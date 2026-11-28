@@ -320,7 +320,7 @@ onMounted(load)
 .platform-overview { container-type: inline-size; }
 .page-header, .section-head { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .page-header { align-items: center; margin-bottom: 12px; }
-.page-header h1 { margin: 0; color: var(--text-1); font-size: 24px; line-height: 1.3; }
+.page-header h1 { margin: 0; color: var(--text-1); font-size: 24px; font-weight: 700; line-height: 1.3; }
 .page-header p, .section-head p { margin: 4px 0 0; font-size: 12px; color: var(--text-2); }
 .health, .overview-split, .resource-panel, .cluster-panel { margin-top: 14px; }
 .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
