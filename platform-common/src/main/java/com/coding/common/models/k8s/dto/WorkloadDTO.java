@@ -18,6 +18,8 @@ public class WorkloadDTO extends BaseResources {
 
     /** 期望副本数（DaemonSet 无此概念，为 null） */
     private Integer replicas;
+    /** 更新时仅修改 spec.replicas。 */
+    private Boolean replicasOnly;
 
     /** 就绪副本数（仅查询返回） */
     private Integer readyReplicas;

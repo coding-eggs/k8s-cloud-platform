@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { podApi } from '@/api'
 import type { K8sPod, PodContainerDetail } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import PodFileDownload from '@/components/PodFileDownload.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
@@ -28,6 +29,7 @@ const ctxParams = computed(() => ({
 }))
 
 const pod = ref<K8sPod | null>(null)
+const downloading = ref(false)
 const loading = ref(false)
 const loadError = ref(false)
 /** 监控面板引用：全局刷新时联动重取指标 */
@@ -128,6 +130,7 @@ onMounted(() => {
 watch(ready, (r) => { if (r && !pod.value) void refresh() })
 watch([name, ctxParams, () => route.query.kind], () => {
   ++refreshId
+  downloading.value = false
   pod.value = null
   if (ready.value) void refresh()
 })
@@ -149,8 +152,10 @@ const contextDesc = computed(() => {
           <el-option v-for="o in REFRESH_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
       </span>
+      <el-button v-if="pod?.phase === 'Running' && !loadError" @click="downloading = true">下载文件</el-button>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <PodFileDownload v-if="downloading && pod" v-bind="ctxParams" :pod="pod" @close="downloading = false" />
 
     <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后查看 Pod 详情。" />
 

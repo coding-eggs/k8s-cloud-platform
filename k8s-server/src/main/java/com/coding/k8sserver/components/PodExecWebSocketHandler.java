@@ -118,18 +118,44 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             //TTY/信号/退出码照常透传；落地目录仍由容器 shell rc 决定（与 kubectl 直接进 bash 一致）。
             String shellCmd = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
-            ExecWatch watch = pod.readingInput(stdin)
-                    .writingOutput(sink)
-                    .writingError(sink)
-                    .withTTY()
-                    .exec("sh", "-c", shellCmd);
-
+            String file = q.get("download");
+            var fileBytes = new java.util.concurrent.atomic.AtomicLong();
+            ExecWatch watch;
+            if (file != null) {
+                if (!file.startsWith("/") || file.indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("请输入容器内文件的绝对路径");
+                }
+                // 路径作为独立 argv 传入。关闭 TTY，stderr 不混入文件内容。
+                OutputStream fileSink = new OutputStream() {
+                    @Override
+                    public void write(int value) {
+                        write(new byte[]{(byte) value}, 0, 1);
+                    }
+                    @Override
+                    public void write(byte[] data, int offset, int length) {
+                        while (length > 0) {
+                            int size = Math.min(length, 3072);
+                            byte[] part = java.util.Arrays.copyOfRange(data, offset, offset + size);
+                            sendJson(session, Map.of("type", "file", "data",
+                                    java.util.Base64.getEncoder().encodeToString(part)), closed);
+                            fileBytes.addAndGet(size);
+                            offset += size;
+                            length -= size;
+                        }
+                    }
+                };
+                watch = pod.writingOutput(fileSink).writingError(OutputStream.nullOutputStream())
+                        .exec("sh", "-c", "test -f \"$1\" && exec cat \"$1\"", "download", file);
+            } else {
+                watch = pod.readingInput(stdin).writingOutput(sink).writingError(sink)
+                        .withTTY().exec("sh", "-c", shellCmd);
+            }
             states.put(session.getId(), new ExecState(watch, stdin, closed, session, checkedTenant, clusterId, namespace));
-            if (cols > 0 && rows > 0) {
+            if (file == null && cols > 0 && rows > 0) {
                 watch.resize(cols, rows);
             }
             watch.exitCode().whenComplete((code, err) -> {
-                sendJson(session, Map.of("type", "exit", "code", code == null ? -1 : code), closed);
+                sendJson(session, Map.of("type", "exit", "code", code == null ? -1 : code, "bytes", fileBytes.get()), closed);
                 cleanup(session.getId());
             });
         } catch (CloudPlatformException e) {

@@ -236,6 +236,7 @@ public class WorkloadService {
     }
 
     public WorkloadDTO update(WorkloadDTO dto) {
+        if (Boolean.TRUE.equals(dto.getReplicasOnly())) return k8s.update(dto);
         if (dto.getPodTemplate() == null) graftExistingSpec(dto); // 仅伸缩快捷（无 Pod 模板）：先取现有规格，否则校验会以「缺少 Pod 模板」拒绝
         validator.validate(dto);
         // 只有新规格里出现了依赖组件的开关才去读线上现值比对 —— 绝大多数编辑不多打一次集群

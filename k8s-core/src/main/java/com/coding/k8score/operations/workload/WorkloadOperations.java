@@ -22,6 +22,10 @@ import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
+import java.util.Map;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
@@ -210,6 +214,34 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         }
     }
 
+    /** 校验与写入绑定到同类型对象、同一 resourceVersion。并发修改交给 API server 返回冲突。 */
+    public WorkloadDTO scale(WorkloadDTO request, Consumer<WorkloadDTO> checkOwner) {
+        Integer count = request.getReplicas();
+        if (count == null || count < 0) throw new CloudPlatformException(EnumResponseType.ERROR, "副本数必须为非负整数");
+        String ns = request.getNamespace();
+        String name = request.getName();
+        var patchType = PatchContext.of(PatchType.JSON_MERGE);
+        if (WorkloadConverter.KIND_DEPLOYMENT.equals(request.getKind())) {
+            var resource = client.apps().deployments().inNamespace(ns).withName(name);
+            var live = resource.get();
+            if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            checkOwner.accept(converter.revert(live));
+            return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
+        }
+        if (WorkloadConverter.KIND_STATEFULSET.equals(request.getKind())) {
+            var resource = client.apps().statefulSets().inNamespace(ns).withName(name);
+            var live = resource.get();
+            if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            checkOwner.accept(converter.revert(live));
+            return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
+        }
+        throw new CloudPlatformException(EnumResponseType.ERROR, "此类型不支持调节副本数");
+    }
+
+    private String replicaPatch(HasMetadata live, int count) {
+        return Serialization.asJson(Map.of("metadata", Map.of("resourceVersion", live.getMetadata().getResourceVersion()),
+                "spec", Map.of("replicas", count)));
+    }
     @Override
     public void delete(String namespace, String name) {
         Resolved resolved = resolve(namespace, name);

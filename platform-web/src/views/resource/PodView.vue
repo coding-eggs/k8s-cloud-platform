@@ -12,6 +12,7 @@ import { apiCodes } from '@/apiCodes'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
+import PodFileDownload from '@/components/PodFileDownload.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
 import { fmtAge, fmtDate, podPhaseType } from '@/utils/format'
@@ -122,6 +123,7 @@ function openLogs(row: K8sPod): void {
 }
 
 // ---------- Exec（xterm 完整终端，WS 经 platform-api 中继） ----------
+const downloadPod = ref<K8sPod | null>(null)
 const execVisible = ref(false)
 const execPod = ref<K8sPod | null>(null)
 const execContainer = ref('')
@@ -136,6 +138,7 @@ function openExec(row: K8sPod): void {
 function onPodCommand(cmd: string, row: K8sPod): void {
   switch (cmd) {
     case 'logs': openLogs(row); break
+    case 'download': downloadPod.value = row; break
     case 'exec': openExec(row); break
     case 'yaml': openYaml(row); break
     case 'delete': onDelete(row); break
@@ -150,6 +153,7 @@ onMounted(() => {
 watch(
   [() => [state.tenantId, state.clusterId, state.namespace], ready],
   () => {
+    downloadPod.value = null
     if (ready.value) void refresh()
   },
 )
@@ -231,6 +235,7 @@ const contextDesc = computed(() => {
                 <el-dropdown-menu>
                   <el-dropdown-item command="logs">日志</el-dropdown-item>
                   <el-dropdown-item command="exec" :disabled="row.phase !== 'Running'">Exec</el-dropdown-item>
+                  <el-dropdown-item command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
                   <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                   <!-- 删除 Pod 不受受管保护限制：控制器会按原模板重建副本，不改任何配置 -->
                   <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
@@ -270,6 +275,8 @@ const contextDesc = computed(() => {
       />
     </el-dialog>
 
+    <PodFileDownload v-if="downloadPod && !allNs" :key="downloadPod.name" v-bind="ctxParams"
+      :pod="downloadPod" @close="downloadPod = null" />
     <!-- Yaml（只读） -->
     <el-dialog v-model="yamlVisible" :title="`Yaml · ${yamlPod?.name ?? ''}`" width="760px">
       <YamlBlock v-if="yamlText" :yaml="yamlText" />

@@ -32,7 +32,10 @@ public class NamespaceRequestController {
     public ResponseData<List<NamespaceRequest>> mine() { return new ResponseData<>(requests.mine()); }
 
     @PostMapping("/list")
-    public ResponseData<List<NamespaceRequest>> list(@RequestParam String tenantId) { return new ResponseData<>(requests.list(tenantId)); }
+    public ResponseData<List<NamespaceRequest>> list(@RequestParam(required = false) String tenantId,
+                                                     @RequestParam(defaultValue = "true") boolean pendingOnly) {
+        return new ResponseData<>(tenantId == null ? requests.reviewQueue(pendingOnly) : requests.list(tenantId));
+    }
 
     @PostMapping("/review")
     @Auditable(action="namespace:review",target="#review.id")

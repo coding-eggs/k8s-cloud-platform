@@ -28,6 +28,16 @@ public interface NamespaceRequestMapper {
     @Select("SELECT * FROM platform_namespace_request WHERE tenant_id=#{tenantId} ORDER BY created_at DESC,id DESC")
     List<NamespaceRequest> list(String tenantId);
 
+    @Select("""
+        <script>
+        SELECT r.*, t.name AS tenant_name FROM platform_namespace_request r
+        LEFT JOIN platform_tenant t ON t.id = r.tenant_id
+        <if test="pendingOnly">WHERE r.status IN ('PENDING','PROVISIONING')</if>
+        ORDER BY r.created_at DESC, r.id DESC
+        </script>
+        """)
+    List<NamespaceRequest> reviewQueue(@Param("pendingOnly") boolean pendingOnly);
+
     @Select("SELECT * FROM platform_namespace_request WHERE id=#{id} FOR UPDATE")
     NamespaceRequest lock(String id);
 

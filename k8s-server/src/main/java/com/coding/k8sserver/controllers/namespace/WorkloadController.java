@@ -1,5 +1,8 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
@@ -49,6 +52,26 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         return ResourceType.WORKLOAD;
     }
 
+    @Override
+    @PutMapping("/{name}")
+    public ResponseData<WorkloadDTO> update(@PathVariable String name, @RequestParam(required = false) String tenantId,
+                                            @RequestParam String clusterId, @RequestBody WorkloadDTO body) {
+        if (!Boolean.TRUE.equals(body.getReplicasOnly())) return super.update(name, tenantId, clusterId, body);
+        if (!name.equals(body.getName())) throw new CloudPlatformException(EnumResponseType.ERROR, "工作负载名称不一致");
+        AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
+        WorkloadDTO result = operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+                .scale(body, live -> {
+                    managedResourceGuard.assertMutable(live.getLabels(), live.getAnnotations(), live.getOwnerReferences());
+                    if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty())
+                        throw new CloudPlatformException(EnumResponseType.ERROR, "请通过所属控制器调整副本数");
+                    var template = live.getPodTemplate();
+                    if (template != null && template.getStaticIps() != null && !template.getStaticIps().isEmpty()
+                            && !Integer.valueOf(1).equals(body.getReplicas()))
+                        throw new CloudPlatformException(EnumResponseType.ERROR, "固定 IP 工作负载仅支持单副本");
+                });
+        stamp(result, clusterId, body.getNamespace(), ctx.tenantId());
+        return new ResponseData<>(result);
+    }
     @PostMapping("/{name}/image")
     @Operation(summary = "改一个容器的镜像（直接发版）",
             description = "只改该容器的 image：读回线上对象 → 改 → SSA 写回，未建模字段不丢；触发一次滚动更新")

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkloadScaleDialog from '@/components/workload/WorkloadScaleDialog.vue'
 import { isManaged } from '@/utils/managedResource'
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -7,7 +8,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { workloadApi, hpaApi, gatewayApi, podApi } from '@/api'
 import type { K8sGateway, K8sWorkload, K8sHpa, K8sPod, WaypointRef } from '@/types'
-import type { WorkloadKind, WorkloadDetail } from '@/types/workload'
+import type { WorkloadDetail } from '@/types/workload'
 import { useResourceContext } from '@/stores/context'
 import AppOwnerLink from '@/components/app-release/AppOwnerLink.vue'
 import { appIdOf } from '@/components/app-release/appOwner'
@@ -221,41 +222,11 @@ function goDetail(name: string): void {
 }
 
 // ---------- 伸缩：基础表单仅伸缩副本数（DaemonSet 无副本概念） ----------
-const scaleVisible = ref(false)
-const scaling = ref(false)
-const scaleForm = reactive({ row: null as K8sWorkload | null, replicas: 1 })
+const scaleDialog = ref<InstanceType<typeof WorkloadScaleDialog> | null>(null)
 
 function openScale(row: K8sWorkload): void {
-  if (row.kind === 'daemonset') {
-    ElMessage.info('DaemonSet 无副本数概念，每个节点一个 Pod')
-    return
-  }
-  scaleForm.row = row
-  scaleForm.replicas = row.replicas ?? 1
-  scaleVisible.value = true
+  if (canWrite.value && !isOpManaged(row)) scaleDialog.value?.open(row)
 }
-
-async function submitScale(): Promise<void> {
-  const row = scaleForm.row
-  if (!row) return
-  scaling.value = true
-  try {
-    await workloadApi.update(row.name, { tenantId: state.tenantId!, clusterId: state.clusterId! }, {
-      kind: row.kind as WorkloadKind,
-      name: row.name,
-      namespace: state.namespace!,
-      replicas: scaleForm.replicas,
-    })
-    ElMessage.success(`已伸缩到 ${scaleForm.replicas} 副本`)
-    scaleVisible.value = false
-    await refresh()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    scaling.value = false
-  }
-}
-
 // ---------- 暂停/恢复更新（仅 Deployment） ----------
 async function togglePause(row: K8sWorkload, paused: boolean): Promise<void> {
   try {
@@ -728,7 +699,11 @@ usePaletteAction({
           </template>
         </el-table-column>
         <el-table-column label="副本" width="70">
-          <template #default="{ row }">{{ replicasText(row) }}</template>
+          <template #default="{ row }">
+            <el-button v-if="canWrite && !isOpManaged(row) && row.kind !== 'daemonset'" link type="primary"
+                       :aria-label="'调整 ' + row.name + ' 副本数'" @click.stop="openScale(row)">{{ replicasText(row) }} ✎</el-button>
+            <span v-else>{{ replicasText(row) }}</span>
+          </template>
         </el-table-column>
 
         <el-table-column label="状态" width="120">
@@ -759,7 +734,7 @@ usePaletteAction({
                   <el-dropdown-item v-if="row.kind === 'deployment'" :command="row.paused ? 'resume' : 'pause'" :disabled="isOpManaged(row)">
                     {{ row.paused ? '恢复更新' : '暂停更新' }}
                   </el-dropdown-item>
-                  <el-dropdown-item command="scale" :disabled="!canWrite || isOpManaged(row)">伸缩</el-dropdown-item>
+                  <el-dropdown-item v-if="row.kind !== 'daemonset'" command="scale" :disabled="!canWrite || isOpManaged(row)">伸缩</el-dropdown-item>
                   <!-- 回滚：选一个历史版本，把它的 pod template 覆盖回工作负载本身。op 管理的不给（同上） -->
                   <el-dropdown-item command="rollback" :disabled="!canWrite || isOpManaged(row)">回滚</el-dropdown-item>
                   <el-dropdown-item v-if="row.kind !== 'daemonset' && !hpaNameOf(row)" command="addHpa">添加 HPA</el-dropdown-item>
@@ -807,18 +782,7 @@ usePaletteAction({
       </el-table>
     </div>
 
-    <!-- 伸缩（基础表单仅支持副本数） -->
-    <el-dialog v-model="scaleVisible" :title="`伸缩 · ${scaleForm.row?.name ?? ''}`" width="420px">
-      <el-form label-width="80px">
-        <el-form-item label="副本数">
-          <el-input-number v-model="scaleForm.replicas" :min="0" :max="64" controls-position="right" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="scaleVisible = false">取消</el-button>
-        <el-button type="primary" :loading="scaling" @click="submitScale">确定</el-button>
-      </template>
-    </el-dialog>
+    <WorkloadScaleDialog :key="JSON.stringify([state.tenantId,state.clusterId,state.namespace])" ref="scaleDialog" @saved="refresh" />
 
     <!-- YAML 只读 -->
     <el-drawer v-model="yamlVisible" :title="`YAML · ${yamlRow?.name ?? ''}`" size="640px">

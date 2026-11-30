@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 public class NamespaceRequest {
     private String id;
     private String tenantId;
+    private String tenantName;
     private String applicant;
     private String kind;
     private String allocationId;

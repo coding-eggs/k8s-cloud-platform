@@ -111,6 +111,7 @@ export interface WorkloadDetail {
   /** 对象自身注解（metadata.annotations；与标签同层） */
   annotations?: Record<string, string> | null
   description?: string | null
+  replicasOnly?: boolean
   replicas?: number | null
   readyReplicas?: number | null
   /** 状态原因（未完全就绪时的说明；正常时为空） */

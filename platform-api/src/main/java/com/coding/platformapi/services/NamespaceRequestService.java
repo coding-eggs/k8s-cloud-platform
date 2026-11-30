@@ -116,6 +116,11 @@ public class NamespaceRequestService {
         return requests.list(tenantId).stream().map(this::withQuotaItems).toList();
     }
 
+    public List<NamespaceRequest> reviewQueue(boolean pendingOnly) {
+        requireAdmin();
+        return requests.reviewQueue(pendingOnly).stream().map(this::withQuotaItems).toList();
+    }
+
     public void review(Review decision) {
         requireAdmin();
         // 先固定开通目标。K8s 开通必须在外层事务之外提交分配记录，崩溃重试也必须命中同一空间。

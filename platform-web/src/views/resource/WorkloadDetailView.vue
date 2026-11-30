@@ -27,6 +27,12 @@ import FieldHelp from "@/components/workload/FieldHelp.vue";
 import YamlBlock from '@/components/YamlBlock.vue'
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
 
+import WorkloadScaleDialog from '@/components/workload/WorkloadScaleDialog.vue'
+import { usePermission } from '@/stores/permission'
+import { apiCodes } from '@/apiCodes'
+
+const perm = usePermission()
+const scaleDialog = ref<InstanceType<typeof WorkloadScaleDialog> | null>(null)
 const route = useRoute()
 const router = useRouter()
 const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
@@ -450,7 +456,9 @@ const contextDesc = computed(() => {
             </div>
 
             <div class="info-row"><span class="k">状态</span><StatusBadgeTip :label="status.label" :type="status.type" :reason="detail.statusReason" /></div>
-            <div class="info-row"><span class="k">副本数</span><span class="v">{{ replicasText }}</span></div>
+            <div class="info-row"><span class="k">副本数</span><el-button v-if="perm.has(apiCodes.workloadUpdate) && !ambiguousName && !isOpManaged && detail.kind !== 'daemonset'"
+                link type="primary" aria-label="调整副本数" @click="scaleDialog?.open(detail)">{{ replicasText }} ✎</el-button>
+              <span v-else class="v">{{ replicasText }}</span></div>
             <div v-if="detail.kind !== 'daemonset'" class="info-row"><span class="k">就绪最短秒数</span><span class="v">{{ detail.minReadySeconds ?? 0 }}</span></div>
             <div v-if="detail.kind === 'deployment'" class="info-row">
               <span class="k">更新状态</span>
@@ -711,6 +719,7 @@ const contextDesc = computed(() => {
       <div v-else class="muted">加载中…</div>
     </el-dialog>
   </div>
+    <WorkloadScaleDialog :key="JSON.stringify([state.tenantId,state.clusterId,state.namespace,name])" ref="scaleDialog" @saved="refresh" />
 </template>
 
 <style scoped>
