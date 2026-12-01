@@ -10,6 +10,18 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { fmtDate } from '@/utils/format'
 
+import NamespaceRecoveryDialog from '@/components/tenant/NamespaceRecoveryDialog.vue'
+import { usePermission } from '@/stores/permission'
+
+const perm = usePermission()
+const recoveryDialog = ref<InstanceType<typeof NamespaceRecoveryDialog>>()
+function openRecovery(row: NamespaceView, action: 'stop' | 'restore') {
+  if (!row.allocationId) return
+  void recoveryDialog.value?.open({
+    id: row.allocationId, lifecycle: row.allocationLifecycle, namespace: row.name, tenantName: row.allocatedTenantName ?? undefined,
+    clusterId: clusterId.value, clusterName: clusters.value.find(c => c.clusterId === clusterId.value)?.clusterName,
+  }, action)
+}
 const router = useRouter()
 const clusters = ref<K8sClusterOption[]>([])
 const clusterId = ref('')
@@ -18,16 +30,19 @@ const list = ref<NamespaceView[]>([])
 
 const enabledClusters = computed(() => clusters.value.filter((c) => c.enabled === 1))
 
+let loadId = 0
 async function load(): Promise<void> {
+  const id = ++loadId
   if (!clusterId.value) {
     list.value = []
     return
   }
   loading.value = true
   try {
-    list.value = await namespaceApi.list(clusterId.value)
+    const result = await namespaceApi.list(clusterId.value)
+    if (id === loadId) list.value = result
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
@@ -113,6 +128,7 @@ usePaletteAction({
       <el-button :icon="Refresh" circle :disabled="!clusterId" @click="load" />
       <el-button type="primary" :disabled="!clusterId" @click="goCreate">创建命名空间</el-button>
     </PageHeader>
+    <NamespaceRecoveryDialog :key="clusterId" ref="recoveryDialog" @saved="load" />
 
     <EmptyState
       v-if="!loading && list.length === 0"
@@ -144,10 +160,19 @@ usePaletteAction({
             <span v-else>集群既有</span>
           </template>
         </el-table-column>
-        <el-table-column label="已分配租户" min-width="140">
+        <el-table-column label="归属租户" min-width="140">
           <template #default="{ row }">
             <el-tag v-if="row.allocatedTenantName" size="small" type="info">{{ row.allocatedTenantName }}</el-tag>
-            <span v-else>-</span>
+            <span v-else class="muted">未分配</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="perm.has('platform:namespace:reclaim')" label="资源回收" width="120" fixed="right">
+          <template #default="{row}">
+            <el-button v-if="row.editable && row.allocationId && row.phase === 'Active' && ['ACTIVE','EXPIRED'].includes(row.allocationLifecycle)"
+              type="warning" plain size="small" :disabled="loading" @click="openRecovery(row,'stop')">回收资源</el-button>
+            <el-button v-else-if="row.editable && row.allocationLifecycle === 'STOPPED' && (!row.allocationExpiresAt || row.allocationExpiresAt > Date.now())"
+              size="small" :disabled="loading" @click="openRecovery(row,'restore')">恢复空间</el-button>
+            <span v-else>{{ ({STOPPING:'回收中',STOPPED:'已回收',RESTORING:'恢复中',DELETING:'删除中'} as Record<string,string>)[row.allocationLifecycle] || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column width="64" fixed="right">

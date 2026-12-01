@@ -24,6 +24,19 @@ class NamespaceRequestServiceTest {
     private final NamespaceRequestService service = new NamespaceRequestService(auth, null, allocations,
             null, namespaces, k8s, null);
 
+    @Test void newApprovalCopiesOnlyRequestedValuesForBothQuotaFormats() {
+        var multi = new NamespaceRequest();
+        multi.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods", null, BigDecimal.TEN, BigDecimal.ONE)));
+        NamespaceRequestService.approveQuotaItems(multi);
+        assertThat(multi.getQuotaItems().getFirst().approvedValue()).isEqualTo(BigDecimal.TEN);
+        var legacy = new NamespaceRequest();
+        legacy.setQuotaKey("pods");
+        legacy.setTargetValue(BigDecimal.TEN);
+        legacy.setApprovedValue(BigDecimal.ONE);
+        NamespaceRequestService.approveQuotaItems(legacy);
+        assertThat(legacy.getApprovedValue()).isEqualTo(BigDecimal.TEN);
+    }
+
     @Test void appliesMultipleApprovedLimitsInOneQuotaUpdate() {
         var request = new NamespaceRequest();
         request.setClusterId("cluster");
@@ -97,6 +110,37 @@ class NamespaceRequestServiceTest {
         verify(allocations, never()).transition(anyString(), anyString(), any());
         service.reclaim(new NamespaceRequestService.Recovery("allocation","original",""),false);
         verify(allocations).transition("allocation","STOPPING",null);
+    }
+
+    @Test void manualRecoveryBindsPreviewedUidForLegacyLongTermAllocation() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        row.setLifecycle("ACTIVE");
+        row.setExpiresAt(null);
+        row.setNamespaceUid(null);
+        var confirmed = new NamespaceRequestService.Recovery("allocation","original","demo");
+        assertThat(service.preview(confirmed).pods()).isEqualTo(3);
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","original",""),false))
+                .hasMessageContaining("确认");
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","replacement","demo"),false))
+                .hasMessageContaining("确认");
+        assertThatThrownBy(() -> service.reclaim(confirmed,true)).hasMessageContaining("到期");
+        verify(allocations,never()).bindUid(anyString(),anyString());
+        service.reclaim(confirmed,false);
+        verify(allocations).bindUid("allocation","original");
+        verify(allocations).transition("allocation","STOPPING",null);
+    }
+
+    @Test void onlyStoppedUnexpiredAllocationsCanBeRestored() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        row.setLifecycle("STOPPED");
+        var request = new NamespaceRequestService.Recovery("allocation","original","");
+        assertThatThrownBy(() -> service.restore(request)).hasMessageContaining("有效期");
+        row.setExpiresAt(null);
+        assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("到期");
+        service.restore(request);
+        verify(allocations).transition("allocation","RESTORING",null);
     }
 
     @Test void deletionRequiresBothThePlatformIdentityAndTheExactSpaceName() {

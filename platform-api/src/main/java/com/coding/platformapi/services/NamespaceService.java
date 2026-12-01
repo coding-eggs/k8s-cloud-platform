@@ -81,7 +81,7 @@ public class NamespaceService {
      */
     public List<NamespaceView> list(String clusterId) {
         requireCluster(clusterId);
-        Map<String, String> allocatedTenant = allocatedTenant(clusterId);
+        Map<String, AllocationInfo> allocatedTenant = allocatedTenant(clusterId);
         return k8s.list(query(clusterId)).stream()
                 .sorted(Comparator.comparing(NamespaceDTO::getName))
                 .map(ns -> toView(ns, allocatedTenant))
@@ -309,6 +309,11 @@ public class NamespaceService {
     }
 
     /** 平台级写操作前置：集群存在 + 命名空间存在 + 非受保护系统 ns（默认全纳管，黑名单挡写） */
+    void assertTenantNamespaceName(String namespace) {
+        if (protection.isProtected(namespace) || namespace.startsWith("kube-") || "default".equals(namespace))
+            throw new IllegalArgumentException("受保护的命名空间不可申请");
+    }
+
     void requireEditable(String clusterId, String namespace) {
         requireCluster(clusterId);
         NamespaceDTO ns = k8s.get(dto(clusterId, namespace));
@@ -380,24 +385,32 @@ public class NamespaceService {
         return d;
     }
 
+    private record AllocationInfo(PlatformTenantNamespace row, String tenantName) {}
+
     /** clusterId → (namespace → 租户名) 分配表叠加 */
-    private Map<String, String> allocatedTenant(String clusterId) {
-        Map<String, String> allocatedTenant = new HashMap<>();
+    private Map<String, AllocationInfo> allocatedTenant(String clusterId) {
+        Map<String, AllocationInfo> allocatedTenant = new HashMap<>();
         for (PlatformTenantNamespace tenantNamespace : allocationMapper.listByCluster(clusterId)) {
             PlatformTenant t = tenantMapper.selectByPrimaryKey(tenantNamespace.getTenantId());
-            allocatedTenant.putIfAbsent(tenantNamespace.getNamespace(), t != null ? t.getName() : tenantNamespace.getTenantId());
+            allocatedTenant.putIfAbsent(tenantNamespace.getNamespace(), new AllocationInfo(tenantNamespace, t != null ? t.getName() : tenantNamespace.getTenantId()));
         }
         return allocatedTenant;
     }
 
-    private NamespaceView toView(NamespaceDTO ns, Map<String, String> allocatedTenant) {
+    private NamespaceView toView(NamespaceDTO ns, Map<String, AllocationInfo> allocatedTenant) {
         NamespaceView v = new NamespaceView();
         v.setName(ns.getName());
         v.setPhase(ns.getPhase());
         v.setCreationTimestamp(ns.getCreationTimestamp());
         v.setManagedBy(isManaged(ns.getLabels()));
         v.setEditable(!protection.isProtected(ns.getName()));
-        v.setAllocatedTenantName(allocatedTenant.get(ns.getName()));
+        var allocation = allocatedTenant.get(ns.getName());
+        if (allocation != null) {
+            v.setAllocatedTenantName(allocation.tenantName());
+            v.setAllocationId(allocation.row().getId());
+            v.setAllocationLifecycle(allocation.row().getLifecycle());
+            v.setAllocationExpiresAt(allocation.row().getExpiresAt());
+        }
         v.setDescription(ns.getDescription());
         v.setLabels(ns.getLabels());
         v.setIpv4Pools(ns.getIpv4Pools());

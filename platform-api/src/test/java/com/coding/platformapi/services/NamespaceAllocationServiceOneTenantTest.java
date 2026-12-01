@@ -77,6 +77,18 @@ class NamespaceAllocationServiceOneTenantTest {
     }
 
     @Test
+    void externalNamespaceConflictDoesNotCreateAnAllocationOrRoleBinding() {
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1", "dev"));
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
+        when(adminClient.ensureRequestedNamespace("c1","demo","req",null))
+                .thenThrow(new IllegalStateException("命名空间已存在"));
+        assertThatThrownBy(() -> svc.createForRequest(req("t1","demo"),"req")).hasMessageContaining("已存在");
+        verify(allocationMapper,never()).insert(any());
+        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
+    }
+
+    @Test
     void aNamespaceAlreadyBelongingToAnotherTenantIsRefusedByName() {
         when(tenantMapper.selectByPrimaryKey("t2")).thenReturn(tenant("t2", "ops"));
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());

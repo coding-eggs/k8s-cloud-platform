@@ -22,6 +22,11 @@ public class NamespaceRequestController {
         return new ResponseData<>(requests.reminders());
     }
 
+    @PostMapping("/clusters")
+    public ResponseData<List<com.coding.data.mapper.auth.NamespaceRequestMapper.ClusterChoice>> clusters() {
+        return new ResponseData<>(requests.clusterChoices());
+    }
+
     @PostMapping("/submit")
     @Auditable(action="namespace:request",target="#request.namespace")
     public ResponseData<Void> submit(@RequestBody NamespaceRequest request) {
@@ -39,14 +44,31 @@ public class NamespaceRequestController {
 
     @PostMapping("/review")
     @Auditable(action="namespace:review",target="#review.id")
-    public ResponseData<Void> review(@RequestBody Review review) {
-        requests.review(review);
-        return new ResponseData<>();
+    public ResponseData<NamespaceRequest> review(@RequestBody Review review) {
+        return new ResponseData<>(requests.review(review));
     }
+    @PostMapping("/withdraw")
+    @Auditable(action="namespace:withdraw",target="#id")
+    public ResponseData<NamespaceRequest> withdraw(@RequestParam String id) {
+        return new ResponseData<>(requests.withdraw(id));
+    }
+
+    @PostMapping("/recovery-list")
+    public ResponseData<List<com.coding.data.mapper.auth.NamespaceRequestMapper.RecoveryRow>> recoveryList() {
+        return new ResponseData<>(requests.recoveryQueue());
+    }
+
     @PostMapping("/preview")
     public ResponseData<NamespaceRecoveryPreview> preview(@RequestBody Recovery recovery) {
         return new ResponseData<>(requests.preview(recovery));
     }
+    @PostMapping("/restore")
+    @Auditable(action="namespace:restore",target="#recovery.allocationId")
+    public ResponseData<Void> restore(@RequestBody Recovery recovery) {
+        requests.restore(recovery);
+        return new ResponseData<>();
+    }
+
     @PostMapping("/stop")
     @Auditable(action="namespace:stop",target="#recovery.allocationId")
     public ResponseData<Void> stop(@RequestBody Recovery recovery) {

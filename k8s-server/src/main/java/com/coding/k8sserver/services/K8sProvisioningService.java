@@ -145,6 +145,27 @@ public class K8sProvisioningService {
         }
     }
 
+    public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
+        if (requestId == null || requestId.isBlank()) throw new IllegalArgumentException("申请标识不能为空");
+        var namespaces = clientFactory.getAdminClient(clusterId).namespaces();
+        String ownerKey = "platform.coding/namespace-request";
+        var existing = namespaces.withName(namespace).get();
+        if (existing == null) {
+            if (expectedUid != null) throw new IllegalStateException("原命名空间已不存在");
+            // Kubernetes 原子创建。并发同名创建返回冲突，不能进入后续授权。
+            var created = namespaces.resource(new NamespaceBuilder().withNewMetadata().withName(namespace)
+                    .addToLabels(KubernetesClientFactory.MANAGED_BY_LABEL, KubernetesClientFactory.MANAGED_BY_VALUE)
+                    .addToAnnotations(ownerKey, requestId).endMetadata().build()).create();
+            return created.getMetadata().getUid();
+        }
+        var meta = existing.getMetadata();
+        if (meta.getDeletionTimestamp() != null || meta.getUid() == null
+                || (expectedUid != null && !expectedUid.equals(meta.getUid()))
+                || meta.getAnnotations() == null || !requestId.equals(meta.getAnnotations().get(ownerKey)))
+            throw new IllegalStateException("命名空间已存在或已被重建，不能通过新开申请分配");
+        return meta.getUid();
+    }
+
     public String namespaceUid(String clusterId, String namespace) {
         var ns = clientFactory.getAdminClient(clusterId).namespaces().withName(namespace).get();
         return ns == null ? null : ns.getMetadata().getUid();

@@ -32,4 +32,11 @@ public class NamespaceRequest {
     private String reason;
     private String status;
     private Date createdAt;
+    private Date reviewedAt;
+    private String executionError;
+    private String executor;
+    private int executionAttempt;
+    private String sourceRequestId;
+    private String clusterName;
+    private Long previousExpiresAt;
 }

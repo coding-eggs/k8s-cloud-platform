@@ -3,10 +3,10 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import http from '@/api/http'
-import { clusterApi, tenantApi } from '@/api'
+import { tenantApi } from '@/api'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
-import type { NamespaceAllocation, K8sCluster, K8sNamespaceResourceStat } from '@/types'
+import type { NamespaceAllocation, K8sClusterOption, K8sNamespaceResourceStat } from '@/types'
 
 interface QuotaItem {
   key: QuotaKey
@@ -15,18 +15,22 @@ interface QuotaItem {
   approvedValue?: number | null
 }
 interface RequestRow {
+  clusterName?: string; reviewer?: string; reviewedAt?: string; createdAt?: string; executor?: string
+  executionError?: string; previousExpiresAt?: number; sourceRequestId?: string
   id: string; tenantId: string; tenantName?: string; namespace: string; purpose: string; status: string; kind: string; applicant: string
   quotaItems?: QuotaItem[]; quotaKey?: QuotaKey; targetValue?: number; baseline?: number; approvedValue?: number; reason?: string
   allocationId?: string; clusterId?: string; expiresAt?: number
 }
-interface Impact { uid: string; pods: number; volumes: string[]; workloads: string[] }
-const props = defineProps<{ tenantId?: string; admin: boolean; reviewQueue?: boolean }>()
+import NamespaceRecoveryDialog from './NamespaceRecoveryDialog.vue'
+const recoveryDialog = ref<InstanceType<typeof NamespaceRecoveryDialog>>()
+const props = defineProps<{ tenantId?: string; admin: boolean; reviewQueue?: boolean; recoveryQueue?: boolean }>()
 const perm = usePermission()
 const ctx = useResourceContext()
 const router = useRouter()
 const rows = ref<RequestRow[]>([])
-const allocations = ref<NamespaceAllocation[]>([])
-const clusters = ref<K8sCluster[]>([])
+type AllocationRow = NamespaceAllocation & { tenantName?: string; clusterName?: string }
+const allocations = ref<AllocationRow[]>([])
+const clusters = ref<Pick<K8sClusterOption, 'clusterId' | 'clusterName'>[]>([])
 const stat = ref<K8sNamespaceResourceStat>()
 const kindNames: Record<string,string> = { OPEN:'开通空间', EXPAND:'配额扩容', RENEW:'续期' }
 const states: Record<string,string> = { ACTIVE:'使用中', EXPIRED:'待回收', STOPPING:'正在归零', STOPPED:'Pod 已归零', DELETING:'删除中', RESTORING:'恢复中' }
@@ -40,10 +44,26 @@ const quotaFields = {
 } as const
 type QuotaKey = keyof typeof quotaFields
 const quotaKeys = Object.keys(quotaFields) as QuotaKey[]
-const form = reactive({ id: '', kind: 'OPEN', namespace: '', allocationId: '', purpose: '', expiresAt: null as Date | null })
+const form = reactive({ sourceRequestId: undefined as string | undefined, id: '', kind: 'OPEN', clusterId: '', namespace: '', allocationId: '', purpose: '', expiresAt: null as Date | null })
 const targets = ref<Partial<Record<QuotaKey, number>>>({})
-const approvalValues = ref<Partial<Record<QuotaKey, number>>>({})
 const loadingQuota = ref(false)
+const loadingClusters = ref(false)
+const clusterError = ref(false)
+const reviewStat = ref<K8sNamespaceResourceStat>()
+async function loadClusterChoices() {
+  const id = form.id
+  clusters.value = []
+  clusterError.value = false
+  loadingClusters.value = true
+  try {
+    const choices = await http.post<never, typeof clusters.value>('/namespace-requests/clusters')
+    if (id === form.id) {
+      clusters.value = choices
+      if (!choices.some(c => c.clusterId === form.clusterId)) form.clusterId = ''
+    }
+  } catch { if (id === form.id) clusterError.value = true }
+  finally { if (id === form.id) loadingClusters.value = false }
+}
 
 function toBase(key: QuotaKey, value: number): number {
   return quotaFields[key].unit === 'm' ? value / 1000 : value * quotaFields[key].factor
@@ -80,35 +100,33 @@ const invalidRequest = computed(() => {
 const editing = ref(false)
 const active = ref<RequestRow>()
 const reviewing = ref(false)
-const decision = reactive({ clusterId: '', reason: '' })
-const invalidApproval = computed(() => itemsOf(active.value).some(item => {
-  const value = approvalValues.value[item.key]
-  if (value == null || !Number.isFinite(value)) return true
-  const amount = toBase(item.key, value)
-  return amount <= 0 || amount > item.targetValue || (item.baseline != null && amount <= item.baseline)
-}))
+const approving = ref(true)
+const statusNames: Record<string, string> = { PENDING: '待审批', PROVISIONING: '已批准，执行中', EXEC_FAILED: '已批准，执行失败', APPROVED: '已批准，执行完成', REJECTED: '已驳回', WITHDRAWN: '已撤回' }
+const isRetry = computed(() => ['PROVISIONING', 'EXEC_FAILED'].includes(active.value?.status ?? ''))
+const reviewAction = computed(() => !approving.value ? '驳回' : isRetry.value ? '重试执行' : '批准')
+const decision = reactive({ reason: '' })
 const pending = ref(false)
-const impact = ref<Impact>()
-const recovery = ref<NamespaceAllocation>()
-const deleting = ref(false)
-const confirming = ref(false)
-const confirmation = ref('')
 const date = (ms?: number) => ms ? new Date(ms).toLocaleString() : '长期'
 const queueScope = ref<'pending' | 'all'>('pending')
 const queueLoading = ref(false)
 const queueError = ref(false)
 let queueRequest = 0
 async function refresh() {
-  if (props.reviewQueue) {
+  if (props.reviewQueue || props.recoveryQueue) {
     const id = ++queueRequest
     queueLoading.value = true
     queueError.value = false
     try {
+      if (props.recoveryQueue) {
+        const result = await http.post<never, AllocationRow[]>('/namespace-requests/recovery-list')
+        if (id === queueRequest) allocations.value = result
+        return
+      }
       const result = await http.post<never, RequestRow[]>('/namespace-requests/list', null,
         { params: { pendingOnly: queueScope.value === 'pending' } })
       if (id === queueRequest) rows.value = result
     } catch {
-      if (id === queueRequest) { rows.value = []; queueError.value = true }
+      if (id === queueRequest) { rows.value = []; allocations.value = []; queueError.value = true }
     } finally {
       if (id === queueRequest) queueLoading.value = false
     }
@@ -128,18 +146,20 @@ onMounted(() => {
   void refresh()
   if (props.reviewQueue) return
   refreshTimer = window.setInterval(() => {
-    if (allocations.value.some(row => ['STOPPING','DELETING','RESTORING'].includes(row.lifecycle ?? ''))) void refresh()
+    if (document.hidden || queueLoading.value) return
+    if (props.recoveryQueue || allocations.value.some(row => ['STOPPING','DELETING','RESTORING'].includes(row.lifecycle ?? ''))) void refresh()
   }, 10000)
 })
 onUnmounted(() => window.clearInterval(refreshTimer))
-async function edit(kind: string, row?: NamespaceAllocation) {
+async function edit(kind: string, row?: NamespaceAllocation, source?: RequestRow) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('')
-  Object.assign(form, { id, kind, namespace:row?.namespace ?? '', allocationId:row?.id ?? '',
-    purpose:'', expiresAt:null })
-  targets.value = {}
+  Object.assign(form, { id, kind, sourceRequestId: source?.id, clusterId: row?.clusterId ?? source?.clusterId ?? '', namespace:row?.namespace ?? source?.namespace ?? '', allocationId:row?.id ?? '',
+    purpose:source?.purpose ?? '', expiresAt:source?.expiresAt ? new Date(source.expiresAt) : null })
+  targets.value = Object.fromEntries(itemsOf(source).map(item => [item.key, inDisplayUnit(item.key, item.targetValue)]))
   loadingQuota.value = false
   stat.value = undefined
   editing.value = true
+  if (kind === 'OPEN') await loadClusterChoices()
   if (kind === 'EXPAND' && row && props.tenantId) {
     loadingQuota.value = true
     try {
@@ -151,7 +171,7 @@ async function edit(kind: string, row?: NamespaceAllocation) {
   }
 }
 async function submit() {
-  if (pending.value || invalidRequest.value) return
+  if (pending.value || invalidRequest.value || (form.kind === 'OPEN' && !form.clusterId)) return
   pending.value = true
   try {
     await http.post('/namespace-requests/submit', {
@@ -161,40 +181,46 @@ async function submit() {
     await refresh()
   } finally { pending.value = false }
 }
-async function review(row: RequestRow) {
+async function review(row: RequestRow, approve: boolean) {
+  approving.value = approve
   active.value = row
-  Object.assign(decision, { clusterId: row.clusterId ?? '', reason: '' })
-  approvalValues.value = Object.fromEntries(itemsOf(row).map(item =>
-    [item.key, inDisplayUnit(item.key, item.approvedValue ?? item.targetValue)]))
-  if (row.kind === 'OPEN' && !clusters.value.length) clusters.value = await clusterApi.list()
+  decision.reason = ''
+  reviewStat.value = undefined
   reviewing.value = true
+  if (row.kind === 'EXPAND' && (perm.has('platform:allocation:list') || perm.has('tenant:overview:view'))) {
+    try {
+      const list = await tenantApi.overviewBreakdown({ tenantId: row.tenantId })
+      if (active.value?.id === row.id) reviewStat.value = list.find(e => e.clusterId === row.clusterId && e.snapshot.stat.namespace === row.namespace)?.snapshot.stat
+    } catch { /* 申请快照可独立审批 */ }
+  }
 }
-async function saveReview(approve: boolean) {
-  if (pending.value || !active.value) return
+function resubmit(row: RequestRow) {
+  const allocation = allocations.value.find(a => a.id === row.allocationId)
+  if (row.kind !== 'OPEN' && !allocation) { ElMessage.warning('原空间分配已不存在'); return }
+  void edit(row.kind, allocation, row)
+}
+async function withdraw(row: RequestRow) {
+  if (pending.value) return
+  try { await ElMessageBox.confirm('撤回后，这份申请将停止审批。', '撤回申请') } catch { return }
   pending.value = true
   try {
-    const approvedQuotas = approve ? Object.fromEntries(itemsOf(active.value).map(({ key }) =>
-      [key, toBase(key, approvalValues.value[key]!)])) : undefined
-    await http.post('/namespace-requests/review', { id: active.value.id, approve, ...decision, approvedQuotas })
-    reviewing.value = false
+    const result = await http.post<never, RequestRow>('/namespace-requests/withdraw', null, { params: { id: row.id } })
+    ElMessage.info(statusNames[result.status])
     await refresh()
   } finally { pending.value = false }
 }
-async function preview(row: NamespaceAllocation, remove: boolean) {
-  impact.value = await http.post<never,Impact>('/namespace-requests/preview',{allocationId:row.id})
-  recovery.value = row
-  confirmation.value = ''
-  deleting.value = remove
-  confirming.value = true
-}
-async function reclaim() {
-  if (!recovery.value || !impact.value || pending.value) return
+async function saveReview() {
+  const approve = approving.value
+  if (pending.value || !active.value || (!approve && !decision.reason.trim())) return
   pending.value = true
   try {
-    await http.post('/namespace-requests/' + (deleting.value ? 'delete':'stop'),
-      {allocationId:recovery.value.id, uid:impact.value.uid, confirmation:confirmation.value})
-    confirming.value = false
-    ElMessage.success('已提交回收任务')
+    const result = await http.post<never, RequestRow>('/namespace-requests/review', {
+      id: active.value.id, approve, reason: decision.reason.trim(), retry: isRetry.value,
+    })
+    const message = [result.reviewer, statusNames[result.status], result.executionError].filter(Boolean).join(' · ')
+    if (result.status === 'EXEC_FAILED' || (approve ? result.status !== 'APPROVED' : result.status !== 'REJECTED')) ElMessage.warning(message)
+    else ElMessage.success(message)
+    reviewing.value = false
     await refresh()
   } finally { pending.value = false }
 }
@@ -208,14 +234,16 @@ async function enter(row: NamespaceAllocation) {
 <template>
   <section v-if="!reviewQueue" class="space-section">
     <header class="space-section__header">
-      <h3>已分配命名空间</h3>
+      <h3>{{ recoveryQueue ? '待回收空间' : '已分配命名空间' }}</h3>
       <div class="space-section__actions">
         <el-button v-if="!admin" type="primary" @click="edit('OPEN')">申请命名空间</el-button>
         <el-button @click="refresh">刷新</el-button>
       </div>
     </header>
-    <el-table :data="allocations" empty-text="尚未分配命名空间">
-      <el-table-column prop="namespace" label="命名空间" /><el-table-column prop="clusterId" label="集群" />
+    <el-table v-loading="queueLoading && allocations.length === 0" :data="allocations"
+        :empty-text="queueError ? '加载失败，请刷新重试' : recoveryQueue ? '暂无待回收空间' : '尚未分配命名空间'">
+      <el-table-column v-if="recoveryQueue" label="租户"><template #default="{row}">{{ row.tenantName || row.tenantId }}</template></el-table-column>
+      <el-table-column prop="namespace" label="命名空间" /><el-table-column label="集群"><template #default="{row}">{{ row.clusterName || row.clusterId }}</template></el-table-column>
       <el-table-column label="有效期"><template #default="{row}">{{ date(row.expiresAt) }}</template></el-table-column>
       <el-table-column label="状态"><template #default="{row}">{{ states[row.lifecycle] || row.lifecycle }} {{ row.lifecycleError }}</template></el-table-column>
       <el-table-column label="操作" min-width="190"><template #default="{row}">
@@ -224,15 +252,17 @@ async function enter(row: NamespaceAllocation) {
           <el-button v-if="row.lifecycle === 'ACTIVE'" link @click="edit('EXPAND',row)">申请配额扩容</el-button>
           <el-button v-if="row.expiresAt && ['ACTIVE','EXPIRED','STOPPED'].includes(row.lifecycle)" link @click="edit('RENEW',row)">申请续期</el-button>
         </template>
-        <template v-else-if="['EXPIRED','STOPPED'].includes(row.lifecycle)">
-          <el-button v-if="row.lifecycle === 'EXPIRED' && perm.has('platform:namespace:reclaim')" link @click="preview(row,false)">回收资源</el-button>
-          <el-button v-if="perm.has('platform:namespace:destroy')" link type="danger" @click="preview(row,true)">删除整个空间</el-button>
+        <template v-else>
+          <el-button v-if="['ACTIVE','EXPIRED'].includes(row.lifecycle) && perm.has('platform:namespace:reclaim')" type="primary" size="small" @click="recoveryDialog?.open(row, 'stop')">回收资源</el-button>
+          <el-button v-if="['EXPIRED','STOPPED'].includes(row.lifecycle) && row.expiresAt && row.expiresAt <= Date.now() && perm.has('platform:namespace:destroy')" plain size="small" type="danger" @click="recoveryDialog?.open(row, 'delete')">删除整个空间</el-button>
+          <el-button v-if="row.lifecycle === 'STOPPED' && (!row.expiresAt || row.expiresAt > Date.now()) && perm.has('platform:namespace:reclaim')"
+            size="small" @click="recoveryDialog?.open(row,'restore')">恢复空间</el-button>
         </template>
       </template></el-table-column>
     </el-table>
   </section>
 
-  <section class="space-section space-section--requests">
+  <section v-if="!recoveryQueue" class="space-section space-section--requests">
     <header class="space-section__header">
       <h3>{{ reviewQueue ? '租户申请审批' : admin ? '租户申请' : '我的申请' }}</h3>
       <div v-if="reviewQueue" class="space-section__actions">
@@ -245,11 +275,15 @@ async function enter(row: NamespaceAllocation) {
     </header>
     <el-table v-loading="queueLoading" :data="rows" :empty-text="queueError ? '申请加载失败，请刷新重试' : reviewQueue && queueScope === 'pending' ? '暂无待处理申请' : '暂无申请'">
       <el-table-column v-if="reviewQueue" label="租户"><template #default="{row}">{{ row.tenantName || row.tenantId }}</template></el-table-column>
+      <el-table-column label="目标集群"><template #default="{row}">{{ row.clusterName || row.clusterId || '未指定' }}</template></el-table-column>
+      <el-table-column label="提交时间" min-width="155"><template #default="{row}">{{ row.createdAt ? new Date(row.createdAt).toLocaleString() : '—' }}</template></el-table-column>
       <el-table-column label="类型"><template #default="{row}">{{ kindNames[row.kind] }}</template></el-table-column>
       <el-table-column prop="namespace" label="空间" /><el-table-column prop="applicant" label="申请人" />
       <el-table-column prop="purpose" label="用途"/><el-table-column label="结果"><template #default="{row}">
-        {{ ({ PENDING:'待审批', PROVISIONING:'开通中', APPROVED:'已批准', REJECTED:'已驳回' } as Record<string,string>)[row.status] }}
-        {{ row.reason }}
+        {{ statusNames[row.status] || row.status }}
+        <div v-if="row.reviewer">{{ row.reviewer }} {{ row.reviewedAt ? new Date(row.reviewedAt).toLocaleString() : '' }}</div>
+        <div v-if="row.reason">{{ row.reason }}</div>
+        <div v-if="row.executionError">{{ row.executor }} · {{ row.executionError }}</div>
         <ul v-if="itemsOf(row).length" class="quota-summary">
           <li v-for="item in itemsOf(row)" :key="item.key">
             {{ quotaFields[item.key].label }} {{ formatQuota(item.key, item.approvedValue ?? item.targetValue) }}
@@ -259,11 +293,27 @@ async function enter(row: NamespaceAllocation) {
           </li>
         </ul>
       </template></el-table-column>
-      <el-table-column v-if="admin" label="操作"><template #default="{row}"><el-button v-if="['PENDING','PROVISIONING'].includes(row.status)" link @click="review(row)">{{ row.status === 'PENDING' ? '审批' : '继续开通' }}</el-button></template></el-table-column>
+      <el-table-column label="操作" width="180" fixed="right">
+        <template #default="{row}">
+          <template v-if="admin && row.status === 'PENDING'">
+            <el-button type="primary" size="small" @click="review(row, true)">批准</el-button>
+            <el-button type="danger" plain size="small" @click="review(row, false)">驳回</el-button>
+          </template>
+          <el-button v-else-if="admin && ['PROVISIONING','EXEC_FAILED'].includes(row.status)" type="primary" size="small" @click="review(row, true)">重试执行</el-button>
+          <el-button v-else-if="!admin && row.status === 'PENDING'" size="small" :disabled="pending" @click="withdraw(row)">撤回</el-button>
+          <el-button v-else-if="!admin && row.status === 'REJECTED'" type="primary" plain size="small" @click="resubmit(row)">修改后重新申请</el-button>
+        </template>
+      </el-table-column>
     </el-table>
   </section>
   <el-dialog v-model="editing" :title="kindNames[form.kind]" width="min(640px, calc(100vw - 32px))" append-to-body>
     <el-form label-position="top">
+      <el-form-item v-if="form.kind === 'OPEN'" label="目标集群" required>
+        <el-select v-model="form.clusterId" placeholder="选择目标集群" :loading="loadingClusters" no-data-text="暂无可用集群" filterable>
+          <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" />
+        </el-select>
+      </el-form-item>
+      <el-alert v-if="form.kind === 'OPEN' && clusterError" type="error" :closable="false">集群列表加载失败 <el-button link @click="loadClusterChoices">重试</el-button></el-alert>
       <el-form-item label="命名空间名称"><el-input v-model="form.namespace" :disabled="form.kind !== 'OPEN'" /></el-form-item>
       <el-form-item label="申请原因"><el-input v-model="form.purpose" type="textarea" maxlength="1000" /></el-form-item>
       <el-form-item v-if="form.kind !== 'EXPAND'" label="使用截止时间"><el-date-picker v-model="form.expiresAt" type="datetime" :placeholder="form.kind === 'OPEN' ? '留空申请长期使用' : '选择新的截止时间'"/></el-form-item>
@@ -288,43 +338,40 @@ async function enter(row: NamespaceAllocation) {
     </el-form>
     <template #footer>
       <el-button type="primary" :loading="pending"
-        :disabled="!form.namespace || !form.purpose.trim() || (form.kind === 'RENEW' && !form.expiresAt) || invalidRequest"
+        :disabled="(form.kind === 'OPEN' && !form.clusterId) || !form.namespace || !form.purpose.trim() || (form.kind === 'RENEW' && !form.expiresAt) || invalidRequest"
         @click="submit">提交申请</el-button>
     </template>
   </el-dialog>
-  <el-dialog v-model="reviewing" title="审批空间申请" width="min(640px, calc(100vw - 32px))" append-to-body>
+  <el-dialog v-model="reviewing" :title="reviewAction + ' · ' + active?.namespace" width="min(640px, calc(100vw - 32px))" append-to-body>
     <template v-if="active"><p v-if="reviewQueue">租户 · {{ active.tenantName || active.tenantId }}</p><p>{{ kindNames[active.kind] }} · {{ active.namespace }} · {{ active.purpose }}</p>
-      <p v-if="active.kind !== 'EXPAND'">申请截止时间 {{ date(active.expiresAt) }}</p>
-      <el-select v-if="active.kind === 'OPEN'" v-model="decision.clusterId" :disabled="active.status === 'PROVISIONING'" placeholder="选择目标集群"><el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId"/></el-select>
+      <p v-if="active.kind !== 'EXPAND'"><template v-if="active.kind === 'RENEW' && active.previousExpiresAt">原截止时间 {{ date(active.previousExpiresAt) }} → </template>申请截止时间 {{ date(active.expiresAt) }}</p>
+      <p>目标集群 · {{ active.clusterName || active.clusterId || '旧申请未指定集群，需驳回后重新申请' }}</p>
       <fieldset v-if="itemsOf(active).length" class="quota-section review-quotas">
-        <legend>批准配额</legend>
-        <div class="quota-grid">
-          <div v-for="item in itemsOf(active)" :key="item.key" class="quota-review-item">
-            <label :for="'approve-' + item.key">{{ quotaFields[item.key].label }}</label>
-            <span class="quota-help">
-              <template v-if="item.baseline != null">原上限 {{ formatQuota(item.key, item.baseline) }} · </template>
-              申请 {{ formatQuota(item.key, item.targetValue) }}
-            </span>
-            <div class="quota-input">
-              <el-input-number :id="'approve-' + item.key" v-model="approvalValues[item.key]"
-                :controls="false" :disabled="active.status === 'PROVISIONING'" />
-              <span class="quota-unit">{{ quotaFields[item.key].unit }}</span>
-            </div>
-          </div>
-        </div>
+        <legend>申请配额</legend>
+        <ul>
+          <li v-for="item in itemsOf(active)" :key="item.key">
+            {{ quotaFields[item.key].label }} ·
+            <template v-if="item.baseline != null">{{ formatQuota(item.key, item.baseline) }} → </template>
+            {{ formatQuota(item.key, item.targetValue) }}
+            <span v-if="active.kind === 'EXPAND'"> · 当前用量 {{ formatQuota(item.key, reviewStat?.[quotaFields[item.key].used]) }} / 当前上限 {{ formatQuota(item.key, reviewStat?.[quotaFields[item.key].hard]) }}</span>
+          </li>
+        </ul>
       </fieldset>
-      <el-input v-model="decision.reason" placeholder="审批意见，驳回时必填" maxlength="1000"/>
+      <el-form v-if="!isRetry" label-position="top" @submit.prevent>
+        <el-form-item :label="approving ? '审批意见（选填）' : '驳回原因'" :required="!approving">
+          <el-input v-model="decision.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit
+            :placeholder="approving ? '填写审批意见' : '请说明驳回原因，供申请人查看'" />
+        </el-form-item>
+      </el-form>
     </template>
-    <template #footer><el-button :loading="pending" :disabled="active?.status === 'PROVISIONING' || !decision.reason.trim()" @click="saveReview(false)">驳回</el-button><el-button type="primary" :loading="pending" :disabled="invalidApproval || (active?.kind === 'OPEN' && !decision.clusterId)" @click="saveReview(true)">批准</el-button></template>
-  </el-dialog>
-  <el-dialog v-model="confirming" :title="deleting ? '删除整个命名空间' : '回收资源 · Pod 归零'" width="540px" append-to-body>
-    <template v-if="impact && recovery"><p>{{ recovery.clusterId }} / <b>{{ recovery.namespace }}</b> · {{ impact.pods }} 个 Pod</p>
-      <p>控制器 {{ impact.workloads.join('、') || '无' }}</p><p>数据卷与回收策略 {{ impact.volumes.join('、') || '无' }}</p>
-      <p>{{ deleting ? '空间内对象将删除，卷数据可能随回收策略删除。请输入空间名称确认。' : '业务将停止，Pod 临时数据将释放。命名空间、工作负载定义与业务 PVC 保留。续期后独立 Pod 和已结束任务需手动重建。' }}</p>
-      <el-input v-if="deleting" v-model="confirmation" :placeholder="recovery.namespace"/>
+    <template #footer>
+      <el-button :disabled="pending" @click="reviewing = false">取消</el-button>
+      <el-button :type="approving ? 'primary' : 'danger'" :loading="pending"
+        :disabled="approving ? (active?.kind === 'OPEN' && !active.clusterId) : !decision.reason.trim()"
+        @click="saveReview">{{ isRetry ? reviewAction : '确认' + reviewAction }}</el-button>
     </template>
-    <template #footer><el-button type="danger" :disabled="deleting && confirmation !== recovery?.namespace" :loading="pending" @click="reclaim">{{ deleting ? '确认删除空间' : '确认归零' }}</el-button></template>
   </el-dialog>
+  <NamespaceRecoveryDialog ref="recoveryDialog" @saved="refresh" />
 </template>
 <style scoped>
 .space-section {
@@ -374,7 +421,7 @@ async function enter(row: NamespaceAllocation) {
 .quota-unit { min-width: 16px; color: var(--text-2); }
 .quota-summary { list-style: none; padding: 0; margin: 4px 0 0; }
 .review-quotas { margin-block: 16px; }
-.quota-review-item { display: grid; gap: 4px; }
+
 @media (max-width: 480px) {
   .quota-grid { grid-template-columns: 1fr; }
 }

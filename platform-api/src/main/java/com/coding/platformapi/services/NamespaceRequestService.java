@@ -22,7 +22,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+
 import java.util.Objects;
 import java.util.Set;
 
@@ -39,10 +39,15 @@ public class NamespaceRequestService {
     private final K8sLifecycleClient lifecycle;
     private final TransactionTemplate transaction;
 
-    public record Review(String id, boolean approve, String clusterId, String reason, BigDecimal approvedValue,
-                         Map<String, BigDecimal> approvedQuotas) {}
+    public record Review(String id, boolean approve, String reason, boolean retry) {}
+
+    public List<NamespaceRequestMapper.ClusterChoice> clusterChoices() {
+        if (auth.hatTenantId() == null) throw new IllegalArgumentException("需要租户身份");
+        return requests.clusterChoices();
+    }
     public record Recovery(String allocationId, String uid, String confirmation) {}
 
+    @Transactional
     public void submit(NamespaceRequest r) {
         String tenant = auth.hatTenantId();
         if (tenant == null || r.getId() == null || !r.getId().matches("[a-zA-Z0-9-]{16,64}")
@@ -52,14 +57,33 @@ public class NamespaceRequestService {
         r.setApplicant(auth.current().getUsername());
         r.setId(java.util.UUID.nameUUIDFromBytes((tenant + "|" + r.getApplicant() + "|" + r.getId())
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+        if (requests.submitted(r.getId()) != null) return;
+        if (r.getSourceRequestId() != null) {
+            var source = requests.lock(r.getSourceRequestId());
+            if (source == null || !tenant.equals(source.getTenantId()) || !r.getApplicant().equals(source.getApplicant())
+                    || !"REJECTED".equals(source.getStatus()) || !Objects.equals(r.getKind(), source.getKind()))
+                throw new IllegalArgumentException("只能根据本人已驳回的申请重新提交");
+        }
+        r.setPreviousExpiresAt(null);
         if (r.getKind() == null || !Set.of("OPEN","EXPAND","RENEW").contains(r.getKind())) throw new IllegalArgumentException("申请类型无效");
         if ("OPEN".equals(r.getKind())) {
             K8sNaming.validateRawName(r.getNamespace(), "", "namespace");
-            r.setClusterId(null);
+            if (r.getClusterId() == null || requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(r.getClusterId())))
+                throw new IllegalArgumentException("请选择已启用的目标集群");
+            namespaces.assertTenantNamespaceName(r.getNamespace());
+            if (!lifecycle.namespaceNameAvailable(r.getClusterId(), r.getNamespace()))
+                throw new IllegalArgumentException("该命名空间名称已占用");
+            if (requests.lockEnabledCluster(r.getClusterId()) == null) throw new IllegalArgumentException("目标集群不可用");
+            String pendingId = requests.openInProgress(r.getClusterId(), r.getNamespace());
+            if (r.getId().equals(pendingId)) return;
+            if (!allocations.selectByClusterAndNs(r.getClusterId(), r.getNamespace()).isEmpty()
+                    || pendingId != null)
+                throw new IllegalArgumentException("该名称已有分配或开通申请，请查看申请记录或更换名称");
             r.setAllocationId(null);
         } else {
             var allocation = allocations.selectByPrimaryKey(r.getAllocationId());
             if (allocation == null || !tenant.equals(allocation.getTenantId())) throw new IllegalArgumentException("空间分配不存在");
+            r.setPreviousExpiresAt(allocation.getExpiresAt());
             r.setNamespace(allocation.getNamespace());
             r.setClusterId(allocation.getClusterId());
             if ("RENEW".equals(r.getKind()) && (allocation.getExpiresAt() == null || r.getExpiresAt() == null ||
@@ -121,80 +145,106 @@ public class NamespaceRequestService {
         return requests.reviewQueue(pendingOnly).stream().map(this::withQuotaItems).toList();
     }
 
-    public void review(Review decision) {
-        requireAdmin();
-        // 先固定开通目标。K8s 开通必须在外层事务之外提交分配记录，崩溃重试也必须命中同一空间。
-        transaction.executeWithoutResult(tx -> {
-            var request = requests.lock(decision.id());
-            if (request == null) throw new IllegalArgumentException("申请不存在");
-            if ("OPEN".equals(request.getKind()) && "PENDING".equals(request.getStatus()) && decision.approve()) {
-                if (decision.clusterId() == null || decision.clusterId().isBlank()) throw new IllegalArgumentException("请选择集群");
-                request.setClusterId(decision.clusterId());
-                approveQuotaItems(withQuotaItems(request), decision);
-                if (request.getExpiresAt() != null && request.getExpiresAt() <= System.currentTimeMillis())
-                    throw new IllegalArgumentException("申请截止时间已过");
-                request.setStatus("PROVISIONING");
-                request.setReviewer(auth.current().getUsername());
-                requests.reviewed(request);
-            }
-        });
-        try {
-            transaction.executeWithoutResult(tx -> applyDecision(decision));
-        } catch (RuntimeException e) {
-            transaction.executeWithoutResult(tx -> {
-                var request = requests.lock(decision.id());
-                if ("PROVISIONING".equals(request.getStatus())) {
-                    if (allocations.selectByPrimaryKey(request.getId()) == null) request.setStatus("PENDING");
-                    String message = Objects.toString(e.getMessage(), "开通执行失败");
-                    request.setReason(message.substring(0, Math.min(990,message.length())));
-                    requests.reviewed(request);
-                }
-            });
-            throw e;
+    @Transactional
+    public NamespaceRequest withdraw(String id) {
+        var r = requests.lock(id);
+        String tenant = auth.hatTenantId();
+        if (r == null || tenant == null || !tenant.equals(r.getTenantId()) || !auth.current().getUsername().equals(r.getApplicant()))
+            throw new IllegalArgumentException("申请不存在");
+        if ("PENDING".equals(r.getStatus())) {
+            r.setStatus("WITHDRAWN");
+            requests.reviewed(r);
         }
+        return withQuotaItems(r);
     }
 
-    private void applyDecision(Review decision) {
-        var r = requests.lock(decision.id());
-        if (r == null) throw new IllegalArgumentException("申请不存在");
-        if (!Set.of("PENDING","PROVISIONING").contains(r.getStatus())) return;
-        if ("PROVISIONING".equals(r.getStatus()) && (!decision.approve() || !Objects.equals(r.getClusterId(), decision.clusterId())))
-            throw new IllegalArgumentException("空间正在开通，请在原集群继续执行");
-        withQuotaItems(r);
-        if (decision.approve() && "PENDING".equals(r.getStatus())) approveQuotaItems(r, decision);
-        r.setReviewer(auth.current().getUsername());
-        r.setReason(decision.reason());
-        if (!decision.approve()) {
-            if (decision.reason() == null || decision.reason().isBlank()) throw new IllegalArgumentException("请填写驳回原因");
-            r.setStatus("REJECTED");
-        } else {
-            PlatformTenantNamespace row;
-            if ("OPEN".equals(r.getKind())) {
-                if (decision.clusterId() == null || decision.clusterId().isBlank()) throw new IllegalArgumentException("请选择目标集群");
-                var create = new AllocationCreateRequest();
-                create.setTenantId(r.getTenantId());
-                create.setNamespace(r.getNamespace());
-                create.setClusterId(r.getClusterId());
-                create.setExpiresAt(r.getExpiresAt());
-                row = allocationService.createForRequest(create, r.getId());
-                r.setClusterId(row.getClusterId());
-                r.setAllocationId(row.getId());
-            } else {
-                row = allocations.lock(r.getAllocationId());
-                if (row == null || !Objects.equals(row.getTenantId(), r.getTenantId())) throw new IllegalArgumentException("原空间分配已失效");
+    public NamespaceRequest review(Review decision) {
+        requireAdmin();
+        String actor = auth.current().getUsername();
+        Integer attempt = transaction.execute(tx -> {
+            var r = requests.lock(decision.id());
+            if (r == null) throw new IllegalArgumentException("申请不存在");
+            if (decision.retry()) {
+                if (!decision.approve() || !executable(r)) return null;
+                r.setExecutionAttempt(r.getExecutionAttempt() + 1);
+                r.setStatus("PROVISIONING");
+                requests.reviewed(r);
+                return r.getExecutionAttempt();
             }
-            if ("RENEW".equals(r.getKind())) {
-                if (r.getExpiresAt() <= System.currentTimeMillis() || row.getExpiresAt() == null || r.getExpiresAt() <= row.getExpiresAt()
-                        || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle()))
-                    throw new IllegalArgumentException("续期目标已变化或正在回收");
-                allocations.renew(row.getId(), r.getExpiresAt(), "ACTIVE".equals(row.getLifecycle()) && !expired(row) ? "ACTIVE" : "RESTORING");
-            } else if (!quotaItems(r).isEmpty()) {
-                if (expired(row) || !"ACTIVE".equals(Objects.requireNonNullElse(row.getLifecycle(), "ACTIVE"))) throw new IllegalArgumentException("分配已到期");
-                applyQuota(r);
+            if (!"PENDING".equals(r.getStatus())) return null;
+            if (!decision.approve() && (decision.reason() == null || decision.reason().isBlank()))
+                throw new IllegalArgumentException("请填写驳回原因");
+            if (decision.reason() != null && decision.reason().length() > 1000)
+                throw new IllegalArgumentException("审批意见不能超过 1000 字");
+            if (decision.approve()) {
+                if ("OPEN".equals(r.getKind()) && (r.getClusterId() == null || r.getClusterId().isBlank()))
+                    throw new IllegalArgumentException("旧申请缺少目标集群，请驳回后由申请人重新提交");
+                if (r.getExpiresAt() != null && r.getExpiresAt() <= System.currentTimeMillis())
+                    throw new IllegalArgumentException("申请截止时间已过");
+                approveQuotaItems(withQuotaItems(r));
             }
-            r.setStatus("APPROVED");
+            r.setExecutionAttempt(decision.approve() ? 1 : 0);
+            r.setReviewedAt(new java.util.Date());
+            r.setReviewer(actor);
+            r.setReason(decision.reason());
+            r.setStatus(decision.approve() ? "PROVISIONING" : "REJECTED");
+            requests.reviewed(r);
+            return decision.approve() ? r.getExecutionAttempt() : null;
+        });
+        if (attempt != null) {
+            try {
+                transaction.executeWithoutResult(tx -> {
+                    var r = requests.lock(decision.id());
+                    if (!executable(r) || r.getExecutionAttempt() != attempt) return;
+                    applyApproved(withQuotaItems(r));
+                    r.setStatus("APPROVED");
+                    r.setExecutor(actor);
+                    r.setExecutionError(null);
+                    requests.reviewed(r);
+                });
+            } catch (RuntimeException failure) {
+                transaction.executeWithoutResult(tx -> {
+                    var r = requests.lock(decision.id());
+                    if (!executable(r) || r.getExecutionAttempt() != attempt) return;
+                    r.setStatus("EXEC_FAILED");
+                    r.setExecutor(actor);
+                    String message = Objects.toString(failure.getMessage(), "执行失败");
+                    r.setExecutionError(message.substring(0, Math.min(1000, message.length())));
+                    requests.reviewed(r);
+                });
+            }
         }
-        requests.reviewed(r);
+        return transaction.execute(tx -> withQuotaItems(requests.lock(decision.id())));
+    }
+
+    private boolean executable(NamespaceRequest r) {
+        return Set.of("PROVISIONING", "EXEC_FAILED").contains(r.getStatus());
+    }
+
+    private void applyApproved(NamespaceRequest r) {
+        PlatformTenantNamespace row;
+        if ("OPEN".equals(r.getKind())) {
+            var create = new AllocationCreateRequest();
+            create.setTenantId(r.getTenantId());
+            create.setNamespace(r.getNamespace());
+            create.setClusterId(r.getClusterId());
+            create.setExpiresAt(r.getExpiresAt());
+            row = allocationService.createForRequest(create, r.getId());
+            r.setClusterId(row.getClusterId());
+            r.setAllocationId(row.getId());
+        } else {
+            row = allocations.lock(r.getAllocationId());
+            if (row == null || !Objects.equals(row.getTenantId(), r.getTenantId())) throw new IllegalArgumentException("原空间分配已失效");
+        }
+        if ("RENEW".equals(r.getKind())) {
+            if (r.getExpiresAt() <= System.currentTimeMillis() || row.getExpiresAt() == null || r.getExpiresAt() <= row.getExpiresAt()
+                    || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle()))
+                throw new IllegalArgumentException("续期目标已变化或正在回收");
+            allocations.renew(row.getId(), r.getExpiresAt(), "ACTIVE".equals(row.getLifecycle()) && !expired(row) ? "ACTIVE" : "RESTORING");
+        } else if (!quotaItems(r).isEmpty()) {
+            if (expired(row) || !"ACTIVE".equals(Objects.requireNonNullElse(row.getLifecycle(), "ACTIVE"))) throw new IllegalArgumentException("分配已到期");
+            applyQuota(r);
+        }
     }
 
     private NamespaceRequest withQuotaItems(NamespaceRequest request) {
@@ -210,20 +260,9 @@ public class NamespaceRequestService {
                 request.getTargetValue(), request.getApprovedValue()));
     }
 
-    private void approveQuotaItems(NamespaceRequest request, Review decision) {
-        var items = quotaItems(request);
-        var values = decision.approvedQuotas() == null ? Map.<String, BigDecimal>of() : decision.approvedQuotas();
-        if (values.keySet().stream().anyMatch(key -> items.stream().noneMatch(item -> item.key().equals(key))))
-            throw new IllegalArgumentException("审批包含未申请的配额项");
-        var approved = items.stream().map(item -> {
-            BigDecimal value = values.get(item.key());
-            if (value == null && request.getQuotaItems() == null) value = decision.approvedValue();
-            if (value == null) value = item.targetValue();
-            validateAmount(item.key(), value);
-            if (value.compareTo(item.targetValue()) > 0 || (item.baseline() != null && value.compareTo(item.baseline()) <= 0))
-                throw new IllegalArgumentException("批准总量超出申请范围：" + item.key());
-            return new QuotaItem(item.key(), item.baseline(), item.targetValue(), value);
-        }).toList();
+    static void approveQuotaItems(NamespaceRequest request) {
+        var approved = quotaItems(request).stream().map(item ->
+                new QuotaItem(item.key(), item.baseline(), item.targetValue(), item.targetValue())).toList();
         if (request.getQuotaItems() != null) {
             request.setQuotaItems(approved);
             request.setQuotaItemsJson(JSON.writeValueAsString(approved));
@@ -281,19 +320,37 @@ public class NamespaceRequestService {
         if (!auth.isPlatformSide()) throw new IllegalArgumentException("需要平台管理员权限");
     }
 
+    public List<NamespaceRequestMapper.RecoveryRow> recoveryQueue() {
+        requireAdmin();
+        return requests.recoveryQueue();
+    }
+
     public NamespaceRecoveryPreview preview(Recovery request) {
         requireAdmin();
         var row = allocations.selectByPrimaryKey(request.allocationId());
-        if (row == null || !expired(row) || !Set.of("EXPIRED","STOPPED").contains(row.getLifecycle()))
+        if (row == null || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle()))
             throw new IllegalArgumentException("该分配尚未进入待回收状态");
         if (Set.of("default","platform-system").contains(row.getNamespace())) throw new IllegalArgumentException("系统空间受保护");
         if (allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace()).stream()
                 .anyMatch(other -> !row.getId().equals(other.getId())))
             throw new IllegalArgumentException("空间还有其他分配，需先核对归属");
+        namespaces.assertTenantNamespaceName(row.getNamespace());
         namespaces.requireEditable(row.getClusterId(), row.getNamespace());
         var preview = lifecycle.recoveryPreview(row.getClusterId(), row.getNamespace());
-        if (!preview.uid().equals(row.getNamespaceUid())) throw new IllegalArgumentException("空间 UID 已改变");
+        boolean legacy = "ACTIVE".equals(row.getLifecycle()) && row.getExpiresAt() == null && row.getNamespaceUid() == null;
+        if (preview.uid() == null || preview.uid().isBlank() || (!legacy && !preview.uid().equals(row.getNamespaceUid()))) throw new IllegalArgumentException("空间 UID 已改变");
         return preview;
+    }
+
+    @Transactional
+    public void restore(Recovery request) {
+        requireAdmin();
+        var row = allocations.lock(request.allocationId());
+        if (row == null || !"STOPPED".equals(row.getLifecycle()) || expired(row))
+            throw new IllegalArgumentException("仅可恢复仍在有效期内且已停止的空间");
+        var impact = preview(request);
+        if (!impact.uid().equals(request.uid())) throw new IllegalArgumentException("请重新预览空间");
+        allocations.transition(row.getId(), "RESTORING", null);
     }
 
     @Transactional
@@ -302,9 +359,13 @@ public class NamespaceRequestService {
         var row = allocations.lock(request.allocationId());
         if (row == null) throw new IllegalArgumentException("分配不存在");
         var preview = preview(request);
-        if (!preview.uid().equals(request.uid()) || (delete && !row.getNamespace().equals(request.confirmation())))
+        if (delete && (!expired(row) || !Set.of("EXPIRED","STOPPED").contains(row.getLifecycle())))
+            throw new IllegalArgumentException("仅可删除已到期并进入回收状态的空间");
+        boolean manual = "ACTIVE".equals(row.getLifecycle());
+        if (!preview.uid().equals(request.uid()) || ((delete || manual) && !row.getNamespace().equals(request.confirmation())))
             throw new IllegalArgumentException("请重新预览并确认空间");
         if (!delete && "STOPPED".equals(row.getLifecycle())) return;
+        if (manual && row.getNamespaceUid() == null) allocations.bindUid(row.getId(), preview.uid());
         allocations.transition(row.getId(), delete ? "DELETING" : "STOPPING", null);
     }
 }

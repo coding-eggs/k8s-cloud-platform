@@ -432,6 +432,9 @@ export interface WaypointRef {
 
 /** 命名空间视图（K8s 命名空间 + 分配信息合并，api 侧加工） */
 export interface NamespaceView {
+  allocationId?: string
+  allocationLifecycle?: string
+  allocationExpiresAt?: number | null
   name: string
   phase?: string | null
   creationTimestamp?: string | null

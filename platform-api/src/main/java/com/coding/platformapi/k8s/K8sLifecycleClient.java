@@ -105,6 +105,19 @@ public class K8sLifecycleClient {
         gateway.exchange(HttpMethod.POST, "/namespace/create", null, req, gateway.responseType(Void.class));
     }
 
+    public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
+        record Request(String clusterId, String namespace, String requestId, String expectedUid) {}
+        return gateway.exchange(HttpMethod.POST, "/namespace/create-for-request", null,
+                new Request(clusterId, namespace, requestId, expectedUid), gateway.responseType(String.class));
+    }
+
+    public boolean namespaceNameAvailable(String clusterId, String namespace) {
+        var req = new AdminNamespaceKeyRequest();
+        req.setClusterId(clusterId);
+        req.setNamespace(namespace);
+        return Boolean.TRUE.equals(gateway.exchange(HttpMethod.POST, "/namespace-availability", null, req, gateway.responseType(Boolean.class)));
+    }
+
     public String namespaceUid(String clusterId, String namespace) {
         AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);

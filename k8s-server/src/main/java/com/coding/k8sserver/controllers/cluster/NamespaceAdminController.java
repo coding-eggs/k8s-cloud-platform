@@ -43,6 +43,13 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>(provisioning.recoveryPreview(req.getClusterId(), req.getNamespace()));
     }
 
+    public record RequestNamespace(String clusterId, String namespace, String requestId, String expectedUid) {}
+
+    @PostMapping("/create-for-request")
+    public ResponseData<String> createForRequest(@RequestBody RequestNamespace req) {
+        return new ResponseData<>(provisioning.ensureRequestedNamespace(req.clusterId(), req.namespace(), req.requestId(), req.expectedUid()));
+    }
+
     @PostMapping("/create")
     @Operation(summary = "创建命名空间（幂等）", description = "不存在则创建并打 managed-by 标签；已存在直接返回")
     public ResponseData<Void> create(@RequestBody AdminNamespaceKeyRequest req) {

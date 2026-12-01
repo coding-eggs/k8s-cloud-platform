@@ -89,19 +89,17 @@ public class NamespaceRecoveryWorker {
             throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
         var tenant = tenants.selectByPrimaryKey(row.getTenantId());
         String sa = K8sNaming.tenantServiceAccount(tenant.getServiceAccount());
+        if ("STOPPING".equals(state)) checkExclusive(row);
+        if ("ACTIVE".equals(state) || "STOPPING".equals(state)) {
+            var binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
+            if (binding != null) {
+                client.resource(binding).lockResourceVersion(binding.getMetadata().getResourceVersion()).delete();
+                return;
+            }
+        }
         switch (state) {
-            case "ACTIVE" -> {
-                var binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
-                if (binding != null) {
-                    client.resource(binding).lockResourceVersion(binding.getMetadata().getResourceVersion()).delete();
-                    return;
-                }
-                allocations.transition(row.getId(), "EXPIRED", null);
-            }
-            case "STOPPING" -> {
-                checkExclusive(row);
-                stopPods(row, client, ns);
-            }
+            case "ACTIVE" -> allocations.transition(row.getId(), "EXPIRED", null);
+            case "STOPPING" -> stopPods(row, client, ns);
             case "DELETING" -> {
                 checkExclusive(row);
                 if (live.getMetadata().getDeletionTimestamp() == null)

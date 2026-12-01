@@ -27,6 +27,9 @@ public class NamespaceView {
 
     @Schema(description = "已分配租户名；null = 未分配")
     private String allocatedTenantName;
+    private String allocationId;
+    private String allocationLifecycle;
+    private Long allocationExpiresAt;
 
     @Schema(description = "描述（metadata.annotations[\"description\"]）")
     private String description;

@@ -69,9 +69,9 @@
     order by tenant_id
   </select>
   <insert id="insert" parameterType="com.coding.data.models.auth.PlatformTenantNamespace">
-    insert into platform_tenant_namespace (id, tenant_id, cluster_id, `namespace`, role_template_id, expires_at)
+    insert into platform_tenant_namespace (id, tenant_id, cluster_id, `namespace`, role_template_id, expires_at, namespace_uid)
     values (#{id,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
-      #{namespace,jdbcType=VARCHAR}, #{roleTemplateId,jdbcType=VARCHAR}, #{expiresAt,jdbcType=BIGINT})
+      #{namespace,jdbcType=VARCHAR}, #{roleTemplateId,jdbcType=VARCHAR}, #{expiresAt,jdbcType=BIGINT}, #{namespaceUid,jdbcType=VARCHAR})
   </insert>
   <delete id="deleteByPrimaryKey" parameterType="java.lang.String">
     delete from platform_tenant_namespace

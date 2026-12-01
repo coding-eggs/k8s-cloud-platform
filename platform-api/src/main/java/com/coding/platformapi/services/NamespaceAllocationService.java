@@ -55,11 +55,15 @@ public class NamespaceAllocationService {
     }
 
     public PlatformTenantNamespace create(AllocationCreateRequest req) {
-        return createForRequest(req, ULIDGenerator.generateULID());
+        return allocate(req, ULIDGenerator.generateULID(), false);
     }
 
     @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createForRequest(AllocationCreateRequest req, String allocationId) {
+        return allocate(req, allocationId, true);
+    }
+
+    private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested) {
         PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
         requireEnabledCluster(req.getClusterId());
         PlatformRbacTemplate template = resolveTemplate(req.getRoleTemplateId());
@@ -88,12 +92,19 @@ public class NamespaceAllocationService {
         row.setNamespace(req.getNamespace());
         row.setRoleTemplateId(template.getId());
         row.setExpiresAt(req.getExpiresAt());
+        if (requested) {
+            namespaceService.assertTenantNamespaceName(req.getNamespace());
+            String uid = adminClient.ensureRequestedNamespace(req.getClusterId(), req.getNamespace(), allocationId, row.getNamespaceUid());
+            if (uid == null || uid.isBlank()) throw new IllegalStateException("无法确认申请创建的命名空间 UID");
+            row.setNamespaceUid(uid);
+        }
         if (!resuming) allocationMapper.insert(row);
+        if (requested && resuming) allocationMapper.bindUid(allocationId, row.getNamespaceUid());
 
         try {
             // K8s 侧四步（幂等；命名 / 构造规则在本侧，k8s-server 只执行单点动作）
             if (row.getNamespaceUid() == null) adminClient.ensureNamespace(req.getClusterId(), req.getNamespace());
-            if (req.getExpiresAt() != null) {
+            if (!requested) {
                 String uid = adminClient.namespaceUid(req.getClusterId(), req.getNamespace());
                 if (uid == null || uid.isBlank()) throw new IllegalStateException("无法确认命名空间 UID");
                 if (row.getNamespaceUid() != null && !uid.equals(row.getNamespaceUid()))
