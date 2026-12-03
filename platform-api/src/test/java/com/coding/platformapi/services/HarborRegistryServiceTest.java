@@ -10,10 +10,12 @@ import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.platformapi.registry.HarborAdminClient;
+import com.coding.platformapi.registry.HarborProjectLock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,16 +39,20 @@ class HarborRegistryServiceTest {
     private final HarborAdminClient harbor = mock(HarborAdminClient.class);
     /** robot 轮换后的拉取凭据重下发：这些用例只关心 Harbor 侧，重下发本身在它自己的测试里钉 */
     private final RegistryPullSecretService pullSecrets = mock(RegistryPullSecretService.class);
+    private final HarborProjectLock locks = mock(HarborProjectLock.class);
 
     private HarborRegistryService svc;
 
     @BeforeEach
     void setUp() {
         // 安装快照的解析已移到 HarborInstallLocator；这里仍用同一个 operations 桩喂它
+        when(locks.withLock(anyString(), anyString(), any())).thenAnswer(invocation ->
+                invocation.getArgument(2, Supplier.class).get());
         svc = new HarborRegistryService(tenants, projects, credentials, credentialService,
                 components, provisioning,
                 new com.coding.platformapi.registry.HarborInstallLocator(operations, provisioning),
-                harbor, pullSecrets);
+                harbor, pullSecrets, locks);
+        when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(tenant("tenant-1", "acme"));
         when(operations.selectLatestSuccess("c1", "harbor")).thenReturn(successOperation());
         K8sCluster cluster = new K8sCluster();
         cluster.setClusterId("c1");
@@ -85,6 +91,35 @@ class HarborRegistryServiceTest {
                 eq("http://harbor.example.com"),
                 eq("tenant-1"), eq("robot$t-acme+ci"), eq("s3cr3t"), anyString());
         verify(projects).insert(any());
+    }
+
+    @Test
+    void deletedTenantIsNotProvisionedFromAnEarlierFullSyncList() {
+        when(tenants.listAll()).thenReturn(List.of(tenant("tenant-1", "acme")));
+        when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(null);
+        var result = svc.ensureAll("c1");
+
+        assertThat(result.items()).extracting(HarborRegistryService.SyncItem::status)
+                .containsExactly("READY", "SKIPPED");
+        verify(projects).deleteById(anyString());
+        verify(harbor, never()).ensureProject(anyString(), anyString(), anyString(), eq("t-acme"));
+    }
+
+    @Test
+    void oneBusyProjectDoesNotBlockOtherClusterCredentialStatusSync() {
+        var first = platformRow();
+        first.setProjectName("t-acme");
+        var second = platformRow();
+        second.setClusterId("c2");
+        second.setProjectName("t-acme");
+        when(projects.selectByTenant("tenant-1")).thenReturn(List.of(first, second));
+        org.mockito.Mockito.doThrow(new IllegalStateException("lock unavailable"))
+                .when(locks).withLock(eq("c1"), eq("t-acme"), any());
+
+        svc.onTenantStatusChanged("tenant-1");
+
+        verify(credentials, never()).syncManagedProjectStatus("tenant-1", "Harbor t-acme@c1");
+        verify(credentials).syncManagedProjectStatus("tenant-1", "Harbor t-acme@c2");
     }
 
     @Test

@@ -4,7 +4,6 @@ import com.coding.data.models.system.PlatformAppDependency;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
-import java.util.Date;
 import java.util.List;
 
 /** 应用的依赖（表 platform_app_dependency）。 */
@@ -12,6 +11,8 @@ import java.util.List;
 public interface PlatformAppDependencyMapper {
 
     List<PlatformAppDependency> selectByApp(@Param("appId") String appId);
+
+    List<PlatformAppDependency> selectByAppForUpdate(@Param("appId") String appId);
 
     PlatformAppDependency selectByKey(@Param("appId") String appId, @Param("depKey") String depKey);
 
@@ -25,13 +26,14 @@ public interface PlatformAppDependencyMapper {
      * 初始化开始：把状态置 RUNNING 并清掉上次日志（updateById 不能置空列，所以单独一条）。
      * 已经是 RUNNING 时返回 0，调用方据此拒绝并发执行。
      */
-    int startInit(@Param("id") Long id, @Param("now") Date now);
+    int startInit(@Param("id") Long id, @Param("attempt") String attempt);
 
-    /** 初始化结束（只在仍是 RUNNING 时生效）；hash 为空表示保留上次成功的摘要。 */
-    int finishInit(@Param("id") Long id, @Param("status") String status, @Param("hash") String hash,
-                   @Param("log") String log, @Param("now") Date now);
+    /** 出队时一次性领取自己的任务，刷新执行超时的起点。 */
+    int claimQueuedInit(@Param("id") Long id, @Param("queued") String queued, @Param("attempt") String attempt);
 
-    /** 把 RUNNING 的初始化置 FAILED；before 非空时只处理 updated_at 早于它的（定时清扫用）。 */
-    int failRunningInit(@Param("message") String message, @Param("before") Date before,
-                        @Param("now") Date now);
+    /** 仅当前尝试可写回；hash 为空时保留上次成功的摘要。 */
+    int finishInit(@Param("id") Long id, @Param("attempt") String attempt, @Param("status") String status,
+                   @Param("hash") String hash, @Param("log") String log);
+
+    int failStaleInit(@Param("message") String message);
 }

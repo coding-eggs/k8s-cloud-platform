@@ -59,7 +59,7 @@ class PipelineArchiveServiceTest {
 
     @Test
     void parallelImageResultsAreArchivedWithTheirOwnNodesAndDigests() {
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
         var first = new com.coding.common.models.pipeline.PipelineImageArtifact("one","r/a:release","sha256:" + "a".repeat(64));
         var second = new com.coding.common.models.pipeline.PipelineImageArtifact("two","r/b:release","sha256:" + "b".repeat(64));
         svc.persist(snapshot("SUCCEEDED",new PipelineRunSnapshotDTO.StepLog("one","SUCCEEDED","",false,0,first),
@@ -73,7 +73,7 @@ class PipelineArchiveServiceTest {
 
     @Test
     void aTerminatedSnapshotWritesTheLogsThenTheRunStatus() {
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5), step("build", "world", false, 5)));
 
@@ -100,7 +100,7 @@ class PipelineArchiveServiceTest {
         //    例如 "must specify limits.cpu for: place-scripts,prepare,step-clone; ..." 四段重复），
         //    列的宽度已放大。截断线要跟着列走 —— 否则用户看到的报错又断在半句话上
         //    （真撞到过：结尾是 `limits.memor…`）。
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
         String longReason = "failed to create task run pod \"x\": ".repeat(10) + "结尾";
 
         svc.persist(snapshotWithReason(longReason));
@@ -114,7 +114,7 @@ class PipelineArchiveServiceTest {
     void aReasonLongerThanTheColumnIsClippedSoTheArchiveStillLands() {
         // ⚠️ 列不是无限的：超长在 MySQL 严格模式下是 SQLException，而「落库失败 = 对象不删」——
         //    那会让台账一直重试、集群里那条运行永远留着。所以宁可截断。
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persist(snapshotWithReason("x".repeat(2000)));
 
@@ -126,7 +126,7 @@ class PipelineArchiveServiceTest {
     @Test
     void theYamlOfWhatActuallyRanIsStoredWithTheRun() {        // ⭐ 运行详情的 YAML 面板读的就是它。**必须在这一刻写** ——
         // 紧跟着对象就被删了，之后拿画布重渲染只会得到一份当年没跑过的东西
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5)));
 
@@ -141,7 +141,7 @@ class PipelineArchiveServiceTest {
         // 调用方据此回 200，k8s-server 才会去删对象；抛了就变成「库写好了但对象永远删不掉」。
         PlatformPipelineRun done = running();
         done.setStatus("SUCCEEDED");
-        when(runMapper.selectByRunName("r1")).thenReturn(done);
+        when(runMapper.lockForArchive("r1")).thenReturn(done);
 
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5)));
 
@@ -151,7 +151,7 @@ class PipelineArchiveServiceTest {
 
     @Test
     void aRunThatIsNotOursIsSkippedNotInvented() {
-        when(runMapper.selectByRunName("r1")).thenReturn(null);
+        when(runMapper.lockForArchive("r1")).thenReturn(null);
 
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5)));
 
@@ -163,7 +163,7 @@ class PipelineArchiveServiceTest {
     void aSnapshotThatStillSaysRunningIsRefusedSoItIsNotAcked() {
         // 防御：真到了这里说明对方的判断有误 —— **不 ack**，让它留着对象与 Pod（那份日志还在），
         // 比删掉之后再想找回日志要好
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         assertThatThrownBy(() -> svc.persist(snapshot("RUNNING", step("clone", "x", false, 1))))
                 .isInstanceOf(CloudPlatformException.class);
@@ -174,7 +174,7 @@ class PipelineArchiveServiceTest {
     @Test
     void truncationIsCarriedThroughFromTheSnapshot() {
         // 截断是 k8s-server 在 API 侧做的，平台只负责照实记下来
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persist(snapshot("SUCCEEDED", step("build", "x", true, 2_000_000)));
 
@@ -187,7 +187,7 @@ class PipelineArchiveServiceTest {
     @Test
     void aNodeWithNoLogWritesNoRow() {
         // 「没有日志」与「日志是空的」不是一回事
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persist(snapshot("FAILED", step("build", "", false, 0)));
 
@@ -204,7 +204,7 @@ class PipelineArchiveServiceTest {
     void persistLogsWritesTheGrabbedLogsAndLeavesTheRunRunning() {
         // ⭐ 取消路径：这一刻对象**还在跑**，快照状态就是 RUNNING ——
         //    日志照存，但那行**不能结案**（还没终结，状态/时间/steps_json/YAML 都归后续的终止事件）
-        when(runMapper.selectByRunName("r1")).thenReturn(running());
+        when(runMapper.lockForArchive("r1")).thenReturn(running());
 
         svc.persistLogs(grabbed());
 
@@ -223,7 +223,7 @@ class PipelineArchiveServiceTest {
         // 否则一份还没跑完的日志会盖掉结案时那份完整的（ON DUPLICATE KEY 是无条件覆写）
         PlatformPipelineRun done = running();
         done.setStatus("SUCCEEDED");
-        when(runMapper.selectByRunName("r1")).thenReturn(done);
+        when(runMapper.lockForArchive("r1")).thenReturn(done);
 
         svc.persistLogs(grabbed());
 
@@ -233,7 +233,7 @@ class PipelineArchiveServiceTest {
 
     @Test
     void persistLogsOfARunThatIsNotOursIsSkippedNotInvented() {
-        when(runMapper.selectByRunName("r1")).thenReturn(null);
+        when(runMapper.lockForArchive("r1")).thenReturn(null);
 
         svc.persistLogs(grabbed());
 

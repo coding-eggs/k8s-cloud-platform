@@ -47,12 +47,12 @@ public interface PlatformCredentialMapper {
                            @Param("error") String error,
                            @Param("at") Date at);
 
-    /** 租户停用/启用时跟随：只动该租户的 Harbor 自动凭据 */
-    int updateEnabledByTenantAndSource(@Param("tenantId") String tenantId,
-                                       @Param("source") String source,
-                                       @Param("enabled") int enabled);
+    int syncManagedProjectStatus(@Param("tenantId") String tenantId, @Param("name") String name);
 
-    /** 删租户时回收它名下的 Harbor 自动凭据 */
-    int deleteByTenantAndSource(@Param("tenantId") String tenantId,
-                                @Param("source") String source);
+    int deleteManagedProjectCredential(@Param("tenantId") String tenantId, @Param("name") String name);
+
+    /** 兼容旧同步失败后没有项目台账的托管凭据。 */
+    int syncUnlinkedHarborCredentialStatus(@Param("tenantId") String tenantId);
+
+    int deleteUnlinkedHarborCredentials(@Param("tenantId") String tenantId);
 }

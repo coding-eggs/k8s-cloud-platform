@@ -96,7 +96,7 @@ platform-api ──HTTP（原样透传用户的 Authorization 头）──► k8
 - `refreshCapability` —— `getApiGroups()` 探测 → `{group: [versions]}`（先 evict admin client 保证用最新 kubeconfig 重建）
 - `provisionCluster` —— 建 `platform-system` 命名空间 + 全部启用租户 SA + 全部模板 ClusterRole
 - `ensureNamespace` / `ensureTenantSa` / `syncTemplateClusterRole` / `cleanupTenant`
-- `evictClient` —— 失效某集群的 admin 与派生的全部 tenant client（kubeconfig 变更 / 禁用 / 删除后调用）
+- `evictClient` 立即回收当前执行面副本上该集群的管理员和租户连接。其他副本在下次获取连接时按数据库中的启停状态和配置版本判断是否重建。仅有长连接的空闲副本在下一轮集群探活时回收旧连接。轮换可能中断已有终端和 Watch，已提交到 Kubernetes 的操作仍然生效。
 
 ### 2.5 集群探活（`KubernetesClientFactory.probeAllClusters` + `ClusterAvailabilityProber`）
 
@@ -202,7 +202,7 @@ k8s-server/src/main/java/com/coding/k8sserver/
 
 | 层 | 位置 | 职责 |
 |----|------|------|
-| **factory** | `KubernetesClientFactory` | 客户端缓存与构造。`adminClientCache` 按 clusterId；`tenantClientCache` 按 `(clusterId, tenantId)`。租户 client 由 admin client 创建 SA token 并做 TokenRequest 换取，受 K8s RBAC 限制。**kubeconfig 解密收敛在这里**（AES）。启动不预建 client（`get*Client` 冷启动），`@PostConstruct` 只探活一轮（见 §2.5） |
+| **factory** | `KubernetesClientFactory` | 按集群和连接配置版本缓存管理员 client 及其派生的租户 client。租户 client 使用 TokenRequest 获取 SA token，受 Kubernetes RBAC 限制。工厂负责 kubeconfig 解密，首次访问时构建 client。启动探活见 §2.5。 |
 | | `KubernetesOperationsFactory` | 按 `ResourceType` 直接 `new` 出对应 operation；三个 getter 决定 client：`getNamespacedOperation`（tenant）、`getAdminNamespacedOperation`（admin）、`getClusterOperation`（admin）。跨版本字段发散的资源（HPA/Ingress/CRD/…）按**集群 capability** 分派 converter，目前仅 HPA 落地。L4 路由（TCP/TLS/UDPRoute）按集群是否支持 Gateway API v1 分派版本 |
 | **operations** | `NamespacedOperations` / `ClusterOperations` / `ResourceOperations` | 六操作 + `listAll`；`ServerSideApply` 统一承担写路径（SSA） |
 | **converter** | `converter/impl/**` | K8s 对象 ⇄ 平台 DTO 的双向映射（DTO 定义在 `platform-common` 的 `models/k8s/dto`） |

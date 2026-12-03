@@ -70,7 +70,7 @@ public class PipelineArchiveService {
      */
     @Transactional
     public void persistLogs(PipelineRunSnapshotDTO snapshot) {
-        PlatformPipelineRun row = runMapper.selectByRunName(snapshot.runName());
+        PlatformPipelineRun row = runMapper.lockForArchive(snapshot.runName());
         if (row == null) {
             // 同 persist：不是平台发起的运行（或保留清理已经把它删了）—— 没有可挂的行
             log.warn("抢抓日志时库里没有这条运行（跳过落库）：{}", snapshot.runName());
@@ -90,18 +90,20 @@ public class PipelineArchiveService {
      *
      * <p>⚠️ 已归档时**返回正常**（而不是抛）—— 调用方据此才去删对象。
      * 这里如果抛，就变成「库早就写好了，但对象永远删不掉」。
+     *
+     * @return 已入库的终态，供调用方处理工作区；没有运行记录时沿用快照状态。
      */
     @Transactional
-    public void persist(PipelineRunSnapshotDTO snapshot) {
-        PlatformPipelineRun row = runMapper.selectByRunName(snapshot.runName());
+    public String persist(PipelineRunSnapshotDTO snapshot) {
+        PlatformPipelineRun row = runMapper.lockForArchive(snapshot.runName());
         if (row == null) {
             // 不是平台发起的运行（或保留清理已经把它删了）—— 落不了库，但对象该由调用方删
             log.warn("归档时库里没有这条运行（跳过落库，对象照删）：{}", snapshot.runName());
-            return;
+            return snapshot.status();
         }
         if (!"RUNNING".equals(row.getStatus())) {
             log.debug("这条运行已经归档过了，跳过落库：{}", snapshot.runName());
-            return;
+            return row.getStatus();
         }
         if ("RUNNING".equals(snapshot.status())) {
             // 防御：只在终结（或平台判超时）时才抓快照。真到了这里说明判断有误 ——
@@ -127,6 +129,7 @@ public class PipelineArchiveService {
         // YAML 是**归档这一刻**才拿得到的东西（对象马上就被删了），所以它跟着这次回写一起进去
         row.setRunYaml(snapshot.runYaml());
         runMapper.update(row);
+        return row.getStatus();
     }
 
     /**

@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -78,8 +79,6 @@ public class AppDependencyService {
     private static final long CREATE_IN_FLIGHT_MILLIS = 5 * 60 * 1000L;
     private static final int LOG_MAX = 20_000;
     private static final int LOG_VIEW = 4_000;
-    /** 初始化最长约 10 分钟，再留 5 分钟余量：超过 15 分钟还是 RUNNING 的一定是丢了 worker。 */
-    private static final long STALE_MILLIS = 15 * 60 * 1000L;
 
     private final PlatformApplicationMapper apps;
     private final PlatformAppServiceMapper services;
@@ -120,7 +119,7 @@ public class AppDependencyService {
     @jakarta.annotation.PreDestroy
     void shutdown() {
         if (ownedPool != null) {
-            // 正在跑的初始化会被打断；遗留的 RUNNING 由下次启动的 recoverInterrupted 置失败
+            // 中断后遗留的尝试由任一实例的超时清扫回收。
             ownedPool.shutdownNow();
         }
     }
@@ -739,30 +738,34 @@ public class AppDependencyService {
         ensureMirrorSecrets(app, Set.of(row.getDepKey()));
         AppInitRequestDTO dto = buildInitRequest(app, row, inst.getCode(), payload, info, indexPath);
         String hash = sha256(payload);
-        if (dependencies.startInit(row.getId(), new Date()) == 0) {
+        String queued = UUID.randomUUID().toString();
+        if (dependencies.startInit(row.getId(), queued) == 0) {
             throw error("依赖 " + row.getDepKey() + " 正在初始化，请等它结束");
         }
         try {
             initExecutor.execute(() -> K8sServerGateway.runAs(authorization,
-                    () -> runInit(row.getId(), dto, hash)));
+                    () -> runInit(row.getId(), queued, dto, hash)));
         } catch (RejectedExecutionException e) {
-            dependencies.finishInit(row.getId(), "FAILED", null, "初始化任务过多，未能提交", new Date());
+            dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务过多，未能提交");
             throw error("当前初始化任务过多，请稍后再试");
         } catch (RuntimeException e) {
-            dependencies.finishInit(row.getId(), "FAILED", null, "初始化任务提交失败：" + e.getMessage(), new Date());
+            dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务提交失败：" + e.getMessage());
             throw e;
         }
     }
 
-    private void runInit(Long id, AppInitRequestDTO dto, String hash) {
+    private void runInit(Long id, String queued, AppInitRequestDTO dto, String hash) {
+        String attempt = UUID.randomUUID().toString();
+        if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
+            return;
+        }
         try {
             AppInitResultDTO result = client.init(dto);
             boolean ok = result != null && result.isOk();
-            dependencies.finishInit(id, ok ? "SUCCESS" : "FAILED", ok ? hash : null,
-                    cap(initLog(result)), new Date());
+            dependencies.finishInit(id, attempt, ok ? "SUCCESS" : "FAILED", ok ? hash : null, cap(initLog(result)));
         } catch (RuntimeException e) {
             log.warn("依赖初始化失败 dep={}", id, e);
-            dependencies.finishInit(id, "FAILED", null, cap("初始化失败：" + e.getMessage()), new Date());
+            dependencies.finishInit(id, attempt, "FAILED", null, cap("初始化失败：" + e.getMessage()));
         }
     }
 
@@ -822,18 +825,12 @@ public class AppDependencyService {
         return (base + suffix).replaceAll("-+$", "");
     }
 
-    /** 重启后线程已死：把遗留的 RUNNING 置失败，用户可重新执行。 */
+    /** 副本启动与定时清扫只回收过期尝试，集群脚本可能已执行，需先核实结果。 */
     @org.springframework.context.event.EventListener(
             org.springframework.boot.context.event.ApplicationReadyEvent.class)
-    public void recoverInterrupted() {
-        dependencies.failRunningInit("平台重启，初始化被中断，请重新执行", null, new Date());
-    }
-
-    /** 运行期兜底：超过 15 分钟仍是 RUNNING 的（worker 丢失）置失败。 */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${platform.app.init.sweep-interval:5m}")
     public void sweepStaleInit() {
-        dependencies.failRunningInit("初始化超时未结束，已置为失败，请重新执行",
-                new Date(System.currentTimeMillis() - STALE_MILLIS), new Date());
+        dependencies.failStaleInit("初始化超时未取得结果，请核实实例状态后决定是否重新执行");
     }
 
     // ================================================================== 小工具

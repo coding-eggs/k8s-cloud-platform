@@ -7,10 +7,12 @@ import { useRouter } from 'vue-router'
 import { clusterApi } from '@/api'
 import type { K8sCluster } from '@/types'
 import { fmtDate } from '@/utils/format'
+import ClusterComparisonDialog from '@/components/cluster/ClusterComparisonDialog.vue'
 
 const router = useRouter()
 const loading = ref(false)
 const list = ref<K8sCluster[]>([])
+const comparing = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -245,6 +247,7 @@ usePaletteAction({
     <div class="toolbar">
       <el-button type="primary" @click="openCreate">接入集群</el-button>
       <el-button type="primary" plain @click="router.push('/clusters/new')">新建集群</el-button>
+      <el-button :disabled="list.length < 2" @click="comparing = true">版本与配置对比</el-button>
       <el-button @click="load">刷新</el-button>
     </div>
 
@@ -304,6 +307,7 @@ usePaletteAction({
       </el-table-column>
     </el-table>
 
+    <ClusterComparisonDialog v-model="comparing" :clusters="list" />
     <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑集群' : '接入集群'" width="680px">
       <el-form label-width="100px">
         <el-divider content-position="left">基本信息</el-divider>

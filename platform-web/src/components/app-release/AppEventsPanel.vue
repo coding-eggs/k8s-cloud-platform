@@ -109,12 +109,12 @@ function fmtExact(ts?: string | null): string {
         {{ unattributed }} 条事件对不上服务（可能是已移除的对象）
       </span>
       <span class="app-events-spacer" />
-      <span class="app-events-hint">事件在集群里默认只保留 1 小时</span>
       <el-button size="small" :loading="loading" @click="load">
         <el-icon><Refresh /></el-icon>
         <span>刷新</span>
       </el-button>
     </div>
+    <p class="app-events-hint">此处读取集群当前保留的 Kubernetes 事件。保留时长由集群配置决定，过期事件无法在平台回看。</p>
 
     <el-alert v-if="failed" :title="failed" type="warning" :closable="false" show-icon class="app-events-alert" />
 
@@ -163,8 +163,8 @@ function fmtExact(ts?: string | null): string {
           v-if="!loading"
           title="没有事件"
           :description="onlyWarning
-            ? '这个时间窗里没有 Warning 事件；取消勾选可以看 Normal 事件'
-            : '集群里的事件默认只保留 1 小时。没有事件不等于没问题 —— 也可以去发布记录看最近一次发布的结论'"
+            ? '当前保留的事件中没有匹配的 Warning。取消勾选可查看 Normal 事件。'
+            : '当前没有匹配的事件。排查历史问题时，可到发布记录查看当次执行日志。'"
         />
       </template>
     </el-table>

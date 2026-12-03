@@ -2,6 +2,7 @@ package com.coding.data.mapper.auth;
 
 import com.coding.data.models.auth.PlatformUser;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -22,6 +23,14 @@ public interface PlatformUserMapper {
     int updateByPrimaryKey(PlatformUser record);
 
     PlatformUser selectByUsername(String username);
+
+    @Update("""
+            UPDATE platform_user SET password = #{encoded}
+            WHERE username = #{username} AND BINARY password = #{previous}
+              AND status = 1 AND deleted_at IS NULL
+            """)
+    int upgradeInitialPassword(@Param("username") String username, @Param("previous") String previous,
+                               @Param("encoded") String encoded);
 
     /** 管理员改资料：显示名 / 邮箱 / 状态（null 即写 null，用于清空；用户名不可改） */
     int updateProfile(@Param("id") String id, @Param("displayName") String displayName,

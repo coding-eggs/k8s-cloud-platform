@@ -42,6 +42,7 @@ import java.util.Map;
 public class K8sServerGateway {
 
     private final RestClient restClient;
+    private final RestClient monitorClient;
 
     /**流式透传专用（Pod 日志 follow）：读超时放宽，避免安静容器 >120s 无输出时被掐断 */
     private final RestClient streamRestClient;
@@ -61,6 +62,10 @@ public class K8sServerGateway {
                 .baseUrl(baseUrl)
                 .requestFactory(factory)
                 .build();
+        SimpleClientHttpRequestFactory monitorFactory = new SimpleClientHttpRequestFactory();
+        monitorFactory.setConnectTimeout(2_000);
+        monitorFactory.setReadTimeout(4_000);
+        this.monitorClient = RestClient.builder().baseUrl(baseUrl).requestFactory(monitorFactory).build();
 
         //流式专用：连接超时同常规；读超时放宽到 30 分钟（= 每 30 分钟内只要有日志输出即续命），
         //与 k8s-server 侧异步超时长一致，避免安静容器在 120s 无输出时被本层掐断。
@@ -111,6 +116,11 @@ public class K8sServerGateway {
      */
     public <T> T exchange(HttpMethod method, String path, Map<String, String> params, Object body, JavaType respType) {
         return exchangeWith(restClient, method, path, params, body, respType);
+    }
+
+    /** Fast partial-result path for monitor target discovery. */
+    <T> T monitor(String path, Object body, JavaType respType) {
+        return exchangeWith(monitorClient, HttpMethod.POST, path, null, body, respType);
     }
 
     /**

@@ -74,8 +74,8 @@ class GatewayLongConnectionIT {
 
     @DynamicPropertySource
     static void routes(DynamicPropertyRegistry r) {
-        r.add("PLATFORM_API_URL", () -> "http://127.0.0.1:" + API.port());
-        r.add("PLATFORM_AUTH_URL", () -> "http://127.0.0.1:" + AUTH.port());
+        r.add("API_URL", () -> "http://127.0.0.1:" + API.port());
+        r.add("AUTH_URL", () -> "http://127.0.0.1:" + AUTH.port());
     }
 
     @AfterAll

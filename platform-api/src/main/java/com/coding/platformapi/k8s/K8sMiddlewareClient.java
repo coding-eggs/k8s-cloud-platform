@@ -109,6 +109,10 @@ public class K8sMiddlewareClient {
                 gateway.responseType(MiddlewareInstanceLiveDTO.class));
     }
 
+    public MiddlewareInstanceLiveDTO monitorDetail(String code, MiddlewareDetailRequestDTO body) {
+        return gateway.monitor("/middleware/" + code + "/detail", body, gateway.responseType(MiddlewareInstanceLiveDTO.class));
+    }
+
     public List<MiddlewareStatusResultDTO> status(String code, MiddlewareStatusRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/" + code + "/status", null, body,
                 gateway.listResponseType(MiddlewareStatusResultDTO.class));

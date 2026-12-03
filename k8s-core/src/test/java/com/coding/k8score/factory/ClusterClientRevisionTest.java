@@ -1,0 +1,88 @@
+package com.coding.k8score.factory;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.k8s.K8sCluster;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ClusterClientRevisionTest {
+    private final K8sClusterMapper store = mock(K8sClusterMapper.class);
+
+    private KubernetesClientFactory replica() {
+        var factory = spy(new KubernetesClientFactory());
+        ReflectionTestUtils.setField(factory, "k8sClusterMapper", store);
+        doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createAdminClient(any());
+        doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createTenantClient(any(), any());
+        return factory;
+    }
+
+    private K8sCluster register(long revision, boolean enabled) {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("c");
+        cluster.setConnectionRevision(revision);
+        cluster.setEnabled(enabled ? 1 : 0);
+        when(store.selectConnectionState("c")).thenReturn(cluster);
+        when(store.selectByPrimaryKey("c")).thenReturn(cluster);
+        when(store.listAll()).thenReturn(List.of(cluster));
+        return cluster;
+    }
+
+    @Test
+    void everyReplicaRotatesOnAccessAndRefusesDisabledOrDeletedCluster() {
+        register(1, true);
+        var first = replica();
+        var second = replica();
+        var previous = second.getAdminClient("c");
+        var previousTenant = second.getTenantClient("c", "t");
+        assertThat(second.getAdminClient("c")).isSameAs(previous);
+        assertThat(second.getTenantClient("c", "t")).isSameAs(previousTenant);
+        first.getAdminClient("c");
+
+        register(2, true);
+        first.evictAdminClient("c");
+        var newTenant = second.getTenantClient("c", "t");
+        assertThat(newTenant).isNotSameAs(previousTenant);
+        assertThat(second.getAdminClient("c")).isNotSameAs(previous);
+        verify(previous).close();
+        verify(previousTenant).close();
+
+        register(3, false);
+        assertThatThrownBy(() -> second.getTenantClient("c", "t")).isInstanceOf(CloudPlatformException.class);
+        verify(newTenant).close();
+        assertThatThrownBy(() -> first.adminKubeconfig("c")).isInstanceOf(CloudPlatformException.class);
+        register(4, true);
+        var reactivated = second.getAdminClient("c");
+        when(store.selectConnectionState("c")).thenReturn(null);
+        assertThatThrownBy(() -> second.getAdminClient("c")).isInstanceOf(CloudPlatformException.class);
+        verify(reactivated).close();
+    }
+
+    @Test
+    void idleReplicaClosesOldConnectionsOnProbeAndIgnoresOlderSnapshot() {
+        register(7, true);
+        var factory = replica();
+        var admin = factory.getAdminClient("c");
+        var tenant = factory.getTenantClient("c", "t");
+        register(6, false);
+        factory.probeAllClusters();
+        verify(admin, never()).close();
+        register(8, false);
+        factory.probeAllClusters();
+        verify(admin).close();
+        verify(tenant).close();
+    }
+}

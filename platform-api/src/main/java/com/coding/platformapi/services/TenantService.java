@@ -112,7 +112,7 @@ public class TenantService {
         // 停用/启用租户 → Harbor 凭据开关跟随（停用后流水线选不到）
         if (req.getStatus() != null) {
             try {
-                harborRegistry.onTenantStatusChanged(req.getId(), req.getStatus() == 1);
+                harborRegistry.onTenantStatusChanged(req.getId());
             } catch (Exception e) {
                 log.warn("租户 {} 的 Harbor 凭据状态同步失败：{}", req.getId(), e.getMessage());
             }

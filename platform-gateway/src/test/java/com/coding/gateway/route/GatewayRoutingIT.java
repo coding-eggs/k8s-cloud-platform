@@ -25,8 +25,8 @@ class GatewayRoutingIT {
 
     @DynamicPropertySource
     static void routes(DynamicPropertyRegistry r) {
-        r.add("PLATFORM_API_URL", API::baseUrl);
-        r.add("PLATFORM_AUTH_URL", AUTH::baseUrl);
+        r.add("API_URL", API::baseUrl);
+        r.add("AUTH_URL", AUTH::baseUrl);
     }
 
     @AfterAll

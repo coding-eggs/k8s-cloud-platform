@@ -17,6 +17,8 @@ public interface K8sClusterMapper {
 
     K8sCluster selectByPrimaryKey(@Param("clusterId") String clusterId);
 
+    K8sCluster selectConnectionState(@Param("clusterId") String clusterId);
+
     int updateByPrimaryKeySelective(K8sCluster record);
 
     int updateByPrimaryKey(K8sCluster record);
@@ -25,4 +27,7 @@ public interface K8sClusterMapper {
 
     /** 某画像的集群数量（创建/编辑时保证 MANAGEMENT 全局唯一） */
     int countByRole(@Param("clusterRole") String clusterRole);
+
+    boolean hasOverlappingMetricName(@Param("clusterId") String clusterId, @Param("clusterName") String clusterName,
+                                     @Param("windowStart") java.util.Date windowStart);
 }

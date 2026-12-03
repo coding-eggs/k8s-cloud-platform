@@ -34,6 +34,7 @@ public class ThanosQueryClient {
 
     private final String baseUrl;
     private final RestClient restClient;
+    private final RestClient monitorClient;
     private final JsonMapper jsonMapper;
 
     public ThanosQueryClient(@Value("${thanos.query.url}") String baseUrl) {
@@ -43,6 +44,10 @@ public class ThanosQueryClient {
         // 跨集群区间查询，读超时放宽
         factory.setReadTimeout(60_000);
         this.restClient = RestClient.builder().requestFactory(factory).build();
+        SimpleClientHttpRequestFactory monitorFactory = new SimpleClientHttpRequestFactory();
+        monitorFactory.setConnectTimeout(2_000);
+        monitorFactory.setReadTimeout(7_000);
+        this.monitorClient = RestClient.builder().requestFactory(monitorFactory).build();
         // 专用 lenient mapper：envelope/标签用默认命名（resultType/errorType 为 camelCase），不套全局 snake_case
         this.jsonMapper = JsonMapper.builder()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -55,7 +60,7 @@ public class ThanosQueryClient {
         if (time != null && !time.isBlank()) {
             p.put("time", time);
         }
-        return unwrap(post("/api/v1/query", p, sql, labels));
+        return unwrap(post(restClient, "/api/v1/query", p, sql, labels));
     }
 
     /** 区间查询 → matrix */
@@ -64,7 +69,21 @@ public class ThanosQueryClient {
         p.put("start", String.valueOf(start));
         p.put("end", String.valueOf(end));
         p.put("step", String.valueOf(step));
-        return unwrap(post("/api/v1/query_range", p, sql, labels));
+        return unwrap(post(restClient, "/api/v1/query_range", p, sql, labels));
+    }
+
+    /** 应用健康判定需要完整响应，单数据源超时后仍可展示其余数据源。 */
+    public <T> List<PromResult<T>> monitor(String sql, long start, long end, int step, boolean instant, Class<T> labels) {
+        var p = common();
+        p.put("partial_response", "false");
+        p.put("timeout", "6s");
+        if (instant) p.put("time", String.valueOf(end));
+        else {
+            p.put("start", String.valueOf(start));
+            p.put("end", String.valueOf(end));
+            p.put("step", String.valueOf(step));
+        }
+        return unwrap(post(monitorClient, instant ? "/api/v1/query" : "/api/v1/query_range", p, sql, labels));
     }
 
     /** 两个方法共用的通用参数 */
@@ -80,7 +99,7 @@ public class ThanosQueryClient {
     }
 
     @SuppressWarnings("unchecked")
-    private <T> PromQueryData<PromResult<T>> post(String path, Map<String, String> params, String sql, Class<T> labels) {
+    private <T> PromQueryData<PromResult<T>> post(RestClient client, String path, Map<String, String> params, String sql, Class<T> labels) {
         if (sql == null || sql.isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "查询语句为空（该 MetricQuery 模板尚未填写）");
         }
@@ -97,9 +116,8 @@ public class ThanosQueryClient {
 
         StatusBody sb;
         try {
-            sb = restClient.post()
-                    .uri(baseUrl + path)
-                    .body(form)
+            sb = client.post()
+                    .uri(buildUri(path))
                     .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .body(form)
                     .exchange((req, res) -> new StatusBody(res.getStatusCode().value(), res.bodyTo(String.class)));

@@ -12,6 +12,8 @@ public interface PlatformAppServiceMapper {
 
     List<PlatformAppService> selectByApp(@Param("appId") String appId);
 
+    List<PlatformAppService> selectByAppForUpdate(@Param("appId") String appId);
+
     PlatformAppService selectByKey(@Param("appId") String appId, @Param("serviceKey") String serviceKey);
 
     /** 同集群（未删除应用）里期望配置写了 nodePort 的服务行：给 NodePort 分配避让还没发布的端口。 */

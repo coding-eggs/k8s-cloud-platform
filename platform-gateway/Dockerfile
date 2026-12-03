@@ -20,12 +20,16 @@
 #    COPY 那一步 —— 那是设计如此，不是配置错误。
 #
 # 运行（默认端口 8090）：
-#   docker run --rm -p 8090:8090 #     -e MYSQL_HOST=mysql -e MYSQL_PORT=3306 -e MYSQL_USER=root -e MYSQL_PASSWORD=*** #     -e REDIS_HOST=redis -e REDIS_PORT=6379 -e REDIS_PASSWORD=*** -e REDIS_DATABASE=1 #     -e OAUTH2_SERVER=http://platform-auth:9527/auth #     -e PLATFORM_API_URL=http://platform-api:8081 -e PLATFORM_AUTH_URL=http://platform-auth:9527 #     k8s-cloud-platform/platform-gateway:latest
+#   docker run --rm -p 8090:8090 \
+#     -e MYSQL_HOST=mysql -e MYSQL_PORT=3306 -e MYSQL_USER -e MYSQL_PASSWORD \
+#     -e REDIS_HOST=redis -e REDIS_PORT=6379 -e REDIS_PASSWORD -e REDIS_DATABASE=1 \
+#     -e API_URL=http://platform-api:8081 -e AUTH_URL=http://platform-auth:9527 \
+#     k8s-cloud-platform/platform-gateway:latest
 #
-# ⚠️ 依赖地址在容器里必须显式覆盖（容器里的 127.0.0.1 是容器自己）：MYSQL_* · REDIS_* · OAUTH2_SERVER · PLATFORM_*_URL
-# ⚠️ OAUTH2_SERVER 写到 /auth 为止（网关自己拼 /oauth2/jwks）；不带 /auth → 拉不到密钥 → 全站 401。
+# ⚠️ 依赖地址在容器里必须显式覆盖（容器里的 127.0.0.1 是容器自己）：MYSQL_* · REDIS_* · API_URL · AUTH_URL
+# AUTH_URL 填认证服务的 origin，网关会拼接 /auth/oauth2/jwks。
 # ⚠️ Redis 必须与 platform-api 同库同 database（共用权限闭包缓存键）；JWT_AUDIENCES 与 api / auth 同值。
-# ⚠️ 启动时读权限表，读不到拒启 —— 先重放 V2026_11_04_1 / V2026_11_04_2（本仓没有 Flyway，手工重放）。
+# 首次安装请先导入 platform-data/src/main/resources/db/install.sql，网关启动时会读取权限表。
 # 部署顺序与 NetworkPolicy 见 platform-gateway/README.md §3 / §4。
 
 FROM harbor.ackcp.cloud/docker.io/library/eclipse-temurin:21-jre

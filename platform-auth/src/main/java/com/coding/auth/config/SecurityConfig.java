@@ -19,7 +19,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
@@ -79,8 +80,9 @@ public class SecurityConfig {
     // @formatter:off
     @Bean
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, Properties properties,
-                                                                              SessionRegistry sessionRegistry) throws Exception {
+            SessionRegistry sessionRegistry, DaoAuthenticationProvider formLoginProvider) throws Exception {
         http
+                .authenticationManager(new ProviderManager(formLoginProvider))
                 .authorizeHttpRequests(authorize ->
                         authorize
                                 .requestMatchers(properties.getIgnoreUrls()).permitAll()
@@ -216,7 +218,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public AuthenticationProvider authorizationManager(UserDetailsService userDetailsService,
+    public DaoAuthenticationProvider formLoginProvider(UserDetailsService userDetailsService,
                                                        PasswordEncoder passwordEncoder) {
 
         DaoAuthenticationProvider authenticationProvider = new DaoAuthenticationProvider(userDetailsService);
@@ -224,7 +226,13 @@ public class SecurityConfig {
         //    这个类里原本就是 `new BCryptPasswordEncoder()`，而我在 S1.1 里想当然地又加了一个同名
         //    `@Bean passwordEncoder()`，结果**启动直接失败**（bean 名冲突，overriding 是关的）。
         //    这就是"单测绿 ≠ 装得起来"：8 条单测全过，启动才发现。
-        authenticationProvider.setPasswordEncoder(passwordEncoder);
+        authenticationProvider.setPasswordEncoder(new InitialAdminPasswordEncoder(passwordEncoder));
+        authenticationProvider.setUserDetailsPasswordService((user, encoded) -> {
+            if (userMapper.upgradeInitialPassword(user.getUsername(), user.getPassword(), encoded) != 1) {
+                throw new BadCredentialsException("账号状态已变更，请重新登录");
+            }
+            return userDetailsService.loadUserByUsername(user.getUsername());
+        });
         return authenticationProvider;
     }
 

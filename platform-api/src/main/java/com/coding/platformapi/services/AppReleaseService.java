@@ -230,12 +230,26 @@ public class AppReleaseService {
      */
     Long launch(PlatformApplication app, String authorization, int plannedLive, String snapshotJson,
                         String type, Integer sourceNo, String note, String operator, Runnable writes) {
+        return launch(app, authorization, plannedLive, snapshotJson, type, sourceNo, note, operator, writes, null);
+    }
+
+    record PromotionOrigin(String sourceAppId, String key, List<String> services) {}
+
+    Long launch(PlatformApplication app, String authorization, int plannedLive, String snapshotJson,
+                String type, Integer sourceNo, String note, String operator, Runnable writes, PromotionOrigin origin) {
         AtomicReference<Long> remembered = new AtomicReference<>();
         try {
             return tx.execute(status -> {
                 // 计划基于的线上版本在这期间被别的发布推进了：快照会基于过期的线上服务，必须重来
-                PlatformApplication fresh = apps.selectById(app.getId());
-                int liveNow = fresh == null || fresh.getLiveReleaseNo() == null ? 0 : fresh.getLiveReleaseNo();
+                PlatformApplication fresh = apps.selectByIdForUpdate(app.getId());
+                if (fresh == null || fresh.getDeletedAt() != null || "DELETING".equals(fresh.getStatus())
+                        || !Objects.equals(app.getTenantId(), fresh.getTenantId())) throw error("目标应用不存在或已删除");
+                if (origin != null) {
+                    Long existing = releases.selectPromotionExecution(app.getId(), origin.key());
+                    if (existing != null) return existing;
+                    requireNoRunningExecution(app.getId());
+                }
+                int liveNow = fresh.getLiveReleaseNo() == null ? 0 : fresh.getLiveReleaseNo();
                 if (liveNow != plannedLive) {
                     throw error("线上已变化，请刷新后重试");
                 }
@@ -249,6 +263,11 @@ public class AppReleaseService {
                 release.setSnapshotJson(snapshotJson);
                 release.setType(type);
                 release.setSourceReleaseNo(sourceNo);
+                if (origin != null) {
+                    release.setSourceAppId(origin.sourceAppId());
+                    release.setPromotionKey(origin.key());
+                    release.setPromotionServices(JSON.writeValueAsString(origin.services()));
+                }
                 release.setNote(note == null ? null
                         : (note.length() > NOTE_MAX ? note.substring(0, NOTE_MAX) : note));
                 release.setStatus("RENDERED");
@@ -965,7 +984,9 @@ public class AppReleaseService {
 
     private AppReleaseView releaseView(PlatformApplication app, PlatformAppRelease r, boolean detail) {
         boolean live = app.getLiveReleaseNo() != null && app.getLiveReleaseNo().equals(r.getReleaseNo());
-        return new AppReleaseView(r.getReleaseNo(), r.getType(), r.getSourceReleaseNo(), r.getNote(), r.getStatus(),
+        List<String> promoted = r.getPromotionServices() == null ? List.of()
+                : List.of(JSON.readValue(r.getPromotionServices(), String[].class));
+        return new AppReleaseView(r.getReleaseNo(), r.getType(), r.getSourceReleaseNo(), r.getSourceAppId(), promoted, r.getNote(), r.getStatus(),
                 r.getCreatedBy(), r.getCreatedAt(), live,
                 detail ? AppSnapshot.parseMap(r.getSnapshotJson()) : null,
                 detail ? parseObjects(r.getObjectsJson()) : null);
@@ -981,7 +1002,7 @@ public class AppReleaseService {
                 r == null ? null : r.getType());
     }
 
-    private static List<AppObjectRefDTO> parseObjects(String json) {
+    static List<AppObjectRefDTO> parseObjects(String json) {
         return json == null || json.isBlank() ? List.of() : JSON.readValue(json, OBJECT_LIST);
     }
 

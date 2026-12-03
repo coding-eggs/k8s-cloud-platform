@@ -5,8 +5,7 @@
 
 ![平台总览：平台服务与集群健康、按资源类型的整体汇总](docs/images/platform-overview.png)
 
-> 平台自己也是"有状态"的：数据库迁移要**手工重放**、两个 AES 主密钥必须与库中密文一致、
-> 认证服务必须先于其它服务启动。这几条都在 [§7 注意事项](#7-必须知道的约定与注意事项) 里，部署前请先读。
+> 全新安装只需向空的 MySQL 8 数据库导入一份 [install.sql](platform-data/src/main/resources/db/install.sql)。导入结果给出管理员初始口令。认证服务首先启动，生成本站 OAuth 密钥。
 
 ### 产品特点
 
@@ -115,7 +114,7 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 | 依赖 | 必需性 | 用途 |
 |---|---|---|
 | MySQL | 必需 | 用户/租户/角色/权限/集群注册/分配表/流水线与发布台账等 |
-| Redis | 必需 | auth 的会话；api 的跨实例 TTL 缓存（`platform:cache:*`） |
+| Redis | 必需 | auth 会话、api 的跨实例 TTL 缓存和 Harbor 项目同步锁 |
 | Kubernetes 集群 | 必需 | 被纳管对象；kubeconfig 加密存库 |
 | Prometheus / Thanos | 可选 | 集群概览、指标曲线、告警规则 |
 | Alertmanager | 可选 | 告警事件推送到 `/alert/webhook` |
@@ -147,7 +146,7 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 | **集群** | 接入集群（kubeconfig 加密登记）与**新建集群向导**（免登录生成 kubespray 部署包）、集群探活与启停、节点管理（cordon/驱逐/详情）、集群概览（可分配量、requests、实时用量、per-ns 明细）、命名空间管理（配额/LimitRange/描述/受保护 ns）、存储类（默认标记）、卷快照类与快照内容 |
 | **组织** | 租户与成员、命名空间分配、空间申请审批（开通/配额扩容/续期/到期回收两档）、用户、角色与权限、权限点、RBAC 模板（下发到集群生成 RoleBinding/ClusterRole）、OAuth 客户端 |
 | **网络** | Service、Gateway API 七类对象（GatewayClass / Gateway / ListenerSet / HTTP·GRPC·TCP·TLS·UDPRoute）、路由五合一页面、网格拓扑、Calico（IPPool 与 IPAM 派生视图 / 保留 IP / BGP 配置·对等体·过滤器） |
-| **应用** | 应用发布（服务/后台进程 + 中间件/外部依赖；变量引用、待发布改动、发布/回滚/下线/取消、入口灰度、对外暴露、调度与挂载、HPA/可观测/网格、事件、拓扑）、中间件商店与实例（8 款 + 用户管理 + 对外暴露 + 指标）、流水线（Tekton：编辑、运行、日志、源码预览与 diff、产物发布、重试）、Git 凭据、镜像仓库与镜像来源纳管 |
+| **应用** | 应用发布（服务/后台进程 + 中间件/外部依赖；变量引用、待发布改动、发布/回滚/下线/取消、入口灰度、对外暴露、调度与挂载、HPA/可观测/网格、事件、拓扑）、[应用监控](docs/development/application-monitoring.md)、[跨环境晋级](docs/development/environment-promotion.md)、中间件商店与实例（8 款 + 用户管理 + 对外暴露 + 指标）、流水线（Tekton：编辑、运行、日志、源码预览与 diff、产物发布、重试）、Git 凭据、镜像仓库与镜像来源纳管 |
 | **资源** | 工作负载（Deployment / StatefulSet / DaemonSet，回滚/副本/重启/历史；Operator 托管的同类对象也在这里）、Pod（日志、Exec 终端）、HPA、ConfigMap、Secret、PVC、持久卷 |
 | **存储** | PVC / PV、卷快照（创建/恢复）、对象存储（SeaweedFS 桶、凭据、对象浏览与预览、桶配额、匿名读） |
 | **观测** | 告警（列表/详情/认领/备注/排障入口）、ServiceMonitor / PodMonitor / PrometheusRule、日志查询（ES）、链路追踪（Tempo） |
@@ -243,17 +242,36 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 - 一个可访问的 K8s 集群及 kubeconfig（首次纳管时在页面里导入）
 - **仅「新建集群向导」需要**：一份 [kubespray v2.32.0](https://github.com/kubernetes-sigs/kubespray) checkout，用来执行生成的 inventory
 
-### 4.2 数据库迁移（**必须先做**）
+### 4.2 全新安装数据库
 
-本仓库**没有 Flyway / Liquibase**。迁移脚本是 `platform-data/src/main/resources/db/migration/*.sql`，
-按文件名顺序**手工重放**：
+在 MySQL 8.0 中创建空库，从仓库根目录打开 MySQL 客户端后执行以下命令。先确定用户在浏览器中访问平台前端的地址。安装脚本使用这个地址为内置 OAuth 客户端 `platform-web-client` 登记登录回调。SQL 使用当前选中的库，遇错请停止执行。
 
-```bash
-ls platform-data/src/main/resources/db/migration   # V2026_09_24_1__... → 按序执行
+```sql
+CREATE DATABASE k8s_cloud_platform CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+USE k8s_cloud_platform;
+-- 本地使用 http://localhost:50000 时可直接执行 SOURCE。
+-- 使用其他入口时，取消下一行注释，换成实际的协议、域名（或 IP）及端口。
+-- SET @platform_origin = 'https://k8s.example.com';
+SOURCE platform-data/src/main/resources/db/install.sql
 ```
 
-首次建库可以直接导入 `docs/dbback/k8s_cloud_platform.sql`（早期全量 dump，**之后的新迁移仍要补跑**）。
-规则：**先重放本次新增的 SQL，再启动新构建** —— 新代码里有过 fail-closed 的启动期交叉校验，缺表/缺权限行会直接拒启。
+脚本会自动追加 `/callback`。`@platform_origin` 只在当前 MySQL 连接生效。使用 Navicat 时，选择空库，在同一查询窗口执行 `SET`（如需）和整份 [install.sql](platform-data/src/main/resources/db/install.sql)，从最后一个查询结果保存管理员初始口令。
+
+使用结果中的 `admin` 和随机生成的 `initial_password` 登录。首次成功登录会把安装口令摘要更新为 BCrypt，管理员可在个人中心设置自己的密码。安装包含权限目录、内置角色和角色授权、命名空间 RBAC 模板及 Web OAuth 客户端，租户、集群和业务数据从空状态开始。首次启动 `platform-auth` 时，`JwkBootstrap` 会在空的 `oauth2_jwk` 表中生成本站的签名密钥和加密密钥，后续启动复用表中已有的密钥。
+
+#### 前端登录回调
+
+| 浏览器访问前端的地址 | 安装前的 `@platform_origin` | 客户端管理页的「登录回调」 |
+|---|---|---|
+| `http://localhost:50000` | 可省略，使用默认值 | `http://localhost:50000/callback` |
+| `https://k8s.example.com` | `https://k8s.example.com` | `https://k8s.example.com/callback` |
+| `http://192.168.1.20:50000` | `http://192.168.1.20:50000` | `http://192.168.1.20:50000/callback` |
+
+安装后增加域名或更换端口时，用管理员账号打开「OAuth 客户端」，编辑 `platform-web-client`，在「登录回调」中填写完整地址并保存。若域名和内网 IP 都用于登录，每个地址单独一行。更换入口时，可先从原入口登记新地址，再从新入口验证登录。
+
+前端默认按浏览器当前地址生成回调，多个入口可沿用这个默认值。显式配置时，前端依次使用容器运行时变量 `PLATFORM_OAUTH_REDIRECT_URI`、构建期变量 `VITE_OAUTH_REDIRECT_URI`、当前页面的 `origin + /callback`。更新容器运行时变量后，按新配置启动容器并刷新页面。
+
+如果点击登录后停在认证服务错误页，可在浏览器开发者工具的「网络」中找到 `/auth/oauth2/authorize` 请求，将其查询参数里解码后的 `redirect_uri` 与「登录回调」逐项对照。协议、主机、端口和路径都须精确匹配，`/callback` 与 `/callback/` 是两个不同的地址。
 
 ### 4.3 编译与测试
 
@@ -268,6 +286,15 @@ mvn -B -pl platform-api -am -DskipTests package
 cd platform-web && npm ci && npm run build
 npm run test:install-plan
 ```
+
+从仓库根目录可单独复验两个多副本场景：
+
+```bash
+mvn -pl k8s-server -am -Dtest=PipelineArchiveConcurrencyTest -Dsurefire.failIfNoSpecifiedTests=false test
+mvn -pl platform-api -am -Dtest=HarborRegistryConcurrencyIT -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+流水线用例默认使用 H2。验证 InnoDB 行锁时，将 `PIPELINE_ARCHIVE_TEST_MYSQL_URL`、`PIPELINE_ARCHIVE_TEST_MYSQL_USER` 和 `PIPELINE_ARCHIVE_TEST_MYSQL_PASSWORD` 指向一次性的空 MySQL 测试库；用例会在其中建表。Harbor 用例通过 PATH 中的 `redis-server` 启动独立的本机 Redis，也可通过 Maven 参数 `-Dredis.test.executable=绝对路径` 指定程序。
 
 > 父 POM 用的是 BOM import，所以 `spring-boot-maven-plugin` 的 `repackage` 已在父 POM 里显式绑定 ——
 > 产物是可执行的 fat jar；没有这段绑定会得到"没有 Main-Class"的瘦 jar。
@@ -299,11 +326,7 @@ cd platform-web && VITE_OAUTH_ISSUER=/auth VITE_OAUTH_CLIENT_ID=platform-web-cli
   npm ci && npm run build-only
 ```
 
-登录回调地址默认取「页面 origin + `/callback`」，不用配。要指定别的值，用 `platform-web` 容器的**运行时**
-环境变量 `PLATFORM_OAUTH_REDIRECT_URI`（nginx 启动时生成到 `/runtime-config.js`，改完重启容器即生效，不用重新构建）。
-无论哪种，platform-auth 里 `platform-web-client` 登记的 redirect_uri 必须与前端实际用的值**一字不差**
-（授权端点精确匹配，没有通配）——否则点登录会停在 auth 的错误页，浏览器根本到不了 `/callback`。
-同一份构建换域名/端口不用重新构建，只改环境变量 + 在库里补登记。
+登录回调的地址示例、多入口登记和排查步骤见[前端登录回调](#前端登录回调)。部署时如需固定回调，`platform-web` 容器在启动时会把 `PLATFORM_OAUTH_REDIRECT_URI` 写入 `/runtime-config.js`，同一份前端构建可复用。
 
 ### 4.5 新建集群向导（免登录）
 
@@ -367,7 +390,7 @@ docker build -f platform-api/Dockerfile -t k8s-cloud-platform/platform-api:lates
 | `OBJECT_STORAGE_NAMESPACE` / `OBJECT_STORAGE_CONFIG_SECRET` / `OBJECT_STORAGE_S3_DEPLOYMENT` | k8s-server | SeaweedFS 组件的定位参数 |
 | `HARBOR_DEFAULT_HOST` / `HARBOR_TLS_CERT_FILE` / `HARBOR_TLS_KEY_FILE` | api | Harbor 安装表单默认值 |
 | `VITE_OAUTH_ISSUER` / `VITE_OAUTH_CLIENT_ID` | platform-web（**构建期**） | 改了要**重新构建**，不是重启容器 |
-| `PLATFORM_OAUTH_REDIRECT_URI` | platform-web（**运行时**） | 空 = 前端取页面 origin + `/callback`；非空则原样作为 OAuth redirect_uri |
+| `PLATFORM_OAUTH_REDIRECT_URI` | platform-web（**运行时**） | 优先指定登录回调。留空时采用构建期值，两者均为空时使用当前页面 origin + `/callback` |
 | `VITE_OAUTH_REDIRECT_URI` | platform-web（**构建期，可选**） | 运行时值为空时才生效；仅为兼容保留 |
 | `PLATFORM_GATEWAY_URL` / `PLATFORM_AUTH_URL` | platform-web（nginx） | `/api/**` 一律转网关（不再直连 api）；地址**不要以 `/` 结尾** |
 | `OAUTH_UPSTREAM` | platform-web dev server | 真实 auth 的 origin（不带 `/auth`） |
@@ -391,7 +414,7 @@ k8s-cloud-platform/
 ├── platform-gateway/    API 网关：接口级鉴权、403 审计、路由
 ├── platform-api/        管理面 BFF：业务、DB、聚合缓存
 ├── platform-common/     JWT、响应码、通用模型
-├── platform-data/       MyBatis Mapper/实体 + resources/db/migration（**手工重放**）
+├── platform-data/       MyBatis Mapper/实体 + resources/db/install.sql（全新安装）
 ├── platform-web/        Vue 3 SPA；src/views 按域分目录，utils/clusterInstall 是向导的纯函数
 ├── docs/                设计与运维文档（见 §8）；images/ 放 README 截图；dbback/ 早期全量 dump
 ├── scripts/             harbor-replication.py（镜像同步进 Harbor）、fetch-k8s-tools.sh（更新 Helm 包）
@@ -404,12 +427,9 @@ k8s-cloud-platform/
 
 ## 7. 必须知道的约定与注意事项
 
-### 7.1 没有数据库迁移工具
+### 7.1 安装 SQL 与开发变更记录
 
-- 脚本在 `platform-data/src/main/resources/db/migration`，命名 `V<日期>_<序号>__说明.sql`。
-- 启动日志里**永远不会有** "Migrating schema" —— 那是正常的，不是配置漏了。
-- 上线流程固定为：**按序重放新增 SQL → 再起新构建**。代码与迁移必须同批，迁移先于构建。
-- 迁移里写的权限行是 fail-closed 校验的输入（见下条）。
+全新安装使用 `platform-data/src/main/resources/db/install.sql`。开发阶段的增量 SQL 保存在同目录的 `migration/`。修改表结构、内置角色或接口权限时，同步更新安装 SQL，使空库安装能够通过启动权限校验。
 
 ### 7.2 权限是 fail-closed 的，权限行必须进迁移
 
@@ -490,10 +510,11 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 
 ### 7.9 运行形态
 
-- `k8s-server` 里的流水线归档、超时对账、集群探活、命名空间回收是**后台定时任务**，不要跑多副本。
+- 命名空间回收通过数据库行锁复核状态，应用发布执行器通过租约协调。多个执行面副本可以观察同一条流水线运行；归档时先在事务外采集 Pod 日志，再对该次运行加 MySQL 行锁、复核终态并落库。
+- Harbor 同步通过 `platform-common` 的 Redisson 分布式锁按集群和项目互斥。平台 API 的所有副本需使用相同的 Redis 连接配置。Redis 不可用时，项目同步失败，恢复后可从镜像仓库页重试。其他功能的接入方式见[分布式锁](docs/development/distributed-lock.md)。
 - 本地开发与集群**共用同一个库**时，两个发布 worker 会抢执行：执行记录带 `owner_id` + 租约，别手工改这两列。
 - `CREDENTIAL_AES_KEY` / `KUBECONFIG_AES_KEY` 必须与库中已有密文一致：换值 = 所有凭据/kubeconfig 解不开。
-- Redis 只是优化：读失败会退化为直查源；但它与 auth 会话**共用一个 database**，运维时不要 `FLUSHDB`。
+- 缓存读取失败可以回查数据源。默认配置下，缓存、Harbor 同步锁和 auth 会话共用一个 Redis database，运行期间执行 `FLUSHDB` 会同时清除会话和正在持有的锁。
 - 告警链路的集群侧配置见 [cluster-prerequisites.md](docs/development/cluster-prerequisites.md) §1.8。
 
 ---
@@ -508,6 +529,10 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 | [docs/development/middleware-store.md](docs/development/middleware-store.md) | 中间件商店：可用条目、实例形态、指标接入、已知限制 |
 | [docs/development/object-storage.md](docs/development/object-storage.md) | 对象存储：桶、凭据、权限、限制 |
 | [docs/development/application-release.md](docs/development/application-release.md) | 应用发布：模型、变量引用、配置文件、暴露 / 灰度 / 调度挂载 / 事件、上线步骤与验收清单 |
+| [应用监控](docs/development/application-monitoring.md) | 应用、服务、依赖的指标口径、数据来源与验证 |
+| [环境晋级](docs/development/environment-promotion.md) | 从成功发布推进制品、目标环境配置与发布追溯 |
+| [分布式锁](docs/development/distributed-lock.md) | 公共 Redisson 组件、业务键、事务边界与并发验证 |
+| [2026 年 12 月平台功能与验收记录](docs/development/2026-12-platform-changes.md) | 本次开发的功能入口、安装与多副本验证记录 |
 | [docs/development/image-registry.md](docs/development/image-registry.md) | 镜像来源纳管与 Harbor 复制规则 |
 | [docs/development/resource-protection.md](docs/development/resource-protection.md) | 受管资源保护（组件/中间件实例不可误删） |
 | [docs/development/pvc-migration-nfs-csi.md](docs/development/pvc-migration-nfs-csi.md) | PVC 从 nfs-client 迁到 nfs-csi 的方案 |
@@ -521,6 +546,4 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 
 ## 9. 当前状态
 
-- 代码以 `main` 分支为基线；多数近期批次"已实施、待部署"，部署前请对照 `docs/superpowers/plans/`
-  里对应批次的迁移清单（先重放 SQL，再重建镜像）。当前迁移序号到 `V2026_11_20_1`。
-- 仓库**没有自动化部署脚本**：构建、迁移、重启按本文与各批次 runbook 手工执行。
+- 全新环境按第 4 节导入安装 SQL、构建并启动服务。历史设计与实施记录保存在 `docs/superpowers/`。

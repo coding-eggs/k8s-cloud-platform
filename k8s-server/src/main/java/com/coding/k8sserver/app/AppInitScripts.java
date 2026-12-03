@@ -113,6 +113,7 @@ public final class AppInitScripts {
                     platform.coding/managed: "true"
                 spec:
                   backoffLimit: 0
+                  activeDeadlineSeconds: 600
                   ttlSecondsAfterFinished: 3600
                   template:
                     metadata:

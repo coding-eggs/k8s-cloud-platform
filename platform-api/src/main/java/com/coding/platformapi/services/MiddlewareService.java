@@ -854,22 +854,27 @@ public class MiddlewareService {
     /** 该实例当前在集群里的 Pod 名（读不到就当没有，图表显示「无数据」）。 */
     private List<String> podNamesOf(PlatformMiddlewareInstance instance) {
         try {
-            MiddlewareDetailRequestDTO req = new MiddlewareDetailRequestDTO();
-            req.setClusterId(instance.getClusterId());
-            req.setCode(instance.getCode());
-            req.setNamespace(instance.getNamespace());
-            req.setName(instance.getName());
-            req.setInstanceId(instance.getId());
-            req.setTenantId(instance.getTenantId());
-            MiddlewareInstanceLiveDTO live = client.detail(instance.getCode(), req);
-            if (live == null || live.getPods() == null) {
-                return List.of();
-            }
-            return live.getPods().stream().map(MiddlewareInstanceLiveDTO.PodView::getName)
-                    .filter(Objects::nonNull).toList();
+            return podNames(instance, false);
         } catch (RuntimeException e) {
             return List.of();
         }
+    }
+
+    /** 监控聚合调用方需要区分「查询失败」与「尚无 Pod」。 */
+    List<String> podNames(PlatformMiddlewareInstance instance, boolean monitoring) {
+        MiddlewareDetailRequestDTO req = new MiddlewareDetailRequestDTO();
+        req.setClusterId(instance.getClusterId());
+        req.setCode(instance.getCode());
+        req.setNamespace(instance.getNamespace());
+        req.setName(instance.getName());
+        req.setInstanceId(instance.getId());
+        req.setTenantId(instance.getTenantId());
+        MiddlewareInstanceLiveDTO live = monitoring ? client.monitorDetail(instance.getCode(), req) : client.detail(instance.getCode(), req);
+        if (live == null || live.getPods() == null) {
+            return List.of();
+        }
+        return live.getPods().stream().map(MiddlewareInstanceLiveDTO.PodView::getName)
+                .filter(Objects::nonNull).toList();
     }
 
     /** Prometheus 是 RE2：没有 {@code \Q..\E}，这里手工转义元字符（Pod 名本是 DNS label）。 */

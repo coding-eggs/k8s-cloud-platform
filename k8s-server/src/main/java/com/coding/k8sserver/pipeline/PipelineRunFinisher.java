@@ -9,6 +9,8 @@ import com.coding.k8score.operations.pipelinerun.PipelineRunOperations;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * **一次运行终结时要做的全部事情**，只写在这一处：抓快照 → 落库 → 删对象
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
 public class PipelineRunFinisher {
 
     private final KubernetesOperationsFactory operationsFactory;
@@ -43,16 +46,14 @@ public class PipelineRunFinisher {
     /**
      * 归档一条终结了的运行。
      *
-     * @param timedOut 平台判定超时而终结的。⚠️ 走这条路时 Tekton 那边**还在跑**
-     *                 （平台抢在删对象之前先把日志抓了），所以快照状态要在这里改写成 {@code TIMEOUT} ——
-     *                 光看对象的 condition 分不出「用户取消」与「平台判超时」，而运行历史里两者必须不一样。
+     * @param timedOut 超时检查发起的终结。抓快照时仍在运行才记 TIMEOUT，已有 Tekton 终态则保留。
      * @return true = 全部做完（可以从台账里摘掉了）；false = 中途失败，**对象没删**，等重试
      */
     public boolean finish(String clusterId, String namespace, String runName, boolean timedOut) {
         PipelineRunSnapshotDTO snapshot;
         try {
             snapshot = runOps(clusterId).snapshot(clusterId, namespace, runName, maxLogBytes);
-            if (snapshot != null && timedOut) {
+            if (snapshot != null && timedOut && "RUNNING".equals(snapshot.status())) {
                 snapshot = new PipelineRunSnapshotDTO(snapshot.clusterId(), snapshot.namespace(),
                         snapshot.runName(), "TIMEOUT", snapshot.reason(),
                         snapshot.startTime(), snapshot.completionTime(), snapshot.steps(),
@@ -63,9 +64,10 @@ public class PipelineRunFinisher {
             return false;
         }
 
+        String archivedStatus = null;
         if (snapshot != null) {
             try {
-                archive.persist(snapshot);              // ← 落库（幂等、事务）
+                archivedStatus = archive.persist(snapshot); // 重投时以已提交的终态决定工作区去留
             } catch (Exception e) {
                 log.warn("归档落库失败（**对象不删**，等重试）{}/{}", namespace, runName, e);
                 return false;
@@ -89,8 +91,7 @@ public class PipelineRunFinisher {
         // 凭据 Secret 跟它一起走：里面是可解的 git token / registry 认证，
         // 跑完了没有任何留着的理由（此前没人回收，每跑一次攒一份）
         deleteCredsSecret(clusterId, namespace, runName);
-        releaseWorkspace(clusterId, namespace, workspaceClaim,
-                snapshot != null && "SUCCEEDED".equals(snapshot.status()));
+        releaseWorkspace(clusterId, namespace, workspaceClaim, "SUCCEEDED".equals(archivedStatus));
         return true;
     }
 

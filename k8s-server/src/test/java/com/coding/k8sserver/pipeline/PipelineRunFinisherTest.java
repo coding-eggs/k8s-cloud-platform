@@ -123,6 +123,29 @@ class PipelineRunFinisherTest {
     }
 
     @Test
+    void aDelayedTimeoutKeepsTektonsObservedTerminalStatus() {
+        opsAre(ops);
+        var succeeded = snapshot("SUCCEEDED");
+        when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(succeeded);
+
+        assertThat(finisher.finish("c1", "ns1", "r1", true)).isTrue();
+        verify(archive).persist(succeeded);
+    }
+
+    @Test
+    void aDuplicateFinisherUsesTheCommittedOutcomeForWorkspaceCleanup() {
+        opsAre(ops);
+        var stale = snapshot("SUCCEEDED");
+        when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(stale);
+        when(archive.persist(stale)).thenReturn("TIMEOUT");
+        when(ops.workspaceClaimName("ns1", "r1")).thenReturn("claim");
+
+        assertThat(finisher.finish("c1", "ns1", "r1", false)).isTrue();
+        verify(ops).refreshWorkspaceRetention("ns1", "claim");
+        verify(ops, never()).deleteWorkspacePvc(anyString(), anyString());
+    }
+
+    @Test
     void anObjectThatIsAlreadyGoneIsStillDeletedIdempotently() {
         opsAre(ops);
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(null);
@@ -168,7 +191,7 @@ class PipelineRunFinisherTest {
         //    而不是「archive 被调用过」。
         //    而且取消**不删对象** —— 历史不能丢，它由后续的终止事件归档。
         opsAre(ops);
-        when(runMapper.selectByRunName("r1")).thenReturn(runningRow());
+        when(runMapper.lockForArchive("r1")).thenReturn(runningRow());
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("RUNNING",
                 new PipelineRunSnapshotDTO.StepLog("build", "RUNNING", "编译到一半的输出", false, 24)));
 
@@ -188,7 +211,7 @@ class PipelineRunFinisherTest {
         //    但那条运行**不能**被结案：它还没终结，结案归后续的终止事件。
         opsAre(ops);
         PlatformPipelineRun row = runningRow();
-        when(runMapper.selectByRunName("r1")).thenReturn(row);
+        when(runMapper.lockForArchive("r1")).thenReturn(row);
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("RUNNING",
                 new PipelineRunSnapshotDTO.StepLog("build", "RUNNING", "编译到一半的输出", false, 24)));
 
@@ -236,7 +259,7 @@ class PipelineRunFinisherTest {
     void cancellingDoesNotTouchTheCredsSecretBecauseTheRunIsStillGoing() {
         // 取消之后那条运行**还在跑**（平台只抓日志、不删对象），它的 Pod 还挂着这个 Secret
         opsAre(ops);
-        when(runMapper.selectByRunName("r1")).thenReturn(runningRow());
+        when(runMapper.lockForArchive("r1")).thenReturn(runningRow());
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("RUNNING"));
 
         finisherOverRealArchive.cancel("c1", "ns1", "r1");
@@ -260,6 +283,7 @@ class PipelineRunFinisherTest {
     void aSucceededRunReleasesItsWorkspaceSoNothingIsLeftBehind() {
         opsAre(ops);
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("SUCCEEDED"));
+        when(archive.persist(any())).thenReturn("SUCCEEDED");
         when(ops.workspaceClaimName("ns1", "r1")).thenReturn("platform-pipeline-ws-r1");
 
         assertThat(finisher.finish("c1", "ns1", "r1", false)).isTrue();

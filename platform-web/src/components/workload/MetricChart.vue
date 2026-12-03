@@ -2,13 +2,13 @@
 /** 单图 ECharts：时间轴折线。CPU/内存可选「绝对值 / %」切换（percentable + limit）。 */
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MetricSeries } from '@/types/metrics'
 import { cpuDisplayUnit, formatCpuAxisDisplay, formatCpuDisplay, formatMetricAxis, formatMetricValue } from '@/utils/metrics'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
+echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
 
 const props = withDefaults(defineProps<{
   title: string
@@ -23,6 +23,9 @@ const props = withDefaults(defineProps<{
   ranges?: number[]
   /** 当前时间范围（分钟），配合 ranges + update:range 使用 */
   range?: number
+  /** 应用监控使用相同时间轴，标注时间窗内的发布。单位为 Unix 秒。 */
+  window?: { start: number; end: number; step: number }
+  markers?: { releaseNo: number; ts: number }[]
 }>(), {
   series: () => [],
   loading: false,
@@ -106,6 +109,8 @@ function buildOption(): echarts.EChartsCoreOption {
       : undefined,
     xAxis: {
       type: 'time',
+      min: props.window ? props.window.start * 1000 : undefined,
+      max: props.window ? props.window.end * 1000 : undefined,
       axisLine: { lineStyle: { color: borderColor } },
       splitNumber,
       axisLabel: {
@@ -124,14 +129,28 @@ function buildOption(): echarts.EChartsCoreOption {
       splitLine: { lineStyle: { color: borderColor } },
       axisLabel: { color: axisColor, formatter: fmtAxis },
     },
-    series: props.series.map((s) => ({
+    series: props.series.map((s, i) => ({
       name: s.legend,
       type: 'line' as const,
       showSymbol: false,
       smooth: true,
       lineStyle: { width: 2 },
       emphasis: { focus: 'series' },
-      data: (s.points ?? []).map((p) => [p.ts * 1000, transform(p.value)]),
+      markLine: i === 0 && props.markers?.length ? {
+        symbol: 'none',
+        silent: true,
+        label: {
+          formatter: '{b}', position: 'insideEndTop', rotate: 0,
+          color: mainText, backgroundColor: panelColor, padding: [2, 3], borderRadius: 2,
+        },
+        data: props.markers.map(m => ({ name: '#' + m.releaseNo, xAxis: m.ts * 1000 })),
+      } : undefined,
+      data: (s.points ?? []).flatMap((p, index) => {
+        const previous = s.points[index - 1]
+        const point = [p.ts * 1000, transform(p.value)]
+        return props.window && previous && p.ts - previous.ts > props.window.step * 1.5
+          ? [[(previous.ts + props.window.step) * 1000, null], point] : [point]
+      }),
     })),
   }
 }
@@ -164,7 +183,7 @@ onBeforeUnmount(() => {
   chart = null
 })
 
-watch([() => props.series, mode], render)
+watch([() => props.series, () => props.window, () => props.markers, mode], render)
 </script>
 
 <template>

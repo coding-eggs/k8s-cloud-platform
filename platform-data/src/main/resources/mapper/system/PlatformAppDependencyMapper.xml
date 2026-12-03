@@ -29,6 +29,11 @@
     order by id asc
   </select>
 
+  <select id="selectByAppForUpdate" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" /> from platform_app_dependency
+    where app_id = #{appId} order by id for update
+  </select>
+
   <select id="selectByKey" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_app_dependency
@@ -63,9 +68,19 @@
 
   <update id="startInit">
     update platform_app_dependency
-    set init_status = 'RUNNING', init_log = null, updated_at = #{now,jdbcType=TIMESTAMP}
+    set init_status = 'RUNNING', init_attempt_id = #{attempt}, init_log = null, updated_at = CURRENT_TIMESTAMP
     where id = #{id,jdbcType=BIGINT}
       and (init_status is null or init_status &lt;&gt; 'RUNNING')
+  </update>
+
+  <!-- 10 分钟的集群 Job 加 5 分钟余量，所有副本使用同一数据库时钟。 -->
+  <sql id="initCutoff">TIMESTAMPADD(MINUTE, -15, CURRENT_TIMESTAMP)</sql>
+
+  <update id="claimQueuedInit">
+    update platform_app_dependency
+    set init_attempt_id = #{attempt}, updated_at = CURRENT_TIMESTAMP
+    where id = #{id} and init_status = 'RUNNING' and init_attempt_id = #{queued}
+      and updated_at &gt;= <include refid="initCutoff"/>
   </update>
 
   <update id="finishInit">
@@ -73,19 +88,16 @@
     set init_status = #{status,jdbcType=VARCHAR},
         init_hash = coalesce(#{hash,jdbcType=VARCHAR}, init_hash),
         init_log = #{log,jdbcType=LONGVARCHAR},
-        updated_at = #{now,jdbcType=TIMESTAMP}
+        init_attempt_id = null, updated_at = CURRENT_TIMESTAMP
     where id = #{id,jdbcType=BIGINT}
-      and init_status = 'RUNNING'
+      and init_status = 'RUNNING' and init_attempt_id = #{attempt}
   </update>
 
-  <update id="failRunningInit">
+  <update id="failStaleInit">
     update platform_app_dependency
     set init_status = 'FAILED', init_log = #{message,jdbcType=LONGVARCHAR},
-        updated_at = #{now,jdbcType=TIMESTAMP}
-    where init_status = 'RUNNING'
-    <if test="before != null">
-      and updated_at &lt; #{before,jdbcType=TIMESTAMP}
-    </if>
+        init_attempt_id = null, updated_at = CURRENT_TIMESTAMP
+    where init_status = 'RUNNING' and updated_at &lt; <include refid="initCutoff"/>
   </update>
 
   <delete id="deleteById">

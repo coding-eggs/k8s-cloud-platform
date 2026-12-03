@@ -7,7 +7,7 @@
  * 发布对话框、进度面板、发布记录、回滚、拓扑在 components/app-release/。
  * 进度由 AppExecutionPanel 轮询 execution/active（只在执行进行中），每次轮询回调 load(true) 刷新服务状态。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi } from '@/api'
@@ -21,6 +21,8 @@ import AppReleaseDialog from '@/components/app-release/AppReleaseDialog.vue'
 import AppRollbackDialog from '@/components/app-release/AppRollbackDialog.vue'
 import AppExecutionPanel from '@/components/app-release/AppExecutionPanel.vue'
 import AppReleaseHistory from '@/components/app-release/AppReleaseHistory.vue'
+import AppMonitoringPanel from '@/components/app-release/AppMonitoringPanel.vue'
+import AppReleaseTimeline from '@/components/app-release/AppReleaseTimeline.vue'
 import AppEventsPanel from '@/components/app-release/AppEventsPanel.vue'
 import AppDependencyDialog from '@/components/app-release/AppDependencyDialog.vue'
 import AppDependencyDetail from '@/components/app-release/AppDependencyDetail.vue'
@@ -42,6 +44,8 @@ const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 const appId = computed(() => String(route.params.id ?? ''))
 const app = ref<ApplicationView | null>(null)
 const overview = ref<AppOverview | null>(null)
+const timelineNo = ref<number | null>(null)
+const historyArea = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 
@@ -146,6 +150,7 @@ function openService(row: AppServiceRow): void {
 function openServiceEvents(key: string): void {
   eventsServiceKey.value = key
   bottomTab.value = 'events'
+  void nextTick(() => historyArea.value?.scrollIntoView({ block: 'start' }))
 }
 
 // ---------- 入口灰度（不在灰度：开启灰度对话框；灰度中：管理抽屉） ----------
@@ -348,6 +353,10 @@ onBeforeUnmount(() => {
 })
 
 const bottomTab = ref('releases')
+const primaryTab = ref('detail')
+watch(() => route.query.releaseNo, no => {
+  if (no) { primaryTab.value = 'detail'; bottomTab.value = 'releases' }
+}, { immediate: true })
 /** 服务行点「事件」时带给事件页签的服务筛选（组件自己也能改，双向绑定） */
 const eventsServiceKey = ref('')
 
@@ -355,7 +364,7 @@ onMounted(async () => {
   await ensure()
   await load()
 })
-watch(appId, () => { overview.value = null; app.value = null; void load() })
+watch(appId, () => { timelineNo.value = null; overview.value = null; app.value = null; void load() })
 </script>
 
 <template>
@@ -390,6 +399,13 @@ watch(appId, () => { overview.value = null; app.value = null; void load() })
     </EmptyState>
 
     <template v-else-if="overview && app">
+      <el-tabs v-model="primaryTab" aria-label="应用视图">
+        <el-tab-pane label="应用详情" name="detail" />
+        <el-tab-pane label="监控" name="monitor" />
+      </el-tabs>
+      <AppMonitoringPanel v-if="primaryTab === 'monitor'" :application="app" :overview="overview"
+        :tenant-id="tenantId" @timeline="timelineNo = $event" @dependency="openDepByKey" @refresh-status="load(true)" />
+      <template v-else>
       <div class="app-detail__meta">
         <StatusBadge :label="statusMeta.text" :type="statusMeta.type" />
         <span v-if="isOffline">已于 <b>#{{ live }}</b> 下线，重新发布即可上线</span>
@@ -539,9 +555,11 @@ watch(appId, () => { overview.value = null; app.value = null; void load() })
                           :view="overview.settings" :editable="editable" :canary-keys="canaryKeys" @saved="load(true)" />
       </section>
 
+      <div ref="historyArea">
       <el-tabs v-model="bottomTab" class="app-detail__tabs">
         <el-tab-pane label="发布记录" name="releases" lazy>
           <AppReleaseHistory
+            :source-app="app"
             :app-id="appId"
             :tenant-id="tenantId"
             :live-no="live"
@@ -549,6 +567,7 @@ watch(appId, () => { overview.value = null; app.value = null; void load() })
             :busy="publishing"
             :reload-key="historyKey"
             @rollback="openRollback"
+            @timeline="timelineNo = $event"
           />
         </el-tab-pane>
         <el-tab-pane label="拓扑" name="topology" lazy>
@@ -568,6 +587,10 @@ watch(appId, () => { overview.value = null; app.value = null; void load() })
           />
         </el-tab-pane>
       </el-tabs>
+      </div>
+      </template>
+      <AppReleaseTimeline v-if="timelineNo !== null" :key="app.id + ':' + timelineNo"
+        :application="app" :release-no="timelineNo" :tenant-id="tenantId" @close="timelineNo = null" />
     </template>
 
     <AppReleaseDialog

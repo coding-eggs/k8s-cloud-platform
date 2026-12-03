@@ -56,7 +56,7 @@ spring:
         jwt:
           # 与 platform-api 同值：网关把同一个 token 透传给 api / auth / k8s-server
           audiences: ${JWT_AUDIENCES:platform-web-client}
-          # ⚠️ OAUTH2_SERVER 必须带 /auth（auth 的 context-path），否则拉不到密钥 → 全站 401
+          # AUTH_URL 取认证服务的 origin，JWKS 路径由网关拼接。
           jwk-set-uri: ${AUTH_URL:http://127.0.0.1:9527}/auth/oauth2/jwks
           # 三种 token 与 platform-api / k8s-server 同一组键、必须配成同样的值（见 GatewayJwtDecoders）：
           #   不配 jws/jwe      → 按 jwk-set-uri 验非对称签名（当前）
@@ -106,7 +106,7 @@ platform:
     # 外部前缀 = 浏览器里的路径（nginx 原样转发，不去 /api）；解析按前缀最长优先，书写顺序无关。
     # 不在 /api/ 下的请求没有上游：网关自己的 /actuator/health 除外（不转发）。
     # 权限行的 resource 写服务内路径（internal-prefix 之后、不含 context-path），与 service 一起匹配。
-    # PLATFORM_API_CONTEXT_PATH：api 的 server.servlet.context-path。默认 /api；
+    # API_CONTEXT_PATH：api 的 server.servlet.context-path。默认 /api；
     #   部署第一阶段用的是加 /api 之前的 api 构建（427753eb），那时要设成空串。
     routes:
       - { service: platform-auth, external-prefix: /api/oauth-clients/, internal-prefix: /internal/clients/, uri: "${AUTH_URL:http://127.0.0.1:9527}", context-path: /auth }

@@ -14,7 +14,7 @@ public class RegistryProjectView {
     private String host;
     private String projectName;
     private String credentialId;
-    /** READY / ERROR */
+    /** SYNCING / READY / ERROR */
     private String status;
     private String message;
     private Date lastSyncedAt;

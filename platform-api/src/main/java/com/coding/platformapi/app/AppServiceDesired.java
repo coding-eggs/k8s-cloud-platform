@@ -318,7 +318,7 @@ public final class AppServiceDesired {
                 && desired.get("nodePort") instanceof Number n ? n.intValue() : null;
     }
 
-    private static List<Map<String, Object>> normalizeEnv(Object raw) {
+    static List<Map<String, Object>> normalizeEnv(Object raw) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (raw == null) {
             return out;

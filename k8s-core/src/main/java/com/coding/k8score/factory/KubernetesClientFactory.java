@@ -59,9 +59,26 @@ public class KubernetesClientFactory {
     private String AES_KEY;
 
 
-    private final Map<String, KubernetesClient> adminClientCache = new ConcurrentHashMap<>();
+    private final Map<String, ClusterClients> clientsByCluster = new ConcurrentHashMap<>();
 
-    private final Map<ClientKey, KubernetesClient> tenantClientCache = new ConcurrentHashMap<>();
+    private static final class ClusterClients {
+        final long revision;
+        final KubernetesClient admin;
+        final Map<String, KubernetesClient> tenants = new ConcurrentHashMap<>();
+        boolean retired;
+
+        ClusterClients(long revision, KubernetesClient admin) {
+            this.revision = revision;
+            this.admin = admin;
+        }
+
+        synchronized void retire() {
+            retired = true;
+            tenants.values().forEach(KubernetesClientFactory::closeClient);
+            tenants.clear();
+            closeClient(admin);
+        }
+    }
 
 
     /**
@@ -81,6 +98,7 @@ public class KubernetesClientFactory {
      * <p>判定只看「能不能连上、{@code platform-system} 在不在」：可用 → CONNECTED，否则 DISCONNECTED。
      */
     public void probeAllClusters() {
+        Map<String, ClusterClients> observed = Map.copyOf(clientsByCluster);
         List<K8sCluster> clusters;
         try {
             clusters = k8sClusterMapper.listAll();
@@ -88,6 +106,20 @@ public class KubernetesClientFactory {
             log.warn("集群探活：取集群清单失败，跳过这一轮：{}", e.getMessage());
             return;
         }
+        // 即使该副本只剩长连接、没有新请求，也在下一轮探活淘汰旧凭据。
+        var live = new java.util.HashMap<String, K8sCluster>();
+        clusters.forEach(cluster -> live.put(cluster.getClusterId(), cluster));
+        observed.forEach((id, cached) -> {
+            var state = live.get(id);
+            if (state == null || state.getConnectionRevision() > cached.revision
+                    || (state.getConnectionRevision() == cached.revision && !Integer.valueOf(1).equals(state.getEnabled()))) {
+                clientsByCluster.computeIfPresent(id, (key, current) -> {
+                    if (current != cached) return current;
+                    current.retire();
+                    return null;
+                });
+            }
+        });
         int available = 0;
         int unavailable = 0;
         for (K8sCluster cluster : clusters) {
@@ -143,11 +175,33 @@ public class KubernetesClientFactory {
      * @return client
      */
     public KubernetesClient getAdminClient(String clusterId) {
-        K8sCluster k8sCluster = k8sClusterMapper.selectByPrimaryKey(clusterId);
-        if (!adminClientCache.containsKey(clusterId)) {
-            adminClientCache.put(clusterId, createAdminClient(k8sCluster));
+        return currentClients(clusterId).admin;
+    }
+
+    private ClusterClients currentClients(String clusterId) {
+        K8sCluster state = k8sClusterMapper.selectConnectionState(clusterId);
+        if (state == null || !Integer.valueOf(1).equals(state.getEnabled())) {
+            retireAtMost(clusterId, state == null ? Long.MAX_VALUE : state.getConnectionRevision());
+            requireEnabled(state);
         }
-        return adminClientCache.get(clusterId);
+        ClusterClients cached = clientsByCluster.get(clusterId);
+        if (cached != null && cached.revision == state.getConnectionRevision()) {
+            return cached;
+        }
+        return clientsByCluster.compute(clusterId, (id, existing) -> {
+            K8sCluster cluster = k8sClusterMapper.selectByPrimaryKey(id);
+            requireEnabled(cluster);
+            if (existing != null) {
+                if (existing.revision == cluster.getConnectionRevision()) return existing;
+                // 处于旧数据库事务快照中的请求不能把已经轮换的连接换回去。
+                if (existing.revision > cluster.getConnectionRevision()) {
+                    throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
+                }
+            }
+            KubernetesClient client = createAdminClient(cluster);
+            if (existing != null) existing.retire();
+            return new ClusterClients(cluster.getConnectionRevision(), client);
+        });
     }
 
     /**
@@ -156,9 +210,7 @@ public class KubernetesClientFactory {
      */
     public String adminKubeconfig(String clusterId) {
         K8sCluster k8sCluster = k8sClusterMapper.selectByPrimaryKey(clusterId);
-        if (k8sCluster == null) {
-            throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
-        }
+        requireEnabled(k8sCluster);
         return AESUtils.decrypt(k8sCluster.getKubeconfig(), AES_KEY);
     }
 
@@ -169,18 +221,16 @@ public class KubernetesClientFactory {
      * @return client
      */
     public KubernetesClient getTenantClient(String clusterId, String tenantId) {
-        ClientKey key = new ClientKey(clusterId, tenantId);
-        KubernetesClient cached = tenantClientCache.get(key);
-        if (cached != null) {
-            return cached;
+        ClusterClients clients = currentClients(clusterId);
+        KubernetesClient cached = clients.tenants.get(tenantId);
+        if (cached != null) return cached;
+        synchronized (clients) {
+            if (clients.retired) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
+            }
+            return clients.tenants.computeIfAbsent(tenantId,
+                    id -> createTenantClient(clients.admin, new ClientKey(clusterId, id)));
         }
-        KubernetesClient created = createTenantClient(getAdminClient(clusterId), key);
-        if (created == null) {
-            // 租户不存在 / 已禁用：不缓存（ConcurrentHashMap 不接受 null；租户之后可能被启用）
-            return null;
-        }
-        tenantClientCache.put(key, created);
-        return created;
     }
 
 
@@ -189,7 +239,7 @@ public class KubernetesClientFactory {
      * 创建 tenant 级 client
      * =========================
      */
-    private KubernetesClient createTenantClient(KubernetesClient adminClient, ClientKey key) {
+    KubernetesClient createTenantClient(KubernetesClient adminClient, ClientKey key) {
 
         String clusterId = key.clusterId();
         String tenantId = key.tenantId();
@@ -301,17 +351,20 @@ public class KubernetesClientFactory {
      * @return
      */
     KubernetesClient createAdminClient(K8sCluster k8sCluster) {
-        check(k8sCluster);
+        requireEnabled(k8sCluster);
+        if (!StringUtils.hasText(k8sCluster.getKubeconfig())) {
+            throw new CloudPlatformException(EnumResponseType.NON_KUBE_CONFIG);
+        }
         String kubeconfig = AESUtils.decrypt(k8sCluster.getKubeconfig(), AES_KEY);
         Config config = Config.fromKubeconfig(kubeconfig);
         return new KubernetesClientBuilder().withConfig(config).build();
     }
 
-    private void check (K8sCluster k8sCluster) {
-        if (k8sCluster == null || !StringUtils.hasText(k8sCluster.getKubeconfig())) {
-            throw new CloudPlatformException(EnumResponseType.NON_KUBE_CONFIG);
+    private static void requireEnabled(K8sCluster cluster) {
+        if (cluster == null) {
+            throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
         }
-        if (k8sCluster.getEnabled() != 1) {
+        if (!Integer.valueOf(1).equals(cluster.getEnabled())) {
             throw new CloudPlatformException(EnumResponseType.CLUSTER_DISABLED);
         }
     }
@@ -324,12 +377,12 @@ public class KubernetesClientFactory {
      * =========================
      */
     public void clearCache(String clusterId, String tenantId) {
-        ClientKey key = new ClientKey(clusterId, tenantId);
-
-        KubernetesClient client = tenantClientCache.remove(key);
-        if (client != null) {
-            client.close();
-            log.info("Closed client: cluster={}, tenant={}", clusterId, tenantId);
+        ClusterClients clients = clientsByCluster.get(clusterId);
+        if (clients != null) {
+            synchronized (clients) {
+                KubernetesClient client = clients.tenants.remove(tenantId);
+                if (client != null) closeClient(client);
+            }
         }
     }
 
@@ -340,38 +393,31 @@ public class KubernetesClientFactory {
      * 下次 getAdminClient/getTenantClient 会用新 kubeconfig 重建。
      */
     public void evictAdminClient(String clusterId) {
-        KubernetesClient admin = adminClientCache.remove(clusterId);
-        if (admin != null) {
-            try {
-                admin.close();
-            } catch (Exception ignored) {}
-        }
-        List<ClientKey> staleTenantKeys = tenantClientCache.keySet().stream()
-                .filter(k -> clusterId.equals(k.clusterId()))
-                .toList();
-        for (ClientKey key : staleTenantKeys) {
-            KubernetesClient client = tenantClientCache.remove(key);
-            if (client != null) {
-                try {
-                    client.close();
-                } catch (Exception ignored) {}
-            }
-        }
-        log.info("已失效集群 {} 的 admin/tenant client 缓存", clusterId);
+        retireAtMost(clusterId, Long.MAX_VALUE);
     }
 
+    private void retireAtMost(String clusterId, long revision) {
+        clientsByCluster.computeIfPresent(clusterId, (id, cached) -> {
+            if (cached.revision > revision) return cached;
+            cached.retire();
+            return null;
+        });
+    }
+
+    private static void closeClient(KubernetesClient client) {
+        try {
+            client.close();
+        } catch (RuntimeException e) {
+            log.warn("关闭 Kubernetes 连接失败", e);
+        }
+    }
 
     /**
      * 清理所有缓存（应用关闭或重启时使用）
      */
+    @jakarta.annotation.PreDestroy
     public void clearAllCache() {
-        tenantClientCache.forEach((clusterId, client) -> {
-            try {
-                client.close();
-            } catch (Exception ignored) {}
-        });
-        tenantClientCache.clear();
-        log.info("已清理所有 KubernetesClient 缓存");
+        clientsByCluster.keySet().forEach(this::evictAdminClient);
     }
 
     /**

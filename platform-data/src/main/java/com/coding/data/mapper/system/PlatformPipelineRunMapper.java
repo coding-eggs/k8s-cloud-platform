@@ -9,8 +9,6 @@ import java.util.List;
 /**
  * 流水线运行记录的读写（表 {@code platform_pipeline_run}）。
  *
- * <p>⚠️ {@link #selectByRunName} 是**归档幂等**的入口：回调可能重投（k8s-server 重试 /
- * 平台重启后补投），靠它判断「这条运行归档过没有」。
  */
 @Repository
 public interface PlatformPipelineRunMapper {
@@ -24,8 +22,11 @@ public interface PlatformPipelineRunMapper {
 
     PlatformPipelineRun selectById(@Param("id") String id);
 
-    /** 归档幂等键。空结果 = 还没归档过 */
+    /** 按运行名读取详情。 */
     PlatformPipelineRun selectByRunName(@Param("runName") String runName);
+
+    /** 归档或取消抢抓写日志前，用唯一索引 uk_run_name 锁定本次运行，读取最新终态。 */
+    PlatformPipelineRun lockForArchive(@Param("runName") String runName);
 
     /** 运行历史（新→旧）。**只读库** —— 集群里的对象归档后已经删了。
      *  ⚠️ **不带 {@code canvas_json} / {@code run_yaml} 两个大字段**（列表几十条，不该每条都背着

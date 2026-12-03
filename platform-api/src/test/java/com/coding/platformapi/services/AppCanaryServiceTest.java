@@ -85,6 +85,7 @@ class AppCanaryServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectByIdForUpdate("app1")).thenReturn(app);
         when(depRows.selectByApp("app1")).thenReturn(List.of());
         when(services.selectByApp("app1")).thenReturn(List.of());
         when(services.updateWithVersion(any())).thenReturn(1);

@@ -5,6 +5,7 @@
     <id column="cluster_id" jdbcType="VARCHAR" property="clusterId" />
     <result column="cluster_name" jdbcType="VARCHAR" property="clusterName" />
     <result column="kubeconfig" jdbcType="VARCHAR" property="kubeconfig" />
+    <result column="connection_revision" jdbcType="BIGINT" property="connectionRevision" />
     <result column="version" jdbcType="VARCHAR" property="version" />
     <result column="istio_version" jdbcType="VARCHAR" property="istioVersion" />
     <result column="calico_version" jdbcType="VARCHAR" property="calicoVersion" />
@@ -26,7 +27,7 @@
     <result column="cluster_role" jdbcType="VARCHAR" property="clusterRole" />
   </resultMap>
   <sql id="Base_Column_List">
-    cluster_id, cluster_name, kubeconfig, version, istio_version, calico_version, container_runtime,
+    cluster_id, cluster_name, kubeconfig, connection_revision, version, istio_version, calico_version, container_runtime,
     prometheus_url, grafana_url, object_storage_url, image_registry_host, image_registry_project,
     description, ip_stack, `status`, enabled, last_heartbeat_time, created_at, updated_at, deleted_at, capability, cluster_role
   </sql>
@@ -35,6 +36,10 @@
     <include refid="Base_Column_List" />
     from k8s_cluster
     where cluster_id = #{clusterId,jdbcType=VARCHAR} and deleted_at is null
+  </select>
+  <select id="selectConnectionState" resultMap="BaseResultMap">
+    select cluster_id, enabled, connection_revision from k8s_cluster
+    where cluster_id = #{clusterId} and deleted_at is null
   </select>
     <select id="listAll" resultType="com.coding.data.models.k8s.K8sCluster">
       select * from k8s_cluster where deleted_at is null
@@ -184,6 +189,9 @@
   <update id="updateByPrimaryKeySelective" parameterType="com.coding.data.models.k8s.K8sCluster">
     update k8s_cluster
     <set>
+      <if test="kubeconfig != null or enabled != null or deletedAt != null">
+        connection_revision = connection_revision + 1,
+      </if>
       <if test="clusterName != null">
         cluster_name = #{clusterName,jdbcType=VARCHAR},
       </if>
@@ -238,6 +246,9 @@
       <if test="updatedAt != null">
         updated_at = #{updatedAt,jdbcType=TIMESTAMP},
       </if>
+      <if test="deletedAt != null">
+        deleted_at = #{deletedAt,jdbcType=TIMESTAMP},
+      </if>
       <if test="capability != null">
         capability = #{capability,jdbcType=VARCHAR},
       </if>
@@ -249,7 +260,8 @@
   </update>
   <update id="updateByPrimaryKey" parameterType="com.coding.data.models.k8s.K8sCluster">
     update k8s_cluster
-    set cluster_name = #{clusterName,jdbcType=VARCHAR},
+    set connection_revision = connection_revision + 1,
+      cluster_name = #{clusterName,jdbcType=VARCHAR},
       kubeconfig = #{kubeconfig,jdbcType=VARCHAR},
       version = #{version,jdbcType=VARCHAR},
       istio_version = #{istioVersion,jdbcType=VARCHAR},
@@ -271,5 +283,12 @@
   </update>
   <select id="countByRole" resultType="int">
     select count(*) from k8s_cluster where cluster_role = #{clusterRole} and deleted_at is null
+  </select>
+  <select id="hasOverlappingMetricName" resultType="boolean">
+    select exists (
+      select 1 from k8s_cluster
+      where cluster_id != #{clusterId} and binary cluster_name = #{clusterName}
+        and (deleted_at is null or deleted_at >= #{windowStart})
+    )
   </select>
 </mapper>

@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { compareClusters } from '../clusterComparison.ts'
+import type { K8sCluster, K8sComponentStatus } from '../../types.ts'
+
+const clusters = ['a', 'b', 'c'].map(clusterId => ({ clusterId, clusterName: clusterId, enabled: 1 } as K8sCluster))
+const installed: K8sComponentStatus = {
+  code: 'mesh', name: '网格', state: 'INSTALLED_HEALTHY', version: '1.2', features: [],
+}
+
+test('已知版本差异与第三个集群的数据缺失同时呈现', () => {
+  const rows = compareClusters(clusters, { a: [installed], b: [{ ...installed, version: '1.3' }] })
+  const version = rows.find(r => r.key === 'mesh:version')!
+  assert.equal(version.different, true)
+  assert.equal(version.incomplete, true)
+})
+
+test('已安装配置按快照值比较，失败尝试和配方默认值不会算作已生效配置', () => {
+  const replicas = { type: 'number' as const, key: 'replicas', label: '副本数', defaultValue: 1, currentValue: 2 }
+  const a = { ...installed, installedChartVersion: '3.0', editableFields: [replicas] }
+  const b = { ...a, editableFields: [{ ...replicas, currentValue: 3 }] }
+  const c = { ...b, installedChartVersion: null }
+  const config = compareClusters(clusters, { a: [a], b: [b], c: [c] }).find(r => r.key === 'mesh:setting:replicas')!
+  assert.deepEqual(config.values, ['2', '3', null])
+  assert.ok(config.different && config.incomplete)
+})
+
+test('未安装、未探测及未登记在比较中含义不同', () => {
+  const rows = compareClusters(clusters, { a: [installed],
+    b: [{ ...installed, state: 'NOT_INSTALLED' }], c: [{ ...installed, state: 'UNKNOWN' }] })
+  const state = rows.find(r => r.key === 'mesh:state')!
+  assert.deepEqual(state.values, ['已安装 · 健康', '未安装', null])
+  assert.equal(state.different, true)
+  const version = rows.find(r => r.key === 'mesh:version')!
+  assert.equal(version.different, false)
+  assert.equal(version.incomplete, true)
+})

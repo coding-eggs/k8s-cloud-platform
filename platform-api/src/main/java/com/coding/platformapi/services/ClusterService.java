@@ -182,10 +182,12 @@ public class ClusterService {
         boolean kubeconfigChanged = false;
         if (StringUtils.hasText(req.getKubeconfig())) {
             adminClient.probe(req.getKubeconfig());
-            upd.setKubeconfig(AESUtils.encrypt(req.getKubeconfig(), AES_KEY));
             // AES 每次随机 salt/IV，密文不可直接比对；解密旧值与新明文比对判定是否变化
             String oldPlain = old.getKubeconfig() != null ? AESUtils.decrypt(old.getKubeconfig(), AES_KEY) : null;
             kubeconfigChanged = !req.getKubeconfig().equals(oldPlain);
+            if (kubeconfigChanged) {
+                upd.setKubeconfig(AESUtils.encrypt(req.getKubeconfig(), AES_KEY));
+            }
         }
 
         upd.setClusterName(req.getClusterName());
@@ -229,7 +231,7 @@ public class ClusterService {
             // 重新启用 → API 能力可能变，重新探测（best-effort；内部会 evict+重建 admin client）
             refreshCapabilityQuietly(req.getClusterId());
         } else {
-            // 禁用 → 清缓存让旧 admin/tenant client 作废（getAdminClient 命中缓存不查 enabled，不清则禁用后仍可操作）
+            // 立即回收接收请求的执行面连接；其余副本按库中配置版本与启停状态自行失效。
             evictClientQuietly(req.getClusterId());
         }
         return sanitize(clusterMapper.selectByPrimaryKey(req.getClusterId()));
@@ -245,7 +247,7 @@ public class ClusterService {
         upd.setDeletedAt(new Date(System.currentTimeMillis()));
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
         clusterMapper.updateByPrimaryKeySelective(upd);
-        // 软删 → 清缓存，避免已删集群的 client 常驻内存（惰性重建不查 deletedAt）
+        // 提前释放连接；新请求的版本查询会过滤软删记录。
         evictClientQuietly(req.getClusterId());
     }
 

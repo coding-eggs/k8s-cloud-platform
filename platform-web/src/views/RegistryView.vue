@@ -204,8 +204,13 @@ async function syncAll(): Promise<void> {
   if (!clusterId) return
   try {
     const r = await registryApi.syncProjects(clusterId)
-    if (r.failed > 0) ElMessage.warning(`同步完成，${r.failed} 个租户失败（见项目表）`)
-    else ElMessage.success(`同步完成（${r.items.length} 项）`)
+    if (r.failed > 0) {
+      const first = r.items.find(item => item.status === 'ERROR')
+      const detail = first ? `。${first.project}：${first.message}` : ''
+      ElMessage.warning(`同步完成，${r.failed} 个项目失败${detail}`)
+    } else {
+      ElMessage.success(`同步完成（${r.items.length} 项）`)
+    }
     await loadDetail()
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -456,7 +461,8 @@ onMounted(loadWarehouses)
               <el-table-column prop="projectName" label="项目" min-width="160" />
               <el-table-column label="状态" width="100">
                 <template #default="{ row }">
-                  <el-tag :type="row.status === 'READY' ? 'success' : 'danger'" size="small">
+                  <el-tag v-if="row.status === 'SYNCING'" type="info" size="small">待同步完成</el-tag>
+                  <el-tag v-else :type="row.status === 'READY' ? 'success' : 'danger'" size="small">
                     {{ row.status === 'READY' ? '就绪' : '失败' }}
                   </el-tag>
                 </template>

@@ -1,0 +1,218 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppProblemDTO;
+import com.coding.data.mapper.system.*;
+import com.coding.data.models.system.*;
+import com.coding.platformapi.app.*;
+import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.k8s.K8sServerGateway;
+import com.coding.platformapi.models.AppPromotionRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class AppPromotionService {
+    private final PlatformApplicationMapper apps;
+    private final PlatformAppReleaseMapper releases;
+    private final PlatformAppServiceMapper services;
+    private final PlatformAppDependencyMapper deps;
+    private final AppReleaseService releaseService;
+    private final AppReleasePipeline pipeline;
+    private final AppDependencyService dependencies;
+    private final AppFeatureGate gate;
+    private final K8sAppClient client;
+
+    public record Target(String appId, String name, String displayName, String clusterId, String namespace,
+                         Integer liveReleaseNo) {}
+    public record Artifact(String key, String image, String digest, String runName) {}
+    public record Options(List<Target> targets, List<Artifact> services) {}
+    public record Preview(int targetLiveReleaseNo, String previewToken, List<AppPromotionPlan.ServiceChange> services,
+                          List<String> dependencyKeys, List<String> pendingKeys, List<String> problems,
+                          List<String> warnings) {}
+
+    public Options options(AppPromotionRequest request, String tenantId) {
+        PlatformApplication source = sourceApp(request.appId(), tenantId);
+        AppSnapshot snapshot = sourceSnapshot(source, request.releaseNo());
+        List<Target> targets = apps.selectByTenant(source.getTenantId(), null).stream()
+                .filter(t -> Objects.equals(t.getTenantId(), source.getTenantId()) && !source.getId().equals(t.getId()))
+                .filter(t -> t.getLiveReleaseNo() != null && t.getLiveReleaseNo() > 0 && !"DELETING".equals(t.getStatus()))
+                .map(t -> new Target(t.getId(), t.getName(), t.getDisplayName(), t.getClusterId(), t.getNamespace(),
+                        t.getLiveReleaseNo())).toList();
+        List<Artifact> images = snapshot.services().entrySet().stream().map(entry -> {
+            Map<String,Object> desired = entry.getValue();
+            String run = desired.get("buildSource") instanceof Map<?,?> m && m.get("runName") instanceof String name
+                    ? name : null;
+            return new Artifact(entry.getKey(), AppServiceDesired.image(desired), AppPromotionPlan.digest(desired), run);
+        }).toList();
+        return new Options(targets, images);
+    }
+
+    private PlatformApplication sourceApp(String appId, String tenantId) {
+        PlatformApplication source = AppGuard.require(apps, appId, tenantId);
+        if (source.getTenantId() == null || source.getTenantId().isBlank()) throw error("请先为来源应用绑定租户");
+        return source;
+    }
+
+    private AppSnapshot sourceSnapshot(PlatformApplication source, Integer no) {
+        PlatformAppRelease release = no == null ? null : releases.selectByNo(source.getId(), no);
+        if (release == null || !"DEPLOYED".equals(release.getStatus())) throw error("请选择已成功上线的来源发布");
+        AppSnapshot snapshot = AppSnapshot.parse(release.getSnapshotJson());
+        if (snapshot.services().isEmpty()) throw error("来源发布没有可晋级的服务");
+        return snapshot;
+    }
+
+    private record Selection(PlatformApplication target, AppSnapshot source, List<String> keys,
+                             Map<String,List<Map<String,Object>>> bindings, String requestHash) {}
+
+    private Selection selection(AppPromotionRequest r, String tenantId) {
+        PlatformApplication source = sourceApp(r.appId(), tenantId);
+        PlatformApplication target = AppGuard.require(apps, r.targetAppId(), source.getTenantId());
+        if (!Objects.equals(target.getTenantId(), source.getTenantId()) || Objects.equals(source.getId(), target.getId()))
+            throw error("请选择同一租户的其他目标应用");
+        if ("DELETING".equals(target.getStatus())) throw error("目标应用正在删除");
+        List<String> keys = r.serviceKeys() == null ? List.of() : r.serviceKeys().stream()
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        // 请求指纹与 JSON 对象字段顺序无关。对已有快照的重试也必须匹配原服务和绑定。
+        Map<String,List<Map<String,Object>>> bindings = new TreeMap<>();
+        if (r.envBindings() != null) r.envBindings().forEach((key, rows) -> {
+            if (key == null || rows == null || rows.stream().anyMatch(Objects::isNull)) throw error("环境变量绑定格式错误");
+            bindings.put(key, rows.stream().map(m -> (Map<String,Object>) new TreeMap<>(m)).toList());
+        });
+        AppSnapshot snapshot = sourceSnapshot(source, r.releaseNo());
+        return new Selection(target, snapshot, keys, bindings, hash(List.of(source.getId(), r.releaseNo(),
+                target.getId(), keys, bindings)));
+    }
+
+    private record State(AppSnapshot live, List<PlatformAppService> rows, List<PlatformAppDependency> dependencies,
+                         int maxReleaseNo, String token) {}
+
+    private State state(PlatformApplication target, String requestHash, boolean lockRows) {
+        String appId = target.getId();
+        List<PlatformAppService> rows = lockRows ? services.selectByAppForUpdate(appId) : services.selectByApp(appId);
+        List<PlatformAppDependency> current = lockRows ? deps.selectByAppForUpdate(appId) : deps.selectByApp(appId);
+        AppSnapshot live = releaseService.liveSnapshot(target);
+        int max = Objects.requireNonNullElse(releases.selectMaxNo(appId), 0);
+        List<?> rowVersions = rows.stream().map(r -> Arrays.asList(r.getId(), r.getServiceKey(), r.getVersion(),
+                r.getPendingDelete())).toList();
+        String token = hash(Arrays.asList(requestHash, target.getClusterId(), target.getNamespace(), target.getStatus(),
+                target.getLiveReleaseNo(), target.getSettingsVersion(), max, rowVersions,
+                new AppSnapshot(Map.of(), current).toJson()));
+        return new State(live, rows, current, max, token);
+    }
+
+    public Preview preview(AppPromotionRequest request, String tenantId) {
+        Selection selected = selection(request, tenantId);
+        State state = state(selected.target(), selected.requestHash(), false);
+        return preview(selected, state, plan(selected, state));
+    }
+
+    private AppPromotionPlan plan(Selection s, State state) {
+        return AppPromotionPlan.build(s.source(), state.live(), state.rows(), s.keys(), s.bindings(), state.dependencies());
+    }
+
+    private Preview preview(Selection selected, State state, AppPromotionPlan plan) {
+        PlatformApplication target = selected.target();
+        List<String> problems = new ArrayList<>(plan.problems());
+        List<String> warnings = new ArrayList<>();
+        Set<String> changedAddresses = AppPending.changedDependencies(state.live().dependencies(), state.dependencies());
+        List<String> pending = new ArrayList<>();
+        if (!AppPending.changedFields(state.live().app(), AppSnapshot.parseMap(target.getSettingsJson())).isEmpty())
+            pending.add(AppSettings.KEY);
+        AppPending.compute(state.live().services(), state.rows(), changedAddresses)
+                .forEach(change -> pending.add(change.key()));
+        try {
+            releaseService.requireNoRunningExecution(target.getId());
+            if (problems.isEmpty()) {
+                List<PlatformAppDependency> referenced = AppReleasePipeline.referencedDependencies(plan.next());
+                Map<String,PlatformAppDependency> current = state.dependencies().stream()
+                        .collect(Collectors.toMap(PlatformAppDependency::getDepKey, d -> d));
+                for (PlatformAppDependency saved : referenced) {
+                    PlatformAppDependency now = current.get(saved.getDepKey());
+                    if (now == null || !Objects.equals(now.getType(), saved.getType())
+                            || !Objects.equals(now.getInstanceId(), saved.getInstanceId())) {
+                        problems.add("目标依赖 " + saved.getDepKey() + " 已删除或换绑，请先发布目标配置");
+                    }
+                    if (changedAddresses.contains(saved.getDepKey())) {
+                        warnings.add("目标依赖 " + saved.getDepKey() + " 有未发布的连接配置，本次沿用目标线上连接");
+                    }
+                }
+                AppFeatureGate.Report report = gate.release(target, state.live(), plan.next(), selected.keys());
+                problems.addAll(report.problems());
+                warnings.addAll(report.warnings());
+                problems.addAll(dependencies.notReady(referenced));
+                warnings.addAll(dependencies.degraded(referenced));
+                problems.addAll(pipeline.problems(target, plan.next()));
+                for (String key : selected.keys()) AppServiceDesired.warnings(plan.next().services().get(key))
+                        .forEach(w -> warnings.add(key + "：" + w));
+                if (problems.isEmpty()) {
+                    var rendered = client.render(pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true));
+                    if (rendered.getProblems() != null) for (AppProblemDTO p : rendered.getProblems()) {
+                        ("ERROR".equals(p.getSeverity()) ? problems : warnings).add(p.getMessage());
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            problems.add("目标环境预检失败：" + ex.getMessage());
+        }
+        return new Preview(Objects.requireNonNullElse(target.getLiveReleaseNo(), 0), state.token(), plan.services(),
+                state.dependencies().stream().map(PlatformAppDependency::getDepKey).sorted().toList(), pending, problems, warnings);
+    }
+
+    public Long create(AppPromotionRequest request, String tenantId, String operator) {
+        String auth = K8sServerGateway.currentAuthorization();
+        if (auth == null || auth.isBlank()) throw error("当前请求没有可用的凭据");
+        if (request.previewToken() == null || !request.previewToken().matches("[a-f0-9]{64}")) throw error("请先预览晋级");
+        Selection selected = selection(request, tenantId);
+        String appId = selected.target().getId();
+        String promotionKey = hash(List.of(request.previewToken(), selected.requestHash()));
+        Long existing = releases.selectPromotionExecution(appId, promotionKey);
+        if (existing != null) return existing;
+        State state = state(selected.target(), selected.requestHash(), false);
+        AppPromotionPlan plan = plan(selected, state);
+        try {
+            requireToken(request.previewToken(), state);
+            Preview preview = preview(selected, state, plan);
+            if (!preview.problems().isEmpty()) throw error(String.join("；", preview.problems()));
+            return releaseService.launch(selected.target(), auth, preview.targetLiveReleaseNo(), plan.next().toJson(),
+                    "PROMOTION", request.releaseNo(), request.note(), operator, () -> {
+                        // launch 已锁定目标应用。锁服务与依赖后重读版本，集群调用全部已在事务前完成。
+                        PlatformApplication fresh = AppGuard.require(apps, appId, selected.target().getTenantId());
+                        requireToken(request.previewToken(), state(fresh, selected.requestHash(), true));
+                        for (PlatformAppService patch : plan.patches()) {
+                            if (services.updateWithVersion(patch) == 0) throw error("目标服务草稿已修改，请重新预览");
+                        }
+                    }, new AppReleaseService.PromotionOrigin(request.appId(), promotionKey, selected.keys()));
+        } catch (CloudPlatformException ex) {
+            // 另一副本可能刚在预检期间提交相同的晋级。
+            existing = releases.selectPromotionExecution(appId, promotionKey);
+            if (existing != null) return existing;
+            throw ex;
+        }
+    }
+
+    private static void requireToken(String token, State state) {
+        if (!state.token().equals(token)) throw error("目标环境或晋级选择已变化，请重新预览");
+    }
+
+    private static String hash(Object value) {
+        try {
+            byte[] json = AppSnapshot.JSON.writeValueAsString(value).getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static CloudPlatformException error(String message) {
+        return new CloudPlatformException(EnumResponseType.ERROR, message);
+    }
+}

@@ -247,7 +247,7 @@ platform-api/src/main/java/com/coding/platformapi/
 | `jwt.data-key` | `data` | JWT 中自定义用户 claim 的键名（与 `platform-auth` 一致） |
 | Knife4j | `/api/doc.html`、`/api/v3/api-docs` | 接口文档（中文） |
 
-> ⚠️ **Redis 未参与运行时逻辑**：`spring-boot-starter-data-redis` 在 pom 中已声明，但当前代码未使用 Redis（无 `RedisTemplate` 注入，yaml 也无 `spring.data.redis.*` 配置）。会话与令牌状态全在 `platform-auth` 侧。
+平台 API 使用 `spring.data.redis.*` 配置缓存与 Harbor 项目同步锁。所有 API 副本连接同一 Redis，由 Redisson 协调同一集群、同一 Harbor 项目的同步操作。Redis 连接失败时，项目同步返回失败，可在连接恢复后重试。
 
 ---
 

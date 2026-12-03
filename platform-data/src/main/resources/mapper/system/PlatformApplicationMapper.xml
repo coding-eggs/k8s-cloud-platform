@@ -81,6 +81,10 @@
     where id = #{id,jdbcType=VARCHAR}
   </select>
 
+  <select id="selectByIdForUpdate" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" /> from platform_application where id = #{id} for update
+  </select>
+
   <select id="selectByTenant" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_application

@@ -25,6 +25,8 @@ public class K8sCluster {
      */
     private String kubeconfig;
 
+    private long connectionRevision;
+
     /**
      * 集群版本
      */

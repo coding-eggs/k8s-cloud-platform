@@ -87,6 +87,11 @@
     where run_name = #{runName,jdbcType=VARCHAR}
   </select>
 
+  <select id="lockForArchive" resultMap="BaseResultMap" useCache="false" flushCache="true">
+    select id, status from platform_pipeline_run where run_name = #{runName,jdbcType=VARCHAR}
+    for update
+  </select>
+
   <select id="listByPipeline" resultMap="BaseResultMap">
     select <include refid="List_Column_List" />
     from platform_pipeline_run

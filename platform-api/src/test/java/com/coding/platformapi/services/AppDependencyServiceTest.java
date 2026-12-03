@@ -662,6 +662,7 @@ class AppDependencyServiceTest {
         dto.setInfo(info);
         when(middleware.connection("mwi_1", "t1")).thenReturn(dto);
         when(deps.startInit(anyLong(), any())).thenReturn(1);
+        when(deps.claimQueuedInit(anyLong(), anyString(), anyString())).thenReturn(1);
         org.springframework.mock.web.MockHttpServletRequest http = new org.springframework.mock.web.MockHttpServletRequest();
         http.addHeader("Authorization", "Bearer tok");
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
@@ -712,9 +713,14 @@ class AppDependencyServiceTest {
         assertThat(dto.getValue().getSecretName()).isEqualTo("mw-secret");
         assertThat(dto.getValue().getPasswordKey()).isEqualTo("password");
         assertThat(dto.getValue().getJobName()).hasSizeLessThanOrEqualTo(63);
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq("SUCCESS"),
-                org.mockito.ArgumentMatchers.matches("[0-9a-f]{64}"), org.mockito.ArgumentMatchers.contains("done"),
-                any());
+        var queued = ArgumentCaptor.forClass(String.class);
+        var running = ArgumentCaptor.forClass(String.class);
+        verify(deps).startInit(org.mockito.ArgumentMatchers.eq(5L), queued.capture());
+        verify(deps).claimQueuedInit(org.mockito.ArgumentMatchers.eq(5L),
+                org.mockito.ArgumentMatchers.eq(queued.getValue()), running.capture());
+        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq(running.getValue()),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"), org.mockito.ArgumentMatchers.matches("[0-9a-f]{64}"),
+                org.mockito.ArgumentMatchers.contains("done"));
     }
 
     @Test
@@ -745,8 +751,8 @@ class AppDependencyServiceTest {
 
         service.init(initReq(null), "alice", "t1");
 
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq("FAILED"),
-                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.contains("Job 超时"), any());
+        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), anyString(), org.mockito.ArgumentMatchers.eq("FAILED"),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.contains("Job 超时"));
     }
 
     @Test
@@ -765,11 +771,11 @@ class AppDependencyServiceTest {
     }
 
     @Test
-    void runningInitIsFailedOnStartupRecovery() {
-        service.recoverInterrupted();
-
-        verify(deps).failRunningInit(org.mockito.ArgumentMatchers.contains("重启"),
-                org.mockito.ArgumentMatchers.isNull(), any());
+    void expiredQueueEntryDoesNotRunClusterJob() {
+        readyMysqlDependency(null, null);
+        when(deps.claimQueuedInit(anyLong(), anyString(), anyString())).thenReturn(0);
+        service.init(initReq(null), "alice", "t1");
+        verify(client, never()).init(any());
     }
 
     // ------------------------------------------------------------------ 修复轮 1
@@ -986,8 +992,10 @@ class AppDependencyServiceTest {
                 });
 
         assertThatThrownBy(() -> busy.init(initReq(null), "alice", "t1")).hasMessageContaining("过多");
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq("FAILED"),
-                org.mockito.ArgumentMatchers.isNull(), anyString(), any());
+        var queued = ArgumentCaptor.forClass(String.class);
+        verify(deps).startInit(org.mockito.ArgumentMatchers.eq(5L), queued.capture());
+        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq(queued.getValue()),
+                org.mockito.ArgumentMatchers.eq("FAILED"), org.mockito.ArgumentMatchers.isNull(), anyString());
     }
 
     @Test

@@ -11,6 +11,9 @@
     <result column="manifest"          jdbcType="LONGVARCHAR" property="manifest" />
     <result column="type"              jdbcType="VARCHAR"     property="type" />
     <result column="source_release_no" jdbcType="INTEGER"     property="sourceReleaseNo" />
+    <result column="source_app_id"     jdbcType="VARCHAR"     property="sourceAppId" />
+    <result column="promotion_key"     jdbcType="CHAR"        property="promotionKey" />
+    <result column="promotion_services" jdbcType="LONGVARCHAR" property="promotionServices" />
     <result column="note"              jdbcType="VARCHAR"     property="note" />
     <result column="status"            jdbcType="VARCHAR"     property="status" />
     <result column="created_by"        jdbcType="VARCHAR"     property="createdBy" />
@@ -19,7 +22,7 @@
 
   <sql id="Base_Column_List">
     id, app_id, release_no, snapshot_json, objects_json, manifest, `type`, source_release_no,
-    note, `status`, created_by, created_at
+    source_app_id, promotion_key, promotion_services, note, `status`, created_by, created_at
   </sql>
 
   <select id="selectByNo" resultMap="BaseResultMap">
@@ -40,15 +43,22 @@
     where app_id = #{appId,jdbcType=VARCHAR}
   </select>
 
+  <select id="selectPromotionExecution" resultType="java.lang.Long">
+    select e.id from platform_app_release r
+    join platform_app_execution e on e.app_id = r.app_id and e.release_no = r.release_no
+    where r.app_id = #{appId} and r.promotion_key = #{promotionKey}
+  </select>
+
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformAppRelease"
           useGeneratedKeys="true" keyProperty="id">
     insert into platform_app_release
       (app_id, release_no, snapshot_json, objects_json, manifest, `type`, source_release_no,
-       note, `status`, created_by, created_at)
+       source_app_id, promotion_key, promotion_services, note, `status`, created_by, created_at)
     values
       (#{appId,jdbcType=VARCHAR}, #{releaseNo,jdbcType=INTEGER}, #{snapshotJson,jdbcType=LONGVARCHAR},
        #{objectsJson,jdbcType=LONGVARCHAR}, #{manifest,jdbcType=LONGVARCHAR}, #{type,jdbcType=VARCHAR},
-       #{sourceReleaseNo,jdbcType=INTEGER}, #{note,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
+       #{sourceReleaseNo,jdbcType=INTEGER}, #{sourceAppId,jdbcType=VARCHAR}, #{promotionKey,jdbcType=CHAR},
+       #{promotionServices,jdbcType=LONGVARCHAR}, #{note,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
        #{createdBy,jdbcType=VARCHAR}, #{createdAt,jdbcType=TIMESTAMP})
   </insert>
 

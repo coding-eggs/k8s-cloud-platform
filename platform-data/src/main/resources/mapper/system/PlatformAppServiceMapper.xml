@@ -24,6 +24,11 @@
     order by id asc
   </select>
 
+  <select id="selectByAppForUpdate" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" /> from platform_app_service
+    where app_id = #{appId} order by id for update
+  </select>
+
   <select id="selectByKey" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_app_service

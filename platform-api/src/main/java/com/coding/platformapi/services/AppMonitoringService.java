@@ -1,0 +1,191 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.mapper.system.PlatformAppDependencyMapper;
+import com.coding.data.mapper.system.PlatformAppReleaseMapper;
+import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
+import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformApplication;
+import com.coding.platformapi.app.AppCanary;
+import com.coding.platformapi.app.AppObjectNames;
+import com.coding.platformapi.app.AppServiceDesired;
+import com.coding.platformapi.app.AppSnapshot;
+import com.coding.platformapi.metrics.AppMonitorQueries;
+import com.coding.platformapi.metrics.ThanosQueryClient;
+import com.coding.platformapi.metrics.model.PromResult;
+import com.coding.platformapi.middleware.MiddlewareCatalog;
+import com.coding.platformapi.services.overview.OverviewPermissions;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AppMonitoringService {
+    public record Point(long ts, double value) {}
+    public record Marker(int releaseNo, long ts) {}
+    public record Labels(String workload, String metric) {}
+    public record Workload(String key, String name, boolean canary, boolean http, boolean ingress) {}
+    public record Definition(String key, String label, String unit, String kind, boolean goodWhenNonZero) {}
+    public record Dependency(String key, String status, String instanceId, List<Definition> metrics) {}
+    public record View(long start, long end, int step, List<Workload> workloads, List<Marker> releases,
+                       List<com.coding.common.models.app.AppObjectRefDTO> objects,
+                       List<Dependency> dependencies, Map<String, Map<String, List<Point>>> data, List<String> issues) {}
+    private final PlatformApplicationMapper apps;
+    private final PlatformAppReleaseMapper releases;
+    private final PlatformAppDependencyMapper dependencies;
+    private final PlatformMiddlewareInstanceMapper instances;
+    private final PlatformTenantNamespaceMapper namespaces;
+    private final K8sClusterMapper clusters;
+    private final OverviewPermissions permissions;
+    private final ThanosQueryClient thanos;
+    private final MiddlewareService middleware;
+    private final MiddlewareCatalog catalog;
+    private static final Map<String,List<String>> DEPENDENCY_METRICS = Map.of(
+            "redis", List.of("up","commands","memory"), "mysql", List.of("up","qps","connections"),
+            "postgresql", List.of("up","xact","connections"), "kafka", List.of("messages_in","urp","offline"),
+            "elasticsearch", List.of("health","unassigned","search"), "rabbitmq", List.of("ready","unacked","alarms"),
+            "nacos", List.of("heap","http","http_rt"), "milvus", List.of("req","latency","insert_rows"));
+
+    public View monitor(String appId, String tenantId, int hours) {
+        var app = AppGuard.require(apps, appId, tenantId);
+        if (hours != 1 && hours != 6 && hours != 24) throw new CloudPlatformException(EnumResponseType.ERROR, "监控时间窗仅支持 1、6 或 24 小时");
+        if (tenantId != null && namespaces.selectByTenantClusterNs(tenantId, app.getClusterId(), app.getNamespace()) == null) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "无权查看此命名空间");
+        }
+        var cluster = clusters.selectByPrimaryKey(app.getClusterId());
+        if (cluster == null || cluster.getDeletedAt() != null) throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
+        long end = Instant.now().getEpochSecond();
+        long start = end - hours * 3600L;
+        var markers = releases.monitorMarkers(appId, new Date(start * 1000), new Date(end * 1000)).stream()
+                .map(r -> new Marker(r.getReleaseNo(), r.getCreatedAt().getTime() / 1000)).toList();
+        var live = app.getLiveReleaseNo() == null || app.getLiveReleaseNo() == 0 ? null : releases.selectByNo(appId, app.getLiveReleaseNo());
+        var workloads = new ArrayList<Workload>();
+        if (live != null) {
+            AppSnapshot.parse(live.getSnapshotJson()).services().forEach((key, spec) -> {
+                boolean http = "SERVICE".equals(AppServiceDesired.kindOf(spec)) && "HTTP".equals(AppServiceDesired.serviceProtocol(spec));
+                boolean ingress = AppServiceDesired.EXPOSE_GATEWAY_HTTP.equals(spec.get("expose"));
+                workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), key), false, http, ingress));
+                if (AppCanary.of(spec) != null) workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)), true, http, ingress));
+            });
+        }
+        var objects = live == null ? List.<com.coding.common.models.app.AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
+        View view = new View(start, end, hours * 30, workloads, markers, objects, new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>());
+        String clusterName = cluster.getClusterName();
+        // Thanos 使用集群名称作为外部标签。同名集群的时序无法按平台 cluster_id 拆分。
+        if (clusters.hasOverlappingMetricName(app.getClusterId(), clusterName, new Date(start * 1000))) {
+            view.issues().add("时间窗内有多个集群使用相同的 cluster_name 指标标签，无法归属指标。请核对集群名称与采集配置。");
+            for (var dep : dependencies.selectByApp(appId)) {
+                String status = "EXTERNAL".equals(dep.getType()) ? "EXTERNAL" : "AMBIGUOUS_CLUSTER";
+                view.dependencies().add(new Dependency(dep.getDepKey(), status, null, List.of()));
+            }
+            return view;
+        }
+        String ns = app.getNamespace();
+        List<String> names = workloads.stream().map(Workload::name).toList();
+        if (!names.isEmpty()) {
+            if (permissions.has("tenant:workload:get")) {
+                read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, false), false, "资源指标");
+                read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, true), true, "窗口重启数");
+            } else view.issues().add("当前角色没有工作负载资源指标权限");
+            List<String> http = workloads.stream().filter(Workload::http).map(Workload::name).toList();
+            if (!http.isEmpty()) read(view, AppMonitorQueries.http(clusterName, ns, http, false), false, "服务 HTTP 指标");
+            List<String> ingress = workloads.stream().filter(Workload::ingress).map(Workload::name).toList();
+            if (!ingress.isEmpty()) read(view, AppMonitorQueries.http(clusterName, ns, ingress, true), false, "应用入口指标");
+        }
+        loadDependencies(app, tenantId, clusterName, view);
+        return view;
+    }
+
+    private void loadDependencies(PlatformApplication app, String tenantId, String clusterName, View view) {
+        boolean allowed = permissions.has(OverviewPermissions.MIDDLEWARE_READ);
+        var queries = new ArrayList<String>();
+        var known = new LinkedHashMap<String, Dependency>();
+        long discoveryDeadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+        for (var dep : dependencies.selectByApp(app.getId())) {
+            String id = dep.getInstanceId();
+            Dependency row;
+            if ("EXTERNAL".equals(dep.getType())) row = new Dependency(dep.getDepKey(), "EXTERNAL", null, List.of());
+            else if (!allowed) row = new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());
+            else if (known.containsKey(id)) {
+                var cached = known.get(id);
+                row = new Dependency(dep.getDepKey(), cached.status(), cached.instanceId(), cached.metrics());
+            } else if (System.nanoTime() > discoveryDeadline) {
+                row = new Dependency(dep.getDepKey(), "TIMEOUT", null, List.of());
+            } else {
+                try {
+                    row = dependency(app, tenantId, clusterName, dep, queries);
+                } catch (RuntimeException e) {
+                    log.warn("应用 {} 依赖 {} 的指标目标查询失败", app.getId(), dep.getDepKey(), e);
+                    row = new Dependency(dep.getDepKey(), "FAILED", null, List.of());
+                }
+                known.put(id, row);
+            }
+            view.dependencies().add(row);
+        }
+        if (!queries.isEmpty()) read(view, String.join(" or ", queries), false, "依赖指标");
+    }
+
+    private Dependency dependency(PlatformApplication app, String tenantId, String clusterName, PlatformAppDependency dep, List<String> queries) {
+        var instance = dep.getInstanceId() == null ? null : instances.selectByPrimaryKey(dep.getInstanceId());
+        if (instance == null || instance.getDeletedAt() != null || !Objects.equals(instance.getTenantId(), app.getTenantId())
+                || !Objects.equals(instance.getClusterId(), app.getClusterId())) {
+            return new Dependency(dep.getDepKey(), "UNAVAILABLE", null, List.of());
+        }
+        if (tenantId != null && !Objects.equals(instance.getNamespace(), app.getNamespace())
+                && namespaces.selectByTenantClusterNs(tenantId, app.getClusterId(), instance.getNamespace()) == null) {
+            return new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());
+        }
+        if (!Boolean.TRUE.equals(AppSnapshot.parseMap(instance.getSpecJson()).get("metricsEnabled"))) {
+            return new Dependency(dep.getDepKey(), "DISABLED", null, List.of());
+        }
+        var pods = middleware.podNames(instance, true);
+        if (pods.isEmpty()) return new Dependency(dep.getDepKey(), "NO_PODS", null, List.of());
+        var definitions = new ArrayList<Definition>();
+        var selected = DEPENDENCY_METRICS.getOrDefault(instance.getCode(), List.of());
+        for (var def : catalog.require(instance.getCode()).metrics().stream().filter(d -> selected.contains(d.key())).toList()) {
+            String expr = String.format(def.query(), AppMonitorQueries.literal(clusterName),
+                    AppMonitorQueries.literal(instance.getNamespace()), AppMonitorQueries.names(pods));
+            definitions.add(new Definition(def.key(), def.label(), def.unit(), def.kind().name(), def.goodWhenNonZero()));
+            queries.add(AppMonitorQueries.tagged(AppMonitorQueries.tagged(expr, "metric", def.key()), "workload", "dep:" + instance.getId()));
+        }
+        return new Dependency(dep.getDepKey(), definitions.isEmpty() ? "UNSUPPORTED" : "ENABLED", instance.getId(), definitions);
+    }
+
+    private void read(View view, String sql, boolean instant, String source) {
+        try {
+            var rows = thanos.monitor(sql, view.start(), view.end(), view.step(), instant, Labels.class);
+            for (PromResult<Labels> row : rows) {
+                Labels labels = row.getMetric();
+                if (labels == null || labels.metric() == null) continue;
+                var series = view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
+                var samples = instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
+                if (samples == null) continue;
+                var points = new ArrayList<Point>();
+                for (var pair : samples) {
+                    if (pair.size() < 2) continue;
+                    double ts = Double.parseDouble(pair.get(0));
+                    double value = Double.parseDouble(pair.get(1));
+                    if (Double.isFinite(ts) && Double.isFinite(value)) points.add(new Point((long) ts, value));
+                }
+                series.put(labels.metric(), points);
+            }
+        } catch (RuntimeException e) {
+            log.warn("读取应用监控指标失败：{}", source, e);
+            view.issues().add(source + "查询失败");
+        }
+    }
+}

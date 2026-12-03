@@ -25,7 +25,7 @@ public class PlatformRegistryProject {
     /** Harbor 机器人账号 id */
     private Long robotId;
 
-    /** READY / ERROR */
+    /** SYNCING / READY / ERROR */
     private String status;
 
     private String message;

@@ -20,11 +20,18 @@ public class PlatformAppRelease {
 
     private String manifest;
 
-    /** NORMAL / ROLLBACK */
+    /** NORMAL / ROLLBACK / OFFLINE / PROMOTION / 灰度发布 */
     private String type;
 
-    /** ROLLBACK 时的来源发布号 */
+    /** 回滚或跨环境晋级的来源发布号 */
     private Integer sourceReleaseNo;
+
+    private String sourceAppId;
+
+    /** 同一目标和已预览请求的稳定去重键 */
+    private String promotionKey;
+
+    private String promotionServices;
 
     private String note;
 

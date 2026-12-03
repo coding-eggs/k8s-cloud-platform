@@ -1,0 +1,42 @@
+package com.coding.platformapi.controllers;
+
+import com.coding.common.audit.AuditAction;
+import com.coding.common.audit.Auditable;
+import com.coding.common.models.system.ResponseData;
+import com.coding.common.security.AuthContext;
+import com.coding.platformapi.models.AppPromotionRequest;
+import com.coding.platformapi.services.AppPromotionService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/application/promotion")
+@Tag(name = "环境晋级")
+public class ApplicationPromotionController {
+    private final AppPromotionService promotion;
+    private final AuthContext auth;
+
+    @PostMapping("/options")
+    @Operation(summary = "同租户可选目标和历史发布镜像")
+    public ResponseData<AppPromotionService.Options> options(@RequestBody AppPromotionRequest request) {
+        return new ResponseData<>(promotion.options(request, auth.effectiveTenantId(request.tenantId())));
+    }
+
+    @PostMapping("/preview")
+    @Operation(summary = "预览目标环境镜像与绑定，校验和试渲染")
+    public ResponseData<AppPromotionService.Preview> preview(@RequestBody AppPromotionRequest request) {
+        return new ResponseData<>(promotion.preview(request, auth.effectiveTenantId(request.tenantId())));
+    }
+
+    @PostMapping("/create")
+    @Auditable(action = AuditAction.APPLICATION_PROMOTION, target = "#request.appId + '@' + #request.releaseNo + ' → ' + #request.targetAppId")
+    @Operation(summary = "创建目标环境发布并返回执行 ID")
+    public ResponseData<Long> create(@RequestBody AppPromotionRequest request) {
+        var user = auth.current();
+        return new ResponseData<>(promotion.create(request, auth.effectiveTenantId(request.tenantId()),
+                user == null ? "unknown" : user.getUsername()));
+    }
+}

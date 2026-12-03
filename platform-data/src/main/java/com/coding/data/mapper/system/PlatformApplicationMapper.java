@@ -23,6 +23,8 @@ public interface PlatformApplicationMapper {
 
     PlatformApplication selectById(@Param("id") String id);
 
+    PlatformApplication selectByIdForUpdate(@Param("id") String id);
+
     /** clusterId 为空 = 该租户在所有集群的应用 */
     List<PlatformApplication> selectByTenant(@Param("tenantId") String tenantId,
                                              @Param("clusterId") String clusterId);

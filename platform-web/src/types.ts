@@ -1309,7 +1309,7 @@ export interface K8sRegistryProject {
   host: string
   projectName: string
   credentialId?: string | null
-  status: 'READY' | 'ERROR'
+  status: 'SYNCING' | 'READY' | 'ERROR'
   message?: string | null
   lastSyncedAt?: string | null
 }
@@ -3433,9 +3433,11 @@ export interface AppReleasePreview {
 /** 一次发布。snapshot / objects 只在 release/get 里返回；快照不含口令 */
 export interface AppRelease {
   releaseNo: number
-  /** NORMAL / ROLLBACK */
+  /** NORMAL / ROLLBACK / PROMOTION / OFFLINE / CANARY_* */
   type: string
   sourceReleaseNo?: number | null
+  sourceAppId?: string | null
+  promotionServices?: string[]
   note?: string | null
   /** RENDERED（执行中）/ DEPLOYED / FAILED */
   status: string

@@ -31,6 +31,7 @@ class AppInitScriptsTest {
         assertThat(job).doesNotContain("CREATE TABLE");            // SQL 正文不在 Job 里
         assertThat(job).contains("demo-db-init-3-sql");            // 只引用 ConfigMap
         assertThat(job).contains("backoffLimit: 0");               // 失败交给平台重试
+        assertThat(job).contains("activeDeadlineSeconds: 600");
     }
 
     @Test

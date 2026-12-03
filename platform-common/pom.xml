@@ -46,6 +46,19 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- 显式启用分布式锁的服务提供 Redis 连接配置和 Redisson。 -->
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson</artifactId>
+            <version>${redisson.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-data-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <!-- BearerTokenResolver 接口签名带 HttpServletRequest；运行时由 web 容器提供 -->
         <dependency>
             <groupId>jakarta.servlet</groupId>

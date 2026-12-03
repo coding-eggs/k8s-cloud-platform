@@ -15,6 +15,7 @@ import com.coding.platformapi.models.RegistryProjectView;
 import com.coding.platformapi.registry.HarborAdminClient;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.HarborNaming;
+import com.coding.platformapi.registry.HarborProjectLock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Harbor 的租户镜像项目：每租户一个 project + 一个 push/pull robot + 一条租户凭据。
@@ -41,10 +42,6 @@ public class HarborRegistryService {
     static final String NAMESPACE = "harbor";
     static final String SECRET_NAME = "platform-harbor-secrets";
     static final String ADMIN_USER = "admin";
-    static final String SOURCE = "HARBOR";
-
-    /** 同进程内的同步互斥；平台当前单副本部署（跨实例并发不在本期保证） */
-    private static final Object LOCK = new Object();
 
     private final PlatformTenantMapper tenants;
     private final PlatformRegistryProjectMapper projects;
@@ -57,6 +54,7 @@ public class HarborRegistryService {
     private final HarborAdminClient harbor;
     /** robot 轮换后要把新口令铺到各命名空间的拉取凭据上（spec §6.6） */
     private final RegistryPullSecretService pullSecrets;
+    private final HarborProjectLock projectLock;
 
     public record SyncItem(String tenantId, String tenantName, String project, String status,
                            String message) {
@@ -125,14 +123,16 @@ public class HarborRegistryService {
         }
         Basic auth = adminOf(clusterId);
         String baseUrl = access.baseUrl();
-        List<String> projects = new ArrayList<>();
-        projects.add(PLATFORM_PROJECT);
-        projects.addAll(UPSTREAM_PROJECTS);
-        for (String project : projects) {
-            long projectId = harbor.ensureProject(baseUrl, auth.user(), auth.pass(), project);
-            harbor.ensurePublicProject(baseUrl, auth.user(), auth.pass(), projectId, project);
+        List<String> projectNames = publicProjectNames();
+        for (String project : projectNames) {
+            projectLock.withLock(clusterId, project, () -> {
+                long projectId = harbor.ensureProject(baseUrl, auth.user(), auth.pass(), project);
+                projectLock.requireOwnership(clusterId, project);
+                harbor.ensurePublicProject(baseUrl, auth.user(), auth.pass(), projectId, project);
+                return null;
+            });
         }
-        log.info("集群 {} 的 Harbor 项目 {} 已确保为公开读", clusterId, projects);
+        log.info("集群 {} 的 Harbor 项目 {} 已确保为公开读", clusterId, projectNames);
     }
 
     /** 全量同步：平台共享 + 全部启用租户。装完后由组件安装流程调用。 */
@@ -161,34 +161,34 @@ public class HarborRegistryService {
     }
 
     private SyncResult ensureAll(String clusterId, HarborInstallLocator.Access access, boolean force) {
-        synchronized (LOCK) {
-            Basic auth = adminOf(clusterId);
-            List<SyncItem> items = new ArrayList<>();
-            items.add(ensureOne(clusterId, null, HarborNaming.PLATFORM_PROJECT, "platform",
-                    access, auth, force));
-            for (PlatformTenant t : enabledTenants()) {
-                items.add(ensureOne(clusterId, t.getId(), projectOf(t), t.getName(), access, auth, force));
+        Basic auth = adminOf(clusterId);
+        List<SyncItem> items = new ArrayList<>();
+        List<PlatformTenant> targets = new ArrayList<>();
+        targets.add(null); // 平台共享项目
+        targets.addAll(enabledTenants());
+        for (PlatformTenant tenant : targets) {
+            try {
+                items.add(ensureProject(clusterId, tenant, access, auth, force));
+            } catch (RuntimeException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+                // 单项获取锁超时或 Redis 不可用时不能无锁写 ERROR 台账。
+                items.add(new SyncItem(tenant == null ? null : tenant.getId(),
+                        tenant == null ? "platform" : tenant.getName(),
+                        tenant == null ? PLATFORM_PROJECT : projectOf(tenant), "ERROR", e.getMessage()));
             }
-            int failed = (int) items.stream().filter(i -> "ERROR".equals(i.status())).count();
-            return new SyncResult(clusterId, access.host(), items, failed);
         }
+        int failed = (int) items.stream().filter(i -> "ERROR".equals(i.status())).count();
+        return new SyncResult(clusterId, access.host(), items, failed);
     }
 
     /** 某个集群上单租户同步（tenantId 为 null = 平台共享） */
     public SyncItem ensureTenant(String clusterId, String tenantId, boolean force) {
         HarborInstallLocator.Access access = requireAccess(clusterId);
-        synchronized (LOCK) {
-            Basic auth = adminOf(clusterId);
-            if (tenantId == null) {
-                return ensureOne(clusterId, null, HarborNaming.PLATFORM_PROJECT, "platform",
-                        access, auth, force);
-            }
-            PlatformTenant t = tenants.selectByPrimaryKey(tenantId);
-            if (t == null) {
-                throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
-            }
-            return ensureOne(clusterId, tenantId, projectOf(t), t.getName(), access, auth, force);
+        PlatformTenant tenant = tenantId == null ? null : tenants.selectByPrimaryKey(tenantId);
+        if (tenantId != null && tenant == null) {
+            throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
         }
+        return ensureProject(clusterId, tenant, access, adminOf(clusterId), force);
     }
 
     public SyncItem rebuild(String clusterId, String tenantId) {
@@ -216,33 +216,56 @@ public class HarborRegistryService {
 
     /** 删除租户：回收 robot 与凭据，**保留项目与镜像** */
     public void onTenantDeleted(String tenantId) {
-        for (PlatformRegistryProject row : projects.selectByTenant(tenantId)) {
-            try {
-                HarborInstallLocator.Access access = harborAccess(row.getClusterId());
-                if (access != null) {
-                    Basic auth = adminOf(row.getClusterId());
-                    String baseUrl = access.baseUrl();
-                    // 按 project + 名字删，不用台账里的 robot_id：Harbor 重装后 id 会复用，
-                    // 拿陈旧 id 去删可能删到别的账号
-                    Long projectId = harbor.findProjectId(baseUrl, auth.user(), auth.pass(),
-                            row.getProjectName());
-                    if (projectId != null) {
-                        harbor.deleteRobotByName(baseUrl, auth.user(), auth.pass(), projectId,
-                                HarborNaming.robotNameInHarbor(row.getProjectName()));
-                    }
+        forEachTenantProject(tenantId, row -> {
+            PlatformRegistryProject current = projects.selectById(row.getId());
+            if (current != null) deleteTenantProject(current);
+        });
+        credentials.deleteUnlinkedHarborCredentials(tenantId);
+    }
+
+    private void deleteTenantProject(PlatformRegistryProject row) {
+        String cluster = row.getClusterId();
+        String project = row.getProjectName();
+        try {
+            HarborInstallLocator.Access access = harborAccess(cluster);
+            if (access != null) {
+                Basic auth = adminOf(cluster);
+                Long projectId = harbor.findProjectId(access.baseUrl(), auth.user(), auth.pass(), project);
+                if (projectId != null) {
+                    projectLock.requireOwnership(cluster, project);
+                    harbor.deleteRobotByName(access.baseUrl(), auth.user(), auth.pass(), projectId,
+                            HarborNaming.robotNameInHarbor(project));
                 }
-            } catch (Exception e) {
-                log.warn("删除租户 {} 的 Harbor 机器人失败（保留台账待人工清理）：{}",
-                        tenantId, e.getMessage());
             }
-            projects.deleteById(row.getId());
+        } catch (Exception e) {
+            log.warn("删除租户 {} 的 Harbor 机器人失败：{}", row.getTenantId(), e.getMessage());
         }
-        credentials.deleteByTenantAndSource(tenantId, SOURCE);
+        projectLock.requireOwnership(cluster, project);
+        credentials.deleteManagedProjectCredential(row.getTenantId(), HarborNaming.credentialName(project, cluster));
+        projects.deleteById(row.getId());
     }
 
     /** 停用/启用租户：凭据开关跟随（停用后流水线选不到） */
-    public void onTenantStatusChanged(String tenantId, boolean enabled) {
-        credentials.updateEnabledByTenantAndSource(tenantId, SOURCE, enabled ? 1 : 0);
+    public void onTenantStatusChanged(String tenantId) {
+        // 等锁期间可能再次启停；SQL 读取租户当前的启停状态。
+        forEachTenantProject(tenantId, row -> credentials.syncManagedProjectStatus(tenantId,
+                HarborNaming.credentialName(row.getProjectName(), row.getClusterId())));
+        credentials.syncUnlinkedHarborCredentialStatus(tenantId);
+    }
+
+    private void forEachTenantProject(String tenantId, Consumer<PlatformRegistryProject> action) {
+        for (PlatformRegistryProject row : projects.selectByTenant(tenantId)) {
+            try {
+                projectLock.withLock(row.getClusterId(), row.getProjectName(), () -> {
+                    action.accept(row);
+                    return null;
+                });
+            } catch (RuntimeException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+                log.warn("租户 {} 的 Harbor 项目 {}/{} 状态同步失败：{}", tenantId,
+                        row.getClusterId(), row.getProjectName(), e.getMessage());
+            }
+        }
     }
 
     public List<RegistryProjectView> list(String clusterId) {
@@ -278,30 +301,61 @@ public class HarborRegistryService {
     private record Basic(String user, String pass) {
     }
 
-    private SyncItem ensureOne(String clusterId, String tenantId, String project, String tenantName,
-                               HarborInstallLocator.Access access, Basic auth, boolean force) {
+    private SyncItem ensureProject(String clusterId, PlatformTenant tenant, HarborInstallLocator.Access access,
+                                   Basic auth, boolean force) {
+        String tenantId = tenant == null ? null : tenant.getId();
+        String tenantName = tenant == null ? "platform" : tenant.getName();
+        String project = tenant == null ? PLATFORM_PROJECT : projectOf(tenant);
+        return projectLock.withLock(clusterId, project, () -> {
+            PlatformRegistryProject row = projects.selectByClusterAndTenant(clusterId, tenantId);
+            boolean firstSync = row == null;
+            if (firstSync) {
+                // 先登记，租户删除/启停就能找到正在首次同步的项目并使用同一把锁。
+                // 唯一键也阻止两个 serviceAccount 归一化为同名项目时覆盖对方的 robot。
+                row = newProject(clusterId, tenantId, project, access.host());
+                projects.insert(row);
+            }
+            if (tenantId != null) {
+                PlatformTenant current = tenants.selectByPrimaryKey(tenantId);
+                if (current == null || !Byte.valueOf((byte) 1).equals(current.getStatus())) {
+                    if (firstSync) projects.deleteById(row.getId());
+                    return new SyncItem(tenantId, tenantName, project, "SKIPPED", "租户已删除或停用");
+                }
+            }
+            return syncLocked(row, tenantName, access, auth, force);
+        });
+    }
+
+    private SyncItem syncLocked(PlatformRegistryProject row, String tenantName,
+                                HarborInstallLocator.Access access, Basic auth, boolean force) {
+        String clusterId = row.getClusterId();
+        String tenantId = row.getTenantId();
+        String project = row.getProjectName();
         String host = access.host();
         String baseUrl = access.baseUrl();
         try {
+            projectLock.requireOwnership(clusterId, project);
             long projectId = harbor.ensureProject(baseUrl, auth.user(), auth.pass(), project);
-            PlatformRegistryProject row = projects.selectByClusterAndTenant(clusterId, tenantId);
             // host 变过（Harbor 重装成新地址）也按 force 处理：旧 robot 在新实例里不存在
-            boolean hostChanged = row != null && !host.equals(row.getHost());
+            boolean hostChanged = !host.equals(row.getHost());
             // ⚠️ 上一次失败（status=ERROR）的行不能 skip：可能旧 robot 已删、凭据行却还在
-            if (!force && !hostChanged && row != null && "READY".equals(row.getStatus())
+            if (!force && !hostChanged && "READY".equals(row.getStatus())
                     && row.getCredentialId() != null
                     && credentialMatches(row.getCredentialId(), baseUrl)
                     // 凭据行看着正常也可能**权限不够**（robot 的权限建的时候定死）：
                     // 用 robot 自己的凭据真列一次仓库，失败就当"需要重建"
                     && robotUsable(baseUrl, project, row.getCredentialId())) {
+                projectLock.requireOwnership(clusterId, project);
                 touch(row);
                 return new SyncItem(tenantId, tenantName, project, "READY", "已是最新");
             }
             // 旧 robot 先删：Harbor 不返回已存在账号的 secret，只能删后重建。
             // ⚠️ 一律按 project + 名字删，**不用台账里的 robot_id** —— Harbor 重装后 id 会复用，
             // 陈旧 id 可能正好是刚建好的平台/别的租户账号（评审 C/I1）。
+            projectLock.requireOwnership(clusterId, project);
             harbor.deleteRobotByName(baseUrl, auth.user(), auth.pass(), projectId,
                     HarborNaming.robotNameInHarbor(project));
+            projectLock.requireOwnership(clusterId, project);
             HarborAdminClient.HarborRobot robot =
                     harbor.createRobot(baseUrl, auth.user(), auth.pass(), project);
             // 端点带 scheme：平台装的 Harbor 只有 HTTP（chart 的 tls.enabled=false），
@@ -309,6 +363,7 @@ public class HarborRegistryService {
             // "Unrecognized SSL message, plaintext connection"（2026-10-27 用户撞到）
             // 建完就用它自己的凭据验一次：权限不够的话问题在这里就暴露，而不是等用户去点
             String probeError = harbor.probeRobot(baseUrl, project, robot.name(), robot.secret());
+            projectLock.requireOwnership(clusterId, project);
             String credentialId = credentialService.upsertManagedRegistry(
                     HarborNaming.credentialName(project, clusterId), baseUrl, tenantId,
                     robot.name(), robot.secret(),
@@ -316,17 +371,20 @@ public class HarborRegistryService {
             String status = probeError == null ? "READY" : "ERROR";
             String message = probeError == null ? "已创建（project " + project + "）"
                     : "robot 已创建，但列不出该 project 的仓库：" + probeError;
-            save(clusterId, tenantId, host, project, credentialId, robot.id(), status, message);
+            row.setCredentialId(credentialId);
+            row.setRobotId(robot.id());
+            updateResult(row, host, status, message);
             // robot 重建 ⇒ 口令变了：各命名空间的 platform-registry-pull 必须跟着换。
             // 不换的后果是拉取 401，而现象和"没配凭据"一模一样 —— 极难查（spec §6.6）。
             if (tenantId != null) {
+                projectLock.requireOwnership(clusterId, project);
                 pullSecrets.resyncTenant(clusterId, tenantId);
             }
             return new SyncItem(tenantId, tenantName, project, status,
                     probeError == null ? "已创建" : message);
         } catch (Exception e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            save(clusterId, tenantId, host, project, null, null, "ERROR", truncate(message, 1000));
+            updateResult(row, host, "ERROR", truncate(message, 1000));
             log.warn("集群 {} / 租户 {} 的 Harbor 项目同步失败：{}", clusterId, tenantId, message);
             return new SyncItem(tenantId, tenantName, project, "ERROR", message);
         }
@@ -369,40 +427,29 @@ public class HarborRegistryService {
         projects.updateResult(row);
     }
 
-    private void save(String clusterId, String tenantId, String host, String project,
-                      String credentialId, Long robotId, String status, String message) {
-        PlatformRegistryProject row = projects.selectByClusterAndTenant(clusterId, tenantId);
+    private static PlatformRegistryProject newProject(String clusterId, String tenantId, String project, String host) {
+        PlatformRegistryProject row = new PlatformRegistryProject();
         Date now = new Date();
-        if (row == null) {
-            row = new PlatformRegistryProject();
-            row.setId(ULIDGenerator.generateULID());
-            row.setClusterId(clusterId);
-            row.setTenantId(tenantId);
-            row.setCreatedAt(now);
-            row.setHost(host);
-            row.setProjectName(project);
-            row.setCredentialId(credentialId);
-            row.setRobotId(robotId);
-            row.setStatus(status);
-            row.setMessage(message);
-            row.setLastSyncedAt(now);
-            row.setUpdatedAt(now);
-            projects.insert(row);
-        } else {
-            row.setHost(host);
-            row.setProjectName(project);
-            if (credentialId != null) {
-                row.setCredentialId(credentialId);
-            }
-            if (robotId != null) {
-                row.setRobotId(robotId);
-            }
-            row.setStatus(status);
-            row.setMessage(message);
-            row.setLastSyncedAt(now);
-            row.setUpdatedAt(now);
-            projects.updateResult(row);
-        }
+        row.setId(ULIDGenerator.generateULID());
+        row.setClusterId(clusterId);
+        row.setTenantId(tenantId);
+        row.setProjectName(project);
+        row.setHost(host);
+        row.setStatus("SYNCING");
+        row.setCreatedAt(now);
+        row.setUpdatedAt(now);
+        return row;
+    }
+
+    private void updateResult(PlatformRegistryProject row, String host, String status, String message) {
+        projectLock.requireOwnership(row.getClusterId(), row.getProjectName());
+        Date now = new Date();
+        row.setHost(host);
+        row.setStatus(status);
+        row.setMessage(message);
+        row.setLastSyncedAt(now);
+        row.setUpdatedAt(now);
+        projects.updateResult(row);
     }
 
     private HarborInstallLocator.Access requireAccess(String clusterId) {

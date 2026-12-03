@@ -9,20 +9,25 @@
  * 快照不含口令；环境变量按原样展示（引用写成 `${依赖.字段}`，Secret 只显示名与键）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { appReleaseApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import AppExecutionLog from './AppExecutionLog.vue'
+import AppPromotionDialog from './AppPromotionDialog.vue'
 import { fmtDate } from '@/utils/format'
-import type { AppEnvRow, AppRelease } from '@/types'
+import type { AppEnvRow, AppRelease, ApplicationView } from '@/types'
 import { canRollbackTo, errMsg, RELEASE_STATUS } from './releaseUtil'
 
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 const perm = usePermission()
+const route = useRoute()
+const router = useRouter()
 const props = defineProps<{
   appId: string
+  sourceApp?: ApplicationView | null
   tenantId?: string
   liveNo: number
   canWrite: boolean
@@ -31,7 +36,10 @@ const props = defineProps<{
   /** 递增即重新加载（发布 / 回滚 / 执行结束后由父页触发） */
   reloadKey: number
 }>()
-const emit = defineEmits<{ (e: 'rollback', releaseNo: number): void }>()
+const emit = defineEmits<{
+  (e: 'rollback', releaseNo: number): void
+  (e: 'timeline', releaseNo: number): void
+}>()
 
 const rows = ref<AppRelease[]>([])
 const loading = ref(false)
@@ -62,7 +70,7 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 // 发布 / 回滚 / 执行结束后新记录出现在最前面 → 回到第一页
-watch(() => [props.reloadKey, props.appId], () => { page.value = 1; void load() })
+watch(() => [props.reloadKey, props.appId, props.tenantId], () => { page.value = 1; void load() })
 
 function onPageChange(p: number): void {
   page.value = p
@@ -86,18 +94,36 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<AppRelease | null>(null)
 const detailError = ref('')
+const promotionSource = ref<number | null>(null)
+let detailRequest = 0
 
-async function openDetail(r: AppRelease): Promise<void> {
+async function openDetail(releaseNo: number): Promise<void> {
+  const request = ++detailRequest
   detailVisible.value = true
   detail.value = null
   detailError.value = ''
   detailLoading.value = true
   try {
-    detail.value = await appReleaseApi.get(props.appId, r.releaseNo, props.tenantId)
+    const result = await appReleaseApi.get(props.appId, releaseNo, props.tenantId)
+    if (request === detailRequest) detail.value = result
   } catch (e) {
-    detailError.value = errMsg(e, '读取发布详情失败')
+    if (request === detailRequest) detailError.value = errMsg(e, '读取发布详情失败')
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
+  }
+}
+watch(() => [props.appId, props.tenantId, route.query.releaseNo], () => {
+  detailRequest++
+  detailVisible.value = false
+  promotionSource.value = null
+  const releaseNo = Number(route.query.releaseNo)
+  if (route.params.id === props.appId && Number.isSafeInteger(releaseNo) && releaseNo > 0) void openDetail(releaseNo)
+}, { immediate: true })
+
+function detailClosed(): void {
+  if (route.query.releaseNo && !detailVisible.value && route.params.id === props.appId) {
+    const { releaseNo: _, ...query } = route.query
+    void router.replace({ path: route.path, query, hash: route.hash })
   }
 }
 
@@ -130,6 +156,7 @@ const CANARY_TYPE: Record<string, string> = {
       <el-table-column label="类型" width="130">
         <template #default="{ row }">
           <template v-if="row.type === 'ROLLBACK'">回滚自 #{{ row.sourceReleaseNo }}</template>
+          <template v-else-if="row.type === 'PROMOTION'">环境晋级</template>
           <template v-else-if="row.type === 'OFFLINE'">下线</template>
           <template v-else-if="CANARY_TYPE[row.type]">{{ CANARY_TYPE[row.type] }}</template>
           <template v-else>普通发布</template>
@@ -149,9 +176,11 @@ const CANARY_TYPE: Record<string, string> = {
       <el-table-column label="时间" width="150">
         <template #default="{ row }">{{ fmtDate(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" :width="canWrite ? 260 : 160" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button link type="primary" @click="openDetail(row.releaseNo)">详情</el-button>
+          <el-button v-if="canWrite && row.status === 'DEPLOYED' && row.type !== 'OFFLINE'" link type="primary" @click="promotionSource = row.releaseNo">晋级</el-button>
+          <el-button link type="primary" @click="emit('timeline', row.releaseNo)">故障时间线</el-button>
           <el-tooltip v-if="showRollback(row)" :disabled="!busy" content="有进行中的发布，结束后才能回滚" placement="top">
             <span>
               <el-button link type="danger" :disabled="busy" @click="emit('rollback', row.releaseNo)">
@@ -174,24 +203,34 @@ const CANARY_TYPE: Record<string, string> = {
       />
     </div>
 
-    <el-drawer v-model="detailVisible" :title="detail ? `发布 #${detail.releaseNo}` : '发布详情'" size="640px" class="app-rel-drawer" destroy-on-close>
+    <AppPromotionDialog v-if="promotionSource !== null" :key="promotionSource" :app-id="appId" :source-app="sourceApp"
+      :release-no="promotionSource" :tenant-id="tenantId" @closed="promotionSource = null" />
+
+    <el-drawer v-model="detailVisible" :title="detail ? `发布 #${detail.releaseNo}` : '发布详情'" size="640px" class="app-rel-drawer" destroy-on-close @closed="detailClosed">
       <div v-loading="detailLoading" class="app-rel-drawer__body">
         <el-alert v-if="detailError" type="error" :closable="false" show-icon :title="detailError" />
         <template v-if="detail">
           <div class="app-rel-drawer__meta">
             <StatusBadge :label="RELEASE_STATUS[detail.status]?.text ?? detail.status" :type="RELEASE_STATUS[detail.status]?.type ?? 'neutral'" />
             <span v-if="detail.type === 'ROLLBACK'">回滚自 #{{ detail.sourceReleaseNo }}</span>
+            <span v-else-if="detail.type === 'PROMOTION'">环境晋级</span>
             <span v-else-if="detail.type === 'OFFLINE'">下线（删除全部集群对象，数据卷保留）</span>
             <span v-else-if="CANARY_TYPE[detail.type]">{{ CANARY_TYPE[detail.type] }}</span>
             <span>{{ detail.createdBy || '—' }} · {{ fmtDate(detail.createdAt) }}</span>
           </div>
           <p v-if="detail.note" class="app-rel-drawer__note">{{ detail.note }}</p>
+          <p v-if="detail.type === 'PROMOTION' && detail.sourceAppId && detail.sourceReleaseNo" class="app-rel-drawer__note">
+            晋级来源 · <router-link :to="{ name: 'application-detail', params: { id: detail.sourceAppId }, query: { releaseNo: detail.sourceReleaseNo } }">
+              应用 {{ detail.sourceAppId }} / 发布 #{{ detail.sourceReleaseNo }}
+            </router-link>
+          </p>
 
           <h4>服务</h4>
           <div v-if="!detailServices.length" class="app-rel-drawer__muted">快照里没有服务。</div>
           <div v-for="[key, d] in detailServices" :key="key" class="app-rel-drawer__svc">
             <div class="app-rel-drawer__svc-head">
               <b>{{ key }}</b>
+              <el-tag v-if="detail.type === 'PROMOTION' && detail.promotionServices?.includes(key)" size="small">本次晋级</el-tag>
               <code>{{ d.imageRepo }}:{{ d.imageTag }}</code>
               <router-link v-if="d.buildSource && perm.has(apiCodes.pipelineRead) && perm.has(pageCodes.pipeline)" :to="{ path: '/pipelines/run', query: { id: d.buildSource.pipelineId, name: d.buildSource.runName } }">
                 来源运行 {{ d.buildSource.runName }} · {{ d.buildSource.nodeName }}

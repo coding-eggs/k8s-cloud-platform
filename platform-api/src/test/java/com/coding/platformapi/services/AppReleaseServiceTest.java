@@ -99,6 +99,7 @@ class AppReleaseServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectByIdForUpdate("app1")).thenReturn(app);
         when(depRows.selectByApp("app1")).thenReturn(List.of());
         when(services.selectByApp("app1")).thenReturn(List.of());
         MockHttpServletRequest request = new MockHttpServletRequest();
@@ -668,7 +669,7 @@ class AppReleaseServiceTest {
         moved.setId("app1");
         moved.setTenantId("t1");
         moved.setLiveReleaseNo(7);
-        when(apps.selectById("app1")).thenReturn(app, moved);   // 第一次校验归属，第二次事务内重读
+        when(apps.selectByIdForUpdate("app1")).thenReturn(moved);   // 事务内锁定的版本已推进
 
         assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("线上已变化");

@@ -313,6 +313,10 @@ SPA 侧逻辑已落地在 `platform-web/src/auth/oauth.ts`：`renewAccessToken()
 - `platform_user` / `platform_role` / 用户-角色、租户相关表 —— 登录与鉴权数据源。
 - `oauth2_jwk` —— JWK 密钥（kid、kty、use、alg、jwk_json、有效期、优先级）。
 
+全新安装时保持 `oauth2_jwk` 为空。auth 首次启动会生成本站独立的 RS256 签名密钥与
+RSA-OAEP-256 加密密钥，并成对写入数据库。多个 auth 副本共用同一对密钥。
+已有密钥记录的安装继续使用原有配置与轮换流程。
+
 ---
 
 ## 构建与运行
