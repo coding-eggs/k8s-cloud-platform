@@ -433,7 +433,8 @@ function openPodPage(p: K8sPod): void {
   router.push(`/resources/pods/detail?name=${encodeURIComponent(p.name)}&namespace=${encodeURIComponent(app.value.namespace)}`)
 }
 
-const selfRefs = computed(() => allRows.value.filter((s) => s.kind === 'SERVICE' && s.key !== key.value).map((s) => s.key))
+const otherServiceKeys = computed(() => allRows.value.filter((s) => s.kind === 'SERVICE' && s.key !== key.value).map((s) => s.key))
+const envServiceKeys = computed(() => form.value.port ? [key.value, ...otherServiceKeys.value] : otherServiceKeys.value)
 
 onMounted(async () => {
   await ensure()
@@ -572,12 +573,12 @@ watch(key, () => { wl.value = null; pods.value = []; tab.value = 'overview'; voi
           </el-tab-pane>
 
           <el-tab-pane label="环境变量" name="env">
-            <AppEnvEditor v-model="form.env" :dependencies="deps" :service-keys="selfRefs" :ctx="ctx" :disabled="readonly" />
+            <AppEnvEditor v-model="form.env" :dependencies="deps" :service-keys="envServiceKeys" :ctx="ctx" :disabled="readonly" />
           </el-tab-pane>
 
           <el-tab-pane name="files">
             <template #label>配置文件<i v-if="filesInvalid" class="app-svc__tab-dot" title="这个页签有没填完的内容">•</i></template>
-            <AppConfigFilesEditor v-model="form.configFiles" :data-mount="dataMount" :dependencies="deps" :service-keys="selfRefs" :disabled="readonly" />
+            <AppConfigFilesEditor v-model="form.configFiles" :data-mount="dataMount" :dependencies="deps" :service-keys="otherServiceKeys" :disabled="readonly" />
           </el-tab-pane>
 
           <el-tab-pane label="资源与命令" name="resources">

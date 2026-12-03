@@ -8,7 +8,7 @@
  * - Secret：已有 Secret 名 + 键。
  * 凭据请用 `${依赖.password}` 或 Secret，不要直接填明文（后端只对疑似明文给提示，不拦截）。
  *
- * 可引用字段按「依赖」和「有端口的其他服务」列出：值输入框聚焦（空值）或输入 `${` 时下拉可选，
+ * 可引用字段按「依赖」和「有端口的服务」列出：值输入框聚焦（空值）或输入 `${` 时下拉可选，
  * 选中即填入 / 补全；拼接到字面值中间用「插入引用」（AppRefPicker，追加到末尾）。具体哪些字段有值取决于
  * 依赖的协议，引用了没有的字段时保存可以通过，发布前会被校验拦下。「从依赖导入」一次追加一组引用行（AppEnvImportDialog）。
  *
@@ -25,7 +25,7 @@ import AppSecretCreateLink from './AppSecretCreateLink.vue'
 const props = defineProps<{
   /** 可被引用的依赖（带登记信息，用来判断有哪些字段） */
   dependencies?: AppDependencyRow[]
-  /** 可被引用的服务 key（仅有端口的，且不含自己） */
+  /** 可被引用的服务 key，包含已配置端口的当前服务 */
   serviceKeys?: string[]
   /** 应用所在的租户 / 集群 / 命名空间：Secret 候选从这里取；不传就只能手填 */
   ctx?: SecretCtx

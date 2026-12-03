@@ -59,6 +59,7 @@ function clone<T>(v: T): T {
 }
 
 const form = ref<AppServiceDesired>({ imageRepo: '', imageTag: '' })
+const envServiceKeys = computed(() => props.stable.port ? [props.serviceKey, ...props.serviceKeys] : props.serviceKeys)
 /** 打开时的起点（命令 / 参数里原有的空串按它保留） */
 let base: AppServiceDesired | null = null
 const tab = ref('basic')
@@ -227,7 +228,7 @@ async function submit(): Promise<void> {
         </el-form>
       </el-tab-pane>
       <el-tab-pane label="环境变量" name="env">
-        <AppEnvEditor v-model="form.env" :dependencies="dependencies" :service-keys="serviceKeys" :ctx="ctx" />
+        <AppEnvEditor v-model="form.env" :dependencies="dependencies" :service-keys="envServiceKeys" :ctx="ctx" />
       </el-tab-pane>
       <el-tab-pane label="配置文件" name="files">
         <AppConfigFilesEditor v-model="form.configFiles" :data-mount="dataMount" :dependencies="dependencies" :service-keys="serviceKeys" />
