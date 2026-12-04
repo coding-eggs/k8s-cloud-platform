@@ -301,6 +301,17 @@ function tagCell(row: AppServiceRow): string {
   return cur && cur !== want ? `${cur} → ${want}` : want
 }
 
+function tagTooltip(row: AppServiceRow): string {
+  const lines: string[] = []
+  function add(label: string, image: string) {
+    const digest = image.match(/@(sha256:[0-9a-f]{64})$/)?.[1]
+    lines.push(`${label} ${tagLabel(imageTag(image))}：${digest ?? '未记录 SHA-256'}`)
+  }
+  if (row.liveImage) add('线上', row.liveImage)
+  if (row.image && row.image !== row.liveImage && row.pending !== 'DELETED') add('期望', row.image)
+  return lines.join('\n')
+}
+
 // ---------- 依赖 ----------
 const depAddVisible = ref(false)
 const depDetailVisible = ref(false)
@@ -437,8 +448,10 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
           </el-table-column>
           <el-table-column label="镜像 tag" min-width="170">
             <template #default="{ row }">
-              <code>{{ tagCell(row) }}</code>
-              <el-tooltip v-if="row.newTag && row.pending !== 'DELETED'" :content="row.newTagRef ? `镜像仓库里有更晚推送的 tag「${row.newTag}」，点「发布」可直接采用` : '仓库未提供该版本的镜像摘要'" placement="top">
+              <el-tooltip :content="tagTooltip(row)" placement="top" popper-class="app-detail__tag-tip">
+                <code tabindex="0">{{ tagCell(row) }}</code>
+              </el-tooltip>
+              <el-tooltip v-if="row.newTag && row.pending !== 'DELETED'" :content="row.newTagRef ? `${row.newTagRef}\n点「发布」可采用该版本` : '仓库未提供该版本的镜像摘要'" placement="top" popper-class="app-detail__tag-tip">
                 <el-tag type="warning" size="small" effect="light" class="app-detail__newtag">● 有新版本 {{ row.newTag }}</el-tag>
               </el-tooltip>
             </template>
@@ -700,6 +713,7 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
 </style>
 
 <style>
+.app-detail__tag-tip { max-width: min(80vw, 76ch); white-space: pre-line; overflow-wrap: anywhere; }
 /* el-dialog 内部节点没有 data-v-*，scoped 打不到；唯一前缀 app-svc-dlg */
 .app-svc-dlg .app-svc-dlg__err { color: var(--el-color-danger); font-size: 12px; }
 .app-svc-dlg .app-svc-dlg__tip { margin-left: 10px; color: var(--el-text-color-secondary); font-size: 12px; }
