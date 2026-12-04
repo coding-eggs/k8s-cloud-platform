@@ -2531,6 +2531,7 @@ export interface RegistryBrowseResult {
 export interface RegistrySuggestItem {
   value: string
   connectionName: string
+  digest?: string | null
 }
 
 export interface RegistrySuggestResponse {
@@ -3246,6 +3247,7 @@ export interface AppServiceRow {
   version: number | null
   /** 镜像仓库里比线上 tag 更晚推送的 tag；没有、非 Harbor 镜像或查询失败为空 */
   newTag?: string | null
+  newTagRef?: string | null
   /** 网关方式分到的对外端口与 listener 状态；没分端口为空 */
   ingress?: AppServiceIngress | null
   /** 线上 Service 为 NodePort 时实际的 nodePort（现读，自动分配的也在）；否则为空 */

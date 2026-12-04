@@ -8,14 +8,18 @@ import { computed } from 'vue'
 import { registryApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
+import { tagLabel } from './releaseUtil'
 
-const props = defineProps<{ modelValue: string; repo: string; size?: 'small' | 'default'; placeholder?: string }>()
+const props = defineProps<{ modelValue: string; repo: string; pinSelection?: boolean; size?: 'small' | 'default'; placeholder?: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 
 const perm = usePermission()
-const model = computed({ get: () => props.modelValue, set: (v: string) => emit('update:modelValue', v) })
+const model = computed({
+  get: () => props.pinSelection ? tagLabel(props.modelValue) : props.modelValue,
+  set: (v: string) => emit('update:modelValue', v),
+})
 
-interface TagItem { value: string; connectionName: string }
+interface TagItem { value: string; label: string; connectionName: string }
 
 function fetchTags(query: string, cb: (items: TagItem[]) => void): void {
   const repo = (props.repo ?? '').trim()
@@ -28,8 +32,11 @@ function fetchTags(query: string, cb: (items: TagItem[]) => void): void {
       for (const it of r.items ?? []) {
         // 无 host 的输入会问全部来源，候选可能是别的仓库的：只收 `<本仓库>:tag`
         if (!it.value.toLowerCase().startsWith(head)) continue
-        const tag = it.value.slice(it.value.lastIndexOf(':') + 1)
-        if (tag && !seen.has(tag)) { seen.add(tag); out.push({ value: tag, connectionName: it.connectionName }) }
+        const tag = it.value.slice(head.length)
+        if (!tag || seen.has(tag)) continue
+        if (props.pinSelection && !/^sha256:[0-9a-f]{64}$/.test(it.digest ?? '')) continue
+        seen.add(tag)
+        out.push({ value: props.pinSelection ? tag + '@' + it.digest : tag, label: tag, connectionName: it.connectionName })
       }
       cb(out)
     })
@@ -40,6 +47,7 @@ function fetchTags(query: string, cb: (items: TagItem[]) => void): void {
 <template>
   <el-autocomplete
     v-model="model"
+    :title="modelValue"
     :fetch-suggestions="fetchTags"
     :size="size"
     :placeholder="placeholder ?? '镜像 tag'"
@@ -48,7 +56,7 @@ function fetchTags(query: string, cb: (items: TagItem[]) => void): void {
     class="app-tag-input"
   >
     <template #default="{ item }">
-      <span>{{ item.value }}</span>
+      <span :title="item.value">{{ item.label }}</span>
       <span class="app-tag-input__src">{{ item.connectionName }}</span>
     </template>
   </el-autocomplete>

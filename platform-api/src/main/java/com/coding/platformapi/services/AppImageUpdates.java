@@ -38,7 +38,7 @@ public class AppImageUpdates {
     /** 缓存存活时间：与镜像补全的缓存同量级（2 分钟） */
     static final Duration TTL = Duration.ofMinutes(2);
 
-    private static final String KEY_PREFIX = "app:newtag:";
+    private static final String KEY_PREFIX = "app:newtag:v2:";
     /** 「查过了，没有新版本 / 没查成」的占位值（RedisJsonCache 不缓存 null，也不能让空值与未命中混淆） */
     private static final String NONE = "";
 

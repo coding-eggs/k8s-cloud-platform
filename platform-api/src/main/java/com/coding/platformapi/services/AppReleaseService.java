@@ -639,12 +639,15 @@ public class AppReleaseService {
             AppPending.Change change = byKey.get(row.getServiceKey());
             String objectName = AppObjectNames.objectName(app.getSlug(), row.getServiceKey());
             String state = deployed ? states.getOrDefault(objectName, "UNKNOWN") : "NOT_RELEASED";
+            String offered = liveDesired != null && Objects.equals(liveDesired.get("imageRepo"), desired.get("imageRepo"))
+                    ? newTags.get(row.getServiceKey()) : null;
+            int at = offered == null ? -1 : offered.indexOf('@');
             serviceRows.add(new AppOverviewView.ServiceRow(row.getServiceKey(), AppServiceDesired.kindOf(desired),
                     AppServiceDesired.image(desired),
                     liveDesired == null ? null : AppServiceDesired.image(liveDesired),
                     desired.get("replicas") instanceof Number n ? n.intValue() : null,
                     state, change == null ? null : change.type(), desired, row.getVersion(),
-                    newTags.get(row.getServiceKey()), ingress.get(row.getServiceKey()),
+                    at < 0 ? offered : offered.substring(0, at), at < 0 ? null : offered, ingress.get(row.getServiceKey()),
                     deployed ? nodePorts.get(objectName) : null,
                     canaryRow(app, row.getServiceKey(), liveDesired, states),
                     deployed ? podIssues.getOrDefault(objectName, List.of()) : List.of()));
@@ -660,7 +663,7 @@ public class AppReleaseService {
             serviceRows.add(new AppOverviewView.ServiceRow(c.key(), AppServiceDesired.kindOf(liveDesired),
                     AppServiceDesired.image(liveDesired), AppServiceDesired.image(liveDesired),
                     liveDesired.get("replicas") instanceof Number n ? n.intValue() : null,
-                    states.getOrDefault(objectName, "UNKNOWN"), "DELETED", liveDesired, null, null,
+                    states.getOrDefault(objectName, "UNKNOWN"), "DELETED", liveDesired, null, null, null,
                     ingress.get(c.key()), nodePorts.get(objectName), canaryRow(app, c.key(), liveDesired, states),
                     podIssues.getOrDefault(objectName, List.of())));
         }

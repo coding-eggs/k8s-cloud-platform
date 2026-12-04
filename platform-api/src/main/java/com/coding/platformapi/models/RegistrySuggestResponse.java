@@ -21,6 +21,11 @@ public record RegistrySuggestResponse(List<Item> items) {
      *                       {@code platform_credential.name} 上有唯一约束，但前端不该依赖它做后续查询，
      *                       也不该只用它当 {@code v-for} 的 key（两条连接返回同一个 value 是可能的）
      */
-    public record Item(String value, String connectionName) {
+    public record Item(String value, String connectionName, String digest) {
+        public static Item fromReference(String reference, String connectionName) {
+            int at = reference.indexOf('@');
+            return at < 0 ? new Item(reference, connectionName, null)
+                    : new Item(reference.substring(0, at), connectionName, reference.substring(at + 1));
+        }
     }
 }

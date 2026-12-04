@@ -20,6 +20,7 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      * pending：ADDED / CHANGED / DELETED / null。
      * desired / version：编辑表单的初值与乐观锁；线上有、台账无行的孤儿服务 desired 取线上快照，version 为 null。
      * newTag：镜像仓库里比线上 tag 更晚推送的 tag（见 AppImageUpdates）；没有、不适用或没查成为 null。
+     * newTagRef：点击采用时提交的 tag@sha256 引用。仓库未提供有效摘要时为空。
      * ingress：网关方式分到的端口及其 listener 状态；没分端口为 null。
      * nodePort：线上 Service 为 NodePort 类型时实际的 nodePort（现读）；不是 NodePort 或读不到为 null。
      * canary：线上正在灰度时的灰度信息；不在灰度为 null。
@@ -28,7 +29,7 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      */
     public record ServiceRow(String key, String kind, String image, String liveImage, Integer replicas,
                              String state, String pending, Map<String, Object> desired, Integer version,
-                             String newTag, Ingress ingress, Integer nodePort, Canary canary,
+                             String newTag, String newTagRef, Ingress ingress, Integer nodePort, Canary canary,
                              List<String> podIssues) {
     }
 

@@ -233,7 +233,7 @@ public class RegistryService {
         for (int i = 0; i < ordered.size(); i++) {
             String name = ordered.get(i).name();
             for (String value : results.get(i)) {
-                items.add(new RegistrySuggestResponse.Item(value, name));
+                items.add(RegistrySuggestResponse.Item.fromReference(value, name));
             }
         }
         return new RegistrySuggestResponse(items);
@@ -271,7 +271,7 @@ public class RegistryService {
      */
     private List<String> cachedSuggest(Source source, String prefix) {
         CredentialRef cred = toRef(source);
-        return cache.get("registry:suggest:" + cred.id() + ":" + prefix,
+        return cache.get("registry:suggest:v2:" + cred.id() + ":" + prefix,
                 Duration.ofMinutes(2),
                 new TypeReference<>() { },
                 () -> dialects.of(cred.type()).suggest(cred, prefix));

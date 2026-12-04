@@ -15,7 +15,7 @@ import { appReleaseApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import AppTagInput from './AppTagInput.vue'
 import type { AppReleasePreview, AppServiceRow } from '@/types'
-import { errMsg, imageTag } from './releaseUtil'
+import { errMsg, imageTag, tagLabel } from './releaseUtil'
 import { APP_SETTINGS_KEY } from './appFeatures'
 
 const props = defineProps<{
@@ -100,6 +100,8 @@ watch(visible, (v) => {
 }, { immediate: true })
 
 function schedulePreview(delay = 300): void {
+  ++seq
+  preview.value = null
   if (timer != null) window.clearTimeout(timer)
   timer = window.setTimeout(() => { void refreshPreview() }, delay)
 }
@@ -203,7 +205,7 @@ async function submit(): Promise<void> {
         </template>
       </el-table-column>
       <el-table-column label="线上 tag" width="120">
-        <template #default="{ row }"><code>{{ imageTag(row.liveImage) || '—' }}</code></template>
+        <template #default="{ row }"><code :title="row.liveImage">{{ tagLabel(imageTag(row.liveImage)) || '—' }}</code></template>
       </el-table-column>
       <el-table-column label="发布 tag" width="200">
         <template #default="{ row }">
@@ -211,6 +213,7 @@ async function submit(): Promise<void> {
           <code v-else-if="artifact && artifact.serviceKey === row.key">{{ artifact.digest }}</code>
           <AppTagInput
             v-else
+            pin-selection
             :model-value="tags[row.key] ?? ''"
             @update:model-value="(v: string) => setTag(row.key, v)"
             :repo="row.desired?.imageRepo ?? ''"
@@ -218,12 +221,13 @@ async function submit(): Promise<void> {
             :class="{ 'is-edited': tagEdited(row) }"
           />
           <el-link
-            v-if="artifact?.serviceKey !== row.key && !isDeleted(row) && row.newTag && (tags[row.key] ?? '').trim() !== row.newTag"
+            v-if="artifact?.serviceKey !== row.key && !isDeleted(row) && row.newTag && (tags[row.key] ?? '').trim() !== row.newTagRef"
             type="warning"
             :underline="false"
             class="app-rel-dlg__newtag"
-            @click="setTag(row.key, row.newTag ?? '')"
-          >● 有新版本 {{ row.newTag }}，采用</el-link>
+            :disabled="!row.newTagRef"
+            @click="row.newTagRef && setTag(row.key, row.newTagRef)"
+          >● 有新版本 {{ row.newTag }}，{{ row.newTagRef ? '采用' : '仓库未提供摘要' }}</el-link>
         </template>
       </el-table-column>
     </el-table>
@@ -310,6 +314,7 @@ async function submit(): Promise<void> {
 .app-rel-dlg .app-rel-dlg__changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .app-rel-dlg .app-rel-dlg__changes li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .app-rel-dlg .app-rel-dlg__changes li.is-out { opacity: 0.6; }
+.app-rel-dlg .app-rel-dlg__changes code { overflow-wrap: anywhere; }
 .app-rel-dlg .app-rel-dlg__obj { font-family: var(--el-font-family-mono, monospace); font-size: 12px; }
 .app-rel-dlg .app-rel-dlg__obj.is-add { color: var(--el-color-success); }
 .app-rel-dlg .app-rel-dlg__obj.is-del { color: var(--el-color-danger); }

@@ -263,9 +263,8 @@ public class DockerHubDialect implements RegistryDialect {
                 List<TagInfo> tags = parseTags(fetch(cred, tagsUrl(ns, repoOf(repoPart))));
                 String lower = tagPrefix.toLowerCase(Locale.ROOT);
                 return tags.stream()
-                        .map(TagInfo::name)
-                        .filter(t -> t.toLowerCase(Locale.ROOT).startsWith(lower))
-                        .map(t -> hostPrefix + repoPart + ":" + t)
+                        .filter(t -> t.name().toLowerCase(Locale.ROOT).startsWith(lower))
+                        .map(t -> hostPrefix + repoPart + ":" + t.reference())
                         .toList();
             }
 

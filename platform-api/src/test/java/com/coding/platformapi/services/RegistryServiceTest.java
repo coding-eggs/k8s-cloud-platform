@@ -555,7 +555,7 @@ class RegistryServiceTest {
         // ⚠️ 断言的是 RedisJsonCache **收到的逻辑键**（它自己会加 `platform:cache:` 前缀）。
         // 调用方**不能**自带前缀 —— 带了实际键会变成 platform:cache:platform:cache:…（双前缀），
         // 缓存永不命中且没人看得出来。所以这里两件事一起钉：键的构成 + 不含前缀。
-        assertThat(cache.keys.get(0)).isEqualTo("registry:suggest:c1:harbor.example.com/pro");
+        assertThat(cache.keys.get(0)).isEqualTo("registry:suggest:v2:c1:harbor.example.com/pro");
         assertThat(cache.keys.get(0)).doesNotContain("platform:cache:");
     }
 

@@ -34,6 +34,19 @@ class HarborDialectNewerTagTest {
     }
 
     @Test
+    void adoptingANewerVersionPinsTheArtifactReturnedByHarbor() {
+        String digest = "sha256:" + "b".repeat(64);
+        String older = art("2026-01-01T00:00:00Z", "v1");
+        String newer = art("2026-02-01T00:00:00Z", "latest", "v2")
+                .replace("sha256:2026-02-01T00:00:00Z", digest);
+        var http = mock(RegistryHttpClient.class);
+        when(http.get(eq(CRED), anyString())).thenReturn(artifacts(older, newer));
+        var dialect = new HarborDialect(http);
+        assertThat(dialect.newerTag(CRED, "proj/web", "v1")).contains("v2@" + digest);
+        assertThat(dialect.newerTag(CRED, "proj/web", "v2@" + digest)).isEmpty();
+    }
+
+    @Test
     void newestPushIsOfferedEvenWhenItsTagSortsLower() {
         // 1.9.0 比 1.10.0 晚推送：字面顺序会选错
         var arts = HarborDialect.parsePushed(artifacts(

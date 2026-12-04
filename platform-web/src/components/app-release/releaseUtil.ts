@@ -12,9 +12,13 @@ export function errMsg(e: unknown, fallback = '操作失败'): string {
   return anyE?.response?.data?.msg || anyE?.message || fallback
 }
 
+export function tagLabel(reference: string): string {
+  return reference.replace(/@sha256:[0-9a-f]{64}$/, '')
+}
+
 export function imageTag(image?: string | null): string {
   if (!image) return ''
-  const i = image.lastIndexOf(':')
+  const i = tagLabel(image).lastIndexOf(':')
   return i > image.lastIndexOf('/') ? image.slice(i + 1) : image
 }
 

@@ -104,8 +104,8 @@ public class HarborDialect implements RegistryDialect {
                 List<TagInfo> tags = parseArtifacts(http.get(cred, artifactsUrl(cred, project, repo)));
                 String prefix = tagPrefix.toLowerCase();
                 return tagCandidates(cred, project, repo,
-                        tags.stream().map(TagInfo::name)
-                            .filter(t -> t.toLowerCase().startsWith(prefix)).toList());
+                        tags.stream().filter(t -> t.name().toLowerCase(Locale.ROOT).startsWith(prefix))
+                            .map(TagInfo::reference).toList());
             }
 
             // 还没进仓库 → 补仓库，只认「host 之后正好一段」的形态
@@ -157,7 +157,7 @@ public class HarborDialect implements RegistryDialect {
      * 一个 artifact 的全部 tag 与推送时间（只给新版本判断用；{@link #parseArtifacts} 只取 tags[0]，
      * 在「同一个 artifact 挂着 latest 和 1.1.0」时会丢信息）。
      */
-    public record Pushed(List<String> tags, java.time.Instant pushedAt) {
+    public record Pushed(List<String> tags, java.time.Instant pushedAt, String digest) {
     }
 
     @Override
@@ -203,7 +203,7 @@ public class HarborDialect implements RegistryDialect {
                 List<String> names = Arrays.stream(a.tags).map(t -> t.name)
                         .filter(Objects::nonNull).toList();
                 if (!names.isEmpty()) {
-                    out.add(new Pushed(names, at));
+                    out.add(new Pushed(names, at, a.digest));
                 }
             }
             return out;
@@ -235,8 +235,9 @@ public class HarborDialect implements RegistryDialect {
      *                 此时直接提示最新那个；页没满而找不到 = 线上 tag 确已被删，仍不提示。
      */
     public static String newerTagOf(List<Pushed> artifacts, String liveTag, boolean pageFull) {
+        int at = liveTag.indexOf('@');
         java.time.Instant live = artifacts.stream()
-                .filter(a -> a.tags().contains(liveTag))
+                .filter(a -> at < 0 ? a.tags().contains(liveTag) : liveTag.substring(at + 1).equals(a.digest()))
                 .map(Pushed::pushedAt).max(java.util.Comparator.naturalOrder()).orElse(null);
         if (live == null && !pageFull) {
             return null;
@@ -246,7 +247,7 @@ public class HarborDialect implements RegistryDialect {
         if (latest == null || (live != null && !latest.pushedAt().isAfter(live))) {
             return null;
         }
-        return pickTag(latest.tags());
+        return BrowseFormat.tagReference(pickTag(latest.tags()), latest.digest());
     }
 
     private static final java.util.regex.Pattern SEMVER_LIKE =

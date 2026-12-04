@@ -31,7 +31,7 @@ import AppReleaseGuide from '@/components/app-release/AppReleaseGuide.vue'
 import AppSettingsPanel from '@/components/app-release/AppSettingsPanel.vue'
 import AppCanaryDrawer from '@/components/app-release/AppCanaryDrawer.vue'
 import { INIT_STATUS, depStatus, ownershipText, usersOf } from '@/components/app-release/dependencyUtil'
-import { isL7, isRunning } from '@/components/app-release/releaseUtil'
+import { imageTag, isL7, isRunning, tagLabel } from '@/components/app-release/releaseUtil'
 import type { AppDependencyRow, AppOverview, AppServiceRow, AppServiceState, ApplicationView } from '@/types'
 
 const route = useRoute()
@@ -279,11 +279,6 @@ async function removeService(row: AppServiceRow): Promise<void> {
   await load(true)
 }
 
-function imageTag(image?: string | null): string {
-  if (!image) return ''
-  const i = image.lastIndexOf(':')
-  return i > image.lastIndexOf('/') ? image.slice(i + 1) : image
-}
 /** 网关端口的 listener 状态：已生效时列表里不再多挂一个标签，只在异常 / 未知时提示 */
 function ingressState(row: AppServiceRow): { text: string; type: 'success' | 'danger' | 'info' } {
   const ing = row.ingress
@@ -301,8 +296,8 @@ function exposeTip(row: AppServiceRow): string {
 }
 
 function tagCell(row: AppServiceRow): string {
-  const want = imageTag(row.image)
-  const cur = imageTag(row.liveImage)
+  const want = tagLabel(imageTag(row.image))
+  const cur = tagLabel(imageTag(row.liveImage))
   return cur && cur !== want ? `${cur} → ${want}` : want
 }
 
@@ -443,7 +438,7 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
           <el-table-column label="镜像 tag" min-width="170">
             <template #default="{ row }">
               <code>{{ tagCell(row) }}</code>
-              <el-tooltip v-if="row.newTag && row.pending !== 'DELETED'" :content="`镜像仓库里有更晚推送的 tag「${row.newTag}」，点「发布」可直接采用`" placement="top">
+              <el-tooltip v-if="row.newTag && row.pending !== 'DELETED'" :content="row.newTagRef ? `镜像仓库里有更晚推送的 tag「${row.newTag}」，点「发布」可直接采用` : '仓库未提供该版本的镜像摘要'" placement="top">
                 <el-tag type="warning" size="small" effect="light" class="app-detail__newtag">● 有新版本 {{ row.newTag }}</el-tag>
               </el-tooltip>
             </template>

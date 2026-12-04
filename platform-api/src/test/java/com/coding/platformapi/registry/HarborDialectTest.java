@@ -247,14 +247,15 @@ class HarborDialectTest {
 
     @Test
     void suggestForANestedRepositoryKeepsTheWholePath() {
+        String digest = "sha256:" + "a".repeat(64);
         // 仓库名里的 `/` 在路径上是 URL 编码的（Harbor 的惯例，同 artifactsUrlUsesProjectAndRepositoryPath）
         server.expect(requestTo(
                         "https://harbor.example.com/api/v2.0/projects/proj/repositories/team%2Fapp/artifacts?page_size=100"))
                 .andRespond(withSuccess(
-                        "[{\"name\":\"sha256:abc\",\"tags\":[{\"name\":\"2.0\"}]}]", APPLICATION_JSON));
+                        "[{\"digest\":\"" + digest + "\",\"tags\":[{\"name\":\"2.0\"}]}]", APPLICATION_JSON));
 
         assertThat(dialect.suggest(CRED, "harbor.example.com/proj/team/app:2"))
-                .containsExactly("harbor.example.com/proj/team/app:2.0");
+                .containsExactly("harbor.example.com/proj/team/app:2.0@" + digest);
         server.verify();
     }
 

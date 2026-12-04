@@ -1290,6 +1290,32 @@ class AppReleaseServiceTest {
     // ------------------------------------------------------------------ Harbor：新版本提示与拉取凭据
 
     @Test
+    void selectingTheSuggestedTagPinsPreviewDeploymentAndPromotionSnapshot() {
+        String digest = "sha256:" + "a".repeat(64);
+        String ref = "2@" + digest;
+        String image = "harbor.local/demo/x:" + ref;
+        live(1, Map.of("api", svc("1")));
+        var target = row("api", svc("1"), false);
+        when(services.selectByApp("app1")).thenReturn(List.of(target));
+        when(services.selectByKey("app1", "api")).thenReturn(target);
+        when(services.updateWithVersion(any())).thenReturn(1);
+        when(imageUpdates.newTags(any(), eq("t1"))).thenReturn(Map.of("api", ref));
+
+        var offered = service.overview("app1", "t1").services().getFirst();
+        assertThat(offered.newTag()).isEqualTo("2");
+        var images = Map.of("api", offered.newTagRef());
+        var preview = service.preview("app1", List.of("api"), images, "t1");
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.changes().getFirst().toImage()).isEqualTo(image);
+        var capture = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        verify(client).render(capture.capture());
+        assertThat(capture.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", image);
+        service.create("app1", List.of("api"), images, null, "bob", "t1");
+        assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(
+                AppSnapshot.parse(createdSnapshot()).services().get("api"))).isEqualTo(digest);
+    }
+
+    @Test
     void overviewOffersNewTagOnlyForDeployedServicesAndOnlyProbesThem() {
         live(1, Map.of("api", svc("1")));
         when(services.selectByApp("app1")).thenReturn(List.of(

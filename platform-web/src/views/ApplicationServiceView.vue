@@ -528,10 +528,10 @@ watch(key, () => { wl.value = null; pods.value = []; tab.value = 'overview'; voi
             <el-form label-width="110px" :disabled="readonly" @submit.prevent>
               <el-form-item label="镜像仓库" required><el-input v-model="form.imageRepo" placeholder="不含 tag" /></el-form-item>
               <el-form-item label="镜像 tag" required>
-                <AppTagInput v-model="form.imageTag" :repo="form.imageRepo" />
-                <div v-if="row?.newTag && row.newTag !== form.imageTag" class="app-svc__newtag">
+                <AppTagInput v-model="form.imageTag" :repo="form.imageRepo" pin-selection />
+                <div v-if="row?.newTag && row.desired?.imageRepo === form.imageRepo && row.newTagRef !== form.imageTag" class="app-svc__newtag">
                   镜像仓库里有更晚推送的 tag「{{ row.newTag }}」
-                  <el-link type="warning" :underline="false" :disabled="readonly" @click="form.imageTag = row.newTag">采用</el-link>
+                  <el-link type="warning" :underline="false" :disabled="readonly || !row.newTagRef" @click="row.newTagRef && (form.imageTag = row.newTagRef)">{{ row.newTagRef ? '采用' : '仓库未提供摘要' }}</el-link>
                 </div>
               </el-form-item>
               <el-form-item label="端口">
