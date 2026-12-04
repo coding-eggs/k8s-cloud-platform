@@ -195,8 +195,19 @@ class AppReleaseServiceTest {
         when(services.updateWithVersion(any())).thenReturn(1);
         assertThatThrownBy(() -> service.preview("app1",List.of("api"),Map.of(),"t1",artifact)).isInstanceOf(RuntimeException.class);
         run.setTenantId("t1");
+        String archivedImage = "harbor.local/demo/x:main@" + digest;
+        var preview = service.preview("app1", List.of("api"), Map.of(), "t1", artifact);
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.changes()).singleElement().satisfies(change -> assertThat(change.toImage()).isEqualTo(archivedImage));
+        var render = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        verify(client).render(render.capture());
+        assertThat(render.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", archivedImage);
         service.create("app1",List.of("api"),Map.of(),null,"bob","t1",artifact);
-        assertThat(createdSnapshot()).contains("main@" + digest, "build-1", "push");
+        var snapshot = AppSnapshot.parse(createdSnapshot()).services().get("api");
+        assertThat(snapshot).containsEntry("imageTag", "main@" + digest);
+        assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
+        assertThat(snapshot.get("buildSource")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+                .containsEntry("runName", "build-1").containsEntry("nodeName", "push");
     }
 
     @Test

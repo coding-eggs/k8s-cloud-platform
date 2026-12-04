@@ -24,7 +24,7 @@ const props = defineProps<{
   tenantId?: string
   services: AppServiceRow[]
   pendingKeys: string[]
-  artifact?: import('@/api').BuildArtifactRef & { digest: string }
+  artifact?: import('@/api').BuildArtifactRef & { imageRef: string }
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
@@ -210,7 +210,7 @@ async function submit(): Promise<void> {
       <el-table-column label="发布 tag" width="200">
         <template #default="{ row }">
           <span v-if="isDeleted(row)" class="app-rel-dlg__muted">将从集群删除</span>
-          <code v-else-if="artifact && artifact.serviceKey === row.key">{{ artifact.digest }}</code>
+          <code v-else-if="artifact && artifact.serviceKey === row.key" class="app-rel-dlg__artifact" :title="artifact.imageRef">{{ imageTag(artifact.imageRef) }}</code>
           <AppTagInput
             v-else
             pin-selection
@@ -314,7 +314,7 @@ async function submit(): Promise<void> {
 .app-rel-dlg .app-rel-dlg__changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .app-rel-dlg .app-rel-dlg__changes li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .app-rel-dlg .app-rel-dlg__changes li.is-out { opacity: 0.6; }
-.app-rel-dlg .app-rel-dlg__changes code { overflow-wrap: anywhere; }
+.app-rel-dlg .app-rel-dlg__changes code, .app-rel-dlg .app-rel-dlg__artifact { overflow-wrap: anywhere; }
 .app-rel-dlg .app-rel-dlg__obj { font-family: var(--el-font-family-mono, monospace); font-size: 12px; }
 .app-rel-dlg .app-rel-dlg__obj.is-add { color: var(--el-color-success); }
 .app-rel-dlg .app-rel-dlg__obj.is-del { color: var(--el-color-danger); }

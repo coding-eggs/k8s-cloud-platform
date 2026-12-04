@@ -12,6 +12,7 @@ const props = defineProps<{ run: PipelineRun }>()
 const router = useRouter()
 const perm = usePermission()
 const artifacts = computed<Artifact[]>(() => JSON.parse(props.run.artifactsJson || '[]'))
+const hasDigest = (item: Artifact) => /^sha256:[0-9a-f]{64}$/.test(item.digest)
 const artifact = ref<Artifact>()
 const apps = ref<ApplicationView[]>([])
 const appId = ref('')
@@ -44,9 +45,10 @@ async function loadApp(id: string) {
   <section v-if="artifacts.length">
     <h3>构建产物</h3>
     <div v-for="item in artifacts" :key="item.nodeName">
-      <strong>{{ item.nodeName }}</strong> <code>{{ item.image }}@{{ item.digest }}</code>
+      <strong>{{ item.nodeName }}</strong> <code>{{ item.image }}{{ item.digest ? '@' + item.digest : '' }}</code>
       <el-button v-if="run.status === 'SUCCEEDED' && perm.has(apiCodes.applicationWrite)"
-                 link type="primary" @click="choose(item)">发布到应用</el-button>
+                 link type="primary" :disabled="!hasDigest(item)" @click="choose(item)">发布到应用</el-button>
+      <span v-if="!hasDigest(item)">该构建产物缺少有效的 SHA-256 摘要</span>
     </div>
     <el-dialog v-model="choosing" title="选择发布目标" width="500px">
       <el-form label-width="64">
@@ -61,7 +63,7 @@ async function loadApp(id: string) {
     </el-dialog>
     <AppReleaseDialog v-if="artifact && overview" v-model="preview" :app-id="appId" :tenant-id="run.tenantId ?? undefined"
       :services="overview.services" :pending-keys="overview.pendingKeys"
-      :artifact="{ runName: run.runName, nodeName: artifact.nodeName, serviceKey: service, digest: artifact.digest }"
+      :artifact="{ runName: run.runName, nodeName: artifact.nodeName, serviceKey: service, imageRef: artifact.image + '@' + artifact.digest }"
       @published="router.push({ name: 'application-detail', params: { id: appId } })" />
   </section>
 </template>
