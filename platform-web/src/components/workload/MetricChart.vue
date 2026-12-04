@@ -6,6 +6,7 @@ import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } f
 import { CanvasRenderer } from 'echarts/renderers'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MetricSeries } from '@/types/metrics'
+import { metricLineData } from './metricLineData'
 import { cpuDisplayUnit, formatCpuAxisDisplay, formatCpuDisplay, formatMetricAxis, formatMetricValue } from '@/utils/metrics'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
@@ -15,6 +16,7 @@ const props = withDefaults(defineProps<{
   unit: string
   series?: MetricSeries[]
   loading?: boolean
+  emptyText?: string
   /** 是否允许切百分比（仅 CPU/内存） */
   percentable?: boolean
   /** 配额上限（与 value 同单位：CPU=核、内存=字节）；>0 且 percentable 时显示切换 */
@@ -29,6 +31,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   series: () => [],
   loading: false,
+  emptyText: '此时段没有采样数据',
   percentable: false,
   limit: null,
   ranges: undefined,
@@ -41,13 +44,16 @@ const emit = defineEmits<{ 'update:range': [value: number] }>()
 const mode = ref<'abs' | 'pct'>('abs')
 const percent = computed(() => mode.value === 'pct')
 const showToggle = computed(() => props.percentable && (props.limit ?? 0) > 0)
-const hasData = computed(() => props.series.some((s) => s.points?.length))
+const series = computed(() => props.series.map(s => ({
+  ...s, points: (s.points ?? []).filter(p => Number.isFinite(p.ts) && Number.isFinite(p.value)),
+})))
+const hasData = computed(() => series.value.some(s => s.points.length > 0))
 
 /** CPU（unit=核）且绝对值模式：按整图最大值量级选 core / 毫核(m)；其余为 null（走通用格式化）。 */
 const cpuUnit = computed(() => {
   if (props.unit !== '核' || percent.value) return null
   let max = 0
-  for (const s of props.series) for (const p of s.points ?? []) if (p.value > max) max = p.value
+  for (const s of series.value) for (const p of s.points) if (p.value > max) max = p.value
   return cpuDisplayUnit(max)
 })
 
@@ -73,31 +79,35 @@ function buildOption(): echarts.EChartsCoreOption {
   }
   const fmtValue = (val: number | string): string => {
     const num = Number(val)
-    return cpu ? formatCpuDisplay(num, cpu.suffix) : formatMetricValue(num, props.unit, pct)
+    if (cpu) return formatCpuDisplay(num, cpu.suffix)
+    const value = formatMetricValue(num, props.unit, pct)
+    return props.window && !pct && props.unit && !['核', '字节', '字节/秒'].includes(props.unit)
+      ? `${value} ${props.unit}` : value
   }
   const fmtAxis = (v: number): string => {
     return cpu ? formatCpuAxisDisplay(v, cpu.suffix) : formatMetricAxis(v, props.unit, pct)
   }
   // 主题色：canvas 不能直接用 var()，这里解析成具体色值；.dark 切换后重绘即取到新值
   const borderColor = cssVar('--border', '#e6eaf2')
-  const axisColor = cssVar('--text-3', '#94a3b8')
-  const legendColor = cssVar('--text-2', '#475569')
+  const axisColor = cssVar('--text-2', '#475569')
   const panelColor = cssVar('--panel', '#ffffff')
   const mainText = cssVar('--text-1', '#1e293b')
 
   // x 轴时间刻度：按图宽请求尽量多的刻度（越宽越多），hideOverlap 自动隐藏会重叠的 → 不挤且尽量多
   const chartWidth = chart ? chart.getWidth() : 600
-  const splitNumber = Math.max(4, Math.min(14, Math.round(chartWidth / 80)))
+  const splitNumber = Math.max(2, Math.min(12, Math.floor(chartWidth / 90)))
   // 时间跨度 ≤ 1h 时精确到秒，区分度更高（配合 hideOverlap 不会挤）
   let minTs = Infinity
   let maxTs = -Infinity
-  for (const s of props.series) for (const p of s.points ?? []) { if (p.ts < minTs) minTs = p.ts; if (p.ts > maxTs) maxTs = p.ts }
-  const showSeconds = Number.isFinite(minTs) && (maxTs - minTs) <= 3600
+  for (const s of series.value) for (const p of s.points) { if (p.ts < minTs) minTs = p.ts; if (p.ts > maxTs) maxTs = p.ts }
+  const showSeconds = props.window ? props.window.end - props.window.start < 600 : (maxTs - minTs) <= 3600
 
   return {
-    grid: { left: 4, right: 12, top: props.series.length > 1 ? 28 : 16, bottom: 4, containLabel: true },
+    animation: false,
+    grid: { left: 12, right: showSeconds ? 32 : 22, top: props.series.length > 1 ? 28 : 16, bottom: 4, containLabel: true },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       backgroundColor: panelColor,
       borderColor,
       borderWidth: 1,
@@ -105,7 +115,7 @@ function buildOption(): echarts.EChartsCoreOption {
       valueFormatter: fmtValue,
     },
     legend: props.series.length > 1
-      ? { top: 0, right: 0, icon: 'roundRect', itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11, color: legendColor } }
+      ? { top: 0, right: 0, icon: 'roundRect', itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 12, color: axisColor } }
       : undefined,
     xAxis: {
       type: 'time',
@@ -129,28 +139,24 @@ function buildOption(): echarts.EChartsCoreOption {
       splitLine: { lineStyle: { color: borderColor } },
       axisLabel: { color: axisColor, formatter: fmtAxis },
     },
-    series: props.series.map((s, i) => ({
+    series: series.value.map((s, i) => ({
       name: s.legend,
       type: 'line' as const,
-      showSymbol: false,
-      smooth: true,
+      showSymbol: true,
+      symbol: 'circle',
+      symbolSize: 0,
+      smooth: false,
+      itemStyle: props.window && series.value.length === 1 ? { color: cssVar('--accent', '#2563eb') } : undefined,
       lineStyle: { width: 2 },
       emphasis: { focus: 'series' },
       markLine: i === 0 && props.markers?.length ? {
         symbol: 'none',
-        silent: true,
-        label: {
-          formatter: '{b}', position: 'insideEndTop', rotate: 0,
-          color: mainText, backgroundColor: panelColor, padding: [2, 3], borderRadius: 2,
-        },
-        data: props.markers.map(m => ({ name: '#' + m.releaseNo, xAxis: m.ts * 1000 })),
+        lineStyle: { type: 'dashed', color: axisColor, width: 1 },
+        label: { show: false },
+        tooltip: { trigger: 'item', formatter: '{b}' },
+        data: props.markers.map(m => ({ name: '发布 #' + m.releaseNo, xAxis: m.ts * 1000 })),
       } : undefined,
-      data: (s.points ?? []).flatMap((p, index) => {
-        const previous = s.points[index - 1]
-        const point = [p.ts * 1000, transform(p.value)]
-        return props.window && previous && p.ts - previous.ts > props.window.step * 1.5
-          ? [[(previous.ts + props.window.step) * 1000, null], point] : [point]
-      }),
+      data: metricLineData(s.points, transform, props.window?.step),
     })),
   }
 }
@@ -160,14 +166,24 @@ function render(): void {
   chart.setOption(buildOption(), true)
 }
 
+watch(chartEl, (el, _, onCleanup) => {
+  if (!el) return
+  chart = echarts.init(el)
+  render()
+  resizeObserver = new ResizeObserver(() => {
+    if (chart && (chart.getWidth() !== el.clientWidth || chart.getHeight() !== el.clientHeight)) {
+      chart.resize()
+      render()
+    }
+  })
+  resizeObserver.observe(el)
+  onCleanup(() => {
+    resizeObserver?.disconnect()
+    chart?.dispose()
+    chart = null
+  })
+}, { flush: 'post' })
 onMounted(() => {
-  if (chartEl.value) {
-    chart = echarts.init(chartEl.value)
-    render()
-    // 监听容器自身尺寸变化（窗口缩放 / 栅格重排 / 断点切换都会触发），比只监听 window resize 更可靠
-    resizeObserver = new ResizeObserver(() => chart?.resize())
-    resizeObserver.observe(chartEl.value)
-  }
   // 主题切换 = <html> 的 class 增删 .dark；canvas 不会自动跟随 CSS 变量，需监听并手动重绘
   themeObserver = new MutationObserver((muts) => {
     if (muts.some((m) => m.type === 'attributes' && m.attributeName === 'class')) render()
@@ -175,12 +191,8 @@ onMounted(() => {
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
 })
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
   themeObserver?.disconnect()
   themeObserver = null
-  chart?.dispose()
-  chart = null
 })
 
 watch([() => props.series, () => props.window, () => props.markers, mode], render)
@@ -201,14 +213,15 @@ watch([() => props.series, () => props.window, () => props.markers, mode], rende
       </div>
     </header>
     <div class="mc-body" v-loading="loading">
-      <div ref="chartEl" class="mc-chart"></div>
-      <div v-if="!hasData && !loading" class="mc-empty">无数据</div>
+      <div v-if="hasData" ref="chartEl" class="mc-chart" role="img" :aria-label="title + '时间趋势'"></div>
+      <div v-else class="mc-empty">{{ loading ? '' : emptyText }}</div>
     </div>
   </section>
 </template>
 
 <style scoped>
 .metric-card {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel, #fff);
@@ -216,11 +229,11 @@ watch([() => props.series, () => props.window, () => props.markers, mode], rende
 }
 .mc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .mc-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mc-title { font-size: 13px; font-weight: 700; letter-spacing: .03em; color: var(--text-2); }
+.mc-title { font-size: 14px; font-weight: 650; color: var(--text-1); }
 .mc-body { position: relative; }
 .mc-chart { width: 100%; height: 220px; }
 .mc-empty {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 13px; color: var(--text-3); pointer-events: none;
+  min-height: 64px; display: flex; align-items: center;
+  font-size: 14px; line-height: 1.5; color: var(--text-2);
 }
 </style>

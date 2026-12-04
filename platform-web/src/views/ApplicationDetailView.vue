@@ -30,9 +30,13 @@ import AppTopology from '@/components/app-release/AppTopology.vue'
 import AppReleaseGuide from '@/components/app-release/AppReleaseGuide.vue'
 import AppSettingsPanel from '@/components/app-release/AppSettingsPanel.vue'
 import AppCanaryDrawer from '@/components/app-release/AppCanaryDrawer.vue'
+import AppCopyDialog from '@/components/app-release/AppCopyDialog.vue'
+import AppCopyChecklist from '@/components/app-release/AppCopyChecklist.vue'
+import { copyBlockedReason, copyConfigSection, pendingCopy } from '@/components/app-release/applicationCopy'
+import { useResourceContext } from '@/stores/context'
 import { INIT_STATUS, depStatus, ownershipText, usersOf } from '@/components/app-release/dependencyUtil'
 import { imageTag, isL7, isRunning, tagLabel } from '@/components/app-release/releaseUtil'
-import type { AppDependencyRow, AppOverview, AppServiceRow, AppServiceState, ApplicationView } from '@/types'
+import type { AppCopyItem, AppCopyStatus, AppDependencyRow, AppOverview, AppServiceRow, AppServiceState, ApplicationView } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -43,6 +47,12 @@ const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 
 const appId = computed(() => String(route.params.id ?? ''))
 const app = ref<ApplicationView | null>(null)
+const copyVisible = ref(false)
+const hasUncertainCopy = ref(false)
+const copyStatus = ref<AppCopyStatus>()
+const copyStatusFailed = ref(false)
+const settingsArea = ref<HTMLElement>()
+const resourceContext = useResourceContext()
 const overview = ref<AppOverview | null>(null)
 const timelineNo = ref<number | null>(null)
 const historyArea = ref<HTMLElement | null>(null)
@@ -86,6 +96,27 @@ const lastFailed = computed(() => {
 const panelExecution = computed(() => active.value ?? lastFailed.value)
 /** PENDING / RUNNING 在推进，不能再发布；INTERRUPTED 可以（新发布取代它） */
 const publishing = computed(() => isRunning(active.value?.status))
+const copyBlocked = computed(() => !overview.value ? '正在读取线上版本' :
+  copyBlockedReason(canWrite.value && perm.has(apiCodes.applicationRead), overview.value.status,
+    live.value, overview.value.services.some(s => !!s.canary), publishing.value))
+const copyOpenBlocked = computed(() => hasUncertainCopy.value && canWrite.value && perm.has(apiCodes.applicationRead) ? '' : copyBlocked.value)
+
+function enterCopiedApp(target: ApplicationView) {
+  const tenant = target.tenantId ?? app.value?.tenantId ?? tenantId.value
+  if (tenant && tenant !== tenantId.value) resourceContext.setTenant(tenant)
+  resourceContext.setCluster(target.clusterId)
+  resourceContext.setNamespace(target.namespace)
+  void router.push(`/applications/${target.id}`)
+}
+
+function editCopyField(item: AppCopyItem) {
+  if (!item.serviceKey || item.serviceKey === '@app') {
+    settingsArea.value?.scrollIntoView({ block: 'start' })
+    return
+  }
+  const section = copyConfigSection(item.path)
+  void router.push({ path: `/applications/${appId.value}/services/${encodeURIComponent(item.serviceKey)}`, query: { config: section } })
+}
 const isOffline = computed(() => (overview.value?.status ?? app.value?.status) === 'OFFLINE')
 /** 有线上发布且线上快照里有服务才能下线（已下线 / 从未发布的后端也会拒） */
 const canOffline = computed(() => live.value > 0 && !isOffline.value
@@ -119,24 +150,30 @@ async function offlineApp(): Promise<void> {
   }
 }
 
+let loadNumber = 0
 async function load(silent = false): Promise<void> {
   if (!appId.value) return
   if (!silent) loading.value = true
   loadFailed.value = false
   const target = appId.value
+  const number = ++loadNumber
   try {
-    const [a, o] = await Promise.all([
+    const [a, o, status] = await Promise.all([
       applicationApi.get(target, tenantId.value),
       appServiceApi.overview(target, tenantId.value),
+      applicationApi.copyStatus(target, tenantId.value).catch(() => null),
     ])
-    if (target !== appId.value) return
+    if (target !== appId.value || number !== loadNumber) return
     app.value = a
+    hasUncertainCopy.value = !!pendingCopy(a.id, a.tenantId ?? tenantId.value, sessionStorage)
     overview.value = o
+    copyStatusFailed.value = !status
+    if (status) copyStatus.value = status
   } catch {
     // 拦截器已提示；静默轮询失败不覆盖已有数据
-    if (!silent && target === appId.value) loadFailed.value = true
+    if (!silent && target === appId.value && number === loadNumber) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (number === loadNumber) loading.value = false
   }
 }
 
@@ -314,6 +351,11 @@ function tagTooltip(row: AppServiceRow): string {
 
 // ---------- 依赖 ----------
 const depAddVisible = ref(false)
+const copyDependency = ref<AppCopyItem>()
+function openDependencyForm(item?: AppCopyItem) {
+  copyDependency.value = item
+  depAddVisible.value = true
+}
 const depDetailVisible = ref(false)
 const depDetailKey = ref('')
 const depDetail = computed<AppDependencyRow | null>(
@@ -370,7 +412,18 @@ onMounted(async () => {
   await ensure()
   await load()
 })
-watch(appId, () => { timelineNo.value = null; overview.value = null; app.value = null; void load() })
+watch(appId, () => {
+  timelineNo.value = null
+  overview.value = null
+  app.value = null
+  copyVisible.value = false
+  hasUncertainCopy.value = false
+  copyStatus.value = undefined
+  copyStatusFailed.value = false
+  depAddVisible.value = false
+  primaryTab.value = 'detail'
+  void load()
+})
 </script>
 
 <template>
@@ -379,6 +432,9 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
       <AppReleaseGuide />
       <el-button @click="goList">返回列表</el-button>
       <el-button :loading="loading" @click="load()">刷新</el-button>
+      <el-tooltip :disabled="!copyOpenBlocked" :content="copyOpenBlocked" placement="bottom">
+        <span><el-button :disabled="!!copyOpenBlocked" @click="copyVisible = true">复制应用</el-button></span>
+      </el-tooltip>
       <el-button
         type="primary"
         :disabled="!overview || !editable || publishing"
@@ -420,6 +476,9 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
         <span v-if="app.description" class="muted">{{ app.description }}</span>
       </div>
 
+      <el-alert v-if="copyStatusFailed" title="复制来源与待办加载失败，请刷新重试" type="warning" :closable="false" />
+      <AppCopyChecklist v-if="copyStatus?.sourceAppId" :key="app.id" :status="copyStatus" :app="app" :tenant-id="tenantId"
+                        :editable="editable" @edit="editCopyField" @dependency="openDependencyForm" @saved="load(true)" />
       <AppExecutionPanel
         v-if="panelExecution"
         :app-id="appId"
@@ -520,7 +579,7 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
       <section class="panel app-detail__sec">
         <div class="app-detail__sec-head">
           <h3>依赖</h3>
-          <el-button type="primary" plain :disabled="!editable" :title="blockedReason" @click="depAddVisible = true">+ 添加依赖</el-button>
+          <el-button type="primary" plain :disabled="!editable" :title="blockedReason" @click="openDependencyForm()">+ 添加依赖</el-button>
         </div>
         <EmptyState v-if="!overview.dependencies.length" title="暂无依赖" description="数据库、缓存等依赖在这里统一管理，服务通过 ${依赖名.host} 引用。" />
         <el-table v-else :data="overview.dependencies">
@@ -554,7 +613,7 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
         </el-table>
       </section>
 
-      <section v-if="overview.settings" class="panel app-detail__sec">
+      <section v-if="overview.settings" ref="settingsArea" class="panel app-detail__sec">
         <div class="app-detail__sec-head">
           <h3>应用设置</h3>
           <span class="muted">链路追踪与服务网格作用于全部服务</span>
@@ -634,11 +693,14 @@ watch(appId, () => { timelineNo.value = null; overview.value = null; app.value =
       @changed="afterExecutionChange"
     />
 
+    <AppCopyDialog v-if="app" :key="app.id" v-model="copyVisible" :source="app" :live="live" :blocked="copyBlocked"
+                   :tenant-id="tenantId" @refresh="load(true)" @open-app="enterCopiedApp" />
     <AppDependencyDialog
       v-if="app"
       v-model="depAddVisible"
+      :copy-item="copyDependency"
       :app-id="appId"
-      :tenant-id="tenantId"
+      :tenant-id="app.tenantId ?? tenantId"
       :cluster-id="app.clusterId"
       :namespace="app.namespace"
       :used-keys="usedKeys"

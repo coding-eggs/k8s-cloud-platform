@@ -90,6 +90,11 @@ public final class AppServiceDesired {
 
     @SuppressWarnings("unchecked")
     public static Map<String, Object> normalize(Map<String, Object> raw) {
+        return normalize(raw, Set.of());
+    }
+
+    /** Only previously persisted copy slots may survive draft validation. */
+    public static Map<String, Object> normalize(Map<String, Object> raw, Set<String> retainedSlots) {
         if (raw == null) {
             throw bad("服务配置为空");
         }
@@ -138,7 +143,7 @@ public final class AppServiceDesired {
         if (raw.containsKey("mesh")) {
             throw bad("服务网格是应用级设置，请在应用的「应用设置」里配置");
         }
-        normalizeScheduling(raw, out, files, otel);
+        normalizeScheduling(raw, out, files, otel, retainedSlots);
         for (Map.Entry<String, Object> e : raw.entrySet()) {
             String k = e.getKey();
             if (CORE.contains(k) || SCHEDULING.contains(k) || "buildSource".equals(k)) {
@@ -558,7 +563,7 @@ public final class AppServiceDesired {
      * 换成 K8s 原生形状在发布渲染时做（{@link AppScheduling}），desired 里保留用户填的样子。
      */
     private static void normalizeScheduling(Map<String, Object> raw, Map<String, Object> out,
-                                            List<Map<String, Object>> files, Map<String, Object> otel) {
+                                            List<Map<String, Object>> files, Map<String, Object> otel, Set<String> retainedSlots) {
         Map<String, String> nodeSelector = normalizeNodeSelector(raw.get("nodeSelector"));
         if (nodeSelector != null) {
             out.put("nodeSelector", nodeSelector);
@@ -571,7 +576,7 @@ public final class AppServiceDesired {
         if (affinity != null) {
             out.put("affinity", affinity);
         }
-        List<Map<String, Object>> volumes = normalizeVolumes(raw.get("volumes"));
+        List<Map<String, Object>> volumes = normalizeVolumes(raw.get("volumes"), retainedSlots);
         if (!volumes.isEmpty()) {
             out.put("volumes", volumes);
         }
@@ -694,7 +699,7 @@ public final class AppServiceDesired {
     }
 
     /** 卷定义：{@code VolumeDef}（type 决定子对象），只校验与规整，不碰挂载点 */
-    private static List<Map<String, Object>> normalizeVolumes(Object raw) {
+    private static List<Map<String, Object>> normalizeVolumes(Object raw, Set<String> retainedSlots) {
         if (raw == null) {
             return List.of();
         }
@@ -726,7 +731,7 @@ public final class AppServiceDesired {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
             row.put("type", type);
-            row.put(type, normalizeVolumeSource(name, type, sub));
+            row.put(type, normalizeVolumeSource(name, type, sub, retainedSlots));
             out.add(row);
         }
         return out;
@@ -734,7 +739,7 @@ public final class AppServiceDesired {
 
     /** 按类型校验并规整卷来源（与工作负载页的 VolumeDef 同形，空键不存） */
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> normalizeVolumeSource(String name, String type, Map<String, Object> sub) {
+    private static Map<String, Object> normalizeVolumeSource(String name, String type, Map<String, Object> sub, Set<String> retainedSlots) {
         switch (type) {
             case "emptyDir" -> {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -757,7 +762,7 @@ public final class AppServiceDesired {
             case "configMap", "secret" -> {
                 String field = "configMap".equals(type) ? "name" : "secretName";
                 String source = text(sub == null ? null : sub.get(field));
-                if (!DNS_SUBDOMAIN.matcher(source).matches() || source.length() > 253) {
+                if (!retainedSlots.contains(source) && (!DNS_SUBDOMAIN.matcher(source).matches() || source.length() > 253)) {
                     throw bad("卷 " + name + " 引用的 " + field + " 不合法：" + source);
                 }
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -770,7 +775,7 @@ public final class AppServiceDesired {
             }
             case "persistentVolumeClaim" -> {
                 String claim = text(sub == null ? null : sub.get("claimName"));
-                if (!DNS_SUBDOMAIN.matcher(claim).matches() || claim.length() > 253) {
+                if (!retainedSlots.contains(claim) && (!DNS_SUBDOMAIN.matcher(claim).matches() || claim.length() > 253)) {
                     throw bad("卷 " + name + " 引用的 PVC 名称不合法：" + claim);
                 }
                 return Map.of("claimName", claim);

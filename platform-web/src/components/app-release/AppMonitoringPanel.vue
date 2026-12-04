@@ -26,6 +26,11 @@ const alertNotice = ref('')
 const chartWorkload = computed(() => view.value?.workloads.find(w => w.name === selected.value))
 const verdict = computed(() => view.value && health(view.value, props.overview, alerts.value.length, alertNotice.value))
 const httpMetrics = [{ key: 'rps', label: '请求速率', unit: '次/秒' }, { key: 'error', label: '5xx 错误率', unit: '%' }, { key: 'p95', label: 'P95 延迟', unit: 'ms' }]
+const hasIngressSamples = computed(() => httpMetrics.some(m => view.value?.data['@app']?.[m.key]?.length))
+function ingressEmpty(label: string) {
+  if (view.value?.issues.includes('应用入口指标查询失败')) return '入口指标查询失败，请刷新重试。'
+  return `此时段没有${label}样本`
+}
 const resources = [{ key: 'cpu', label: 'CPU 使用', unit: '核' }, { key: 'memory', label: '内存工作集', unit: '字节' }, { key: 'ready', label: '就绪副本', unit: '个' }]
 const stateNames: Record<string,string> = { READY: '就绪', PENDING: '启动中', FAILED: '异常', MISSING: '线上缺失', UNKNOWN: '未知' }
 const chartMetrics = computed(() => chartWorkload.value?.http ? [...resources, ...httpMetrics] : resources)
@@ -72,6 +77,10 @@ function show(subject: string, key: string, unit = '') {
 function series(subject: string, metric: { key: string; label: string }) {
   return [{ legend: metric.label, points: view.value?.data[subject]?.[metric.key] ?? [] }]
 }
+function ingressTitle(metric: typeof httpMetrics[number]) {
+  const value = show('@app', metric.key, metric.unit)
+  return value === '—' ? `${metric.label}（${metric.unit}）` : `${metric.label} · ${value}`
+}
 function serviceState(key: string, canary: boolean) {
   const s = props.overview.services.find(s => s.key === key)
   return stateNames[(canary ? s?.canary?.state : s?.state) ?? 'UNKNOWN'] ?? '未知'
@@ -101,11 +110,12 @@ function refresh() { reload.value++; emit('refreshStatus') }
       </section>
       <section><h3>应用入口</h3>
         <p v-if="!view.workloads.some(w => w.ingress)">当前线上版本没有 HTTP 网关入口，可在服务表查看后台任务与内部服务。</p>
-        <template v-else><p>仅统计平台 HTTP 网关进入应用的请求，采用最近 5 分钟速率。无请求时错误率与延迟显示为 —。</p>
-          <div class="charts"><MetricChart v-for="m in httpMetrics" :key="m.key" :title="m.label + ' · ' + show('@app', m.key, m.unit)"
-            :unit="m.unit" :series="series('@app', m)" :window="view" :markers="view.releases" /></div>
+        <template v-else><p>每个点统计此前 5 分钟经平台 HTTP 网关进入应用的请求。没有请求时，错误率和 P95 延迟没有可计算的值。</p>
+          <div class="charts"><MetricChart v-for="m in httpMetrics" :key="m.key"
+            :title="ingressTitle(m)"
+            :unit="m.unit" :series="series('@app', m)" :window="view" :markers="view.releases" :empty-text="ingressEmpty(m.label)" /></div>
         </template>
-        <div class="releases"><span>窗口内发布</span><span v-if="!view.releases.length">无</span>
+        <div class="releases"><span>{{ hasIngressSamples && view.releases.length ? '竖虚线表示发布' : '窗口内发布' }}</span><span v-if="!view.releases.length">无</span>
           <el-button v-for="r in view.releases" :key="r.releaseNo" link type="primary" @click="emit('timeline', r.releaseNo)">#{{ r.releaseNo }} · {{ apiDate(r.ts * 1000).slice(5,16) }}</el-button>
         </div>
       </section>
@@ -148,7 +158,7 @@ function refresh() { reload.value++; emit('refreshStatus') }
 header,.actions,.values,.releases { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
 header { justify-content:space-between; }
 h2,h3,h4,p,ul { margin:0; } h2 {font-size:18px} h3,h4 {font-size:15px}
-p,.sub,small,.releases>span {color:var(--el-text-color-secondary);font-size:13px}
+p,.sub,small,.releases>span {color:var(--text-2);font-size:13px}
 p,.releases,.charts,.dep,.values,h4 {margin-top:10px}
 .panel {padding:16px 20px} .summary {display:flex;align-items:baseline;gap:14px 32px;flex-wrap:wrap}
 .summary h3,.values small {display:block;font-size:12px;font-weight:400;color:var(--el-text-color-secondary);margin-bottom:5px}

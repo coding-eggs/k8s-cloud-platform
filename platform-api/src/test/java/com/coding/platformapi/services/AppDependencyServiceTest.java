@@ -66,7 +66,7 @@ class AppDependencyServiceTest {
         middleware = mock(MiddlewareService.class);
         client = mock(K8sAppClient.class);
         service = new AppDependencyService(apps, services, deps, releases, executions, instances, refs,
-                middleware, client, Runnable::run);
+                middleware, client, mock(AppCopyBindings.class), Runnable::run);
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -987,7 +987,7 @@ class AppDependencyServiceTest {
     void rejectedSubmissionMarksFailedAndTellsUserToRetryLater() {
         readyMysqlDependency(null, null);
         AppDependencyService busy = new AppDependencyService(apps, services, deps, releases, executions, instances,
-                refs, middleware, client, r -> {
+                refs, middleware, client, mock(AppCopyBindings.class), r -> {
                     throw new java.util.concurrent.RejectedExecutionException("full");
                 });
 
@@ -1001,7 +1001,7 @@ class AppDependencyServiceTest {
     @Test
     void ownedPoolIsShutDownOnClose() {
         java.util.concurrent.ExecutorService pool = mock(java.util.concurrent.ExecutorService.class);
-        new AppDependencyService(apps, services, deps, releases, executions, instances, refs, middleware, client,
+        new AppDependencyService(apps, services, deps, releases, executions, instances, refs, middleware, client, mock(AppCopyBindings.class),
                 pool).shutdown();
         verify(pool).shutdownNow();
     }

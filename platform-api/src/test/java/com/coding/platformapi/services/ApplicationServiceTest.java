@@ -257,6 +257,22 @@ class ApplicationServiceTest {
     }
 
     @Test
+    void createAndCopyOfferOnlyEnabledClustersWithAnActiveUnexpiredAllocation() {
+        var expired = alloc("t1", "c1", "expired");
+        expired.setExpiresAt(1L);
+        var stopping = alloc("t1", "c1", "stopping");
+        stopping.setLifecycle("STOPPING");
+        when(allocations.listByTenant("t1")).thenReturn(List.of(expired, stopping,
+                alloc("t1", "c1", "usable"), alloc("t1", "c2", "disabled")));
+        when(clusterService.options()).thenReturn(List.of(
+                new ClusterService.ClusterOption("c1", "one", 1, null),
+                new ClusterService.ClusterOption("c2", "two", 0, null)));
+        var options = service.options(null, "t1");
+        assertThat(options.getNamespaces()).containsExactly("usable");
+        assertThat(options.getTargets()).extracting(t -> t.getNamespace()).containsExactly("usable");
+    }
+
+    @Test
     void eventsFillServiceKeyByObjectNamePrefixLongestFirst() {
         when(apps.selectById("app_1")).thenReturn(row());
         when(appServices.selectByApp("app_1")).thenReturn(List.of(serviceRow("api"), serviceRow("api-v2")));
@@ -300,6 +316,7 @@ class ApplicationServiceTest {
     private static com.coding.data.models.auth.PlatformTenantNamespace alloc(String tenant, String cluster, String ns) {
         var row = new com.coding.data.models.auth.PlatformTenantNamespace();
         row.setTenantId(tenant); row.setClusterId(cluster); row.setNamespace(ns);
+        row.setLifecycle("ACTIVE");
         return row;
     }
 }

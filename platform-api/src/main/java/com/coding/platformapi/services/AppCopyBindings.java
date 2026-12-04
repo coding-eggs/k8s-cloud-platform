@@ -1,0 +1,311 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.data.mapper.system.PlatformAppCopyMapper;
+import com.coding.data.mapper.system.PlatformAppDependencyMapper;
+import com.coding.data.mapper.system.PlatformAppServiceMapper;
+import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
+import com.coding.data.models.system.PlatformAppCopy;
+import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformApplication;
+import com.coding.platformapi.app.AppEnvResolver;
+import com.coding.platformapi.app.AppServiceDesired;
+import com.coding.platformapi.app.AppSettings;
+import com.coding.platformapi.app.AppSnapshot;
+import com.coding.platformapi.models.AppCopyBindRequest;
+import com.coding.platformapi.models.AppCopyStatus;
+import com.coding.platformapi.models.AppCopyStatus.Item;
+import com.coding.platformapi.models.AppServiceRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/** Copy records contain only source labels and schema locations. Current desired rows decide what is still pending. */
+@Service
+@RequiredArgsConstructor
+public class AppCopyBindings {
+    private final PlatformAppCopyMapper copies;
+    private final PlatformApplicationMapper apps;
+    private final PlatformAppServiceMapper services;
+    private final PlatformAppDependencyMapper dependencies;
+    private final PlatformMiddlewareInstanceMapper instances;
+    private final AppHostPathGuard hostPaths;
+
+    private static final String PREFIX = "@copy-"; // Invalid Kubernetes resource name, even if sent to another renderer.
+    private static final Pattern NAME = Pattern.compile("[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*");
+    record Resource(String serviceKey, String path, String kind, String logicalName) {}
+    record Dependency(String kind, String productType, boolean initiallyUsed) {}
+    record Pending(Map<String, Resource> resources, Map<String, Dependency> dependencies, Set<String> entryPorts,
+                   Set<String> hostPathChecks) {}
+    public record Prepared(Map<String, Map<String, Object>> services, Map<String, Object> settings, String pendingJson) {}
+
+    public Prepared prepare(AppSnapshot snapshot) {
+        Map<String, Map<String, Object>> drafts = new LinkedHashMap<>();
+        Map<String, Resource> resources = new LinkedHashMap<>();
+        Set<String> entryPorts = new HashSet<>();
+        Set<String> used = new HashSet<>();
+        Set<String> hostPathChecks = new HashSet<>();
+        snapshot.services().forEach((key, config) -> {
+            var draft = AppSnapshot.parseMap(AppSnapshot.JSON.writeValueAsString(config));
+            draft.remove("nodePort");
+            draft.remove("buildSource");
+            if (needsEntry(draft)) entryPorts.add(key);
+            if (AppServiceDesired.usesHostPath(draft)) hostPathChecks.add(key);
+            if (!usesStorageClass(draft)) draft.remove("storageClass");
+            for (var field : AppCopyResources.fields(draft)) {
+                String token = PREFIX + UUID.randomUUID();
+                resources.put(token, new Resource(key, field.path(), field.kind(), field.value()));
+                field.replace().accept(token);
+            }
+            used.addAll(AppServiceDesired.references(draft));
+            drafts.put(key, draft);
+        });
+        Map<String, Dependency> slots = new LinkedHashMap<>();
+        for (var source : snapshot.dependencies()) {
+            String product = null;
+            if ("MIDDLEWARE".equals(source.getType()) && source.getInstanceId() != null) {
+                var instance = instances.selectByPrimaryKey(source.getInstanceId());
+                if (instance != null && instance.getDeletedAt() == null) product = instance.getCode();
+            }
+            String kind = "EXTERNAL".equals(source.getType()) ? "EXTERNAL" : "DEPENDENCY";
+            slots.put(source.getDepKey(), new Dependency(kind, product, used.contains(source.getDepKey())));
+        }
+        return new Prepared(drafts, new LinkedHashMap<>(snapshot.app()),
+                AppSnapshot.JSON.writeValueAsString(new Pending(resources, slots, entryPorts, hostPathChecks)));
+    }
+
+    private static Pending metadata(PlatformAppCopy copy) {
+        return AppSnapshot.JSON.readValue(copy.getPendingJson(), Pending.class);
+    }
+
+    private static boolean needsEntry(Map<String, Object> desired) {
+        return AppServiceDesired.EXPOSE_NODEPORT.equals(desired.get("expose"))
+                || AppServiceDesired.gatewayProtocol(desired) != null;
+    }
+
+    private static boolean missingEntry(Pending pending, String key, Map<String, Object> desired) {
+        return pending.entryPorts().contains(key) && needsEntry(desired);
+    }
+
+    boolean pendingEntry(String appId, String key, Map<String, Object> before) {
+        if (!needsEntry(before)) return false;
+        var copy = copies.selectByTarget(appId);
+        return copy != null && missingEntry(metadata(copy), key, before);
+    }
+
+    private static boolean usesStorageClass(Map<String, Object> desired) {
+        return AppServiceDesired.port(desired) != null && Boolean.TRUE.equals(desired.get("persistenceEnabled"));
+    }
+
+    static void discardUnusedStorageSlot(Map<String, Object> desired) {
+        if (!usesStorageClass(desired) && desired.get("storageClass") instanceof String name && name.startsWith(PREFIX)) {
+            desired.remove("storageClass");
+        }
+    }
+
+    /** Caller saves/deletes the versioned service row in the same transaction. */
+    void savedService(String appId, String key, boolean entryResolved) {
+        retire(appId, pending -> {
+            boolean changed = pending.hostPathChecks().remove(key);
+            if (entryResolved && pending.entryPorts().remove(key)) changed = true;
+            return changed;
+        });
+    }
+
+    void releasedServices(String appId, List<String> selected) {
+        retire(appId, pending -> pending.hostPathChecks().removeAll(selected));
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void forgetDependency(String appId, String key) {
+        retire(appId, pending -> pending.dependencies().remove(key) != null);
+    }
+
+    /** The first read avoids locking ordinary apps. Lock and re-read before merging concurrent service edits. */
+    private void retire(String appId, Predicate<Pending> retire) {
+        var copy = copies.selectByTarget(appId);
+        if (copy == null || !retire.test(metadata(copy))) return;
+        var locked = copies.selectByTargetForUpdate(appId);
+        if (locked == null) return;
+        var pending = metadata(locked);
+        if (retire.test(pending)) copies.updatePending(appId, AppSnapshot.JSON.writeValueAsString(pending));
+    }
+
+    static boolean hasUnboundPullSecret(Map<String, Object> desired) {
+        return desired.get("imagePullSecrets") instanceof List<?> list
+                && list.stream().anyMatch(s -> s instanceof String name && name.startsWith(PREFIX));
+    }
+
+    static Set<String> retainedResourceSlots(Map<String, Object> current) {
+        return AppCopyResources.fields(current).stream().map(AppCopyResources.Field::value)
+                .filter(s -> s.startsWith(PREFIX)).collect(Collectors.toSet());
+    }
+
+    public AppCopyStatus status(String appId, String tenantId) {
+        var app = AppGuard.require(apps, appId, tenantId);
+        var copy = copies.selectByTarget(appId);
+        if (copy == null) return new AppCopyStatus(null, null, List.of());
+        var pending = metadata(copy);
+        var bound = boundKeys(dependencies.selectByApp(appId));
+        List<Item> items = new ArrayList<>();
+        Set<String> referenced = new HashSet<>();
+        for (var row : services.selectByApp(appId)) {
+            if (Boolean.TRUE.equals(row.getPendingDelete())) continue;
+            var desired = AppSnapshot.parseMap(row.getDesiredJson());
+            String key = row.getServiceKey();
+            addRequired(items, key, desired, pending, bound);
+            referenced.addAll(AppServiceDesired.references(desired));
+            reminders(items, key, desired);
+        }
+        pending.dependencies().forEach((name, dep) -> {
+            if (!dep.initiallyUsed() && !referenced.contains(name) && !bound.contains(name)) {
+                items.add(new Item(AppSettings.KEY, "dependencies." + name, dep.kind(), name, dep.productType(), false, null));
+            }
+        });
+        AppSnapshot.parseMap(app.getSettingsJson()).keySet().forEach(k -> reminder(items, AppSettings.KEY, k, "REVIEW", k));
+        return new AppCopyStatus(copy.getSourceAppId(), copy.getSourceReleaseNo(), List.copyOf(items));
+    }
+
+    /** Caller applies this request through the ordinary versioned save with its feature/hostPath checks. */
+    public AppServiceRequest bindRequest(AppCopyBindRequest req, String tenantId) {
+        var app = AppGuard.require(apps, req.appId(), tenantId);
+        var copy = copies.selectByTarget(app.getId());
+        var row = services.selectByKey(app.getId(), req.serviceKey());
+        if (copy == null || row == null || Boolean.TRUE.equals(row.getPendingDelete())) throw error("复制草稿或服务不存在");
+        Resource slot = req.slotId() == null ? null : metadata(copy).resources().get(req.slotId());
+        if (slot == null || !slot.serviceKey().equals(req.serviceKey())) throw error("待绑定项已变化，请刷新");
+        String name = req.targetValue() == null ? "" : req.targetValue().trim();
+        if (name.length() > 253 || !NAME.matcher(name).matches()) throw error("目标资源名称不合法");
+        var desired = AppSnapshot.parseMap(row.getDesiredJson());
+        var field = AppCopyResources.fields(desired).stream().filter(f -> req.slotId().equals(f.value())
+                && f.path().equals(req.path()) && f.kind().equals(slot.kind())).findFirst()
+                .orElseThrow(() -> error("待绑定项已变化，请刷新"));
+        field.replace().accept(name);
+        var save = new AppServiceRequest();
+        save.setAppId(req.appId());
+        save.setServiceKey(req.serviceKey());
+        save.setDesired(desired);
+        save.setVersion(row.getVersion());
+        return save;
+    }
+
+    boolean reservedDependency(String appId, String key) {
+        var copy = copies.selectByTarget(appId);
+        return copy != null && metadata(copy).dependencies().containsKey(key) && referencedInDraft(appId, key);
+    }
+
+    private boolean referencedInDraft(String appId, String key) {
+        return services.selectByApp(appId).stream().filter(s -> !Boolean.TRUE.equals(s.getPendingDelete()))
+                .anyMatch(s -> AppServiceDesired.references(AppSnapshot.parseMap(s.getDesiredJson())).contains(key));
+    }
+
+    /** Apply before creating/attaching a target instance, while the logical slot can still be satisfied. */
+    void checkDependency(String appId, String key, String type, String product) {
+        var copy = copies.selectByTarget(appId);
+        if (copy == null) return;
+        var slot = metadata(copy).dependencies().get(key);
+        if (slot == null) return;
+        if (slot.initiallyUsed() && !referencedInDraft(appId, key)) return;
+        String expected = "EXTERNAL".equals(slot.kind()) ? "EXTERNAL" : "MIDDLEWARE";
+        if (!expected.equals(type) || slot.productType() != null && !Objects.equals(slot.productType(), product)) {
+            throw error("依赖 " + key + " 需要选择 " + (slot.productType() == null ? expected : slot.productType()));
+        }
+    }
+
+    Pending pendingForRelease(String appId) {
+        var copy = copies.selectByTarget(appId);
+        return copy == null ? null : metadata(copy);
+    }
+
+    List<String> releaseProblems(Pending pending, PlatformApplication app, AppSnapshot next, List<String> selected) {
+        if (pending == null || selected.isEmpty()) return List.of();
+        Set<String> bound = boundKeys(next.dependencies());
+        List<Item> items = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        for (String key : selected) {
+            var desired = next.services().get(key);
+            if (desired == null) continue;
+            addRequired(items, key, desired, pending, bound);
+            try {
+                if (pending.hostPathChecks().contains(key)) hostPaths.assertAllowed(desired);
+            } catch (CloudPlatformException e) {
+                problems.add("服务 " + key + "：" + e.getMessage());
+            }
+        }
+        for (var i : items) {
+            problems.add("服务 " + i.serviceKey() + " 的 " + i.path() + " 待配置：" + i.logicalName());
+        }
+        return problems;
+    }
+
+    private static Set<String> boundKeys(List<PlatformAppDependency> deps) {
+        return deps.stream().filter(d -> "EXTERNAL".equals(d.getType()) ? d.getExternalJson() != null
+                : d.getInstanceId() != null).map(PlatformAppDependency::getDepKey).collect(Collectors.toSet());
+    }
+
+    private static void addRequired(List<Item> items, String key, Map<String, Object> desired,
+                             Pending pending, Set<String> bound) {
+        for (var field : AppCopyResources.fields(desired)) {
+            if (!field.value().startsWith(PREFIX)) continue;
+            var slot = pending.resources().get(field.value());
+            String label = slot == null ? field.kind() : slot.logicalName();
+            items.add(new Item(key, field.path(), field.kind(), label, null, true, field.value()));
+        }
+        if (missingEntry(pending, key, desired)) {
+            items.add(new Item(key, "expose", "ENTRY_PORT", String.valueOf(desired.get("expose")), null, true, null));
+        }
+        for (var env : AppServiceDesired.envRows(desired)) {
+            dependencyItems(items, key, "env[" + env.name() + "].value", env.value(), pending, bound);
+        }
+        for (var file : AppServiceDesired.configFiles(desired)) {
+            dependencyItems(items, key, "configFiles[" + file.get("path") + "].content", file.get("content"), pending, bound);
+        }
+    }
+
+    private static void dependencyItems(List<Item> items, String key, String path, String value, Pending pending, Set<String> bound) {
+        for (String ref : AppEnvResolver.referencesIn(value)) {
+            var dep = pending.dependencies().get(ref);
+            if (dep != null && !bound.contains(ref)) items.add(new Item(key, path, dep.kind(), ref, dep.productType(), true, null));
+        }
+    }
+
+    private static void reminders(List<Item> items, String key, Map<String, Object> desired) {
+        if (!AppServiceDesired.image(desired).contains("@sha256:")) reminder(items, key, "imageTag", "IMAGE_TAG", "镜像缺少摘要");
+        for (var env : AppServiceDesired.envRows(desired)) {
+            if (!"SECRET".equals(env.kind()) && env.value() != null && !AppEnvResolver.stripReferences(env.value()).isEmpty()) {
+                reminder(items, key, "env[" + env.name() + "].value", "ENV_LITERAL", env.name());
+            }
+        }
+        for (var f : AppServiceDesired.configFiles(desired)) reminder(items, key, "configFiles[" + f.get("path") + "].content", "CONFIG_FILE", f.get("path"));
+        for (String field : List.of("nodeSelector", "tolerations", "affinity", "otel", "metricsEnabled")) {
+            if (desired.containsKey(field) && !Boolean.FALSE.equals(desired.get(field))) reminder(items, key, field, "REVIEW", field);
+        }
+        for (var volume : AppCopyResources.rows(desired.get("volumes"))) {
+            String type = String.valueOf(volume.get("type"));
+            if (List.of("hostPath", "nfs", "csi", "projected").contains(type)) {
+                reminder(items, key, "volumes[" + volume.get("name") + "]." + type, "REVIEW", type);
+            }
+        }
+    }
+
+    private static void reminder(List<Item> items, String key, String path, String kind, String label) {
+        items.add(new Item(key, path, kind, label, null, false, null));
+    }
+
+    private static CloudPlatformException error(String message) {
+        return new CloudPlatformException(EnumResponseType.ERROR, message);
+    }
+}

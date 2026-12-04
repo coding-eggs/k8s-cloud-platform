@@ -32,7 +32,7 @@ class AppPromotionServiceTest {
     private final AppReleaseService launcher = new AppReleaseService(apps, services, deps, releases, executions,
             dependencyService, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
             new AppExecutionLease("test"), k8s, mock(AppImageUpdates.class), mock(PlatformTransactionManager.class),
-            gate, mock(IngressPortService.class));
+            gate, mock(IngressPortService.class), mock(AppCopyBindings.class));
     private final AppPromotionService service = new AppPromotionService(apps, releases, services, deps, launcher,
             pipeline, dependencyService, gate, k8s);
     private PlatformApplication target;

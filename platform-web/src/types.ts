@@ -3099,6 +3099,7 @@ export interface AppObjectRef {
 
 export interface ApplicationView {
   id: string
+  tenantId?: string
   clusterId: string
   /** 集群名（集群已删除时为空，展示退回 clusterId） */
   clusterName?: string | null
@@ -3112,6 +3113,32 @@ export interface ApplicationView {
   liveReleaseNo?: number | null
   createdAt?: string | null
   updatedAt?: string | null
+}
+
+export interface AppCopyRequest {
+  appId: string
+  tenantId?: string
+  releaseNo: number
+  targetClusterId: string
+  targetNamespace: string
+  name: string
+  requestId: string
+}
+
+export interface AppCopyItem {
+  slotId?: string | null
+  serviceKey?: string | null
+  path: string
+  kind: string
+  logicalName?: string | null
+  productType?: string | null
+  required: boolean
+}
+
+export interface AppCopyStatus {
+  sourceAppId?: string | null
+  sourceReleaseNo?: number | null
+  items: AppCopyItem[]
 }
 
 /** 发布流程的执行进度（overview.activeExecution / lastExecution） */

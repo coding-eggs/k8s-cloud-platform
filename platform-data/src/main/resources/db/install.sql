@@ -164,6 +164,16 @@ CREATE TABLE `platform_alert_handling` (
   KEY `ix_alert_handling` (`event_id`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE `platform_app_copy` (
+  `target_app_id` varchar(64) NOT NULL,
+  `source_app_id` varchar(64) NOT NULL,
+  `source_release_no` int NOT NULL,
+  `request_id` varchar(64) NOT NULL,
+  `pending_json` mediumtext NOT NULL COMMENT '目标草稿的待绑定资源及核对项',
+  PRIMARY KEY (`target_app_id`),
+  UNIQUE KEY `uk_app_copy_request` (`source_app_id`,`request_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='应用复制来源及目标草稿待办';
+
 CREATE TABLE `platform_app_dependency` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `app_id` varchar(64) NOT NULL,
@@ -266,7 +276,9 @@ CREATE TABLE `platform_application` (
   `live_release_no` int NOT NULL DEFAULT '0' COMMENT '线上发布号；0=尚未发布',
   `settings_json` mediumtext COMMENT '应用级设置（链路追踪/网格）期望值',
   `settings_version` int NOT NULL DEFAULT '0' COMMENT 'settings_json 乐观锁',
+  `active_slug` varchar(64) GENERATED ALWAYS AS (if(`deleted_at` is null,`slug`,NULL)) STORED,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_app_active_slug` (`cluster_id`,`namespace`,`active_slug`),
   UNIQUE KEY `uk_app_active` (`active_key`),
   KEY `idx_app_tenant` (`tenant_id`,`cluster_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='应用（画布）台账';
@@ -792,6 +804,9 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_app_canary_promote', 'API', 'platform-api', '/application/canary/promote', 'POST', 'tenant:application:write', '灰度全量'),
   ('perm_app_canary_start', 'API', 'platform-api', '/application/canary/start', 'POST', 'tenant:application:write', '开始入口灰度'),
   ('perm_app_canary_update', 'API', 'platform-api', '/application/canary/update', 'POST', 'tenant:application:write', '调整入口灰度'),
+  ('perm_app_copy_create', 'API', 'platform-api', '/application/copy/create', 'POST', 'tenant:application:write', '复制线上应用为目标草稿'),
+  ('perm_app_copy_status', 'API', 'platform-api', '/application/copy/status', 'POST', 'tenant:application:read', '读取复制来源和目标配置待办'),
+  ('perm_app_copy_bind', 'API', 'platform-api', '/application/copy/bind', 'POST', 'tenant:application:write', '绑定复制草稿的目标环境资源'),
   ('perm_app_create', 'API', 'platform-api', '/application/create', 'POST', 'tenant:application:write', '创建应用'),
   ('perm_app_delete', 'API', 'platform-api', '/application/delete', 'POST', 'tenant:application:write', '删除应用'),
   ('perm_app_dependency_add', 'API', 'platform-api', '/application/dependency/add', 'POST', 'tenant:application:write', '添加依赖'),
@@ -1336,6 +1351,13 @@ INSERT INTO platform_role (id,name,code,description,status,scope,built_in) VALUE
   ('builtin_role_tenant_member', '租户成员', 'tenant-member', '租户内只读边界', '1', 'TENANT', '1');
 
 INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
+  ('rp_admin_app_copy_create', 'builtin_role_admin', 'perm_app_copy_create'),
+  ('rp_tenant_admin_app_copy_create', 'builtin_role_tenant_admin', 'perm_app_copy_create'),
+  ('rp_admin_app_copy_status', 'builtin_role_admin', 'perm_app_copy_status'),
+  ('rp_tenant_admin_app_copy_status', 'builtin_role_tenant_admin', 'perm_app_copy_status'),
+  ('rp_tenant_member_app_copy_status', 'builtin_role_tenant_member', 'perm_app_copy_status'),
+  ('rp_admin_app_copy_bind', 'builtin_role_admin', 'perm_app_copy_bind'),
+  ('rp_tenant_admin_app_copy_bind', 'builtin_role_tenant_admin', 'perm_app_copy_bind'),
   ('13a57bdeffbfeba4', 'builtin_role_admin', 'perm_page_application'),
   ('13abf3dbcfcf37c6', 'builtin_role_admin', 'perm_route_udp_yaml'),
   ('13af7fdacff9d5e9', 'builtin_role_admin', 'perm_res_wl_list'),

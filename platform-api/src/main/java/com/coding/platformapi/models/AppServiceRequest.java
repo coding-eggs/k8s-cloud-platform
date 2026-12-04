@@ -19,4 +19,7 @@ public class AppServiceRequest {
 
     /** 读到的 version，更新时必须一致（乐观锁） */
     private Integer version;
+
+    /** Explicitly allocate a copied service's target entry port. */
+    private Boolean confirmEntryPort;
 }

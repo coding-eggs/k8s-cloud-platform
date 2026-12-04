@@ -61,7 +61,7 @@ class AppCanaryServiceTest {
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
                 mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
                 mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class),
-                mock(MiddlewareService.class), client, Runnable::run);
+                mock(MiddlewareService.class), client, mock(AppCopyBindings.class), Runnable::run);
         ClusterComponentService componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
@@ -72,7 +72,7 @@ class AppCanaryServiceTest {
                 mock(PlatformTransactionManager.class),
                 new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags,
                         mock(GatewayService.class)),
-                mock(IngressPortService.class));
+                mock(IngressPortService.class), mock(AppCopyBindings.class));
         metrics = mock(com.coding.platformapi.metrics.MetricsService.class);
         canary = new AppCanaryService(apps, services, releaseService, pipeline, metrics,
                 mock(AppHostPathGuard.class));

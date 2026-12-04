@@ -29,12 +29,13 @@
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformApplication">
     insert into platform_application
       (id, tenant_id, cluster_id, `namespace`, `name`, slug, display_name, description, `status`,
-       created_by, created_at, updated_at)
+       created_by, created_at, updated_at, settings_json)
     values
       (#{id,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
        #{namespace,jdbcType=VARCHAR}, #{name,jdbcType=VARCHAR}, #{slug,jdbcType=VARCHAR},
        #{displayName,jdbcType=VARCHAR}, #{description,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
-       #{createdBy,jdbcType=VARCHAR}, #{createdAt,jdbcType=TIMESTAMP}, #{updatedAt,jdbcType=TIMESTAMP})
+       #{createdBy,jdbcType=VARCHAR}, #{createdAt,jdbcType=TIMESTAMP}, #{updatedAt,jdbcType=TIMESTAMP},
+       #{settingsJson,jdbcType=LONGVARCHAR})
   </insert>
 
   <update id="updateById" parameterType="com.coding.data.models.system.PlatformApplication">

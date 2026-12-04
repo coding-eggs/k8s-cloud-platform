@@ -88,6 +88,7 @@ public class AppReleaseService {
     private final TransactionTemplate tx;
     private final AppFeatureGate featureGate;
     private final IngressPortService ingressPorts;
+    private final AppCopyBindings copyBindings;
     @org.springframework.beans.factory.annotation.Autowired
     private PipelineRunService runs;
 
@@ -97,7 +98,8 @@ public class AppReleaseService {
                              AppReleasePipeline pipeline, AppReleaseExecutor executor,
                              ApplicationDeployCredentials credentials, AppExecutionLease leases, K8sAppClient client,
                              AppImageUpdates imageUpdates, PlatformTransactionManager transactionManager,
-                             AppFeatureGate featureGate, IngressPortService ingressPorts) {
+                             AppFeatureGate featureGate, IngressPortService ingressPorts, AppCopyBindings copyBindings) {
+        this.copyBindings = copyBindings;
         this.ingressPorts = ingressPorts;
         this.apps = apps;
         this.services = services;
@@ -218,6 +220,7 @@ public class AppReleaseService {
                     throw error("配置冲突：服务 " + row.getServiceKey() + " 已被他人修改，请刷新后重试");
                 }
             }
+            copyBindings.releasedServices(app.getId(), plan.selected);
         });
     }
 
@@ -743,6 +746,9 @@ public class AppReleaseService {
     }
 
     private Plan plan(PlatformApplication app, List<String> selectedKeys, Map<String, String> images, BuildArtifact artifact) {
+        // Read copy requirements before desired rows: a concurrent edit can retire a requirement only
+        // together with saving its new row. This order never pairs an old desired with a newer waiver.
+        var copyPending = copyBindings.pendingForRelease(app.getId());
         AppSnapshot live = liveSnapshot(app);
         List<PlatformAppService> stored = services.selectByApp(app.getId());
         Map<String, PlatformAppService> storedByKey = new HashMap<>();
@@ -796,7 +802,7 @@ public class AppReleaseService {
             Map<String, Object> current = AppSnapshot.parseMap(row.getDesiredJson());
             Map<String, Object> desired = new LinkedHashMap<>(current);
             desired.put("imageTag", tag.trim());
-            desired = AppServiceDesired.normalize(desired);
+            desired = AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current));
             if (artifact != null && row.getServiceKey().equals(artifact.serviceKey())) desired.put("buildSource", buildSource);
             PlatformAppService effective = new PlatformAppService();
             effective.setId(row.getId());
@@ -899,6 +905,7 @@ public class AppReleaseService {
         }
         AppSnapshot snapshot = new AppSnapshot(next, currentDeps,
                 selected.contains(AppSettings.KEY) ? settings : live.app());
+        errors.addAll(copyBindings.releaseProblems(copyPending, app, snapshot, selected));
         if (!appFields.isEmpty()) {
             changes = new ArrayList<>(changes);
             changes.add(0, new AppPending.Change(AppSettings.KEY, "CHANGED", appFields));

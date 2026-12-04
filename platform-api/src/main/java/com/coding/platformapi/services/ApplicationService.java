@@ -89,7 +89,11 @@ public class ApplicationService {
         }
         // 分配表是安全边界：前端下拉只列本租户命名空间，接口层同样要挡
         namespaceGuard.assertAccessible(req.getClusterId(), req.getNamespace());
+        return insertDraft(apps, req, operator, tenantId, null);
+    }
 
+    static ApplicationView insertDraft(PlatformApplicationMapper apps, ApplicationCreateRequest req,
+                                       String operator, String tenantId, String settingsJson) {
         PlatformApplication row = new PlatformApplication();
         row.setId("app_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
         row.setTenantId(tenantId);
@@ -100,15 +104,16 @@ public class ApplicationService {
         row.setDisplayName(isBlank(req.getDisplayName()) ? row.getName() : req.getDisplayName());
         row.setDescription(req.getDescription());
         row.setStatus("DRAFT");
+        row.setLiveReleaseNo(0);
+        row.setSettingsJson(settingsJson);
         row.setCreatedBy(operator);
         row.setCreatedAt(new Date());
         row.setUpdatedAt(new Date());
         try {
             apps.insert(row);
         } catch (DuplicateKeyException e) {
-            // 生成列 active_key 的唯一键：同集群同命名空间下不许重名
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "该命名空间下已有同名应用：" + row.getName());
+                    "该命名空间下已有同名应用或相同的工作负载名称前缀，请更换应用名：" + row.getName());
         }
         return view(row);
     }
@@ -167,7 +172,7 @@ public class ApplicationService {
     public List<ApplicationView> list(String clusterId, String tenantId) {
         // 管理员（tenantId 为 null）= 看全部；mapper 里按需拼 tenant 条件。
         // clusterId 为空 = 本租户所有集群（应用页按租户展示，不跟顶栏集群走）
-        Map<String, String> names = clusterNames();
+        Map<String, String> names = clusterNames(false);
         return apps.selectByTenant(tenantId, clusterId).stream().map(row -> {
             ApplicationView v = view(row);
             v.setClusterName(names.get(row.getClusterId()));
@@ -176,10 +181,12 @@ public class ApplicationService {
     }
 
     /** clusterId → 集群名（一次查全表；集群数量很小） */
-    private Map<String, String> clusterNames() {
+    private Map<String, String> clusterNames(boolean enabledOnly) {
         Map<String, String> out = new java.util.HashMap<>();
         for (ClusterService.ClusterOption c : clusters.options()) {
-            out.put(c.clusterId(), c.clusterName());
+            if (!enabledOnly || Integer.valueOf(1).equals(c.enabled())) {
+                out.put(c.clusterId(), c.clusterName());
+            }
         }
         return out;
     }
@@ -238,23 +245,22 @@ public class ApplicationService {
         List<PlatformTenantNamespace> rows = isBlank(clusterId)
                 ? (tenantId == null ? allocations.listAll() : allocations.listByTenant(tenantId))
                 : allocations.listByCluster(clusterId);
+        Map<String, String> names = clusterNames(true);
+        long now = System.currentTimeMillis();
         List<PlatformTenantNamespace> mine = rows.stream()
                 .filter(a -> tenantId == null || tenantId.equals(a.getTenantId()))
-                .filter(a -> a.getNamespace() != null && a.getClusterId() != null)
+                .filter(a -> a.getNamespace() != null && names.get(a.getClusterId()) != null)
+                .filter(a -> "ACTIVE".equals(a.getLifecycle()) && (a.getExpiresAt() == null || a.getExpiresAt() > now))
                 .toList();
         out.setNamespaces(mine.stream().map(PlatformTenantNamespace::getNamespace)
                 .distinct().sorted().toList());
-        Map<String, String> names = clusterNames();
         Map<String, ApplicationOptionsView.Target> unique = new LinkedHashMap<>();
         for (PlatformTenantNamespace a : mine) {
             ApplicationOptionsView.Target t = new ApplicationOptionsView.Target();
             t.setClusterId(a.getClusterId());
-            // 集群已删除但分配表还有残留：不给选（建了也发布不出去）
             t.setClusterName(names.get(a.getClusterId()));
             t.setNamespace(a.getNamespace());
-            if (t.getClusterName() != null) {
-                unique.putIfAbsent(a.getClusterId() + "/" + a.getNamespace(), t);
-            }
+            unique.putIfAbsent(a.getClusterId() + "/" + a.getNamespace(), t);
         }
         out.setTargets(unique.values().stream()
                 .sorted(java.util.Comparator.comparing(ApplicationOptionsView.Target::getClusterName)
@@ -292,9 +298,10 @@ public class ApplicationService {
         return row;
     }
 
-    private ApplicationView view(PlatformApplication row) {
+    static ApplicationView view(PlatformApplication row) {
         ApplicationView v = new ApplicationView();
         v.setId(row.getId());
+        v.setTenantId(row.getTenantId());
         v.setClusterId(row.getClusterId());
         v.setNamespace(row.getNamespace());
         v.setName(row.getName());

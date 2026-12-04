@@ -41,13 +41,13 @@ import AppServiceOtelForm from '@/components/app-release/AppServiceOtelForm.vue'
 import AppServiceRuntimeRows from '@/components/app-release/AppServiceRuntimeRows.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useResourceContext } from '@/stores/context'
-import type { AppDependencyRow, AppServiceDesired, AppServiceRow, AppServiceState, AppSettings, ApplicationView, K8sPod, K8sService } from '@/types'
+import type { AppCopyItem, AppDependencyRow, AppServiceDesired, AppServiceRow, AppServiceState, AppSettings, ApplicationView, K8sPod, K8sService } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
 
 const route = useRoute()
 const router = useRouter()
 const { tenantId, ensure } = useApplicationContext()
-const { setNamespace } = useResourceContext()
+const { state, setTenant, setCluster, setNamespace } = useResourceContext()
 const perm = usePermission()
 const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 
@@ -56,6 +56,9 @@ const key = computed(() => String(route.params.key ?? ''))
 
 const app = ref<ApplicationView | null>(null)
 const row = ref<AppServiceRow | null>(null)
+const copyItems = ref<AppCopyItem[]>([])
+const copySlots = computed(() => new Set(copyItems.value.flatMap(i => i.slotId ? [i.slotId] : [])))
+const entryPending = computed(() => copyItems.value.some(i => i.kind === 'ENTRY_PORT'))
 const pendingKeys = ref<string[]>([])
 const allRows = ref<AppServiceRow[]>([])
 /** 应用设置（期望值）：可观测页签据此说明本服务是否会被链路追踪 */
@@ -208,7 +211,7 @@ const schedulingMessages = computed(() => [
   ...tolerationProblems(form.value).map((m, i) => m && `容忍第 ${i + 1} 行：${m}`),
 ].filter((m): m is string => !!m))
 const volumeMessages = computed(() => [
-  ...volumeProblems(form.value, !!perm.isAdmin).map((m, i) => m && `卷 ${form.value.volumes?.[i]?.name?.trim() || `#${i + 1}`}：${m}`),
+  ...volumeProblems(form.value, !!perm.isAdmin, copySlots.value).map((m, i) => m && `卷 ${form.value.volumes?.[i]?.name?.trim() || `#${i + 1}`}：${m}`),
   ...mountProblems(form.value).map((m, i) => m && `挂载点第 ${i + 1} 行：${m}`),
 ].filter((m): m is string => !!m))
 const schedulingInvalid = computed(() => schedulingMessages.value.length > 0)
@@ -242,12 +245,19 @@ async function load(opts: { keepForm?: boolean } = {}): Promise<void> {
   loading.value = true
   notFound.value = false
   const target = key.value
+  const targetApp = appId.value
   try {
-    const [a, o] = await Promise.all([
+    const [a, o, copy] = await Promise.all([
       applicationApi.get(appId.value, tenantId.value),
       appServiceApi.overview(appId.value, tenantId.value),
+      applicationApi.copyStatus(appId.value, tenantId.value).catch(() => null),
     ])
-    if (target !== key.value) return
+    if (target !== key.value || targetApp !== appId.value) return
+    copyItems.value = copy?.items.filter(item => item.serviceKey === target) ?? []
+    // 工作负载卷编辑器按共享资源上下文取候选，在呈现子表单前对齐目标。
+    if (a.tenantId && state.tenantId !== a.tenantId) setTenant(a.tenantId)
+    if (state.clusterId !== a.clusterId) setCluster(a.clusterId)
+    if (state.namespace !== a.namespace) setNamespace(a.namespace)
     app.value = a
     allRows.value = o.services
     pendingKeys.value = o.pendingKeys
@@ -274,8 +284,8 @@ const saving = ref(false)
 const conflict = ref(false)
 const saveError = ref('')
 
-async function save(): Promise<void> {
-  if (version.value == null || !row.value) return
+async function save(confirmEntryPort = false): Promise<void> {
+  if (version.value == null || !row.value || saving.value || saveBlockedReason.value) return
   saving.value = true
   saveError.value = ''
   try {
@@ -283,6 +293,7 @@ async function save(): Promise<void> {
       appId: appId.value,
       serviceKey: key.value,
       desired: buildDesired(),
+      ...(confirmEntryPort ? { confirmEntryPort: true } : {}),
       version: version.value,
       tenantId: tenantId.value,
     })
@@ -347,10 +358,14 @@ async function remove(): Promise<void> {
 // ---------- Pod 与日志 / 监控 ----------
 const tab = ref('overview')
 const cfgTab = ref('basic')
-// 挂载页签的候选下拉（ConfigMap / Secret / PVC）按资源域上下文取数：切过去先把命名空间对齐到应用
-watch(cfgTab, (v) => {
-  if (v === 'volumes' && app.value) setNamespace(app.value.namespace)
-})
+function readConfigSection() {
+  const section = route.query.config
+  if (typeof section === 'string' && ['basic', 'env', 'files', 'resources', 'scheduling', 'volumes', 'advanced', 'observability'].includes(section)) {
+    tab.value = 'config'
+    cfgTab.value = section
+  }
+}
+watch(() => route.query.config, readConfigSection, { immediate: true })
 const wl = ref<WorkloadDetail | null>(null)
 const pods = ref<K8sPod[]>([])
 const podLoading = ref(false)
@@ -440,7 +455,14 @@ onMounted(async () => {
   await ensure()
   await load()
 })
-watch(key, () => { wl.value = null; pods.value = []; tab.value = 'overview'; void load() })
+watch([key, appId], () => {
+  wl.value = null
+  pods.value = []
+  copyItems.value = []
+  tab.value = 'overview'
+  readConfigSection()
+  void load()
+})
 </script>
 
 <template>
@@ -559,11 +581,17 @@ watch(key, () => { wl.value = null; pods.value = []; tab.value = 'overview'; voi
                 <span v-if="row?.ingress && isGatewayExpose(saved?.expose)">
                   <code>{{ row.ingress.port }}</code>（保存时由平台分配，之后不变）
                 </span>
-                <span v-else class="muted">保存后分配</span>
+                <span v-else class="muted">{{ entryPending ? '确认目标入口后分配' : '保存后分配' }}</span>
               </el-form-item>
               <el-form-item v-if="form.port && exposeMode === 'nodeport'" label="NodePort 端口">
                 <el-input-number v-model="nodePortModel" :min="30000" :max="32767" :controls="false" placeholder="留空由平台分配" />
                 <span class="app-svc__tip">30000-32767；留空则保存时由平台挑一个空闲端口填上，之后不变。已被其他服务占用的端口保存时会被拒绝</span>
+              </el-form-item>
+              <el-form-item v-if="entryPending" label="目标入口">
+                <el-button type="primary" plain :loading="saving" :disabled="!!saveBlockedReason" @click="save(true)">
+                  保存配置并确认入口
+                </el-button>
+                <div class="app-svc__tip">网关端口自动分配。NodePort 可指定端口或留空自动分配。</div>
               </el-form-item>
               <el-form-item label="副本数">
                 <el-input-number v-model="form.replicas" :min="0" :max="100" :disabled="readonly || !!form.autoscalingEnabled" />
@@ -651,7 +679,7 @@ watch(key, () => { wl.value = null; pods.value = []; tab.value = 'overview'; voi
 
         <div class="app-svc__save">
           <el-button type="primary" :loading="saving" :disabled="readonly || !dirty || filesInvalid || schedulingInvalid || volumesInvalid"
-                     :title="saveBlockedReason" @click="save">保存</el-button>
+                     :title="saveBlockedReason" @click="save()">保存</el-button>
           <el-button :disabled="readonly || !dirty" @click="resetForm">还原</el-button>
           <span v-if="saveBlockedReason" class="app-svc__save-why" :class="{ 'is-jump': !!saveBlockedTab }"
                 :title="saveBlockedTab ? '点击跳到出问题的页签' : ''" @click="jumpToBlockedTab">{{ saveBlockedReason }}</span>

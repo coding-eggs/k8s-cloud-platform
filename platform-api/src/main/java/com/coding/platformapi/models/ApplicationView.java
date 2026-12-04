@@ -10,6 +10,8 @@ public class ApplicationView {
 
     private String id;
 
+    private String tenantId;
+
     private String clusterId;
 
     /** 集群名（列表跨集群展示用；集群已删除时为 null，前端退回 clusterId） */

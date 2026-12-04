@@ -7,7 +7,9 @@ import { applicationApi } from '@/api'
 import { useApplicationContext } from '@/composables/useApplicationContext'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
-import type { ApplicationOptions, ApplicationTarget, ApplicationView } from '@/types'
+import type { ApplicationOptions, ApplicationView } from '@/types'
+import ApplicationTargetSelect from '@/components/app-release/ApplicationTargetSelect.vue'
+import { targetKey } from '@/components/app-release/applicationCopy'
 import { useQueryFilter } from '@/composables/useQueryFilter'
 
 const router = useRouter()
@@ -25,19 +27,8 @@ const dialogVisible = ref(false)
 const creating = ref(false)
 /** target = `${clusterId}/${namespace}`（下拉的值；提交时拆开） */
 const form = ref({ name: '', target: '', displayName: '', description: '' })
-const targetKey = (t: ApplicationTarget) => `${t.clusterId}/${t.namespace}`
 const selectedTarget = computed(() =>
   (options.value.targets ?? []).find((t) => targetKey(t) === form.value.target))
-/** 下拉按集群分组 */
-const targetGroups = computed(() => {
-  const groups = new Map<string, { label: string; items: ApplicationTarget[] }>()
-  for (const t of options.value.targets ?? []) {
-    const g = groups.get(t.clusterId) ?? { label: t.clusterName, items: [] }
-    g.items.push(t)
-    groups.set(t.clusterId, g)
-  }
-  return [...groups.values()]
-})
 
 // 台账状态（发布执行器写入）：没发布过 → 未发布；线上服务的逐个健康在应用页现读
 const statusMeta: Record<string, { text: string; type: 'info' | 'primary' | 'success' | 'danger' }> = {
@@ -201,13 +192,7 @@ usePaletteAction({
           <el-input v-model="form.name" placeholder="例如 order-service（决定资源名前缀）" maxlength="60" />
         </el-form-item>
         <el-form-item label="部署位置" required>
-          <el-select v-model="form.target" placeholder="选择集群 / 命名空间（本租户已分配的）" filterable
-                     style="width: 100%">
-            <el-option-group v-for="g in targetGroups" :key="g.label" :label="g.label">
-              <el-option v-for="t in g.items" :key="targetKey(t)" :value="targetKey(t)"
-                         :label="`${t.clusterName} / ${t.namespace}`" />
-            </el-option-group>
-          </el-select>
+          <ApplicationTargetSelect v-model="form.target" :targets="options.targets ?? []" />
         </el-form-item>
         <el-form-item label="显示名">
           <el-input v-model="form.displayName" maxlength="60" />

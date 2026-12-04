@@ -260,6 +260,7 @@ public final class AuditAction {
     // ---- 应用台账 ----
 
     public static final String APPLICATION_CREATE = "application:create";
+    public static final String APPLICATION_COPY = "application:copy";
 
     public static final String APPLICATION_DELETE = "application:delete";
 

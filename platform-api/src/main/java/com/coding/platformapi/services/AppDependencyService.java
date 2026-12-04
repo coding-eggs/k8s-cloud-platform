@@ -90,6 +90,7 @@ public class AppDependencyService {
     private final MiddlewareService middleware;
     private final K8sAppClient client;
     private final Executor initExecutor;
+    private final AppCopyBindings copyBindings;
     /**
      * 销毁时要关的线程池：注入的 Executor 是 ExecutorService 就关（生产路径由 newInitPool 创建，归本 bean 所有）；
      * 测试注入的 Runnable::run 不是 ExecutorService，为 null，不关。
@@ -101,8 +102,8 @@ public class AppDependencyService {
                                 PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
                                 PlatformAppExecutionMapper executions, PlatformMiddlewareInstanceMapper instances,
                                 PlatformApplicationReferenceMapper references, MiddlewareService middleware,
-                                K8sAppClient client) {
-        this(apps, services, dependencies, releases, executions, instances, references, middleware, client,
+                                K8sAppClient client, AppCopyBindings copyBindings) {
+        this(apps, services, dependencies, releases, executions, instances, references, middleware, client, copyBindings,
                 newInitPool());
     }
 
@@ -128,7 +129,8 @@ public class AppDependencyService {
                          PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
                          PlatformAppExecutionMapper executions, PlatformMiddlewareInstanceMapper instances,
                          PlatformApplicationReferenceMapper references, MiddlewareService middleware,
-                         K8sAppClient client, Executor initExecutor) {
+                         K8sAppClient client, AppCopyBindings copyBindings, Executor initExecutor) {
+        this.copyBindings = copyBindings;
         this.apps = apps;
         this.services = services;
         this.dependencies = dependencies;
@@ -338,6 +340,7 @@ public class AppDependencyService {
         assertValidKey(key);
         assertKeyFree(app, key);
         if (EXTERNAL.equals(req.getType())) {
+            copyBindings.checkDependency(app.getId(), key, EXTERNAL, null);
             return addExternal(app, key, req);
         }
         if (!MIDDLEWARE.equals(req.getType())) {
@@ -347,6 +350,7 @@ public class AppDependencyService {
             return addBound(app, key, req);
         }
         if ("CREATE".equals(req.getSource())) {
+            copyBindings.checkDependency(app.getId(), key, MIDDLEWARE, req.getCode());
             return addCreated(app, key, req, operator);
         }
         throw error("中间件依赖的来源只能是 CREATE 或 BIND");
@@ -378,6 +382,7 @@ public class AppDependencyService {
                 throw error("该实例已经是依赖 " + other.getDepKey());
             }
         }
+        copyBindings.checkDependency(app.getId(), key, MIDDLEWARE, inst.getCode());
         PlatformAppDependency row = newRow(app, key, MIDDLEWARE, "BOUND");
         row.setInstanceId(instanceId);
         insertOrConflict(row, key);
@@ -661,6 +666,7 @@ public class AppDependencyService {
             }
             references.deleteByAppAndRef(app.getId(), ApplicationReferenceGuard.MIDDLEWARE_INSTANCE, instanceId);
         }
+        copyBindings.forgetDependency(app.getId(), key);
         dependencies.deleteById(row.getId());
     }
 

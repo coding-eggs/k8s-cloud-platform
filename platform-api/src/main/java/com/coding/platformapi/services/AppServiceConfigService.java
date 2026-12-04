@@ -20,6 +20,8 @@ import com.coding.platformapi.models.AppSettingsRequest;
 import com.coding.platformapi.models.AppSettingsView;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -58,6 +60,7 @@ public class AppServiceConfigService {
     private final IngressListenerSync listeners;
     private final AppNodePortAllocator nodePorts;
     private final AppHostPathGuard hostPathGuard;
+    private final AppCopyBindings copyBindings;
 
     public AppServiceConfigService(PlatformApplicationMapper apps, PlatformAppServiceMapper services,
                                    PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
@@ -65,7 +68,8 @@ public class AppServiceConfigService {
                                    HarborInstallLocator harbor, AppFeatureGate featureGate,
                                    IngressPortService ports, IngressListenerSync listeners,
                                    AppNodePortAllocator nodePorts,
-                                   AppHostPathGuard hostPathGuard) {
+                                   AppHostPathGuard hostPathGuard, AppCopyBindings copyBindings) {
+        this.copyBindings = copyBindings;
         this.nodePorts = nodePorts;
         this.ports = ports;
         this.listeners = listeners;
@@ -102,6 +106,7 @@ public class AppServiceConfigService {
         return out;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AppServiceView create(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         String key = req.getServiceKey();
@@ -109,11 +114,14 @@ public class AppServiceConfigService {
         Map<String, Object> desired = withPlatformPullSecret(AppServiceDesired.normalize(req.getDesired()));
         checkFeatures(app, null, desired);
         hostPathGuard.assertAllowed(desired);
-        desired = nodePorts.assign(app, key, desired);
-
-        if (dependencies.selectByKey(app.getId(), key) != null) {
+        if (dependencies.selectByKey(app.getId(), key) != null || copyBindings.reservedDependency(app.getId(), key)) {
             throw error("名称 " + key + " 已被依赖占用");
         }
+        desired = nodePorts.assign(app, key, desired);
+        boolean allocated = lockGatewayPort(app, key, desired);
+        // 端口查询可能读取集群。拿命名空间锁后只做数据库操作，冲突时本事务内的端口写入一起回滚。
+        services.lockNamespace(app.getClusterId(), app.getNamespace());
+        AppWorkloadNames.requireAvailable(services, app.getClusterId(), app.getNamespace(), app.getId(), app.getSlug(), List.of(key));
         PlatformAppService existing = services.selectByKey(app.getId(), key);
         if (existing != null) {
             // 待删除且从未发布过的残行没有任何意义，让位给新服务
@@ -130,7 +138,6 @@ public class AppServiceConfigService {
         row.setPendingDelete(false);
         row.setCreatedAt(new Date());
         row.setUpdatedAt(new Date());
-        boolean allocated = lockGatewayPort(app, key, desired);
         try {
             services.insert(row);
         } catch (DuplicateKeyException e) {
@@ -143,6 +150,7 @@ public class AppServiceConfigService {
         return view(app.getId(), key, desired, false, 0);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public AppServiceView update(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         PlatformAppService row = require(app, req.getServiceKey());
@@ -153,12 +161,22 @@ public class AppServiceConfigService {
         if (req.getVersion() == null || !req.getVersion().equals(row.getVersion())) {
             throw conflict();
         }
-        Map<String, Object> desired = withPlatformPullSecret(AppServiceDesired.normalize(req.getDesired()));
         Map<String, Object> before = AppSnapshot.parseMap(row.getDesiredJson());
+        Map<String, Object> desired = AppServiceDesired.normalize(req.getDesired(), AppCopyBindings.retainedResourceSlots(before));
+        AppCopyBindings.discardUnusedStorageSlot(desired);
+        if (!AppCopyBindings.hasUnboundPullSecret(desired)) {
+            desired = withPlatformPullSecret(desired);
+        }
         checkFeatures(app, before, desired);
         hostPathGuard.assertAllowed(desired);
-        desired = nodePorts.assign(app, row.getServiceKey(), desired);
-        boolean allocated = lockGatewayPort(app, row.getServiceKey(), desired);
+        boolean deferPort = !Boolean.TRUE.equals(req.getConfirmEntryPort())
+                && copyBindings.pendingEntry(app.getId(), row.getServiceKey(), before);
+        if (deferPort) {
+            desired.remove("nodePort");
+        } else {
+            desired = nodePorts.assign(app, row.getServiceKey(), desired);
+        }
+        boolean allocated = !deferPort && lockGatewayPort(app, row.getServiceKey(), desired);
         // 改离网关方式：没上过线的端口立即释放；线上还在用的等发布（PRECHECK）时再放，否则线上入口先断
         if (AppServiceDesired.gatewayProtocol(before) != null && AppServiceDesired.gatewayProtocol(desired) == null
                 && !isPublished(app, row.getServiceKey())) {
@@ -172,6 +190,7 @@ public class AppServiceConfigService {
             }
             throw conflict();
         }
+        copyBindings.savedService(app.getId(), row.getServiceKey(), !deferPort || desired.get("expose") == null);
         return view(app.getId(), row.getServiceKey(), desired, false, row.getVersion() + 1);
     }
 
@@ -214,6 +233,7 @@ public class AppServiceConfigService {
     }
 
     /** 从未发布过的直接删行；已发布过的标记待删除，下次发布勾选后才真正移除。 */
+    @org.springframework.transaction.annotation.Transactional
     public void remove(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         PlatformAppService row = require(app, req.getServiceKey());
@@ -232,6 +252,7 @@ public class AppServiceConfigService {
         }
         if (!isPublished(app, key)) {
             services.deleteById(row.getId());
+            copyBindings.savedService(app.getId(), key, true);
             releaseUnpublishedPort(app, key);
             return;
         }

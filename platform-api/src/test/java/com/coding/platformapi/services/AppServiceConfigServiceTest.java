@@ -49,6 +49,7 @@ class AppServiceConfigServiceTest {
     private IngressListenerSync listeners;
     private AppNodePortAllocator nodePorts;
     private AppHostPathGuard guard;
+    private AppCopyBindings bindings;
     private static final IngressPortService.PortRange POOL = new IngressPortService.PortRange(20000, 20999);
 
     @BeforeEach
@@ -65,8 +66,9 @@ class AppServiceConfigServiceTest {
         nodePorts = mock(AppNodePortAllocator.class);
         when(nodePorts.assign(any(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
         guard = mock(AppHostPathGuard.class);
+        bindings = mock(AppCopyBindings.class);
         service = new AppServiceConfigService(apps, services, deps, releases, executions, harbor, gate,
-                ports, listeners, nodePorts, guard);
+                ports, listeners, nodePorts, guard, bindings);
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -104,6 +106,51 @@ class AppServiceConfigServiceTest {
         s.setPendingDelete(false);
         s.setVersion(version);
         return s;
+    }
+
+
+    @Test
+    void editingReplicasPreservesCopySlotsWithoutAllocatingAnEntryPort() {
+        var source = com.coding.platformapi.app.AppSnapshot.parseMap("""
+                {"imageRepo":"harbor.local/web","imageTag":"v1","port":80,"expose":"nodeport","nodePort":30001,
+                 "imagePullSecrets":["platform-registry-pull"],"volumes":[
+                   {"name":"cfg","type":"configMap","configMap":{"name":"source-config"}},
+                   {"name":"data","type":"persistentVolumeClaim","persistentVolumeClaim":{"claimName":"source-data"}}]}
+                """);
+        var preparer = new AppCopyBindings(null, null, null, null, null, null);
+        var copied = preparer.prepare(new com.coding.platformapi.app.AppSnapshot(Map.of("api", source), List.of()));
+        var draft = copied.services().get("api");
+        when(bindings.pendingEntry(eq("app1"), eq("api"), any())).thenReturn(true);
+        when(services.selectByKey("app1", "api")).thenReturn(row("api", draft, 3));
+        when(services.updateWithVersion(any())).thenReturn(1);
+        when(harbor.isPlatformHost("harbor.local")).thenReturn(true);
+
+        var edit = new LinkedHashMap<>(draft);
+        edit.put("replicas", 5);
+        var request = req("api", edit);
+        request.setVersion(3);
+        var saved = service.update(request, "t1");
+        assertThat(saved.desired()).containsEntry("replicas", 5).doesNotContainKey("nodePort");
+        assertThat(saved.desired().get("imagePullSecrets")).isEqualTo(draft.get("imagePullSecrets"));
+        assertThat(saved.desired().get("volumes")).isEqualTo(draft.get("volumes"));
+        verifyNoInteractions(nodePorts, ports);
+        verify(bindings).savedService("app1", "api", false);
+
+        request.setConfirmEntryPort(true);
+        service.update(request, "t1");
+        verify(nodePorts).assign(eq(app), eq("api"), any());
+        verify(bindings).savedService("app1", "api", true);
+    }
+
+    @Test
+    void createRefusesAnExactWorkloadCollisionWithAnotherApp() {
+        var claim = new PlatformAppServiceMapper.WorkloadClaim("shop-prod", "api", null, null);
+        when(services.listWorkloadClaims(eq("c1"), eq("demo"), eq("app1"), eq("shop"), any()))
+                .thenReturn(List.of(claim));
+        assertThatThrownBy(() -> service.create(req("prod-api", web("1")), "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("shop-prod-api");
+        verify(services).lockNamespace("c1", "demo");
+        verify(services, never()).insert(any());
     }
 
     @Test

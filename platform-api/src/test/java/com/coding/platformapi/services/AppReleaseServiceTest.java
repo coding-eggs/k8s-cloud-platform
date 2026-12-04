@@ -9,11 +9,13 @@ import com.coding.common.models.app.AppStatusResultDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
+import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformAppCopy;
 import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
@@ -64,6 +66,8 @@ class AppReleaseServiceTest {
     private AppImageUpdates imageUpdates;
     private ClusterComponentService componentFlags;
     private IngressPortService ingressPorts;
+    private PlatformAppCopyMapper copies;
+    private AppCopyBindings copyBindings;
 
     @BeforeEach
     void setUp() {
@@ -78,7 +82,7 @@ class AppReleaseServiceTest {
         client = mock(K8sAppClient.class);
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
                 mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
-                mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class), middleware, client,
+                mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class), middleware, client, mock(AppCopyBindings.class),
                 Runnable::run);
         imageUpdates = mock(AppImageUpdates.class);
         componentFlags = mock(ClusterComponentService.class);
@@ -86,11 +90,14 @@ class AppReleaseServiceTest {
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class));
         ingressPorts = mock(IngressPortService.class);
+        copies = mock(PlatformAppCopyMapper.class);
+        copyBindings = new AppCopyBindings(copies, apps, services, depRows,
+                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class), mock(AppHostPathGuard.class));
         service = new AppReleaseService(apps, services, depRows, releases, executions, dependencies,
                 pipeline, executor, credentials, new AppExecutionLease("test-instance"), client, imageUpdates,
                 mock(PlatformTransactionManager.class),
                 new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags, mock(GatewayService.class)),
-                ingressPorts);
+                ingressPorts, copyBindings);
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -306,6 +313,31 @@ class AppReleaseServiceTest {
         AppReleasePreviewView v = service.preview("app1", List.of("job"), Map.of(), "t1");
         assertThat(v.problems()).isEmpty();
         assertThat(v.warnings()).anySatisfy(w -> assertThat(w).contains("api").contains("自动扩缩容"));
+    }
+
+    @Test
+    void copiedDraftBlocksOnlyTheServicesThatStillNeedTargetBindings() {
+        var api = svc("1");
+        api.put("imagePullSecrets", List.of("test-registry"));
+        var draft = copyBindings.prepare(new AppSnapshot(Map.of("api", api, "jobs", svc("1")), List.of()));
+        var origin = new PlatformAppCopy();
+        origin.setPendingJson(draft.pendingJson());
+        when(copies.selectByTarget("app1")).thenReturn(origin);
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", draft.services().get("api"), false),
+                row("jobs", draft.services().get("jobs"), false)));
+
+        assertThat(service.preview("app1", List.of("api"), Map.of(), "t1").problems())
+                .anySatisfy(problem -> assertThat(problem).contains("api", "imagePullSecrets", "test-registry"));
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
+                .hasMessageContaining("test-registry");
+        verify(client, never()).render(any());
+        verify(releases, never()).insert(any());
+        verify(executions, never()).insert(any());
+
+        assertThat(service.preview("app1", List.of("jobs"), Map.of(), "t1").problems()).isEmpty();
+        service.create("app1", List.of("jobs"), Map.of(), null, "bob", "t1");
+        assertThat(AppSnapshot.parse(createdSnapshot()).services()).containsOnlyKeys("jobs");
+        verify(executions).insert(any());
     }
 
     @Test

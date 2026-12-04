@@ -114,7 +114,7 @@ function itemsProblem(items?: { key?: string | null; path?: string | null }[] | 
   return ''
 }
 
-function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: boolean): string {
+function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: boolean, copySlots?: ReadonlySet<string>): string {
   const name = (v.name ?? '').trim()
   if (!name) return '请填写卷名'
   if (!DNS_LABEL.test(name) || name.length > 63) return '卷名需为小写字母 / 数字 / 连字符（至多 63 位）'
@@ -130,13 +130,13 @@ function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: bool
     case 'secret': {
       const n = ((v.type === 'configMap' ? v.configMap?.name : v.secret?.secretName) ?? '').trim()
       if (!n) return `请填写 ${v.type === 'configMap' ? 'ConfigMap' : 'Secret'} 名称`
-      if (!DNS_SUBDOMAIN.test(n)) return '名称不合法（小写字母、数字、. -）'
+      if (!DNS_SUBDOMAIN.test(n) && !copySlots?.has(n)) return '名称不合法（小写字母、数字、. -）'
       return itemsProblem(v.type === 'configMap' ? v.configMap?.items : v.secret?.items)
     }
     case 'persistentVolumeClaim': {
       const c = (v.persistentVolumeClaim?.claimName ?? '').trim()
       if (!c) return '请填写 PVC 名称'
-      return DNS_SUBDOMAIN.test(c) ? '' : 'PVC 名称不合法（小写字母、数字、. -）'
+      return DNS_SUBDOMAIN.test(c) || copySlots?.has(c) ? '' : 'PVC 名称不合法（小写字母、数字、. -）'
     }
     case 'hostPath': {
       const p = (v.hostPath?.path ?? '').trim()
@@ -157,9 +157,9 @@ function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: bool
 }
 
 /** 卷定义的每行问题（空串 = 没问题），下标与列表对齐 */
-export function volumeProblems(d: AppServiceDesired, isAdmin: boolean): string[] {
+export function volumeProblems(d: AppServiceDesired, isAdmin: boolean, copySlots?: ReadonlySet<string>): string[] {
   const list = d.volumes ?? []
-  return list.map((v, i) => volumeProblem(v, i, list, isAdmin))
+  return list.map((v, i) => volumeProblem(v, i, list, isAdmin, copySlots))
 }
 
 /** 挂载点的每行问题（空串 = 没问题）：引用的卷必须存在，路径不能互相覆盖或遮住持久化卷 / 配置文件 */

@@ -531,6 +531,7 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 | [docs/development/application-release.md](docs/development/application-release.md) | 应用发布：模型、变量引用、配置文件、暴露 / 灰度 / 调度挂载 / 事件、上线步骤与验收清单 |
 | [应用监控](docs/development/application-monitoring.md) | 应用、服务、依赖的指标口径、数据来源与验证 |
 | [环境晋级](docs/development/environment-promotion.md) | 从成功发布推进制品、目标环境配置与发布追溯 |
+| [跨集群复制应用](docs/development/application-copy.md) | 首次建立环境时从线上版本创建独立草稿，配置依赖后手动发布 |
 | [分布式锁](docs/development/distributed-lock.md) | 公共 Redisson 组件、业务键、事务边界与并发验证 |
 | [2026 年 12 月平台功能与验收记录](docs/development/2026-12-platform-changes.md) | 本次开发的功能入口、安装与多副本验证记录 |
 | [docs/development/image-registry.md](docs/development/image-registry.md) | 镜像来源纳管与 Harbor 复制规则 |

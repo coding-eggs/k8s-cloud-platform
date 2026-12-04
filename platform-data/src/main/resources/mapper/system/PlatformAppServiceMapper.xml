@@ -17,6 +17,32 @@
     id, app_id, service_key, desired_json, pending_delete, version, created_at, updated_at
   </sql>
 
+  <select id="lockNamespace" resultType="string">
+    select id from platform_tenant_namespace where cluster_id=#{clusterId} and `namespace`=#{namespace} for update
+  </select>
+
+  <!-- 合法 slug 与服务 key 合计不超过对象名上限；只有一方 slug 是另一方的完整连字符前缀才可能撞名。 -->
+  <sql id="peerApplications">
+    a.cluster_id=#{clusterId} and a.`namespace`=#{namespace} and a.deleted_at is null and a.id != #{appId}
+    and (a.slug=#{slug} or a.slug like concat(#{slug}, '-%') or #{slug} like concat(a.slug, '-%'))
+  </sql>
+
+  <select id="listWorkloadClaims" resultType="com.coding.data.mapper.system.PlatformAppServiceMapper$WorkloadClaim">
+    select a.slug, s.service_key, null as snapshot_json, null as object_name
+    from platform_application a join platform_app_service s on s.app_id=a.id
+    where <include refid="peerApplications" />
+    union all
+    select a.slug, null, r.snapshot_json, null
+    from platform_application a join platform_app_release r on r.app_id=a.id and r.release_no=a.live_release_no
+    where <include refid="peerApplications" />
+    union all
+    select distinct null, null, null, r.name
+    from platform_application a join platform_application_resource r on r.app_id=a.id
+    where a.cluster_id=#{clusterId} and a.deleted_at is null and a.id != #{appId}
+      and r.`namespace`=#{namespace} and r.kind in ('Deployment','StatefulSet','DaemonSet','Job','CronJob','Service')
+      and r.name in <foreach collection="objectNames" item="name" open="(" separator="," close=")">#{name}</foreach>
+  </select>
+
   <select id="selectByApp" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_app_service

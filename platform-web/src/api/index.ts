@@ -2,6 +2,8 @@ import http from './http'
 import type {
   AppCanaryMetrics,
   AppCanaryRequest,
+  AppCopyRequest,
+  AppCopyStatus,
   AppExecution,
   AppExecutionLog,
   AppDependencyRequest,
@@ -1334,6 +1336,12 @@ export const middlewareApi = {
 
 /** 应用台账（/application/list、get、create、delete、options） */
 export const applicationApi = {
+  copy: (request: AppCopyRequest) =>
+    http.post<never, ApplicationView>('/application/copy/create', request),
+  copyStatus: (appId: string, tenantId?: string) =>
+    http.post<never, AppCopyStatus>('/application/copy/status', { appId, tenantId }),
+  bindCopyResource: (request: { appId: string; tenantId?: string; serviceKey?: string | null; path: string; slotId: string; targetValue: string }) =>
+    http.post<never, AppServiceView>('/application/copy/bind', request),
   /** `silent` 用于附带性查询（资源页「所属应用」）：失败不弹红条 */
   /** clusterId 为空 = 本租户全部集群（应用页按租户展示） */
   list: (clusterId: string | undefined, tenantId?: string, silent = false) =>
@@ -1363,7 +1371,7 @@ export const appServiceApi = {
     http.post<never, AppServiceView>('/application/service/create', payload),
   /** version 是读到的乐观锁；陈旧会返回「配置冲突」 */
   update: (payload: {
-    appId: string; serviceKey: string; desired: AppServiceDesired; version: number; tenantId?: string
+    appId: string; serviceKey: string; desired: AppServiceDesired; version: number; tenantId?: string; confirmEntryPort?: boolean
   }) => http.post<never, AppServiceView>('/application/service/update', payload),
   remove: (payload: { appId: string; serviceKey: string; version: number; tenantId?: string }) =>
     http.post<never, void>('/application/service/remove', payload),

@@ -15,7 +15,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { appDependencyApi, middlewareApi } from '@/api'
 import { MIDDLEWARE_FIELDS, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
-import type { AppDependencyRequest, MiddlewareCatalogItem, MiddlewareInstance } from '@/types'
+import type { AppCopyItem, AppDependencyRequest, MiddlewareCatalogItem, MiddlewareInstance } from '@/types'
 import {
   CREATE_EXCLUDED, emptyExternal, externalPayload, keyProblem, type ExternalForm,
 } from './dependencyUtil'
@@ -33,6 +33,7 @@ const props = defineProps<{
   usedKeys: string[]
   /** 已被本应用绑定 / 创建的实例 id */
   usedInstanceIds: string[]
+  copyItem?: AppCopyItem
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
@@ -69,7 +70,8 @@ const storageClass = ref('')
 const values = ref<Record<string, number | undefined>>({})
 const units = ref<Record<string, string>>({})
 
-const creatable = computed(() => catalog.value.filter((c) => !CREATE_EXCLUDED.includes(c.code)))
+const creatable = computed(() => catalog.value.filter((c) => !CREATE_EXCLUDED.includes(c.code)
+  && (!props.copyItem?.productType || props.copyItem.productType === c.code)))
 const item = computed(() => catalog.value.find((c) => c.code === code.value))
 const itemReady = (c: MiddlewareCatalogItem): boolean => c.chartBacked || c.operatorReady
 const modeInfo = computed(() => item.value?.modes.find((m) => m.mode === shape.value))
@@ -140,9 +142,12 @@ function changeUnit(f: MiddlewareField, next: 'Mi' | 'Gi'): void {
 // ---------------- 绑定 ----------------
 const instances = ref<MiddlewareInstance[]>([])
 const instanceId = ref('')
+const bindType = ref('')
 const instLoading = ref(false)
 const bindable = computed(() => instances.value.filter((i) =>
-  i.status !== 'DELETING' && !props.usedInstanceIds.includes(i.id)))
+  i.status !== 'DELETING' && !props.usedInstanceIds.includes(i.id)
+  && (!props.copyItem || i.code === bindType.value)))
+const instanceTypes = computed(() => [...new Set(instances.value.map(i => i.code))].sort())
 
 /** 按命名空间分组：应用自己的命名空间排最前，其余按名字排 */
 const bindableGroups = computed(() => {
@@ -193,7 +198,7 @@ const extForm = ref<{ valid: boolean; reload: () => Promise<void> } | null>(null
 const canSubmit = computed(() => {
   if (!key.value || keyHint.value || submitting.value) return false
   if (mode.value === 'CREATE') return !!code.value && !!item.value && itemReady(item.value)
-  if (mode.value === 'BIND') return !!instanceId.value
+  if (mode.value === 'BIND') return bindable.value.some(i => i.id === instanceId.value)
   return !!extForm.value?.valid
 })
 
@@ -237,34 +242,36 @@ async function submit(): Promise<void> {
 
 watch(() => props.modelValue, (open) => {
   if (!open) return
-  mode.value = 'CREATE'
-  key.value = ''
+  mode.value = props.copyItem ? (props.copyItem.kind === 'EXTERNAL' ? 'EXTERNAL' : 'BIND') : 'CREATE'
+  key.value = props.copyItem?.logicalName ?? ''
+  bindType.value = props.copyItem?.productType ?? ''
   error.value = ''
   instanceId.value = ''
   instances.value = []
   ext.value = emptyExternal()
-  void loadCreateOptions().then(resetCreate)
 })
-watch(mode, (m) => {
+watch([visible, mode], ([open, m]) => {
+  if (!open) return
   error.value = ''
-  if (m === 'BIND' && !instances.value.length) void loadInstances()
+  if (m === 'CREATE') void loadCreateOptions().then(resetCreate)
+  if (m === 'BIND' && !instLoading.value && !instances.value.length) void loadInstances()
   // 外部表单在切到 EXTERNAL 后才渲染：等它挂上再拉 Secret 候选
   if (m === 'EXTERNAL') void nextTick(() => extForm.value?.reload())
 })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="添加依赖" width="620px" class="app-dep-dlg" :close-on-click-modal="false" destroy-on-close>
+  <el-dialog v-model="visible" :title="copyItem ? '配置目标依赖' : '添加依赖'" width="min(620px, 94vw)" class="app-dep-dlg" :close-on-click-modal="false" destroy-on-close>
     <el-form label-width="96px" @submit.prevent>
       <el-form-item label="来源">
         <el-radio-group v-model="mode">
-          <el-radio-button value="CREATE">新建实例</el-radio-button>
-          <el-radio-button value="BIND">绑定已有实例</el-radio-button>
-          <el-radio-button value="EXTERNAL">外部连接</el-radio-button>
+          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="CREATE">新建实例</el-radio-button>
+          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="BIND">绑定已有实例</el-radio-button>
+          <el-radio-button v-if="!copyItem || copyItem.kind === 'EXTERNAL'" value="EXTERNAL">外部连接</el-radio-button>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="依赖名" required>
-        <el-input v-model="key" maxlength="20" spellcheck="false" placeholder="如 order-db（创建后不可改，引用时写成 ${order-db.host}）" />
+        <el-input v-model="key" :readonly="!!copyItem" maxlength="20" spellcheck="false" placeholder="如 order-db（创建后不可改，引用时写成 ${order-db.host}）" />
         <div v-if="keyHint" class="app-dep-dlg__err">{{ keyHint }}</div>
       </el-form-item>
 
@@ -319,6 +326,12 @@ watch(mode, (m) => {
 
       <!-- 绑定 -->
       <template v-else-if="mode === 'BIND'">
+        <el-form-item v-if="copyItem" label="中间件类型" required>
+          <span v-if="copyItem.productType">{{ copyItem.productType }}</span>
+          <el-select v-else v-model="bindType" placeholder="待选择类型" @change="instanceId = ''">
+            <el-option v-for="type in instanceTypes" :key="type" :value="type" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="实例" required>
           <el-select v-model="instanceId" v-loading="instLoading" filterable placeholder="选择实例" style="width: 100%">
             <el-option-group v-for="g in bindableGroups" :key="g.ns" :label="g.label">

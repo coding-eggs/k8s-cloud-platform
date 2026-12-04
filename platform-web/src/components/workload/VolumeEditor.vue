@@ -68,9 +68,12 @@ const secKeyCache = reactive<Record<string, string[]>>({})
 function ctx3(): { tenantId: string; clusterId: string; namespace: string } {
   return { tenantId: state.tenantId!, clusterId: state.clusterId!, namespace: state.namespace! }
 }
+function resourceKey(name: string): string {
+  return JSON.stringify([state.tenantId, state.clusterId, state.namespace, name])
+}
 async function loadCmKeys(name: string): Promise<void> {
-  if (!name || !state.namespace) return   // 上下文未就绪 → 不缓存，等就绪后重试
-  const k = `${state.namespace}/${name}`
+  if (!name || name.startsWith('@copy-') || !state.namespace) return
+  const k = resourceKey(name)
   if (cmKeyCache[k] !== undefined) return
   try {
     const cm = await configMapApi.get(name, ctx3())
@@ -78,8 +81,8 @@ async function loadCmKeys(name: string): Promise<void> {
   } catch { cmKeyCache[k] = [] }
 }
 async function loadSecKeys(name: string): Promise<void> {
-  if (!name || !state.namespace) return
-  const k = `${state.namespace}/${name}`
+  if (!name || name.startsWith('@copy-') || !state.namespace) return
+  const k = resourceKey(name)
   if (secKeyCache[k] !== undefined) return
   try {
     const s = await secretApi.get(name, ctx3())
@@ -89,11 +92,11 @@ async function loadSecKeys(name: string): Promise<void> {
 /** 模板取 key 选项（命名空间未就绪或尚未拉取 → 空数组，下拉仍可手填） */
 function cmKeyOptions(name?: string): string[] {
   if (!name) return []
-  return cmKeyCache[`${state.namespace}/${name}`] ?? []
+  return cmKeyCache[resourceKey(name)] ?? []
 }
 function secKeyOptions(name?: string): string[] {
   if (!name) return []
-  return secKeyCache[`${state.namespace}/${name}`] ?? []
+  return secKeyCache[resourceKey(name)] ?? []
 }
 /** 回填 / 上下文变化时，为已选中的 configMap/secret 预取 key */
 function preloadKeys(v: VolumeDef): void {
