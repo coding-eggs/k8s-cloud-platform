@@ -28,6 +28,7 @@ import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
+import com.coding.k8sserver.components.IstioMonitors;
 import com.coding.k8sserver.components.HarborExternalSecretObjects;
 import com.coding.k8sserver.components.HarborSecretObjects;
 import com.coding.k8sserver.components.PlatformAlertingObjects;
@@ -216,6 +217,17 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 }
                 HelmResult applied = helm.apply(kubeconfig, chartDir, valuesFile,
                         spec.getReleaseName(), spec.getNamespace(), labels(request));
+                boolean gateway = "istio".equals(request.getComponentCode()) && "istio-gateway".equals(spec.getChartCode());
+                boolean monitoring = "prometheus-operator".equals(request.getComponentCode())
+                        && "prometheus-operator".equals(spec.getChartCode());
+                if (applied.ok() && (gateway || monitoring)) {
+                    try {
+                        String note = IstioMonitors.reconcile(clientFactory.getAdminClient(request.getClusterId()), gateway);
+                        if (note != null) st.setMessage(st.getMessage() == null ? note : st.getMessage() + "；" + note);
+                    } catch (RuntimeException e) {
+                        throw new IllegalStateException("Helm 已安装，但 Istio 监控规则配置失败：" + e.getMessage(), e);
+                    }
+                }
                 st.setStatus(applied.ok() ? "SUCCESS" : "FAILED");
                 st.setMessage(applied.ok() ? st.getMessage() : applied.output());
                 statuses.add(st);

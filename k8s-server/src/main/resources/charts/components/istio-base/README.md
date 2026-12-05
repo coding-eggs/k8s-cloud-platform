@@ -1,5 +1,7 @@
 # Istio（集群组件，含 Gateway API）
 
+平台组件安装流程同时管理 `istio-system` 下的五个网格采集对象：istiod 的 ServiceMonitor，以及 CNI、ztunnel、外部网关、waypoint 的 PodMonitor。两种组件安装顺序、选择器和验收命令见[服务网格指标采集](../../../../../../../docs/development/cluster-prerequisites.md#mesh-metrics)。
+
 > **这是组件级 README（跨版本）**：平台怎么装、约定是什么、踩过哪些坑、加新版本要改哪里。
 > Istio 不是单个 chart：`gateway-api`、`istio-base`、`istio-istiod`、`istio-cni`、`istio-ztunnel`、
 > `istio-gateway` 六个 release 组成一个安装单元，本文放在 `istio-base` 下作为**组件总文档**。

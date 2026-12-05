@@ -146,44 +146,57 @@ buildah 镜像（Fedora 底）那张表里有**不止一个**候选源（fedora 
 
 **要别的仓库就把名字写全** —— 这与 Docker / docker-compose 的规矩一致，写 Dockerfile 的人本来就是这么预期的。
 
-### 1.7 服务网格的指标要**自己接上**（S2.4 的前置；2026-10-17 已在 coding-cluster 做完）
+<a id="mesh-metrics"></a>
+
+### 1.7 服务网格指标采集
 
 Istio **不会**自动把指标送进你的 Prometheus：代理各自暴露 `/metrics`，但没人去抓就没有。
 2026-10-17 实测：`kube-prometheus-stack` 的 14 个 ServiceMonitor **全是标准组件**（apiserver /
 coredns / kubelet / node-exporter…），网格一条都没有 → Thanos 的 2279 个指标名里，
 `istio`/`ztunnel`/`waypoint`/`envoy` 命中 **全是 0**。
 
-补上这五个对象即可。以 istiod 那条为模板（`release: ps` 是 kube-prometheus-stack 认的 label）：
-
-```yaml
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata: { name: istio-istiod, namespace: istio-system, labels: { release: ps } }
-spec:
-  namespaceSelector: { matchNames: [istio-system] }
-  selector: { matchLabels: { app: istiod } }
-  endpoints: [{ port: http-monitoring, path: /metrics, interval: 30s }]
-```
-
-其余四条**同结构**，只换这几处（端口名都取自各自 Pod/Service 的 spec，不是猜的）：
+通过平台安装或升级 Istio 时，`k8s-server` 会在 `istio-system` 创建或更新下列五个采集对象。先装 Istio 的集群会在平台安装或升级 Prometheus 时补齐。新建规则默认每 30 秒抓取一次，统一带有 `platform.coding/component=istio` 标签。
 
 | 对象 | kind | selector（matchLabels） | 端口名 | 路径 |
 |---|---|---|---|---|
+| `istio-istiod` | ServiceMonitor | `app: istiod` | `http-monitoring` | `/metrics` |
 | `istio-ztunnel` | PodMonitor | `app: ztunnel` | `ztunnel-stats` | `/metrics` |
 | `istio-cni` | PodMonitor | `k8s-app: istio-cni-node` | `metrics` | `/metrics` |
-| `istio-external-gateway` | PodMonitor | `gateway.networking.k8s.io/gateway-name: external-gateway` | `metrics` | `/stats/prometheus` |
+| `istio-external-gateway` | PodMonitor | `app.kubernetes.io/instance: external-gateway` | `http-envoy-prom` | `/stats/prometheus` |
 | `istio-waypoint` | PodMonitor | `gateway.istio.io/managed: istio.io-mesh-controller` | `metrics` | `/stats/prometheus` |
 
-（后两条用 `podMetricsEndpoints` 而不是 `endpoints`。**waypoint 那条的
-`namespaceSelector` 必须写 `{ any: true }`** —— 见下面第 1 个坑。
-要现成的整份，直接从集群 dump：`kubectl get servicemonitors,podmonitors -A -l release=ps -o yaml`。）
+四个 PodMonitor 均使用 `spec.podMetricsEndpoints`。waypoint 分布在业务命名空间，使用 `namespaceSelector: { any: true }`。平台的网关 Chart 1.31.3 安装在 `istio-system`，其 Pod 暴露的具名指标端口为 `http-envoy-prom`（15090）。
+
+网关规则随网关 Deployment 回收，CNI 和 ztunnel 规则随各自的 DaemonSet 回收，istiod 和跨命名空间的 waypoint 规则随 istiod Service 回收。兼容的同名手工规则会原地更新，保留抓取间隔和监控发现标签。归属冲突会在安装结果中提示。
+
+测试环境先更新 `k8s-server`，再从平台组件页对 Istio 执行一次安装或升级。用 `kubectl -n istio-system get podmonitor,servicemonitor -l platform.coding/component=istio` 核对上述五项，然后到 Prometheus 的 Targets 查看抓取状态。集群没有部署 waypoint 时，其规则存在但没有目标。以下是网关规则的采集配置。
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: istio-external-gateway
+  namespace: istio-system
+spec:
+  namespaceSelector:
+    matchNames: [istio-system]
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: external-gateway
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      path: /stats/prometheus
+      interval: 30s
+```
+
+在 Prometheus 的 Targets 页面确认 `podMonitor/istio-system/istio-external-gateway/0` 有 `UP` 目标。通过网关访问应用，等至少两个抓取周期后，在 Thanos 查询 `sum by (destination_workload_namespace, destination_workload) (rate(istio_requests_total{cluster_name="coding-cluster", reporter="source", source_workload_namespace="istio-system", source_workload="external-gateway"}[5m]))`。在其他集群替换 `cluster_name`。
 
 ⚠️ **三个坑，都踩过**：
 
 1. **`namespaceSelector: {}` 不是"所有命名空间"，是"本命名空间"**。给 waypoint 那条这么写，
    operator 会生成 `names: [istio-system]`，而 waypoint 的 pod 在 `default` → **0 个目标**，
    而且不报错。要写 `any: true`（prometheus-operator ≥ v0.64；本集群是 v0.93.1）。
-2. **Label 必须是 `release: ps`**，否则 Prometheus 的 `serviceMonitorSelector/podMonitorSelector` 根本看不见它。
+2. Prometheus 的 `podMonitorSelector` 和 `podMonitorNamespaceSelector` 决定哪些 PodMonitor 生效。测试集群的 `platform-kps` 两者都是 `{}`，允许发现各命名空间里的 PodMonitor。如果安装使用了特定标签选择器，请给上面的对象补上对应标签。
 3. **抓到了 ≠ 有数据**。网格基础设施自己只吐 xDS / 进程指标；**L7（`istio_requests_total`）
    只有 Envoy 类代理产出** —— 即**外部网关**（南北向）和 **waypoint**（东西向）。
    2026-10-17 实测：抓取配好后 ztunnel/waypoint 全 up，但业务一条都没有 ——
@@ -316,11 +329,11 @@ kubectl logs -n monitor alertmanager-ps-kube-prometheus-stack-alertmanager-0 -c 
 kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}{"\n"}' \
   && kubectl -n tekton-pipelines get cm config-defaults -o jsonpath='{.data.default-container-resource-requirements}{"\n"}' \
   && kubectl get sc \
-  && kubectl get servicemonitors,podmonitors -A | grep -c istio
+  && kubectl -n istio-system get servicemonitors,podmonitors -l platform.coding/component=istio -o name
 ```
 
 期望：第一行 `pipelineruns`（或一条明确的例外说明）；第二行有内容（**当且仅当**目标命名空间有
-1.2 那类配额）；第三行有能动态供应的 SC；第四行 **≥ 5**（§1.7 那五个网格采集对象都在）。
+1.2 那类配额）；第三行有能动态供应的 SC；最后一条命令列出 §1.7 的四个 PodMonitor 和一个 ServiceMonitor。
 
 ## 3. 变更记录
 

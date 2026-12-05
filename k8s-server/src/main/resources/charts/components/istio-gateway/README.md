@@ -6,6 +6,8 @@
 
 ## 要点
 
+平台安装或升级此 release 后，会为网关维护 `istio-system/istio-external-gateway` PodMonitor。采集规则以网关 Deployment 为属主，抓取 `http-envoy-prom` 端口的 `/stats/prometheus`。先安装 Istio 的集群会在平台安装 Prometheus 组件后补建该规则。
+
 - chart **只建 Deployment + Service，不建 Gateway CR**；Gateway CR 由平台 SSA 下发并维护
   `spec.addresses` 绑定（否则 `Programmed=False / AddressNotUsable`）；
 - 可编辑：`service.type` + 端口表（一行同时描述 Service 端口与 Gateway listener）；

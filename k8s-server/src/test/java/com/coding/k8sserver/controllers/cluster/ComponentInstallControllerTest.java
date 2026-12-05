@@ -25,6 +25,31 @@ import static org.mockito.Mockito.when;
 
 class ComponentInstallControllerTest {
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"istio,istio-gateway,external-gateway", "prometheus-operator,prometheus-operator,platform-kps"})
+    void bothInstallOrdersCheckTheGatewayMonitor(String component, String chart, String release) {
+        var helm = mock(HelmRunner.class);
+        var ok = new HelmResult(true, 0, "ok");
+        when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
+        var kube = mock(io.fabric8.kubernetes.client.KubernetesClient.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        var ns = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var deployments = kube.apps().deployments();
+        org.mockito.Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
+        var deployment = mock(io.fabric8.kubernetes.client.dsl.RollableScalableResource.class);
+        org.mockito.Mockito.doReturn(deployment).when(ns).withName("external-gateway");
+        when(deployment.get()).thenReturn(null);
+        var req = request(null, release);
+        req.setComponentCode(component);
+        req.getReleases().get(0).setChartCode(chart);
+        req.getReleases().get(0).setNamespace("istio".equals(component) ? "istio-system" : "monitor");
+
+        var result = controller(helm, kube).apply(req).getData();
+        org.mockito.Mockito.verify(deployment).get();
+        assertThat(result.isSuccess()).isEqualTo(!"istio".equals(component));
+    }
+
     @Test
     void theEndpointIsPlatformBoundary() {
         assertThat(controller(mock(HelmRunner.class)).accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
