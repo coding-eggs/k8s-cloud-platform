@@ -47,7 +47,7 @@ class PipelineRunServiceTest {
 
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
-                    sourcePreview, auth);
+                    sourcePreview, auth, new PipelineRunRecordWriter(runMapper, logMapper));
 
     private final PipelineRunContext ctx = new PipelineRunContext("c1", "ns1", "t1");
 
@@ -556,8 +556,6 @@ class PipelineRunServiceTest {
 
     // ---- 手动删一条运行记录（用户 2026-10-16 要的「运行历史删除」）----
     //
-    // ⚠️ 删的**只是库里的行**：归档那一刻集群里的对象（与 Pod）就已经删了 ——
-    //    所以这是"把历史记录抹掉"，不可恢复（库是唯一留存，日志与 YAML 都在这里）。
 
     @Test
     void deletingARunRemovesItsLogsFirstThenTheRun() {
@@ -570,6 +568,50 @@ class PipelineRunServiceTest {
         InOrder order = inOrder(logMapper, runMapper);
         order.verify(logMapper).deleteByRunId("run-1");
         order.verify(runMapper).deleteById("run-1");
+    }
+
+    @Test
+    void deletingTheLastWorkspaceReferenceReleasesTheClaim() {
+        PlatformPipelineRun row = archived("r1");
+        row.setTenantId("t1");
+        row.setWorkspacePvc("platform-pipeline-ws-r1");
+        when(runMapper.selectByRunName("r1")).thenReturn(row);
+        when(runMapper.deleteById(row.getId())).thenReturn(1);
+
+        svc.delete("r1");
+
+        verify(k8s).deleteRetryWorkspace("c1", "t1", "ns1", "platform-pipeline-ws-r1");
+    }
+
+    @Test
+    void deletingHistoryKeepsAWorkspaceReferencedByAnotherRecord() {
+        PlatformPipelineRun row = archived("r1");
+        row.setWorkspacePvc("ws");
+        when(runMapper.selectByRunName("r1")).thenReturn(row);
+        when(runMapper.deleteById(row.getId())).thenReturn(1);
+        when(runMapper.hasWorkspaceReference("c1", "ns1", "ws")).thenReturn(true);
+
+        svc.delete("r1");
+
+        verify(runMapper).hasWorkspaceReference("c1", "ns1", "ws");
+        org.mockito.Mockito.verifyNoInteractions(k8s);
+    }
+
+    @Test
+    void failedClusterCleanupLeavesTheCommittedDeletionToTheTtlFallback() {
+        PlatformPipelineRun row = archived("r1");
+        row.setWorkspacePvc("ws");
+        when(runMapper.selectByRunName("r1")).thenReturn(row);
+        when(runMapper.deleteById(row.getId())).thenReturn(1);
+        org.mockito.Mockito.doThrow(new IllegalStateException("cluster unavailable"))
+                .when(k8s).deleteRetryWorkspace("c1", null, "ns1", "ws");
+
+        svc.delete("r1");
+
+        InOrder order = inOrder(runMapper, k8s);
+        order.verify(runMapper).deleteById(row.getId());
+        order.verify(runMapper).hasWorkspaceReference("c1", "ns1", "ws");
+        order.verify(k8s).deleteRetryWorkspace("c1", null, "ns1", "ws");
     }
 
     @Test

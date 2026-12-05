@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.page.PageResult;
 import com.coding.common.models.pipeline.PipelineRunLogDTO;
@@ -77,6 +78,7 @@ public class PipelineRunService {
             Pattern.compile("^(.*?)(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})?$");
 
     private final PlatformPipelineRunMapper runMapper;
+    private final PipelineRunRecordWriter records;
     private final PlatformPipelineRunLogMapper logMapper;
     private final K8sPipelineClient k8s;
     private final CredentialService credentials;
@@ -95,7 +97,9 @@ public class PipelineRunService {
                               CredentialService credentials,
                               NamespaceAccessGuard access,
                               SourcePreviewService sourcePreview,
-                              com.coding.common.security.AuthContext auth) {
+                              com.coding.common.security.AuthContext auth,
+                              PipelineRunRecordWriter records) {
+        this.records = records;
         this.runMapper = runMapper;
         this.logMapper = logMapper;
         this.k8s = k8s;
@@ -296,7 +300,7 @@ public class PipelineRunService {
         Map<String, String> pins = sanitizePins(trimmed, pinsOf(parent.getSourceJson()));
         row.setStatus("RUNNING");
         row.setTriggeredBy(user);
-        runMapper.insert(row);
+        records.insertRetry(runName, row);
 
         try {
             if (pins.isEmpty()) {
@@ -308,6 +312,7 @@ public class PipelineRunService {
             }
         } catch (RuntimeException e) {
             log.warn("创建重试运行失败，回滚刚落的库：{}", newRunName, e);
+            // 创建请求可能已经抵达集群。响应失败时保留卷，由 TTL 兜底。
             runMapper.deleteById(row.getId());
             throw e;
         }
@@ -446,9 +451,7 @@ public class PipelineRunService {
     /**
      * 删掉一条运行记录（用户 2026-10-16 要的「运行历史删除」）。
      *
-     * <p>⚠️ 删的**只是库里的行**：归档那一刻集群里的对象与 Pod 就已经删了，所以这里没有任何
-     * 集群动作 —— 但也正因为如此，**库是唯一留存**（日志、YAML、节点状态都在上面），删了不可恢复。
-     * 前端的确认框必须把这句话说清楚。
+     * <p>记录与日志提交删除后检查工作区。任一运行仍引用它就保留，最后一个引用消失时释放。
      *
      * <p>⚠️ <b>还在跑的那条拒删</b>：它的归档回写还要落在这行上（删了就是「归档落在不存在的行」，
      * 静默丢掉一次运行的结论），而集群里那次运行还在跑 —— 用户想停的是运行本身，不是它的记录。
@@ -457,15 +460,31 @@ public class PipelineRunService {
      * <p>⚠️ **先删日志行、再删运行行**（同 {@code PipelineRetentionService}）：本仓不加外键、
      * 级联靠代码，顺序反了会留下一堆没人认领的日志行。
      */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void delete(String runName) {
         PlatformPipelineRun row = requireRun(runName);       // 存在性 + 命名空间边界都在这条里
         if ("RUNNING".equals(row.getStatus())) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "这条运行还在跑，先取消它，等结束之后再删：" + runName);
         }
-        logMapper.deleteByRunId(row.getId());
-        runMapper.deleteById(row.getId());
+        if (records.deleteHistory(row.getId())) {
+            releaseIfUnreferenced(row);
+        }
+    }
+
+    private void releaseIfUnreferenced(PlatformPipelineRun row) {
+        String claim = row.getWorkspacePvc();
+        if (claim == null || claim.isBlank()) {
+            return;
+        }
+        try {
+            if (!runMapper.hasWorkspaceReference(row.getClusterId(), row.getNamespace(), claim)) {
+                k8s.deleteRetryWorkspace(row.getClusterId(), row.getTenantId(), row.getNamespace(), claim);
+            }
+        } catch (RuntimeException e) {
+            log.warn("检查或释放工作区失败，等待 TTL 回收：{}/{}/{}",
+                    row.getClusterId(), row.getNamespace(), claim, e);
+        }
     }
 
     /**

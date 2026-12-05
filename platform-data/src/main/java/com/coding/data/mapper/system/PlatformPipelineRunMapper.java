@@ -20,12 +20,16 @@ public interface PlatformPipelineRunMapper {
 
     int deleteById(@Param("id") String id);
 
+    boolean hasWorkspaceReference(@Param("clusterId") String clusterId,
+                                  @Param("namespace") String namespace,
+                                  @Param("workspacePvc") String workspacePvc);
+
     PlatformPipelineRun selectById(@Param("id") String id);
 
     /** 按运行名读取详情。 */
     PlatformPipelineRun selectByRunName(@Param("runName") String runName);
 
-    /** 归档或取消抢抓写日志前，用唯一索引 uk_run_name 锁定本次运行，读取最新终态。 */
+    /** 按 uk_run_name 锁定运行并读取 id、状态，供归档和登记重试引用使用。 */
     PlatformPipelineRun lockForArchive(@Param("runName") String runName);
 
     /** 运行历史（新→旧）。**只读库** —— 集群里的对象归档后已经删了。

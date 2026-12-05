@@ -139,13 +139,12 @@ public class K8sPipelineClient {
 
     /** 删一块待重试工作区（按 PVC 名）。 */
     public void deleteRetryWorkspace(String clusterId, String tenantId, String namespace, String name) {
-        com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO dto =
-                new com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO();
-        dto.setClusterId(clusterId);
-        dto.setTenantId(tenantId);
-        dto.setNamespace(namespace);
-        dto.setName(name);
-        k8s.delete(dto);
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("tenantId", tenantId);
+        params.put("clusterId", clusterId);
+        params.put("namespace", namespace);
+        gateway.exchange(HttpMethod.POST, "/pipelineruns/workspaces/" + name + "/delete", params, null,
+                gateway.responseType(Void.class));
     }
 
     /** 读一次运行的当前状态（归档时抓快照用）。不存在返回 null。 */

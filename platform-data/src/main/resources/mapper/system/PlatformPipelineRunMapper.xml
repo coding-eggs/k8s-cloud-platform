@@ -75,6 +75,12 @@
     delete from platform_pipeline_run where id = #{id,jdbcType=VARCHAR}
   </delete>
 
+  <select id="hasWorkspaceReference" resultType="boolean" useCache="false">
+    select exists (select 1 from platform_pipeline_run
+                   where cluster_id = #{clusterId} and namespace = #{namespace}
+                     and workspace_pvc = #{workspacePvc})
+  </select>
+
   <select id="selectById" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_pipeline_run

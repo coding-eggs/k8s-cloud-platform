@@ -331,7 +331,11 @@ Tekton 建的 PVC 带 PipelineRun 的 ownerReference —— **删 PipelineRun �
 
 ### 6.4 TTL 回收
 
-新增 `k8s-server/.../pipeline/PipelineRunWorkspaceReaper.java`：
+手动删除已结束的运行时，平台先提交日志和运行记录的删除，再按集群、命名空间和 PVC 名检查所有状态的运行记录。最后一条引用消失时立即释放工作区。如果子运行或其他历史记录仍引用同一个 PVC，则保留它。重试在写入子记录前锁定父记录，因此并发删除父记录时，要么已能查到子记录，要么重试会收到来源已删除的提示。
+
+集群暂时不可达或 PVC 已发生变更时，已提交的记录删除仍然生效，工作区保留原到期时间，由下方的定时任务处理。
+
+定时回收由 `k8s-server` 的 `PipelineWorkspaceReaper` 执行。
 
 - `@Scheduled(fixedDelayString = "${platform.pipeline.workspace.reap-interval:10m}")`；
 - 逐个集群（集群清单来自 `K8sClusterMapper.listAll()`，与启动扫描同一套）：
@@ -442,7 +446,6 @@ retry 端点与 plan 端点共用它，前端重算一次就多一处会走偏�
 | **重试时保留凭据 Secret** | 里面是可解凭据；重试重新解析连接，顺带重新校授权 |
 | **工作区内容浏览 / 下载** | 要起 Pod 或 exec，是另一个面（与 S3.2 应用层也不属于同一件事） |
 | **详情页预览带屏蔽的 YAML** | `/pipeline/preview` 仍渲染完整画布。触发对话框不需要 YAML；真要看以运行详情归档的 YAML 为准 |
-| **删除运行记录时顺带删工作区** | 只删库行（现有语义），PVC 交给 TTL —— 免得「删父运行把子运行正在用的卷删了」 |
 | **重跑成功后自动清理沿用链** | 成功即删（§6.3），链上的子运行工作区列悬空无妨（只用于显示与将来重试） |
 
 ---

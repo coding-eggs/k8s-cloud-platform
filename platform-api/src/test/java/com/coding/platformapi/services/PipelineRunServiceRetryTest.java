@@ -37,7 +37,7 @@ class PipelineRunServiceRetryTest {
             mock(com.coding.common.security.AuthContext.class);
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
-                    mock(SourcePreviewService.class), auth);
+                    mock(SourcePreviewService.class), auth, new PipelineRunRecordWriter(runMapper, logMapper));
 
     private final PipelineRunContext ctx = new PipelineRunContext("c1", "ns1", "t1");
 
@@ -66,6 +66,18 @@ class PipelineRunServiceRetryTest {
 
     private void parentIs(PlatformPipelineRun row) {
         when(runMapper.selectByRunName(row.getRunName())).thenReturn(row);
+        when(runMapper.lockForArchive(row.getRunName())).thenReturn(row);
+    }
+
+    @Test
+    void retryCannotAcquireAWorkspaceAfterTheParentWasDeleted() {
+        PlatformPipelineRun row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        when(runMapper.selectByRunName(row.getRunName())).thenReturn(row);
+        when(runMapper.lockForArchive(row.getRunName())).thenReturn(null);
+
+        assertThatThrownBy(() -> svc.retry(row.getRunName(), "b", "alice", ctx))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("来源已删除");
+        verify(runMapper, never()).insert(any());
     }
 
     @Test

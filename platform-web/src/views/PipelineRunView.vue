@@ -152,7 +152,7 @@ async function cancel(r: PipelineRun): Promise<void> {
 async function removeRun(r: PipelineRun): Promise<void> {
   // ⚠️ 运行名放**标题**、不放正文：ElMessageBox 的正文是纯文本，`\n` 会被折成空格
   await ElMessageBox.confirm(
-    '删掉这条运行记录？不可恢复 —— 归档时集群里那个对象就已经删了，这行是它的日志与 YAML 的唯一留存。',
+    '删除后无法恢复这条运行的日志与 YAML。如果没有其他运行记录引用此工作区，系统也会释放其存储卷。',
     `删除 ${r.runName}`,
     { type: 'warning', confirmButtonText: '删除' },
   )

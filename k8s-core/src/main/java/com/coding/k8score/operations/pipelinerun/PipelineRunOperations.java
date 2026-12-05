@@ -704,7 +704,8 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                     "拒绝删除非平台工作区 PVC：" + claimName);
         }
-        client.persistentVolumeClaims().inNamespace(namespace).withName(claimName).delete();
+        client.persistentVolumeClaims().inNamespace(namespace).withName(claimName)
+                .lockResourceVersion(pvc.getMetadata().getResourceVersion()).delete();
     }
 
     private void deleteWorkspacePvcQuietly(String namespace, String claimName) {

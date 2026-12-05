@@ -199,6 +199,20 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
         return new ResponseData<>(runOps.steps(namespace, name));
     }
 
+    @PostMapping("/workspaces/{name}/delete")
+    @Operation(summary = "释放流水线工作区 PVC")
+    public ResponseData<Void> deleteWorkspace(@PathVariable String name,
+                                              @RequestParam(required = false) String tenantId,
+                                              @RequestParam String clusterId,
+                                              @RequestParam String namespace) {
+        AccessContext ctx = resolve(tenantId, clusterId, namespace);
+        if (!(ops(ctx, clusterId) instanceof PipelineRunOperations runOps)) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "不支持释放流水线工作区");
+        }
+        runOps.deleteWorkspacePvc(namespace, name);
+        return new ResponseData<>();
+    }
+
     /**
      * 取消一次运行。
      *
