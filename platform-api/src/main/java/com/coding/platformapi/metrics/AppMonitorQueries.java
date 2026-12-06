@@ -21,6 +21,17 @@ public final class AppMonitorQueries {
         return "label_replace((" + expression + "),\"" + label + "\",\"" + literal(value) + "\",\"\",\"\")";
     }
 
+    /** Preserve positive = healthy and zero = unspecified non-green for older clients.
+     * Filter inactive colors before 'or' so the worst active report wins across exporters. */
+    public static String elasticsearchHealth(String cluster, String namespace, List<String> pods) {
+        String scope = "cluster_name=\"" + literal(cluster) + "\",namespace=\"" + literal(namespace)
+                + "\",pod=~\"" + names(pods) + "\"";
+        return """
+                (-2 * (max(elasticsearch_cluster_health_status{color="red",%1$s}) == 1))
+                or (-1 * (max(elasticsearch_cluster_health_status{color="yellow",%1$s}) == 1))
+                or max(elasticsearch_cluster_health_status{color="green",%1$s})""".formatted(scope);
+    }
+
     private static String rename(String expression, String target, String source) {
         return "label_replace((" + expression + "),\"" + target + "\",\"$1\",\"" + source + "\",\"(.+)\")";
     }

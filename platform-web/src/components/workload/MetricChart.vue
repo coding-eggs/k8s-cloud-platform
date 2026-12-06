@@ -1,19 +1,22 @@
 <script setup lang="ts">
-/** 单图 ECharts：时间轴折线。CPU/内存可选「绝对值 / %」切换（percentable + limit）。 */
+/** 时间轴默认使用折线，离散计数可选整数刻度柱状图。 */
 import * as echarts from 'echarts/core'
-import { LineChart } from 'echarts/charts'
+import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { LabelLayout } from 'echarts/features'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MetricSeries } from '@/types/metrics'
 import { metricLineData } from './metricLineData'
 import { cpuDisplayUnit, formatCpuAxisDisplay, formatCpuDisplay, formatMetricAxis, formatMetricValue } from '@/utils/metrics'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
+echarts.use([LineChart, BarChart, LabelLayout, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, CanvasRenderer])
 
 const props = withDefaults(defineProps<{
   title: string
   unit: string
+  chartType?: 'bar' | 'line'
+  barTone?: (ts: number) => 'warning' | 'danger' | undefined
   series?: MetricSeries[]
   loading?: boolean
   emptyText?: string
@@ -69,6 +72,7 @@ function cssVar(name: string, fallback: string): string {
 }
 
 function buildOption(): echarts.EChartsCoreOption {
+  const bar = props.chartType === 'bar'
   const pct = percent.value
   const limit = props.limit ?? 0
   const cpu = cpuUnit.value // CPU abs 的动态单位（core/毫核）；非 CPU 或百分比为 null
@@ -92,6 +96,7 @@ function buildOption(): echarts.EChartsCoreOption {
   const axisColor = cssVar('--text-2', '#475569')
   const panelColor = cssVar('--panel', '#ffffff')
   const mainText = cssVar('--text-1', '#1e293b')
+  const colors = { warning: cssVar('--warning', '#d97706'), danger: cssVar('--danger', '#dc2626') }
 
   // x 轴时间刻度：按图宽请求尽量多的刻度（越宽越多），hideOverlap 自动隐藏会重叠的 → 不挤且尽量多
   const chartWidth = chart ? chart.getWidth() : 600
@@ -104,7 +109,7 @@ function buildOption(): echarts.EChartsCoreOption {
 
   return {
     animation: false,
-    grid: { left: 12, right: showSeconds ? 32 : 22, top: props.series.length > 1 ? 28 : 16, bottom: 4, containLabel: true },
+    grid: { left: 12, right: showSeconds ? 32 : 22, top: props.series.length > 1 || bar ? 28 : 16, bottom: 4, containLabel: true },
     tooltip: {
       trigger: 'axis',
       confine: true,
@@ -136,12 +141,16 @@ function buildOption(): echarts.EChartsCoreOption {
     yAxis: {
       type: 'value',
       min: 0,
+      minInterval: bar ? 1 : undefined,
       splitLine: { lineStyle: { color: borderColor } },
       axisLabel: { color: axisColor, formatter: fmtAxis },
     },
     series: series.value.map((s, i) => ({
       name: s.legend,
-      type: 'line' as const,
+      type: bar ? 'bar' : 'line',
+      barMaxWidth: 32,
+      barCategoryGap: '10%',
+      labelLayout: bar ? { hideOverlap: true } : undefined,
       showSymbol: true,
       symbol: 'circle',
       symbolSize: 0,
@@ -156,7 +165,16 @@ function buildOption(): echarts.EChartsCoreOption {
         tooltip: { trigger: 'item', formatter: '{b}' },
         data: props.markers.map(m => ({ name: '发布 #' + m.releaseNo, xAxis: m.ts * 1000 })),
       } : undefined,
-      data: metricLineData(s.points, transform, props.window?.step),
+      data: bar ? s.points.map((p, index) => {
+        const tone = props.barTone?.(p.ts)
+        const previous = s.points[index - 1]
+        const changed = !previous || p.value !== previous.value || (props.window && p.ts - previous.ts > props.window.step)
+        return {
+          value: [p.ts * 1000, p.value],
+          itemStyle: tone ? { color: colors[tone] } : undefined,
+          label: tone && changed && p.value > 0 ? { show: true, position: 'top', color: mainText } : undefined,
+        }
+      }) : metricLineData(s.points, transform, props.window?.step),
     })),
   }
 }
@@ -195,7 +213,7 @@ onBeforeUnmount(() => {
   themeObserver = null
 })
 
-watch([() => props.series, () => props.window, () => props.markers, mode], render)
+watch([() => props.series, () => props.window, () => props.markers, () => props.chartType, () => props.barTone, mode], render)
 </script>
 
 <template>

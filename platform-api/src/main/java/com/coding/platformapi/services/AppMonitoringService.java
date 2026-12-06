@@ -157,9 +157,11 @@ public class AppMonitoringService {
         var definitions = new ArrayList<Definition>();
         var selected = DEPENDENCY_METRICS.getOrDefault(instance.getCode(), List.of());
         for (var def : catalog.require(instance.getCode()).metrics().stream().filter(d -> selected.contains(d.key())).toList()) {
-            String expr = String.format(def.query(), AppMonitorQueries.literal(clusterName),
+            boolean esHealth = "elasticsearch".equals(instance.getCode()) && "health".equals(def.key());
+            String expr = esHealth ? AppMonitorQueries.elasticsearchHealth(clusterName, instance.getNamespace(), pods)
+                    : String.format(def.query(), AppMonitorQueries.literal(clusterName),
                     AppMonitorQueries.literal(instance.getNamespace()), AppMonitorQueries.names(pods));
-            definitions.add(new Definition(def.key(), def.label(), def.unit(), def.kind().name(), def.goodWhenNonZero()));
+            definitions.add(new Definition(def.key(), def.label(), esHealth ? "" : def.unit(), def.kind().name(), def.goodWhenNonZero()));
             queries.add(AppMonitorQueries.tagged(AppMonitorQueries.tagged(expr, "metric", def.key()), "workload", "dep:" + instance.getId()));
         }
         return new Dependency(dep.getDepKey(), definitions.isEmpty() ? "UNSUPPORTED" : "ENABLED", instance.getId(), definitions);

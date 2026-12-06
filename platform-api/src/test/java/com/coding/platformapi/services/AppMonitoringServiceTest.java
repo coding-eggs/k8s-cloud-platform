@@ -120,6 +120,23 @@ class AppMonitoringServiceTest {
         assertThat(sql.getValue()).contains("namespace=\"other-ns\"","pod=~\"redis-0|redis-1\"","dep:shared");
     }
 
+    @Test void elasticsearchHealthDistinguishesColorsInTheSameScopedQuery() {
+        when(perms.has(OverviewPermissions.MIDDLEWARE_READ)).thenReturn(true);
+        when(deps.selectByApp("a")).thenReturn(List.of(dependency("search", "MIDDLEWARE", "es")));
+        var instance = new PlatformMiddlewareInstance();
+        instance.setId("es"); instance.setCode("elasticsearch"); instance.setTenantId("t");
+        instance.setClusterId("c"); instance.setNamespace("ns"); instance.setSpecJson("{\"metricsEnabled\":true}");
+        when(instances.selectByPrimaryKey("es")).thenReturn(instance);
+        when(middleware.podNames(instance,true)).thenReturn(List.of("es-0"));
+        var view = service.monitor("a","t",24);
+        assertThat(view.dependencies().getFirst().metrics()).extracting(AppMonitoringService.Definition::key)
+                .containsExactly("health", "unassigned", "search");
+        var sql = ArgumentCaptor.forClass(String.class);
+        verify(thanos).monitor(sql.capture(),anyLong(),anyLong(),eq(720),eq(false),eq(AppMonitoringService.Labels.class));
+        assertThat(sql.getValue()).containsSubsequence("color=\"red\"", "color=\"yellow\"", "color=\"green\"")
+                .contains("dep:es", "cluster_name=\"cluster-one\",namespace=\"ns\",pod=~\"es-0\"");
+    }
+
     private PlatformAppDependency dependency(String key, String type, String id) {
         var d = new PlatformAppDependency(); d.setDepKey(key); d.setType(type); d.setInstanceId(id); return d;
     }

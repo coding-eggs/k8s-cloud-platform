@@ -7,6 +7,7 @@ import { pageCodes } from '@/pageCodes'
 import { usePermission } from '@/stores/permission'
 import type { ApplicationView, AppOverview, PlatformAlertEvent } from '@/types'
 import MetricChart from '@/components/workload/MetricChart.vue'
+import DependencyMetrics from './DependencyMetrics.vue'
 import { formatMetricValue } from '@/utils/metrics'
 import { alertObject, apiDate } from './timelineUtil'
 import { depCollection, health, latest, type MonitorView } from './monitoring'
@@ -143,9 +144,8 @@ function refresh() { reload.value++; emit('refreshStatus') }
             <el-button link type="primary" @click="emit('dependency', d.key)">依赖详情</el-button></header>
           <p v-if="d.status !== 'ENABLED'">{{ depCollection[d.status] ?? '采集状态未知' }}</p>
           <template v-else><p>整个实例的指标，包含共享该实例的其他应用产生的负载。</p>
-            <div class="values"><div v-for="m in d.metrics" :key="m.key"><small>{{ m.label }}</small><b>{{ show('dep:' + d.instanceId,m.key,m.kind === 'STATE' ? '' : m.unit) }}</b></div>
-              <el-button link type="primary" @click="openedDep = openedDep === d.key ? '' : d.key">{{ openedDep === d.key ? '收起' : '查看趋势' }}</el-button></div>
-            <div v-if="openedDep === d.key" class="charts"><MetricChart v-for="m in d.metrics" :key="m.key" :title="m.label + '（' + m.unit + '）'" :unit="m.unit" :series="series('dep:'+d.instanceId,m)" :window="view" :markers="view.releases" /></div>
+            <DependencyMetrics :dep="d" :view="view" :expanded="openedDep === d.key"
+              @toggle="openedDep = openedDep === d.key ? '' : d.key" />
           </template>
         </article>
       </section>
@@ -155,14 +155,14 @@ function refresh() { reload.value++; emit('refreshStatus') }
 
 <style scoped>
 .monitor { display:grid; gap:20px; min-height:160px; min-width:0; }
-header,.actions,.values,.releases { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+header,.actions,.releases { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
 header { justify-content:space-between; }
 h2,h3,h4,p,ul { margin:0; } h2 {font-size:18px} h3,h4 {font-size:15px}
-p,.sub,small,.releases>span {color:var(--text-2);font-size:13px}
-p,.releases,.charts,.dep,.values,h4 {margin-top:10px}
+p,.sub,.releases>span {color:var(--text-2);font-size:13px}
+p,.releases,.charts,.dep,h4 {margin-top:10px}
 .panel {padding:16px 20px} .summary {display:flex;align-items:baseline;gap:14px 32px;flex-wrap:wrap}
-.summary h3,.values small {display:block;font-size:12px;font-weight:400;color:var(--el-text-color-secondary);margin-bottom:5px}
+.summary h3 {display:block;font-size:12px;font-weight:400;color:var(--el-text-color-secondary);margin-bottom:5px}
 .wide {width:100%} .danger {color:var(--el-color-danger)} details,li,time {font-size:13px}
 .alert,.sub {margin-left:8px}.charts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px}
-.values {gap:18px 28px}.values b {font-size:15px} a {color:var(--el-color-primary);margin-left:8px}
+a {color:var(--el-color-primary);margin-left:8px}
 </style>
