@@ -1,7 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { canListAlerts } from '../../apiCodes.ts'
 import { health, latest, dependencyDisplay, stateHistory, stateValue, countSummary, type MonitorView } from '../../components/app-release/monitoring.ts'
 import type { AppOverview } from '../../types'
+
+test('monitor and release timeline accept either alert list permission, excluding unrelated grants', () => {
+  for (const codes of [['platform:alert:read'], ['tenant:alert:list'], ['tenant:alert:list', 'platform:alert:read']]) {
+    assert.equal(canListAlerts(code => codes.includes(code)), true)
+  }
+  assert.equal(canListAlerts(code => code === 'platform:alert:test'), false)
+  assert.equal(canListAlerts(() => false), false)
+})
 
 function fixture() {
   const view: MonitorView = { start: 400, end: 4000, step: 30, issues: [], releases: [], objects: [], dependencies: [],

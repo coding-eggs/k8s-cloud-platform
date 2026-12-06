@@ -127,9 +127,9 @@ public final class AppInitScripts {
                           command: ["/bin/sh", "-c"]
                           args:
                             - %s
-                %s        volumeMounts:
-                          - name: script
-                            mountPath: /init
+                %s          volumeMounts:
+                            - name: script
+                              mountPath: /init
                       volumes:
                         - name: script
                           configMap:

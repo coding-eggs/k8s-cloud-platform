@@ -59,6 +59,8 @@
 
 ## 权限与健康判断
 
+应用监控和发布故障时间线共用告警查询权限判断。具备 `platform:alert:read` 或 `tenant:alert:list` 任一权限即可请求 `/alert/list`。两处都按应用所在集群、命名空间和发布对象过滤，时间线还会限制关联时间窗。两项权限均缺失时跳过请求并显示权限提示。
+
 `POST /application/monitor` 接收 `appId`、`hours`，管理员代管时可传 `tenantId`。网关校验 `tenant:application:read`。后端按登录身份、应用归属与命名空间分配决定范围，再从线上快照解析指标目标。工作负载资源指标还需要 `tenant:workload:get`，依赖业务指标需要 `tenant:middleware:read`。告警沿用告警列表的权限，日志沿用日志页权限。
 
 平台采集配置使用 `cluster_name` 区分集群。若集群台账中有同名集群，且另一集群仍在使用或在所选时间窗内删除，页面会保留发布与服务信息，并提示时序指标无法归属。排查时核对台账名称和实际采集标签。

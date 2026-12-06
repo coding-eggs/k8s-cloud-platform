@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import http from '@/api/http'
 import { alertApi } from '@/api'
-import { apiCodes } from '@/apiCodes'
+import { canListAlerts } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 import { usePermission } from '@/stores/permission'
 import type { ApplicationView, AppOverview, PlatformAlertEvent } from '@/types'
@@ -35,7 +35,7 @@ function ingressEmpty(label: string) {
 const resources = [{ key: 'cpu', label: 'CPU 使用', unit: '核' }, { key: 'memory', label: '内存工作集', unit: '字节' }, { key: 'ready', label: '就绪副本', unit: '个' }]
 const stateNames: Record<string,string> = { READY: '就绪', PENDING: '启动中', FAILED: '异常', MISSING: '线上缺失', UNKNOWN: '未知' }
 const chartMetrics = computed(() => chartWorkload.value?.http ? [...resources, ...httpMetrics] : resources)
-const canReadAlerts = computed(() => perm.has(apiCodes.alertListTenant) || perm.has(apiCodes.alertRead))
+const canReadAlerts = computed(() => canListAlerts(perm.has))
 const canReadLogs = computed(() => perm.has(pageCodes.observability.logs))
 
 watch(() => [props.application.id, props.tenantId, props.overview.liveReleaseNo, hours.value, reload.value, canReadAlerts.value], async (_, __, onCleanup) => {

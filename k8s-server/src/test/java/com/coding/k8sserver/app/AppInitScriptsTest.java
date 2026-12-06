@@ -1,7 +1,12 @@
 package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppInitRequestDTO;
+import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 
@@ -9,6 +14,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 初始化 Job 的模板：payload 进 ConfigMap，Job 里只引用它（清单里不出现 SQL 正文）。 */
 class AppInitScriptsTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mysql", "postgresql", "redis", "elasticsearch", "kafka"})
+    void actualManifestParserFindsScriptMountOnTheInitContainer(String code) {
+        var request = req(code, "test payload");
+        if ("kafka".equals(code)) request.setSecretName(null);
+        var parsed = ManifestApplier.parse(AppInitScripts.jobFor(request)).getFirst();
+        Job job = Serialization.unmarshal(Serialization.asJson(parsed), Job.class);
+        var pod = job.getSpec().getTemplate().getSpec();
+        var container = pod.getContainers().getFirst();
+        assertThat(container.getName()).isEqualTo("init");
+        assertThat(container.getEnv()).extracting(e -> e.getName()).contains("HOST", "PORT");
+        assertThat(container.getVolumeMounts()).singleElement().satisfies(mount -> {
+            assertThat(mount.getMountPath()).isEqualTo("/init");
+            assertThat(mount.getName()).isEqualTo(pod.getVolumes().getFirst().getName());
+        });
+        assertThat(pod.getVolumes().getFirst().getConfigMap().getName()).isEqualTo(AppInitScripts.configMapName(request));
+    }
 
     private static AppInitRequestDTO req(String code, String payload) {
         AppInitRequestDTO r = new AppInitRequestDTO();

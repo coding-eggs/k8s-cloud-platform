@@ -117,3 +117,8 @@ export const apiCodes = {
   /** 链路自检（会往真实命名空间写两条测试告警）。仅平台管理员 */
   alertTest: 'platform:alert:test',
 } as const
+
+/** POST /alert/list 接受平台或租户任一授权，查询范围由后端收窄。 */
+export function canListAlerts(has: (code: string) => boolean) {
+  return has(apiCodes.alertListTenant) || has(apiCodes.alertRead)
+}

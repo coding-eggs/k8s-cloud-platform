@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { alertApi, applicationApi, appReleaseApi } from '@/api'
-import { apiCodes } from '@/apiCodes'
+import { canListAlerts } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 import { usePermission } from '@/stores/permission'
 import type { ApplicationView, AppObjectRef } from '@/types'
@@ -11,6 +11,7 @@ import { alertObject, apiDate, eventInstant, instant, releaseWindow } from './ti
 const props = defineProps<{ application: ApplicationView; releaseNo: number; tenantId?: string }>()
 defineEmits<{ close: [] }>()
 const perm = usePermission()
+const canReadAlerts = computed(() => canListAlerts(perm.has))
 type Source = '发布' | '执行日志' | '集群事件' | '告警'
 interface Entry {
   at: number; source: Source; title: string; message: string; incident?: boolean; object?: Pick<AppObjectRef, 'kind' | 'name'>
@@ -24,7 +25,7 @@ const window = ref<{ from: number; to: number } | null>(null)
 const onlyIncidents = ref(false)
 const visible = computed(() => onlyIncidents.value ? rows.value.filter(r => r.incident) : rows.value)
 const refresh = ref(0)
-watch(() => [props.application.id, props.releaseNo, props.tenantId, refresh.value], async (_, __, onCleanup) => {
+watch(() => [props.application.id, props.releaseNo, props.tenantId, refresh.value, canReadAlerts.value], async (_, __, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
   const app = props.application
@@ -70,7 +71,7 @@ watch(() => [props.application.id, props.releaseNo, props.tenantId, refresh.valu
     }
     if (events.value.length >= 200) notices.push('集群返回了最近 200 条应用事件，较早记录可能已被截断')
   }
-  if (range && release?.objects?.length && perm.has(apiCodes.alertListTenant)) {
+  if (range && release?.objects?.length && canReadAlerts.value) {
     try {
       const alerts = await alertApi.list({ clusterId: app.clusterId, namespace: app.namespace, limit: 200,
         from: apiDate(range.from), to: apiDate(range.to + 1000) })
@@ -84,7 +85,7 @@ watch(() => [props.application.id, props.releaseNo, props.tenantId, refresh.valu
       }
       if (alerts.length >= 200) notices.push('该命名空间告警已达 200 条，本次关联只覆盖最近 200 条')
     } catch { notices.push('关联告警读取失败') }
-  } else if (!perm.has(apiCodes.alertListTenant)) notices.push('当前角色没有告警查询权限')
+  } else if (!canReadAlerts.value) notices.push('当前角色没有告警查询权限')
   else if (range && !release?.objects?.length) notices.push('发布未记录集群对象，无法匹配对象告警')
   if (stale) return
   status.value = release ? RELEASE_STATUS[release.status]?.text ?? release.status : ''
