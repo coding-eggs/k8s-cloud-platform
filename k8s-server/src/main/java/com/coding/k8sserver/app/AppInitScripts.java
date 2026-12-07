@@ -96,7 +96,7 @@ public final class AppInitScripts {
                 // 循环的退出码只是最后一条命令的：前面的 topic 失败会被吞掉，所以逐条记下来最后统一退出
                 shell = "rc=0; while IFS=: read -r t p r; do "
                         + "[ -z \"$t\" ] && continue; "
-                        + "kafka-topics.sh --bootstrap-server \"$BOOTSTRAP\" --create --if-not-exists "
+                        + "/opt/kafka/bin/kafka-topics.sh --bootstrap-server \"$BOOTSTRAP\" --create --if-not-exists "
                         + "--topic \"$t\" --partitions \"${p:-1}\" --replication-factor \"${r:-1}\" || rc=1; "
                         + "done < /init/payload; exit $rc";
             }

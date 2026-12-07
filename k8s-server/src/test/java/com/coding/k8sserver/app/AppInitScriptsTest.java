@@ -107,7 +107,8 @@ class AppInitScriptsTest {
     @Test
     void kafkaCreatesTopics() {
         String job = AppInitScripts.jobFor(req("kafka", "orders:3:1"));
-        assertThat(job).contains("kafka-topics.sh").contains("--create").contains("if-not-exists");
+        assertThat(job).contains("/opt/kafka/bin/kafka-topics.sh --bootstrap-server")
+                .contains("--create").contains("--if-not-exists");
         // topic 列表同样是「正文」，进 ConfigMap 而不是 Job 清单
         assertThat(job).doesNotContain("orders:3:1").contains("demo-db-init-3-sql");
         assertThat(AppInitScripts.configMapFor(req("kafka", "orders:3:1"))).contains("orders:3:1");
