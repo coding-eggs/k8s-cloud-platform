@@ -20,7 +20,7 @@ import { appDependencyApi, middlewareApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { AppDependencyRow, AppServiceRow, MiddlewareInstance } from '@/types'
 import {
-  INDEX_PATH_PATTERN, INIT_CODES, INIT_STATUS, depStatus, externalForm, externalPayload, ownershipText, refToken, usersOf,
+  INDEX_PATH_PATTERN, INIT_EXAMPLES, INIT_STATUS, depStatus, externalForm, externalPayload, ownershipText, refToken, usersOf,
   type ExternalForm,
 } from './dependencyUtil'
 import { errMsg } from './releaseUtil'
@@ -76,7 +76,7 @@ function openService(key: string): void {
 
 // ---------------- 初始化 ----------------
 const code = computed(() => props.dep?.code ?? '')
-const initSupported = computed(() => props.dep?.type === 'MIDDLEWARE' && INIT_CODES.includes(code.value))
+const example = computed(() => props.dep?.type === 'MIDDLEWARE' ? INIT_EXAMPLES[code.value] : undefined)
 const initPayload = ref('')
 const initPath = ref('')
 const initConfirm = ref(false)
@@ -84,14 +84,13 @@ const needConfirm = ref(false)
 const initBusy = ref(false)
 const initError = ref('')
 
-const PAYLOAD_HINT: Record<string, string> = {
-  mysql: 'SQL 脚本，用 root 账号执行。建议写成可重复执行的（IF NOT EXISTS）。',
-  postgresql: 'SQL 脚本，用实例的管理账号执行。建议写成可重复执行的。',
-  redis: '每行一条 Redis 命令，如 SET app:version 1。',
-  elasticsearch: 'JSON 请求体，以 PUT 方式提交到下面的目标路径。',
-  kafka: '每行一个 topic，格式 名称:分区数:副本数，如 orders:3:1。已存在的 topic 会跳过。',
+const hasInput = computed(() => !!(initPayload.value.trim() || initPath.value.trim()))
+function fillExample(): void {
+  if (!example.value || initDisabled.value || hasInput.value) return
+  initPayload.value = example.value.script
+  initPath.value = example.value.path ?? ''
 }
-const needsPath = computed(() => code.value === 'elasticsearch')
+const needsPath = computed(() => !!example.value?.path)
 const pathProblem = computed(() => {
   if (!needsPath.value) return ''
   const p = initPath.value.trim()
@@ -102,8 +101,9 @@ const pathProblem = computed(() => {
 const confirmRequired = computed(() => props.dep?.initStatus === 'SUCCESS' || needConfirm.value)
 const instanceReady = computed(() => props.dep?.status === 'READY')
 const running = computed(() => props.dep?.initStatus === 'RUNNING')
+const initDisabled = computed(() => !props.canWrite || !instanceReady.value || running.value || initBusy.value)
 const canInit = computed(() => {
-  if (!props.canWrite || !instanceReady.value || running.value || initBusy.value) return false
+  if (initDisabled.value) return false
   if (!initPayload.value.trim()) return false
   if (needsPath.value && (!initPath.value.trim() || !!pathProblem.value)) return false
   return !confirmRequired.value || initConfirm.value
@@ -272,7 +272,7 @@ watch(
         使用方来自服务期望配置里的 <code>{{ refExample }}</code> 引用；线上或进行中发布里的引用，移除时由后端校验。
       </div>
 
-      <template v-if="initSupported">
+      <template v-if="example">
         <h4 class="app-dep-drawer__h">初始化脚本</h4>
         <div class="app-dep-drawer__tip">不随发布执行，手动触发；表结构变更仍由业务自己的迁移工具负责。</div>
         <div v-if="dep.initStatus" class="app-dep-drawer__status">
@@ -287,14 +287,24 @@ watch(
 
         <el-alert v-if="!instanceReady" type="info" :closable="false" show-icon class="app-dep-drawer__warn"
           title="实例就绪（运行正常）后才能初始化" />
-        <el-form label-position="top" class="app-dep-drawer__form" :disabled="!canWrite || !instanceReady || running" @submit.prevent>
+        <el-form label-position="top" class="app-dep-drawer__form" :disabled="initDisabled" @submit.prevent>
+          <div class="app-dep-drawer__example">
+            <div class="app-dep-drawer__example-head">
+              <strong>脚本示例</strong>
+              <el-button type="primary" link :disabled="initDisabled || hasInput"
+                :title="hasInput ? '清空已填内容后可填入示例' : '填入后可编辑，不会自动执行'"
+                @click="fillExample">填入示例</el-button>
+            </div>
+            <div>{{ example.hint }}</div>
+            <div v-if="example.path">目标路径 <code>{{ example.path }}</code></div>
+            <pre>{{ example.script }}</pre>
+          </div>
           <el-form-item v-if="needsPath" label="目标路径" required>
             <el-input v-model="initPath" spellcheck="false" placeholder="如 /my-index 或 /_index_template/my-tpl" />
             <div v-if="pathProblem" class="app-dep-drawer__err">{{ pathProblem }}</div>
           </el-form-item>
           <el-form-item label="脚本内容" required>
             <el-input v-model="initPayload" type="textarea" :rows="8" spellcheck="false" placeholder="脚本内容" />
-            <div class="app-dep-drawer__tip">{{ PAYLOAD_HINT[code] }}</div>
           </el-form-item>
           <el-form-item v-if="confirmRequired">
             <el-checkbox v-model="initConfirm">这个依赖已经成功初始化过，我确认要再次执行</el-checkbox>
@@ -352,6 +362,7 @@ watch(
 
 <style>
 /* el-drawer / el-dialog 内部节点没有 data-v-*，scoped 打不到；唯一前缀 app-dep-drawer / app-dep-rm */
+.el-drawer.app-dep-drawer { max-width: 100%; }
 .app-dep-drawer .app-dep-drawer__h { margin: 20px 0 8px; font-size: 14px; }
 .app-dep-drawer .app-dep-drawer__actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .app-dep-drawer .app-dep-drawer__actions .app-dep-drawer__tip { margin-top: 0; }
@@ -362,6 +373,26 @@ watch(
 .app-dep-drawer .app-dep-drawer__status { margin: 8px 0; font-size: 13px; }
 .app-dep-drawer .app-dep-drawer__warn { margin: 8px 0; }
 .app-dep-drawer .app-dep-drawer__form { margin-top: 8px; }
+.app-dep-drawer .app-dep-drawer__example {
+  margin-bottom: 12px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.app-dep-drawer .app-dep-drawer__example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.app-dep-drawer .app-dep-drawer__example pre {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+}
 .app-dep-drawer .app-dep-drawer__log {
   margin: 0 0 8px;
   padding: 10px 12px;

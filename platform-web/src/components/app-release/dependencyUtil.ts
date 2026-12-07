@@ -64,7 +64,40 @@ export function externalPayload(e: ExternalForm): NonNullable<AppDependencyReque
 }
 
 /** 支持初始化脚本的中间件（与后端 AppInitSupport 同一份） */
-export const INIT_CODES = ['mysql', 'postgresql', 'redis', 'elasticsearch', 'kafka']
+export const INIT_EXAMPLES: Record<string, { hint: string; script: string; path?: string }> = {
+  mysql: {
+    hint: '以 root 执行 SQL。先创建或选择数据库，再建表。',
+    script: `CREATE DATABASE IF NOT EXISTS demo_shop;
+USE demo_shop;
+CREATE TABLE IF NOT EXISTS orders (
+  id BIGINT PRIMARY KEY, amount DECIMAL(10, 2)
+);`,
+  },
+  postgresql: {
+    hint: '默认连接 postgres 库。示例用 \\connect 切换到 app 库后建表。',
+    script: `\\connect app
+CREATE TABLE IF NOT EXISTS orders (
+  id BIGINT PRIMARY KEY, amount NUMERIC(10, 2)
+);`,
+  },
+  redis: {
+    hint: '每行一条命令。NX 表示仅在键不存在时写入。',
+    script: 'SET demo:version 1 NX\nGET demo:version',
+  },
+  elasticsearch: {
+    hint: '用 PUT 创建索引。目标路径单独填写，脚本中只写 JSON 请求体。',
+    path: '/demo-orders',
+    script: `{
+  "mappings": {
+    "properties": { "order_id": { "type": "keyword" } }
+  }
+}`,
+  },
+  kafka: {
+    hint: '每行一个 Topic，格式为「名称:分区数:副本数」。副本数不能超过 Broker 数，已存在的 Topic 会跳过。',
+    script: 'demo-orders:3:1\ndemo-payments:3:1',
+  },
+}
 
 /** 创建依赖时不开放的中间件：它们的创建需要后端依赖请求里没有的参数（Milvus 的对象存储来源） */
 export const CREATE_EXCLUDED = ['milvus']
