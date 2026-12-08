@@ -11,19 +11,18 @@
 
 - **两个视图，各司其职**：平台视图管集群、网络、组织与运维；租户视图只看自己的命名空间，做应用、资源、存储和观测。
 - **多租户隔离分四层**：权限表、端点边界、资源边界、K8s RBAC 层层把关，默认拒绝；权限行漏配时应用直接拒启。
-- **应用交付一条线**：服务 + 依赖 + 不可变发布（预览差异、回滚、取消、入口灰度），构建产物可追溯到流水线运行；
-  对外暴露可选 NodePort 或 Istio 网关端口池，依赖可跨命名空间绑定。完整流程见 [§3.2 应用交付](#32-应用交付核心链路)。
+- **跨集群交付**：首次搭建环境时，把线上应用复制为目标草稿，重新绑定依赖后手动发布。后续从成功的发布记录中选择服务，按镜像摘要晋级到已有应用。见 [§3.2 应用交付](#32-应用交付核心链路)。
+- **多集群对比**：并排查看 2～4 个集群的版本、运行时、组件状态和安装配置，分别筛选有差异或信息不完整的项目。
 - **中间件开箱即用**：Redis、MySQL、PostgreSQL、Kafka、RabbitMQ、Elasticsearch、Nacos、Milvus 八款，
   支持创建实例、改规格、查连接方式、管理用户与对外暴露。
 - **集群组件一键安装**：仓库内置 Helm chart，Istio、Calico、Prometheus、Thanos、Tempo、SeaweedFS、Harbor 等
   可直接从页面安装；**新建集群向导**免登录生成一套可执行的 kubespray 部署包（在线 / 全离线）。
-- **观测闭环**：指标、告警、日志、链路集中在同一套界面；告警可认领、备注并一键跳到相关对象/日志，
-  日志可跳到对应链路，还有基于 Istio 指标的网格拓扑。
+- **从发布排查故障**：在应用监控中对照发布时间、入口流量和依赖健康状态，点击发布号查看执行日志、集群事件及相关告警，再跳到事发时段的工作负载日志。
 - **网络能力到位**：Gateway API 七类对象、ListenerSet 端口池、Istio ambient、Calico 地址池与 BGP 都有可视化管理。
-- **租户自助**：空间申请、配额扩容、续期与到期回收（Pod 归零 / 删除命名空间两档）都在页面里走审批流。
+- **租户自助**：租户提交空间开通、扩容与续期申请，管理员集中审批，也可提前回收空间或恢复已归零的空间。
 - **全域搜索**：`Ctrl + K` 命令面板同时匹配菜单、页内操作和资源名，直接落到详情。
 - **操作可追溯**：写操作和被拒绝的请求都进审计日志；权限点可按 URL 反查覆盖关系，排障直接定位到权限码。
-- **深浅双主题**：顶栏一键切换，本文截图均为浅色模式。
+- **深浅双主题**可在顶栏切换。本文截图均取自测试环境的浅色模式。
 
 ---
 
@@ -138,97 +137,87 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 
 ## 3. 功能一览
 
-按前端导航的两个视图（平台视图 / 租户视图）组织；菜单由**路由 meta 派生**，不是手写清单。
+平台管理员从集群和租户的角度查看资源，租户在已分配的命名空间内交付应用。下表按操作入口列出主要能力。
 
 | 域 | 主要能力 |
 |---|---|
-| **总览** | 平台总览（平台服务与集群健康、按资源类型的整体汇总、租户规模、快捷操作）；租户工作台（工作负载/Pod/应用/中间件/CI/告警计数、资源与配额、需要关注项、空间申请入口）。集群 / 命名空间 / 节点 / 租户各有维度概览 |
-| **集群** | 接入集群（kubeconfig 加密登记）与**新建集群向导**（免登录生成 kubespray 部署包）、集群探活与启停、节点管理（cordon/驱逐/详情）、集群概览（可分配量、requests、实时用量、per-ns 明细）、命名空间管理（配额/LimitRange/描述/受保护 ns）、存储类（默认标记）、卷快照类与快照内容 |
-| **组织** | 租户与成员、命名空间分配、空间申请审批（开通/配额扩容/续期/到期回收两档）、用户、角色与权限、权限点、RBAC 模板（下发到集群生成 RoleBinding/ClusterRole）、OAuth 客户端 |
+| **总览** | 平台总览展示服务与集群健康、资源状态、集群容量及命名空间分布。租户总览汇总告警、应用与流水线状态，按配额统计 CPU 和内存占用，可从异常项定位资源 |
+| **集群** | 加密登记 kubeconfig、免登录新建集群向导、集群探活与启停、版本与配置对比、节点管理（封锁调度、驱逐、详情）、容量与命名空间用量、配额与 LimitRange、存储类、卷快照类与快照内容 |
+| **组织** | 租户与成员、命名空间分配、租户申请审批、待回收空间、用户、角色与权限、权限点、RBAC 模板、OAuth 客户端 |
 | **网络** | Service、Gateway API 七类对象（GatewayClass / Gateway / ListenerSet / HTTP·GRPC·TCP·TLS·UDPRoute）、路由五合一页面、网格拓扑、Calico（IPPool 与 IPAM 派生视图 / 保留 IP / BGP 配置·对等体·过滤器） |
-| **应用** | 应用发布（服务/后台进程 + 中间件/外部依赖；变量引用、待发布改动、发布/回滚/下线/取消、入口灰度、对外暴露、调度与挂载、HPA/可观测/网格、事件、拓扑）、[应用监控](docs/development/application-monitoring.md)、[跨环境晋级](docs/development/environment-promotion.md)、中间件商店与实例（8 款 + 用户管理 + 对外暴露 + 指标）、流水线（Tekton：编辑、运行、日志、源码预览与 diff、产物发布、重试）、Git 凭据、镜像仓库与镜像来源纳管 |
-| **资源** | 工作负载（Deployment / StatefulSet / DaemonSet，回滚/副本/重启/历史；Operator 托管的同类对象也在这里）、Pod（日志、Exec 终端）、HPA、ConfigMap、Secret、PVC、持久卷 |
+| **应用** | 服务与后台进程编排、中间件与外部依赖、配置文件、变量引用、调度与挂载、HPA、网格、拓扑、应用复制、发布预览、入口灰度、取消、回滚、下线、环境晋级、应用监控与故障时间线 |
+| **中间件与流水线** | 八款中间件的实例、用户、对外暴露与指标管理，五种依赖的初始化脚本示例。Tekton 流水线编排、运行、日志、源码预览与差异、重试和产物发布，Git 凭据、镜像仓库与镜像来源纳管 |
+| **资源** | Deployment、StatefulSet、DaemonSet 的副本调整、重启、历史与回滚，识别 Operator 管理的工作负载。Pod 日志、Exec 终端与文件下载，HPA、ConfigMap、Secret、PVC、持久卷 |
 | **存储** | PVC / PV、卷快照（创建/恢复）、对象存储（SeaweedFS 桶、凭据、对象浏览与预览、桶配额、匿名读） |
 | **观测** | 告警（列表/详情/认领/备注/排障入口）、ServiceMonitor / PodMonitor / PrometheusRule、日志查询（ES）、链路追踪（Tempo） |
 | **运维** | 审计日志、通知方式、个人中心；命令面板（`Ctrl+K`：菜单、页内操作、资源名搜索） |
 
-平台域与租户域使用**两套权限码**（`platform:*` / `tenant:*`）；管理员可持两族，租户角色只能持 `tenant:*`。
+平台域与租户域使用**两套权限码**（`platform:*` / `tenant:*`）。管理员可持有两类权限，租户角色只能持有 `tenant:*`。授予或回收租户角色后，权限随缓存刷新生效，默认约需 30 秒。
 
-### 3.1 界面预览
+### 3.1 集群与租户管理
 
-截图来自测试环境（浅色主题），内网 IP 已打码。
+在 **集群管理 → 版本与配置对比** 中选择 2～4 个集群，核对 Kubernetes、Istio、Calico 版本和组件配置。页面区分集群登记值、组件探测结果和最近安装的规格快照。下图选择了「有差异」，可见两个集群的 Kubernetes 版本、容器运行时和角色不同。选择「含未知」可查看因集群停用或探测失败而缺失的信息。
 
-#### 平台视图
+![测试环境中两个集群的版本、容器运行时与角色差异](docs/images/cluster-comparison.png)
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/cluster-metrics.png" alt="集群资源用量"><br><b>资源用量</b>：可分配量、requests、实时用量三线对照，调度水位与超卖一眼可见</td>
-    <td width="50%"><img src="docs/images/cluster-install.png" alt="新建集群向导"><br><b>新建集群向导</b>：五步表单，末步给出拓扑、校验与可直接拷进 kubespray 的部署包（免登录）</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/calico-ippools.png" alt="Calico 地址池"><br><b>Calico 地址池</b>：CIDR、块大小、NAT 与 IPAM 分配水位</td>
-    <td><img src="docs/images/permissions.png" alt="权限点"><br><b>权限点</b>：按权限码分组折叠，支持关键词搜索和 URL 反查</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/audit.png" alt="审计日志"><br><b>审计日志</b>：记录写操作与 403 拒绝，可按人、集群、命名空间筛选</td>
-    <td><img src="docs/images/object-storage.png" alt="对象存储"><br><b>对象存储</b>：SeaweedFS 桶、用量配额、凭据与公开读</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/tenants.png" alt="租户管理"><br><b>租户详情</b>：命名空间分配、成员与角色、空间申请与回收集中在一处</td>
-    <td></td>
-  </tr>
-</table>
+租户可在 **租户总览 → 空间申请与回收** 中申请开通、扩容或续期。管理员在「组织 → 租户申请审批」集中处理申请，在「待回收空间」处理到期空间，也可从租户详情提前回收。回收前可查看受影响的工作负载、Pod、数据卷和回收策略。
 
-#### 租户视图
+- **Pod 归零**会暂停 CronJob、撤销租户访问，保留命名空间、工作负载定义和普通 PVC。已过期的空间需先续期。恢复空间时会解除 Pod 数量限制，恢复租户访问和本次暂停的 CronJob。独立 Pod 需要手动重建。
+- 空间到期后可选择**删除整个空间**。这会删除命名空间及其中的资源，卷数据可能随存储回收策略删除。此操作无法通过「恢复空间」撤销。
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/tenant-overview.png" alt="租户工作台"><br><b>租户工作台</b>：配额占用、需要关注的命名空间、常用操作与空间申请入口</td>
-    <td width="50%"><img src="docs/images/workloads.png" alt="工作负载"><br><b>工作负载</b>：按类型筛选，副本、状态、镜像集中展示；来自应用的标出所属应用，Operator 管理的标出来源</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/middleware-store.png" alt="中间件商店"><br><b>中间件商店</b>：八款中间件，按单节点、集群等形态创建实例</td>
-    <td><img src="docs/images/mesh-topology.png" alt="网格拓扑"><br><b>网格拓扑</b>：节点是工作负载，边是调用，线型区分 L7 / L4</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/routes.png" alt="路由策略"><br><b>路由策略</b>：HTTP、TCP 等路由集中管理，并探测集群的 Istio 与 Gateway API 能力</td>
-    <td><img src="docs/images/alerts.png" alt="告警"><br><b>告警</b>：触发/恢复、认领与处理备注、标签与注解；可跳到相关资源与事发日志</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/logs.png" alt="日志查询"><br><b>日志查询</b>：按工作负载、Pod、关键词、级别过滤，可跳转到对应链路</td>
-    <td><img src="docs/images/traces.png" alt="链路追踪"><br><b>链路追踪</b>：基于 Tempo 查询调用链，范围按租户收窄</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/namespace-requests.png" alt="空间申请与回收"><br><b>空间申请与回收</b>：有效期与状态一目了然，可申请开通、配额扩容、续期与到期回收</td>
-    <td><img src="docs/images/command-palette.png" alt="命令面板"><br><b>命令面板</b>：<code>Ctrl+K</code> 搜菜单、页内操作和资源名，回车直达</td>
-  </tr>
-</table>
+<details>
+<summary>查看租户总览中的交付状态、配额和运行资源</summary>
+
+![租户总览中的告警、交付状态、CPU 和内存配额](docs/images/tenant-overview.png)
+
+</details>
 
 ### 3.2 应用交付（核心链路）
 
-平台的主线是"把一组服务跑起来，并且每次改动都可控"：
+**首次搭建环境用「复制应用」，后续发布新版本用「晋级」。** 两者都支持同一租户内跨集群、跨命名空间操作。
 
-**流水线产出镜像 → 应用里配服务与依赖 → 勾选发布（先看差异）→ 按需灰度 / 回滚 / 下线**。
-发布是**不可变**的：每次发布生成一份快照，配置改动在发布前都只是"待发布"，线上不受影响。
+| 场景 | 操作入口 | 目标环境会发生什么 |
+|---|---|---|
+| 首次搭建生产环境 | 应用详情 → [复制应用](docs/development/application-copy.md) | 从当前线上快照创建独立草稿，不包含源应用的待发布改动。重新绑定依赖、凭据和存储，核对入口及环境配置后手动发布。镜像和卷数据需另行准备 |
+| 将验证过的版本推到生产 | 发布记录 → 成功版本 → [晋级](docs/development/environment-promotion.md) | 选择已有且已发布的目标应用，按服务预览镜像差异。默认保留目标线上配置及依赖，目标草稿中其他改动单独发布。确认后可从目标发布记录追溯源版本 |
+
+#### 配置服务与依赖
+
+服务可通过环境变量引用依赖、其他服务或自身。例如，`DB_HOST=${db.host}` 引用数据库地址，`PORT=${api.port}` 让 `api` 读取自己配置的端口。服务可通过 NodePort 或 Istio 网关对外暴露，依赖支持跨命名空间绑定。
+
+在「应用详情 → 依赖 → [初始化脚本](docs/development/application-release.md#中间件依赖初始化)」中，MySQL、PostgreSQL 提供 SQL 示例，Redis 提供命令示例，Elasticsearch 提供目标路径和 JSON 请求体，Kafka 提供 Topic、分区数和副本数示例。「填入示例」只填充空白表单。实例就绪后手动执行，后续发布不会重跑脚本。执行日志可能包含脚本内容，请勿写入明文口令。
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/applications.png" alt="应用列表"><br><b>应用列表</b>：运行状态、线上发布号、所属集群与命名空间一眼可见，应用按租户跨集群展示</td>
-    <td width="50%"><img src="docs/images/application-detail.png" alt="应用详情"><br><b>应用详情</b>：服务、依赖、应用设置（链路追踪 / 网格）与发布记录、拓扑、事件</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/app-release-preview.png" alt="发布预览"><br><b>发布预览</b>：勾选要发布的服务，可顺手改 tag；本次改动、阻断问题与告警逐条列出，确认前不写集群</td>
-    <td><img src="docs/images/app-service-config.png" alt="服务配置"><br><b>服务配置</b>：镜像与 tag、端口、对外暴露（不暴露 / NodePort / 网关 HTTP·TCP）、副本，另有环境变量、配置文件、调度、挂载与可观测</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/app-topology.png" alt="应用拓扑"><br><b>应用拓扑</b>：箭头由使用方指向被依赖方，关系来自环境变量与配置文件里的变量引用，不靠手画</td>
-    <td><img src="docs/images/app-releases.png" alt="发布记录与回滚"><br><b>发布记录与回滚</b>：每次发布都留快照，任一历史版本可回滚；点「回滚」先确认目标版本，再执行</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/pipeline-run.png" alt="流水线运行详情"><br><b>从流水线到应用</b>：运行详情里的构建产物（含 sha256 摘要）可一键发布到应用，版本可追溯到某次构建</td>
-    <td><img src="docs/images/app-events.png" alt="应用事件"><br><b>应用事件</b>：服务与 Pod 的告警/探针/调度事件按应用聚合，发布后异常不必再去翻集群</td>
+    <td width="50%" valign="top"><img src="docs/images/app-copy-draft.png" alt="复制应用时核对线上发布号并选择目标位置"><br>复制前核对线上发布号，目标应用先保存为草稿。</td>
+    <td width="50%" valign="top"><img src="docs/images/app-init-example.png" alt="Elasticsearch 初始化示例中的索引路径和映射"><br>Elasticsearch 的目标路径与 JSON 请求体分开填写。</td>
   </tr>
 </table>
+
+#### 从构建产物到发布
+
+1. 在应用发布窗口采用仓库推荐的镜像版本，或从流水线运行详情选择「发布到应用」。平台保留镜像标签和对应的 SHA-256 摘要。悬停在服务的镜像标签上可查看完整摘要。
+2. 勾选要上线的服务，核对差异、告警和阻断项后确认发布。每次发布都生成不可变快照。手填普通标签仍可发布，后续晋级要求源快照中所选镜像具有可验证的摘要。
+3. 对外提供 HTTP 服务时可按需启用入口灰度。发布后对照监控判断影响，必要时从发布记录回滚。
+
+### 3.3 应用监控与故障时间线
+
+在「应用详情 → [监控](docs/development/application-monitoring.md)」选择最近 1、6 或 24 小时。先看经平台 HTTP 网关进入应用的请求速率、5xx 错误率和 P95 延迟，再按服务查看就绪副本、重启、CPU、内存及流量趋势。图中的竖虚线标记发布时间，缺少采样的区间留空。
+
+![应用入口近 24 小时的请求速率、5xx 错误率、P95 延迟和发布标记](docs/images/app-entry-metrics.png)
+
+**从指标跳到发布记录**。点击上图下方的发布号 `#73`，或在「发布记录」中打开「故障时间线」，按时间查看发布步骤、Kubernetes 事件与关联告警。可筛选「只看异常」，也可跳到事发时段的工作负载日志。集群事件受 Kubernetes 保留时间限制，过期后可查当次发布的执行日志。
+
+<details>
+<summary>查看发布 #73 的故障时间线</summary>
+
+![同一次发布的关联时间范围、日志入口和预检记录](docs/images/release-timeline.png)
+
+</details>
+
+**检查依赖**。八种中间件按指标类型展示状态变更、整数柱状图或趋势折线。以 Elasticsearch 为例，绿色表示分片全部分配，黄色表示副本分片未分配，红色表示主分片未分配。未分配分片持续为零时显示摘要，查询速率用折线展示。共享实例的指标也包含其他应用的负载。
+
+![Elasticsearch 集群状态变更、未分配分片和查询速率](docs/images/app-elasticsearch-health.png)
 
 ---
 
@@ -397,10 +386,10 @@ docker build -f platform-api/Dockerfile -t k8s-cloud-platform/platform-api:lates
 
 ### 5.1 纳管集群的集群侧前提
 
-有些能力不只看平台代码，还取决于集群里的配置（Tekton feature flag、配额下的默认容器资源、
-可动态供应的 StorageClass / RWX 存储、Istio 指标采集、Alertmanager 指向平台等）。
-完整清单与可粘贴的命令见 [docs/development/cluster-prerequisites.md](docs/development/cluster-prerequisites.md)；
-这部分**不在仓库里**，换集群/重建集群要重做。
+接入或重建集群时，按[集群侧前提](docs/development/cluster-prerequisites.md)核对 Tekton 特性开关、配额下的容器默认资源、可动态供应的 StorageClass、RWX 存储及 Alertmanager 回调地址。
+
+- **Istio 指标采集**。平台安装或升级 Istio 时维护 4 个 PodMonitor 和 1 个 ServiceMonitor。先安装 Istio 的集群，在平台安装或升级 Prometheus 时会补齐规则。应用入口三张图都缺少样本时，先核对 Prometheus 选择器和外部网关抓取目标。详见[网格指标采集](docs/development/cluster-prerequisites.md#mesh-metrics)。
+- **Harbor 数据源迁移**。切换到内置 PostgreSQL 前，先暂停后台任务，在组件配置中勾选「暂停应用以迁移数据」并保存。待应用暂停后导出旧库，保持暂停并切换数据源。自行导入、验证数据后，取消勾选并保存以恢复应用。
 
 ---
 
@@ -511,6 +500,9 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 ### 7.9 运行形态
 
 - 命名空间回收通过数据库行锁复核状态，应用发布执行器通过租约协调。多个执行面副本可以观察同一条流水线运行；归档时先在事务外采集 Pod 日志，再对该次运行加 MySQL 行锁、复核终态并落库。
+- 删除流水线运行记录后，平台检查工作区 PVC 的引用。重试或其他运行仍引用时保留，最后一条引用删除后立即尝试回收。每次运行或重试会刷新 24 小时保留期，定时任务兜底清理过期工作区。
+- 依赖初始化使用执行令牌隔离重试，防止旧任务覆盖新结果。Job 成功或失败后，平台取完日志即清理脚本 ConfigMap。等待超时或失联时，脚本保留至 Job 结束后由 Kubernetes 级联回收。详见[任务认领与脚本回收](docs/development/application-release.md#中间件依赖初始化)。
+- 轮换集群凭据或停用集群时，执行面按连接版本使旧客户端缓存失效。节点和网络资源列表会保留所选集群，原集群不可用时提示切换结果。
 - Harbor 同步通过 `platform-common` 的 Redisson 分布式锁按集群和项目互斥。平台 API 的所有副本需使用相同的 Redis 连接配置。Redis 不可用时，项目同步失败，恢复后可从镜像仓库页重试。其他功能的接入方式见[分布式锁](docs/development/distributed-lock.md)。
 - 本地开发与集群**共用同一个库**时，两个发布 worker 会抢执行：执行记录带 `owner_id` + 租约，别手工改这两列。
 - `CREDENTIAL_AES_KEY` / `KUBECONFIG_AES_KEY` 必须与库中已有密文一致：换值 = 所有凭据/kubeconfig 解不开。
