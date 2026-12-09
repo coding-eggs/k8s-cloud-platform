@@ -41,6 +41,7 @@ public class VolumeSnapshotConverter {
         VolumeSnapshotDTO dto = new VolumeSnapshotDTO();
         if (res.getMetadata() != null) {
             dto.setName(res.getMetadata().getName());
+            dto.setUid(res.getMetadata().getUid());
             dto.setNamespace(res.getMetadata().getNamespace());
             dto.setLabels(res.getMetadata().getLabels());
             dto.setCreationTime(res.getMetadata().getCreationTimestamp());

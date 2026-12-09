@@ -2,7 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import NodeDrainDialog from '@/components/node/NodeDrainDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import WorkerExpansionDialog from '@/components/cluster/WorkerExpansionDialog.vue'
 import { nodeApi } from '@/api'
 import { nodeMetrics } from '@/api/metrics'
 import { useClusterListSelection } from '@/composables/useClusterListSelection'
@@ -125,50 +127,12 @@ async function onCordon(row: K8sNode): Promise<void> {
   }
 }
 
-// ---- Drain 对话框（--force 默认关）----
 const drainVisible = ref(false)
-const draining = ref(false)
 const drainTarget = ref<K8sNode | null>(null)
-const drainForce = ref(false)
-const drainDeleteEmptyDir = ref(false)
-const drainResult = ref<{ evicted: string[]; skipped: string[]; errors: string[] } | null>(null)
-
-function openDrain(row: K8sNode): void {
+function openDrain(row: K8sNode) {
   drainTarget.value = row
-  drainForce.value = false
-  drainDeleteEmptyDir.value = false
-  drainResult.value = null
   drainVisible.value = true
 }
-
-async function submitDrain(): Promise<void> {
-  if (!drainTarget.value) return
-  draining.value = true
-  try {
-    const res = await nodeApi.drain({
-      clusterId: clusterId.value,
-      name: drainTarget.value.name,
-      force: drainForce.value,
-      deleteEmptyDir: drainDeleteEmptyDir.value,
-    })
-    drainResult.value = {
-      evicted: res.evicted ?? [],
-      skipped: res.skipped ?? [],
-      errors: res.errors ?? [],
-    }
-    await load()
-  } catch {
-    /* 拦截器提示 */
-  } finally {
-    draining.value = false
-  }
-}
-
-const drainSummary = computed(() => {
-  const r = drainResult.value
-  if (!r) return ''
-  return `已驱逐 ${r.evicted.length}，跳过 ${r.skipped.length}，失败 ${r.errors.length}`
-})
 </script>
 
 <template>
@@ -178,6 +142,7 @@ const drainSummary = computed(() => {
         <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" :disabled="c.enabled !== 1" />
       </el-select>
       <el-switch v-model="onlyNotReady" active-text="仅看 NotReady" />
+      <WorkerExpansionDialog :key="clusterId" :cluster-id="clusterId" />
       <el-button :icon="Refresh" circle  @click="load" />
     </PageHeader>
 
@@ -234,60 +199,11 @@ const drainSummary = computed(() => {
       </el-table-column>
     </el-table>
 
-    <!-- Drain 对话框 -->
-    <el-dialog v-model="drainVisible" title="驱逐节点 Pod（Drain）" width="520px">
-      <p class="drain-tip">
-        将驱逐节点「{{ drainTarget?.name }}」上的 Pod（保留 DaemonSet / 静态 / mirror Pod）。此操作会中断业务，请确认。
-      </p>
-      <el-checkbox v-model="drainForce">强制驱逐（--force，PDB 阻断时直接删除）</el-checkbox>
-      <el-checkbox v-model="drainDeleteEmptyDir" class="mt-2">同时删除使用 emptyDir 的 Pod</el-checkbox>
-
-      <el-alert
-        v-if="drainResult"
-        :title="drainSummary"
-        type="success"
-        :closable="false"
-        class="mt-3"
-      />
-      <div v-if="drainResult && drainResult.errors.length" class="drain-errors mt-2">
-        <div v-for="(e, i) in drainResult.errors" :key="i" class="drain-error-line">{{ e }}</div>
-      </div>
-
-      <template #footer>
-        <el-button @click="drainVisible = false">关闭</el-button>
-        <el-button v-if="!drainResult" type="danger" :loading="draining" @click="submitDrain">确认驱逐</el-button>
-      </template>
-    </el-dialog>
+    <NodeDrainDialog v-if="drainVisible && drainTarget && clusterId" :key="clusterId + '/' + drainTarget.name"
+      :cluster-id="clusterId" :name="drainTarget.name" @close="drainVisible = false" @drained="load" />
   </div>
 </template>
 
 <style scoped>
-.mt-2 { margin-top: 8px; }
-.mt-3 { margin-top: 12px; }
 .ml-1 { margin-left: 6px; }
-.drain-tip {
-  margin: 0 0 14px;
-  font-size: 13px;
-  color: var(--text-2);
-  line-height: 1.6;
-}
-.drain-errors {
-  max-height: 160px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
-  background: var(--panel-hover);
-}
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.drain-error-line {
-  font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
-  color: var(--text-2);
-  line-height: 1.7;
-}
 </style>

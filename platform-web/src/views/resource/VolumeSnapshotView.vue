@@ -13,6 +13,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
+import SnapshotAutomation from '@/components/storage/SnapshotAutomation.vue'
 import VolumeSnapshotCreateDialog from '@/components/storage/VolumeSnapshotCreateDialog.vue'
 import VolumeSnapshotRestoreDialog from '@/components/storage/VolumeSnapshotRestoreDialog.vue'
 import { fmtDate } from '@/utils/format'
@@ -145,6 +146,7 @@ function classOf(row: K8sVolumeSnapshot) {
 }
 
 // ---------- 创建 / 恢复 ----------
+const automationVisible = ref(false)
 const createVisible = ref(false)
 const restoreVisible = ref(false)
 const restoreTarget = ref<K8sVolumeSnapshot | null>(null)
@@ -213,6 +215,12 @@ onBeforeUnmount(() => {
 watch(
   [() => [state.tenantId, state.clusterId, state.namespace], ready],
   () => {
+    automationVisible.value = false
+    capability.value = null
+    pvcs.value = []
+    list.value = []
+    ++generation
+    stopPolling()
     if (ready.value) void refresh()
   },
 )
@@ -238,6 +246,7 @@ usePaletteAction({
         :disabled="!ready"
         @click="createVisible = true"
       >创建快照</el-button>
+      <el-button v-if="ready && capability?.available" @click="automationVisible = true">定时快照与恢复验证</el-button>
     </PageHeader>
 
     <div v-if="probeFailed" class="panel vs-gate">
@@ -310,6 +319,9 @@ usePaletteAction({
       </div>
     </template>
 
+    <SnapshotAutomation v-if="automationVisible && ready && capability?.available" :key="JSON.stringify(ctx3)"
+      :scope="ctx3" :capability="capability" :pvcs="pvcs" :snapshots="list"
+      @close="automationVisible = false; reloadList()" />
     <VolumeSnapshotCreateDialog
       v-if="ready"
       v-model="createVisible"

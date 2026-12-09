@@ -3,6 +3,7 @@ package com.coding.k8sserver.controllers.cluster;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
+import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeTaintDTO;
@@ -111,6 +112,14 @@ public class NodeController implements AccessBoundaryAware {
                                                     @RequestBody NodeLabelTaintRequest req) {
         accessResolver.assertClusterAccess(clusterId);
         return new ResponseData<>(ops(clusterId).updateLabelsTaints(name, req.getLabels(), req.getTaints()));
+    }
+
+    @PostMapping("/drain-preview")
+    @Operation(summary = "预览节点驱逐影响")
+    public ResponseData<NodeDrainPreviewDTO> preview(@RequestBody NodeDrainRequest req) {
+        accessResolver.assertClusterAccess(req.getClusterId());
+        return new ResponseData<>(ops(req.getClusterId()).preview(req.getName(), Boolean.TRUE.equals(req.getDeleteEmptyDir()),
+                Boolean.TRUE.equals(req.getForce())));
     }
 
     @PostMapping("/drain")

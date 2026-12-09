@@ -22,6 +22,9 @@ interface RequestRow {
   allocationId?: string; clusterId?: string; expiresAt?: number
 }
 import NamespaceRecoveryDialog from './NamespaceRecoveryDialog.vue'
+import ExpansionUsagePanel from './ExpansionUsagePanel.vue'
+import { getExpansionUsage } from '@/api/expansionUsage'
+import { latestUsage } from '@/utils/expansionUsage'
 const recoveryDialog = ref<InstanceType<typeof NamespaceRecoveryDialog>>()
 const props = defineProps<{ tenantId?: string; admin: boolean; reviewQueue?: boolean; recoveryQueue?: boolean }>()
 const perm = usePermission()
@@ -50,6 +53,36 @@ const loadingQuota = ref(false)
 const loadingClusters = ref(false)
 const clusterError = ref(false)
 const reviewStat = ref<K8sNamespaceResourceStat>()
+const quotaSampledAt = ref<number>()
+const reviewSampledAt = ref<number>()
+const currentError = ref('')
+const reviewError = ref('')
+const loadCurrent = latestUsage<Awaited<ReturnType<typeof getExpansionUsage>>>()
+const loadReviewCurrent = latestUsage<Awaited<ReturnType<typeof getExpansionUsage>>>()
+
+function fetchCurrent(review: boolean, id: string) {
+  const error = review ? reviewError : currentError
+  const stillSelected = review
+    ? () => reviewing.value && active.value?.id === id
+    : () => editing.value && form.kind === 'EXPAND' && form.allocationId === id
+  error.value = ''
+  if (!review) loadingQuota.value = true
+  return (review ? loadReviewCurrent : loadCurrent)(() => getExpansionUsage({ id, review }, 'CURRENT'), data => {
+    if (!stillSelected()) return
+    if (review) {
+      reviewStat.value = data.current
+      reviewSampledAt.value = data.sampledAt
+    } else {
+      stat.value = data.current
+      quotaSampledAt.value = data.sampledAt
+      loadingQuota.value = false
+    }
+  }, reason => {
+    if (!stillSelected()) return
+    error.value = reason instanceof Error ? reason.message : '当前配额读取失败'
+    if (!review) loadingQuota.value = false
+  })
+}
 async function loadClusterChoices() {
   const id = form.id
   clusters.value = []
@@ -158,17 +191,11 @@ async function edit(kind: string, row?: NamespaceAllocation, source?: RequestRow
   targets.value = Object.fromEntries(itemsOf(source).map(item => [item.key, inDisplayUnit(item.key, item.targetValue)]))
   loadingQuota.value = false
   stat.value = undefined
+  quotaSampledAt.value = undefined
+  currentError.value = ''
   editing.value = true
   if (kind === 'OPEN') await loadClusterChoices()
-  if (kind === 'EXPAND' && row && props.tenantId) {
-    loadingQuota.value = true
-    try {
-      const list = await tenantApi.overviewBreakdown({ tenantId: props.tenantId })
-      if (form.id === id) stat.value = list.find(e => e.clusterId === row.clusterId && e.snapshot.stat.namespace === row.namespace)?.snapshot.stat
-    } finally {
-      if (form.id === id) loadingQuota.value = false
-    }
-  }
+  if (kind === 'EXPAND' && row) await fetchCurrent(false, row.id)
 }
 async function submit() {
   if (pending.value || invalidRequest.value || (form.kind === 'OPEN' && !form.clusterId)) return
@@ -186,13 +213,10 @@ async function review(row: RequestRow, approve: boolean) {
   active.value = row
   decision.reason = ''
   reviewStat.value = undefined
+  reviewSampledAt.value = undefined
+  reviewError.value = ''
   reviewing.value = true
-  if (row.kind === 'EXPAND' && (perm.has('platform:allocation:list') || perm.has('tenant:overview:view'))) {
-    try {
-      const list = await tenantApi.overviewBreakdown({ tenantId: row.tenantId })
-      if (active.value?.id === row.id) reviewStat.value = list.find(e => e.clusterId === row.clusterId && e.snapshot.stat.namespace === row.namespace)?.snapshot.stat
-    } catch { /* 申请快照可独立审批 */ }
-  }
+  if (row.kind === 'EXPAND') await fetchCurrent(true, row.id)
 }
 function resubmit(row: RequestRow) {
   const allocation = allocations.value.find(a => a.id === row.allocationId)
@@ -335,6 +359,11 @@ async function enter(row: NamespaceAllocation) {
           </el-form-item>
         </div>
       </fieldset>
+      <template v-if="editing && form.kind === 'EXPAND'">
+        <p v-if="currentError" role="status">当前配额不可用 · {{ currentError }} <el-button link @click="fetchCurrent(false, form.allocationId)">重试</el-button></p>
+        <ExpansionUsagePanel :key="form.id" :target="{ id: form.allocationId, review: false }"
+          :items="requestedItems" :current="stat" :sampled-at="quotaSampledAt" />
+      </template>
     </el-form>
     <template #footer>
       <el-button type="primary" :loading="pending"
@@ -357,6 +386,11 @@ async function enter(row: NamespaceAllocation) {
           </li>
         </ul>
       </fieldset>
+      <template v-if="reviewing && active.kind === 'EXPAND'">
+        <p v-if="reviewError" role="status">当前配额不可用 · {{ reviewError }} <el-button link @click="fetchCurrent(true, active.id)">重试</el-button></p>
+        <ExpansionUsagePanel :key="active.id" :target="{ id: active.id, review: true }"
+          :items="itemsOf(active)" :current="reviewStat" :sampled-at="reviewSampledAt" />
+      </template>
       <el-form v-if="!isRetry" label-position="top" @submit.prevent>
         <el-form-item :label="approving ? '审批意见（选填）' : '驳回原因'" :required="!approving">
           <el-input v-model="decision.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit

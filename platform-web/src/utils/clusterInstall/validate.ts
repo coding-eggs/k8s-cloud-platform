@@ -39,6 +39,40 @@ function hasRole(n: InstallNode, role: NodeRole): boolean {
   return n.roles.includes(role)
 }
 
+export function validateHostConnections(nodes: Pick<InstallNode, 'hostname' | 'ip' | 'sshUser' | 'sshPort'>[]): string[] {
+  const errors: string[] = []
+  const seenHost = new Set<string>()
+  const seenIp = new Set<string>()
+  for (const n of nodes) {
+    const hostname = n.hostname.trim()
+    if (!hostname) {
+      errors.push('节点 hostname 必填')
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(hostname)) {
+      errors.push(`节点 hostname 格式不正确：${hostname}`)
+    } else if (seenHost.has(hostname)) {
+      errors.push(`节点 hostname 重复：${hostname}`)
+    } else {
+      seenHost.add(hostname)
+    }
+
+    if (!n.ip.trim()) {
+      errors.push(`节点 ${n.hostname || '(未命名)'} 的 IP 必填`)
+    } else if (!isIpv4(n.ip)) {
+      errors.push(`节点 IP 格式不正确：${n.ip}`)
+    } else if (seenIp.has(n.ip)) {
+      errors.push(`节点 IP 重复：${n.ip}`)
+    } else {
+      seenIp.add(n.ip)
+    }
+
+    if (!n.sshUser.trim()) errors.push(`节点 ${n.hostname || '(未命名)'} 的 SSH 用户必填`)
+    if (!Number.isInteger(n.sshPort) || n.sshPort < 1 || n.sshPort > 65535) {
+      errors.push(`节点 ${n.hostname || '(未命名)'} 的 SSH 端口不合法`)
+    }
+  }
+  return errors
+}
+
 export function validate(form: InstallForm): Issue[] {
   const issues: Issue[] = []
   const err = (field: string, message: string) =>
@@ -67,34 +101,8 @@ export function validate(form: InstallForm): Issue[] {
     err('nodes', '至少需要一个 worker 角色（控制面可以兼 worker）')
   }
 
-  const seenHost = new Set<string>()
-  const seenIp = new Set<string>()
+  for (const error of validateHostConnections(form.nodes)) err('nodes', error)
   for (const n of form.nodes) {
-    const hostname = n.hostname.trim()
-    if (!hostname) {
-      err('nodes', '节点 hostname 必填')
-    } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(hostname)) {
-      err('nodes', `节点 hostname 格式不正确：${hostname}`)
-    } else if (seenHost.has(hostname)) {
-      err('nodes', `节点 hostname 重复：${hostname}`)
-    } else {
-      seenHost.add(hostname)
-    }
-
-    if (!n.ip.trim()) {
-      err('nodes', `节点 ${n.hostname || '(未命名)'} 的 IP 必填`)
-    } else if (!isIpv4(n.ip)) {
-      err('nodes', `节点 IP 格式不正确：${n.ip}`)
-    } else if (seenIp.has(n.ip)) {
-      err('nodes', `节点 IP 重复：${n.ip}`)
-    } else {
-      seenIp.add(n.ip)
-    }
-
-    if (!n.sshUser.trim()) err('nodes', `节点 ${n.hostname || '(未命名)'} 的 SSH 用户必填`)
-    if (!Number.isInteger(n.sshPort) || n.sshPort < 1 || n.sshPort > 65535) {
-      err('nodes', `节点 ${n.hostname || '(未命名)'} 的 SSH 端口不合法`)
-    }
     if (!n.os) err('nodes', `节点 ${n.hostname || '(未命名)'} 的操作系统必填`)
     // 没有角色的节点会落进 all.hosts 却不进任何组 —— kubespray 里就是一台孤儿主机
     if (n.roles.length === 0) err('nodes', `节点 ${n.hostname || '(未命名)'} 至少需要一个角色`)

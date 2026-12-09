@@ -43,6 +43,11 @@ public class NamespaceStatService {
         return cache.get(key(clusterId, namespace), TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
     }
 
+    /** 扩容审批按分配记录采样，不能复用重新分配前同名空间的缓存。 */
+    public NamespaceSnapshotDTO rowForAllocation(String allocationId, String tenantId, String clusterId, String namespace) {
+        return cache.get("ns-allocation:" + allocationId, TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
+    }
+
     public List<NamespaceSnapshotDTO> rows(String tenantId, String clusterId, Collection<String> namespaces) {
         List<String> wanted = namespaces == null ? List.of() : namespaces.stream().sorted().toList();
         if (wanted.isEmpty()) {

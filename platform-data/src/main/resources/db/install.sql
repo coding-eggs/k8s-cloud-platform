@@ -785,6 +785,61 @@ CREATE TABLE `platform_user_tenant_role` (
   UNIQUE KEY `uk_user_tenant_role` (`user_id`,`tenant_id`,`role_id`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC;
 
+CREATE TABLE platform_worker_expansion (
+  job_id varchar(36) NOT NULL PRIMARY KEY,
+  cluster_id varchar(64) NOT NULL,
+  cluster_uid varchar(64) NOT NULL,
+  baseline_uids mediumtext NOT NULL,
+  started_at bigint NOT NULL,
+  deadline bigint NOT NULL,
+  checked_at bigint NOT NULL,
+  error varchar(500) DEFAULT NULL,
+  KEY ix_worker_cluster (cluster_id, started_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE platform_worker_registration (
+  job_id varchar(36) NOT NULL,
+  cluster_uid varchar(64) NOT NULL,
+  name varchar(253) NOT NULL,
+  ip varchar(15) NOT NULL,
+  ssh_user varchar(64) NOT NULL,
+  ssh_port int NOT NULL,
+  phase varchar(16) NOT NULL,
+  node_uid varchar(64) DEFAULT NULL,
+  claimed_name varchar(253) GENERATED ALWAYS AS (IF(phase IN ('READY','CANCELLED'),NULL,name)) STORED,
+  claimed_ip varchar(15) GENERATED ALWAYS AS (IF(phase IN ('READY','CANCELLED'),NULL,ip)) STORED,
+  PRIMARY KEY (job_id,name),
+  UNIQUE KEY uk_worker_name (cluster_uid,claimed_name),
+  UNIQUE KEY uk_worker_ip (cluster_uid,claimed_ip),
+  UNIQUE KEY uk_worker_uid (cluster_uid,node_uid),
+  KEY ix_worker_phase (phase,job_id),
+  FOREIGN KEY (job_id) REFERENCES platform_worker_expansion(job_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE platform_snapshot_plan (
+  id varchar(32) PRIMARY KEY, allocation_id varchar(64) NOT NULL, owner_name varchar(128) NOT NULL,
+  tenant_id varchar(64) NOT NULL, cluster_id varchar(64) NOT NULL, namespace varchar(63) NOT NULL,
+  platform_scope boolean NOT NULL DEFAULT false,
+  pvc_name varchar(253) NOT NULL, pvc_uid varchar(64) NOT NULL, class_name varchar(253) NOT NULL,
+  local_time varchar(5) NOT NULL, zone_id varchar(64) NOT NULL, retain_count int NOT NULL,
+  channel varchar(63), paused boolean NOT NULL DEFAULT false, next_at bigint NOT NULL, skip_before bigint NOT NULL DEFAULT 0,
+  KEY idx_snapshot_due (paused,next_at), KEY idx_snapshot_scope (allocation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE platform_snapshot_run (
+  id varchar(32) PRIMARY KEY, kind varchar(12) NOT NULL, state varchar(12) NOT NULL,
+  allocation_id varchar(64) NOT NULL, owner_name varchar(128) NOT NULL, plan_id varchar(32),
+  namespace_uid varchar(64), platform_scope boolean NOT NULL DEFAULT false,
+  snapshot_cursor varchar(128), pvc_cursor varchar(128), pod_cursor varchar(128),
+  snapshot_name varchar(253) NOT NULL, snapshot_uid varchar(64), owner_token varchar(36) NOT NULL,
+  storage_class_name varchar(253), access_mode varchar(32), size varchar(64),
+  pvc_uid varchar(64), pod_uid varchar(64), due_at bigint NOT NULL, started_at bigint NOT NULL, finished_at bigint,
+  message varchar(1024), cleanup_pending boolean NOT NULL DEFAULT false, retired boolean NOT NULL DEFAULT false,
+  notice_state varchar(16), notice_error varchar(512),
+  UNIQUE KEY uk_snapshot_tick (plan_id,due_at), KEY idx_snapshot_work (state,cleanup_pending),
+  KEY idx_snapshot_verify (allocation_id,snapshot_uid,kind), KEY idx_snapshot_notice (notice_state)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 START TRANSACTION;
 
 INSERT INTO platform_permission (id,domain,service,resource,action,code,description) VALUES
@@ -2405,6 +2460,51 @@ INSERT INTO platform_user (id,username,password,display_name,status,type,source)
 
 INSERT INTO platform_user_role (id,user_id,role_id) VALUES
   ('builtin_install_admin_role','builtin_install_admin','builtin_role_admin');
+
+INSERT INTO platform_permission (id,domain,service,resource,action,code,description) VALUES
+  ('perm_node_drain_preview','API','platform-api','/nodes/drain-preview','POST','platform:cluster:manage','节点驱逐影响预览');
+
+INSERT INTO platform_role_permission (id,role_id,permission_id)
+SELECT REPLACE(UUID(),'-',''),role_id,'perm_node_drain_preview' FROM platform_role_permission
+WHERE permission_id='perm_res_node_drain';
+
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description)
+VALUES ('perm_ns_req_usage','API','platform-api','/namespace-requests/usage','POST','tenant:namespace:request','查看本租户扩容空间用量'),
+       ('perm_ns_review_usage','API','platform-api','/namespace-requests/review-usage','POST','platform:namespace:review','审批时查看扩容空间用量')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT CONCAT('rn_', MD5(CONCAT(rp.role_id, dest.id))),rp.role_id,dest.id
+FROM platform_role_permission rp
+JOIN platform_permission src ON src.id=rp.permission_id
+JOIN platform_permission dest ON dest.service=src.service AND dest.action=src.action
+    AND ((src.resource='/namespace-requests/submit' AND dest.resource='/namespace-requests/usage')
+      OR (src.resource='/namespace-requests/review' AND dest.resource='/namespace-requests/review-usage'))
+WHERE src.service='platform-api' AND src.action='POST';
+
+INSERT INTO platform_permission (id,domain,service,resource,action,code,description) VALUES
+  ('perm_worker_create','API','platform-api','/nodes/expansion/create','POST','platform:cluster:manage','登记工作节点扩容'),
+  ('perm_worker_list','API','platform-api','/nodes/expansion/list','GET','platform:cluster:manage','查看工作节点扩容'),
+  ('perm_worker_recheck','API','platform-api','/nodes/expansion/recheck','POST','platform:cluster:manage','重新检查工作节点'),
+  ('perm_worker_cancel','API','platform-api','/nodes/expansion/cancel','POST','platform:cluster:manage','结束工作节点跟踪');
+INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
+  ('rp_admin_worker_create','builtin_role_admin','perm_worker_create'),
+  ('rp_admin_worker_list','builtin_role_admin','perm_worker_list'),
+  ('rp_admin_worker_recheck','builtin_role_admin','perm_worker_recheck'),
+  ('rp_admin_worker_cancel','builtin_role_admin','perm_worker_cancel');
+
+INSERT INTO platform_permission (id,domain,service,resource,action,code,description) VALUES
+ ('perm_snapshot_overview','API','platform-api','/snapshot-automation/overview','POST','tenant:volumesnapshot:read','快照计划和运行历史'),
+ ('perm_snapshot_plan','API','platform-api','/snapshot-automation/plan','POST','tenant:volumesnapshot:plan','创建定时卷快照计划'),
+ ('perm_snapshot_pause','API','platform-api','/snapshot-automation/pause','POST','tenant:volumesnapshot:plan','暂停或恢复快照计划'),
+ ('perm_snapshot_verify','API','platform-api','/snapshot-automation/verify','POST','tenant:volumesnapshot:verify','验证快照恢复');
+
+INSERT INTO platform_role_permission (id,role_id,permission_id)
+SELECT CONCAT('rp_snap_',SUBSTRING(MD5(CONCAT(r.id,p.id)),1,24)), r.id, p.id
+FROM platform_role r CROSS JOIN platform_permission p
+WHERE p.id IN ('perm_snapshot_overview','perm_snapshot_plan','perm_snapshot_pause','perm_snapshot_verify')
+ AND (r.id IN ('builtin_role_admin','builtin_role_tenant_admin')
+      OR (r.id='builtin_role_tenant_member' AND p.id='perm_snapshot_overview'));
 
 COMMIT;
 

@@ -65,7 +65,17 @@ public class ThanosQueryClient {
 
     /** 区间查询 → matrix */
     public <T> List<PromResult<T>> queryRange(String sql, long start, long end, int step, Class<T> labels) {
+        return range(sql, start, end, step, labels, true);
+    }
+
+    /** Historical comparisons need a full store response, and can use the longer range-query read timeout. */
+    public <T> List<PromResult<T>> queryCompleteRange(String sql, long start, long end, int step, Class<T> labels) {
+        return range(sql, start, end, step, labels, false);
+    }
+
+    private <T> List<PromResult<T>> range(String sql, long start, long end, int step, Class<T> labels, boolean partial) {
         Map<String, String> p = common();
+        p.put("partial_response", String.valueOf(partial));
         p.put("start", String.valueOf(start));
         p.put("end", String.valueOf(end));
         p.put("step", String.valueOf(step));

@@ -15,6 +15,8 @@ import java.util.List;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class PersistentVolumeClaimDTO extends BaseResources {
+    /** Immutable Kubernetes identity returned by the API server. */
+    private String uid;
 
     private String storageClassName;
 

@@ -14,7 +14,7 @@ public class NodeDrainRequest {
     @Schema(description = "节点名", requiredMode = Schema.RequiredMode.REQUIRED)
     private String name;
 
-    @Schema(description = "强制驱逐（忽略不受控制器管理的 Pod）")
+    @Schema(description = "仅在 PDB 阻断驱逐时允许删除 Pod")
     private Boolean force;
 
     @Schema(description = "同时删除 emptyDir 数据")

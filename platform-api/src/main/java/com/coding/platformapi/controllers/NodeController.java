@@ -3,6 +3,7 @@ package com.coding.platformapi.controllers;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
+import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.PodDTO;
@@ -95,6 +96,12 @@ public class NodeController {
     public ResponseData<NodeDTO> updateLabelsTaints(@PathVariable String name, @RequestParam String clusterId,
                                                     @RequestBody NodeLabelTaintRequest req) {
         return new ResponseData<>(nodeService.updateLabelsTaints(name, clusterId, req));
+    }
+
+    @PostMapping("/drain-preview")
+    @Operation(summary = "预览节点驱逐影响")
+    public ResponseData<NodeDrainPreviewDTO> preview(@RequestBody NodeDrainRequest req) {
+        return new ResponseData<>(nodeService.preview(req));
     }
 
     @PostMapping("/drain")

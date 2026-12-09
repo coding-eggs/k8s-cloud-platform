@@ -3,12 +3,15 @@ package com.coding.k8score.operations.core;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
+import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeTaintDTO;
 import com.coding.k8score.converter.CommonConverter;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ListOptionsBuilder;
@@ -159,68 +162,60 @@ public class CoreV1NodeOperations {
         return converter.revert(updated);
     }
 
-    /** 驱逐节点上的 Pod（保留 DaemonSet/静态/mirror）。force=true 时 PDB 阻断改为直接 delete。 */
-    public NodeDrainResultDTO drain(String name, boolean force, boolean deleteEmptyDir) {
+    public NodeDrainPreviewDTO preview(String name, boolean deleteEmptyDir, boolean force) {
+        return new DrainImpact(client).preview(nodePods(name), deleteEmptyDir, force);
+    }
+
+    private List<Pod> nodePods(String name) {
         requireName(name);
-        List<Pod> pods = client.pods().inAnyNamespace()
+        return client.pods().inAnyNamespace()
                 .list(new ListOptionsBuilder().withFieldSelector("spec.nodeName=" + name).build()).getItems();
+    }
+
+    public NodeDrainResultDTO drain(String name, boolean force, boolean deleteEmptyDir) {
         NodeDrainResultDTO result = new NodeDrainResultDTO();
-        for (Pod pod : pods) {
-            String ns = pod.getMetadata().getNamespace();
-            String pn = pod.getMetadata().getName();
-            String key = ns + "/" + pn;
-            String skip = skipReason(pod);
+        for (Pod pod : nodePods(name)) {
+            var md = pod.getMetadata();
+            String key = md.getNamespace() + "/" + md.getName();
+            String skip = DrainImpact.skipReason(pod, deleteEmptyDir);
             if (skip != null) {
                 result.getSkipped().add(key + ": " + skip);
                 continue;
             }
             try {
-                if (force) {
-                    client.pods().inNamespace(ns).withName(pn).delete();
-                } else {
-                    evict(ns, pn);
-                }
+                evict(pod, force);
                 result.getEvicted().add(key);
-            } catch (Exception e) {
-                if (force) {
-                    try {
-                        client.pods().inNamespace(ns).withName(pn).delete();
-                        result.getEvicted().add(key);
-                    } catch (Exception e2) {
-                        result.getErrors().add(key + ": " + e2.getMessage());
-                    }
-                } else {
-                    result.getErrors().add(key + ": " + e.getMessage());
-                }
+            } catch (RuntimeException ex) {
+                result.getErrors().add(key + ": " + ex.getMessage());
             }
         }
         return result;
     }
 
-    private void evict(String ns, String name) {
-        Eviction ev = new EvictionBuilder()
-                .withNewMetadata().withName(name).withNamespace(ns).endMetadata()
-                .build();
-        client.pods().inNamespace(ns).withName(name).evict(ev);
+    void evict(Pod pod, boolean force) {
+        var md = pod.getMetadata();
+        if (!StringUtils.hasText(md.getUid()) || !StringUtils.hasText(md.getResourceVersion()))
+            throw new IllegalStateException("缺少 Pod 身份或版本，请刷新");
+        String path = "/api/v1/namespaces/" + md.getNamespace() + "/pods/" + md.getName();
+        var options = new DeleteOptionsBuilder().withNewPreconditions()
+                .withUid(md.getUid()).withResourceVersion(md.getResourceVersion()).endPreconditions().build();
+        Eviction eviction = new EvictionBuilder().withNewMetadata().withName(md.getName())
+                .withNamespace(md.getNamespace()).endMetadata().withDeleteOptions(options).build();
+        try {
+            // PodResource.evict() 将所有 HTTP 429 压成 false，无法区分 PDB 和 API 限流。
+            client.raw(path + "/eviction", "POST", eviction);
+        } catch (KubernetesClientException ex) {
+            if (!force || !budgetRejection(ex)) throw ex;
+            client.raw(path, "DELETE", options);
+        }
     }
 
-    /** 返回跳过原因；null = 应驱逐。 */
-    private String skipReason(Pod pod) {
-        var md = pod.getMetadata();
-        if (md.getAnnotations() != null && md.getAnnotations().containsKey("kubernetes.io/mirror")) {
-            return "mirror-pod";
-        }
-        boolean staticPod = md.getOwnerReferences() == null || md.getOwnerReferences().isEmpty();
-        if (staticPod) {
-            return "static-pod";
-        }
-        for (var ref : md.getOwnerReferences()) {
-            if ("DaemonSet".equals(ref.getKind())) {
-                return "daemonset";
-            }
-        }
-        return null;
+    static boolean budgetRejection(KubernetesClientException ex) {
+        var status = ex.getStatus();
+        return ex.getCode() == 429 && status != null && status.getDetails() != null
+                && status.getDetails().getCauses().stream().anyMatch(c -> "DisruptionBudget".equals(c.getReason()));
     }
+
 
     /** 单节点的 Pod 统计（节点概览用）：只列该节点上的 Pod；没有 Pod 时返回全 0。 */
     public NodePodStatDTO podStat(String nodeName) {

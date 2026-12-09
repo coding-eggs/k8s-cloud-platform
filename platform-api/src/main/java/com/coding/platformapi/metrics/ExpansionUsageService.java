@@ -1,0 +1,80 @@
+package com.coding.platformapi.metrics;
+
+import com.coding.common.models.k8s.dto.NamespaceStatDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.NamespaceRequestMapper;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.platformapi.services.NamespaceStatService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.Objects;
+
+@Service
+@RequiredArgsConstructor
+public class ExpansionUsageService {
+    private static final int STEP = 1800;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final NamespaceRequestMapper requests;
+    private final AuthContext auth;
+    private final K8sClusterMapper clusters;
+    private final NamespaceStatService stats;
+    private final ThanosQueryClient thanos;
+
+    public enum Part { CURRENT, HISTORY }
+    public record Comparison(NamespaceStatDTO current, Long sampledAt, ExpansionUsage.History history) {}
+
+    public Comparison tenant(String allocationId, Part part) {
+        String tenant = auth.hatTenantId();
+        var allocation = allocations.selectByPrimaryKey(allocationId);
+        if (tenant == null || allocation == null || !tenant.equals(allocation.getTenantId()))
+            throw new IllegalArgumentException("空间分配不存在");
+        // Shared namespace boundary includes ACTIVE lifecycle and database-clock expiry.
+        var active = allocations.selectByTenantClusterNs(tenant, allocation.getClusterId(), allocation.getNamespace());
+        if (active == null || !allocationId.equals(active.getId()))
+            throw new IllegalArgumentException("空间分配已失效");
+        return compare(active, part, tenant);
+    }
+
+    public Comparison review(String requestId, Part part) {
+        if (!auth.isPlatformSide()) throw new IllegalArgumentException("需要平台管理员权限");
+        var request = requests.findForComparison(requestId);
+        if (request == null || !"EXPAND".equals(request.getKind()) || request.getAllocationId() == null)
+            throw new IllegalArgumentException("扩容申请不存在");
+        var allocation = allocations.selectByPrimaryKey(request.getAllocationId());
+        if (allocation == null || !Objects.equals(request.getTenantId(), allocation.getTenantId())
+                || !Objects.equals(request.getClusterId(), allocation.getClusterId())
+                || !Objects.equals(request.getNamespace(), allocation.getNamespace()))
+            throw new IllegalArgumentException("原空间分配已失效");
+        return compare(allocation, part, null);
+    }
+
+    private Comparison compare(PlatformTenantNamespace allocation, Part part, String tenant) {
+        String clusterId = allocation.getClusterId();
+        String namespace = allocation.getNamespace();
+        if (part == Part.CURRENT) {
+            var snapshot = stats.rowForAllocation(allocation.getId(), tenant, clusterId, namespace);
+            return new Comparison(snapshot.getStat(), snapshot.getSampledAt(), null);
+        }
+        var cluster = clusters.selectByPrimaryKey(clusterId);
+        if (cluster == null || cluster.getDeletedAt() != null || cluster.getClusterName() == null || cluster.getClusterName().isBlank())
+            throw new IllegalArgumentException("集群监控标识不可用");
+        long end = Instant.now().getEpochSecond() / STEP * STEP;
+        long start = end - Duration.ofDays(7).toSeconds();
+        // The rate window and Prometheus lookback must also fall within this allocation's lifetime.
+        long eligible = allocation.getCreateTime() == null ? start
+                : Math.max(start, allocation.getCreateTime().toInstant().getEpochSecond() + 301);
+        long from = Math.ceilDiv(eligible, STEP) * STEP;
+        if (from > end) return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, List.of()));
+        if (clusters.hasOverlappingMetricName(clusterId, cluster.getClusterName(), new Date((from - 300) * 1000)))
+            throw new IllegalArgumentException("监控窗口内存在同名集群，无法区分用量");
+        var rows = thanos.queryCompleteRange(ExpansionUsage.query(cluster.getClusterName(), namespace),
+                from, end, STEP, ExpansionUsage.Labels.class);
+        return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, rows));
+    }
+}

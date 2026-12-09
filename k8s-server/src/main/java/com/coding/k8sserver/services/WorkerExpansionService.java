@@ -1,0 +1,185 @@
+package com.coding.k8sserver.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.WorkerExpansion;
+import com.coding.data.mapper.system.WorkerExpansionMapper;
+import com.coding.data.models.system.WorkerRegistration;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8score.operations.core.WorkerExpansionObservation;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Duration;
+import java.util.*;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+@Service
+@Slf4j
+@RequiredArgsConstructor
+public class WorkerExpansionService {
+    private static final long WAIT = Duration.ofHours(2).toMillis();
+    private static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
+    private static final Pattern SSH_USER = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_.-]{0,63}");
+    private final WorkerExpansionMapper mapper;
+    private final KubernetesClientFactory clients;
+    private final TransactionTemplate tx;
+
+    public List<WorkerExpansion.Status> create(WorkerExpansion.Request request) {
+        var hosts = request.workers();
+        if (hosts == null || hosts.isEmpty() || hosts.size() > 100) throw invalid("请登记 1 至 100 个节点");
+        Set<String> names = new HashSet<>(), ips = new HashSet<>();
+        for (var host : hosts) {
+            if (host == null || !validName(host.name()) || !validIp(host.ip()) || host.sshUser() == null ||
+                    !SSH_USER.matcher(host.sshUser()).matches() || host.sshPort() < 1 || host.sshPort() > 65535) {
+                throw invalid("请检查节点名称、IPv4 地址、SSH 用户和端口");
+            }
+            if (!names.add(host.name()) || !ips.add(host.ip())) throw invalid("本批次有重复的名称或地址");
+        }
+        long startedAt = System.currentTimeMillis();
+        var observed = WorkerExpansionObservation.read(clients.getAdminClient(request.clusterId()));
+        if (observed.nodes().stream().anyMatch(n -> names.contains(n.name()) || n.internalIps().stream().anyMatch(ips::contains))) {
+            throw invalid("已有集群节点占用登记的名称或地址");
+        }
+        WorkerRegistration job = new WorkerRegistration();
+        job.setJobId(UUID.randomUUID().toString());
+        job.setClusterId(request.clusterId());
+        job.setClusterUid(observed.clusterUid());
+        job.setStartedAt(startedAt);
+        job.setDeadline(startedAt + WAIT);
+        job.setBaselineUids(observed.nodes().stream().map(WorkerExpansion.Observed::uid).collect(Collectors.joining(",")));
+        try {
+            return tx.execute(ignored -> {
+                mapper.addJob(job);
+                for (var host : hosts.stream().sorted(Comparator.comparing(WorkerExpansion.Host::name)).toList()) {
+                    WorkerRegistration row = new WorkerRegistration();
+                    row.setJobId(job.getJobId());
+                    row.setClusterUid(job.getClusterUid());
+                    row.setName(host.name());
+                    row.setIp(host.ip());
+                    row.setSshUser(host.sshUser());
+                    row.setSshPort(host.sshPort());
+                    mapper.addHost(row);
+                }
+                return statuses(mapper.workers(job.getJobId()));
+            });
+        } catch (DuplicateKeyException ex) {
+            throw invalid("其他登记已占用此节点名称或地址，请查看跟踪记录");
+        }
+    }
+
+    public List<WorkerExpansion.Status> list(String clusterId) {
+        return statuses(mapper.history(clusterId));
+    }
+
+    @Transactional
+    public List<WorkerExpansion.Status> recheck(WorkerExpansion.Target target) {
+        var job = requireJob(target);
+        job.setDeadline(System.currentTimeMillis() + WAIT);
+        observe(job, true);
+        return statuses(mapper.workers(job.getJobId()));
+    }
+
+    @Transactional
+    public List<WorkerExpansion.Status> cancel(WorkerExpansion.Target target) {
+        var job = requireJob(target);
+        for (var row : mapper.workers(job.getJobId())) {
+            if (terminal(row)) continue;
+            row.setPhase("CANCELLED");
+            mapper.updateHost(row);
+        }
+        return statuses(mapper.workers(job.getJobId()));
+    }
+
+    private WorkerRegistration requireJob(WorkerExpansion.Target target) {
+        var job = mapper.lockJob(target.jobId());
+        if (job == null || !job.getClusterId().equals(target.clusterId())) throw invalid("此集群没有该登记记录");
+        return job;
+    }
+
+    @Scheduled(fixedDelayString = "${platform.worker-expansion.interval-ms:30000}")
+    public void reconcile() {
+        long before = System.currentTimeMillis() - 15000;
+        for (String id : mapper.due(before)) {
+            try {
+                tx.executeWithoutResult(ignored -> {
+                    var job = mapper.lockJob(id);
+                    if (job != null && job.getCheckedAt() < before) observe(job, false);
+                });
+            } catch (RuntimeException ex) {
+                log.warn("工作节点观测待重试 job={}", id, ex);
+            }
+        }
+    }
+
+    private void observe(WorkerRegistration job, boolean recheck) {
+        List<WorkerRegistration> rows = mapper.workers(job.getJobId()).stream()
+                .filter(r -> !terminal(r) && (recheck || !"TIMEOUT".equals(r.getPhase()))).toList();
+        if (rows.isEmpty()) return;
+        Map<String, WorkerExpansion.Observed> observed = Map.of();
+        try {
+            var snapshot = WorkerExpansionObservation.read(clients.getAdminClient(job.getClusterId()));
+            if (!snapshot.clusterUid().equals(job.getClusterUid())) throw invalid("集群身份已变更");
+            observed = snapshot.nodes().stream().collect(Collectors.toMap(WorkerExpansion.Observed::name, Function.identity()));
+            job.setError(null);
+        } catch (RuntimeException ex) {
+            // Kubernetes 异常原文可能带请求地址或凭据描述。前台只回错误类型与安全原因。
+            job.setError(ex instanceof CloudPlatformException e && "集群身份已变更".equals(e.getMsg())
+                    ? e.getMsg() : "无法读取集群节点或 kube-system 身份（" + ex.getClass().getSimpleName() + "）");
+            log.warn("工作节点观测失败 job={}", job.getJobId(), ex);
+        }
+        long now = System.currentTimeMillis();
+        Set<String> baseline = new HashSet<>(Arrays.asList(job.getBaselineUids().split(",")));
+        for (var row : rows) {
+            var node = observed.get(row.getName());
+            String next = job.getError() == null ? phase(row, node, baseline) : row.getPhase();
+            if (recheck && "TIMEOUT".equals(next)) next = "WAITING";
+            if (!"READY".equals(next) && now >= job.getDeadline()) next = "TIMEOUT";
+            row.setPhase(next);
+            if ("READY".equals(next)) row.setNodeUid(node.uid());
+            mapper.updateHost(row);
+        }
+        job.setCheckedAt(now);
+        mapper.checked(job);
+    }
+
+    static String phase(WorkerRegistration worker, WorkerExpansion.Observed node, Set<String> baseline) {
+        // Kubernetes creationTimestamp 的精度为秒；同秒的旧对象由登记时采集的 UID 基线排除。
+        if (node == null || !worker.getName().equals(node.name()) || node.uid() == null || node.uid().isBlank() ||
+                baseline.contains(node.uid()) || node.createdAt() / 1000 < worker.getStartedAt() / 1000 ||
+                !node.internalIps().contains(worker.getIp())) return "WAITING";
+        return node.ready() ? "READY" : "REGISTERED";
+    }
+
+    private static boolean terminal(WorkerRegistration row) {
+        return "READY".equals(row.getPhase()) || "CANCELLED".equals(row.getPhase());
+    }
+
+    private static List<WorkerExpansion.Status> statuses(List<WorkerRegistration> rows) {
+        return rows.stream().map(r -> new WorkerExpansion.Status(r.getJobId(), r.getClusterId(), r.getClusterUid(),
+                r.getStartedAt(), r.getCheckedAt(), r.getError(), new WorkerExpansion.Host(r.getName(), r.getIp(),
+                r.getSshUser(), r.getSshPort()), r.getPhase(), r.getNodeUid())).toList();
+    }
+
+    static boolean validName(String name) {
+        return name != null && name.length() <= 253 && Arrays.stream(name.split("\\.", -1)).allMatch(p -> LABEL.matcher(p).matches())
+                && !Set.of("all", "ungrouped", "localhost").contains(name) && !validIp(name);
+    }
+
+    static boolean validIp(String ip) {
+        if (ip == null) return false;
+        String[] parts = ip.split("\\.", -1);
+        return parts.length == 4 && Arrays.stream(parts).allMatch(p -> p.matches("0|[1-9][0-9]{0,2}") && Integer.parseInt(p) <= 255);
+    }
+
+    private static CloudPlatformException invalid(String message) {
+        return new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, message);
+    }
+}

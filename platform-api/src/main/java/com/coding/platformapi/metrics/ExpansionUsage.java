@@ -1,0 +1,129 @@
+package com.coding.platformapi.metrics;
+
+import com.coding.platformapi.metrics.model.PromResult;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.*;
+
+/** Aggregates matched historical observations, including the controller relationship at each observation. */
+public final class ExpansionUsage {
+    private ExpansionUsage() {}
+
+    public record Labels(String metric, String pod, String replicaset, @JsonProperty("job_name") String job,
+                         @JsonProperty("owner_kind") String ownerKind, @JsonProperty("owner_name") String ownerName) {}
+    public record Gap(String workload, double gap, long samples) {}
+    public record Resource(Double mean, Double peak, int samples, Long first, Long last,
+                           int missingRequest, int missingUsage, List<Gap> workloads) {}
+    public record History(long start, long end, int step, int expected, Resource cpu, Resource memory) {}
+
+    static String query(String cluster, String namespace) {
+        String scope = "cluster_name=\"" + AppMonitorQueries.literal(cluster) + "\",namespace=\""
+                + AppMonitorQueries.literal(namespace) + "\"";
+        String containers = "{" + scope + ",container!=\"\",container!=\"POD\",pod!=\"\"}";
+        List<String> parts = new ArrayList<>();
+        parts.add(tag("sum by (pod) (max by (pod,container,cpu) (rate(container_cpu_usage_seconds_total" + containers + "[5m])))", "cpu"));
+        parts.add(tag("sum by (pod) (max by (pod,container) (container_memory_working_set_bytes" + containers + "))", "memory"));
+        for (String resource : List.of("cpu", "memory")) {
+            parts.add(tag("sum by (pod) (max by (pod,container) (kube_pod_container_resource_requests{"
+                    + scope + ",resource=\"" + resource + "\"}))", resource + "Request"));
+        }
+        String selector = "{" + scope + ",owner_is_controller=\"true\"}";
+        parts.add(tag("max by (pod,owner_kind,owner_name) (kube_pod_owner" + selector + ")", "podOwner"));
+        parts.add(tag("max by (replicaset,owner_kind,owner_name) (kube_replicaset_owner" + selector + ")", "rsOwner"));
+        parts.add(tag("max by (job_name,owner_kind,owner_name) (kube_job_owner" + selector + ")", "jobOwner"));
+        return String.join(" or ", parts);
+    }
+
+    private static String tag(String expr, String metric) {
+        return AppMonitorQueries.tagged(expr, "metric", metric);
+    }
+
+    private static class Frame {
+        final Map<String, String> owners = new HashMap<>();
+        final Map<String, Map<String, Double>> series = new HashMap<>();
+
+        void accept(Labels labels, double value) {
+            String key = switch (labels.metric()) {
+                case "podOwner" -> "Pod/" + labels.pod();
+                case "rsOwner" -> "ReplicaSet/" + labels.replicaset();
+                case "jobOwner" -> "Job/" + labels.job();
+                default -> null;
+            };
+            if (key != null) {
+                if (value == 1 && labels.ownerKind() != null && labels.ownerName() != null)
+                    owners.merge(key, labels.ownerKind() + "/" + labels.ownerName(),
+                            (a, b) -> a.equals(b) ? a : "归属不明/" + key);
+            } else if (labels.pod() != null) {
+                series.computeIfAbsent(labels.metric(), ignored -> new HashMap<>()).put(labels.pod(), value);
+            }
+        }
+
+        String workload(String pod) {
+            String controller = owners.get("Pod/" + pod);
+            if (controller == null) return "未归属/" + pod;
+            return owners.getOrDefault(controller, controller);
+        }
+    }
+
+    static History aggregate(long start, long end, int step, List<PromResult<Labels>> rows) {
+        NavigableMap<Long, Frame> frames = new TreeMap<>();
+        for (var row : rows) {
+            if (row.getMetric() == null || row.getMetric().metric() == null || row.getValues() == null) continue;
+            for (var point : row.getValues()) {
+                if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) continue;
+                try {
+                    long time = (long) Double.parseDouble(point.get(0));
+                    double value = Double.parseDouble(point.get(1));
+                    if (time >= start && time <= end && Double.isFinite(value))
+                        frames.computeIfAbsent(time, ignored -> new Frame()).accept(row.getMetric(), value);
+                } catch (NumberFormatException ignored) { /* missing observation */ }
+            }
+        }
+        return new History(start, end, step, (int) ((end - start) / step) + 1,
+                summarize(frames, "cpu"), summarize(frames, "memory"));
+    }
+
+    private static Resource summarize(NavigableMap<Long, Frame> frames, String resource) {
+        DoubleSummaryStatistics totals = new DoubleSummaryStatistics();
+        Map<String, DoubleSummaryStatistics> differences = new HashMap<>();
+        int missingRequest = 0;
+        int missingUsage = 0;
+        Long first = null;
+        Long last = null;
+        for (var sample : frames.entrySet()) {
+            Frame frame = sample.getValue();
+            var used = frame.series.getOrDefault(resource, Map.of());
+            var requested = frame.series.getOrDefault(resource + "Request", Map.of());
+            // A known pod without usage makes the namespace sum a lower bound.
+            if (!used.isEmpty() && used.keySet().containsAll(requested.keySet())) {
+                totals.accept(used.values().stream().mapToDouble(Double::doubleValue).sum());
+                if (first == null) first = sample.getKey();
+                last = sample.getKey();
+            }
+            Map<String, Double> gaps = new HashMap<>();
+            Set<String> incomplete = new HashSet<>();
+            Set<String> pods = new HashSet<>(used.keySet());
+            pods.addAll(requested.keySet());
+            for (String pod : pods) {
+                String workload = frame.workload(pod);
+                if (!used.containsKey(pod)) {
+                    missingUsage++;
+                    incomplete.add(workload);
+                } else if (!requested.containsKey(pod)) {
+                    missingRequest++;
+                    incomplete.add(workload);
+                } else {
+                    gaps.merge(workload, requested.get(pod) - used.get(pod), Double::sum);
+                }
+            }
+            gaps.keySet().removeAll(incomplete);
+            gaps.forEach((name, gap) -> differences.computeIfAbsent(name, k -> new DoubleSummaryStatistics()).accept(gap));
+        }
+        var largest = differences.entrySet().stream()
+                .map(e -> new Gap(e.getKey(), e.getValue().getAverage(), e.getValue().getCount()))
+                .sorted(Comparator.<Gap>comparingDouble(g -> Math.abs(g.gap())).reversed().thenComparing(Gap::workload))
+                .limit(5).toList();
+        int count = (int) totals.getCount();
+        return new Resource(count == 0 ? null : totals.getAverage(), count == 0 ? null : totals.getMax(),
+                count, first, last, missingRequest, missingUsage, largest);
+    }
+}

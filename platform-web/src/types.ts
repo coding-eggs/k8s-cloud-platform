@@ -1660,6 +1660,18 @@ export interface K8sNode {
 }
 
 /** 节点 Drain 结果 */
+export interface NodeDrainPreview {
+  observedAt: string
+  workloads: {
+    namespace: string
+    owner: string
+    readyReplicas: number | null
+    affectedReady: number
+    readinessNote: string | null
+    pods: { name: string; emptyDir: boolean; skipReason: string | null; budget: string; action: 'EVICT' | 'SKIP' | 'PDB_BLOCK' | 'BLOCKED' | 'FORCE_DELETE' | 'UNKNOWN' }[]
+  }[]
+}
+
 export interface NodeDrainResult {
   evicted?: string[] | null
   skipped?: string[] | null

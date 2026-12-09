@@ -103,6 +103,7 @@ import type {
   NamespaceView,
   NodeAddress,
   NodeDrainResult,
+  NodeDrainPreview,
   NodeEvent,
   NodeTaint,
   PermissionGroup,
@@ -836,6 +837,8 @@ export const nodeApi = {
     http.post<never, K8sNode>('/nodes/uncordon', { clusterId, name }),
   updateLabelsTaints: (name: string, clusterId: string, body: { labels: Record<string, string>; taints: NodeTaint[] }) =>
     http.put<never, K8sNode>(`/nodes/${encodeURIComponent(name)}`, body, { params: { clusterId } }),
+  drainPreview: (payload: { clusterId: string; name: string; deleteEmptyDir: boolean; force: boolean }) =>
+    http.post<never, NodeDrainPreview>('/nodes/drain-preview', payload),
   drain: (payload: { clusterId: string; name: string; force?: boolean; deleteEmptyDir?: boolean }) =>
     http.post<never, NodeDrainResult>('/nodes/drain', payload),
   pods: (name: string, clusterId: string) =>

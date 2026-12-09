@@ -65,6 +65,9 @@ public interface NamespaceRequestMapper {
     @Select("SELECT id FROM platform_namespace_request WHERE id=#{id}")
     String submitted(String id);
 
+    @Select("SELECT * FROM platform_namespace_request WHERE id=#{id}")
+    NamespaceRequest findForComparison(String id);
+
     @Select("SELECT * FROM platform_namespace_request WHERE id=#{id} FOR UPDATE")
     NamespaceRequest lock(String id);
 

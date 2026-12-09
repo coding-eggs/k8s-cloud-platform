@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
+import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.PodDTO;
@@ -91,6 +92,10 @@ public class NodeService {
 
     public NodeDTO updateLabelsTaints(String name, String clusterId, NodeLabelTaintRequest req) {
         return nodeClient.updateLabelsTaints(name, clusterId, req);
+    }
+
+    public NodeDrainPreviewDTO preview(NodeDrainRequest req) {
+        return nodeClient.preview(req);
     }
 
     public NodeDrainResultDTO drain(NodeDrainRequest req) {

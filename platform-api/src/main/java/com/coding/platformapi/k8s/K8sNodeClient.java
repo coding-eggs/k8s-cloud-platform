@@ -5,6 +5,7 @@ import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
+import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.PodDTO;
 import com.coding.platformapi.models.NodeDrainRequest;
 import com.coding.platformapi.models.NodeLabelTaintRequest;
@@ -47,6 +48,11 @@ public class K8sNodeClient {
     public NodeDTO updateLabelsTaints(String name, String clusterId, NodeLabelTaintRequest req) {
         return gateway.exchange(HttpMethod.PUT, "/nodes/" + name, Map.of("clusterId", clusterId), req,
                 gateway.responseType(NodeDTO.class));
+    }
+
+    public NodeDrainPreviewDTO preview(NodeDrainRequest req) {
+        return gateway.exchange(HttpMethod.POST, "/nodes/drain-preview", null, req,
+                gateway.responseType(NodeDrainPreviewDTO.class));
     }
 
     /**驱逐节点 Pod（保留 DaemonSet/静态/mirror）：POST /nodes/drain */

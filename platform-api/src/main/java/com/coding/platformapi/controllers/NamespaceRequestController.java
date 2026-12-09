@@ -5,6 +5,7 @@ import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.auth.NamespaceRequest;
 import com.coding.platformapi.services.NamespaceRequestService;
+import com.coding.platformapi.metrics.ExpansionUsageService;
 import com.coding.platformapi.services.NamespaceRequestService.Recovery;
 import com.coding.platformapi.services.NamespaceRequestService.Review;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,21 @@ import java.util.List;
 @RequiredArgsConstructor
 public class NamespaceRequestController {
     private final NamespaceRequestService requests;
+    private final ExpansionUsageService usage;
+
+    @PostMapping("/usage")
+    @Auditable(action="namespace:usage",target="#allocationId")
+    public ResponseData<ExpansionUsageService.Comparison> usage(@RequestParam String allocationId,
+                                                                @RequestParam ExpansionUsageService.Part part) {
+        return new ResponseData<>(usage.tenant(allocationId, part));
+    }
+
+    @PostMapping("/review-usage")
+    @Auditable(action="namespace:review-usage",target="#requestId")
+    public ResponseData<ExpansionUsageService.Comparison> reviewUsage(@RequestParam String requestId,
+                                                                      @RequestParam ExpansionUsageService.Part part) {
+        return new ResponseData<>(usage.review(requestId, part));
+    }
 
     @PostMapping("/reminders")
     public ResponseData<List<com.coding.data.models.auth.PlatformTenantNamespace>> reminders() {

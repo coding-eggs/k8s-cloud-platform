@@ -1,0 +1,161 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.SnapshotSchedule;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.k8s.SnapshotPlan;
+import com.coding.data.models.k8s.SnapshotRun;
+import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.models.NotificationChannelOption;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class SnapshotAutomationService {
+    private final AuthContext auth;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final SnapshotAutomationMapper records;
+    private final K8sClient k8s;
+    private final VolumeSnapshotService snapshots;
+    private final NotificationChannelService notifications;
+    private final PermissionClosureService rights;
+
+    public record Request(String tenantId, String clusterId, String namespace, String pvcName, String className,
+                          String localTime, String zoneId, Integer retainCount, String channel, String id,
+                          Boolean paused, String snapshotName, String storageClassName, String accessMode, String size) {}
+    public record PlanView(String id,String pvcName,String className,String localTime,String zoneId,
+                           int retainCount,String channel,boolean paused,long nextAt) {
+        static PlanView from(SnapshotPlan p) {
+            return new PlanView(p.getId(),p.getPvcName(),p.getClassName(),p.getLocalTime(),p.getZoneId(),
+                    p.getRetainCount(),p.getChannel(),p.isPaused(),p.getNextAt());
+        }
+    }
+    public record RunView(String id,String kind,String planId,String snapshotName,String state,long dueAt,
+                          Long finishedAt,String message,boolean cleanupPending,String noticeState,String noticeError) {
+        static RunView from(SnapshotRun r) {
+            return new RunView(r.getId(),r.getKind(),r.getPlanId(),r.getSnapshotName(),r.getState(),r.getDueAt(),
+                    r.getFinishedAt(),r.getMessage(),r.isCleanupPending(),r.getNoticeState(),r.getNoticeError());
+        }
+    }
+    public record Overview(List<PlanView> plans, List<RunView> runs, List<NotificationChannelOption> channels) {}
+
+    public Overview overview(Request q) {
+        var scope = scope(q,"tenant:volumesnapshot:read");
+        return new Overview(records.plans(scope.getId()).stream().map(PlanView::from).toList(),
+                records.history(scope.getId()).stream().map(RunView::from).toList(),notifications.options(scope.getTenantId()));
+    }
+
+    public void create(Request q) {
+        var scope = scope(q,"tenant:volumesnapshot:plan");
+        if (q.retainCount()==null || q.retainCount()<1 || q.retainCount()>100) throw invalid("成功份数必须在 1 到 100 之间");
+        SnapshotSchedule schedule;
+        try {
+            schedule = new SnapshotSchedule(q.localTime(),q.zoneId());
+        } catch (RuntimeException e) {
+            throw invalid("请输入有效时间和 IANA 时区");
+        }
+        String channel = has(q.channel()) ? q.channel() : null;
+        if (channel!=null && notifications.options(scope.getTenantId()).stream().noneMatch(o -> channel.equals(o.code())))
+            throw invalid("该通知渠道不可用");
+        if (!has(q.pvcName())) throw invalid("请选择源 PVC");
+        var query = new PersistentVolumeClaimDTO();
+        query.setName(q.pvcName());
+        query.setTenantId(scope.getTenantId());
+        query.setClusterId(q.clusterId());
+        query.setNamespace(q.namespace());
+        var pvc = k8s.get(query);
+        if (pvc==null || !has(pvc.getUid()) || !"Bound".equals(pvc.getPhase())) throw invalid("需要一个已绑定的源 PVC");
+        var plan = new SnapshotPlan();
+        plan.setId(id());
+        plan.setAllocationId(scope.getId());
+        plan.setTenantId(scope.getTenantId());
+        plan.setClusterId(scope.getClusterId());
+        plan.setNamespace(scope.getNamespace());
+        plan.setOwnerName(auth.current().getUsername());
+        plan.setPlatformScope(auth.hatTenantId()==null);
+        plan.setPvcName(q.pvcName());
+        plan.setPvcUid(pvc.getUid());
+        plan.setClassName(snapshots.resolveClassFor(pvc,q.className(),q.clusterId()));
+        plan.setLocalTime(q.localTime());
+        plan.setZoneId(q.zoneId());
+        plan.setNextAt(schedule.next(System.currentTimeMillis()));
+        plan.setRetainCount(q.retainCount());
+        plan.setChannel(channel);
+        records.insertPlan(plan);
+    }
+
+    @Transactional
+    public void pause(Request q) {
+        var scope = scope(q,"tenant:volumesnapshot:plan");
+        var plan = records.lockPlan(q.id());
+        if (plan==null || !scope.getId().equals(plan.getAllocationId())) throw invalid("快照计划不存在");
+        if (q.paused()==null) throw invalid("请选择暂停或恢复");
+        if (plan.isPaused()==q.paused()) return;
+        plan.setPaused(q.paused());
+        long now=System.currentTimeMillis();
+        plan.setSkipBefore(now);
+        if (!plan.isPaused()) plan.setNextAt(new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId()).next(now));
+        records.schedule(plan);
+    }
+
+    @Transactional
+    public void verify(Request q) {
+        var scope = scope(q,"tenant:volumesnapshot:verify");
+        // Serialize verification admission with retention in this allocation.
+        if (allocations.lock(scope.getId())==null) throw invalid("空间分配已变更");
+        if (!has(q.snapshotName()) || !has(q.storageClassName()) || q.storageClassName().length()>253
+                || !Set.of("ReadWriteOnce","ReadOnlyMany","ReadWriteMany","ReadWriteOncePod").contains(Objects.toString(q.accessMode(),""))
+                || !has(q.size()) || q.size().length()>64 || !q.size().matches("[0-9]+(\\.[0-9]+)?([KMGTPE]i?|k|m|[eE][+-]?[0-9]+)?"))
+            throw invalid("请选择快照、存储类、访问模式和有效容量");
+        var snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
+        if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp()))
+            throw invalid("只有就绪且未删除的快照可以验证");
+        var run = new SnapshotRun();
+        run.setId(id());
+        run.setKind("VERIFY");
+        run.setState("PENDING");
+        run.setSnapshotName(snapshot.getName());
+        run.setSnapshotUid(snapshot.getUid());
+        run.setOwnerToken(UUID.randomUUID().toString());
+        run.setAllocationId(scope.getId());
+        run.setOwnerName(auth.current().getUsername());
+        run.setPlatformScope(auth.hatTenantId()==null);
+        run.setStorageClassName(q.storageClassName());
+        run.setSize(q.size());
+        run.setAccessMode(q.accessMode());
+        run.setDueAt(System.currentTimeMillis());
+        run.setStartedAt(run.getDueAt());
+        records.insertRun(run);
+    }
+
+    private PlatformTenantNamespace scope(Request q,String permission) {
+        String hat=auth.hatTenantId();
+        if (auth.current()==null || !has(auth.current().getUsername()) || !has(q.tenantId()) ||
+                (hat==null ? !auth.isPlatformSide() : !Objects.equals(hat,q.tenantId())))
+            throw invalid("租户身份与所选空间不匹配");
+        if (!rights.permissions(auth.current().getUsername(),hat).contains(permission))
+            throw invalid("无当前身份所需的快照权限");
+        var row = allocations.selectByTenantClusterNs(q.tenantId(),q.clusterId(),q.namespace());
+        if (row==null) throw invalid("命名空间未分配、已过期或已停止");
+        return row;
+    }
+
+    private static boolean has(String s) { return s!=null && !s.isBlank(); }
+    private static String id() { return UUID.randomUUID().toString().replace("-",""); }
+    private static CloudPlatformException invalid(String message) {
+        return new CloudPlatformException(EnumResponseType.VOLUME_SNAPSHOT_INVALID,message);
+    }
+}

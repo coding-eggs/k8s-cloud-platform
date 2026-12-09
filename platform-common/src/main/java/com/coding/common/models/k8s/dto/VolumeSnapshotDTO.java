@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class VolumeSnapshotDTO extends BaseResources {
+    private String uid;
 
     /** spec.source.persistentVolumeClaimName */
     private String sourcePvcName;

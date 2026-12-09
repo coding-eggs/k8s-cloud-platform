@@ -64,6 +64,8 @@ export const apiCodes = {
   pvcUpdate: 'tenant:pvc:update',
   /** 卷快照：读（含 capability 门控）/ 建 / 删。恢复走 pvcCreate */
   volumeSnapshotRead: 'tenant:volumesnapshot:read',
+  volumeSnapshotPlan: 'tenant:volumesnapshot:plan',
+  volumeSnapshotVerify: 'tenant:volumesnapshot:verify',
   volumeSnapshotCreate: 'tenant:volumesnapshot:create',
   volumeSnapshotDelete: 'tenant:volumesnapshot:delete',
   /** 集群 API 能力快照只读（V2026_10_07_2 起租户可读；refresh 仍独占 platform:cluster:manage） */

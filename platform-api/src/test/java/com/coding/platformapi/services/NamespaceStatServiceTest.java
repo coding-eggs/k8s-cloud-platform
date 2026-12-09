@@ -68,6 +68,16 @@ class NamespaceStatServiceTest {
         return JsonMapper.builder().build().writeValueAsString(s);
     }
 
+    @Test
+    void newAllocationCannotReceiveOldNamespaceCache() {
+        when(valueOps.get("platform:cache:ns:c1:shared")).thenReturn(json(snap("shared", 4L)));
+        when(valueOps.get("platform:cache:ns-allocation:former")).thenReturn(json(snap("shared", 5L)));
+        when(client.row("tenant-new", "c1", "shared")).thenReturn(snap("shared", 10L));
+
+        assertThat(svc.rowForAllocation("replacement", "tenant-new", "c1", "shared").getSampledAt()).isEqualTo(10L);
+        verify(client).row("tenant-new", "c1", "shared");
+    }
+
     // ==================== 端点选择：平台模式 vs 租户轨 ====================
 
     /** tenantId == null ⇒ 平台模式：调 client.platformRow（POST /namespacestats/platform/get），绝不碰租户端点。 */
