@@ -226,7 +226,7 @@ function openDrain(row: K8sNode) {
         <el-table-column label="单卡显存"><template #default="{ row }">{{ row.nominalGb }} GB</template></el-table-column>
         <el-table-column label="可调度总量 / 预估剩余"><template #default="{ row }">{{ row.allocatable ?? '—' }} / {{ row.remaining ?? '—' }} 张</template></el-table-column>
         <el-table-column label="供给节点"><template #default="{ row }">{{ row.supply.map((s: GpuSpec['supply'][number]) => s.node).join('、') }}</template></el-table-column>
-        <el-table-column label="配额能力"><template #default="{ row }">{{ row.quotaMode === 'NATIVE_KEY' ? '独立资源键' : '仅支持总量配额' }}</template></el-table-column>
+        <el-table-column label="配额能力"><template #default="{ row }">{{ row.quotaMode === 'NATIVE_KEY' ? '独立资源键' : row.supply.every((s: GpuSpec['supply'][number]) => s.resourceKey === 'nvidia.com/gpu') ? '通用键 · 分规格配额见命名空间' : '仅支持总量配额' }}</template></el-table-column>
       </el-table>
     </section>
 

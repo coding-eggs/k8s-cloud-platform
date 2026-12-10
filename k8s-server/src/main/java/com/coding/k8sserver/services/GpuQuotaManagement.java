@@ -1,0 +1,251 @@
+package com.coding.k8sserver.services;
+
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
+import com.coding.data.mapper.k8s.GpuQuotaPolicyMapper;
+import com.coding.data.models.k8s.GpuQuotaPolicy;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8score.operations.core.*;
+import io.fabric8.kubernetes.api.model.ResourceQuota;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class GpuQuotaManagement {
+    private final KubernetesClientFactory clients;
+    private final GpuQuotaLedger ledger;
+    private final GpuQuotaPolicyMapper policies;
+    private final GpuQuotaWebhookRegistration webhook;
+    private final TransactionTemplate tx;
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private record Plan(boolean nativeGuard, List<GpuQuotaLedger.Rule> rows) {}
+    private record Target(String cluster, String ns, String uid, KubernetesClient client) {}
+    private Target target(String cluster,String ns) {
+        if (cluster == null || cluster.isBlank() || ns == null || ns.length() > 63
+                || !ns.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?")) throw invalid("请选择集群和命名空间");
+        var client = clients.getAdminClient(cluster);
+        var current = client.namespaces().withName(ns).get();
+        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null)
+            throw invalid("命名空间不存在或正在删除");
+        return new Target(cluster, ns, current.getMetadata().getUid(), client);
+    }
+
+    public View read(Query query) { return view(target(query.clusterId(),query.namespace())); }
+
+    public View enableAdmission(Change change) {
+        var t = target(change.clusterId(),change.namespace());
+        tx.executeWithoutResult(status -> {
+            lockForChange(t,change);
+            webhook.install(t.cluster,t.ns,t.uid);
+        });
+        return view(t);
+    }
+
+    public View apply(Change change) {
+        var t = target(change.clusterId(),change.namespace());
+        tx.executeWithoutResult(status -> {
+            var policy = lockForChange(t,change);
+            var rules = GpuQuotaRules.observe(t.client);
+            var previous = ledger.rules(t.cluster,t.ns,t.uid);
+            boolean online = webhook.verified(t.cluster,t.ns,t.uid);
+            var desired = merge(previous,change,rules,online);
+            ledger.replace(t.cluster,t.ns,t.uid,desired);
+            boolean useNativeGuard = policy.getRevision() > 0 && stored(policy).nativeGuard()
+                    || desired.stream().anyMatch(r -> "NATIVE_KEY".equals(r.mode()));
+            if (!useNativeGuard && !online) throw invalid("通用键执行需要已验证的准入服务");
+            var plan = new Plan(useNativeGuard,desired);
+            if (policies.start(t.cluster,t.ns,t.uid,policy.getRevision(),JSON.writeValueAsString(plan)) != 1)
+                throw invalid("额度版本已变更，请刷新后重试");
+        });
+        synchronize(t);
+        return view(t);
+    }
+
+    static List<GpuQuotaLedger.Rule> merge(List<GpuQuotaLedger.Rule> previous, Change change,
+                                          GpuQuotaRules rules, boolean online) {
+        var limits = change.limits() == null ? Map.<String,java.math.BigDecimal>of() : change.limits();
+        var revoke = change.revoke() == null ? List.<String>of() : change.revoke();
+        if (limits.isEmpty() && revoke.isEmpty()) throw invalid("请提交至少一项额度变更");
+        var desired = new TreeMap<String,GpuQuotaLedger.Rule>();
+        previous.forEach(row -> desired.put(row.specId(),row));
+        for (String id : revoke) {
+            if (id == null || limits.containsKey(id) || desired.remove(id) == null) throw invalid("无效或重复的撤销项：" + id);
+        }
+        var modes = rules.modes(online);
+        limits.forEach((id,hard) -> {
+            String mode = modes.get(id);
+            if (mode == null || "TOTAL_ONLY".equals(mode)) throw invalid("该规格尚不具备分项执行能力：" + id);
+            long cards;
+            try {
+                if (hard == null || hard.signum() < 0) throw invalid("额度必须为非负整数张数");
+                cards = hard.longValueExact();
+            } catch (ArithmeticException e) {
+                throw invalid("额度必须为可表示的非负整数张数");
+            }
+            desired.put(id,new GpuQuotaLedger.Rule(id,rules.resourceKeys().get(id),rules.selectors(id),cards,mode));
+        });
+        verifyMappings(desired.values(),rules,online);
+        return List.copyOf(desired.values());
+    }
+
+    private static void verifyMappings(Collection<GpuQuotaLedger.Rule> desired,GpuQuotaRules rules,boolean online) {
+        var modes = rules.modes(online);
+        for (var row : desired) {
+            if (!Objects.equals(modes.get(row.specId()),row.mode())
+                    || !Objects.equals(rules.resourceKeys().get(row.specId()),row.resourceKey())
+                    || !Set.copyOf(row.selectors()).equals(Set.copyOf(rules.selectors(row.specId()))))
+                throw invalid("节点映射或准入能力已变化，请重新确认规格：" + row.specId());
+        }
+    }
+
+    private GpuQuotaPolicy lockForChange(Target t,Change change) {
+        if (!t.uid.equals(change.namespaceUid()) || change.revision() == null) throw invalid("请刷新命名空间身份和额度版本");
+        policies.ensure(t.cluster,t.ns,t.uid);
+        var policy = policies.lock(t.cluster,t.ns);
+        if (!t.uid.equals(target(t.cluster,t.ns).uid)) throw invalid("命名空间身份已变更");
+        if (!t.uid.equals(policy.getNamespaceUid())) {
+            policies.reset(t.cluster,t.ns,policy.getNamespaceUid(),t.uid);
+            policy = policies.lock(t.cluster,t.ns);
+        }
+        if (policy.getRevision() != change.revision()) throw invalid("额度版本已变更，请刷新后重试");
+        return policy;
+    }
+
+    private static Map<String,Long> approved(List<GpuQuotaLedger.Rule> rows) {
+        var limits = new TreeMap<String,Long>();
+        rows.forEach(r -> limits.put(r.specId(),r.hard()));
+        return limits;
+    }
+
+    private void synchronize(Target t) {
+        tx.executeWithoutResult(status -> {
+            var policy = policies.lock(t.cluster,t.ns);
+            if (policy == null || !t.uid.equals(policy.getNamespaceUid()) || policy.getRevision() == 0) return;
+            try {
+                var rules = GpuQuotaRules.observe(t.client);
+                var plan = stored(policy);
+                var rows = plan.rows();
+                boolean needsWebhook = !plan.nativeGuard() || rows.stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
+                try {
+                    if (needsWebhook && !webhook.verified(t.cluster,t.ns,t.uid)) throw invalid("配额准入探针未通过");
+                    verifyMappings(rows,rules,true);
+                } catch (IllegalArgumentException lostCapability) {
+                    // Keep running Pods; suspend new allocations until the desired mappings can be verified again.
+                    GpuNativeQuota.apply(t.client,t.ns,t.uid,rules.hardLimits(Map.of()));
+                    if (plan.nativeGuard()) GpuNativeGuard.apply(t.client,t.ns,t.uid,rules,Map.of());
+                    throw lostCapability;
+                }
+                var approved = approved(rows);
+                var hard = rules.hardLimits(approved);
+                GpuNativeQuota.apply(t.client,t.ns,t.uid,hard);
+                if (plan.nativeGuard()) GpuNativeGuard.apply(t.client,t.ns,t.uid,rules,approved);
+                boolean ready = GpuNativeQuota.effective(t.client,t.ns,t.uid,hard)
+                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,approved));
+                policies.finish(t.cluster,t.ns,t.uid,policy.getRevision(),ready ? "READY" : "PENDING",
+                        ready ? null : "等待 API Server 确认配额和准入策略生效");
+            } catch (RuntimeException error) {
+                log.warn("GPU quota synchronization {}/{} revision {}",t.cluster,t.ns,policy.getRevision(),error);
+                policies.finish(t.cluster,t.ns,t.uid,policy.getRevision(),"PENDING",reason(error));
+            }
+        });
+    }
+
+    private static Plan stored(GpuQuotaPolicy policy) {
+        return JSON.readValue(policy.getDesiredJson(),Plan.class);
+    }
+
+    @Scheduled(fixedDelayString="${platform.gpu.quota.policy-retry-ms:60000}", initialDelayString="${platform.gpu.quota.initial-delay-ms:30000}")
+    public void retry() {
+        for (var policy : policies.managed()) {
+            try {
+                String cluster = policy.getClusterId();
+                String ns = policy.getNamespaceName();
+                var client = clients.getAdminClient(cluster);
+                var current = client.namespaces().withName(ns).get();
+                if (current == null || !policy.getNamespaceUid().equals(current.getMetadata().getUid())) {
+                    policies.retire(cluster,ns,policy.getNamespaceUid(),policy.getRevision());
+                } else if (current.getMetadata().getDeletionTimestamp() == null) {
+                    synchronize(new Target(cluster,ns,policy.getNamespaceUid(),client));
+                }
+            } catch (RuntimeException e) {
+                log.warn("GPU quota retry {}/{}: {}",policy.getClusterId(),policy.getNamespaceName(),reason(e));
+            }
+        }
+    }
+
+    private View view(Target t) {
+        var policy = policies.find(t.cluster,t.ns);
+        boolean managed = policy != null && t.uid.equals(policy.getNamespaceUid()) && policy.getRevision() > 0;
+        long revision = managed ? policy.getRevision() : 0;
+        var rules = GpuQuotaRules.observe(t.client);
+        boolean online = webhook.verified(t.cluster,t.ns,t.uid);
+        var modes = rules.modes(online);
+        var plan = managed ? stored(policy) : new Plan(false,List.of());
+        var desired = plan.rows();
+        var quotas = t.client.resourceQuotas().inNamespace(t.ns).list().getItems();
+        ResourceQuota nativeQuota = null;
+        var totals = new TreeMap<String,Long>();
+        for (var quota : quotas) {
+            if (GpuNativeQuota.NAME.equals(quota.getMetadata().getName())) nativeQuota = quota;
+            if (quota.getSpec() == null || !quota.getSpec().getScopes().isEmpty() || quota.getSpec().getScopeSelector() != null) continue;
+            var total = quota.getSpec().getHard().get("requests.nvidia.com/gpu");
+            if (total != null) totals.put(quota.getMetadata().getName(),total.getNumericalAmount().longValueExact());
+        }
+        var usage = new HashMap<String,Long>();
+        var state = managed ? "PENDING" : "UNMANAGED";
+        String message = managed ? policy.getMessage() : null;
+        if (managed) {
+            try {
+                ledger.list(t.cluster,t.ns,t.uid).forEach(v -> usage.put(v.rule().specId(),v.used()));
+                verifyMappings(desired,rules,online);
+                var limits = approved(desired);
+                if ((plan.nativeGuard() || online) && GpuNativeQuota.effective(t.client,t.ns,t.uid,rules.hardLimits(limits))
+                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,limits))
+                        && desired.stream().allMatch(r -> usage.containsKey(r.specId()) && (r.hard() == 0 || usage.get(r.specId()) <= r.hard()))) {
+                    state = "EFFECTIVE";
+                    message = null;
+                } else if (message == null) message = "等待集群确认目标额度";
+            } catch (RuntimeException e) {
+                state = "ERROR";
+                message = reason(e);
+            }
+            if (!"EFFECTIVE".equals(state) && "READY".equals(policy.getStatus()))
+                policies.finish(t.cluster,t.ns,t.uid,revision,"PENDING",message);
+        }
+        var byId = new TreeMap<String,GpuQuotaLedger.Rule>();
+        desired.forEach(r -> byId.put(r.specId(),r));
+        var ids = new TreeSet<>(modes.keySet());
+        ids.addAll(byId.keySet());
+        var rows = new ArrayList<Row>();
+        for (String id : ids) {
+            var row = byId.get(id);
+            var key = row == null ? rules.resourceKeys().get(id) : row.resourceKey();
+            var mode = modes.getOrDefault(id,"UNAVAILABLE");
+            Long hard = row == null ? null : row.hard();
+            Long used = row == null ? usage.get(id) : "NATIVE_KEY".equals(row.mode()) ? GpuNativeQuota.used(nativeQuota,key) : usage.get(id);
+            Long remaining = "EFFECTIVE".equals(state) && hard != null && used != null ? Math.max(0L,hard-used) : null;
+            rows.add(new Row(id,key,mode,hard,used,remaining,rules.selectors(id)));
+        }
+        var latest = policies.find(t.cluster,t.ns);
+        long currentRevision = latest != null && t.uid.equals(latest.getNamespaceUid()) ? latest.getRevision() : 0;
+        if (currentRevision != revision || !t.uid.equals(target(t.cluster,t.ns).uid))
+            throw invalid("读取期间命名空间或额度版本已变更，请刷新");
+        return new View(t.uid,revision,state,message,online,rows,totals);
+    }
+
+    private static String reason(RuntimeException e) {
+        String message = e instanceof IllegalArgumentException || e instanceof IllegalStateException ? e.getMessage() : null;
+        if (message == null) return "无法验证集群配额，请检查控制面权限、连接和服务日志";
+        return message.substring(0,Math.min(500,message.length()));
+    }
+
+    private static IllegalArgumentException invalid(String reason) { return new IllegalArgumentException(reason); }
+}

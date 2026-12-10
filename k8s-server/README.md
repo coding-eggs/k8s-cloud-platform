@@ -272,3 +272,68 @@ mvn -pl k8s-server test
 9. **HTTP 状态码语义**：认证/授权失败由过滤器链返回 `{code, msg, data}` JSON 形态的 401/403（不进 `@ControllerAdvice`）；业务异常走 `GlobalExceptionHandler` 返回 `ResponseData`。`platform-api` 的 `K8sServerGateway` 刻意不用 `retrieve()`，而是统一读 body 的 `code`。
 10. **不要恢复联调端点**：`TestController` 里曾经的 `GET /test`（把整个 JWT 打到 stdout）与授权码 `println` 已删除，仅保留 `/callback` 占位。新增任何 handler 都受 §8.2 约束。
 11. **命名空间保护名单不在本模块**：`platform.namespace.protected-namespaces` 是 `platform-api` 的配置（业务规则）。本模块对系统命名空间**不做**特殊处理。
+
+## GPU 分规格准入部署
+
+受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、创建和更新 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
+
+### 服务端与集群身份
+
+向各 kube-apiserver 提供可达的 k8s-server HTTPS 地址。可单独部署同版本 k8s-server 回调副本，共用平台数据库和集群访问配置。TLS 直接终止于该副本的 Servlet 容器。负载均衡可用四层透传。为各集群签发独立的 clientAuth 客户端证书。回调凭据是客户端证书及私钥，私钥由目标集群的控制平面持有。
+
+在执行注册的 k8s-server 及所有回调副本挂载相同的 Spring 配置。集群 ID 与平台登记值一致，可以用 `openssl x509 -in apiserver-client.pem -noout -fingerprint -sha256` 读取叶子证书指纹。
+
+```yaml
+platform:
+  gpu:
+    admission:
+      base-url: https://gpu-admission.example.org:8443
+      ca-bundle: ${GPU_ADMISSION_CA_BUNDLE:}
+      client-sha256:
+        cluster-west: ${GPU_ADMISSION_WEST_CERT_SHA256}
+        cluster-east: ${GPU_ADMISSION_EAST_CERT_SHA256}
+```
+
+`ca-bundle` 是回调服务端证书 CA 链的 PEM 文件整体 Base64，省略时 kube-apiserver 用系统根验证。回调副本的 TLS 连接器可用以下 Spring Boot 配置。服务端证书的 DNS SAN 包含 `gpu-admission.example.org`，信任库包含给各集群签发回调客户端证书的 CA。
+
+```yaml
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    key-store: file:/run/tls/webhook-server.p12
+    key-store-password: ${GPU_TLS_KEYSTORE_PASSWORD}
+    key-store-type: PKCS12
+    trust-store: file:/run/tls/webhook-client-ca.p12
+    trust-store-password: ${GPU_TLS_TRUSTSTORE_PASSWORD}
+    trust-store-type: PKCS12
+    client-auth: need
+```
+
+在目标集群每一台 kube-apiserver 加载的 `--admission-control-config-file` 中合并以下插件配置。该 kubeconfig 的用户名按 webhook URL 的 host 和显式端口匹配，客户端证书和私钥均使用 apiserver 容器可读的挂载路径。同集群多个 apiserver 可各用一张专用证书，指纹用逗号分隔列在该集群配置项下。轮换时先在全部回调副本同时信任新旧 CA、登记新旧指纹，再滚动替换各控制平面的凭证。逐台通过各自 API endpoint 验证 dry-run 已到达回调，最后移除旧指纹与旧 CA。经集群负载均衡发起的一次验证只证明命中该请求的 apiserver 已生效。[Kubernetes API server 身份认证](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#authenticate-apiservers)
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: ValidatingAdmissionWebhook
+    configuration:
+      apiVersion: apiserver.config.k8s.io/v1
+      kind: WebhookAdmissionConfiguration
+      kubeConfigFile: /etc/kubernetes/gpu-webhook-client.yaml
+---
+# /etc/kubernetes/gpu-webhook-client.yaml
+apiVersion: v1
+kind: Config
+users:
+  - name: gpu-admission.example.org:8443
+    user:
+      client-certificate: /etc/kubernetes/pki/gpu-webhook-client.crt
+      client-key: /etc/kubernetes/pki/gpu-webhook-client.key
+```
+
+### 生效核验与故障行为
+
+平台注册后读回并比对完整 webhook 规则，随后通过目标集群发起带随机名称的 GPU dry-run Pod。只有指定 webhook 拒绝该探针并原样返回随机挑战，才记为已验证。配置尚未传播、CA 或客户端指纹不匹配、无权创建探针、其他准入策略先行拒绝时，均应检查错误并重试注册或核验。探针不创建 Pod、不预占额度。服务端地址、证书或 CA 轮换后重新核验各受管命名空间。
+
+受管命名空间内，扩展资源或设备 claim 的 Pod 会在所有 mutation 完成后接受验证，覆盖直接创建、控制器创建及更新。API server 在回调失败时拒绝匹配的请求。普通 CPU/内存 Pod 在 API server 本地完成匹配，可继续创建并由默认调度器调度。平台信任经 API server 认证的 `system:kube-scheduler` 按最终硬约束绑定已获准的 Pod。其他身份提交的 Pod binding 由 webhook 检查。集群 RBAC 应将调度器的 impersonate 权限和 webhook 配置修改权限限定于受信控制平面。

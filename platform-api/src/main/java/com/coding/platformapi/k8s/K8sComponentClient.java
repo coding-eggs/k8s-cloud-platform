@@ -1,6 +1,7 @@
 package com.coding.platformapi.k8s;
 
 import com.coding.common.models.k8s.dto.GpuValidationView;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -115,6 +116,21 @@ public class K8sComponentClient {
     public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
                 null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
+    public GpuNamespaceQuota.View gpuQuotas(GpuNamespaceQuota.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas", null, query,
+                gateway.responseType(GpuNamespaceQuota.View.class));
+    }
+
+    public GpuNamespaceQuota.View applyGpuQuotas(GpuNamespaceQuota.Change change) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/apply", null, change,
+                gateway.responseType(GpuNamespaceQuota.View.class));
+    }
+
+    public GpuNamespaceQuota.View enableGpuQuotaAdmission(GpuNamespaceQuota.Change change) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/enable-admission", null, change,
+                gateway.responseType(GpuNamespaceQuota.View.class));
     }
 
     public List<GpuValidationView> gpuValidations(GpuValidationView.Query query) {

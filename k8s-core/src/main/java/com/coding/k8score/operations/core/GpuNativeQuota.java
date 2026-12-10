@@ -1,0 +1,98 @@
+package com.coding.k8score.operations.core;
+
+import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.*;
+
+/** A dedicated, namespace-owned quota. The legacy/default quota still applies independently. */
+public final class GpuNativeQuota {
+    public static final String NAME = "platform-gpu-spec-quota";
+    static final String OWNER = "platform.coding.com/gpu-quota-namespace-uid";
+    private static final String MANAGED_KEYS = "platform.coding.com/gpu-quota-keys";
+    private GpuNativeQuota() {}
+
+    static void checkNamespace(KubernetesClient client, String ns, String uid) {
+        var namespace = client.namespaces().withName(ns).get();
+        if (uid == null || namespace == null || !uid.equals(namespace.getMetadata().getUid())
+                || namespace.getMetadata().getDeletionTimestamp() != null)
+            throw new IllegalStateException("GPU 配额的命名空间身份不匹配或已进入删除流程");
+    }
+
+    static void checkOwner(HasMetadata obj, String ns, String uid) {
+        if (!uid.equals(obj.getMetadata().getAnnotations().get(OWNER))
+                || obj.getMetadata().getOwnerReferences().stream().noneMatch(o -> "v1".equals(o.getApiVersion())
+                && "Namespace".equals(o.getKind()) && ns.equals(o.getName()) && uid.equals(o.getUid())))
+            throw new IllegalStateException("GPU 配额对象已有其他所有者：" + obj.getMetadata().getName());
+    }
+
+    static OwnerReference owner(String ns, String uid) {
+        return new OwnerReferenceBuilder().withApiVersion("v1").withKind("Namespace").withName(ns).withUid(uid).build();
+    }
+
+    public static ResourceQuota read(KubernetesClient client,String ns) {
+        return client.resourceQuotas().inNamespace(ns).withName(NAME).get();
+    }
+
+    public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard) {
+        checkNamespace(client,ns,uid);
+        var live = read(client,ns);
+        var next = desired(live,ns,uid,hard);
+        var api = client.resourceQuotas().inNamespace(ns);
+        if (live == null) return api.resource(next).create();
+        if (next.equals(live)) return live;
+        return api.resource(next).lockResourceVersion(live.getMetadata().getResourceVersion()).update();
+    }
+
+    static ResourceQuota desired(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
+        ResourceQuota next;
+        if (live == null) next = new ResourceQuotaBuilder().withNewMetadata().withName(NAME).withNamespace(ns)
+                .addToOwnerReferences(owner(ns,uid)).addToAnnotations(OWNER,uid).endMetadata().withNewSpec().endSpec().build();
+        else {
+            checkOwner(live,ns,uid);
+            if (live.getSpec() == null || !live.getSpec().getScopes().isEmpty() || live.getSpec().getScopeSelector() != null)
+                throw new IllegalStateException("GPU 配额不可使用选择性 scope");
+            next = new ResourceQuotaBuilder(live).build();
+        }
+        var values = new TreeMap<>(next.getSpec().getHard());
+        var managed = new TreeSet<String>();
+        String previous = next.getMetadata().getAnnotations().get(MANAGED_KEYS);
+        if (previous != null && !previous.isBlank()) managed.addAll(Arrays.asList(previous.split(",")));
+        managed.addAll(hard.keySet());
+        for (String key : managed) {
+            Long limit = hard.getOrDefault(key,0L);
+            if (!key.startsWith("requests.") || !key.contains("/") || limit == null || limit < 0)
+                throw new IllegalArgumentException("无效的 GPU ResourceQuota 键或上限：" + key);
+            values.put(key,new Quantity(limit.toString()));
+        }
+        next.getSpec().setHard(values);
+        next.getMetadata().getAnnotations().put(MANAGED_KEYS,String.join(",",managed));
+        return next;
+    }
+
+    public static boolean effective(KubernetesClient client,String ns,String uid,Map<String,Long> hard) {
+        checkNamespace(client,ns,uid);
+        return effective(read(client,ns),ns,uid,hard);
+    }
+
+    static boolean effective(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
+        if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) return false;
+        var expected = desired(live,ns,uid,hard);
+        String keys = expected.getMetadata().getAnnotations().get(MANAGED_KEYS);
+        for (String key : keys.split(",")) {
+            var value = expected.getSpec().getHard().get(key);
+            if (!same(value,live.getSpec().getHard().get(key)) || !same(value,live.getStatus().getHard().get(key))
+                    || live.getStatus().getUsed().get(key) == null) return false;
+        }
+        return true;
+    }
+
+    private static boolean same(Quantity a,Quantity b) {
+        return a != null && b != null && a.getNumericalAmount().compareTo(b.getNumericalAmount()) == 0;
+    }
+
+    public static Long used(ResourceQuota live,String resourceKey) {
+        if (live == null || live.getStatus() == null) return null;
+        var amount = live.getStatus().getUsed().get("requests." + resourceKey);
+        return amount == null ? null : amount.getNumericalAmount().longValueExact();
+    }
+}
