@@ -85,6 +85,24 @@ public class ClusterComponentService {
         return cache.get(KEY_PREFIX + clusterId, TTL, LIST_TYPE, () -> probe(clusterId));
     }
 
+    /** Only the platform component panel reads cluster-wide GPU node and Helm ownership evidence. */
+    public List<ComponentStatusDTO> adminStatus(String clusterId) {
+        var rows = new ArrayList<>(status(clusterId));
+        for (int i = 0; i < rows.size(); i++) {
+            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(rows.get(i).getCode())) continue;
+            var gpu = new ComponentStatusDTO();
+            org.springframework.beans.BeanUtils.copyProperties(rows.get(i), gpu);
+            try {
+                GpuComponent.project(gpu, client.gpuPreflight(clusterId));
+            } catch (RuntimeException unavailable) {
+                log.warn("GPU 预检不可用，集群 {}: {}", clusterId, unavailable.getMessage());
+                GpuComponent.project(gpu, null);
+            }
+            rows.set(i, gpu);
+        }
+        return rows;
+    }
+
     /**
      * flags 投影：功能 code → 能不能用 + 一句话原因，**不含版本/命名空间/detail**。
      * <p>判定口径：该功能依赖的组件<b>全部</b>处于 {@link #HEALTHY} 才算可用。
@@ -93,6 +111,7 @@ public class ClusterComponentService {
         List<ComponentStatusDTO> all = status(clusterId);
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
         for (String feature : catalog.featureCodes()) {
+            if ("gpu-operator-management".equals(feature)) continue; // administrator-only lifecycle
             List<ComponentDef> deps = catalog.componentsOf(feature);
             List<String> missing = deps.stream()
                     .filter(d -> !HEALTHY.equals(stateOf(all, d.code())))
@@ -700,7 +719,7 @@ public class ClusterComponentService {
         // capability 列为空 = 未探测（既有口径）—— 不猜"没装"。这是**全局**判据：
         // 它对将来可能出现的"只有工作负载判据"的组件同样成立，否则同一集群里会出现
         // 一半"未探测"、一半"没装"的自相矛盾（spec §3.2）。
-        if (groups.isEmpty()) {
+        if ("gpu-operator".equals(def.code()) || groups.isEmpty()) {
             s.setState(UNKNOWN);
             s.setDetail("尚未探测集群 API 能力");
             return s;

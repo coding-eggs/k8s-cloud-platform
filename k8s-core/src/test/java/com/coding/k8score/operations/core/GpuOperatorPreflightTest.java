@@ -1,0 +1,180 @@
+package com.coding.k8score.operations.core;
+
+import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
+import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.api.model.apps.*;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class GpuOperatorPreflightTest {
+    private static final String NS = "gpu-operator";
+    private static final String RELEASE = "platform-gpu-operator";
+    private static final String IMAGE = "nvcr.io/nvidia/gpu-operator:v26.7.3";
+    private final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+    private final CoreV1NodeOperations nodes = mock(CoreV1NodeOperations.class);
+
+    @org.junit.jupiter.api.BeforeEach
+    @SuppressWarnings("rawtypes")
+    void fabric8Operations() {
+        for (var mixed : List.of(client.apps().deployments(), client.apps().daemonSets(), client.pods())) {
+            doReturn(mock(io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation.class)).when(mixed).inAnyNamespace();
+        }
+        var secrets = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var mixedSecrets = client.secrets();
+        doReturn(secrets).when(mixedSecrets).inNamespace(NS);
+        doReturn(secrets).when(secrets).withLabels(Map.of("owner", "helm", "name", RELEASE));
+        var namespace = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        var namespaces = client.namespaces();
+        doReturn(namespace).when(namespaces).withName(NS);
+        var reviews = client.authorization().v1().selfSubjectAccessReview();
+        when(reviews.create(any())).thenReturn(new io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder()
+                .withNewStatus().withAllowed(true).endStatus().build());
+    }
+
+    private ObjectMetaBuilder metadata(String ns, String name) {
+        return new ObjectMetaBuilder().withNamespace(ns).withName(name)
+                .addToLabels("app.kubernetes.io/managed-by", "Helm")
+                .addToAnnotations("meta.helm.sh/release-name", RELEASE)
+                .addToAnnotations("meta.helm.sh/release-namespace", NS);
+    }
+
+    private Deployment controller(String ns) {
+        return new DeploymentBuilder().withMetadata(metadata(ns, "gpu-operator").withGeneration(4L).build())
+                .withNewSpec().withReplicas(1).withNewTemplate().withNewSpec().addNewContainer()
+                .withName("gpu-operator").withImage(IMAGE).endContainer().endSpec().endTemplate().endSpec()
+                .withNewStatus().withObservedGeneration(4L).withAvailableReplicas(1).withUpdatedReplicas(1)
+                .withReadyReplicas(1).endStatus().build();
+    }
+
+    private Secret revision(int version, String cluster) {
+        return new SecretBuilder().withType("helm.sh/release.v1")
+                .withMetadata(metadata(NS, "sh.helm.release.v1." + RELEASE + ".v" + version)
+                        .addToLabels(Map.of("owner", "helm", "name", RELEASE, "version", Integer.toString(version),
+                                "platform.coding/managed", "true", "platform.coding/component", NS,
+                                "platform.coding/cluster", cluster)).build()).build();
+    }
+
+    private void workloads(List<Deployment> deployments, List<DaemonSet> daemonSets, List<Secret> revisions) {
+        when(client.apps().deployments().inAnyNamespace().list()).thenReturn(new DeploymentListBuilder().withItems(deployments).build());
+        when(client.apps().daemonSets().inAnyNamespace().list()).thenReturn(new DaemonSetListBuilder().withItems(daemonSets).build());
+        when(client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list())
+                .thenReturn(new SecretListBuilder().withItems(revisions).build());
+        when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().build());
+        when(client.namespaces().withName(NS).get()).thenReturn(null);
+    }
+
+    @Test void platformReleaseRequiresLatestRevisionInThisCluster() {
+        workloads(List.of(controller(NS)), List.of(), List.of(revision(1, "target"), revision(2, "elsewhere")));
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getOperatorOwnership()).isEqualTo("EXTERNAL");
+        assertThat(result.getReleaseOwnership()).isEqualTo("EXTERNAL");
+        assertThat(result.getControllers().getFirst().getVersion()).isEqualTo("v26.7.3");
+        assertThat(result.getControllers().getFirst().getReady()).isTrue();
+    }
+
+    @Test void customNamespaceControllerAndStandalonePluginProtectExistingStack() {
+        var plugin = new DaemonSetBuilder().withMetadata(metadata("external", "devices").build())
+                .withNewSpec().withNewTemplate().withNewSpec().addNewContainer()
+                .withName("device-plugin").withImage("registry.local/k8s-device-plugin:v0.17.0")
+                .endContainer().endSpec().endTemplate().endSpec().build();
+        workloads(List.of(controller("external")), List.of(plugin), List.of());
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getOperatorOwnership()).isEqualTo("EXTERNAL");
+        assertThat(result.getStandalonePlugins()).anyMatch(s -> s.contains("external/devices"));
+        assertThat(result.getPluginState()).isEqualTo("EXTERNAL");
+    }
+
+    @Test void distinguishesBundledAndExternalNfdAndHandlesCpuOnly() {
+        var nfd = new DaemonSetBuilder().withMetadata(metadata(NS, "nfd-worker").build())
+                .withNewSpec().withNewTemplate().withNewSpec().addNewContainer()
+                .withName("worker").withImage("registry.k8s.io/nfd/node-feature-discovery:v0.17.0")
+                .endContainer().endSpec().endTemplate().endSpec().build();
+        workloads(List.of(controller(NS)), List.of(nfd), List.of(revision(1, "target")));
+        var probe = new GpuOperatorPreflight(client, nodes);
+        var result = probe.inspect("target");
+        assertThat(result.getNfdOwnership()).isEqualTo("PLATFORM");
+        assertThat(result.getOperatorOwnership()).isEqualTo("PLATFORM");
+        assertThat(result.getDiscoveredGpuNodes()).isZero();
+        assertThat(result.getReportedGpuNodes()).isZero();
+        var other = new DaemonSetBuilder(nfd).editMetadata().withNamespace("other").endMetadata().build();
+        workloads(List.of(controller(NS)), List.of(nfd, other), List.of(revision(1, "target")));
+        var coexist = probe.inspect("target");
+        assertThat(coexist.getNfdOwnership()).isEqualTo("EXTERNAL");
+        assertThat(coexist.getBundledNfdPresent()).isTrue();
+    }
+
+    @Test void readFailuresStayUnknownAndPreserveIndependentFindings() {
+        workloads(List.of(), List.of(), List.of());
+        when(client.apps().deployments().inAnyNamespace().list()).thenThrow(new KubernetesClientException("denied", 403, null));
+        when(nodes.list(null, null)).thenThrow(new KubernetesClientException("denied", 403, null));
+        when(client.namespaces().withName(NS).get()).thenReturn(new NamespaceBuilder().withNewMetadata()
+                .addToLabels("pod-security.kubernetes.io/enforce", "restricted").endMetadata().build());
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getOperatorOwnership()).isEqualTo("UNKNOWN");
+        assertThat(result.getDiscoveredGpuNodes()).isNull();
+        assertThat(result.getUnknownScopes()).anyMatch(s -> s.contains("deployments") && s.contains("403"));
+        assertThat(result.getNamespacePolicy()).isEqualTo("RESTRICTED");
+    }
+
+    @Test void deniedRepresentativePermissionIncludesVerbAndScope() {
+        workloads(List.of(), List.of(), List.of());
+        var reviews = client.authorization().v1().selfSubjectAccessReview();
+        when(reviews.create(any())).thenAnswer(call -> {
+            var submitted = (io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview) call.getArgument(0);
+            var attr = submitted.getSpec().getResourceAttributes();
+            return new io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder()
+                    .withNewStatus().withAllowed(!"clusterroles".equals(attr.getResource()))
+                    .endStatus().build();
+        });
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getPrerequisitesAccess()).isEqualTo("DENIED");
+        assertThat(result.getMissingPermissions()).hasSize(2).allMatch(p -> p.contains("clusterroles"));
+    }
+
+    @Test void failedPlatformRolloutDoesNotConfuseOwnedPluginWithStandalonePlugin() {
+        var controller = new DeploymentBuilder(controller(NS)).editStatus().withReadyReplicas(0).endStatus().build();
+        var plugin = new DaemonSetBuilder().withMetadata(metadata(NS, "nvidia-device-plugin-daemonset")
+                .withUid("device-plugin-uid").addNewOwnerReference().withKind("ClusterPolicy")
+                .withName("cluster-policy").withUid("policy-uid").withApiVersion("nvidia.com/v1")
+                .withController(true).endOwnerReference().build()).withNewSpec().withNewTemplate().withNewSpec()
+                .addNewContainer().withName("nvidia-device-plugin-ctr").withImage("nvcr.io/nvidia/k8s-device-plugin:v0.20.2")
+                .endContainer().endSpec().endTemplate().endSpec().build();
+        var pod = new PodBuilder().withNewMetadata().withName("plugin-1").withNamespace(NS)
+                .addNewOwnerReference().withKind("DaemonSet").withUid("device-plugin-uid")
+                .withName("nvidia-device-plugin-daemonset").withController(true).endOwnerReference().endMetadata()
+                .withSpec(plugin.getSpec().getTemplate().getSpec()).build();
+        workloads(List.of(controller), List.of(plugin), List.of(revision(1, "target")));
+        when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().withItems(pod).build());
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getOperatorOwnership()).isEqualTo("PLATFORM");
+        assertThat(result.getControllers().getFirst().getReady()).isFalse();
+        assertThat(result.getPluginState()).isEqualTo("ABSENT");
+    }
+
+    @Test void reportsNodeLevelRuntimeAndDriverEvidenceWithoutChangingOtherPools() {
+        workloads(List.of(), List.of(), List.of());
+        var converter = new CoreV1NodeConverter();
+        NodeDTO rtx = converter.revert(new NodeBuilder().withNewMetadata().withName("rtx")
+                .addToLabels("nvidia.com/gpu.product", "NVIDIA-GeForce-RTX-4090")
+                .addToLabels("nvidia.com/gpu.deploy.driver", "pre-installed").endMetadata()
+                .withNewStatus().withNewNodeInfo().withContainerRuntimeVersion("containerd://2.2.1")
+                .endNodeInfo().addToCapacity("nvidia.com/gpu", new Quantity("2")).endStatus().build());
+        NodeDTO a100 = converter.revert(new NodeBuilder().withNewMetadata().withName("a100")
+                .addToLabels("nvidia.com/gpu.product", "NVIDIA-A100").endMetadata().build());
+        when(nodes.list(null, null)).thenReturn(List.of(rtx, a100));
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getDiscoveredGpuNodes()).isEqualTo(2);
+        assertThat(result.getReportedGpuNodes()).isEqualTo(1);
+        assertThat(result.getNodes().getFirst().getDriver().getObserved()).isEqualTo("EXTERNAL");
+        assertThat(result.getNodes().getFirst().getRuntime()).isEqualTo("containerd://2.2.1");
+        assertThat(result.getNodes().getLast().getDriver().getObserved()).isEqualTo("UNKNOWN");
+    }
+}

@@ -32,6 +32,7 @@ import type {
   K8sClusterCapability,
   K8sClusterOption,
   K8sClusterOverview,
+  K8sComponentAction,
   K8sComponentFlag,
   K8sComponentOperation,
   K8sComponentStatus,
@@ -202,7 +203,7 @@ export const clusterApi = {
   componentApply: (payload: {
     clusterId: string
     componentCode: string
-    action: 'INSTALL' | 'UPGRADE'
+    action: K8sComponentAction
     targetVersion?: string
     editableValues?: Record<string, unknown>
     /** 平台告警回调地址（仅 platformAlerting 的组件；clusterId 由后端拼） */

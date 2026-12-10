@@ -111,6 +111,11 @@ public class K8sComponentClient {
         return Boolean.TRUE.equals(ok);
     }
 
+    public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
+        return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
+                null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
     /** 内置 chart 的镜像清单（k8s-server 遍历它自己的 chart 目录）。 */
     public List<com.coding.common.models.k8s.dto.ImageListItemDTO> listImages(
             String clusterId, String imageRegistryHost, String imageRegistryProject) {

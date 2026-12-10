@@ -1096,7 +1096,50 @@ export interface K8sComponentRelease {
   primary: boolean
 }
 
+export type GpuComponentOwnership = 'ABSENT' | 'PLATFORM' | 'EXTERNAL' | 'UNKNOWN'
+
+export interface GpuOperatorPreflight {
+  operatorOwnership: GpuComponentOwnership
+  releaseOwnership: GpuComponentOwnership
+  nfdOwnership: GpuComponentOwnership
+  controllers: {
+    namespace: string
+    name: string
+    image?: string | null
+    version?: string | null
+    ready?: boolean | null
+    readyReplicas?: number | null
+    desiredReplicas?: number | null
+    ownership: GpuComponentOwnership
+  }[]
+  nfdWorkloads: string[]
+  standalonePlugins: string[]
+  pluginState: 'ABSENT' | 'EXTERNAL' | 'UNKNOWN'
+  discoveredGpuNodes: number | null
+  reportedGpuNodes: number | null
+  nodes: {
+    name: string
+    os?: string | null
+    osImage?: string | null
+    kernelVersion?: string | null
+    runtime?: string | null
+    discovery?: string | null
+    product?: string | null
+    resourceKeys: string[]
+    driver?: GpuOwner | null
+    toolkit?: GpuOwner | null
+    skipToolkit?: boolean | null
+    skipDriver?: boolean | null
+  }[]
+  namespacePolicy: 'PRIVILEGED' | 'BASELINE' | 'RESTRICTED' | 'UNLABELED' | 'ABSENT' | 'UNKNOWN'
+  prerequisitesAccess: 'ALLOWED' | 'DENIED' | 'UNKNOWN'
+  missingPermissions: string[]
+  unknownScopes: string[]
+}
+
 export interface K8sComponentStatus {
+  gpuPreflight?: GpuOperatorPreflight | null
+  gpuBlockReason?: string | null
   code: string
   name: string
   state: K8sComponentState
@@ -1491,11 +1534,13 @@ export interface K8sEditableField {
 /** 组件安装/升级操作（S3.6）。chart 版本与应用版本是两套编号 —— from/to 指 chart 版本 */
 export type K8sComponentOperationStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELED'
 
+export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'REUSE'
+
 export interface K8sComponentOperation {
   id: number
   clusterId: string
   componentCode: string
-  action: 'INSTALL' | 'UPGRADE'
+  action: K8sComponentAction
   profile: string
   fromVersion?: string | null
   toVersion?: string | null

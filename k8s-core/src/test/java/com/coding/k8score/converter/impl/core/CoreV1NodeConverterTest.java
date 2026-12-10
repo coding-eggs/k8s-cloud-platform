@@ -85,7 +85,9 @@ class CoreV1NodeConverterTest {
         n.getMetadata().getLabels().clear();
         n.getStatus().getCapacity().clear();
         n.getStatus().getAllocatable().clear();
+        n.getMetadata().getLabels().put("platform.node-restriction.kubernetes.io/gpu-toolkit-owner", "host");
         assertThat(c.revert(n).getGpu().getDiscovery()).isEqualTo("PENDING");
+        assertThat(c.revert(n).getGpu().getToolkit().getObserved()).isEqualTo("EXTERNAL");
         n.getMetadata().getLabels().put("nvidia.com/gpu.present", "false");
         assertThat(c.revert(n).getGpu()).isNull();
     }

@@ -35,6 +35,18 @@ class ComponentRecipeCatalogTest {
     }
 
     @Test
+    void gpuOperatorIsAWholeCardReleaseWithIndependentHostReuseSwitches() {
+        ReleaseSpec r = catalog.recipeOf("gpu-operator", "BUSINESS").releases().getFirst();
+        assertThat(r.primary()).isTrue();
+        assertThat(r.releaseName()).isEqualTo("platform-gpu-operator");
+        assertThat(r.namespace()).isEqualTo("gpu-operator");
+        assertThat(r.chartVersion()).isEqualTo("v26.7.3");
+        assertThat(r.appVersion()).isEqualTo(r.chartVersion());
+        assertThat(r.editableValues()).containsEntry("driver.enabled", true).containsEntry("toolkit.enabled", true)
+                .containsEntry("nfd.enabled", true);
+    }
+
+    @Test
     void metricsServerRecipeCarriesTheKubeletInsecureTlsContract() {
         // 契约值：自签 kubelet 证书的集群不加这个参数，metrics-server 永远 NotReady
         ReleaseSpec spec = catalog.recipeOf("metrics-server", "BUSINESS").releases().get(0);

@@ -48,6 +48,29 @@ class ClusterComponentServiceTest {
     private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of("networking.istio.io", List.of("v1"));
 
     @Test
+    void gpuAdminStatusShowsExternalControllerInCustomNamespaceOnCpuOnlyCluster() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setOperatorOwnership("EXTERNAL");
+        p.setReleaseOwnership("ABSENT");
+        p.setNfdOwnership("ABSENT");
+        p.setPluginState("ABSENT");
+        p.setDiscoveredGpuNodes(0);
+        p.setReportedGpuNodes(0);
+        p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+                "external-gpu", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", true, 1, 1, "EXTERNAL"));
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        var svc = svcWith(client, DEFAULT_GROUPS);
+        var gpu = find(svc.adminStatus("c1"), "gpu-operator");
+        assertThat(gpu.getNamespace()).isEqualTo("external-gpu");
+        assertThat(gpu.getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(gpu.getDetail()).contains("已发现 GPU 节点 0");
+        assertThat(gpu.getGpuBlockReason()).contains("复用");
+        assertThat(svc.flags("c1")).doesNotContainKey("gpu-operator-management");
+    }
+
+    @Test
     void aMissingComponentIsNotInstalledButStillSaysWhereWeLooked() {
         // Review Focus #4：候选位置之外**没去看**，所以措辞是"在平台已知的位置没找到"，
         // 而不是断言"这个集群没装"

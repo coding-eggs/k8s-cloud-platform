@@ -1,0 +1,15 @@
+chart: gpu-operator
+version: v26.7.3
+appVersion: v26.7.3
+source: https://catalog.ngc.nvidia.com/orgs/nvidia/-/helm-charts/gpu-operator/v26.7.3
+helm_repo: https://helm.ngc.nvidia.com/nvidia
+index: https://helm.ngc.nvidia.com/nvidia/index.yaml
+archive: https://helm.ngc.nvidia.com/nvidia/charts/gpu-operator-v26.7.3.tgz
+digest: sha256:506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7
+fetched_at: 2026-12-10
+fetch_command: helm pull gpu-operator --repo https://helm.ngc.nvidia.com/nvidia --version v26.7.3
+dependencies:
+  - name: node-feature-discovery
+    version: 0.20.1
+    repository: oci://registry.k8s.io/nfd/charts
+    path: chart/charts/node-feature-discovery

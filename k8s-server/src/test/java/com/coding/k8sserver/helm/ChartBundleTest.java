@@ -36,6 +36,26 @@ class ChartBundleTest {
     }
 
     @Test
+    void resolvesTheOfficialGpuChartWithItsOfflineDependencyAndCrdLifecycle() throws Exception {
+        ChartBundle bundle = new ChartBundle("/no/such/charts-dir");
+
+        Path chart = bundle.chartDir("gpu-operator", "v26.7.3");
+        assertThat(Files.readString(chart.resolve("Chart.yaml")))
+                .contains("name: gpu-operator", "version: v26.7.3", "appVersion: v26.7.3", "condition: nfd.enabled");
+        assertThat(Files.readString(chart.resolve("Chart.lock"))).contains("version: 0.20.1");
+
+        Path nfd = chart.resolve("charts/node-feature-discovery");
+        assertThat(Files.readString(nfd.resolve("Chart.yaml"))).contains("name: node-feature-discovery", "version: 0.20.1");
+        assertThat(nfd.resolve("templates/worker.yaml")).isRegularFile();
+        assertThat(nfd.resolve("crds/nfd-api-crds.yaml")).isRegularFile();
+        assertThat(chart.resolve("crds/nvidia.com_clusterpolicies.yaml")).isRegularFile();
+        assertThat(chart.resolve("crds/nvidia.com_nvidiadrivers.yaml")).isRegularFile();
+        assertThat(chart.resolve("crds/nvidia.com_gpuclusters.yaml")).isRegularFile();
+        assertThat(Files.readString(chart.resolve("templates/upgrade_crd.yaml")))
+                .contains("pre-upgrade", "/usr/bin/manage-crds", "/opt/gpu-operator/nvidia.com_clusterpolicies.yaml");
+    }
+
+    @Test
     void anUnknownVersionFailsLoudlyInsteadOfFallingBack(@TempDir Path root) {
         ChartBundle bundle = new ChartBundle(root.toString());
 

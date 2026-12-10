@@ -16,7 +16,7 @@ import { calicoApi, clusterApi, middlewareApi, storageClassApi } from '@/api'
 import { clusterMetrics, type ClusterMetricsReq } from '@/api/metrics'
 import type {
   K8sAbnormalPod, K8sCluster, K8sClusterOverview, K8sNamespaceStatEntry, K8sNodeHealth,
-  K8sQuotaState, SecretRefOption,
+  K8sComponentAction, K8sQuotaState, SecretRefOption,
 } from '@/types'
 import type { MetricSeriesResponse } from '@/types/metrics'
 import PageHeader from '@/components/PageHeader.vue'
@@ -86,7 +86,7 @@ async function loadComponentSecrets(namespace: string): Promise<SecretRefOption[
 /** 安装/升级：确认 → 发起 → 轮询 → 成功后刷新探测 */
 async function onApply(p: {
   code: string
-  action: 'INSTALL' | 'UPGRADE'
+  action: K8sComponentAction
   targetVersion?: string
   editableValues?: Record<string, unknown>
   alertWebhookUrl?: string
@@ -102,7 +102,9 @@ async function onApply(p: {
   const target = components.statusOf(p.code)
   try {
     await ElMessageBox.confirm(
-      `将${p.action === 'INSTALL' ? '安装' : '升级'} ${target?.name ?? p.code}。
+      p.action === 'REUSE'
+        ? '将记录当前外部 GPU 能力的来源与复用决定。外部组件继续由原维护方管理。'
+        : `将${p.action === 'INSTALL' ? '安装' : '升级'} ${target?.name ?? p.code}。
 `
       + `release 与命名空间由平台固定，chart 版本 ${p.targetVersion ?? '平台默认版本'}。
 `
@@ -127,7 +129,7 @@ async function onApply(p: {
       ElMessage.success('操作完成，正在刷新探测…')
       await components.refresh()
     } else {
-      ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看 helm 日志）`)
+      ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看详情）`)
     }
   } catch (e) {
     ElMessage.error((e as Error).message)

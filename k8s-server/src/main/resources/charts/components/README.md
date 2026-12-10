@@ -16,6 +16,7 @@ charts/components/<chart>/
 
 | 组件 code | 组件级文档 |
 |---|---|
+| `gpu-operator` | [gpu-operator/README.md](gpu-operator/README.md) |
 | `metrics-server` | [metrics-server/README.md](metrics-server/README.md) |
 | `prometheus-operator` | [prometheus-operator/README.md](prometheus-operator/README.md)（管理集群追加 [thanos](thanos/README.md)） |
 | `tekton` | [tekton-operator/README.md](tekton-operator/README.md) |

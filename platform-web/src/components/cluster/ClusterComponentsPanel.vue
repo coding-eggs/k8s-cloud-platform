@@ -18,11 +18,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
 import type {
   ComponentImageItem,
-  K8sCalicoInstall, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
+  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
   K8sEsConfig, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall, K8sTempoStorage,
   K8sThanosInstall, SecretRefOption,
 } from '@/types'
 import { clusterApi } from '@/api'
+import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, ownershipLabels } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
@@ -50,7 +52,7 @@ const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'apply', payload: {
     code: string
-    action: 'INSTALL' | 'UPGRADE'
+    action: K8sComponentAction
     targetVersion?: string
     editableValues?: Record<string, unknown>
     /** 平台告警回调地址（仅 platformAlerting 的组件） */
@@ -104,6 +106,7 @@ const FEATURE_LABELS: Record<string, string> = {
   'object-storage': '对象存储',
   'container-registry': '镜像仓库',
   'volume-snapshot': '卷快照',
+  'gpu-operator-management': 'GPU Operator 管理',
 }
 function featureLabel(code: string): string {
   return FEATURE_LABELS[code] ?? code
@@ -613,6 +616,11 @@ const applyDialog = ref<ApplyDialog>({
   imageMirroring: true,
 })
 
+const gpuDetailsOpen = ref(false)
+const gpuBaselineConfirmed = ref(false)
+const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
+const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
+
 const initialHarbor = computed<K8sHarborInstall>(() => JSON.parse(applyDialog.value.initialHarbor))
 const canSwitchHarborSource = computed(() =>
   !!initialHarbor.value.migrationPaused && !!applyDialog.value.harbor.migrationPaused)
@@ -711,6 +719,8 @@ function openUpgrade(row: K8sComponentStatus): void {
 }
 
 function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDIT'): void {
+  if (gpuHelmBlock(row)) return
+  gpuBaselineConfirmed.value = false
   const versions = action === 'UPGRADE' ? upgradeTargets(row) : []
   if (action === 'UPGRADE' && !versions.length) return
   const editing = action === 'EDIT'
@@ -731,7 +741,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     // 只显示默认值会让用户改完再打开看到旧值，以为没生效。
     // ⚠️ 后端没值时字段**不出现**；这里仍按 `!= null` 兜底（null 也视为无值），
     //    否则 `"currentValue": null` 会让输入框显示为空。
-    const start = f.currentValue != null ? f.currentValue : f.defaultValue
+    const start = componentFieldStart(row, f)
     if (f.type === 'json') {
       const text = JSON.stringify(start ?? {}, null, 2)
       jsonText[f.key] = text
@@ -883,7 +893,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     seaweed,
     initialSeaweed: JSON.stringify(seaweed),
     showHarbor: !!row.harborRegistry,
-    imageSource: 'PLATFORM',
+    imageSource: row.imageMirroring === false ? 'OFFICIAL' : 'PLATFORM',
     // 自举类组件（calico）固定官方：表单里不给「平台 Harbor」选项
     imageMirroring: row.imageMirroring !== false,
     harbor,
@@ -974,6 +984,10 @@ async function loadStorageClassOptions(): Promise<void> {
 
 function confirmApply(): void {
   const d = applyDialog.value
+  if (editingGpu.value && (!gpuBaselineConfirmed.value || !gpuRow.value || gpuHelmBlock(gpuRow.value))) {
+    ElMessage.error(gpuRow.value && gpuHelmBlock(gpuRow.value) || '请先核对节点镜像基线和特权运行条件')
+    return
+  }
   // 对象存储：StorageClass 必填（后端也会拒；这里先挡一下，省一次往返）
   if (d.showSeaweed && !d.seaweed.storageClass) {
     ElMessage.error('请选择对象存储的 StorageClass（PVC 需要动态供给）')
@@ -1228,6 +1242,8 @@ function confirmApply(): void {
 }
 
 /** 操作状态 → 色标（列与详情弹窗共用） */
+const OP_LABEL: Record<K8sComponentAction, string> = { INSTALL: '安装', UPGRADE: '升级', REUSE: '记录复用' }
+
 const OP_STATUS: Record<K8sComponentOperation['status'], {
   label: string
   type: 'success' | 'info' | 'warning' | 'danger'
@@ -1252,7 +1268,7 @@ function opTag(code: string): {
     return { present: false, label: '', type: 'info', tooltip: '' }
   }
   const meta = OP_STATUS[op.status]
-  return { present: true, label: meta.label, type: meta.type,
+  return { present: true, label: op.action === 'REUSE' ? `复用${meta.label}` : meta.label, type: meta.type,
     tooltip: `${op.finishedAt ?? '进行中'} · ${op.operator ?? ''}` }
 }
 
@@ -1391,11 +1407,18 @@ function copyImage(text: string): void {
       集群当前探测不到，以下标记「未探测」的组件状态可能不准确。
     </div>
 
+    <el-dialog v-model="gpuDetailsOpen" title="GPU Operator · 集群预检与版本" width="min(900px, 94vw)" append-to-body>
+      <GpuOperatorPreflightPanel v-if="gpuRow && gpuDetailsOpen" :row="gpuRow" />
+    </el-dialog>
+
     <el-table v-loading="loading" :data="rows" size="small">
       <el-table-column label="组件" min-width="190">
         <template #default="{ row }">
           <span class="cc-name">{{ row.name }}</span>
           <code class="cc-code">{{ row.code }}</code>
+          <div v-if="row.code === 'gpu-operator'">
+            <el-button link type="primary" @click="gpuDetailsOpen = true">集群预检与版本</el-button>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="140">
@@ -1482,24 +1505,33 @@ function copyImage(text: string): void {
         <template #default="{ row }">
           <span v-for="f in row.features" :key="f" class="cc-feature">{{ featureLabel(f) }}</span>
           <!-- 缺组件给指引；安装按钮在右侧「操作」列 -->
-          <div v-if="row.state === 'NOT_INSTALLED' && row.features.length" class="cc-guide">
+          <template v-if="row.code === 'gpu-operator'">
+            <div class="cc-guide">Operator 来源 · {{ ownershipLabels[row.gpuPreflight?.operatorOwnership as keyof typeof ownershipLabels] ?? '未知' }}</div>
+            <div class="cc-guide">发现 {{ row.gpuPreflight?.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ row.gpuPreflight?.reportedGpuNodes ?? '未知' }} 个已上报</div>
+            <div v-if="gpuHelmBlock(row)" class="cc-guide">{{ gpuHelmBlock(row) }}</div>
+          </template>
+          <div v-else-if="row.state === 'NOT_INSTALLED' && row.features.length" class="cc-guide">
             缺它 → {{ row.features.map(featureLabel).join(' / ') }} 不可用（安装需 cluster-admin）
           </div>
           <!-- ⚠️ detail 必须显示：Review Focus #4（"在平台已知的位置没有找到"）与 #5（"命中 2 个，取 X"）
                都只活在这个字段里。藏掉它们 = UI 变回「断言没装」/「静默挑一个」。 -->
-          <div v-if="showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
+          <div v-if="row.code !== 'gpu-operator' && showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
-          <template v-if="row.state === 'NOT_INSTALLED' && installable(row)">
+          <el-button v-if="canRecordGpuReuse(row)" link type="primary" :disabled="!canRefresh"
+                     :loading="props.applying === row.code"
+                     @click="emit('apply', { code: row.code, action: 'REUSE' })">记录复用</el-button>
+          <span v-if="gpuHelmBlock(row)" class="cc-readonly">Helm 操作受限</span>
+          <template v-else-if="row.state === 'NOT_INSTALLED' && installable(row)">
             <el-button link type="primary" :loading="props.applying === row.code"
                        @click="openInstall(row)">
               安装
             </el-button>
           </template>
           <template v-else-if="row.state === 'INSTALLED_HEALTHY' || row.state === 'INSTALLED_UNHEALTHY'">
-            <el-tooltip v-if="!operations[row.code]" content="该组件由外部安装，平台不接管" placement="top">
+            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : !operations[row.code]" content="当前组件由外部维护" placement="top">
               <span class="cc-readonly">只读</span>
             </el-tooltip>
             <template v-else>
@@ -1531,7 +1563,7 @@ function copyImage(text: string): void {
 
     <el-dialog v-model="applyDialog.visible" width="1280px" append-to-body
                :title="`${ACTION_LABEL[applyDialog.action]} ${applyDialog.name}`">
-      <div v-if="applyDialog.action === 'EDIT'" class="cc-upgrade-tip">
+      <div v-if="applyDialog.action === 'EDIT' && !editingGpu" class="cc-upgrade-tip">
         保存后会按当前 chart 版本重放一次 helm（幂等），并重新下发告警联动；没改的项沿用上次成功操作的值。
       </div>
       <div v-if="applyDialog.action === 'UPGRADE'" class="cc-form-row">
@@ -1548,6 +1580,10 @@ function copyImage(text: string): void {
           </el-radio-group>
         </div>
       </div>
+      <template v-if="editingGpu && gpuRow">
+        <div class="cc-section-title">集群预检</div>
+        <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version" />
+      </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->
       <template v-for="g in genericGroups" :key="g">
         <div class="cc-section-title">{{ g }}</div>
@@ -1638,7 +1674,8 @@ function copyImage(text: string): void {
                        style="width: 260px">
               <el-option v-for="o in f.options ?? []" :key="o" :label="o" :value="o" />
             </el-select>
-            <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]" />
+            <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]"
+                       :disabled="editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL'" />
             <el-input-number v-else-if="f.type === 'number'" v-model="applyDialog.values[f.key]" :min="0" />
             <div v-else-if="f.type === 'windowMiB'" class="cc-inline-unit">
               <el-input-number v-model="applyDialog.values[f.key]" :min="1" :max="2047" :step="1"
@@ -1662,6 +1699,7 @@ function copyImage(text: string): void {
             <el-input v-else-if="f.type === 'duration'" v-model="applyDialog.values[f.key]"
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
+            <div v-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
                  class="cc-form-hint">
               存储类与容量不能在这里改：StatefulSet 的 volumeClaimTemplates 不可变；扩容需 StorageClass 支持并在集群侧操作 PVC
@@ -1670,6 +1708,13 @@ function copyImage(text: string): void {
           </div>
         </div>
       </template>
+      <div v-if="editingGpu" class="cc-form-row">
+        <span class="cc-form-label">安装条件确认</span>
+        <div class="cc-form-control">
+          <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对目标节点池的镜像基线、驱动及 Toolkit 维护方</el-checkbox>
+          <div class="cc-form-hint">确认范围包括命名空间的特权运行策略、各池的 containerd 配置与 socket 路径，以及启用 Toolkit 时可能触发的热重载。</div>
+        </div>
+      </div>
       <div v-if="applyDialog.showCalico" class="cc-section-title">网络（Calico）</div>
       <div v-if="applyDialog.showCalico" class="cc-form-row">
         <span class="cc-form-label">Pod CIDR</span>
@@ -1720,7 +1765,7 @@ function copyImage(text: string): void {
               Harbor 组件本身永远走官方（镜像不可能从自己拉）
             </template>
             <template v-else-if="!applyDialog.imageMirroring">
-              该组件固定走官方：它必须在镜像仓库可用之前就能起来（CNI / 镜像仓库这类自举组件）
+              {{ editingGpu ? 'GPU Operator 及其节点组件使用官方镜像。' : '该组件固定使用官方镜像。' }}
             </template>
             <template v-else>
               平台 Harbor 会把该组件用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>
@@ -2440,7 +2485,8 @@ function copyImage(text: string): void {
       </div>
       <template #footer>
         <el-button @click="applyDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="confirmApply">确定</el-button>
+        <el-button type="primary" :disabled="editingGpu && (!gpuBaselineConfirmed || !gpuRow || !!gpuHelmBlock(gpuRow))"
+                   @click="confirmApply">确定</el-button>
       </template>
     </el-dialog>
 
@@ -2449,8 +2495,8 @@ function copyImage(text: string): void {
                width="760px" append-to-body>
       <template v-if="operationDialog.op">
         <div class="cc-op-meta">
-          <span>动作：{{ operationDialog.op.action === 'INSTALL' ? '安装' : '升级' }}</span>
-          <span>chart 版本：{{ operationDialog.op.fromVersion || '—' }} → {{ operationDialog.op.toVersion || '—' }}</span>
+          <span>动作：{{ OP_LABEL[operationDialog.op.action] }}</span>
+          <span v-if="operationDialog.op.action !== 'REUSE'">chart 版本：{{ operationDialog.op.fromVersion || '—' }} → {{ operationDialog.op.toVersion || '—' }}</span>
           <span>结果：
             <el-tag size="small" :type="OP_STATUS[operationDialog.op.status].type">
               {{ OP_STATUS[operationDialog.op.status].label }}
@@ -2460,12 +2506,12 @@ function copyImage(text: string): void {
           <span>时间：{{ operationDialog.op.startedAt || '—' }} ~ {{ operationDialog.op.finishedAt || '未结束' }}</span>
         </div>
         <div v-if="operationDialog.op.message" class="cc-op-message">{{ operationDialog.op.message }}</div>
-        <div class="cc-op-log-head">
+        <div v-if="operationDialog.op.action !== 'REUSE'" class="cc-op-log-head">
           <span>helm 输出</span>
           <el-button size="small" link type="primary" :disabled="!operationDialog.op.logTail"
                      @click="copyLog">复制</el-button>
         </div>
-        <pre class="cc-op-log">{{ operationDialog.op.logTail || '（无输出）' }}</pre>
+        <pre v-if="operationDialog.op.action !== 'REUSE'" class="cc-op-log">{{ operationDialog.op.logTail || '（无输出）' }}</pre>
       </template>
       <template #footer>
         <el-button v-if="operationDialog.op && ['PENDING', 'RUNNING'].includes(operationDialog.op.status)"

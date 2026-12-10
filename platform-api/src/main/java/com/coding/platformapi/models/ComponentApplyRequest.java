@@ -13,7 +13,7 @@ import java.util.Map;
 public class ComponentApplyRequest {
     private String clusterId;
     private String componentCode;
-    /** INSTALL / UPGRADE */
+    /** INSTALL / UPGRADE；GPU 组件还支持记录外部能力的 REUSE。 */
     private String action;
     /** 目标 recipe 版本（空 = 用 recipe 的当前版本） */
     private String targetVersion;

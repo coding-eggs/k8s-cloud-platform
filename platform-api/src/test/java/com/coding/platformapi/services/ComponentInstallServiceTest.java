@@ -85,6 +85,177 @@ class ComponentInstallServiceTest {
                 harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts);
     }
 
+    private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setOperatorOwnership("ABSENT");
+        p.setReleaseOwnership("ABSENT");
+        p.setNfdOwnership("ABSENT");
+        p.setPluginState("ABSENT");
+        p.setDiscoveredGpuNodes(0);
+        p.setReportedGpuNodes(0);
+        p.setPrerequisitesAccess("ALLOWED");
+        p.setNamespacePolicy("ABSENT");
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        return p;
+    }
+
+    @Test
+    void gpuExternalReuseRecordsEvidenceWithoutHelmAndBlocksDirectInstall() {
+        var p = gpuPreflight();
+        p.setPluginState("EXTERNAL");
+        p.setReportedGpuNodes(1);
+        var svc = service();
+        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        assertThatThrownBy(() -> svc.apply(req, "admin")).hasMessageContaining("复用");
+        req.setAction("REUSE");
+        assertThat(svc.apply(req, "admin")).isEqualTo(1L);
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getAction()).isEqualTo("REUSE");
+        assertThat(saved.getValue().getToVersion()).isNull();
+        assertThat(saved.getValue().getValuesSnapshot()).contains("__gpuPreflight", "EXTERNAL");
+        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void gpuPreflightFailsClosedForIncompleteScopeOrRestrictedNamespace() {
+        var p = gpuPreflight();
+        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        p.getUnknownScopes().add("list daemonsets");
+        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("探测不完整");
+        p.getUnknownScopes().clear();
+        p.setNamespacePolicy("RESTRICTED");
+        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("特权");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
+    void gpuInstallOnMixedConsumerAndA100NodesReusesExternalNfdAndKeepsPerNodeDriverDetection() {
+        var p = gpuPreflight();
+        p.setNfdOwnership("EXTERNAL");
+        var geforce = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        geforce.setName("rtx");
+        geforce.setOs("linux");
+        geforce.setRuntime("containerd://2.1.0");
+        geforce.setProduct("NVIDIA-GeForce-RTX-4090");
+        geforce.setDiscovery("DISCOVERED");
+        var hostDriver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        hostDriver.setObserved("EXTERNAL");
+        geforce.setDriver(hostDriver);
+        var a100 = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        a100.setName("a100");
+        a100.setOs("linux");
+        a100.setRuntime("containerd://2.1.0");
+        a100.setProduct("NVIDIA-A100-SXM4-80GB");
+        a100.setDiscovery("DISCOVERED");
+        geforce.setOsImage("Ubuntu 24.04");
+        a100.setOsImage("Ubuntu 22.04");
+        p.setNodes(List.of(geforce, a100));
+        p.setDiscoveredGpuNodes(2);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null,
+                Map.of("containerdConfig", "/opt/runtime/config.toml", "containerdSocket", "/opt/runtime/cri.sock")), "admin");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), actual.capture());
+        var values = actual.getValue().getFirst().getValues();
+        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", true));
+        assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
+        assertThat(values).doesNotContainKeys("containerdConfig", "containerdSocket");
+        assertThat(values.get("toolkit").toString()).contains("CONTAINERD_CONFIG", "/opt/runtime/config.toml",
+                "CONTAINERD_SOCKET", "/opt/runtime/cri.sock");
+    }
+
+    @Test
+    void nodeWithDisabledDriverDoesNotConstrainOtherNodesDriverOsImage() {
+        var p = gpuPreflight();
+        var skipped = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        skipped.setName("geforce");
+        skipped.setOs("linux");
+        skipped.setRuntime("containerd://2.1");
+        skipped.setDiscovery("DISCOVERED");
+        skipped.setOsImage("Ubuntu 24.04");
+        var driver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        driver.setExpected("NOT_DEPLOYED");
+        skipped.setDriver(driver);
+        skipped.setSkipDriver(true);
+        var target = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        target.setName("a100");
+        target.setOs("linux");
+        target.setRuntime("containerd://2.1");
+        target.setDiscovery("DISCOVERED");
+        target.setOsImage("Ubuntu 22.04");
+        p.setNodes(List.of(target, skipped));
+
+        var values = Map.<String, Object>of("driver", Map.of("enabled", true), "nfd", Map.of("enabled", true),
+                "toolkit", Map.of("enabled", true), "devicePlugin", Map.of("enabled", true),
+                "migManager", Map.of("enabled", false), "mig", Map.of("strategy", "none"));
+        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        skipped.setSkipDriver(false);
+        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
+    }
+
+    @Test
+    void preinstalledToolkitDefaultsToReuseAndMixedPoolNeedsExplicitNodeExclusion() {
+        var p = gpuPreflight();
+        var node = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        node.setName("preinstalled");
+        node.setDiscovery("DISCOVERED");
+        node.setOs("linux");
+        node.setRuntime("containerd://2.1.0");
+        var owner = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        owner.setObserved("EXTERNAL");
+        node.setToolkit(owner);
+        p.setNodes(List.of(node));
+        assertThat(GpuComponent.inputs(p, Map.of(), false)).containsEntry("toolkit.enabled", false);
+        assertThat(GpuComponent.inputs(p, Map.of(), true)).doesNotContainKey("toolkit.enabled");
+        var newNode = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        newNode.setName("new");
+        newNode.setDiscovery("PENDING");
+        p.setNodes(List.of(node, newNode));
+        assertThat(GpuComponent.inputs(p, Map.of(), false)).doesNotContainKey("toolkit.enabled");
+        newNode.setDiscovery("DISCOVERED");
+        newNode.setOs("linux");
+        newNode.setRuntime("containerd://2.1.0");
+        p.setNodes(List.of(node, newNode));
+        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("gpu.deploy.container-toolkit=false");
+        verify(mapper, never()).insert(any());
+        node.setSkipToolkit(true);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(req, "admin");
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), any());
+    }
+
+    @Test
+    void gpuUpgradeAndFailedInstallRetryKeepExplicitFalseValues() {
+        var p = gpuPreflight();
+        p.setReleaseOwnership("PLATFORM");
+        p.setOperatorOwnership("PLATFORM");
+        p.setNfdOwnership("EXTERNAL");
+        var last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false},"toolkit":{"enabled":false},"nfd":{"enabled":false},
+                  "containerdConfig":"/site/config.toml","containerdSocket":"/site/containerd.sock"}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last, (PlatformComponentOperation) null);
+        when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(last);
+        when(mapper.countAttempted("c1", "gpu-operator")).thenReturn(1);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var svc = service();
+        for (var action : List.of("UPGRADE", "INSTALL")) {
+            svc.apply(new ComponentApplyRequest("c1", "gpu-operator", action, null, Map.of()), "admin");
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+            verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq(action), releases.capture());
+            var values = releases.getValue().getFirst().getValues();
+            assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false));
+            assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", false));
+            assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
+        }
+    }
+
     @Test
     void applyRejectsWhenTheComponentHasNoRecipe() {
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "gateway-api", "INSTALL", null, Map.of());

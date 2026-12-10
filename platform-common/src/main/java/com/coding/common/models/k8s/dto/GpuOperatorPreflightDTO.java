@@ -1,0 +1,59 @@
+package com.coding.common.models.k8s.dto;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Cluster observations from the GPU Operator install preflight. Null counts mean node listing failed. */
+@Data
+public class GpuOperatorPreflightDTO {
+    /** Ownership values are ABSENT, PLATFORM, EXTERNAL or UNKNOWN. */
+    private String operatorOwnership = "UNKNOWN";
+    private String releaseOwnership = "UNKNOWN";
+    private List<Controller> controllers = new ArrayList<>();
+    private String nfdOwnership = "UNKNOWN";
+    private Boolean bundledNfdPresent = false;
+    private List<String> nfdWorkloads = new ArrayList<>();
+    private String pluginState = "UNKNOWN";
+    private List<String> standalonePlugins = new ArrayList<>();
+    private Integer discoveredGpuNodes;
+    private Integer reportedGpuNodes;
+    private List<NodeEvidence> nodes = new ArrayList<>();
+    /** Namespace enforce label, ABSENT, UNLABELED or UNKNOWN. */
+    private String namespacePolicy = "UNKNOWN";
+    /** Representative Helm, controller, CRD and RBAC permissions only. */
+    private String prerequisitesAccess = "UNKNOWN";
+    private List<String> missingPermissions = new ArrayList<>();
+    private List<String> unknownScopes = new ArrayList<>();
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class Controller {
+        private String namespace;
+        private String name;
+        private String image;
+        private String version;
+        private Boolean ready;
+        private Integer readyReplicas;
+        private Integer desiredReplicas;
+        private String ownership;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class NodeEvidence {
+        private String name;
+        private String os;
+        private String osImage;
+        private String kernelVersion;
+        private String runtime;
+        private String discovery;
+        private String product;
+        private List<String> resourceKeys;
+        private NodeGpuDTO.Owner driver;
+        private NodeGpuDTO.Owner toolkit;
+        private Boolean skipToolkit;
+        private Boolean skipDriver;
+    }
+}

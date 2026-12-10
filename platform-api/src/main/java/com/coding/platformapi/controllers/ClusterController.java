@@ -136,7 +136,7 @@ public class ClusterController {
     @Operation(summary = "集群组件清单（全量：状态 / 版本 / 健康 / 命名空间 / 影响的功能）",
             description = "平台侧展示用。租户侧门控走 /cluster/component-flags —— 那个投影不含版本与命名空间。")
     public ResponseData<List<ComponentStatusDTO>> components(@RequestBody ClusterKeyRequest request) {
-        return new ResponseData<>(componentService.status(request.getClusterId()));
+        return new ResponseData<>(componentService.adminStatus(request.getClusterId()));
     }
 
     @PostMapping("/component-flags")

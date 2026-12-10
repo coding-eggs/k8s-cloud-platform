@@ -53,7 +53,21 @@ class HelmRunnerInstallOptionsTest {
                 new HelmRunner.InstallOptions(false, false, Map.of()));
 
         String argv = Files.readString(log, StandardCharsets.UTF_8);
-        assertThat(argv).doesNotContain("--skip-crds").doesNotContain("--no-hooks");
+        assertThat(argv).doesNotContain("--skip-crds", "--no-hooks", "--disable-openapi-validation");
+    }
+
+    @Test
+    void gpuReleaseUsesTheUpstreamCrdUpgradeOptions() throws Exception {
+        Path log = tmp.resolve("argv.log");
+        Path values = Files.writeString(tmp.resolve("values.yaml"), "{}");
+        var helm = runner(log);
+        var chart = chart();
+        helm.dryRunServer("kubeconfig", chart, values, "platform-gpu-operator", "gpu-operator");
+        assertThat(Files.readString(log)).contains("--dry-run=server", "--disable-openapi-validation");
+        Files.writeString(log, "");
+        helm.apply("kubeconfig", chart, values, "platform-gpu-operator", "gpu-operator",
+                new HelmRunner.InstallOptions(false, false, Map.of("platform.coding/component", "gpu-operator")));
+        assertThat(Files.readString(log)).contains("--disable-openapi-validation").doesNotContain("--no-hooks", "--skip-crds");
     }
 
     @Test

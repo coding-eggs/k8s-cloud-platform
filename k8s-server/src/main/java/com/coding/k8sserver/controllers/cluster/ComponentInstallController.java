@@ -129,6 +129,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (request.getReleases() == null || request.getReleases().isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "没有要安装的 release");
         }
+        verifyGpuInstall(request);
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
         List<ComponentInstallResultDTO.ReleaseStatusDTO> statuses = new ArrayList<>();
@@ -164,6 +165,9 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
                     rendered = helm.renderFull(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
                             kubeVersion(client), admissionPolicyApiVersions(client));
+                } else if ("gpu-operator".equals(spec.getChartCode())) {
+                    rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
+                            "UPGRADE".equals(request.getAction()));
                 } else {
                     rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace());
                 }
@@ -919,6 +923,25 @@ public class ComponentInstallController implements AccessBoundaryAware {
             }
         }
         return names;
+    }
+
+    /** Recheck ownership at the Helm write boundary, including callers of the adapter itself. */
+    private void verifyGpuInstall(ComponentInstallRequestDTO request) {
+        boolean gpu = "gpu-operator".equals(request.getComponentCode());
+        for (var spec : request.getReleases()) {
+            if (!gpu && !"gpu-operator".equals(spec.getChartCode())
+                    && !"platform-gpu-operator".equals(spec.getReleaseName())) continue;
+            if (!gpu || request.getReleases().size() != 1 || !"gpu-operator".equals(spec.getChartCode())
+                    || !"gpu-operator".equals(spec.getNamespace()) || !"platform-gpu-operator".equals(spec.getReleaseName())
+                    || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction())))
+                throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
+            var client = clientFactory.getAdminClient(request.getClusterId());
+            var nodes = new com.coding.k8score.operations.core.CoreV1NodeOperations(client,
+                    new com.coding.k8score.converter.impl.core.CoreV1NodeConverter());
+            var live = new com.coding.k8score.operations.core.GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
+            String blocked = com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(live, spec.getValues());
+            if (blocked != null) throw new CloudPlatformException(EnumResponseType.ERROR, blocked);
+        }
     }
 
     private static Map<String, String> labels(ComponentInstallRequestDTO request) {

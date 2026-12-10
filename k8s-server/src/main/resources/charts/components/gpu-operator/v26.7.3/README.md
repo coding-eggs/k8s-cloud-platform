@@ -1,0 +1,36 @@
+# NVIDIA GPU Operator v26.7.3
+
+Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`，可从本地目录渲染；实际安装所需容器镜像仍需由节点拉取。NGC 官方 Helm 索引与下载包的 SHA-256 均为 `506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7`。[NGC 版本页](https://catalog.ngc.nvidia.com/orgs/nvidia/-/helm-charts/gpu-operator/v26.7.3) · [包来源](provenance.yaml)
+
+## 支持条件
+
+| 项目 | v26.7 系列官方矩阵与本平台范围 |
+|---|---|
+| GPU | x86 数据中心型号涵盖 A100、H100、L4、L40S 等。GeForce RTX 4090 未列入官方矩阵；可复用宿主机驱动接入，实际可用性以对应节点池的 CUDA 验收为准。 |
+| OS 与 Kubernetes | 上游裸机／直通虚拟机表列出 Ubuntu 22.04、24.04、26.04 LTS 与 Kubernetes 1.33–1.37 等组合。RHEL 8/9 需逐项核对具体小版本、发行版及容器运行时。Chart 元数据的最低版本约束为 `>= 1.16.0-0`。 |
+| Linux 内核 | 安装容器驱动时，宿主机运行内核必须适配目标驱动。以 Ubuntu 22.04 为例，上游列出 5.15、6.5、6.8，其中 6.8 仅限非预编译驱动容器。预编译镜像需覆盖实际内核和发行版。 |
+| containerd | 官方验证表列出 containerd 2.0–2.4 搭配 Ubuntu 22.04、24.04、26.04 或 RHEL 8、9。本平台按 Linux/containerd 整卡场景接入。 |
+| 默认组件 | 驱动 `595.91.07`，内核模块类型 `auto`，Toolkit `v1.20.2`，Device Plugin 和 GFD `v0.20.2`，NFD `0.20.1`。 |
+
+矩阵核对日期为 2026-12-10。现场需对照同一物理节点的型号、OS、内核、Kubernetes、containerd 与所选驱动。[NVIDIA 26.7 支持矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html)
+
+## 本平台验证记录
+
+2026-12-10 使用 Helm 4.2.0、模拟 Kubernetes 1.35.0，核对解包后全部 58 个文件与官方包内容一致。离线验证结果如下。
+
+| 配置 | 实际渲染结果 |
+|---|---|
+| 默认安装 | 共 36 个对象（含 8 个 CRD）。Deployment 为 `gpu-operator/gpu-operator`，容器 `gpu-operator` 的镜像为 `nvcr.io/nvidia/gpu-operator:v26.7.3`。 |
+| 复用驱动、Toolkit、NFD | 将三项全局开关设为 false 后，渲染 17 个对象（含 5 个 GPU CRD），ClusterPolicy 保留 `devicePlugin.enabled=true`。 |
+| 自定义 containerd 路径 | 两个绝对路径作为 `CONTAINERD_CONFIG` 和 `CONTAINERD_SOCKET` 出现在 `ClusterPolicy.spec.toolkit.env`。 |
+| 升级模板 | 默认 pre-upgrade Job `gpu-operator-upgrade-crd` 处理 ClusterPolicy、NVIDIADriver、GPUCluster CRD，启用 NFD 时也处理其 CRD。 |
+| 非生产集群与 GPU 实机 | 尚无本版本的现场操作记录。仍需确认控制器就绪、节点上报、消费级和数据中心代表节点的实际驱动及 CUDA 结果。 |
+
+在本版本目录可复现默认渲染与客户端安装演练。自定义值也可传给这两条命令。
+
+```shell
+helm template platform-gpu-operator ./chart -n gpu-operator --kube-version 1.35.0 --include-crds
+helm install platform-gpu-operator ./chart -n gpu-operator --dry-run=client
+```
+
+[集群安装策略、特殊路径与升级步骤](../README.md)

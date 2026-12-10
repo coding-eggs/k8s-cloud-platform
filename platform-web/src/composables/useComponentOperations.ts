@@ -1,7 +1,7 @@
 import { ref, watch, type Ref } from 'vue'
 import { clusterApi } from '@/api'
 import type {
-  K8sCalicoInstall, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
+  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
   K8sThanosInstall,
 } from '@/types'
 
@@ -35,7 +35,7 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
 
   async function apply(
     componentCode: string,
-    action: 'INSTALL' | 'UPGRADE',
+    action: K8sComponentAction,
     targetVersion?: string,
     editableValues?: Record<string, unknown>,
     alertWebhookUrl?: string,

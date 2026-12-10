@@ -68,7 +68,7 @@
     join (select component_code, max(id) as mid
           from platform_component_operation
           where cluster_id = #{clusterId,jdbcType=VARCHAR}
-            and `status` = 'SUCCESS'
+            and `status` = 'SUCCESS' and `action` != 'REUSE'
           group by component_code) t on o.id = t.mid
     order by o.component_code
   </select>
@@ -77,7 +77,7 @@
     select o.* from platform_component_operation o
     join (select component_code, max(id) as mid
           from platform_component_operation
-          where cluster_id = #{clusterId,jdbcType=VARCHAR}
+          where cluster_id = #{clusterId,jdbcType=VARCHAR} and `action` != 'REUSE'
           group by component_code) t on o.id = t.mid
     order by o.component_code
   </select>
@@ -87,7 +87,7 @@
     from platform_component_operation
     where cluster_id = #{clusterId,jdbcType=VARCHAR}
       and component_code = #{componentCode,jdbcType=VARCHAR}
-      and `status` = 'SUCCESS'
+      and `status` = 'SUCCESS' and `action` != 'REUSE'
     order by id desc
     limit 1
   </select>
@@ -96,7 +96,7 @@
     select <include refid="Base_Column_List" />
     from platform_component_operation
     where cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and component_code = #{componentCode,jdbcType=VARCHAR}
+      and component_code = #{componentCode,jdbcType=VARCHAR} and `action` != 'REUSE'
     order by id desc
     limit 1
   </select>
@@ -110,7 +110,7 @@
   <select id="countAttempted" resultType="int">
     select count(*) from platform_component_operation
     where cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and component_code = #{componentCode,jdbcType=VARCHAR}
+      and component_code = #{componentCode,jdbcType=VARCHAR} and `action` != 'REUSE'
   </select>
 
   <select id="selectStaleRunning" resultMap="BaseResultMap">

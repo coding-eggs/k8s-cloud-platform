@@ -49,6 +49,9 @@ final class NodeGpuInventory {
             gpu.getResources().put(key, r);
         }
         gpu.setMode(mode(labels, keys));
+        owner(gpu.getDriver(), labels.get("nvidia.com/gpu.deploy.driver"), labels.get(BASE + "driver-owner"));
+        owner(gpu.getToolkit(), labels.get("nvidia.com/gpu.deploy.container-toolkit"), labels.get(BASE + "toolkit-owner"));
+        gpu.getDriver().setVersion(labels.get("nvidia.com/cuda.driver-version.full"));
         if ("PENDING".equals(gpu.getDiscovery())) {
             gpu.getReasons().add("true".equals(labels.get("feature.node.kubernetes.io/pci-10de.present"))
                     ? "已发现 NVIDIA PCI 设备，GPU 类别待确认" : "尚无硬件发现结果");
@@ -77,9 +80,6 @@ final class NodeGpuInventory {
         }
         if (gpu.getNominalGb() == null) gpu.getReasons().add("缺少可核验的型号或标称显存档位");
         if (keys.size() > 1) gpu.getReasons().add("同一节点有多个设备资源键，未归入单一整卡规格");
-        owner(gpu.getDriver(), labels.get("nvidia.com/gpu.deploy.driver"), labels.get(BASE + "driver-owner"));
-        owner(gpu.getToolkit(), labels.get("nvidia.com/gpu.deploy.container-toolkit"), labels.get(BASE + "toolkit-owner"));
-        gpu.getDriver().setVersion(labels.get("nvidia.com/cuda.driver-version.full"));
         return gpu;
     }
 

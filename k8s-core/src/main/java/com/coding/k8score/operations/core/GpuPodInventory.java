@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 
@@ -69,20 +70,25 @@ final class GpuPodInventory {
     static void observeOperands(KubernetesClient client, List<Pod> pods, List<NodePodStatDTO> stats) {
         var candidates = pods.stream().filter(p -> component(p) != null).toList();
         if (candidates.isEmpty()) return;
-        Map<String, String> controllers = new HashMap<>();
         try {
-            for (var ds : client.apps().daemonSets().inAnyNamespace().list().getItems()) {
-                var m = ds.getMetadata();
-                if (m.getOwnerReferences().stream().anyMatch(o -> o.getApiVersion() != null
-                        && o.getApiVersion().startsWith("nvidia.com/") && ("ClusterPolicy".equals(o.getKind())
-                        || "NVIDIADriver".equals(o.getKind())))) controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
-            }
+            observeOperands(candidates, client.apps().daemonSets().inAnyNamespace().list().getItems(), stats);
         } catch (KubernetesClientException ignored) {
-            return;
+            // Operand evidence is optional for the inventory endpoint.
+        }
+    }
+
+    static void observeOperands(List<Pod> pods, List<DaemonSet> daemonSets, List<NodePodStatDTO> stats) {
+        Map<String, String> controllers = new HashMap<>();
+        for (var ds : daemonSets) {
+            var m = ds.getMetadata();
+            if (m.getUid() != null && m.getOwnerReferences().stream().anyMatch(o -> o.getApiVersion() != null
+                    && o.getApiVersion().startsWith("nvidia.com/") && ("ClusterPolicy".equals(o.getKind())
+                    || "NVIDIADriver".equals(o.getKind())))) controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
         }
         Map<String, NodePodStatDTO> byNode = new HashMap<>();
         stats.forEach(stat -> byNode.put(stat.getNodeName(), stat));
-        for (var pod : candidates) {
+        for (var pod : pods) {
+            if (component(pod) == null) continue;
             var stat = byNode.get(pod.getSpec().getNodeName());
             for (var owner : pod.getMetadata().getOwnerReferences()) {
                 String ds = controllers.get(owner.getUid());

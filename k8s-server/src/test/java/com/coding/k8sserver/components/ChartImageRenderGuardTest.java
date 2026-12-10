@@ -118,7 +118,7 @@ class ChartImageRenderGuardTest {
                         return path.split("/").length == 4
                                 // harbor 永远官方；calico 是 CNI（自举），整份不改写
                                 && !path.contains("/harbor/")
-                                && !path.contains("/tigera-operator/");
+                                && !com.coding.common.models.image.ImageMirroring.officialOnlyChart(path.split("/")[1]);
                     })
                     .sorted()
                     .toList();

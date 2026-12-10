@@ -42,7 +42,7 @@ class ClusterComponentEndpointsTest {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode("metrics-server");
         s.setState("NOT_INSTALLED");
-        when(svc.status("c1")).thenReturn(List.of(s));
+        when(svc.adminStatus("c1")).thenReturn(List.of(s));
 
         mvc().perform(post("/cluster/components").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
@@ -50,7 +50,7 @@ class ClusterComponentEndpointsTest {
                 .andExpect(jsonPath("$.data[0].code").value("metrics-server"))
                 .andExpect(jsonPath("$.data[0].state").value("NOT_INSTALLED"));
 
-        verify(svc).status("c1");
+        verify(svc).adminStatus("c1");
     }
 
     @Test

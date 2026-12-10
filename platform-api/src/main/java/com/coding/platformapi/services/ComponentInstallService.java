@@ -2,6 +2,8 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
@@ -158,6 +160,16 @@ public class ComponentInstallService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "该组件正在执行安装/升级，请等待当前操作结束");
         }
+        boolean gpu = GpuOperatorPolicy.CODE.equals(req.getComponentCode());
+        GpuOperatorPreflightDTO preflight = gpu ? client.gpuPreflight(req.getClusterId()) : null;
+        if ("REUSE".equals(req.getAction())) {
+            if (!gpu || !GpuOperatorPolicy.reusable(preflight)) GpuComponent.reject("当前探测结果无法确认可复用的外部 GPU 组件");
+            return recordGpuReuse(req.getClusterId(), profile, operator, preflight);
+        }
+        if (gpu) {
+            if (req.getAction() != null && !List.of("INSTALL", "UPGRADE").contains(req.getAction())) GpuComponent.reject("无效的 GPU 组件操作");
+            GpuComponent.reject(GpuOperatorPolicy.helmBlock(preflight));
+        }
         requireDependencies(req.getClusterId(), recipe);
 
         PlatformComponentOperation last =
@@ -253,10 +265,20 @@ public class ComponentInstallService {
         }
 
         // spec §3.3：升级复用上次成功操作里的 values（本次显式传入的字段覆盖它）
-        List<ReleaseSpec> merged = mergeValues(recipe.releases(), req.getEditableValues(),
-                parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot()));
+        Map<String, Object> editable = gpu ? GpuComponent.inputs(preflight, req.getEditableValues(), baseline != null)
+                : req.getEditableValues();
+        var previousValues = parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot());
+        if (gpu && "PLATFORM".equals(preflight.getReleaseOwnership())
+                && !previousValues.containsKey(GpuOperatorPolicy.RELEASE))
+            GpuComponent.reject("发现平台 release，但没有可恢复的安装策略快照，请先核对操作记录");
+        List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：已装实例上改会在下发时被拒。
         // 只拿**成功**记录比：失败记录里的值还没真正落成 STS，不该挡用户改
+        if (gpu) {
+            var values = merged.getFirst().contractValues();
+            GpuComponent.reject(GpuOperatorPolicy.valuesBlock(preflight, values));
+            GpuComponent.helmValues(values); // validate paths before queuing the operation
+        }
         validateTempoPersistence(merged, last);
         validateCsiNfsStorageClass(req.getClusterId(), merged);
         validateIngressPortPool(req.getClusterId(), merged);
@@ -305,9 +327,10 @@ public class ComponentInstallService {
         op.setToVersion(targetVersion);
         op.setReleaseNames(JSON.writeValueAsString(
                 effective.stream().map(ReleaseSpec::releaseName).distinct().toList()));
-        op.setValuesSnapshot(JSON.writeValueAsString(
-                snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
-                        tektonProfile, otel, seaweed, harbor, imageSource)));
+        var snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
+                        tektonProfile, otel, seaweed, harbor, imageSource);
+        if (gpu) snapshot.put("__gpuPreflight", preflight);
+        op.setValuesSnapshot(JSON.writeValueAsString(snapshot));
         op.setStatus(PENDING);
         op.setOperator(operator);
         op.setStartedAt(new Date());
@@ -331,6 +354,23 @@ public class ComponentInstallService {
                         resolvedOtel == null ? null : resolvedOtel.tempoPlatform(),
                         imageRegistryOfThisInstall)));
         return id;
+    }
+
+    private Long recordGpuReuse(String clusterId, String profile, String operator, GpuOperatorPreflightDTO p) {
+        var op = new PlatformComponentOperation();
+        op.setClusterId(clusterId);
+        op.setProfile(profile);
+        op.setComponentCode(GpuOperatorPolicy.CODE);
+        op.setAction("REUSE");
+        op.setStatus(SUCCESS);
+        op.setStartedAt(new Date());
+        op.setFinishedAt(op.getStartedAt());
+        op.setOperator(operator);
+        op.setMessage("复用已有 GPU 能力；" + GpuComponent.summary(p));
+        op.setReleaseNames("[]");
+        op.setValuesSnapshot(JSON.writeValueAsString(Map.of("__gpuPreflight", p)));
+        mapper.insert(op);
+        return op.getId();
     }
 
     /**
@@ -2191,6 +2231,15 @@ public class ComponentInstallService {
             done.setStatus(result.isSuccess() ? SUCCESS : FAILED);
             done.setMessage(truncate(messageWith(result, postInstallNote), 1000));
             done.setLogTail(tailOf(result));
+            if (GpuOperatorPolicy.CODE.equals(componentCode) && result.isSuccess()) {
+                try {
+                    var after = client.gpuPreflight(clusterId);
+                    done.setMessage(truncate(done.getMessage() + "；" + GpuComponent.summary(after)
+                            + "。节点 CUDA 验收待执行", 1000));
+                } catch (RuntimeException unavailable) {
+                    done.setMessage(truncate(done.getMessage() + "；Helm 已完成，节点状态待重新探测", 1000));
+                }
+            }
             done.setFinishedAt(new Date());
             mapper.updateById(done);
             if (result.isSuccess()) {
@@ -2299,6 +2348,7 @@ public class ComponentInstallService {
             dto.setValues("istio-gateway".equals(r.chartCode())
                     ? withoutGatewayListenerFields(IngressPortPool.render(r.contractValues()))
                     : r.contractValues());
+            if (GpuOperatorPolicy.CODE.equals(r.chartCode())) dto.setValues(GpuComponent.helmValues(r.contractValues()));
             if (registry != null && registry.enabled()) {
                 dto.setImageRegistryHost(registry.host());
                 dto.setImageRegistryProject(registry.project());
