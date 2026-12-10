@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
-import { podApi } from '@/api'
+import { nodeApi, podApi } from '@/api'
 import type { K8sPod, PodContainerDetail } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import PodFileDownload from '@/components/PodFileDownload.vue'
@@ -16,17 +16,22 @@ import { sumCpuCores, sumMemBytes } from '@/utils/metrics'
 
 const route = useRoute()
 const router = useRouter()
-const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
+const props = defineProps<{ nodeScoped?: boolean }>()
+const { state, ready: contextReady, load } = useResourceContext()
 
-const name = computed(() => (route.query.name as string) || '')
+const name = computed(() => String((props.nodeScoped ? route.params.podName : route.query.name) || ''))
+const nodeName = computed(() => String(route.params.nodeName || ''))
 // 命名空间：优先取路由 query（如从节点详情跨命名空间跳转携带），否则用顶栏选中的命名空间
-const ns = computed(() => (route.query.namespace as string) || state.namespace!)
+const ns = computed(() => props.nodeScoped ? String(route.params.namespace || '') : (route.query.namespace as string) || state.namespace!)
 
 const ctxParams = computed(() => ({
-  tenantId: state.tenantId!,
-  clusterId: state.clusterId!,
+  tenantId: props.nodeScoped ? '' : state.tenantId!,
+  clusterId: props.nodeScoped ? String(route.params.clusterId || '') : state.clusterId!,
   namespace: ns.value,
 }))
+const ready = computed(() => props.nodeScoped
+  ? Boolean(ctxParams.value.clusterId && nodeName.value && ns.value && name.value)
+  : contextReady.value)
 
 const pod = ref<K8sPod | null>(null)
 const downloading = ref(false)
@@ -44,8 +49,13 @@ async function refresh(): Promise<void> {
   loading.value = true
   loadError.value = false
   try {
-    const result = await podApi.get(target, params)
-    if (id === refreshId) pod.value = result
+    const result = props.nodeScoped
+      ? (await nodeApi.pods(nodeName.value, params.clusterId)).find(p => p.namespace === params.namespace && p.name === target)
+      : await podApi.get(target, params)
+    if (id === refreshId) {
+      pod.value = result ?? null
+      loadError.value = !result
+    }
   } catch {
     if (id === refreshId) loadError.value = true
   } finally {
@@ -60,10 +70,11 @@ async function refresh(): Promise<void> {
  */
 function goBack(): void {
   if (window.history.state?.back) router.back()
+  else if (props.nodeScoped) router.push({ name: 'node-detail', query: { clusterId: ctxParams.value.clusterId, name: nodeName.value } })
   else router.push('/resources/pods')
 }
 function goContainer(c: PodContainerDetail): void {
-  if (!c.name) return
+  if (props.nodeScoped || !c.name) return
   router.push(`/resources/pods/container?pod=${encodeURIComponent(name.value)}&container=${encodeURIComponent(c.name)}&namespace=${encodeURIComponent(ns.value)}`)
 }
 
@@ -124,26 +135,22 @@ function portText(c: PodContainerDetail): string {
 
 // ---------- 上下文联动 ----------
 onMounted(() => {
-  void load()
+  if (!props.nodeScoped) void load()
   if (ready.value) void refresh()
 })
 watch(ready, (r) => { if (r && !pod.value) void refresh() })
-watch([name, ctxParams, () => route.query.kind], () => {
+watch([name, ctxParams, nodeName, () => route.query.kind], () => {
   ++refreshId
   downloading.value = false
   pod.value = null
   if (ready.value) void refresh()
 })
 
-const contextDesc = computed(() => {
-  if (!ready.value) return '请在顶栏选择租户 / 集群 / 命名空间'
-  return `${currentTenant.value?.name ?? ''} · ${currentCluster.value?.clusterName ?? ''} / ${ns.value}`
-})
 </script>
 
 <template>
-  <div v-loading="loading || !ready" class="pod-page">
-    <PageHeader :title="`Pod 详情 · ${name || '—'}`">
+  <div v-loading="loading || !ready" class="pod-page" :class="{ 'node-scoped': nodeScoped }">
+    <PageHeader :title="`Pod 详情 · ${name || '—'}`" :description="nodeScoped ? `节点 ${nodeName} · 命名空间 ${ns}` : undefined">
       <span class="refresh-bar">
         <el-tooltip content="立即刷新" placement="bottom" :show-after="100">
           <el-button :icon="Refresh" circle size="small" :disabled="!ready" @click="refreshAll" />
@@ -152,7 +159,7 @@ const contextDesc = computed(() => {
           <el-option v-for="o in REFRESH_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
       </span>
-      <el-button v-if="pod?.phase === 'Running' && !loadError" @click="downloading = true">下载文件</el-button>
+      <el-button v-if="!nodeScoped && pod?.phase === 'Running' && !loadError" @click="downloading = true">下载文件</el-button>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
     <PodFileDownload v-if="downloading && pod" v-bind="ctxParams" :pod="pod" @close="downloading = false" />
@@ -283,7 +290,7 @@ const contextDesc = computed(() => {
           </section>
         </template>
 
-        <MetricsPanel ref="metricsRef" dimension="pod" :name="pod.name" :tenant-id="state.tenantId!" :cluster-id="state.clusterId!" :namespace="ns" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
+        <MetricsPanel v-if="!nodeScoped" ref="metricsRef" dimension="pod" :name="pod.name" :tenant-id="state.tenantId!" :cluster-id="state.clusterId!" :namespace="ns" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
         </div>
       </main>
     </div>
@@ -359,6 +366,9 @@ const contextDesc = computed(() => {
   transition: border-color .15s, background .15s;
 }
 .container-card:hover { border-color: var(--accent); background: var(--panel-hover); }
+.node-scoped .container-card { cursor: auto; }
+.node-scoped .container-card:hover { border-color: var(--border); background: transparent; }
+.node-scoped .cc-name { color: var(--text-1); }
 .cc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .cc-name { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 14px; font-weight: 600; color: var(--accent); word-break: break-all; }
 .cc-badges { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }

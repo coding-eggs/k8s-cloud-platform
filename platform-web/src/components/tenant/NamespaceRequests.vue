@@ -47,11 +47,21 @@ const quotaFields = {
 } as const
 type QuotaKey = keyof typeof quotaFields
 const quotaKeys = Object.keys(quotaFields) as QuotaKey[]
+const expansionKeys: QuotaKey[] = ['requestsCpu', 'limitsCpu', 'requestsMemory', 'limitsMemory', 'pods', 'persistentVolumeClaims']
 const form = reactive({ sourceRequestId: undefined as string | undefined, id: '', kind: 'OPEN', clusterId: '', namespace: '', allocationId: '', purpose: '', expiresAt: null as Date | null })
+const allocation = computed(() => allocations.value.find(row => row.id === form.allocationId))
 function quotaDisabled(key: QuotaKey) {
   return form.kind === 'EXPAND' && stat.value?.[quotaFields[key].hard] == null
 }
 const targets = ref<Partial<Record<QuotaKey, number>>>({})
+const expansionRows = computed(() => expansionKeys.map(key => {
+  const field = quotaFields[key]
+  const used = stat.value?.[field.used]
+  const hard = stat.value?.[field.hard]
+  const value = targets.value[key]
+  const ratio = hard != null && hard > 0 && used != null ? used / hard : null
+  return { key, field, used, hard, ratio, delta: hard != null && value != null ? value - inDisplayUnit(key, hard) : null }
+}))
 const loadingQuota = ref(false)
 const loadingClusters = ref(false)
 const clusterError = ref(false)
@@ -120,7 +130,7 @@ const requestedItems = computed(() => {
   if (form.kind === 'RENEW') return []
   return quotaKeys.flatMap(key => {
     const value = targets.value[key]
-    if (value == null) return []
+    if (value == null || quotaDisabled(key)) return []
     return [{
       key,
       targetValue: toBase(key, value),
@@ -333,7 +343,10 @@ async function enter(row: NamespaceAllocation) {
       </el-table-column>
     </el-table>
   </section>
-  <el-dialog v-model="editing" :title="kindNames[form.kind]" width="min(640px, calc(100vw - 32px))" append-to-body>
+  <el-dialog v-model="editing" :title="form.kind === 'EXPAND' ? '申请配额扩容' : kindNames[form.kind]"
+    :class="{ 'quota-expansion-dialog': form.kind === 'EXPAND' }"
+    :width="form.kind === 'EXPAND' ? 'min(1040px, calc(100vw - 24px))' : 'min(640px, calc(100vw - 32px))'"
+    :top="form.kind === 'EXPAND' ? '4vh' : undefined" append-to-body>
     <el-form label-position="top">
       <el-form-item v-if="form.kind === 'OPEN'" label="目标集群" required>
         <el-select v-model="form.clusterId" placeholder="选择目标集群" :loading="loadingClusters" no-data-text="暂无可用集群" filterable>
@@ -341,35 +354,74 @@ async function enter(row: NamespaceAllocation) {
         </el-select>
       </el-form-item>
       <el-alert v-if="form.kind === 'OPEN' && clusterError" type="error" :closable="false">集群列表加载失败 <el-button link @click="loadClusterChoices">重试</el-button></el-alert>
-      <el-form-item label="命名空间名称"><el-input v-model="form.namespace" :disabled="form.kind !== 'OPEN'" /></el-form-item>
-      <el-form-item label="申请原因"><el-input v-model="form.purpose" type="textarea" maxlength="1000" /></el-form-item>
+      <dl v-if="form.kind === 'EXPAND'" class="allocation-context">
+        <div><dt>命名空间</dt><dd>{{ form.namespace }}</dd></div>
+        <div><dt>集群</dt><dd>{{ allocation?.clusterName || form.clusterId }}</dd></div>
+      </dl>
+      <template v-else>
+        <el-form-item label="命名空间名称"><el-input v-model="form.namespace" :disabled="form.kind !== 'OPEN'" /></el-form-item>
+        <el-form-item label="申请原因"><el-input v-model="form.purpose" type="textarea" maxlength="1000" /></el-form-item>
+      </template>
       <el-form-item v-if="form.kind !== 'EXPAND'" label="使用截止时间"><el-date-picker v-model="form.expiresAt" type="datetime" :placeholder="form.kind === 'OPEN' ? '留空申请长期使用' : '选择新的截止时间'"/></el-form-item>
-      <fieldset v-if="form.kind !== 'RENEW'" v-loading="loadingQuota" class="quota-section">
+      <fieldset v-if="form.kind === 'OPEN'" class="quota-section">
         <legend>资源配额</legend>
-        <p class="quota-help">{{ form.kind === 'OPEN' ? '按需填写，留空表示不申请该项上限。' : '填写需要提高的配额总量。未设置上限的项不可申请扩容。' }}</p>
+        <p class="quota-help">按需填写，留空表示不申请该项上限。</p>
         <div class="quota-grid">
           <el-form-item v-for="key in quotaKeys" :key="key" :label="quotaFields[key].label">
             <div class="quota-input">
-              <span v-if="form.kind === 'EXPAND'" class="quota-help">
-                上限 {{ formatQuota(key, stat?.[quotaFields[key].hard]) }}
-                · 已用 {{ formatQuota(key, stat?.[quotaFields[key].used]) }}
-              </span>
-              <!-- Element Plus 仅在挂载时写入原生输入框的 aria-disabled。 -->
-              <el-input-number :key="quotaDisabled(key) ? 'disabled' : 'enabled'" v-model="targets[key]" :min="1" :precision="0" :controls="false"
+              <el-input-number v-model="targets[key]" :min="1" :precision="0" :controls="false"
                 :aria-label="quotaFields[key].label + '（' + quotaFields[key].unit + '）'"
-                :disabled="quotaDisabled(key)" placeholder="选填" />
+                placeholder="选填" />
               <span class="quota-unit">{{ quotaFields[key].unit }}</span>
             </div>
           </el-form-item>
         </div>
       </fieldset>
       <template v-if="editing && form.kind === 'EXPAND'">
-        <p v-if="currentError" role="status">当前配额不可用 · {{ currentError }} <el-button link @click="fetchCurrent(false, form.allocationId)">重试</el-button></p>
-        <ExpansionUsagePanel :key="form.id" :target="{ id: form.allocationId, review: false }"
-          :items="requestedItems" :current="stat" :sampled-at="quotaSampledAt" />
+        <div class="quota-heading"><h3>调整配额</h3>
+          <small v-if="quotaSampledAt">采集于 {{ new Date(quotaSampledAt).toLocaleString() }}</small>
+        </div>
+        <p class="quota-instruction">只填写需要扩容的资源，申请后上限须高于当前上限。</p>
+        <p v-if="currentError" class="quota-error" role="status">当前配额不可用 · {{ currentError }} <el-button link @click="fetchCurrent(false, form.allocationId)">重试</el-button></p>
+        <div v-loading="loadingQuota" class="expansion-grid" aria-label="配额调整">
+          <div class="expansion-row expansion-head" aria-hidden="true">
+            <span>资源</span><span>已用配额</span><span>当前上限</span><span>申请后上限</span><span>本次增加</span>
+          </div>
+          <div v-for="{ key, field, used, hard, ratio, delta } in expansionRows" :key="key" class="expansion-row"
+            :class="{ 'row-edited': delta != null }" role="group" :aria-label="field.label">
+            <strong class="resource-label">{{ field.label }}</strong>
+            <div><small class="mobile-label">已用配额</small>
+              <span :class="{ 'quota-full': ratio != null && ratio >= 1 }">{{ formatQuota(key, used) }}</span>
+              <div v-if="ratio != null" class="quota-meter" aria-hidden="true"><i :class="{ full: ratio >= 1 }" :style="{ width: Math.min(100, ratio * 100) + '%' }" /></div>
+            </div>
+            <div><small class="mobile-label">当前上限</small>{{ stat && hard == null ? '未设上限' : formatQuota(key, hard) }}</div>
+            <div><small class="mobile-label">申请后上限</small>
+              <span v-if="stat && hard == null" class="unchanged">无需扩容</span>
+              <div v-else class="target-input">
+                <el-input-number :key="quotaDisabled(key) ? 'disabled' : 'enabled'" v-model="targets[key]" :min="1" :precision="0" :controls="false"
+                  :disabled="quotaDisabled(key)" :aria-label="field.label + '（' + field.unit + '）'" placeholder="填写总量" />
+                <span>{{ field.unit }}</span>
+              </div>
+            </div>
+            <div><small class="mobile-label">本次增加</small>
+              <strong v-if="delta != null && delta > 0" class="increase">+{{ formatQuota(key, toBase(key, delta)) }}</strong>
+              <span v-else-if="delta != null" class="quota-error">须高于当前上限</span>
+              <span v-else class="unchanged">—</span>
+            </div>
+          </div>
+        </div>
+        <el-form-item class="expansion-purpose" label="申请原因" required>
+          <el-input v-model="form.purpose" type="textarea" :rows="2" maxlength="1000" placeholder="说明业务变化及扩容原因" />
+        </el-form-item>
+        <details :key="form.id" class="usage-details">
+          <summary>近七天运行用量</summary>
+          <ExpansionUsagePanel :target="{ id: form.allocationId, review: false }"
+            :items="requestedItems" :current="stat" :sampled-at="quotaSampledAt" />
+        </details>
       </template>
     </el-form>
     <template #footer>
+      <span v-if="form.kind === 'EXPAND'" class="selection-count" aria-live="polite">已填写 {{ requestedItems.length }} 项</span>
       <el-button type="primary" :loading="pending"
         :disabled="(form.kind === 'OPEN' && !form.clusterId) || !form.namespace || !form.purpose.trim() || (form.kind === 'RENEW' && !form.expiresAt) || invalidRequest"
         @click="submit">提交申请</el-button>
@@ -454,11 +506,57 @@ async function enter(row: NamespaceAllocation) {
 .quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .quota-grid :deep(.el-form-item) { margin: 0; }
 .quota-input { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; width: 100%; }
-.quota-input > .quota-help { flex-basis: 100%; }
 .quota-input :deep(.el-input-number) { flex: 1; min-width: 0; }
 .quota-unit { min-width: 16px; color: var(--text-2); }
 .quota-summary { list-style: none; padding: 0; margin: 4px 0 0; }
 .review-quotas { margin-block: 16px; }
+
+:global(.el-dialog.quota-expansion-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  padding: 0;
+  overflow: hidden;
+}
+:global(.quota-expansion-dialog .el-dialog__header) { padding: 18px 24px 12px; }
+:global(.quota-expansion-dialog .el-dialog__body) { overflow-y: auto; padding: 0 24px 14px; }
+:global(.quota-expansion-dialog .el-dialog__footer) {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 24px; border-top: 1px solid var(--border);
+}
+.allocation-context { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 18px; }
+.allocation-context div { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.allocation-context dt, .quota-heading small, .quota-instruction, .selection-count, .unchanged { color: var(--text-2); font-size: 13px; }
+.allocation-context dt { flex: none; }
+.allocation-context dd { margin: 0; color: var(--text-1); font-weight: 600; overflow-wrap: anywhere; }
+.quota-heading { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; align-items: baseline; }
+.quota-heading h3 { margin: 0; font-size: 16px; color: var(--text-1); }
+.quota-instruction { margin: 4px 0 12px; }
+.expansion-grid { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-variant-numeric: tabular-nums; }
+.expansion-row { display: grid; grid-template-columns: 1.05fr 1fr 1fr 1.25fr 1fr; align-items: center; gap: 14px; padding: 8px 16px; color: var(--text-1); }
+.expansion-row + .expansion-row { border-top: 1px solid var(--border); }
+.expansion-row > div { min-width: 0; overflow-wrap: anywhere; }
+.expansion-head { background: var(--panel-hover); color: var(--text-2); font-size: 13px; font-weight: 600; }
+.row-edited { background: var(--accent-soft); }
+.quota-meter { height: 3px; width: min(88px, 100%); margin-top: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.quota-meter i { display: block; height: 100%; background: var(--info); }
+.quota-meter i.full { background: var(--danger); }
+.quota-full, .quota-error { color: var(--danger); font-weight: 600; }
+.target-input { display: flex; align-items: baseline; gap: 6px; color: var(--text-2); }
+.target-input :deep(.el-input-number) { width: min(125px, 100%); min-width: 0; }
+.target-input :deep(input) { text-align: left; }
+.increase { color: var(--info); }
+.expansion-purpose { margin: 16px 0; }
+.usage-details { border-top: 1px solid var(--border); padding: 12px 0 0; }
+.usage-details summary { cursor: pointer; font-weight: 600; color: var(--text-1); }
+.mobile-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 650px) {
+  :global(.quota-expansion-dialog .el-dialog__header), :global(.quota-expansion-dialog .el-dialog__body), :global(.quota-expansion-dialog .el-dialog__footer) { padding-inline: 14px; }
+  .expansion-head { display: none; }
+  .expansion-row:not(.expansion-head) { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; gap: 8px 12px; }
+  .resource-label { grid-column: 1 / -1; }
+  .mobile-label { position: static; display: block; width: auto; height: auto; clip-path: none; color: var(--text-2); font-size: 12px; margin-bottom: 3px; }
+}
 
 @media (max-width: 480px) {
   .quota-grid { grid-template-columns: 1fr; }

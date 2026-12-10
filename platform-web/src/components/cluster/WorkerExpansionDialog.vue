@@ -117,8 +117,8 @@ async function action(jobId: string, operation: 'recheck' | 'cancel') {
       <el-table-column label="SSH 用户" min-width="100">
         <template #default="{ row }"><el-input v-model.trim="row.sshUser" aria-label="SSH 用户" /></template>
       </el-table-column>
-      <el-table-column label="SSH 端口" width="110">
-        <template #default="{ row }"><el-input-number v-model="row.sshPort" aria-label="SSH 端口" :min="1" :max="65535" :controls="false" style="width: 92px" /></template>
+      <el-table-column label="SSH 端口" width="150">
+        <template #default="{ row }"><el-input-number v-model="row.sshPort" aria-label="SSH 端口" :min="1" :max="65535" :controls="false" style="width: 100%" /></template>
       </el-table-column>
       <el-table-column width="62"><template #default="{ $index }"><el-button link :disabled="hosts.length < 2 || busy" @click="hosts.splice($index, 1)">移除</el-button></template></el-table-column>
     </el-table>
@@ -151,6 +151,7 @@ async function action(jobId: string, operation: 'recheck' | 'cancel') {
 <style scoped>
 .actions, .history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .actions, .job { margin-top: 12px; }
+.actions { margin-bottom: 24px; }
 .job { border-top: 1px solid var(--el-border-color-light); padding-top: 12px; }
 p, small { color: var(--el-text-color-secondary); }
 </style>
