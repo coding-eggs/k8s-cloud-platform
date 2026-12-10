@@ -12,6 +12,7 @@ import java.util.List;
 public class GpuOperatorPreflightDTO {
     /** Ownership values are ABSENT, PLATFORM, EXTERNAL or UNKNOWN. */
     private String operatorOwnership = "UNKNOWN";
+    private String kubernetesVersion;
     private String releaseOwnership = "UNKNOWN";
     private List<Controller> controllers = new ArrayList<>();
     private String nfdOwnership = "UNKNOWN";
@@ -55,5 +56,8 @@ public class GpuOperatorPreflightDTO {
         private NodeGpuDTO.Owner toolkit;
         private Boolean skipToolkit;
         private Boolean skipDriver;
+        /** Version of the ready device plugin running on this node. */
+        private String pluginVersion;
+        private String pluginImageId;
     }
 }

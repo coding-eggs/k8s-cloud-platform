@@ -70,6 +70,7 @@ import type {
   K8sHttpRoute,
   K8sNode,
   GpuSpec,
+  GpuValidation,
   K8sPvc,
   K8sVolumeSnapshot,
   K8sVolumeSnapshotClass,
@@ -186,6 +187,13 @@ export const clusterApi = {
   refreshCapability: (clusterId: string) => http.post<never, void>('/cluster/capability/refresh', { clusterId }),
   getCapability: (clusterId: string) =>
     http.post<never, K8sClusterCapability>('/cluster/capability/get', { clusterId }),
+
+  gpuValidations: (clusterId: string, groupKey?: string) =>
+    http.post<never, GpuValidation[]>('/cluster/gpu-validations', { clusterId, groupKey }),
+  retestGpu: (clusterId: string, groupKey: string) =>
+    http.post<never, GpuValidation>('/cluster/gpu-validations/retest', { clusterId, groupKey }),
+  gpuValidationLog: (clusterId: string, id: string) =>
+    http.post<never, string>('/cluster/gpu-validations/log', { clusterId, id }),
 
   /** 集群组件清单（全量，平台侧；需 platform:cluster:manage） */
   components: (clusterId: string) =>

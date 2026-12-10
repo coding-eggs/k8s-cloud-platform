@@ -9,6 +9,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
+import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeMetricsPanel from '@/components/node/NodeMetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
@@ -340,9 +341,10 @@ watch(name, () => { if (clusterId.value) void refresh() })
             <main class="ov-main">
               <section v-if="node.gpu" class="info-card">
                 <h3 class="info-title">GPU 盘点</h3>
+                <el-button link type="primary" @click="activeTab = 'gpu-validation'">查看当前配置的 CUDA 验收</el-button>
                 <p>{{ gpuState(node.gpu.discovery) }} · {{ fmtDate(node.gpu.observedAt) }}</p>
                 <template v-if="node.gpu.discovery !== 'PENDING'">
-                  <p>{{ node.gpu.product ?? '型号未知' }} · {{ gpuState(node.gpu.mode) }} · CUDA 验收{{ gpuState(node.gpu.cuda) }}</p>
+                  <p>{{ node.gpu.product ?? '型号未知' }} · {{ gpuState(node.gpu.mode) }}</p>
                   <p>标称单卡显存 {{ node.gpu.nominalGb ?? '—' }} GB · 驱动实测 {{ node.gpu.memoryMiB ?? '—' }} MiB</p>
                   <div v-for="(r, key) in node.gpu.resources" :key="key">
                     <code>{{ key }}</code> · 容量 {{ r.capacity ?? '—' }} / 可调度 {{ r.allocatable ?? '—' }} / 已申请 {{ r.requested ?? '—' }}
@@ -366,6 +368,10 @@ watch(name, () => { if (clusterId.value) void refresh() })
         </el-tab-pane>
 
 
+
+        <el-tab-pane label="GPU 验收" name="gpu-validation">
+          <GpuValidationPanel v-if="activeTab === 'gpu-validation'" :cluster-id="clusterId" :node-name="name" />
+        </el-tab-pane>
 
         <!-- Pod -->
         <el-tab-pane label="Pod" name="pods">

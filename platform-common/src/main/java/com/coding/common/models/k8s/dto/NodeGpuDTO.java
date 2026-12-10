@@ -25,6 +25,18 @@ public class NodeGpuDTO {
     private List<DeviceMemory> devices = List.of();
     private String telemetry = "NO_SAMPLE";
 
+    public void accountRequests(Map<String, Long> requests) {
+        if (requests == null) {
+            reasons.add("Pod 统计未提供设备请求");
+            return;
+        }
+        resources.forEach((key, resource) -> {
+            resource.setRequested(requests.getOrDefault(key, 0L));
+            if ("WHOLE".equals(mode) && resource.getAllocatable() != null)
+                resource.setRemaining(Math.max(0, resource.getAllocatable() - resource.getRequested()));
+        });
+    }
+
     @Data
     public static class Resource {
         private Long capacity;

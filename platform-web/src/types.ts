@@ -1711,6 +1711,35 @@ export interface GpuSpec {
   quotaMode: string
   supply: { node: string; selector: Record<string, string>; resourceKey: string; measuredMiB?: number }[]
 }
+export type GpuValidationStatus = 'PENDING' | 'WAITING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'BLOCKED'
+export interface GpuValidation {
+  groupKey: string
+  pool?: string
+  specId?: string
+  product?: string
+  architecture?: string
+  officialStatus: 'LISTED' | 'UNLISTED' | 'UNKNOWN'
+  officialSource?: string
+  scope: 'NODE' | 'POOL'
+  nodes: string[]
+  status: GpuValidationStatus
+  id?: string
+  attempt?: number
+  representative?: string
+  deviceUuid?: string
+  image?: string
+  driverVersion?: string
+  toolkitVersion?: string
+  pluginVersion?: string
+  operatorVersion?: string
+  baseline?: Record<string, string>
+  jobUid?: string
+  jobName?: string
+  actualProduct?: string
+  computation?: string
+  finishedAt?: string
+  message?: string
+}
 export interface K8sNode {
   gpu?: NodeGpu | null
   name: string

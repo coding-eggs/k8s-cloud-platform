@@ -161,13 +161,7 @@ public class NodeService {
         NodePodStatDTO stat = stats.get(node.getName());
         if (gpu != null) {
             Map<String, Long> requests = stat == null ? Map.of() : stat.getDeviceRequests();
-            if (requests == null) gpu.getReasons().add("Pod 统计未提供设备请求");
-            else gpu.getResources().forEach((key, r) -> {
-                r.setRequested(requests.getOrDefault(key, 0L));
-                if ("WHOLE".equals(gpu.getMode()) && r.getAllocatable() != null) {
-                    r.setRemaining(Math.max(0, r.getAllocatable() - r.getRequested()));
-                }
-            });
+            gpu.accountRequests(requests);
             if (stat != null && stat.getDeviceContainers() != null) {
                 var bound = new java.util.HashSet<String>();
                 gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, java.util.Set.of())));

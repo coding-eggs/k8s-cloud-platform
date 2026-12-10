@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -114,6 +115,21 @@ public class K8sComponentClient {
     public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
                 null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
+    public List<GpuValidationView> gpuValidations(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations", null, query,
+                gateway.listResponseType(GpuValidationView.class));
+    }
+
+    public GpuValidationView retestGpu(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/retest", null, query,
+                gateway.responseType(GpuValidationView.class));
+    }
+
+    public String gpuValidationLog(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/log", null, query,
+                gateway.responseType(String.class));
     }
 
     /** 内置 chart 的镜像清单（k8s-server 遍历它自己的 chart 目录）。 */

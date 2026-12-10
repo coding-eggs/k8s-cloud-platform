@@ -23,6 +23,7 @@ import type {
   K8sThanosInstall, SecretRefOption,
 } from '@/types'
 import { clusterApi } from '@/api'
+import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
 import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, ownershipLabels } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
@@ -618,6 +619,7 @@ const applyDialog = ref<ApplyDialog>({
 
 const gpuDetailsOpen = ref(false)
 const gpuBaselineConfirmed = ref(false)
+const gpuValidationOpen = ref(false)
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
 
@@ -1397,6 +1399,7 @@ function copyImage(text: string): void {
   <div class="cc-panel">
     <div class="cc-head">
       <span class="cc-summary">{{ summary }}</span>
+      <el-button size="small" @click="gpuValidationOpen = true">CUDA 验收</el-button>
       <el-button size="small" @click="openImages">镜像清单</el-button>
       <el-button size="small" :loading="loading" :disabled="!canRefresh" @click="emit('refresh')">
         重新探测
@@ -1406,6 +1409,10 @@ function copyImage(text: string): void {
     <div v-if="anyUnknown" class="cc-warn">
       集群当前探测不到，以下标记「未探测」的组件状态可能不准确。
     </div>
+
+    <el-dialog v-model="gpuValidationOpen" title="GPU 配置验收" width="min(960px, 94vw)" append-to-body>
+      <GpuValidationPanel v-if="gpuValidationOpen" :cluster-id="clusterId" />
+    </el-dialog>
 
     <el-dialog v-model="gpuDetailsOpen" title="GPU Operator · 集群预检与版本" width="min(900px, 94vw)" append-to-body>
       <GpuOperatorPreflightPanel v-if="gpuRow && gpuDetailsOpen" :row="gpuRow" />

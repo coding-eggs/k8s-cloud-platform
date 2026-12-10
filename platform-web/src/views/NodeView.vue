@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeDrainDialog from '@/components/node/NodeDrainDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import WorkerExpansionDialog from '@/components/cluster/WorkerExpansionDialog.vue'
@@ -228,6 +229,8 @@ function openDrain(row: K8sNode) {
         <el-table-column label="配额能力"><template #default="{ row }">{{ row.quotaMode === 'NATIVE_KEY' ? '独立资源键' : '仅支持总量配额' }}</template></el-table-column>
       </el-table>
     </section>
+
+    <GpuValidationPanel v-if="clusterId" :cluster-id="clusterId" />
 
     <NodeDrainDialog v-if="drainVisible && drainTarget && clusterId" :key="clusterId + '/' + drainTarget.name"
       :cluster-id="clusterId" :name="drainTarget.name" @close="drainVisible = false" @drained="load" />

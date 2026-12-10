@@ -36,7 +36,6 @@ const maintenance = ['driver', 'toolkit'] as const
         <dt>安装权限抽查</dt><dd>{{ accessLabels[probe.prerequisitesAccess] ?? '未知' }}
           <span v-if="probe.missingPermissions?.length"> · 缺少 {{ probe.missingPermissions.join('、') }}</span>
         </dd>
-        <dt>CUDA 计算验收</dt><dd>暂无平台验收记录</dd>
       </dl>
       <div v-if="probe.unknownScopes?.length" class="gpu-block">
         探测范围不完整

@@ -40,7 +40,16 @@ public class GpuOperatorPreflight {
     }
 
     public GpuOperatorPreflightDTO inspect(String clusterId) {
+        return inspect(clusterId, null);
+    }
+
+    /** Reuse a node observation and one all-namespace Pod list for the background validation worker. */
+    public GpuOperatorPreflightDTO inspect(String clusterId, List<NodeDTO> validationNodes) {
         var result = new GpuOperatorPreflightDTO();
+        if (validationNodes != null) {
+            var serverVersion = read(result, "get /version", client::getKubernetesVersion);
+            if (serverVersion != null) result.setKubernetesVersion(serverVersion.getGitVersion());
+        }
         var deployments = read(result, "list deployments.apps（所有命名空间）",
                 () -> client.apps().deployments().inAnyNamespace().list().getItems());
         var daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
@@ -50,8 +59,18 @@ public class GpuOperatorPreflight {
                 () -> client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list().getItems());
         result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
         collectWorkloads(result, deployments, daemonSets, pods);
-        var listed = read(result, "list nodes（集群）", () -> nodes.list(null, null));
+        var listed = validationNodes != null ? validationNodes : read(result, "list nodes（集群）", () -> nodes.list(null, null));
         if (listed != null) collectNodes(result, listed, pods, daemonSets);
+        if (validationNodes != null) {
+            if (pods != null) {
+                var requests = new HashMap<String, Map<String,Long>>();
+                for (var stat : nodes.aggregate(pods)) requests.put(stat.getNodeName(), stat.getDeviceRequests());
+                for (var node : validationNodes) {
+                    if (node.getGpu() != null) node.getGpu().accountRequests(requests.getOrDefault(node.getName(), Map.of()));
+                }
+            }
+            return result;
+        }
         result.setNamespacePolicy(read(result, "get namespaces/gpu-operator", () -> {
             var namespace = client.namespaces().withName(NS).get();
             if (namespace == null) return "ABSENT";
@@ -181,6 +200,7 @@ public class GpuOperatorPreflight {
         Integer desired = dep.getSpec() == null ? null : dep.getSpec().getReplicas();
         Integer ready = status == null ? null : status.getReadyReplicas();
         boolean available = desired != null && desired > 0 && ready != null && ready >= desired
+                && (status.getReplicas() == null || desired.equals(status.getReplicas()))
                 && status.getAvailableReplicas() != null && status.getAvailableReplicas() >= desired
                 && status.getUpdatedReplicas() != null && status.getUpdatedReplicas() >= desired
                 && md.getGeneration() != null && status.getObservedGeneration() != null
@@ -235,6 +255,7 @@ public class GpuOperatorPreflight {
             stats.put(node.getName(), stat);
         }
         GpuPodInventory.observeOperands(orEmpty(pods), orEmpty(daemonSets), new ArrayList<>(stats.values()));
+        var plugins = runningPlugins(orEmpty(pods), orEmpty(daemonSets));
         int discovered = 0;
         int reported = 0;
         for (var node : nodes) {
@@ -247,17 +268,56 @@ public class GpuOperatorPreflight {
             if (gpu != null && operands != null) {
                 observe(gpu.getDriver(), operands.get("driver"));
                 observe(gpu.getToolkit(), operands.get("toolkit"));
-                if (operands.get("toolkitVersion") != null) gpu.getToolkit().setVersion(operands.get("toolkitVersion"));
+                if ("true".equals(operands.get("toolkitVersionConflict"))) {
+                    gpu.getToolkit().setVersion(null);
+                    gpu.getToolkit().setObserved("CONFLICT");
+                    gpu.getToolkit().setEvidence("同一节点上的就绪 Toolkit Pod 报告不同版本");
+                } else if (operands.get("toolkitVersion") != null) {
+                    gpu.getToolkit().setVersion(operands.get("toolkitVersion"));
+                }
             }
+            var plugin = plugins.get(node.getName());
             result.getNodes().add(new NodeEvidence(node.getName(), node.getOs(), node.getOsImage(), node.getKernelVersion(),
                     node.getContainerRuntimeVersion(), discovery, gpu == null ? null : gpu.getProduct(),
                     gpu == null ? List.of() : List.copyOf(gpu.getResources().keySet()), gpu == null ? null : gpu.getDriver(),
                     gpu == null ? null : gpu.getToolkit(), node.getLabels() != null
                     && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.container-toolkit")), node.getLabels() != null
-                    && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.driver"))));
+                    && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.driver")),
+                    plugin == null ? null : plugin.version(), plugin == null ? null : plugin.imageId()));
         }
         result.setDiscoveredGpuNodes(discovered);
         result.setReportedGpuNodes(reported);
+    }
+
+    private record Plugin(String version, String imageId) {}
+
+    private static final java.util.regex.Pattern PLUGIN_TAG = java.util.regex.Pattern.compile(
+            "(?:^|/)(?:k8s-device-plugin(?:-ubi9)?):(v?[0-9][^@/]*)(?:@.*)?$");
+
+    private static Map<String, Plugin> runningPlugins(List<Pod> pods, List<DaemonSet> sets) {
+        Set<String> known = new HashSet<>();
+        for (var set : sets) {
+            var md = set.getMetadata();
+            if (md.getUid() != null && set.getSpec() != null
+                    && isPlugin(containers(set.getSpec().getTemplate()), md)) known.add(key(md) + "/" + md.getUid());
+        }
+        Map<String, Plugin> result = new HashMap<>();
+        for (var pod : pods) {
+            var md = pod.getMetadata();
+            if (pod.getSpec() == null || pod.getSpec().getNodeName() == null || pod.getStatus() == null
+                    || md.getDeletionTimestamp() != null || !"Running".equals(pod.getStatus().getPhase())) continue;
+            boolean owned = md.getOwnerReferences().stream().anyMatch(ref -> Boolean.TRUE.equals(ref.getController())
+                    && "DaemonSet".equals(ref.getKind()) && known.contains(md.getNamespace() + "/" + ref.getName() + "/" + ref.getUid()));
+            if (!owned) continue;
+            for (var status : pod.getStatus().getContainerStatuses()) {
+                if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) continue;
+                var tag = PLUGIN_TAG.matcher(status.getImage());
+                if (!tag.find()) continue;
+                var observed = new Plugin(tag.group(1), status.getImageID());
+                result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
+            }
+        }
+        return result;
     }
 
     private static boolean positive(Long count) {
