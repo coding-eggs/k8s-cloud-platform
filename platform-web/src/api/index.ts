@@ -68,6 +68,7 @@ import type {
   PipelineSourceRef,
   K8sHttpRoute,
   K8sNode,
+  GpuSpec,
   K8sPvc,
   K8sVolumeSnapshot,
   K8sVolumeSnapshotClass,
@@ -818,6 +819,8 @@ export const podApi = {
 
 /** Node /nodes（集群级，admin；无 create/delete，节点专属动作走独立端点） */
 export const nodeApi = {
+  inventory: (clusterId: string) =>
+    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[] }>('/nodes/gpu-inventory', null, { params: { clusterId } }),
   list: (ctx: { clusterId: string; labelSelector?: string }) =>
     http.post<never, K8sNode[]>('/nodes/list', ctx),
   /**

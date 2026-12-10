@@ -59,12 +59,20 @@ public class CoreV1NodeOperations {
         if (StringUtils.hasText(fieldSelector)) {
             o.setFieldSelector(fieldSelector);
         }
-        return client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        var nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        NfdGpuDiscovery.complete(client, nodes);
+        applyGpuPolicy(nodes);
+        return nodes;
     }
 
     public NodeDTO get(String name) {
         requireName(name);
-        return converter.revert(client.nodes().withName(name).get());
+        var node = converter.revert(client.nodes().withName(name).get());
+        if (node != null) {
+            NfdGpuDiscovery.complete(client, List.of(node));
+            applyGpuPolicy(List.of(node));
+        }
+        return node;
     }
 
     /**
@@ -111,6 +119,34 @@ public class CoreV1NodeOperations {
             out.add(dto);
         }
         return out;
+    }
+
+    private static final io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext CLUSTER_POLICY =
+            new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
+                    .withGroup("nvidia.com").withVersion("v1").withKind("ClusterPolicy")
+                    .withPlural("clusterpolicies").withScope("Cluster").build();
+
+    private void applyGpuPolicy(List<NodeDTO> nodes) {
+        if (nodes.stream().noneMatch(n -> n.getGpu() != null && !"PENDING".equals(n.getGpu().getDiscovery()))) return;
+        try {
+            var policies = client.genericKubernetesResources(CLUSTER_POLICY).list().getItems();
+            if (policies.size() != 1 || !(policies.getFirst().getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)) return;
+            for (var node : nodes) {
+                var gpu = node.getGpu();
+                if (gpu == null || "PENDING".equals(gpu.getDiscovery())) continue;
+                applyExpected(gpu.getDriver(), spec.get("driver"));
+                applyExpected(gpu.getToolkit(), spec.get("toolkit"));
+            }
+        } catch (KubernetesClientException ignored) {
+            // Optional CRD or read permission unavailable. Node observations remain valid.
+        }
+    }
+
+    private static void applyExpected(com.coding.common.models.k8s.dto.NodeGpuDTO.Owner owner, Object component) {
+        if ("UNKNOWN".equals(owner.getExpected()) && component instanceof Map<?, ?> config
+                && config.get("enabled") instanceof Boolean enabled) {
+            owner.setExpected(enabled ? "OPERATOR" : "NOT_DEPLOYED");
+        }
     }
 
     public String yaml(String name) {
@@ -238,12 +274,17 @@ public class CoreV1NodeOperations {
 
     /** 集群级 pod 列表按 nodeName 聚合：count + cpu/mem requests 之和。 */
     public List<NodePodStatDTO> listPodStats() {
-        return aggregate(client.pods().inAnyNamespace().list().getItems());
+        var pods = client.pods().inAnyNamespace().list().getItems();
+        var stats = aggregate(pods);
+        GpuPodInventory.observeOperands(client, pods, stats);
+        return stats;
     }
 
     /** 包内可见，便于单测：按 nodeName 聚合 count + cpu/mem requests（不依赖 client）。 */
     List<NodePodStatDTO> aggregate(List<Pod> pods) {
         // [count, cpuMilli, memBytes, cpuLimitMilli, memLimitBytes, running, pending, succeeded]
+        Map<String, Map<String, Set<String>>> bindings = new LinkedHashMap<>();
+        Map<String, Map<String, Long>> devices = new LinkedHashMap<>();
         Map<String, long[]> byNode = new ConcurrentHashMap<>();
         for (Pod pod : pods) {
             if (pod.getSpec() == null || !StringUtils.hasText(pod.getSpec().getNodeName())) {
@@ -254,6 +295,13 @@ public class CoreV1NodeOperations {
             acc[0]++;
             String reason = ClusterAggregationOperations.abnormalReason(pod);
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
+            if (!"Succeeded".equals(phase) && !"Failed".equals(phase)) {
+                var requests = GpuPodInventory.requests(pod);
+                if (!requests.isEmpty()) GpuPodInventory.bindings(pod,
+                        bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
+                var totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
+                requests.forEach((key, count) -> totals.merge(key, count, Long::sum));
+            }
             if ("Pending".equals(reason)) {
                 acc[6]++;
             } else if (reason == null && "Running".equals(phase)) {
@@ -282,6 +330,8 @@ public class CoreV1NodeOperations {
         byNode.forEach((node, a) -> {
             NodePodStatDTO s = new NodePodStatDTO();
             s.setNodeName(node);
+            s.setDeviceRequests(devices.getOrDefault(node, Map.of()));
+            s.setDeviceContainers(bindings.get(node));
             s.setPodCount(a[0]);
             s.setCpuRequestMillicores(a[1]);
             s.setMemRequestBytes(a[2]);

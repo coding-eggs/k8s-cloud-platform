@@ -12,6 +12,7 @@ import KvTags from '@/components/KvTags.vue'
 import NodeMetricsPanel from '@/components/node/NodeMetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
+import { gpuState } from '@/utils/gpu'
 import { fmtAge, fmtDate, podPhaseType } from '@/utils/format'
 import { parseCpuCores, parseMemBytes, humanizeBytes } from '@/utils/metrics'
 import YamlBlock from '@/components/YamlBlock.vue'
@@ -42,26 +43,30 @@ const loading = ref(false)
 const loadError = ref(false)
 const metricsRef = ref<InstanceType<typeof NodeMetricsPanel> | null>(null)
 
+let observation = 0
 async function refresh(): Promise<void> {
   if (!clusterId.value || !name.value) return
+  const request = ++observation
   const target = name.value
+  const cluster = clusterId.value
   loading.value = true
   loadError.value = false
   podStat.value = null
   // Pod 统计（requests / limits 合计 + 状态分桶）独立降级：失败只是水位显示「—」
   nodeApi.podStat(target, clusterId.value)
-    .then((s) => { if (target === name.value) podStat.value = s })
+    .then((s) => { if (request === observation) podStat.value = s })
     .catch(() => { /* 不影响其它段 */ })
   try {
-    node.value = await nodeApi.get(target, clusterId.value)
-    if (target !== name.value) return
+    const result = await nodeApi.get(target, cluster)
+    if (request !== observation) return
+    node.value = result
     // 切换节点后重置懒加载 tab 的缓存
     podsLoaded.value = eventsLoaded.value = yamlLoaded.value = false
     initLabelTaintForm()
   } catch {
-    if (target === name.value) loadError.value = true
+    if (request === observation) loadError.value = true
   } finally {
-    loading.value = false
+    if (request === observation) loading.value = false
   }
 }
 
@@ -333,6 +338,28 @@ watch(name, () => { if (clusterId.value) void refresh() })
             </aside>
 
             <main class="ov-main">
+              <section v-if="node.gpu" class="info-card">
+                <h3 class="info-title">GPU 盘点</h3>
+                <p>{{ gpuState(node.gpu.discovery) }} · {{ fmtDate(node.gpu.observedAt) }}</p>
+                <template v-if="node.gpu.discovery !== 'PENDING'">
+                  <p>{{ node.gpu.product ?? '型号未知' }} · {{ gpuState(node.gpu.mode) }} · CUDA 验收{{ gpuState(node.gpu.cuda) }}</p>
+                  <p>标称单卡显存 {{ node.gpu.nominalGb ?? '—' }} GB · 驱动实测 {{ node.gpu.memoryMiB ?? '—' }} MiB</p>
+                  <div v-for="(r, key) in node.gpu.resources" :key="key">
+                    <code>{{ key }}</code> · 容量 {{ r.capacity ?? '—' }} / 可调度 {{ r.allocatable ?? '—' }} / 已申请 {{ r.requested ?? '—' }}
+                    <span v-if="node.gpu.mode === 'WHOLE'"> / 预估剩余 {{ r.remaining ?? '—' }} 张</span>
+                  </div>
+                  <p v-for="(owner, label) in { 驱动: node.gpu.driver, Toolkit: node.gpu.toolkit }" :key="label">
+                    {{ label }}维护方 · 期望 {{ gpuState(owner.expected) }} / 观测 {{ gpuState(owner.observed) }}
+                    <span v-if="owner.version"> · {{ owner.version }}</span>
+                    <span v-if="owner.evidence">（{{ owner.evidence }}）</span>
+                  </p>
+                  <p>设备显存 · {{ gpuState(node.gpu.telemetry) }}</p>
+                  <div v-for="device in node.gpu.devices" :key="device.uuid">
+                    <code>{{ device.uuid }}</code> · {{ device.workloads.join("、") || "设备级采样，未关联工作负载" }} · 总量 {{ device.totalMiB ?? '—' }} / 已用 {{ device.usedMiB ?? '—' }} / 可用 {{ device.freeMiB ?? '—' }} MiB · {{ fmtDate(device.sampledAt) }}
+                  </div>
+                </template>
+                <p v-for="reason in node.gpu.reasons" :key="reason" class="muted">{{ reason }}</p>
+              </section>
               <NodeMetricsPanel ref="metricsRef" :name="node.name" :cluster-id="clusterId" :instance="instance" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
             </main>
           </div>

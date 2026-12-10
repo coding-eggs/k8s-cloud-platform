@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
@@ -71,7 +73,8 @@ public class NodeService {
         NodeDTO node = k8s.get(dto(nodeName, clusterId));
         if (node == null) {
             return null;
-        }        fillPodStatus(node, podStatsByName(clusterId));
+        }
+        fillPodStatus(node, podStatsByName(clusterId));
         return node;
     }
 
@@ -138,19 +141,61 @@ public class NodeService {
 
     /**podstats 全量拉取并按 nodeName 建索引（一次请求，供 N 个节点复用；重名取先到者） */
     private Map<String, NodePodStatDTO> podStatsByName(String clusterId) {
-        return nodeClient.podStats(clusterId).stream()
-                .collect(Collectors.toMap(NodePodStatDTO::getNodeName, Function.identity(), (a, b) -> a));
+        try {
+            return nodeClient.podStats(clusterId).stream()
+                    .collect(Collectors.toMap(NodePodStatDTO::getNodeName, Function.identity(), (a, b) -> a));
+        } catch (com.coding.platformapi.k8s.K8sServerUnauthorizedException unauthorized) {
+            throw unauthorized;
+        } catch (CloudPlatformException unavailable) {
+            return null;
+        }
     }
 
     /**把该节点的聚合统计回填到 DTO；统计里没有该节点（如刚加入）则字段保持 null */
     private void fillPodStatus(NodeDTO node, Map<String, NodePodStatDTO> stats) {
+        var gpu = node.getGpu();
+        if (stats == null) {
+            if (gpu != null) gpu.getReasons().add("无法读取集群 Pod 统计，已申请量与剩余量未知");
+            return;
+        }
         NodePodStatDTO stat = stats.get(node.getName());
+        if (gpu != null) {
+            Map<String, Long> requests = stat == null ? Map.of() : stat.getDeviceRequests();
+            if (requests == null) gpu.getReasons().add("Pod 统计未提供设备请求");
+            else gpu.getResources().forEach((key, r) -> {
+                r.setRequested(requests.getOrDefault(key, 0L));
+                if ("WHOLE".equals(gpu.getMode()) && r.getAllocatable() != null) {
+                    r.setRemaining(Math.max(0, r.getAllocatable() - r.getRequested()));
+                }
+            });
+            if (stat != null && stat.getDeviceContainers() != null) {
+                var bound = new java.util.HashSet<String>();
+                gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, java.util.Set.of())));
+                gpu.setBoundContainers(bound);
+            }
+            if (stat != null && stat.getGpuOperands() != null) {
+                observeOwner(gpu.getDriver(), stat.getGpuOperands().get("driver"));
+                observeOwner(gpu.getToolkit(), stat.getGpuOperands().get("toolkit"));
+                gpu.getToolkit().setVersion(stat.getGpuOperands().get("toolkitVersion"));
+            }
+        }
         if (stat == null) {
             return;
         }
         node.setPodCount(stat.getPodCount());
         node.setCpuRequestMillicores(stat.getCpuRequestMillicores());
         node.setMemRequestBytes(stat.getMemRequestBytes());
+    }
+
+    private static void observeOwner(NodeGpuDTO.Owner owner, String operand) {
+        if (operand == null) return;
+        if ("EXTERNAL".equals(owner.getObserved())) {
+            owner.setObserved("CONFLICT");
+            owner.setEvidence(owner.getEvidence() + "；同时观测到 " + operand);
+        } else {
+            owner.setObserved("OPERATOR");
+            owner.setEvidence(operand);
+        }
     }
 
     /**查询 DTO：apiPath 内置于 DTO（集群级，无 namespace） */

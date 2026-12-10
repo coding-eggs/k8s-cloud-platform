@@ -1,0 +1,105 @@
+package com.coding.k8score.operations.core;
+
+import com.coding.common.models.k8s.dto.NodePodStatDTO;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+final class GpuPodInventory {
+    private GpuPodInventory() {}
+
+    static Map<String, Long> requests(Pod pod) {
+        Map<String, Long> sidecars = new HashMap<>();
+        Map<String, Long> peak = new HashMap<>();
+        for (Container init : pod.getSpec().getInitContainers()) {
+            var stage = new HashMap<>(sidecars);
+            add(stage, init);
+            if ("Always".equals(init.getRestartPolicy())) sidecars = stage;
+            stage.forEach((key, value) -> peak.merge(key, value, Long::max));
+        }
+        for (Container app : pod.getSpec().getContainers()) add(sidecars, app);
+        sidecars.forEach((key, value) -> peak.merge(key, value, Long::max));
+        pod.getSpec().getOverhead().forEach((key, value) -> {
+            if (key.contains("/")) peak.merge(key, value.getNumericalAmount().longValueExact(), Long::sum);
+        });
+        return peak;
+    }
+
+    private static void add(Map<String, Long> sum, Container c) {
+        if (c.getResources() == null) return;
+        var values = new HashMap<String, Quantity>(c.getResources().getLimits());
+        values.putAll(c.getResources().getRequests());
+        values.forEach((key, value) -> {
+            if (key.contains("/")) sum.merge(key, value.getNumericalAmount().longValueExact(), Long::sum);
+        });
+    }
+
+    static void bindings(Pod pod, Map<String, java.util.Set<String>> byKey) {
+        if (pod.getMetadata() == null || pod.getMetadata().getNamespace() == null || pod.getMetadata().getName() == null) return;
+        String prefix = pod.getMetadata().getNamespace() + "/" + pod.getMetadata().getName() + "/";
+        var containers = new java.util.ArrayList<>(pod.getSpec().getContainers());
+        containers.addAll(pod.getSpec().getInitContainers());
+        for (var container : containers) {
+            var requests = new HashMap<String, Long>();
+            add(requests, container);
+            requests.forEach((key, count) -> {
+                if (count > 0) byKey.computeIfAbsent(key, unused -> new java.util.TreeSet<>()).add(prefix + container.getName());
+            });
+        }
+    }
+
+    private static String component(Pod p) {
+        if (p.getMetadata() == null || p.getSpec() == null || p.getSpec().getNodeName() == null
+                || p.getStatus() == null || !"Running".equals(p.getStatus().getPhase())
+                || p.getMetadata().getDeletionTimestamp() != null) return null;
+        for (var c : p.getStatus().getContainerStatuses()) {
+            if (!Boolean.TRUE.equals(c.getReady())) continue;
+            if ("nvidia-driver-ctr".equals(c.getName())) return "driver";
+            if ("nvidia-container-toolkit-ctr".equals(c.getName())) return "toolkit";
+        }
+        return null;
+    }
+
+    static void observeOperands(KubernetesClient client, List<Pod> pods, List<NodePodStatDTO> stats) {
+        var candidates = pods.stream().filter(p -> component(p) != null).toList();
+        if (candidates.isEmpty()) return;
+        Map<String, String> controllers = new HashMap<>();
+        try {
+            for (var ds : client.apps().daemonSets().inAnyNamespace().list().getItems()) {
+                var m = ds.getMetadata();
+                if (m.getOwnerReferences().stream().anyMatch(o -> o.getApiVersion() != null
+                        && o.getApiVersion().startsWith("nvidia.com/") && ("ClusterPolicy".equals(o.getKind())
+                        || "NVIDIADriver".equals(o.getKind())))) controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
+            }
+        } catch (KubernetesClientException ignored) {
+            return;
+        }
+        Map<String, NodePodStatDTO> byNode = new HashMap<>();
+        stats.forEach(stat -> byNode.put(stat.getNodeName(), stat));
+        for (var pod : candidates) {
+            var stat = byNode.get(pod.getSpec().getNodeName());
+            for (var owner : pod.getMetadata().getOwnerReferences()) {
+                String ds = controllers.get(owner.getUid());
+                if (stat == null || ds == null || !Boolean.TRUE.equals(owner.getController())
+                        || !"DaemonSet".equals(owner.getKind())
+                        || !ds.equals(pod.getMetadata().getNamespace() + "/" + owner.getName())) continue;
+                if (stat.getGpuOperands() == null) stat.setGpuOperands(new HashMap<>());
+                String operand = component(pod);
+                stat.getGpuOperands().put(operand, ds + " → " + pod.getMetadata().getName());
+                if ("toolkit".equals(operand)) {
+                    pod.getStatus().getContainerStatuses().stream().filter(c -> Boolean.TRUE.equals(c.getReady())
+                            && "nvidia-container-toolkit-ctr".equals(c.getName()) && c.getImage() != null)
+                            .map(c -> c.getImage()).filter(image -> image.matches(".*/container-toolkit:v?[0-9][^@]*"))
+                            .findFirst().ifPresent(image -> stat.getGpuOperands().put("toolkitVersion",
+                                    image.substring(image.lastIndexOf(':') + 1)));
+                }
+            }
+        }
+    }
+}

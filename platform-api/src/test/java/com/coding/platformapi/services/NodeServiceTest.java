@@ -46,6 +46,74 @@ class NodeServiceTest {
         return s;
     }
 
+    private NodeDTO gpuNode(String name, String product, long gb, String key) {
+        var node = node(name);
+        node.setStatus("True");
+        node.setOs("linux");
+        node.setContainerRuntimeVersion("containerd://1.7.20");
+        node.setLabels(java.util.Map.of("nvidia.com/gpu.product", product, "nvidia.com/gpu.sharing-strategy", "none"));
+        var gpu = new com.coding.common.models.k8s.dto.NodeGpuDTO();
+        gpu.setMode("WHOLE");
+        gpu.setProduct(product);
+        gpu.setSpecId(product + "-" + gb);
+        gpu.setNominalGb(gb);
+        gpu.setSelector(node.getLabels());
+        var r = new com.coding.common.models.k8s.dto.NodeGpuDTO.Resource();
+        r.setAllocatable(2L);
+        gpu.getResources().put(key, r);
+        node.setGpu(gpu);
+        return node;
+    }
+
+    @Test
+    void catalogMergesTwoPoolsAndKeepsA100MemoryVariantsSeparate() {
+        String key = "nvidia.com/gpu";
+        var a = gpuNode("g1", "RTX-4090", 24, key);
+        var b = gpuNode("g2", "RTX-4090", 24, key);
+        var forty = gpuNode("a1", "A100-40GB", 40, key);
+        var eighty = gpuNode("a2", "A100-80GB", 80, key);
+        var active = stat("g1", 1, 0, 0);
+        active.setDeviceRequests(java.util.Map.of(key, 1L));
+        when(k8s.list(any(NodeDTO.class))).thenReturn(List.of(a, b, forty, eighty));
+        when(nodeClient.podStats("c1")).thenReturn(List.of(active));
+        var inventory = GpuCatalog.from(svc.list(query()));
+        assertThat(inventory.specs()).hasSize(3);
+        var row = a.getGpu().getResources().get(key);
+        assertThat(List.of(row.getAllocatable(), row.getRequested(), row.getRemaining())).containsExactly(2L, 1L, 1L);
+        var spec = inventory.specs().stream().filter(s -> s.nominalGb() == 24).findFirst().orElseThrow();
+        assertThat(spec.supply()).hasSize(2);
+        assertThat(spec.remaining()).isEqualTo(3L);
+        assertThat(spec.quotaMode()).isEqualTo("TOTAL_ONLY");
+    }
+
+    @Test
+    void unavailablePodStatsDoNotTurnIntoFreeCards() {
+        var node = gpuNode("g1", "RTX-4090", 24, "nvidia.com/gpu");
+        when(k8s.list(any(NodeDTO.class))).thenReturn(List.of(node));
+        when(nodeClient.podStats("c1")).thenThrow(new com.coding.common.exception.CloudPlatformException(403, "Forbidden"));
+        var inventory = GpuCatalog.from(svc.list(query()));
+        assertThat(inventory.specs().getFirst().remaining()).isNull();
+        assertThat(node.getGpu().getReasons()).isNotEmpty();
+    }
+
+    @Test
+    void selectorMatchingSharedNodeCannotPublishWholeCardSupply() {
+        var whole = gpuNode("g1", "4090", 24, "nvidia.com/gpu");
+        var conflict = gpuNode("g2", "4090", 24, "nvidia.com/gpu");
+        conflict.getGpu().setMode("SHARED");
+        conflict.getGpu().setSpecId(null);
+        assertThat(GpuCatalog.from(List.of(whole, conflict)).specs()).isEmpty();
+    }
+
+    @Test
+    void dedicatedKeyMustBeExclusiveAcrossRawNodeReports() {
+        var gpu = gpuNode("g1", "RTX-4090", 24, "vendor.io/gpu-4090");
+        assertThat(GpuCatalog.from(List.of(gpu)).specs().getFirst().quotaMode()).isEqualTo("NATIVE_KEY");
+        var unmapped = node("g2");
+        unmapped.setExtendedResourceKeys(java.util.Set.of("vendor.io/gpu-4090"));
+        assertThat(GpuCatalog.from(List.of(gpu, unmapped)).specs().getFirst().quotaMode()).isEqualTo("TOTAL_ONLY");
+    }
+
     private NodeDTO query() {
         NodeDTO q = new NodeDTO();
         q.setClusterId("c1");

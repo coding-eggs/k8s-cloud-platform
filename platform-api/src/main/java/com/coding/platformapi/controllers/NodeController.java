@@ -56,6 +56,14 @@ public class NodeController {
         return new ResponseData<>(nodeService.list(body));
     }
 
+    @PostMapping("/gpu-inventory")
+    @Operation(summary = "节点 GPU 盘点和整卡规格目录")
+    public ResponseData<com.coding.platformapi.services.GpuCatalog> gpuInventory(@RequestParam String clusterId) {
+        var query = new NodeDTO();
+        query.setClusterId(clusterId);
+        return new ResponseData<>(com.coding.platformapi.services.GpuCatalog.from(nodeService.list(query)));
+    }
+
     @GetMapping("/addresses")
     @Operation(summary = "节点地址窄投影（NodePort 直连用）",
             description = "只回 name + InternalIP/ExternalIP + Ready，不含容量/标签/污点/ Pod 数；"
@@ -67,7 +75,11 @@ public class NodeController {
     @GetMapping("/{name}")
     @Operation(summary = "查询节点")
     public ResponseData<NodeDTO> get(@PathVariable String name, @RequestParam String clusterId) {
-        return new ResponseData<>(nodeService.get(name, clusterId));
+        var node = nodeService.get(name, clusterId);
+        if (node != null && node.getGpu() != null && "REPORTED".equals(node.getGpu().getDiscovery())) {
+            metricsService.readGpuMemory(clusterId, name, node.getGpu());
+        }
+        return new ResponseData<>(node);
     }
 
     @GetMapping("/{name}/yaml")

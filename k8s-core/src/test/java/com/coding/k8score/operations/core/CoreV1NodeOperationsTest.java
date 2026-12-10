@@ -22,6 +22,39 @@ class CoreV1NodeOperationsTest {
 
     private final CoreV1NodeOperations ops = new CoreV1NodeOperations(mock(KubernetesClient.class), new CoreV1NodeConverter());
 
+    @Test
+    void effectiveGpuRequestsIncludeRestartableInitAndTerminatingBoundPods() {
+        String key = "nvidia.com/gpu";
+        var one = new ContainerBuilder().withName("app").withNewResources()
+                .addToLimits(key, new Quantity("1")).endResources().build();
+        var sidecar = new ContainerBuilder(one).withName("logger").withRestartPolicy("Always").build();
+        var init = new ContainerBuilder(one).withName("init").withNewResources()
+                .addToRequests(key, new Quantity("2")).endResources().build();
+        var active = new PodBuilder().withNewMetadata().withDeletionTimestamp("2026-01-01T00:00:00Z")
+                .endMetadata().withNewSpec().withNodeName("g1").withContainers(one)
+                .withInitContainers(sidecar, init).endSpec().build();
+        var done = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
+        var failed = new PodBuilder(active).withNewStatus().withPhase("Failed").endStatus().build();
+        var unbound = new PodBuilder(active).editSpec().withNodeName(null).endSpec().build();
+        assertThat(ops.aggregate(List.of(active, done, failed, unbound)).getFirst().getDeviceRequests())
+                .containsEntry(key, 3L);
+    }
+
+    @Test
+    void nfdRequiresCompletePciEvidenceToReportCpuOnly() {
+        var report = new io.fabric8.kubernetes.api.model.GenericKubernetesResource();
+        var devices = new java.util.ArrayList<java.util.Map<String, ?>>();
+        report.setAdditionalProperty("spec", java.util.Map.of("features", java.util.Map.of("instances",
+                java.util.Map.of("pci.device", java.util.Map.of("elements", devices)))));
+        assertThat(NfdGpuDiscovery.pciGpu(report)).isNull();
+        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "10de", "class", "0200")));
+        assertThat(NfdGpuDiscovery.pciGpu(report)).isFalse();
+        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "8086")));
+        assertThat(NfdGpuDiscovery.pciGpu(report)).isNull();
+        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "10de", "class", "0302")));
+        assertThat(NfdGpuDiscovery.pciGpu(report)).isTrue();
+    }
+
     private Pod pod(String ns, String name, String nodeName, String cpuReq, String memReq) {
         ResourceRequirementsBuilder rr = new ResourceRequirementsBuilder().addToRequests("cpu", Quantity.parse(cpuReq));
         if (memReq != null) {

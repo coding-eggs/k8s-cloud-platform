@@ -1629,7 +1629,45 @@ export interface NodeAddress {
   ready?: boolean | null
 }
 
+export interface GpuOwner {
+  expected: string
+  observed: string
+  evidence?: string
+  version?: string
+}
+export interface GpuResource {
+  capacity?: number | null
+  allocatable?: number | null
+  requested?: number | null
+  remaining?: number | null
+}
+export interface NodeGpu {
+  discovery: string
+  mode: string
+  product?: string
+  specId?: string
+  nominalGb?: number
+  memoryMiB?: number
+  observedAt: string
+  cuda: string
+  driver: GpuOwner
+  toolkit: GpuOwner
+  resources: Record<string, GpuResource>
+  reasons: string[]
+  telemetry: string
+  devices: { uuid: string; usedMiB?: number; freeMiB?: number; totalMiB?: number; sampledAt: string; workloads: string[] }[]
+}
+export interface GpuSpec {
+  id: string
+  product: string
+  nominalGb: number
+  allocatable?: number
+  remaining?: number
+  quotaMode: string
+  supply: { node: string; selector: Record<string, string>; resourceKey: string; measuredMiB?: number }[]
+}
 export interface K8sNode {
+  gpu?: NodeGpu | null
   name: string
   clusterId?: string | null
   labels?: Record<string, string> | null
