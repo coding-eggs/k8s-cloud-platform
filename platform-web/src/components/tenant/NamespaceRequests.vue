@@ -48,6 +48,9 @@ const quotaFields = {
 type QuotaKey = keyof typeof quotaFields
 const quotaKeys = Object.keys(quotaFields) as QuotaKey[]
 const form = reactive({ sourceRequestId: undefined as string | undefined, id: '', kind: 'OPEN', clusterId: '', namespace: '', allocationId: '', purpose: '', expiresAt: null as Date | null })
+function quotaDisabled(key: QuotaKey) {
+  return form.kind === 'EXPAND' && stat.value?.[quotaFields[key].hard] == null
+}
 const targets = ref<Partial<Record<QuotaKey, number>>>({})
 const loadingQuota = ref(false)
 const loadingClusters = ref(false)
@@ -351,9 +354,10 @@ async function enter(row: NamespaceAllocation) {
                 上限 {{ formatQuota(key, stat?.[quotaFields[key].hard]) }}
                 · 已用 {{ formatQuota(key, stat?.[quotaFields[key].used]) }}
               </span>
-              <el-input-number v-model="targets[key]" :min="1" :precision="0" :controls="false"
+              <!-- Element Plus 仅在挂载时写入原生输入框的 aria-disabled。 -->
+              <el-input-number :key="quotaDisabled(key) ? 'disabled' : 'enabled'" v-model="targets[key]" :min="1" :precision="0" :controls="false"
                 :aria-label="quotaFields[key].label + '（' + quotaFields[key].unit + '）'"
-                :disabled="form.kind === 'EXPAND' && stat?.[quotaFields[key].hard] == null" placeholder="选填" />
+                :disabled="quotaDisabled(key)" placeholder="选填" />
               <span class="quota-unit">{{ quotaFields[key].unit }}</span>
             </div>
           </el-form-item>

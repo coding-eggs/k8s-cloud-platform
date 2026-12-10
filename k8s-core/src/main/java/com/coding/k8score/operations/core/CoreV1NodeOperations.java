@@ -168,6 +168,13 @@ public class CoreV1NodeOperations {
 
     private List<Pod> nodePods(String name) {
         requireName(name);
+        Node node = client.nodes().withName(name).get();
+        if (node == null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "节点不存在：" + name);
+        }
+        if (node.getMetadata().getDeletionTimestamp() != null) {
+            throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED, "节点正在删除：" + name);
+        }
         return client.pods().inAnyNamespace()
                 .list(new ListOptionsBuilder().withFieldSelector("spec.nodeName=" + name).build()).getItems();
     }

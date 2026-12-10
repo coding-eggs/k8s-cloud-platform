@@ -168,6 +168,15 @@ public class TenantMemberService {
         }).toList();
     }
 
+    void assignInitialOwner(String tenantId, String userId) {
+        PlatformUser user = userMapper.selectByPrimaryKey(userId);
+        if (user == null || user.getDeletedAt() != null || !Byte.valueOf((byte) 1).equals(user.getStatus())) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "租户负责人不存在或已停用");
+        }
+        addMember(tenantId, userId);
+        grantRole(tenantId, userId, requireAdminRoleId());
+    }
+
     /** 内置 tenant-admin 角色 id；seed 缺失属部署错误，快速失败。create-with-owner 等跨服务场景复用。 */
     public String requireAdminRoleId() {
         PlatformRole r = roleMapper.selectByCode(TENANT_ADMIN_CODE);

@@ -18,6 +18,7 @@ import com.coding.platformapi.models.TenantUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.util.Date;
@@ -41,6 +42,7 @@ public class TenantService {
     private final HarborRegistryService harborRegistry;
     /** 租户启用后把拉取凭据补铺到它各集群的命名空间（spec 2026-10-31 §6.6） */
     private final RegistryPullSecretService pullSecrets;
+    private final TransactionTemplate transaction;
 
     public PlatformTenant create(TenantCreateRequest req) {
         if (!StringUtils.hasText(req.getName())) {
@@ -60,17 +62,13 @@ public class TenantService {
         tenant.setStatus(req.getStatus() != null ? req.getStatus().byteValue() : (byte) 1);
         tenant.setCreatedAt(now);
         tenant.setUpdatedAt(now);
-        tenantMapper.insert(tenant);
-
-        // owner 两表写（成员 + tenant-admin 角色）：TenantMemberService 的方法各自 @Transactional，
-        // 这里经注入的服务 bean 调用（走 Spring 代理，事务生效）。addMember 已顺带授予默认角色
-        // 「租户成员」，这里再补 tenant-admin；跨调用失败最多留下"有成员、角色不全"，
-        // 可经 /tenant/member/role/grant 补授。
-        // ownerUserId 不做存在性校验（平台原则：不加外键；非法 id 只会留下无害悬挂行，v1 接受，见 report）。
-        if (StringUtils.hasText(req.getOwnerUserId())) {
-            memberSvc.addMember(tenant.getId(), req.getOwnerUserId());
-            memberSvc.grantRole(tenant.getId(), req.getOwnerUserId(), memberSvc.requireAdminRoleId());
-        }
+        // 先原子提交租户和可选负责人的全部授权，再配置外部集群及镜像仓库。
+        transaction.executeWithoutResult(status -> {
+            tenantMapper.insert(tenant);
+            if (StringUtils.hasText(req.getOwnerUserId())) {
+                memberSvc.assignInitialOwner(tenant.getId(), req.getOwnerUserId());
+            }
+        });
 
         if (tenant.getStatus() == 1) {
             provisionTenantSas(tenant.getId());

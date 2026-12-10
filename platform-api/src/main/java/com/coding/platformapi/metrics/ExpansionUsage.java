@@ -19,9 +19,15 @@ public final class ExpansionUsage {
         String scope = "cluster_name=\"" + AppMonitorQueries.literal(cluster) + "\",namespace=\""
                 + AppMonitorQueries.literal(namespace) + "\"";
         String containers = "{" + scope + ",container!=\"\",container!=\"POD\",pod!=\"\"}";
+        String podTotals = "{" + scope + ",container=\"\",pod!=\"\"}";
         List<String> parts = new ArrayList<>();
-        parts.add(tag("sum by (pod) (max by (pod,container,cpu) (rate(container_cpu_usage_seconds_total" + containers + "[5m])))", "cpu"));
-        parts.add(tag("sum by (pod) (max by (pod,container) (container_memory_working_set_bytes" + containers + "))", "memory"));
+        // Some kubelets only expose the Pod cgroup. Prefer named containers when both are present.
+        String cpu = "sum by (pod) (max by (pod,container,cpu) (rate(container_cpu_usage_seconds_total" + containers + "[5m])))"
+                + " or on (pod) sum by (pod) (max by (pod,cpu) (rate(container_cpu_usage_seconds_total" + podTotals + "[5m])))";
+        String memory = "sum by (pod) (max by (pod,container) (container_memory_working_set_bytes" + containers + "))"
+                + " or on (pod) max by (pod) (container_memory_working_set_bytes" + podTotals + ")";
+        parts.add(tag(cpu, "cpu"));
+        parts.add(tag(memory, "memory"));
         for (String resource : List.of("cpu", "memory")) {
             parts.add(tag("sum by (pod) (max by (pod,container) (kube_pod_container_resource_requests{"
                     + scope + ",resource=\"" + resource + "\"}))", resource + "Request"));

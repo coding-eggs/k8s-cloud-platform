@@ -1,5 +1,6 @@
 package com.coding.platformapi.metrics;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.security.AuthContext;
@@ -44,7 +45,7 @@ class ExpansionUsageServiceTest {
         allocation("mine","tenant-a","cluster-a");
         allocation("other","tenant-b","cluster-b");
         when(auth.hatTenantId()).thenReturn("tenant-a");
-        assertThrows(IllegalArgumentException.class, () -> service.tenant("other", HISTORY));
+        assertEquals(10013, assertThrows(CloudPlatformException.class, () -> service.tenant("other", HISTORY)).getCode());
         verifyNoInteractions(thanos);
         var empty = service.tenant("mine", HISTORY).history();
         assertEquals(337, empty.expected());
@@ -57,14 +58,17 @@ class ExpansionUsageServiceTest {
             assertTrue(selectors.group(1).contains("cluster_name=\"cluster-a\",namespace=\"shared\""));
             count++;
         }
-        assertEquals(7, count);
+        assertEquals(9, count);
+        for (String metric : java.util.List.of("container_cpu_usage_seconds_total", "container_memory_working_set_bytes")) {
+            assertTrue(query.getValue().contains(metric + "{cluster_name=\"cluster-a\",namespace=\"shared\",container=\"\",pod!=\"\"}"));
+        }
     }
 
     @Test void ambiguousClusterLabelBlocksHistoryWhileCurrentQuotaRemainsAvailable() {
         allocation("mine","t","cluster-a");
         when(auth.hatTenantId()).thenReturn("t");
         when(clusters.hasOverlappingMetricName(eq("cluster-a"), eq("cluster-a"), any())).thenReturn(true);
-        assertThrows(IllegalArgumentException.class, () -> service.tenant("mine", HISTORY));
+        assertThrows(CloudPlatformException.class, () -> service.tenant("mine", HISTORY));
         var snapshot = new NamespaceSnapshotDTO();
         snapshot.setStat(new NamespaceStatDTO());
         when(stats.rowForAllocation("mine","t","cluster-a","shared")).thenReturn(snapshot);
@@ -76,8 +80,8 @@ class ExpansionUsageServiceTest {
         allocation("mine","t","a");
         when(auth.hatTenantId()).thenReturn("t");
         when(allocations.selectByTenantClusterNs("t","a","shared")).thenReturn(null);
-        assertThrows(IllegalArgumentException.class, () -> service.tenant("mine", HISTORY));
-        assertThrows(IllegalArgumentException.class, () -> service.tenant("mine", CURRENT));
+        assertThrows(CloudPlatformException.class, () -> service.tenant("mine", HISTORY));
+        assertThrows(CloudPlatformException.class, () -> service.tenant("mine", CURRENT));
         verifyNoInteractions(thanos, stats);
     }
 
@@ -90,13 +94,26 @@ class ExpansionUsageServiceTest {
         request.setNamespace("shared");
         request.setClusterId("cluster-a");
         when(requests.findForComparison("r")).thenReturn(request);
-        assertThrows(IllegalArgumentException.class, () -> service.review("r", CURRENT));
+        assertThrows(CloudPlatformException.class, () -> service.review("r", CURRENT));
         when(auth.isPlatformSide()).thenReturn(true);
         when(stats.rowForAllocation("a",null,"cluster-a","shared")).thenReturn(new NamespaceSnapshotDTO());
         service.review("r", CURRENT);
         verify(stats).rowForAllocation("a",null,"cluster-a","shared");
         row.setClusterId("cluster-b");
-        assertThrows(IllegalArgumentException.class, () -> service.review("r", HISTORY));
+        assertThrows(CloudPlatformException.class, () -> service.review("r", HISTORY));
         verifyNoInteractions(thanos);
+    }
+
+    @Test void missingIdsReturnBusinessErrorsForCurrentAndHistory() {
+        when(auth.hatTenantId()).thenReturn("tenant-a");
+        when(auth.isPlatformSide()).thenReturn(true);
+        for (var part : ExpansionUsageService.Part.values()) {
+            var missingAllocation = assertThrows(CloudPlatformException.class, () -> service.tenant("gone", part));
+            assertEquals(10013, missingAllocation.getCode());
+            var missingRequest = assertThrows(CloudPlatformException.class, () -> service.review("gone", part));
+            assertEquals(10002, missingRequest.getCode());
+            assertEquals("扩容申请不存在", missingRequest.getMessage());
+        }
+        verifyNoInteractions(stats, thanos);
     }
 }
