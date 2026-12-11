@@ -111,6 +111,9 @@ public final class GpuQuotaRules {
         return result;
     }
 
+    public String product(String id) { return supplies.containsKey(id) ? supplies.get(id).getFirst().node().getGpu().getProduct() : null; }
+    public Long nominalGb(String id) { return supplies.containsKey(id) ? supplies.get(id).getFirst().node().getGpu().getNominalGb() : null; }
+
     public Map<String,String> resourceKeys() { return Map.copyOf(keys); }
     public List<Map<String,String>> selectors(String specId) {
         return supplies.getOrDefault(specId,List.of()).stream().map(Supply::selector).distinct().toList();

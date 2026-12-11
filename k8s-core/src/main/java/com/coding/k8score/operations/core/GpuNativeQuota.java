@@ -29,6 +29,19 @@ public final class GpuNativeQuota {
         return new OwnerReferenceBuilder().withApiVersion("v1").withKind("Namespace").withName(ns).withUid(uid).build();
     }
 
+    public static boolean isDedicated(ResourceQuota rq) {
+        var meta = rq.getMetadata();
+        if (meta == null || !NAME.equals(meta.getName()) || rq.getSpec() == null) return false;
+        var uid = meta.getAnnotations().get(OWNER);
+        var managed = meta.getAnnotations().get(MANAGED_KEYS);
+        if (uid == null || managed == null || managed.isBlank()) return false;
+        var keys = new HashSet<>(Arrays.asList(managed.split(",")));
+        return keys.equals(rq.getSpec().getHard().keySet())
+                && keys.stream().allMatch(k -> k.startsWith("requests.") && k.contains("/"))
+                && meta.getOwnerReferences().stream().anyMatch(o -> "v1".equals(o.getApiVersion())
+                    && "Namespace".equals(o.getKind()) && uid.equals(o.getUid()) && Objects.equals(meta.getNamespace(),o.getName()));
+    }
+
     public static ResourceQuota read(KubernetesClient client,String ns) {
         return client.resourceQuotas().inNamespace(ns).withName(NAME).get();
     }

@@ -25,6 +25,22 @@ class CoreV1ResourceQuotaConverterTest {
                 .build();
     }
 
+    @Test void onlyOwnedGpuObjectsWithoutOtherHardKeysAreIndependentOfTheScalarQuota() {
+        var gpu = com.coding.k8score.operations.core.GpuNativeQuota.NAME;
+        var key = "requests.nvidia.com/gpu";
+        var quota = new ResourceQuotaBuilder(withHard(Map.of(key,new Quantity("2"))))
+                .editMetadata().withName(gpu).addToAnnotations("platform.coding.com/gpu-quota-namespace-uid","uid")
+                .addToAnnotations("platform.coding.com/gpu-quota-keys",key)
+                .addNewOwnerReference().withApiVersion("v1").withKind("Namespace").withName("ns1").withUid("uid")
+                .endOwnerReference().endMetadata().build();
+        assertThat(c.revert(quota).getDedicatedGpuQuota()).isTrue();
+        quota.getSpec().getHard().put("requests.cpu",new Quantity("1"));
+        assertThat(c.revert(quota).getDedicatedGpuQuota()).isFalse();
+        quota.getSpec().getHard().remove("requests.cpu");
+        quota.getMetadata().getOwnerReferences().clear();
+        assertThat(c.revert(quota).getDedicatedGpuQuota()).isFalse();
+    }
+
     @Test
     void revert_converts_hard_to_base_units() {
         Map<String, Quantity> hard = new LinkedHashMap<>();

@@ -1,5 +1,11 @@
 package com.coding.platformapi.services;
 
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.models.auth.*;
@@ -24,6 +30,7 @@ class NamespaceApprovalFlowTest {
     private NamespaceRequestService service;
     private final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     private final NamespaceService namespaces = mock(NamespaceService.class);
+    private final K8sComponentClient gpuClient = mock();
     private TransactionTemplate tx;
     private JdbcTemplate db;
 
@@ -34,7 +41,7 @@ class NamespaceApprovalFlowTest {
         db.execute("INSERT INTO k8s_cluster VALUES ('c','测试集群',1,NULL)");
         db.execute("CREATE TABLE platform_tenant(id VARCHAR PRIMARY KEY,name VARCHAR)");
         db.execute("INSERT INTO platform_tenant VALUES ('t','测试租户')");
-        db.execute("CREATE TABLE platform_namespace_request(id VARCHAR PRIMARY KEY, tenant_id VARCHAR,applicant VARCHAR,kind VARCHAR,allocation_id VARCHAR,namespace VARCHAR,cluster_id VARCHAR,purpose VARCHAR,expires_at BIGINT,quota_key VARCHAR,baseline DECIMAL,target_value DECIMAL,approved_value DECIMAL,quota_items_json VARCHAR,source_request_id VARCHAR,previous_expires_at BIGINT,reviewer VARCHAR,reason VARCHAR,status VARCHAR DEFAULT 'PENDING',created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,reviewed_at TIMESTAMP,executor VARCHAR,execution_error VARCHAR,execution_attempt INT DEFAULT 0)");
+        db.execute("CREATE TABLE platform_namespace_request(id VARCHAR PRIMARY KEY, tenant_id VARCHAR,applicant VARCHAR,kind VARCHAR,allocation_id VARCHAR,namespace VARCHAR,cluster_id VARCHAR,purpose VARCHAR,expires_at BIGINT,quota_key VARCHAR,baseline DECIMAL,target_value DECIMAL,approved_value DECIMAL,quota_items_json VARCHAR,gpu_items_json VARCHAR,gpu_namespace_uid VARCHAR,source_request_id VARCHAR,previous_expires_at BIGINT,reviewer VARCHAR,reason VARCHAR,status VARCHAR DEFAULT 'PENDING',created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,reviewed_at TIMESTAMP,executor VARCHAR,execution_error VARCHAR,execution_attempt INT DEFAULT 0)");
         var config = new Configuration();
         config.setMapUnderscoreToCamelCase(true);
         config.addMapper(NamespaceRequestMapper.class);
@@ -47,7 +54,7 @@ class NamespaceApprovalFlowTest {
         when(auth.current()).thenAnswer(i -> TokenUserInfo.builder().username(actor.get()).build());
         when(auth.isPlatformSide()).thenAnswer(i -> actor.get().startsWith("admin"));
         tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
-        service = new NamespaceRequestService(auth, requests, allocations, provision, namespaces, kube, tx);
+        service = new NamespaceRequestService(auth, requests, allocations, provision, namespaces, kube, tx, new NamespaceGpuRequests(gpuClient));
         when(kube.namespaceNameAvailable("c", "demo")).thenReturn(true);
         var resource = new PlatformTenantNamespace();
         resource.setClusterId("c");
@@ -64,6 +71,97 @@ class NamespaceApprovalFlowTest {
         r.setSourceRequestId(source);
         tx.executeWithoutResult(status -> service.submit(r));
         return r;
+    }
+
+    @Test void mixedGpuExpansionPersistsSnapshotAndRetriesByReadingBackAbsoluteLimits() {
+        var allocated = new PlatformTenantNamespace();
+        allocated.setId("allocation"); allocated.setNamespace("demo"); allocated.setTenantId("t");
+        allocated.setLifecycle("ACTIVE"); allocated.setClusterId("c"); allocated.setNamespaceUid("uid");
+        when(allocations.selectByPrimaryKey("allocation")).thenReturn(allocated);
+        when(allocations.lock("allocation")).thenReturn(allocated);
+        var original = gpuOptions(2L,null,1);
+        var written = gpuOptions(4L,2L,2);
+        when(gpuClient.gpuOptions(any())).thenReturn(original,original,original,written);
+        var form = new NamespaceRequest();
+        form.setId(UUID.randomUUID().toString()); form.setKind("EXPAND"); form.setPurpose("模型训练");
+        form.setAllocationId("allocation"); form.setGpuItems(List.of(
+                new NamespaceRequest.GpuItem("4090",BigDecimal.valueOf(4),2L,"伪造",99L,null,null,null,null,null),
+                new NamespaceRequest.GpuItem("a100",BigDecimal.valueOf(2),null,null,null,null,null,null,null,null)));
+        tx.executeWithoutResult(status -> service.submit(form));
+        var snapshot = service.mine().getFirst().getGpuItems();
+        assertThat(snapshot).extracting(NamespaceRequest.GpuItem::product).containsExactly("RTX 4090","A100");
+        assertThat(snapshot).extracting(NamespaceRequest.GpuItem::nominalGb).containsExactly(24L,80L);
+        actor.set("admin1");
+        var effectiveRows = written.rows().stream().map(r -> new GpuNamespaceQuota.Row(
+                r.specId(),r.resourceKey(),r.mode(),r.hard(),r.used(),r.remaining(),List.of())).toList();
+        when(gpuClient.applyGpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
+                "uid",2,"PENDING","等待集群确认",true,effectiveRows,Map.of()));
+        assertThat(service.review(new Review(form.getId(),true,"同意",false)).getStatus()).isEqualTo("PROVISIONING");
+        when(gpuClient.gpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
+                "uid",2,"EFFECTIVE",null,true,effectiveRows,Map.of()));
+        assertThat(service.review(new Review(form.getId(),true,null,true)).getStatus()).isEqualTo("APPROVED");
+        verify(gpuClient,times(1)).applyGpuQuotas(argThat(change -> change.limits().equals(Map.of(
+                "4090",BigDecimal.valueOf(4),"a100",BigDecimal.valueOf(2))) && change.revision() == 1));
+        verifyNoInteractions(namespaces);
+    }
+
+    @Test void driftDetectedDuringReviewLeavesApplicationPendingAndRejectable() {
+        var initial = gpuOptions(2L,null,1);
+        var row = new PlatformTenantNamespace();
+        row.setId("one"); row.setTenantId("t"); row.setNamespace("demo");
+        row.setNamespaceUid("uid"); row.setClusterId("c"); row.setLifecycle("ACTIVE");
+        when(allocations.selectByPrimaryKey("one")).thenReturn(row);
+        when(gpuClient.gpuOptions(any())).thenReturn(initial,gpuOptions(5L,null,2));
+        var request = new NamespaceRequest();
+        request.setId(UUID.randomUUID().toString()); request.setAllocationId("one"); request.setPurpose("训练");
+        request.setKind("EXPAND"); request.setGpuItems(List.of(new NamespaceRequest.GpuItem(
+                "4090",BigDecimal.valueOf(4),2L,null,null,null,null,null,null,null)));
+        tx.executeWithoutResult(s -> service.submit(request));
+        actor.set("admin1");
+        assertThatThrownBy(() -> service.review(new Review(request.getId(),true,"同意",false))).hasMessageContaining("上限");
+        assertThat(service.reviewQueue(true).getFirst().getStatus()).isEqualTo("PENDING");
+        assertThat(service.review(new Review(request.getId(),false,"请核对现行额度",false)).getStatus()).isEqualTo("REJECTED");
+        verify(gpuClient,never()).applyGpuQuotas(any());
+    }
+
+    @Test void firstOpenPinsActualUidAndShowsActualNamespaceOnFailedExecution() {
+        var options = new GpuRequestOptions(null,0,"NEW",List.of(
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"nvidia.com/gpu","VERIFY_ON_APPROVAL",null,null,null)),Map.of());
+        when(gpuClient.gpuOptions(any())).thenReturn(options,options,gpuOptions(4L,null,1));
+        var r = new NamespaceRequest();
+        r.setKind("OPEN"); r.setId(UUID.randomUUID().toString()); r.setClusterId("c"); r.setNamespace("demo");
+        r.setPurpose("新项目"); r.setGpuItems(List.of(new NamespaceRequest.GpuItem(
+                "4090",BigDecimal.valueOf(4),null,null,null,null,null,null,null,null)));
+        tx.executeWithoutResult(s -> service.submit(r));
+        actor.set("admin1");
+        when(kube.ensureRequestedNamespace("c","demo",r.getId(),null)).thenReturn("uid");
+        when(provision.createWithGpuQuota(any(),eq(r.getId()),eq("uid"),any())).thenThrow(new IllegalStateException("集群连接失败"));
+        assertThat(service.review(new Review(r.getId(),true,"同意",false)).getStatus()).isEqualTo("EXEC_FAILED");
+        assertThat(service.reviewGpu(r.getId()).namespaceUid()).isEqualTo("uid");
+        verify(gpuClient).gpuOptions(new GpuNamespaceQuota.Query("c","demo"));
+        service.review(new Review(r.getId(),true,null,true));
+        verify(provision,times(2)).createWithGpuQuota(any(),eq(r.getId()),eq("uid"),any());
+        verify(kube,times(1)).ensureRequestedNamespace(anyString(),anyString(),anyString(),isNull());
+        var closed = service.review(new Review(r.getId(),false,"已有其他方案",true));
+        assertThat(closed.getStatus()).isEqualTo("EXEC_CLOSED");
+        assertThat(closed.getReason()).isEqualTo("同意");
+        assertThat(closed.getExecutionError()).contains("已有其他方案","集群连接失败");
+        verify(kube,never()).cleanupTenant(any());
+    }
+
+    @Test void tenantCannotReadGpuBalancesForAnotherTenantsAllocation() {
+        var foreign = new PlatformTenantNamespace();
+        foreign.setTenantId("another");
+        when(allocations.selectByPrimaryKey("other")).thenReturn(foreign);
+        assertThatThrownBy(() -> service.gpuOptions(new NamespaceRequestService.GpuScope("c","other")))
+                .hasMessageContaining("分配不存在");
+        verifyNoInteractions(gpuClient);
+    }
+
+    private GpuRequestOptions gpuOptions(Long rtx,Long a100,long revision) {
+        return new GpuRequestOptions("uid",revision,"EFFECTIVE",List.of(
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"nvidia.com/gpu","ADMISSION",rtx,1L,null),
+                new GpuRequestOptions.Option("a100","A100",80L,"nvidia.com/gpu","ADMISSION",a100,null,null)),Map.of());
     }
 
     @Test void recoveryQueueShowsExpiredAllocationsAcrossTenantsOnlyToPlatform() {
@@ -183,7 +281,7 @@ class NamespaceApprovalFlowTest {
         expand.setId(UUID.randomUUID().toString());
         expand.setAllocationId("existing");
         expand.setPurpose("扩容");
-        expand.setQuotaItems(java.util.List.of(new NamespaceRequest.QuotaItem("pods",java.math.BigDecimal.TEN,java.math.BigDecimal.valueOf(20),null)));
+        expand.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods",BigDecimal.TEN,BigDecimal.valueOf(20),null)));
         var quota = new com.coding.common.models.k8s.dto.ResourceQuotaDTO();
         quota.setPods(10);
         when(namespaces.quotaGet("c","demo")).thenReturn(quota);

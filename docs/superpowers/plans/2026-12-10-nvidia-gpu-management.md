@@ -116,11 +116,25 @@
 
 **交付物**　租户多行申请表、管理员审批、NS 配额详情，以及申请执行失败后的重试入口。
 
-- [ ] **5.1 扩展申请与审批**　在 [NamespaceRequests](../../../platform-web/src/components/tenant/NamespaceRequests.vue) 的开通、首次 GPU 申请和扩容入口提供可增删的规格行。每行填写目标总张数，展示原上限和当前已用量。沿用 [NamespaceRequestService](../../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceRequestService.java) 的申请项、审批记录和执行重试，在 [NamespaceRequest](../../../platform-data/src/main/java/com/coding/data/models/auth/NamespaceRequest.java) 中保存规格 ID 与展示快照。新增规格允许从零申请，拒绝重复规格和非整数张数。审批时复核目标集群、目录、现行配额及执行能力；执行失败显示原因，全部请求项生效后标记完成，重试幂等。
-- [ ] **5.2 按规格更新与回读**　扩展 [ResourceQuotaDTO](../../../platform-common/src/main/java/com/coding/common/models/k8s/dto/ResourceQuotaDTO.java)、[CoreV1ResourceQuotaConverter](../../../k8s-core/src/main/java/com/coding/k8score/converter/impl/core/CoreV1ResourceQuotaConverter.java) 和 [QuotaSection](../../../platform-web/src/components/namespace/QuotaSection.vue)，为每行返回规格 ID、上限、已用、剩余、来源和生效状态。用量按执行方式读取；缺样返回未知。更新按规格 ID 合并，跳过缺省行，区分设零、撤销和原有标量配额。保留其他命名空间资源键。
+- [x] **5.1 扩展申请与审批**　在 [NamespaceRequests](../../../platform-web/src/components/tenant/NamespaceRequests.vue) 的开通、首次 GPU 申请和扩容入口提供可增删的规格行。每行填写目标总张数，展示原上限和当前已用量。沿用 [NamespaceRequestService](../../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceRequestService.java) 的申请项、审批记录和执行重试，在 [NamespaceRequest](../../../platform-data/src/main/java/com/coding/data/models/auth/NamespaceRequest.java) 中保存规格 ID 与展示快照。新增规格允许从零申请，拒绝重复规格和非整数张数。审批时复核目标集群、目录、现行配额及执行能力；执行失败显示原因，全部请求项生效后标记完成，重试幂等。
+- [x] **5.2 按规格更新与回读**　扩展 [ResourceQuotaDTO](../../../platform-common/src/main/java/com/coding/common/models/k8s/dto/ResourceQuotaDTO.java)、[CoreV1ResourceQuotaConverter](../../../k8s-core/src/main/java/com/coding/k8score/converter/impl/core/CoreV1ResourceQuotaConverter.java) 和 [QuotaSection](../../../platform-web/src/components/namespace/QuotaSection.vue)，为每行返回规格 ID、上限、已用、剩余、来源和生效状态。用量按执行方式读取；缺样返回未知。更新按规格 ID 合并，跳过缺省行，区分设零、撤销和原有标量配额。保留其他命名空间资源键。
 - [ ] **5.3 验证多行申请**　扩展 `NamespaceRequestServiceTest`、`CoreV1ResourceQuotaConverterTest` 和 `CoreV1ResourceQuotaOperationsTest`。用 RTX 4090 24 GB 目标 4 张、A100 80 GB 目标 2 张演练一单多行和失败重试；用测试控制器创建 3 个各申请 1 张 4090 的副本，预期 4090 已用 3／剩余 1，A100 已用 0／剩余 2。再并发申请最后一张，只允许一个通过；终态后可复用。补验 CPU-only 更新、显式设零、撤销、未授权 YAML、同规格跨池扣额及不同显存档位隔离。
 
 **阶段验收**　同一张申请单将 4090 的目标总量从 2 调到 4、首次开通 A100 2 张。生效后按规格展示用量和余额；中途失败可定位、重试不会叠加额度。旧客户端只改 CPU 时 GPU 额度仍保留。
+
+**阶段五功能实现（2026-12-11）**　租户在「已分配命名空间」中打开「申请命名空间」或「申请配额扩容」，逐行选择型号与单卡显存、填写目标总张数。申请中可以同时包含常规配额和 GPU，也可只申请 GPU。租户点击「GPU 配额」查看本空间已授权规格的上限、已用、剩余与来源，以及现有通用键总上限。平台管理员在「租户申请审批」核对提交快照和当前额度，再批准整单或填写驳回原因。
+
+| 操作 | 执行与核验 |
+|---|---|
+| 读取可申请规格 | `POST /namespace-requests/gpu-options`。开通时提交启用集群 ID，扩容时只提交分配 ID；服务端按登录租户解析实际集群和命名空间。审批人通过 `POST /namespace-requests/review-gpu?requestId=…` 核对申请对象。 |
+| 提交申请 | 现有 `/namespace-requests/submit` 新增可选 `gpuItems` 数组。每行提交 `specId`、`targetValue` 和 `baseline`。从未授权的规格使用 `baseline: null`，已授权且上限为零时传 `0`。型号、显存、来源、已用与命名空间身份由服务端记录。 |
+| 首次启用通用键 | 已配置回调且集群接受注册 dry-run 时，目录显示「审批时启用并核验准入」。批准后在实际目标空间完成双向认证的回调挑战，成功才写入分项额度。仅总量和不可识别的规格无法选择。新空间在 GPU 配额生效后发放租户 RoleBinding。 |
+| 执行与重试 | 审批前复核所选行基线、型号、资源键、显存档位和执行能力。执行按命名空间 UID、版本及绝对目标提交，重试先读取实际状态。GPU 与常规配额混单还需核对常规 ResourceQuota 的 `status.hard`。等待集群确认时在原审批身份下每 5 秒再检查一次，最多 12 次，重启或超时后可人工重试。 |
+| 处理失败 | 页面保留原审批人与意见，显示执行人、失败原因。管理员可重试或对已失败的 GPU 申请填写原因并结束执行。已创建空间及已写入的额度保留在命名空间管理中，结束操作不会回滚 Kubernetes 对象。 |
+
+存量数据库执行 [GPU 申请及权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_11_1__namespace_gpu_requests.sql)，为申请快照、开通重试所需的 Namespace UID 和两个只读接口授权。新装库已包含相同结构。现有申请、审批、执行重试继续使用原权限。
+
+**阶段五验证记录（2026-12-11）**　后端相关测试 142 项通过，覆盖多规格申请、审批前额度变更、执行重试、并发扣额和命名空间隔离。前端通过类型检查与生产构建。Edge 使用模拟 API 跑通了租户提交 RTX 4090 24 GB 从 2 张扩到 4 张、首次申请 A100 80 GB 共 2 张，以及管理员核对两行后批准。真实 MySQL 迁移、真实集群准入与 GPU Pod 运行仍待现场验收，5.3 保留待验状态。
 
 ## 阶段 6　工作负载发布、应用发布与调度诊断
 

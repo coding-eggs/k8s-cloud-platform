@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { namespaceApi } from '@/api'
 import type { K8sResourceQuota } from '@/types'
 import { bytesToMi, coresToMilli, intOrNull, milliToCores, miToBytes } from '@/utils/quantityUnits'
+import NamespaceGpuQuota from '@/components/namespace/NamespaceGpuQuota.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
 
 /**
@@ -17,7 +18,7 @@ import FieldHelp from '@/components/workload/FieldHelp.vue'
  * 线路语义（overlay）：toPayload 只带非 null 项 —— 用户清空的字段必须省略，后端据此删除该 hard key；
  * 绝不可发 0（会造出「上限 0」配额）。enabled=false → 父级提交时调 quotaDelete（D6：区分未配置与主动清空）。
  */
-const props = defineProps<{ clusterId: string; namespace: string }>()
+const props = defineProps<{ clusterId: string; namespace: string; showGpu?: boolean }>()
 
 /** 平台单份约定的对象名（后端 forceSingleName 亦会覆写） */
 const SINGLE_NAME = 'default'
@@ -183,6 +184,7 @@ defineExpose({ load, toPayload, hasAnyValue, enabled, loadFailed })
       <div class="qs-foot">留空 = 该项不设约束；清空的项在保存后会从配额对象中删除。</div>
     </el-form>
   </el-card>
+  <NamespaceGpuQuota v-if="showGpu && namespace" :cluster-id="clusterId" :namespace="namespace" />
 </template>
 
 <style scoped>

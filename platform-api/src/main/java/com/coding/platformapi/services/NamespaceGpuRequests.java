@@ -1,0 +1,115 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
+import com.coding.common.models.k8s.dto.GpuRequestOptions.Option;
+import com.coding.data.models.auth.NamespaceRequest;
+import com.coding.data.models.auth.NamespaceRequest.GpuItem;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import java.math.BigDecimal;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class NamespaceGpuRequests {
+    private final K8sComponentClient client;
+
+    GpuRequestOptions options(String cluster,String namespace) {
+        return client.gpuOptions(new GpuNamespaceQuota.Query(cluster,namespace));
+    }
+
+    static List<GpuItem> snapshot(List<GpuItem> input,GpuRequestOptions options) {
+        var catalog = index(options);
+        var result = new ArrayList<GpuItem>();
+        var ids = new HashSet<String>();
+        for (var item : input) {
+            if (item == null || item.specId() == null || !ids.add(item.specId()))
+                throw new IllegalArgumentException("GPU 规格无效或重复");
+            var spec = catalog.get(item.specId());
+            if (spec == null || !Set.of("NATIVE_KEY","ADMISSION","VERIFY_ON_APPROVAL").contains(spec.mode()))
+                throw new IllegalArgumentException("规格没有可执行的分项额度：" + item.specId());
+            long target = cards(item.targetValue());
+            if (!Objects.equals(spec.hard(),item.baseline()))
+                throw new IllegalArgumentException("GPU 原上限已变化，请刷新：" + item.specId());
+            if (target <= Objects.requireNonNullElse(spec.hard(),0L))
+                throw new IllegalArgumentException("申请目标总张数必须高于当前上限：" + item.specId());
+            result.add(new GpuItem(spec.specId(),BigDecimal.valueOf(target),spec.hard(),spec.product(),spec.nominalGb(),
+                    spec.resourceKey(),spec.mode(),spec.used(),options.namespaceUid(),options.revision()));
+        }
+        return List.copyOf(result);
+    }
+
+    private static long cards(BigDecimal number) {
+        try {
+            if (number != null && number.signum() > 0) return number.longValueExact();
+        } catch (ArithmeticException ignored) { }
+        throw new IllegalArgumentException("GPU 张数必须为正整数");
+    }
+
+    private static Map<String,Option> index(GpuRequestOptions options) {
+        var result = new HashMap<String,Option>();
+        for (var row : options.rows()) result.put(row.specId(),row);
+        return result;
+    }
+
+    static List<GpuItem> confirm(List<GpuItem> submitted,GpuRequestOptions current) {
+        var checked = snapshot(submitted,current);
+        var result = new ArrayList<GpuItem>();
+        for (int i = 0; i < submitted.size(); i++) {
+            var old = submitted.get(i);
+            var fresh = checked.get(i);
+            if (!Objects.equals(old.namespaceUid(),fresh.namespaceUid()) || !Objects.equals(old.resourceKey(),fresh.resourceKey())
+                    || !Objects.equals(old.product(),fresh.product()) || !Objects.equals(old.nominalGb(),fresh.nominalGb())
+                    || !Objects.equals(old.mode(),fresh.mode()) && !("VERIFY_ON_APPROVAL".equals(old.mode()) && "ADMISSION".equals(fresh.mode())))
+                throw new IllegalArgumentException("申请时的 GPU 规格或执行条件已变化，请重新申请：" + old.specId());
+            result.add(new GpuItem(old.specId(),old.targetValue(),old.baseline(),old.product(),old.nominalGb(),
+                    old.resourceKey(),fresh.mode(),old.used(),old.namespaceUid(),fresh.revision()));
+        }
+        return result;
+    }
+
+    static class AwaitingConfirmation extends IllegalStateException {
+        AwaitingConfirmation(String reason) { super(reason); }
+    }
+
+    void apply(NamespaceRequest request,String allocationUid) {
+        String cluster = request.getClusterId(), ns = request.getNamespace();
+        var query = new GpuNamespaceQuota.Query(cluster,ns);
+        var current = options(cluster,ns);
+        String uid = current.namespaceUid();
+        if (uid == null || allocationUid != null && !uid.equals(allocationUid))
+            throw new IllegalStateException("GPU 申请关联的命名空间 UID 已变化");
+        var catalog = index(current);
+        var changes = new LinkedHashMap<String,BigDecimal>();
+        boolean register = false;
+        for (var item : request.getGpuItems()) {
+            var spec = catalog.get(item.specId());
+            boolean needsAdmission = "VERIFY_ON_APPROVAL".equals(item.mode());
+            if (item.namespaceUid() != null && !uid.equals(item.namespaceUid()) || spec == null
+                    || !Objects.equals(spec.product(),item.product()) || !Objects.equals(spec.nominalGb(),item.nominalGb())
+                    || !Objects.equals(spec.resourceKey(),item.resourceKey())
+                    || !(needsAdmission ? Set.of("VERIFY_ON_APPROVAL","ADMISSION").contains(spec.mode()) : item.mode().equals(spec.mode())))
+                throw new IllegalStateException("GPU 规格、执行能力或空间身份已变化：" + item.specId());
+            register |= needsAdmission && "VERIFY_ON_APPROVAL".equals(spec.mode());
+            if (Objects.equals(spec.hard(),cards(item.targetValue()))) continue;
+            if (!Objects.equals(spec.hard(),item.baseline()) || current.revision() != item.revision())
+                throw new IllegalStateException("GPU 配额版本或原上限已变化，请重新核对：" + item.specId());
+            changes.put(item.specId(),item.targetValue());
+        }
+        if (register) client.enableGpuQuotaAdmission(new GpuNamespaceQuota.Change(cluster,ns,uid,current.revision(),null,null));
+        var effective = changes.isEmpty() ? client.gpuQuotas(query) : client.applyGpuQuotas(
+                new GpuNamespaceQuota.Change(cluster,ns,uid,current.revision(),changes,List.of()));
+        if (uid.equals(effective.namespaceUid()) && "PENDING".equals(effective.state()))
+            throw new AwaitingConfirmation(Objects.requireNonNullElse(effective.message(),"等待集群确认 GPU 配额"));
+        if (!uid.equals(effective.namespaceUid()) || !"EFFECTIVE".equals(effective.state()))
+            throw new IllegalStateException("GPU 配额尚未生效：" + Objects.requireNonNullElse(effective.message(),effective.state()));
+        for (var item : request.getGpuItems()) {
+            if (effective.rows().stream().noneMatch(row -> item.specId().equals(row.specId())
+                    && Objects.equals(row.resourceKey(),item.resourceKey()) && Objects.equals(row.hard(),cards(item.targetValue()))
+                    && Set.of("NATIVE_KEY","ADMISSION").contains(row.mode())))
+                throw new IllegalStateException("GPU 配额回读与审批目标不符：" + item.specId());
+        }
+    }
+}

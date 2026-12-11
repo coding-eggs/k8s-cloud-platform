@@ -76,6 +76,17 @@ public class GpuQuotaWebhookRegistration {
         probe(client, namespace, expected.getWebhooks().getFirst().getName());
     }
 
+    /** Preflight registration permissions and API support. Only install() verifies the real target callback. */
+    public boolean canRegister(String cluster) {
+        try {
+            var expected = desired(cluster,"gpu-quota-preflight",UUID.randomUUID().toString());
+            var result = clients.getAdminClient(cluster).resource(expected).dryRun().create();
+            return matches(expected,result);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public boolean verified(String cluster, String namespace, String expectedUid) {
         try {
             var client = clients.getAdminClient(cluster);

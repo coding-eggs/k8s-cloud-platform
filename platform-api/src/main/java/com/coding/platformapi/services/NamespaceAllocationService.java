@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import java.util.function.Consumer;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.utils.K8sNaming;
@@ -55,15 +56,22 @@ public class NamespaceAllocationService {
     }
 
     public PlatformTenantNamespace create(AllocationCreateRequest req) {
-        return allocate(req, ULIDGenerator.generateULID(), false);
+        return allocate(req, ULIDGenerator.generateULID(), false, null, null);
     }
 
     @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createForRequest(AllocationCreateRequest req, String allocationId) {
-        return allocate(req, allocationId, true);
+        return allocate(req, allocationId, true, null, null);
     }
 
-    private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested) {
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public PlatformTenantNamespace createWithGpuQuota(AllocationCreateRequest req, String allocationId, String namespaceUid,
+                                                      Consumer<String> configureQuota) {
+        return allocate(req,allocationId,true,namespaceUid,configureQuota);
+    }
+
+    private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested, String namespaceUid,
+                                             Consumer<String> configureQuota) {
         PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
         requireEnabledCluster(req.getClusterId());
         PlatformRbacTemplate template = resolveTemplate(req.getRoleTemplateId());
@@ -94,9 +102,13 @@ public class NamespaceAllocationService {
         row.setExpiresAt(req.getExpiresAt());
         if (requested) {
             namespaceService.assertTenantNamespaceName(req.getNamespace());
-            String uid = adminClient.ensureRequestedNamespace(req.getClusterId(), req.getNamespace(), allocationId, row.getNamespaceUid());
+            if (namespaceUid != null && row.getNamespaceUid() != null && !namespaceUid.equals(row.getNamespaceUid()))
+                throw new IllegalStateException("分配的空间已被重建");
+            String uid = adminClient.ensureRequestedNamespace(req.getClusterId(), req.getNamespace(), allocationId,
+                    namespaceUid != null ? namespaceUid : row.getNamespaceUid());
             if (uid == null || uid.isBlank()) throw new IllegalStateException("无法确认申请创建的命名空间 UID");
             row.setNamespaceUid(uid);
+            if (configureQuota != null) configureQuota.accept(uid);
         }
         if (!resuming) allocationMapper.insert(row);
         if (requested && resuming) allocationMapper.bindUid(allocationId, row.getNamespaceUid());

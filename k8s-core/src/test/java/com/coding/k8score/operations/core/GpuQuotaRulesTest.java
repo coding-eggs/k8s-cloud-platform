@@ -36,6 +36,25 @@ class GpuQuotaRulesTest {
                 .withNewResources().addToLimits(key, new Quantity("1")).endResources().endContainer().endSpec().build();
     }
 
+    @Test void twoPoolsOfTheSameSkuShareOneBalanceAndMemoryVariantsRemainSeparate() {
+        var first = node("a","RTX-4090",KEY,1);
+        var second = node("b","RTX-4090",KEY,1);
+        var small = node("c","A100-40GB",KEY,1);
+        small.getGpu().setNominalGb(40L);
+        var large = node("d","A100-80GB",KEY,1);
+        large.getGpu().setNominalGb(80L);
+        for (var n : List.of(first,second,small,large)) {
+            var labels = new HashMap<>(n.getLabels());
+            labels.put("platform.node-restriction.kubernetes.io/gpu-pool",n.getName());
+            n.setLabels(labels); n.getGpu().setSelector(labels);
+        }
+        var rules = GpuQuotaRules.from(List.of(first,second,small,large));
+        assertThat(rules.classify(pod(first,KEY))).isEqualTo(rules.classify(pod(second,KEY)));
+        assertThat(rules.selectors("RTX-4090")).hasSize(2);
+        assertThat(rules.classify(pod(small,KEY))).containsOnlyKeys("A100-40GB");
+        assertThat(rules.classify(pod(large,KEY))).containsOnlyKeys("A100-80GB");
+    }
+
     @Test void initPeaksIncludeSidecarsAndOverhead() {
         var node = node("n1", "4090", KEY, 1);
         var pod = pod(node, KEY);

@@ -1,5 +1,9 @@
 package com.coding.platformapi.services;
 
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
+import org.springframework.security.core.context.SecurityContextHolder;
+import com.coding.platformapi.k8s.K8sServerGateway;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.security.AuthContext;
@@ -39,6 +43,35 @@ public class NamespaceRequestService {
     private final K8sLifecycleClient lifecycle;
     private final TransactionTemplate transaction;
 
+    private final NamespaceGpuRequests gpu;
+    public record GpuScope(String clusterId, String allocationId) {}
+
+    public GpuRequestOptions gpuOptions(GpuScope scope) {
+        String tenant = auth.hatTenantId();
+        if (tenant == null) throw new IllegalArgumentException("需要租户身份");
+        if (scope.allocationId() == null) {
+            if (requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(scope.clusterId())))
+                throw new IllegalArgumentException("目标集群不可用");
+            return gpu.options(scope.clusterId(),null);
+        }
+        var row = allocations.selectByPrimaryKey(scope.allocationId());
+        if (row == null || !tenant.equals(row.getTenantId())) throw new IllegalArgumentException("空间分配不存在");
+        var options = gpu.options(row.getClusterId(),row.getNamespace());
+        if (row.getNamespaceUid() != null && !row.getNamespaceUid().equals(options.namespaceUid()))
+            throw new IllegalArgumentException("空间分配 UID 已变更");
+        return options;
+    }
+
+    public GpuRequestOptions reviewGpu(String id) {
+        requireAdmin();
+        var r = requests.findForComparison(id);
+        if (r == null) throw new IllegalArgumentException("申请不存在");
+        var result = gpu.options(r.getClusterId(), "OPEN".equals(r.getKind()) && r.getGpuNamespaceUid() == null && r.getAllocationId() == null ? null : r.getNamespace());
+        if (r.getGpuNamespaceUid() != null && !r.getGpuNamespaceUid().equals(result.namespaceUid()))
+            throw new IllegalArgumentException("原申请关联的命名空间已变更");
+        return result;
+    }
+
     public record Review(String id, boolean approve, String reason, boolean retry) {}
 
     public List<NamespaceRequestMapper.ClusterChoice> clusterChoices() {
@@ -61,7 +94,7 @@ public class NamespaceRequestService {
         if (r.getSourceRequestId() != null) {
             var source = requests.lock(r.getSourceRequestId());
             if (source == null || !tenant.equals(source.getTenantId()) || !r.getApplicant().equals(source.getApplicant())
-                    || !"REJECTED".equals(source.getStatus()) || !Objects.equals(r.getKind(), source.getKind()))
+                    || !Set.of("REJECTED","EXEC_CLOSED").contains(source.getStatus()) || !Objects.equals(r.getKind(), source.getKind()))
                 throw new IllegalArgumentException("只能根据本人已驳回的申请重新提交");
         }
         r.setPreviousExpiresAt(null);
@@ -97,7 +130,15 @@ public class NamespaceRequestService {
             throw new IllegalArgumentException("配额请使用同一种提交格式");
         var requested = quotaItems(r);
         boolean expand = "EXPAND".equals(r.getKind());
-        if ((expand && requested.isEmpty()) || ("RENEW".equals(r.getKind()) && !requested.isEmpty()))
+        r.setGpuItemsJson(null);
+        boolean wantsGpu = r.getGpuItems() != null && !r.getGpuItems().isEmpty();
+        if (wantsGpu) {
+            if ("RENEW".equals(r.getKind())) throw new IllegalArgumentException("续期申请不能修改 GPU 配额");
+            var options = gpuOptions(new GpuScope(r.getClusterId(),r.getAllocationId()));
+            r.setGpuItems(NamespaceGpuRequests.snapshot(r.getGpuItems(),options));
+            r.setGpuItemsJson(JSON.writeValueAsString(r.getGpuItems()));
+        }
+        if ((expand && requested.isEmpty() && !wantsGpu) || ("RENEW".equals(r.getKind()) && !requested.isEmpty()))
             throw new IllegalArgumentException("申请类型与配额内容不符");
         var keys = new HashSet<String>();
         for (var item : requested) {
@@ -165,7 +206,18 @@ public class NamespaceRequestService {
             var r = requests.lock(decision.id());
             if (r == null) throw new IllegalArgumentException("申请不存在");
             if (decision.retry()) {
-                if (!decision.approve() || !executable(r)) return null;
+                if (!decision.approve()) {
+                    if (!"EXEC_FAILED".equals(r.getStatus()) || !hasGpu(withQuotaItems(r))) return null;
+                    if (decision.reason() == null || decision.reason().isBlank() || decision.reason().length() > 500)
+                        throw new IllegalArgumentException("请填写 500 字以内的结束原因");
+                    r.setStatus("EXEC_CLOSED");
+                    r.setExecutor(actor);
+                    String history = "结束执行：" + decision.reason() + "；上次执行：" + Objects.toString(r.getExecutionError(),"");
+                    r.setExecutionError(history.substring(0,Math.min(1000,history.length())));
+                    requests.reviewed(r);
+                    return null;
+                }
+                if (!executable(r)) return null;
                 r.setExecutionAttempt(r.getExecutionAttempt() + 1);
                 r.setStatus("PROVISIONING");
                 requests.reviewed(r);
@@ -181,7 +233,22 @@ public class NamespaceRequestService {
                     throw new IllegalArgumentException("旧申请缺少目标集群，请驳回后由申请人重新提交");
                 if (r.getExpiresAt() != null && r.getExpiresAt() <= System.currentTimeMillis())
                     throw new IllegalArgumentException("申请截止时间已过");
-                approveQuotaItems(withQuotaItems(r));
+                withQuotaItems(r);
+                if (hasGpu(r)) {
+                    if (requests.lockEnabledCluster(r.getClusterId()) == null) throw new IllegalArgumentException("目标集群不可用");
+                    var options = reviewGpu(r.getId());
+                    if (!"OPEN".equals(r.getKind())) {
+                        var allocation = allocations.selectByPrimaryKey(r.getAllocationId());
+                        if (allocation == null || !Objects.equals(allocation.getTenantId(),r.getTenantId())
+                                || !Objects.equals(allocation.getClusterId(),r.getClusterId()) || !Objects.equals(allocation.getNamespace(),r.getNamespace())
+                                || !"ACTIVE".equals(allocation.getLifecycle()) || expired(allocation)
+                                || allocation.getNamespaceUid() != null && !allocation.getNamespaceUid().equals(options.namespaceUid()))
+                            throw new IllegalArgumentException("原空间分配已失效");
+                    }
+                    r.setGpuItems(NamespaceGpuRequests.confirm(r.getGpuItems(),options));
+                    r.setGpuItemsJson(JSON.writeValueAsString(r.getGpuItems()));
+                }
+                approveQuotaItems(r);
             }
             r.setExecutionAttempt(decision.approve() ? 1 : 0);
             r.setReviewedAt(new java.util.Date());
@@ -191,30 +258,71 @@ public class NamespaceRequestService {
             requests.reviewed(r);
             return decision.approve() ? r.getExecutionAttempt() : null;
         });
-        if (attempt != null) {
-            try {
-                transaction.executeWithoutResult(tx -> {
-                    var r = requests.lock(decision.id());
-                    if (!executable(r) || r.getExecutionAttempt() != attempt) return;
-                    applyApproved(withQuotaItems(r));
-                    r.setStatus("APPROVED");
-                    r.setExecutor(actor);
-                    r.setExecutionError(null);
-                    requests.reviewed(r);
-                });
-            } catch (RuntimeException failure) {
-                transaction.executeWithoutResult(tx -> {
-                    var r = requests.lock(decision.id());
-                    if (!executable(r) || r.getExecutionAttempt() != attempt) return;
-                    r.setStatus("EXEC_FAILED");
-                    r.setExecutor(actor);
-                    String message = Objects.toString(failure.getMessage(), "执行失败");
-                    r.setExecutionError(message.substring(0, Math.min(1000, message.length())));
-                    requests.reviewed(r);
-                });
-            }
-        }
+        if (attempt != null && executeAttempt(decision.id(),attempt,actor)) followPending(decision.id(),attempt,actor);
         return transaction.execute(tx -> withQuotaItems(requests.lock(decision.id())));
+    }
+
+    private boolean executeAttempt(String id,int attempt,String actor) {
+        try {
+            // Commit the identity of a newly created namespace before any external quota writes.
+            transaction.executeWithoutResult(tx -> {
+                var r = requests.lock(id);
+                if (!executable(r) || r.getExecutionAttempt() != attempt || !"OPEN".equals(r.getKind()) || !hasGpu(withQuotaItems(r)) || r.getGpuNamespaceUid() != null) return;
+                if (requests.lockEnabledCluster(r.getClusterId()) == null) throw new IllegalArgumentException("目标集群不可用");
+                var holders = allocations.selectByClusterAndNs(r.getClusterId(),r.getNamespace());
+                if (holders.stream().anyMatch(a -> !r.getId().equals(a.getId()) || !r.getTenantId().equals(a.getTenantId())))
+                    throw new IllegalArgumentException("空间归属已变化");
+                String uid = lifecycle.ensureRequestedNamespace(r.getClusterId(),r.getNamespace(),r.getId(),r.getGpuNamespaceUid());
+                if (uid == null || uid.isBlank() || r.getGpuNamespaceUid() != null && !uid.equals(r.getGpuNamespaceUid()))
+                    throw new IllegalStateException("无法确认本次申请创建的命名空间 UID");
+                r.setGpuNamespaceUid(uid);
+                requests.reviewed(r);
+            });
+            transaction.executeWithoutResult(tx -> {
+                var r = requests.lock(id);
+                if (!executable(r) || r.getExecutionAttempt() != attempt) return;
+                applyApproved(withQuotaItems(r));
+                r.setStatus("APPROVED");
+                r.setExecutor(actor);
+                r.setExecutionError(null);
+                requests.reviewed(r);
+            });
+            return false;
+        } catch (RuntimeException failure) {
+            transaction.executeWithoutResult(tx -> {
+                var r = requests.lock(id);
+                if (!executable(r) || r.getExecutionAttempt() != attempt) return;
+                r.setStatus(failure instanceof NamespaceGpuRequests.AwaitingConfirmation ? "PROVISIONING" : "EXEC_FAILED");
+                r.setExecutor(actor);
+                String message = Objects.toString(failure.getMessage(), "执行失败");
+                r.setExecutionError(message.substring(0, Math.min(1000, message.length())));
+                requests.reviewed(r);
+            });
+            return failure instanceof NamespaceGpuRequests.AwaitingConfirmation;
+        }
+    }
+
+    private void followPending(String id,int attempt,String actor) {
+        String token = K8sServerGateway.currentAuthorization();
+        if (token == null) return;
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(SecurityContextHolder.getContext().getAuthentication());
+        Runnable check = () -> K8sServerGateway.runAs(token,() -> {
+            for (int i = 0; i < 12; i++) {
+                try { Thread.sleep(5000); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                if (!executeAttempt(id,attempt,actor)) return;
+            }
+            transaction.executeWithoutResult(tx -> {
+                var r = requests.lock(id);
+                if (r != null && "PROVISIONING".equals(r.getStatus()) && r.getExecutionAttempt() == attempt) {
+                    r.setStatus("EXEC_FAILED");
+                    r.setExecutionError("等待集群确认超时，请核对当前额度后重试");
+                    requests.reviewed(r);
+                }
+            });
+        });
+        Thread.startVirtualThread(new DelegatingSecurityContextRunnable(check,context));
     }
 
     private boolean executable(NamespaceRequest r) {
@@ -229,7 +337,11 @@ public class NamespaceRequestService {
             create.setNamespace(r.getNamespace());
             create.setClusterId(r.getClusterId());
             create.setExpiresAt(r.getExpiresAt());
-            row = allocationService.createForRequest(create, r.getId());
+            row = hasGpu(r) ? allocationService.createWithGpuQuota(create,r.getId(),r.getGpuNamespaceUid(),uid -> {
+                if (!uid.equals(r.getGpuNamespaceUid())) throw new IllegalStateException("命名空间 UID 已变化");
+                gpu.apply(r,uid);
+            })
+                    : allocationService.createForRequest(create, r.getId());
             r.setClusterId(row.getClusterId());
             r.setAllocationId(row.getId());
         } else {
@@ -241,13 +353,22 @@ public class NamespaceRequestService {
                     || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle()))
                 throw new IllegalArgumentException("续期目标已变化或正在回收");
             allocations.renew(row.getId(), r.getExpiresAt(), "ACTIVE".equals(row.getLifecycle()) && !expired(row) ? "ACTIVE" : "RESTORING");
-        } else if (!quotaItems(r).isEmpty()) {
+        } else if (!quotaItems(r).isEmpty() || hasGpu(r)) {
             if (expired(row) || !"ACTIVE".equals(Objects.requireNonNullElse(row.getLifecycle(), "ACTIVE"))) throw new IllegalArgumentException("分配已到期");
-            applyQuota(r);
+            if (hasGpu(r) && !"OPEN".equals(r.getKind())) {
+                if (!Objects.equals(row.getClusterId(),r.getClusterId()) || !Objects.equals(row.getNamespace(),r.getNamespace()))
+                    throw new IllegalArgumentException("GPU 申请的目标分配已变化");
+                gpu.apply(r,row.getNamespaceUid());
+            }
+            if (!quotaItems(r).isEmpty()) applyQuota(r);
         }
     }
 
+    private static boolean hasGpu(NamespaceRequest r) { return r.getGpuItems() != null && !r.getGpuItems().isEmpty(); }
+
     private NamespaceRequest withQuotaItems(NamespaceRequest request) {
+        if (request.getGpuItemsJson() != null)
+            request.setGpuItems(Arrays.asList(JSON.readValue(request.getGpuItemsJson(),NamespaceRequest.GpuItem[].class)));
         if (request.getQuotaItemsJson() != null)
             request.setQuotaItems(Arrays.asList(JSON.readValue(request.getQuotaItemsJson(), QuotaItem[].class)));
         return request;
@@ -288,7 +409,10 @@ public class NamespaceRequestService {
         var fields = new BeanWrapperImpl(quota);
         var changed = items.stream()
                 .filter(item -> !matchesAmount(fields.getPropertyValue(item.key()), item.approvedValue())).toList();
-        if (changed.isEmpty()) return;
+        if (changed.isEmpty()) {
+            if (hasGpu(r)) verifyObservedQuota(quota,items);
+            return;
+        }
         for (var item : changed) {
             if (!matchesAmount(fields.getPropertyValue(item.key()), item.baseline()))
                 throw new IllegalArgumentException("当前上限已变化，请重新核对：" + item.key());
@@ -300,11 +424,22 @@ public class NamespaceRequestService {
         update.setQuota(quota);
         namespaces.quotaUpsert(update);
         var saved = namespaces.quotaGet(r.getClusterId(), r.getNamespace());
-        if (saved == null) throw new IllegalStateException("配额尚未生效");
+        if (saved == null || Boolean.TRUE.equals(saved.getMultiple())) throw new IllegalStateException("配额尚未生效或存在其他配额约束");
+        if (hasGpu(r)) verifyObservedQuota(saved,items);
         var actual = new BeanWrapperImpl(saved);
         for (var item : items) {
             if (!matchesAmount(actual.getPropertyValue(item.key()), item.approvedValue()))
                 throw new IllegalStateException("配额尚未生效：" + item.key());
+        }
+    }
+
+    private static void verifyObservedQuota(ResourceQuotaDTO quota,List<QuotaItem> items) {
+        var hard = quota.getObservedHard();
+        if (hard == null) throw new NamespaceGpuRequests.AwaitingConfirmation("等待 Kubernetes 确认常规配额");
+        var values = new BeanWrapperImpl(hard);
+        for (var item : items) {
+            if (!matchesAmount(values.getPropertyValue(item.key()),item.approvedValue()))
+                throw new NamespaceGpuRequests.AwaitingConfirmation("常规配额尚未生效：" + item.key());
         }
     }
 

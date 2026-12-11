@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.data.mapper.k8s.GpuQuotaPolicyMapper;
 import com.coding.data.models.k8s.GpuQuotaPolicy;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -181,11 +182,36 @@ public class GpuQuotaManagement {
         }
     }
 
-    private View view(Target t) {
+    public GpuRequestOptions options(Query query) {
+        String cluster = query.clusterId();
+        if (query.namespace() == null) {
+            var rules = GpuQuotaRules.observe(clients.getAdminClient(cluster));
+            boolean canRegister = rules.resourceKeys().containsValue(GpuQuotaRules.GENERIC) && webhook.canRegister(cluster);
+            var options = rules.modes(canRegister).entrySet().stream().map(e -> {
+                String id = e.getKey();
+                String mode = "ADMISSION".equals(e.getValue()) ? "VERIFY_ON_APPROVAL" : e.getValue();
+                return new GpuRequestOptions.Option(id,rules.product(id),rules.nominalGb(id),rules.resourceKeys().get(id),
+                        mode,null,null,null);
+            }).toList();
+            return new GpuRequestOptions(null,0,"NEW",options,Map.of());
+        }
+        var t = target(cluster,query.namespace());
+        var rules = GpuQuotaRules.observe(t.client);
+        var view = view(t,rules);
+        boolean canRegister = view.revision() == 0 && view.rows().stream().anyMatch(r -> "TOTAL_ONLY".equals(r.mode()))
+                && webhook.canRegister(cluster);
+        var options = view.rows().stream().map(row -> new GpuRequestOptions.Option(row.specId(),rules.product(row.specId()),
+                rules.nominalGb(row.specId()),row.resourceKey(),canRegister && "TOTAL_ONLY".equals(row.mode()) ?
+                "VERIFY_ON_APPROVAL" : row.mode(),row.hard(),row.used(),row.remaining())).toList();
+        return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),options,view.totalLimits());
+    }
+
+    private View view(Target t) { return view(t,GpuQuotaRules.observe(t.client)); }
+
+    private View view(Target t, GpuQuotaRules rules) {
         var policy = policies.find(t.cluster,t.ns);
         boolean managed = policy != null && t.uid.equals(policy.getNamespaceUid()) && policy.getRevision() > 0;
         long revision = managed ? policy.getRevision() : 0;
-        var rules = GpuQuotaRules.observe(t.client);
         boolean online = webhook.verified(t.cluster,t.ns,t.uid);
         var modes = rules.modes(online);
         var plan = managed ? stored(policy) : new Plan(false,List.of());

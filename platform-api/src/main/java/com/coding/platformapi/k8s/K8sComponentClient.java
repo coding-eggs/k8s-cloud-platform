@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
@@ -116,6 +117,11 @@ public class K8sComponentClient {
     public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
                 null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
+    public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/namespace-gpu-options", null, query,
+                gateway.responseType(GpuRequestOptions.class));
     }
 
     public GpuNamespaceQuota.View gpuQuotas(GpuNamespaceQuota.Query query) {

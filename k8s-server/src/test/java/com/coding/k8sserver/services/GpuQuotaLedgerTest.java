@@ -75,6 +75,19 @@ class GpuQuotaLedgerTest {
     }
 
     @Test void simultaneousReplicasGrantOnlyOneLastCardAndReplayIsIdempotent() throws Exception {
+        replace(4,2);
+        for (int i = 0; i < 3; i++) {
+            String pod = "deployment-" + i;
+            first.reserve("c","ns","ns-1","req-" + pod,pod,pod,false,rules -> Map.of("rtx",1L));
+            live.put(pod,new LivePod(pod,pod,false,Map.of("rtx",1L)));
+        }
+        assertThat(first.list("c","ns","ns-1")).anySatisfy(v -> {
+            assertThat(v.rule().specId()).isEqualTo("rtx");
+            assertThat(v.rule().hard()-v.used()).isEqualTo(1);
+        }).anySatisfy(v -> {
+            assertThat(v.rule().specId()).isEqualTo("a100");
+            assertThat(v.rule().hard()-v.used()).isEqualTo(2);
+        });
         var gate = new CyclicBarrier(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
             List<Future<Boolean>> results = new ArrayList<>();
@@ -95,8 +108,11 @@ class GpuQuotaLedgerTest {
             String winner = a ? "a" : "b";
             reserve(replica(0),"req-" + winner,winner,Map.of("rtx",1L),false);
         }
-        assertThat(used("rtx")).isEqualTo(1);
+        assertThat(used("rtx")).isEqualTo(4);
         assertThat(used("a100")).isZero();
+        live.put("deployment-0",new LivePod("deployment-0","deployment-0",true,Map.of()));
+        assertThat(used("rtx")).isEqualTo(3);
+        reserve(first,"replacement","replacement",Map.of("rtx",1L),false);
     }
 
     @Test void dryRunAndMultiSpecFailuresHaveNoPartialWrites() {

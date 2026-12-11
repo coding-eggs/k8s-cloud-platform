@@ -221,7 +221,7 @@ public class NamespaceService {
         }
         ResourceQuotaDTO listQuery = quotaDto(clusterId, namespace);
         List<ResourceQuotaDTO> all = k8s.list(listQuery);
-        if (all != null && all.size() > 1) {
+        if (all != null && all.stream().filter(q -> !Boolean.TRUE.equals(q.getDedicatedGpuQuota())).count() > 1) {
             found.setMultiple(true);
         }
         return found;

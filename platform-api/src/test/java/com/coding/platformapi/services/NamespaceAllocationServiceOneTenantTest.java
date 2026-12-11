@@ -88,6 +88,17 @@ class NamespaceAllocationServiceOneTenantTest {
         org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 
+    @Test void unconfirmedGpuQuotaCannotGrantTenantAccessToNewNamespace() {
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1","dev"));
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
+        when(adminClient.ensureRequestedNamespace("c1","demo","req","uid")).thenReturn("uid");
+        assertThatThrownBy(() -> svc.createWithGpuQuota(req("t1","demo"),"req","uid",
+                uid -> { throw new IllegalStateException("等待准入核验"); })).hasMessageContaining("等待准入核验");
+        verify(allocationMapper,never()).insert(any());
+        org.mockito.Mockito.verifyNoInteractions(provisioning,pullSecrets);
+    }
+
     @Test
     void aNamespaceAlreadyBelongingToAnotherTenantIsRefusedByName() {
         when(tenantMapper.selectByPrimaryKey("t2")).thenReturn(tenant("t2", "ops"));

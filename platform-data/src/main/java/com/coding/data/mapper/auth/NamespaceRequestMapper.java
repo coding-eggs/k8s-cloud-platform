@@ -40,9 +40,9 @@ public interface NamespaceRequestMapper {
 
     @Insert("""
         INSERT INTO platform_namespace_request(id, tenant_id, applicant, kind, allocation_id, namespace, cluster_id,
-          purpose, expires_at, quota_key, baseline, target_value, quota_items_json, source_request_id, previous_expires_at)
+          purpose, expires_at, quota_key, baseline, target_value, quota_items_json, gpu_items_json, source_request_id, previous_expires_at)
         VALUES(#{id}, #{tenantId}, #{applicant}, #{kind}, #{allocationId}, #{namespace}, #{clusterId},
-          #{purpose}, #{expiresAt}, #{quotaKey}, #{baseline}, #{targetValue}, #{quotaItemsJson}, #{sourceRequestId}, #{previousExpiresAt})
+          #{purpose}, #{expiresAt}, #{quotaKey}, #{baseline}, #{targetValue}, #{quotaItemsJson}, #{gpuItemsJson}, #{sourceRequestId}, #{previousExpiresAt})
         """)
     int insert(NamespaceRequest row);
 
@@ -73,7 +73,7 @@ public interface NamespaceRequestMapper {
 
     @Update("""
         UPDATE platform_namespace_request SET status=#{status},reason=#{reason},reviewer=#{reviewer},
-          reviewed_at=#{reviewedAt}, execution_error=#{executionError}, executor=#{executor}, execution_attempt=#{executionAttempt}, cluster_id=#{clusterId},allocation_id=#{allocationId},approved_value=#{approvedValue},quota_items_json=#{quotaItemsJson} WHERE id=#{id}
+          reviewed_at=#{reviewedAt}, execution_error=#{executionError}, executor=#{executor}, execution_attempt=#{executionAttempt}, cluster_id=#{clusterId},allocation_id=#{allocationId},approved_value=#{approvedValue},quota_items_json=#{quotaItemsJson},gpu_items_json=#{gpuItemsJson},gpu_namespace_uid=#{gpuNamespaceUid} WHERE id=#{id}
         """)
     int reviewed(NamespaceRequest row);
 }
