@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { TopRight } from '@element-plus/icons-vue'
+import FieldHelper from '@/components/FieldHelper.vue'
 import { nodeApi } from '@/api'
 import type { NodeDrainPreview, NodeDrainResult } from '@/types'
 
@@ -18,6 +19,28 @@ let serial = 0
 let expiry: ReturnType<typeof setTimeout> | undefined
 const actionText = { EVICT: '申请驱逐', SKIP: '跳过', PDB_BLOCK: '预计被预算阻断', BLOCKED: '预计无法驱逐', FORCE_DELETE: '预算阻断时直接删除', UNKNOWN: '驱逐结果未知' }
 type WorkloadImpact = NodeDrainPreview['workloads'][number]
+type PodImpact = WorkloadImpact['pods'][number]
+const skipExplanations: Record<string, string> = {
+  '镜像 Pod': '这是节点上静态 Pod 的镜像，由该节点的 kubelet 管理。',
+  '无控制器 Pod': '这个 Pod 没有控制器，驱逐后可能没有替代实例。',
+  DaemonSet: 'DaemonSet 负责在符合条件的节点上各运行一个实例，这个 Pod 应留在本节点。',
+  '含 emptyDir 临时数据': '这个 Pod 使用 emptyDir 临时卷，当前选项会保留卷里的数据。勾选「允许驱逐使用 emptyDir 的 Pod」可重新预览。',
+}
+function actionHelp(pod: PodImpact) {
+  if (pod.skipReason || pod.action === 'SKIP') {
+    const reason = skipExplanations[pod.skipReason ?? ''] ?? (pod.skipReason || '这个 Pod 符合本次维护的跳过条件。')
+    return `${reason}\n确认后，若仍符合此条件，平台会保留这个 Pod，记录跳过原因并继续处理下一个。`
+  }
+  const reason = pod.budget === '无匹配预算'
+    ? '当前没有匹配这个 Pod 的中断预算（PDB）。'
+    : `此 Pod 的中断预算（PDB）评估结果为「${pod.budget || '未知'}」。`
+  const outcome = force.value
+    ? '若 Kubernetes 明确因 PDB 拒绝驱逐，已勾选的选项会让平台直接请求删除这个 Pod。其他错误记为失败。'
+    : '若 Kubernetes 拒绝，平台会记录失败原因并继续处理下一个 Pod。'
+  const accepted = pod.action === 'EVICT' ? '请求被接受后，原 Pod 将终止。控制器按需补副本，平台不会等待新实例就绪。' : ''
+  const storage = pod.emptyDir ? '\n原 Pod 被移除时，emptyDir 中的数据将丢失。' : ''
+  return `${reason}\n确认后，平台会重新读取节点上的 Pod，并向 Kubernetes 申请驱逐仍符合条件的实例。${accepted}${outcome}${storage}`
+}
 function atRisk(workload: WorkloadImpact) {
   return workload.readyReplicas != null && workload.affectedReady > 0 && workload.affectedReady >= workload.readyReplicas
 }
@@ -107,7 +130,9 @@ async function submit() {
                     <template v-else>{{ w.readinessNote || '就绪副本数未知' }}</template>
                   </td>
                   <td>
-                    <span class="action" :data-action="pod.skipReason ? 'SKIP' : pod.action">{{ pod.skipReason ? '跳过' : actionText[pod.action] }}</span>
+                    <FieldHelper :text="actionHelp(pod)">
+                      <span class="action" tabindex="0" :data-action="pod.skipReason ? 'SKIP' : pod.action">{{ pod.skipReason ? '跳过' : actionText[pod.action] }}</span>
+                    </FieldHelper>
                     <small v-if="pod.skipReason">{{ pod.skipReason }}</small>
                     <small v-else-if="pod.emptyDir" class="caution">驱逐将丢失 emptyDir 数据</small>
                   </td>
@@ -154,7 +179,8 @@ async function submit() {
 .pod-link:hover, .pod-link:focus-visible { text-decoration: underline; }
 .pod-link:focus-visible, .table-scroll:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .pod-link .el-icon { margin-left: 3px; font-size: 11px; }
-.action { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--panel-hover); color: var(--text-1); }
+.action { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--panel-hover); color: var(--text-1); cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.action:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .action[data-action="SKIP"] { color: var(--text-2); }
 .action:is([data-action="PDB_BLOCK"], [data-action="UNKNOWN"]), .impact-table .caution { color: color-mix(in srgb, var(--warning) 78%, var(--text-1)); }
 .action:is([data-action="PDB_BLOCK"], [data-action="UNKNOWN"]) { background: color-mix(in srgb, var(--warning) 10%, var(--panel)); }

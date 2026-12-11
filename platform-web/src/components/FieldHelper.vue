@@ -17,11 +17,14 @@ defineProps<{
     :content="text"
     :placement="placement ?? 'top'"
     effect="dark"
+    :trigger="['hover', 'focus']"
     :show-after="150"
     popper-class="field-helper-tip"
   >
     <!-- 图标是全局注册的（main.ts 注册了整套 @element-plus/icons-vue），这里不用 import -->
-    <el-icon class="field-helper"><InfoFilled /></el-icon>
+    <slot>
+      <el-icon class="field-helper" tabindex="0" aria-label="字段说明"><InfoFilled /></el-icon>
+    </slot>
   </el-tooltip>
 </template>
 
@@ -43,5 +46,6 @@ defineProps<{
 .field-helper-tip.el-popper {
   max-width: 340px;
   line-height: 1.6;
+  white-space: pre-line;
 }
 </style>
