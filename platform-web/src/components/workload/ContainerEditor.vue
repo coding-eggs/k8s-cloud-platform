@@ -11,7 +11,7 @@ import VolumeMountEditor from './VolumeMountEditor.vue'
 import FieldHelp from './FieldHelp.vue'
 import { useImageSuggest } from '@/composables/useImageSuggest'
 
-const props = defineProps<{ isInit: boolean; volumeNames: string[] }>()
+const props = defineProps<{ isInit: boolean; volumeNames: string[]; gpuKey?: string }>()
 
 const model = defineModel<ContainerDef>()
 
@@ -167,7 +167,7 @@ defineExpose({ isValid })
 
       <!-- 资源 -->
       <el-collapse-item title="资源 resources" name="resources">
-        <ResourcesEditor ref="resourcesRef" v-model="resources" />
+        <ResourcesEditor ref="resourcesRef" v-model="resources" :gpu-key="props.gpuKey" />
       </el-collapse-item>
 
       <!-- A1：init 容器不支持生命周期钩子与探针 -->

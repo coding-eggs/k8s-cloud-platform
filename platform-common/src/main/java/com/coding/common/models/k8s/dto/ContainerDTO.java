@@ -33,6 +33,9 @@ public class ContainerDTO {
     @Schema(description = "镜像拉取策略（Always/IfNotPresent/Never）")
     private String imagePullPolicy;
 
+    @Schema(description = "容器级重启策略；Always 表示随 Pod 运行的 init sidecar")
+    private String restartPolicy;
+
     @Schema(description = "环境变量来源列表")
     private List<EnvFromDTO> envFrom;
 

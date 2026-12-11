@@ -748,6 +748,7 @@ export interface PodContainerDetail {
 
 /** Pod（只读：由工作负载控制器管理） */
 export interface K8sPod {
+  uid?: string
   name: string
   namespace: string
   labels?: Record<string, string> | null
@@ -3331,6 +3332,8 @@ export interface AppServiceMesh {
 
 /** 服务期望配置（desired_json）。后端白名单，未知字段会被拒绝 */
 export interface AppServiceDesired {
+  gpuSpecId?: string
+  gpuCards?: number
   buildSource?: { runName: string; pipelineId: string; nodeName: string; commits?: string[] }
   imageRepo: string
   imageTag: string
@@ -3535,6 +3538,8 @@ export interface AppSettingsView {
 
 /** 应用自己的 Kubernetes 事件（/application/events，现读）。serviceKey 由后端按对象名前缀回填。 */
 export interface AppEvent {
+  stage?: string
+  objectUid?: string
   /** Normal / Warning */
   type?: string | null
   reason?: string | null

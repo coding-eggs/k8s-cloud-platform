@@ -2,6 +2,9 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Resources } from '@/types/workload'
 import FieldHelp from './FieldHelp.vue'
+import { gpuQuantityError } from '@/utils/workloadGpu'
+
+const props = defineProps<{ gpuKey?: string }>()
 
 /** 行内值为「基础单位」数字：cpu=核数、memory=字节、其它资源=整数计数；null=未设置 */
 interface ResRow { name: string; request: number | null; limit: number | null }
@@ -35,8 +38,8 @@ function setUnitNum(row: ResRow, side: 'request' | 'limit', n: number | string |
 
 /** 其它资源：整数计数输入 → 基础单位写回；空/非法 → null */
 function setCount(row: ResRow, side: 'request' | 'limit', n: number | string | null | undefined): void {
-  const s = String(n ?? '').replace(/[^\d.-]/g, '')
-  row[side] = (s === '' || Number.isNaN(Number(s))) ? null : Number(s)
+  const s = String(n ?? '').trim()
+  row[side] = s === '' ? null : Number(s)
   emitUpdate()
 }
 
@@ -57,13 +60,14 @@ const bad = computed(() => rows.value.some(row => cellInvalid(row.request) || ce
 
 function buildRows(obj?: Resources): ResRow[] {
   const keys: string[] = ['cpu', 'memory']
+  if (props.gpuKey) keys.push(props.gpuKey)
   for (const k of Object.keys(obj?.requests ?? {})) if (!keys.includes(k)) keys.push(k)
   for (const k of Object.keys(obj?.limits ?? {})) if (!keys.includes(k)) keys.push(k)
   return keys.map(name => ({ name, request: obj?.requests?.[name] ?? null, limit: obj?.limits?.[name] ?? null }))
 }
 
 let selfUpdate = false
-watch(model, (obj) => {
+watch([model, () => props.gpuKey], ([obj]) => {
   if (selfUpdate) return
   rows.value = buildRows(obj)
 }, { immediate: true })
@@ -90,7 +94,8 @@ function ph(name: string): string {
   return '数量（可选）'
 }
 
-defineExpose({ isValid: () => !bad.value })
+const gpuError = computed(() => gpuQuantityError(model.value, props.gpuKey))
+defineExpose({ isValid: () => !bad.value && !gpuError.value })
 </script>
 
 <template>
@@ -101,6 +106,7 @@ defineExpose({ isValid: () => !bad.value })
         <span v-if="row.name === 'cpu'" class="res-name">cpu.requests <FieldHelp tip="CPU（核）。单位 m = 毫核，十进制换算：1 核 = 1000m，故填 500 = 0.5 核。requests 为申请量，limits 为上限。" /></span>
         <span v-else-if="row.name === 'memory'" class="res-name">memory.requests <FieldHelp tip="内存。单位 Mi = Mebibyte，二进制换算：1 Mi = 1024 Ki = 1048576 字节，故填 512 = 512 MiB。requests 为申请量，limits 为上限。" /></span>
 
+        <span v-else class="res-name">{{ row.name }}.requests</span>
         <div class="cell" :class="{ 'is-error': cellInvalid(row.request) }">
           <span v-if="unitOf(row.name)" class="unit-num">
             <el-input :model-value="toDisplayNum(row.request, row.name)"
@@ -116,6 +122,7 @@ defineExpose({ isValid: () => !bad.value })
         <span v-if="row.name === 'cpu'" class="res-name">cpu.limits <FieldHelp tip="CPU（核）。单位 m = 毫核，十进制换算：1 核 = 1000m，故填 500 = 0.5 核。requests 为申请量，limits 为上限。" /></span>
         <span v-else-if="row.name === 'memory'" class="res-name">memory.limits <FieldHelp tip="内存。单位 Mi = Mebibyte，二进制换算：1 Mi = 1024 Ki = 1048576 字节，故填 512 = 512 MiB。requests 为申请量，limits 为上限。" /></span>
 
+        <span v-else class="res-name">{{ row.name === props.gpuKey ? '整卡张数（limit）' : row.name + '.limits' }}</span>
         <div class="cell" :class="{ 'is-error': cellInvalid(row.limit) }">
           <span v-if="unitOf(row.name)" class="unit-num">
             <el-input :model-value="toDisplayNum(row.limit, row.name)"
@@ -128,6 +135,7 @@ defineExpose({ isValid: () => !bad.value })
           <div v-if="cellInvalid(row.limit)" class="error-hint">数量需为非负数</div>
         </div>
       </div>
+      <div v-if="gpuError && (row.name === props.gpuKey || row.name === 'nvidia.com/gpu')" class="b4-hint">{{ gpuError }}</div>
       <div v-if="rowB4(row)" class="b4-hint">requests 不能大于 limits</div>
     </div>
   </div>
@@ -137,7 +145,7 @@ defineExpose({ isValid: () => !bad.value })
 .kv-editor { width: 100% }
 .res-header { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; font-size: 12px; color: var(--el-text-color-secondary) }
 .col-name, .res-name { width: 160px; flex-shrink: 0 }
-.res-name { display: inline-flex; align-items: center; gap: 4px }
+.res-name { display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere }
 .unit-num { display: inline-flex; align-items: center; gap: 4px }
 /* 单位 tag：高度对齐 input（--el-component-size），配色用主题 fill/border/text 变量 → 深浅色都贴合 */
 .unit-suffix {

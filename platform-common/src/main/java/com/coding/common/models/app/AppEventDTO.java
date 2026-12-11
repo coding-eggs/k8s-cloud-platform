@@ -14,6 +14,8 @@ public class AppEventDTO {
     /** Normal / Warning */
     private String type;
 
+    private String stage;
+    private String objectUid;
     private String reason;
 
     private String message;
@@ -30,8 +32,7 @@ public class AppEventDTO {
     private String firstTimestamp;
 
     /**
-     * 这条事件属于哪个服务（应用里的节点 key）。由 platform-api 按「对象名前缀」回填，
-     * 不是应用自己的对象（或对不上任何服务）时为 null。k8s-server 不填。
+     * 服务 key 来自当前对象的 app-node 标签。历史对象缺少标签时由 platform-api 按对象名补全。
      */
     private String serviceKey;
 }

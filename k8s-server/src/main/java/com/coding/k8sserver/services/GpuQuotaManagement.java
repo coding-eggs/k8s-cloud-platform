@@ -206,6 +206,10 @@ public class GpuQuotaManagement {
         return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),options,view.totalLimits());
     }
 
+    View read(Query query, GpuQuotaRules rules) {
+        return view(target(query.clusterId(),query.namespace()),rules);
+    }
+
     private View view(Target t) { return view(t,GpuQuotaRules.observe(t.client)); }
 
     private View view(Target t, GpuQuotaRules rules) {

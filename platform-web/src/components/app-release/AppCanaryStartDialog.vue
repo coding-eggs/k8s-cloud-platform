@@ -21,7 +21,7 @@ import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import {
   cleanCommandLists, cleanConfigFiles, cleanScheduling, configFileProblems, dataMountOf,
-  mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
+  gpuCardsProblem, mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
 } from './desiredFormUtil'
 import type { AppDependencyRow, AppServiceDesired } from '@/types'
 
@@ -35,6 +35,7 @@ const props = defineProps<{
   stable: AppServiceDesired
   /** 修改时：线上灰度版本的期望配置 */
   canaryDesired?: AppServiceDesired | null
+  canaryReplicas?: number
   protocol: 'HTTP' | 'TCP'
   /** 应用线上设置为 L7 网格 */
   l7: boolean
@@ -81,7 +82,7 @@ watch(visible, (v) => {
   tab.value = 'basic'
   c.env = (c.env ?? []).map((e) => ({ ...e }))
   form.value = c
-  replicas.value = 1
+  replicas.value = props.mode === 'edit' ? (props.canaryReplicas ?? 1) : 1
   weight.value = 10
   headerOn.value = props.protocol === 'HTTP'
   headerName.value = 'x-canary'
@@ -140,6 +141,12 @@ async function submit(): Promise<void> {
   if (!form.value.imageRepo?.trim() || !form.value.imageTag?.trim()) {
     error.value = '请填写镜像仓库和 tag'
     tab.value = 'basic'
+    return
+  }
+  const gpuError = gpuCardsProblem(form.value)
+  if (gpuError) {
+    error.value = gpuError
+    tab.value = 'resources'
     return
   }
   if (filesInvalid.value) {
@@ -235,7 +242,7 @@ async function submit(): Promise<void> {
       </el-tab-pane>
       <el-tab-pane label="资源与命令" name="resources">
         <el-form label-width="110px" @submit.prevent>
-          <AppResourcesForm :form="form" />
+          <AppResourcesForm :form="form" :ctx="ctx" :replicas="replicas" />
         </el-form>
       </el-tab-pane>
       <el-tab-pane label="调度" name="scheduling">

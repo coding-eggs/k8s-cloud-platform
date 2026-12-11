@@ -47,7 +47,10 @@ class AppWorkloadChartRenderTest {
     }
 
     private static List<Map<String, Object>> render(Map<String, Object> params) throws Exception {
-        Map<String, Object> values = AppWorkloadValues.build("app_1", "shop", 1, node(params));
+        return renderValues(AppWorkloadValues.build("app_1", "shop", 1, node(params)));
+    }
+
+    private static List<Map<String, Object>> renderValues(Map<String,Object> values) throws Exception {
         Path file = Files.createTempFile("app-values", ".yaml");
         Files.writeString(file, YAML.writeValueAsString(values));
         Process p = new ProcessBuilder("helm", "template", "t", CHART.toAbsolutePath().toString(),
@@ -103,6 +106,28 @@ class AppWorkloadChartRenderTest {
         });
         assertThat(at(workload, "spec", "template", "metadata", "annotations"))
                 .containsKey("platform.coding/config-hash");
+    }
+
+    @Test
+    void podTemplatesContainOnlyTheirOwnGpuResourceAndPools() throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        for (boolean stateful : List.of(false, true)) {
+            var row = AppWorkloadValuesTest.approved(stateful ? "devices.example/a100" : "nvidia.com/gpu");
+            var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
+                    "gpuCards", 2, "gpuSpecId", row.specId(), "cpuLimit", "750m"));
+            n.setKey(stateful ? "api" : "api-canary");
+            var docs = renderValues(AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row));
+            var controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-" + n.getKey());
+            var tpl = at(controller, "spec", "template");
+            assertThat(at(tpl, "metadata", "labels")).containsEntry("platform.io/gpu-spec", row.specId());
+            assertThat(at(tpl, "metadata", "annotations")).containsKey(AppGpuRelease.TEMPLATE_HASH);
+            var terms = at(tpl, "spec", "affinity", "nodeAffinity", AppGpuPlacement.REQUIRED).get("nodeSelectorTerms");
+            assertThat((List<?>)terms).hasSize(2);
+            var c = ((List<?>)at(tpl, "spec").get("containers")).getFirst();
+            assertThat(at(c,"resources","limits")).containsEntry(row.resourceKey(), "2").containsEntry("cpu", "750m")
+                    .hasSize(3);
+            assertThat(at(c,"resources","requests")).doesNotContainKey(row.resourceKey());
+        }
     }
 
     private static final Map<String, Object> FILE = Map.of("path", "/etc/app/app.yaml", "content", "a: 1\nb: \"x\"\n");

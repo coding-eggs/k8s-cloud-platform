@@ -46,13 +46,28 @@ class AppApplyServiceTest {
 
     @Test
     void applyFailsLoudlyOnHelmError() {
-        AppApplyService svc = new AppApplyService(helm(false), null);
+        AppApplyService svc = new AppApplyService(helm(false), null, null);
         AppApplyRequestDTO req = new AppApplyRequestDTO();
         req.setClusterId("c1");
         req.setManifest("apiVersion: v1\nkind: ConfigMap\n");
 
         assertThatThrownBy(() -> svc.apply(req))
                 .hasMessageContaining("boom");
+    }
+
+    @Test
+    void gpuDenialOnReplayPreservesReasonAndValidationErrorCode() {
+        var gpu = org.mockito.Mockito.mock(AppGpuRelease.class);
+        var request = new AppApplyRequestDTO();
+        request.setClusterId("c1");
+        request.setManifest("metadata: {labels: {platform.io/gpu-spec: rtx}}");
+        var reason = "主容器 GPU 规格 rtx 配额不足";
+        org.mockito.Mockito.doThrow(new IllegalArgumentException(reason)).when(gpu).check("c1", request.getManifest(), null);
+        assertThatThrownBy(() -> new AppApplyService(helm(true), null, gpu).apply(request))
+                .isInstanceOfSatisfying(com.coding.common.exception.CloudPlatformException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(com.coding.common.exception.EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
+                    assertThat(e.getMessage()).isEqualTo(reason);
+                });
     }
 
     @Test
@@ -88,7 +103,7 @@ class AppApplyServiceTest {
         final List<String> deleted = new ArrayList<>();
 
         RecordingAppApplyService() {
-            super(null, null);
+            super(null, null, null);
         }
 
         @Override
@@ -149,7 +164,7 @@ class AppApplyServiceTest {
     @Test
     void workloadWithoutReplicasIsHandedOverAtLiveCountBeforeApply() {
         List<String> calls = new ArrayList<>();
-        AppApplyService svc = new AppApplyService(recording(calls, Map.of("StatefulSet/shop-db", 3)), null);
+        AppApplyService svc = new AppApplyService(recording(calls, Map.of("StatefulSet/shop-db", 3)), null, null);
         AppApplyRequestDTO req = new AppApplyRequestDTO();
         req.setClusterId("c1");
         req.setManifest(HPA_MANIFEST);
@@ -166,7 +181,7 @@ class AppApplyServiceTest {
     @Test
     void manifestWithReplicasSkipsHandover() {
         List<String> calls = new ArrayList<>();
-        AppApplyService svc = new AppApplyService(recording(calls, Map.of("Deployment/shop-api", 5)), null);
+        AppApplyService svc = new AppApplyService(recording(calls, Map.of("Deployment/shop-api", 5)), null, null);
         AppApplyRequestDTO req = new AppApplyRequestDTO();
         req.setClusterId("c1");
         req.setManifest("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: shop-api\n  namespace: demo\nspec:\n  replicas: 2\n");
@@ -220,7 +235,7 @@ class AppApplyServiceTest {
         List<String> sent = new ArrayList<>();
         AppApplyRequestDTO req = mixed();
         req.setSkipKinds(java.util.Set.of("HTTPRoute", "TCPRoute"));
-        new AppApplyService(recording(sent), null).apply(req);
+        new AppApplyService(recording(sent), null, null).apply(req);
 
         assertThat(sent).hasSize(1);
         assertThat(sent.get(0)).contains("kind: Service").doesNotContain("HTTPRoute");
@@ -231,7 +246,7 @@ class AppApplyServiceTest {
         List<String> sent = new ArrayList<>();
         AppApplyRequestDTO req = mixed();
         req.setOnlyKinds(java.util.Set.of("HTTPRoute", "TCPRoute"));
-        new AppApplyService(recording(sent), null).apply(req);
+        new AppApplyService(recording(sent), null, null).apply(req);
 
         assertThat(sent).hasSize(1);
         assertThat(sent.get(0)).contains("kind: HTTPRoute").contains("backendRefs").doesNotContain("kind: Service");
@@ -243,7 +258,7 @@ class AppApplyServiceTest {
         List<String> sent = new ArrayList<>();
         AppApplyRequestDTO req = mixed();
         req.setOnlyKinds(java.util.Set.of("TCPRoute"));
-        new AppApplyService(recording(sent), null).apply(req);
+        new AppApplyService(recording(sent), null, null).apply(req);
 
         assertThat(sent).isEmpty();
     }
@@ -251,7 +266,7 @@ class AppApplyServiceTest {
     @Test
     void noFilterSendsTheManifestVerbatim() {
         List<String> sent = new ArrayList<>();
-        new AppApplyService(recording(sent), null).apply(mixed());
+        new AppApplyService(recording(sent), null, null).apply(mixed());
 
         assertThat(sent).containsExactly(MIXED);
     }

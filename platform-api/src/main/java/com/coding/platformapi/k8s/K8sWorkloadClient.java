@@ -1,5 +1,7 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,11 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class K8sWorkloadClient {
+
+    public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/object-diagnostics", Map.of(), query,
+                gateway.responseType(ObjectDiagnostics.class));
+    }
 
     private final K8sServerGateway gateway;
 

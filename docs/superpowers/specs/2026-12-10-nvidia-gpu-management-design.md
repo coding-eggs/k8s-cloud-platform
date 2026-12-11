@@ -138,4 +138,8 @@ containers:
 | 匹配节点存在，但卡占满、单节点容量不足、节点被 cordon 或有未容忍的硬污点 | 显示匹配节点数、单节点最大剩余和排除原因，允许等待释放或扩容。一个 Pod 的多张卡必须在同一节点满足。 |
 | 配额拒绝、FailedScheduling、容器设备注入或 CUDA 启动失败 | 分别展示控制器创建事件、Pod 调度事件、kubelet／容器事件或验证日志，保留原文、对象和时间。 |
 
+实现中两个发布入口按规格生成节点硬约束。每个合格节点池对应一个可选分支，平台把它与用户的 required 条件取交集，保留原有 nodeSelector 和 preferred 条件。发布表单按当前 NS 读取额度。平台受管整卡沿用准入策略，通过默认调度器绑定，显式 `nodeName` 会收到具体原因和清除建议。应用普通发布、灰度发布和执行重试均复核所选规格。
+
+工作负载详情用集群、命名空间、类型、名称和 UID 定位对象，按控制器所有者 UID 追踪子对象。在「创建、调度与运行事件」中，ReplicaSet 或 Job 的 `FailedCreate` 展示创建被拒的原文，Pod 的 `FailedScheduling` 展示调度器原因，容器启动失败保留 kubelet 事件。对象同名重建时要求重新加载；读取权限受限时显示缺失的范围。
+
 预览沿用项目现有的节点目录和授权范围，展示观测时间及未评估的约束。状态随集群变化，最终以准入结果、调度器事件和容器运行结果为准。示例文案为「每副本需要 2 张 A100；匹配 3 台节点；单节点当前最多空闲 1 张」。部署三个副本时同时显示目标总需求，但各副本分别调度。[Kubernetes GPU 申请](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/) · [节点选择、亲和性与 nodeName](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)

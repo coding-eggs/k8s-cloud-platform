@@ -10,6 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { applicationApi } from '@/api'
+import { eventStage } from '@/utils/eventStage'
 import EmptyState from '@/components/EmptyState.vue'
 import type { AppEvent, AppServiceRow } from '@/types'
 
@@ -143,7 +144,7 @@ function fmtExact(ts?: string | null): string {
       </el-table-column>
       <el-table-column label="原因" width="180">
         <template #default="{ row }">
-          <span :class="{ 'app-events-reason-warn': isWarning(row) }">{{ row.reason || '—' }}</span>
+          <span :class="{ 'app-events-reason-warn': isWarning(row) }">{{ eventStage(row.stage) }} · {{ row.reason || '—' }}</span>
         </template>
       </el-table-column>
       <el-table-column label="内容" min-width="320">

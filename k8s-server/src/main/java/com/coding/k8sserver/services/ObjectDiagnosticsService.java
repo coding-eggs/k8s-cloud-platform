@@ -1,0 +1,76 @@
+package com.coding.k8sserver.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppEventDTO;
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+import com.coding.common.models.k8s.dto.ObjectDiagnostics.Query;
+import com.coding.k8sserver.app.AppEventsService;
+import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+import java.util.function.Supplier;
+
+@Service
+public class ObjectDiagnosticsService {
+    public ObjectDiagnostics read(KubernetesClient client, Query query) {
+        String ns = query.namespace(), name = query.name();
+        String kind = query.kind().toLowerCase(Locale.ROOT);
+        HasMetadata root = switch (kind) {
+            case "pod" -> client.pods().inNamespace(ns).withName(name).get();
+            case "deployment" -> client.apps().deployments().inNamespace(ns).withName(name).get();
+            case "statefulset" -> client.apps().statefulSets().inNamespace(ns).withName(name).get();
+            case "daemonset" -> client.apps().daemonSets().inNamespace(ns).withName(name).get();
+            case "job" -> client.batch().v1().jobs().inNamespace(ns).withName(name).get();
+            case "cronjob" -> client.batch().v1().cronjobs().inNamespace(ns).withName(name).get();
+            default -> throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "不支持的工作负载类型");
+        };
+        if (root == null || query.uid() == null || query.uid().isBlank() || !query.uid().equals(root.getMetadata().getUid())) {
+            return new ObjectDiagnostics(List.of(), List.of("对象已被删除或重新创建，请重新加载详情。"));
+        }
+
+        List<String> notices = new ArrayList<>();
+        Set<String> owners = new HashSet<>(Set.of(query.uid()));
+        if ("deployment".equals(kind)) {
+            addChildren(owners, readList(() -> client.apps().replicaSets().inNamespace(ns).list().getItems(), "ReplicaSet", notices));
+        } else if ("cronjob".equals(kind)) {
+            addChildren(owners, readList(() -> client.batch().v1().jobs().inNamespace(ns).list().getItems(), "Job", notices));
+        }
+        boolean pod = "pod".equals(kind);
+        if (!pod) {
+            addChildren(owners, readList(() -> client.pods().inNamespace(ns).list().getItems(), "Pod", notices));
+        }
+        var scopedEvents = client.v1().events().inNamespace(ns);
+        List<Event> events = readList(() -> (pod ? scopedEvents.withField("involvedObject.uid",query.uid()) : scopedEvents)
+                .list().getItems(), "Kubernetes 事件", notices);
+        List<AppEventDTO> result = events.stream().filter(e -> e.getInvolvedObject() != null
+                        && ns.equals(e.getInvolvedObject().getNamespace()) && owners.contains(e.getInvolvedObject().getUid()))
+                .sorted(AppEventsService.latestFirst())
+                .limit(100).map(AppEventsService::viewOf).toList();
+        return new ObjectDiagnostics(result, notices);
+    }
+
+    private static void addChildren(Set<String> owners, List<? extends HasMetadata> children) {
+        Set<String> parents = Set.copyOf(owners);
+        for (HasMetadata child : children) {
+            var meta = child.getMetadata();
+            if (meta == null || meta.getUid() == null || meta.getOwnerReferences() == null) continue;
+            if (meta.getOwnerReferences().stream().anyMatch(o -> Boolean.TRUE.equals(o.getController())
+                    && o.getUid() != null && parents.contains(o.getUid()))) owners.add(meta.getUid());
+        }
+    }
+
+    private static <T> List<T> readList(Supplier<List<T>> read, String resource, List<String> notices) {
+        try {
+            return read.get();
+        } catch (KubernetesClientException e) {
+            if (e.getCode() != 403) throw e;
+            notices.add("缺少读取 " + resource + " 的权限，事件记录可能不完整。");
+            return List.of();
+        }
+    }
+}

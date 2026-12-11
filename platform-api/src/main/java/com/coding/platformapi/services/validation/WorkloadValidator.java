@@ -41,15 +41,16 @@ public class WorkloadValidator {
 
     // ---------- A 互斥 / 条件字段 ----------
     private void validateA(PodSpecDTO spec, String kind, WorkloadDTO dto) {
-        // A1 init 容器禁止 lifecycle / 三种探针（任一非空即报错）
+        // 普通 init 容器不能配置生命周期或探针。restartable init sidecar 与主容器共用探针规则。
         for (ContainerDTO c : initContainers(spec)) {
+            if ("Always".equals(c.getRestartPolicy())) continue;
             String ctx = "初始化容器「" + c.getName() + "」";
             if (c.getLifecycle() != null || c.getLivenessProbe() != null
                     || c.getReadinessProbe() != null || c.getStartupProbe() != null)
                 throw err(ctx + " 不允许配置生命周期或探针");
         }
-        // A2/A3 仅主容器（init 已被 A1 禁止这些字段）
-        for (ContainerDTO c : mainContainers(spec)) {
+        // A2/A3 主容器与 restartable init sidecar。
+        for (ContainerDTO c : allContainers(spec)) {
             String ctx = "容器「" + c.getName() + "」";
             checkExactlyOneHandler(c.getLivenessProbe(), ctx + " livenessProbe");
             checkExactlyOneHandler(c.getReadinessProbe(), ctx + " readinessProbe");
@@ -90,8 +91,8 @@ public class WorkloadValidator {
 
     // ---------- B 取值约束 ----------
     private void validateB(PodSpecDTO spec, String kind, WorkloadDTO dto) {
-        // B2/B3 探针取值约束 —— 仅主容器
-        for (ContainerDTO c : mainContainers(spec)) {
+        // B2/B3 探针取值约束。
+        for (ContainerDTO c : allContainers(spec)) {
             String ctx = "容器「" + c.getName() + "」";
             if (c.getLivenessProbe() != null && c.getLivenessProbe().getSuccessThreshold() != null
                     && c.getLivenessProbe().getSuccessThreshold() != 1)
@@ -137,7 +138,19 @@ public class WorkloadValidator {
     }
 
     private void checkResources(String ctx, ResourcesDTO r) {
-        if (r == null || r.getRequests() == null || r.getRequests().isEmpty()) return;
+        if (r == null) return;
+        String key = "nvidia.com/gpu";
+        boolean hasRequest = r.getRequests() != null && r.getRequests().containsKey(key);
+        boolean hasLimit = r.getLimits() != null && r.getLimits().containsKey(key);
+        if (hasRequest || hasLimit) {
+            BigDecimal limit = hasLimit ? r.getLimits().get(key) : null;
+            BigDecimal request = hasRequest ? r.getRequests().get(key) : null;
+            if (limit == null || limit.signum() <= 0 || limit.stripTrailingZeros().scale() > 0
+                    || limit.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0
+                    || hasRequest && (request == null || request.compareTo(limit) != 0))
+                throw err(ctx + " 资源「" + key + "」的 limit 必须为正整数，显式 request 必须等于 limit");
+        }
+        if (r.getRequests() == null || r.getRequests().isEmpty()) return;
         Map<String, BigDecimal> lim = r.getLimits();
         for (Map.Entry<String, BigDecimal> e : r.getRequests().entrySet()) {
             BigDecimal limit = lim != null ? lim.get(e.getKey()) : null;

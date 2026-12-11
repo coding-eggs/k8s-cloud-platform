@@ -12,6 +12,7 @@ import java.util.List;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class PodDTO extends BaseResources {
+    private String uid;
 
     /** Running / Pending / Succeeded / Failed / Unknown */
     private String phase;

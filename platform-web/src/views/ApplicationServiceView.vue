@@ -35,7 +35,7 @@ import AppSchedulingForm from '@/components/app-release/AppSchedulingForm.vue'
 import AppVolumesForm from '@/components/app-release/AppVolumesForm.vue'
 import {
   cleanCommandLists, cleanConfigFiles, cleanScheduling, configFileProblems, dataMountOf,
-  mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
+  gpuCardsProblem, mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
 } from '@/components/app-release/desiredFormUtil'
 import AppServiceOtelForm from '@/components/app-release/AppServiceOtelForm.vue'
 import AppServiceRuntimeRows from '@/components/app-release/AppServiceRuntimeRows.vue'
@@ -222,14 +222,17 @@ const volumesInvalid = computed(() => volumeMessages.value.length > 0)
  */
 const saveBlockedReason = computed(() => {
   if (readonly.value) return '当前只读（灰度中 / 待删除 / 无写权限），配置不能保存'
+  const gpuError = gpuCardsProblem(form.value)
+  if (gpuError) return gpuError
   if (filesInvalid.value) return '配置文件有问题，见「配置文件」页签'
   if (schedulingMessages.value.length) return `调度：${schedulingMessages.value[0]}`
   if (volumeMessages.value.length) return `挂载：${volumeMessages.value[0]}`
   return ''
 })
 /** 被拦下是哪个页签的问题（红字可点击跳过去）；只读 / 没有改动时为空 */
-const saveBlockedTab = computed<'files' | 'scheduling' | 'volumes' | null>(() => {
+const saveBlockedTab = computed<'resources' | 'files' | 'scheduling' | 'volumes' | null>(() => {
   if (readonly.value) return null
+  if (gpuCardsProblem(form.value)) return 'resources'
   if (filesInvalid.value) return 'files'
   if (schedulingInvalid.value) return 'scheduling'
   if (volumesInvalid.value) return 'volumes'
@@ -371,7 +374,7 @@ const pods = ref<K8sPod[]>([])
 const podLoading = ref(false)
 const podError = ref(false)
 const ctx = computed(() => ({
-  tenantId: tenantId.value ?? '',
+  tenantId: app.value?.tenantId || tenantId.value || '',
   clusterId: app.value?.clusterId ?? '',
   namespace: app.value?.namespace ?? '',
 }))
@@ -611,7 +614,7 @@ watch([key, appId], () => {
 
           <el-tab-pane label="资源与命令" name="resources">
             <el-form label-width="110px" :disabled="readonly" @submit.prevent>
-              <AppResourcesForm :form="form" :disabled="readonly" />
+              <AppResourcesForm :form="form" :disabled="readonly" :ctx="ctx" />
             </el-form>
           </el-tab-pane>
 
@@ -678,7 +681,7 @@ watch([key, appId], () => {
         </el-tabs>
 
         <div class="app-svc__save">
-          <el-button type="primary" :loading="saving" :disabled="readonly || !dirty || filesInvalid || schedulingInvalid || volumesInvalid"
+          <el-button type="primary" :loading="saving" :disabled="!dirty || !!saveBlockedReason"
                      :title="saveBlockedReason" @click="save()">保存</el-button>
           <el-button :disabled="readonly || !dirty" @click="resetForm">还原</el-button>
           <span v-if="saveBlockedReason" class="app-svc__save-why" :class="{ 'is-jump': !!saveBlockedTab }"

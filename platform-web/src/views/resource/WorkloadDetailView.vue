@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
+import ObjectDiagnosticsPanel from '@/components/workload/ObjectDiagnosticsPanel.vue'
 import MetricsPanel from '@/components/workload/MetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
@@ -568,6 +569,7 @@ const contextDesc = computed(() => {
           </el-table>
         </section>
 
+        <ObjectDiagnosticsPanel :object="detail" :scope="ctxParams" />
         <MetricsPanel ref="metricsRef" dimension="workload" :name="detail.name" :kind="detail.kind" :tenant-id="state.tenantId!" :cluster-id="state.clusterId!" :namespace="state.namespace!" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
         </div>
       </main>

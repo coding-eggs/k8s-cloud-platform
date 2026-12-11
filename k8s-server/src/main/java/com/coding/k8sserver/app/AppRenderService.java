@@ -1,6 +1,8 @@
 package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppNodeDTO;
+import com.coding.common.models.app.AppGpuRequest;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota.View;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
@@ -44,13 +46,15 @@ public class AppRenderService {
     private final ChartBundle charts;
     private final KubernetesClientFactory clients;
     private final ClusterScopeIndex scopes;
+    private final AppGpuRelease gpu;
 
     public AppRenderService(HelmRunner helm, ChartBundle charts,
-                            KubernetesClientFactory clients, ClusterScopeIndex scopes) {
+                            KubernetesClientFactory clients, ClusterScopeIndex scopes, AppGpuRelease gpu) {
         this.helm = helm;
         this.charts = charts;
         this.clients = clients;
         this.scopes = scopes;
+        this.gpu = gpu;
     }
 
     public AppRenderResultDTO render(AppRenderRequestDTO req) {
@@ -63,6 +67,7 @@ public class AppRenderService {
             Path chartDir = charts.chartDir("app", "workload", WORKLOAD_CHART_VERSION);
             List<AppNodeDTO> nodes = req.getSpec() == null || req.getSpec().getNodes() == null
                     ? List.of() : req.getSpec().getNodes();
+            View quota = null;
             for (AppNodeDTO node : nodes) {
                 if (!"SERVICE".equals(node.getKind()) && !"WORKER".equals(node.getKind())) {
                     problems.add(AppProblemDTO.error(node.getKey(), "不支持的节点类型：" + node.getKind()));
@@ -71,8 +76,11 @@ public class AppRenderService {
                 java.util.List<com.coding.common.models.app.AppInjectDTO> inject =
                         req.getInjectByNode() == null ? java.util.List.of()
                                 : req.getInjectByNode().getOrDefault(node.getKey(), java.util.List.of());
+                var selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
+                if (selection != null && quota == null) quota = gpu.quota(req.getClusterId(), req.getNamespace());
+                var row = selection == null ? null : AppGpuRelease.approved(quota, selection.specId());
                 values = writeValues(AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
-                        req.getRevision() == null ? 0 : req.getRevision(), node, inject));
+                        req.getRevision() == null ? 0 : req.getRevision(), node, inject, row));
                 HelmResult rendered;
                 try {
                     rendered = helm.render(kubeconfig, chartDir, values, req.getNamespace());
@@ -105,6 +113,7 @@ public class AppRenderService {
                     docs.add(doc);
                 }
             }
+            if (quota != null) gpu.check(req.getClusterId(), String.join("\n---\n", docs), quota);
         } catch (RuntimeException e) {
             problems.add(AppProblemDTO.error(null, e.getMessage()));
         } finally {

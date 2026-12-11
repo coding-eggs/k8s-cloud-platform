@@ -24,8 +24,11 @@ spec:
         {{- range $k, $v := .Values.workload.podLabels }}
         {{ $k }}: {{ $v | quote }}
         {{- end }}
-      {{- if or .Values.workload.configHash .Values.workload.podAnnotations }}
+      {{- if or .Values.workload.configHash .Values.workload.podAnnotations (hasKey .Values.workload.podLabels "platform.io/gpu-spec") }}
       annotations:
+        {{- if hasKey .Values.workload.podLabels "platform.io/gpu-spec" }}
+        platform.coding/gpu-template: {{ include "app.gpuTemplateHash" . | quote }}
+        {{- end }}
         {{- with .Values.workload.configHash }}
         platform.coding/config-hash: {{ . | quote }}
         {{- end }}

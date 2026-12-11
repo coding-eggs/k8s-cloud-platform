@@ -1,6 +1,9 @@
 package com.coding.platformapi.k8s;
 
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
+import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
+import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
@@ -117,6 +120,16 @@ public class K8sComponentClient {
     public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
                 null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
+    public GpuWorkloadOptions workloadGpuOptions(WorkloadDTO body) {
+        return gateway.exchange(HttpMethod.POST, "/workloads/gpu-options", null, body,
+                gateway.responseType(GpuWorkloadOptions.class));
+    }
+
+    public GpuSchedulingPreview workloadGpuPreview(WorkloadDTO body) {
+        return gateway.exchange(HttpMethod.POST, "/workloads/gpu-preview", null, body,
+                gateway.responseType(GpuSchedulingPreview.class));
     }
 
     public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {

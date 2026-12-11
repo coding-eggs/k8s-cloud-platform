@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import com.coding.common.models.k8s.dto.PodDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sPodClient;
@@ -20,6 +22,10 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class PodService {
+
+    public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
+        return podClient.diagnostics(query);
+    }
 
     private final K8sClient k8s;
     private final K8sPodClient podClient;

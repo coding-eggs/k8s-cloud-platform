@@ -15,6 +15,7 @@ import java.util.Map;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class WorkloadDTO extends BaseResources {
+    private String uid;
 
     /** 期望副本数（DaemonSet 无此概念，为 null） */
     private Integer replicas;

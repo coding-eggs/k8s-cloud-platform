@@ -1,5 +1,7 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.common.models.system.ResponseData;
@@ -41,6 +43,15 @@ public class WorkloadController {
 
     private final WorkloadService workloadService;
     private final MetricsService metricsService;
+
+    @GetMapping("/{name}/diagnostics")
+    @Operation(summary = "读取当前对象的创建、调度和运行事件")
+    public ResponseData<ObjectDiagnostics> diagnostics(@PathVariable String name,
+            @RequestParam String tenantId, @RequestParam String clusterId, @RequestParam String namespace,
+            @RequestParam String kind, @RequestParam String uid) {
+        return new ResponseData<>(workloadService.diagnostics(new ObjectDiagnostics.Query(
+                tenantId, clusterId, namespace, kind, name, uid)));
+    }
 
     @PostMapping("/list")
     @Operation(summary = "列出工作负载（三种 kind 合并）")

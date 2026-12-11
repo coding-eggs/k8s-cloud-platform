@@ -288,8 +288,12 @@ class AppReleasePipelineTest {
         when(ports.portOf("app1", "api")).thenReturn(20003);
         Map<String, Object> stable = svc("gateway-http");
         stable.put("replicas", 3);
+        stable.put("gpuSpecId", "a100-80gb");
+        stable.put("gpuCards", 2);
         stable.put("autoscalingEnabled", true);
         Map<String, Object> canaryDesired = new LinkedHashMap<>(stable);
+        canaryDesired.put("gpuSpecId", "geforce-rtx-4090-24gb");
+        canaryDesired.put("gpuCards", 1);
         canaryDesired.put("imageTag", "2");
         Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(stable,
                 new com.coding.platformapi.app.AppCanary.Spec(canaryDesired, 1, 20,
@@ -304,7 +308,8 @@ class AppReleasePipelineTest {
                 .containsEntry("expose", "none").doesNotContainKey("route").doesNotContainKey("nodePort")
                 .doesNotContainKey("canary");
         Map<String, Object> s = nodeOf(req, "api").getParams();
-        assertThat(s).doesNotContainKey("canary");
+        assertThat(s).doesNotContainKey("canary").containsEntry("gpuSpecId", "a100-80gb").containsEntry("gpuCards", 2);
+        assertThat(c).containsEntry("gpuSpecId", "geforce-rtx-4090-24gb").containsEntry("gpuCards", 1);
         Map<String, Object> rc = (Map<String, Object>) ((Map<String, Object>) s.get("route")).get("canary");
         assertThat(rc).containsEntry("weight", 20).containsEntry("service", "shop-api-canary")
                 .containsEntry("header", Map.of("name", "x-canary", "value", "true"));

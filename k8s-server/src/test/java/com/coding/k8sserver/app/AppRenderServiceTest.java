@@ -73,7 +73,7 @@ class AppRenderServiceTest {
                 name: app-workload
                 version: 1.0.0
                 """);
-        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null);
+        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, null);
     }
 
     @Test

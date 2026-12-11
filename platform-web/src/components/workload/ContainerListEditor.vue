@@ -4,7 +4,7 @@ import type { ContainerDef } from '@/types/workload'
 import ContainerEditor from './ContainerEditor.vue'
 import { ensureModelList } from './modelList'
 
-const props = defineProps<{ isInit: boolean; volumeNames: string[]; externalNames?: string[] }>()
+const props = defineProps<{ isInit: boolean; volumeNames: string[]; externalNames?: string[]; gpuKey?: string }>()
 
 /** 单列表 model：主容器或 init 容器（父页面用两个实例分别放「Pod 容器」「初始化容器」模块） */
 const model = defineModel<ContainerDef[]>()
@@ -86,7 +86,7 @@ defineExpose({ isValid, add })
       <el-tab-pane v-for="(c, i) in model ?? []" :key="i" :name="String(i)" :label="tabLabel(c, i)">
         <div class="cl-pane" :class="{ 'is-invalid': nameInvalid(c) }">
           <div v-if="nameInvalid(c)" class="c2-hint">{{ nameHint(c) }}</div>
-          <ContainerEditor ref="editorRefs" v-model="(model!)[i]" :is-init="props.isInit" :volume-names="props.volumeNames" />
+          <ContainerEditor ref="editorRefs" v-model="(model!)[i]" :is-init="props.isInit" :volume-names="props.volumeNames" :gpu-key="props.gpuKey" />
         </div>
       </el-tab-pane>
     </el-tabs>

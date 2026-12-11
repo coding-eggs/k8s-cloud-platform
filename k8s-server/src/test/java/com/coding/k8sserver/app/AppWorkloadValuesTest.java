@@ -23,6 +23,56 @@ class AppWorkloadValuesTest {
         return (Map<String, Object>) values.get("workload");
     }
 
+    static com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row approved(String key) {
+        String spec = key.equals("nvidia.com/gpu") ? "geforce-rtx-4090-24gb" : "a100-80gb";
+        return new com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row(spec, key,
+                key.equals("nvidia.com/gpu") ? "ADMISSION" : "NATIVE_KEY", 4L, 0L, 4L,
+                List.of(Map.of("trusted.pool/type", "managed"), Map.of("trusted.pool/type", "external")));
+    }
+
+    @Test
+    void gpuIsResolvedAtRenderAcrossAllApprovedPoolsAndRemovedCleanlyOnClear() {
+        var params = new java.util.LinkedHashMap<String,Object>();
+        params.put("image", "nginx");
+        params.put("memoryRequest", "4Gi");
+        params.put("cpuLimit", "750m");
+        params.put("nodeSelector", Map.of("disk", "ssd"));
+        params.put("podLabels", Map.of("otel", "active"));
+        var expr = Map.of("key", "zone", "operator", "In", "values", List.of("one"));
+        var original = Map.of("nodeAffinity", Map.of(AppGpuPlacement.REQUIRED,
+                Map.of("nodeSelectorTerms", List.of(Map.of("matchExpressions", List.of(expr))))));
+        params.put("podAffinity", original);
+        var cpuOnly = AppWorkloadValues.build("a", "app", 1, node(params));
+        for (var key : List.of("nvidia.com/gpu", "devices.example/a100")) {
+            var approved = approved(key);
+            params.put("gpuSpecId", approved.specId());
+            params.put("gpuCards", 2);
+            var w = workload(AppWorkloadValues.build("a", "app", 1, node(params), List.of(), approved));
+            assertThat(w.get("podLabels")).isEqualTo(Map.of("otel", "active", "platform.io/gpu-spec", approved.specId()));
+            var resources = AppGpuPlacement.map(w.get("resources"));
+            assertThat(resources.get("limits")).isEqualTo(Map.of("cpu", "750m", "memory", "1Gi", key, "2"));
+            assertThat(resources.get("requests")).isEqualTo(Map.of("cpu", "100m", "memory", "4Gi"));
+            assertThat(w.get("nodeSelector")).isEqualTo(Map.of("disk", "ssd"));
+            var na = AppGpuPlacement.map(AppGpuPlacement.map(w.get("affinity")).get("nodeAffinity"));
+            var terms = AppGpuPlacement.list(AppGpuPlacement.map(na.get(AppGpuPlacement.REQUIRED)).get("nodeSelectorTerms"));
+            assertThat(terms).hasSize(2);
+            for (var term : terms) {
+                var expressions = AppGpuPlacement.list(AppGpuPlacement.map(term).get("matchExpressions"));
+                assertThat(expressions).hasSize(2);
+                assertThat(expressions.getFirst()).isEqualTo(expr);
+            }
+            assertThat(workload(AppWorkloadValues.build("a", "app", 2, node(params), List.of(), approved))).isEqualTo(w);
+        }
+        params.put("nodeSelector", Map.of("trusted.pool/type", "shared"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                AppWorkloadValues.build("a","app",1,node(params),List.of(),approved("devices.example/a100")))
+                .hasMessageContaining("节点标签");
+        params.put("nodeSelector", Map.of("disk", "ssd"));
+        params.remove("gpuSpecId");
+        params.remove("gpuCards");
+        assertThat(AppWorkloadValues.build("a", "app", 1, node(params))).isEqualTo(cpuOnly);
+    }
+
     @Test
     void mapsBasicParamsAndAppliesDefaults() {
         Map<String, Object> v = AppWorkloadValues.build("app_1", "demo", 3,

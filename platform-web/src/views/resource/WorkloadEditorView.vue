@@ -34,6 +34,9 @@ import TolerationEditor from '@/components/workload/TolerationEditor.vue'
 import VolumeEditor from '@/components/workload/VolumeEditor.vue'
 import PvcTemplateEditor from '@/components/workload/PvcTemplateEditor.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
+import GpuSpecPicker from '@/components/workload/GpuSpecPicker.vue'
+import type { ApprovedGpuSpec, PodTemplate } from '@/api/workloadGpu'
+import { applyGpuPlacement, changeGpuKey, gpuQuantityError, GPU_SPEC_LABEL, readGpuDraft } from '@/utils/workloadGpu'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { containsInCidr, expandCidrToIps, isIp } from '@/utils/ipUtil'
@@ -88,6 +91,66 @@ function defaultForm(): WorkloadDetail {
 }
 
 const form = reactive<WorkloadDetail>(defaultForm())
+const gpuSpecId = ref('')
+const gpuKey = ref<string>()
+const resolvedGpu = ref<ApprovedGpuSpec | null>(null)
+const directBindingError = ref('')
+const nativeGpu = ref(false)
+
+function resolveGpu(option: ApprovedGpuSpec | null): void {
+  resolvedGpu.value = option
+  if (nativeGpu.value && option?.specId === gpuSpecId.value && option) gpuKey.value = option.resourceKey
+}
+
+function chooseGpu(option: ApprovedGpuSpec | null): void {
+  if (!form.podTemplate) return
+  // Work on a copy so a conflict cannot partially clear the previous selection.
+  const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
+  try {
+    if (nativeGpu.value && !gpuKey.value)
+      throw new Error('无法核验原生 GPU 资源键，请先核对原规格的资源映射')
+    if (gpuSpecId.value && template.labels?.[GPU_SPEC_LABEL] === gpuSpecId.value)
+      delete template.labels[GPU_SPEC_LABEL]
+    if (option) {
+      const check: PodTemplate = JSON.parse(JSON.stringify(template))
+      applyGpuPlacement(check, option)
+    }
+    changeGpuKey(template, gpuKey.value, option?.resourceKey)
+    if (option) {
+      const containers = [...template.spec.containers, ...(template.spec.initContainers ?? [])]
+      const hasCards = containers.some(c => option.resourceKey in (c.resources?.limits ?? {})
+        || option.resourceKey in (c.resources?.requests ?? {}))
+      const first = template.spec.containers[0]
+      if (first && !hasCards) {
+        first.resources ??= {}
+        first.resources.limits = { ...first.resources.limits, [option.resourceKey]: 1 }
+      }
+    }
+  } catch (e) {
+    ElMessage.warning((e as Error).message)
+    return
+  }
+  form.podTemplate = template
+  nativeGpu.value = false
+  gpuSpecId.value = option?.specId ?? ''
+  gpuKey.value = option?.resourceKey
+  resolvedGpu.value = option
+}
+
+const gpuPayload = computed<{ template: PodTemplate | null; error: string }>(() => {
+  if (!gpuSpecId.value) return { template: form.podTemplate ?? null, error: '' }
+  const option = resolvedGpu.value
+  if (!option || option.specId !== gpuSpecId.value || gpuKey.value !== option.resourceKey || !form.podTemplate)
+    return { template: null, error: '当前命名空间无法核验原 GPU 规格，请重新选择或移除规格' }
+  if (nativeGpu.value) return { template: form.podTemplate, error: '' }
+  try {
+    const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
+    applyGpuPlacement(template, option)
+    return { template, error: '' }
+  } catch (e) {
+    return { template: null, error: (e as Error).message }
+  }
+})
 
 /** 保证 podTemplate 存在后取 spec（类型上 spec/containers 必在，编辑回填同样保证） */
 function ensureSpec(): PodSpec {
@@ -605,6 +668,10 @@ function normalizeEmpty(v: unknown): unknown {
 
 function applyDetail(d: WorkloadDetail): void {
   Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
+  const draft = form.podTemplate ? readGpuDraft(form.podTemplate) : { id: '', key: undefined, native: false }
+  gpuKey.value = draft.key
+  nativeGpu.value = draft.native
+  gpuSpecId.value = draft.id
   if (editing.value) {
     originalMesh.dataplane = form.labels?.[LABEL_DATAPLANE_MODE] ?? ''
     originalMesh.waypoint = form.labels?.[LABEL_USE_WAYPOINT] ?? ''
@@ -786,6 +853,21 @@ async function submit(): Promise<void> {
     }
   }
 
+  for (const c of [...mains, ...inits]) {
+    const error = gpuQuantityError(c.resources, gpuKey.value)
+    if (error) { ElMessage.warning('容器「' + (c.name || '未命名') + '」' + error); return }
+  }
+  if (gpuSpecId.value) {
+    if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
+    if (![...mains, ...inits].some(c => c.resources?.limits?.[gpuKey.value!] != null)) {
+      ElMessage.warning('请在申请整卡的容器中填写张数，或清除整卡规格')
+      return
+    }
+    if (spec?.nodeName?.trim()) {
+      ElMessage.warning(directBindingError.value || '整卡工作负载需由调度器绑定，请清除 nodeName')
+      return
+    }
+  }
   // 6) B4：requests ≤ limits（主容器 + init 容器 tab 列表 → ResourcesEditor.isValid）
   if (!(mainTabsRef.value?.isValid() ?? true) || !(initTabsRef.value?.isValid() ?? true)) {
     ElMessage.warning('资源 requests 不能大于 limits')
@@ -802,7 +884,8 @@ async function submit(): Promise<void> {
   }
 
   normalizeForSubmit()
-  const body: WorkloadDetail = { ...form, namespace: state.namespace!, kind: form.kind }
+  const body: WorkloadDetail = { ...form, namespace: state.namespace!, kind: form.kind, podTemplate: gpuPayload.value.template }
+  if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
   if (body.kind === 'daemonset') body.replicas = null
 
   saving.value = true
@@ -969,6 +1052,14 @@ const contextDesc = computed(() => {
                   <template #label>副本 <FieldHelp tip="期望的副本数量。DaemonSet 由节点数决定，不设置此项。" /></template>
                   <el-input-number v-model="replicas" :min="0" :max="64" controls-position="right" />
                 </el-form-item>
+                <el-form-item label="GPU 整卡规格">
+                  <GpuSpecPicker :tenant-id="state.tenantId" :cluster-id="state.clusterId" :namespace="state.namespace"
+                                 :model-value="gpuSpecId" :pod-template="gpuSpecId ? gpuPayload.template : null"
+                                 :replicas="form.replicas" :kind="form.kind" @select="chooseGpu"
+                                 @resolved="resolveGpu" @binding-error="directBindingError = $event" />
+                  <div v-if="gpuPayload.error" class="form-tip warn">{{ gpuPayload.error }}</div>
+                  <div v-if="gpuSpecId" class="form-tip">可在「Pod 容器」和「初始化容器」的资源栏设置每个容器的张数。</div>
+                </el-form-item>
                 <el-form-item v-if="hasCalico">
                   <template #label>固定 IP<FieldHelp tip="从本命名空间绑定地址池（未绑定则 Calico 默认池）的保留 IP 中为 Pod 指定固定 IP（Calico ipAddrs 注解，支持 IPv4/IPv6 双栈）。仅单副本（replicas=1）的 Deployment/StatefulSet 支持；IPv6 候选仅双栈集群（IPV4_AND_IPV6）提供。请先在「保留 IP」页保留目标 IP。" /></template>
                   <el-select
@@ -1080,6 +1171,7 @@ const contextDesc = computed(() => {
                 ref="mainTabsRef"
                 v-model="mainContainers"
                 :is-init="false"
+                :gpu-key="gpuKey"
                 :volume-names="volumeNames"
                 :external-names="initNames"
               />
@@ -1099,6 +1191,7 @@ const contextDesc = computed(() => {
                 ref="initTabsRef"
                 v-model="initContainers"
                 :is-init="true"
+                :gpu-key="gpuKey"
                 :volume-names="volumeNames"
                 :external-names="mainNames"
               />
@@ -1126,7 +1219,8 @@ const contextDesc = computed(() => {
                   >
                     <el-option v-for="n in nodeCatalog.nodeNames" :key="n" :label="n" :value="n" />
                   </el-select>
-                  <div v-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
+                  <div v-if="nodeName && gpuSpecId" class="form-tip warn">{{ directBindingError || '整卡工作负载需由调度器绑定，请清除 nodeName' }}</div>
+                  <div v-else-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
                 </el-form-item>
                 <el-form-item>
                   <template #label>节点选择器（nodeSelector） <FieldHelp tip="按节点标签筛选可调度节点（所有键值须全部匹配）。键 / 值可从集群现有节点标签中选择，也可自行输入。" /></template>

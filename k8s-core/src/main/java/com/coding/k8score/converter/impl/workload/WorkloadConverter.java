@@ -87,6 +87,7 @@ public class WorkloadConverter {
     private WorkloadDTO base(ObjectMeta meta, String kind, PodTemplateSpec template) {
         WorkloadDTO dto = new WorkloadDTO();
         if (meta != null) {
+            dto.setUid(meta.getUid());
             dto.setName(meta.getName());
             dto.setNamespace(meta.getNamespace());
             dto.setLabels(meta.getLabels());
@@ -190,6 +191,7 @@ public class WorkloadConverter {
         d.setArgs(c.getArgs());
         d.setWorkingDir(c.getWorkingDir());
         d.setImagePullPolicy(c.getImagePullPolicy());
+        d.setRestartPolicy(c.getRestartPolicy());
         if (c.getEnv() != null) {
             d.setEnvs(c.getEnv().stream().map(this::fromEnv).toList());
         }
@@ -285,6 +287,14 @@ public class WorkloadConverter {
         ResourcesDTO d = new ResourcesDTO();
         d.setLimits(fromQuantities(r.getLimits()));
         d.setRequests(fromQuantities(r.getRequests()));
+        // Older manifests used zero in either map for an unused whole GPU.
+        String key = "nvidia.com/gpu";
+        BigDecimal request = d.getRequests() == null ? null : d.getRequests().get(key);
+        BigDecimal limit = d.getLimits() == null ? null : d.getLimits().get(key);
+        if ((request == null || request.signum() == 0) && (limit == null || limit.signum() == 0)) {
+            if (d.getRequests() != null) d.getRequests().remove(key);
+            if (d.getLimits() != null) d.getLimits().remove(key);
+        }
         return d;
     }
 
@@ -784,7 +794,7 @@ public class WorkloadConverter {
                 .build();
     }
 
-    private PodTemplateSpec buildTemplate(WorkloadDTO dto) {
+    public PodTemplateSpec buildTemplate(WorkloadDTO dto) {
         PodTemplateDTO pt = dto.getPodTemplate() != null ? dto.getPodTemplate() : new PodTemplateDTO();
         Map<String, String> tplLabels = effectiveLabels(dto); // app=name + 用户 labels
         if (pt.getLabels() != null) {
@@ -895,6 +905,7 @@ public class WorkloadConverter {
         if (hasText(c.getWorkingDir())) {
             b.withWorkingDir(c.getWorkingDir());
         }
+        if (hasText(c.getRestartPolicy())) b.withRestartPolicy(c.getRestartPolicy());
         if (hasText(c.getImagePullPolicy())) {
             b.withImagePullPolicy(c.getImagePullPolicy());
         }

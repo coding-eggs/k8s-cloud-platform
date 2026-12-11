@@ -114,6 +114,10 @@ public final class GpuQuotaRules {
     public String product(String id) { return supplies.containsKey(id) ? supplies.get(id).getFirst().node().getGpu().getProduct() : null; }
     public Long nominalGb(String id) { return supplies.containsKey(id) ? supplies.get(id).getFirst().node().getGpu().getNominalGb() : null; }
 
+    public boolean supplies(String id, NodeDTO node) {
+        return supplies.getOrDefault(id,List.of()).stream().anyMatch(s -> s.node() == node);
+    }
+
     public Map<String,String> resourceKeys() { return Map.copyOf(keys); }
     public List<Map<String,String>> selectors(String specId) {
         return supplies.getOrDefault(specId,List.of()).stream().map(Supply::selector).distinct().toList();
@@ -176,7 +180,7 @@ public final class GpuQuotaRules {
             if (req != null || limit != null) {
                 if (limit == null || limit.getNumericalAmount().intValueExact() <= 0
                         || req != null && limit.getNumericalAmount().compareTo(req.getNumericalAmount()) != 0)
-                    throw new IllegalArgumentException("GPU 容器 limit 必须为正整数，显式 request 必须与之相等");
+                    throw new IllegalArgumentException("容器 " + c.getName() + " 的 GPU limit 必须为正整数，显式 request 必须与之相等");
             }
         }
         if (!existing && spec.getNodeName() != null && !spec.getNodeName().isBlank())
@@ -193,14 +197,17 @@ public final class GpuQuotaRules {
         var affinity = spec.getAffinity() == null ? null : spec.getAffinity().getNodeAffinity();
         var required = affinity == null ? null : affinity.getRequiredDuringSchedulingIgnoredDuringExecution();
         if (GENERIC.equals(key)) {
-            if (required == null) requireConstraint(group,selector,null);
+            if (required == null || required.getNodeSelectorTerms().isEmpty()) requireConstraint(group,selector,null);
             else for (var term : required.getNodeSelectorTerms()) requireConstraint(group,selector,term);
+        } else if (group.stream().noneMatch(s -> compatible(s.selector(),selector,required))) {
+            throw new IllegalArgumentException("Pod 硬约束与独立资源键的整卡规格冲突：" + id);
         }
         String target = bindingTarget == null ? spec.getNodeName() : bindingTarget;
-        boolean reachable = group.stream().anyMatch(s -> (target == null || target.isBlank() || target.equals(s.node().getName()))
+        if (target != null && !target.isBlank() && group.stream().noneMatch(s -> target.equals(s.node().getName())
                 && includes(s.node().getLabels(),selector)
-                && (required == null || required.getNodeSelectorTerms().stream().anyMatch(term -> matches(s.node(),term))));
-        if (!reachable) throw new IllegalArgumentException("目标节点或 Pod 硬调度约束与整卡规格冲突：" + id);
+                && (required == null || required.getNodeSelectorTerms().stream().anyMatch(term -> matches(s.node(),term))))) {
+            throw new IllegalArgumentException("目标节点或 Pod 硬调度约束与整卡规格冲突：" + id);
+        }
         return Map.of(id,count);
     }
 
@@ -218,6 +225,15 @@ public final class GpuQuotaRules {
         return resources != null && !resources.getClaims().isEmpty();
     }
 
+    // Same structural check as the native admission guard. A missing non-SKU placement
+    // label can be added later without changing the approved device type.
+    private static boolean compatible(Map<String,String> pool,Map<String,String> selector,NodeSelector required) {
+        if (selector.entrySet().stream().anyMatch(e -> pool.containsKey(e.getKey()) && !pool.get(e.getKey()).equals(e.getValue())))
+            return false;
+        return required == null || required.getNodeSelectorTerms().stream().anyMatch(term ->
+                term.getMatchExpressions().stream().allMatch(e -> !pool.containsKey(e.getKey()) || matches(pool.get(e.getKey()),e)));
+    }
+
     private static void requireConstraint(List<Supply> group, Map<String,String> selector, NodeSelectorTerm term) {
         var fixed = new HashMap<>(selector);
         if (term != null) for (var exp : term.getMatchExpressions()) {
@@ -231,7 +247,7 @@ public final class GpuQuotaRules {
             throw new IllegalArgumentException("通用 GPU 资源键需要能唯一确定整卡规格的 nodeSelector 或 required nodeAffinity");
     }
 
-    private static boolean matches(NodeDTO node, NodeSelectorTerm term) {
+    static boolean matches(NodeDTO node, NodeSelectorTerm term) {
         if (term.getMatchExpressions().isEmpty() && term.getMatchFields().isEmpty()) return false;
         return term.getMatchExpressions().stream().allMatch(e -> matches(node.getLabels().get(e.getKey()),e))
                 && term.getMatchFields().stream().allMatch(e -> "metadata.name".equals(e.getKey()) && matches(node.getName(),e));

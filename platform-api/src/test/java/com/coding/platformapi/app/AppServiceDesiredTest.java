@@ -11,6 +11,29 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AppServiceDesiredTest {
 
+    @Test
+    void gpuFieldsRoundTripOrClearTogetherWithoutTouchingCpuAndMemory() {
+        var desired = base();
+        desired.put("cpuLimit", "800m");
+        desired.put("memoryRequest", "768Mi");
+        var cpuOnly = AppServiceDesired.normalize(desired);
+        desired.put("gpuSpecId", "geforce-rtx-4090-24gb");
+        desired.put("gpuCards", 2);
+        var gpu = AppServiceDesired.normalize(desired);
+        assertThat(AppServiceDesired.normalize(gpu)).isEqualTo(gpu);
+        assertThat(gpu).containsEntry("gpuCards", 2).containsEntry("gpuSpecId", "geforce-rtx-4090-24gb");
+        gpu.remove("gpuCards");
+        assertThatThrownBy(() -> AppServiceDesired.normalize(gpu)).hasMessageContaining("正整数");
+        gpu.remove("gpuSpecId");
+        assertThat(AppServiceDesired.normalize(gpu)).isEqualTo(cpuOnly);
+        for (Object count : List.of(0, -2, 0.5, 4294967297L, "2")) {
+            desired.put("gpuCards", count);
+            assertThatThrownBy(() -> AppServiceDesired.normalize(desired)).hasMessageContaining("主容器");
+        }
+        desired.remove("gpuSpecId");
+        assertThatThrownBy(() -> AppServiceDesired.normalize(desired)).hasMessageContaining("规格");
+    }
+
     private static Map<String, Object> with(String name, String value) {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("env", List.of(Map.of("name", name, "kind", "LITERAL", "value", value)));

@@ -341,6 +341,7 @@ function readyCount(p: K8sPod): string {
       :service-key="row.key"
       :stable="stable"
       :canary-desired="block?.desired ?? null"
+      :canary-replicas="row.canary?.replicas"
       :protocol="protocol"
       :l7="l7"
       :exposed="exposed"

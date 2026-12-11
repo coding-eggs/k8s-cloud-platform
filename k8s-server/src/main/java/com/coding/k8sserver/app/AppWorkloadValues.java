@@ -2,7 +2,9 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.models.app.AppInjectDTO;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import com.coding.common.models.app.AppNodeDTO;
 
 import java.util.ArrayList;
@@ -30,6 +32,11 @@ public final class AppWorkloadValues {
 
     public static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node,
                                             List<AppInjectDTO> inject) {
+        return build(appId, slug, revision, node, inject, null);
+    }
+
+    static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node,
+                                     List<AppInjectDTO> inject, Row approved) {
         Map<String, Object> params = node.getParams() == null ? Map.of() : node.getParams();
         String image = str(params.get("image"));
         if (image.isBlank()) {
@@ -60,7 +67,8 @@ public final class AppWorkloadValues {
         // 只覆盖「会进容器的配置」，不含 revision：revision 每次发布都变，会让没改配置的发布也滚动。
         // 配置文件以 subPath 挂载，ConfigMap 改了容器里也不会更新，必须靠这个哈希滚动 Pod
         workload.put("configHash", configHash(env, secretEnv, inlineEnv, files));
-        workload.put("resources", resources(params));
+        var gpu = AppGpuRequest.from(params);
+        workload.put("resources", resources(params, gpu, approved));
         workload.put("persistence", persistence(params, worker));
         workload.put("autoscaling", autoscaling(params));
         // 默认开：HTTP 服务需要探针；非 HTTP 服务由用户在节点里关掉
@@ -81,6 +89,7 @@ public final class AppWorkloadValues {
         workload.put("nodeSelector", stringMap(params.get("nodeSelector")));
         workload.put("tolerations", tolerations(params));
         workload.put("affinity", params.get("podAffinity") instanceof Map<?, ?> a ? a : Map.of());
+        if (gpu != null) AppGpuPlacement.constrain(workload, approved);
         workload.put("extraVolumes", maps(params.get("podVolumes")));
         workload.put("extraVolumeMounts", maps(params.get("podVolumeMounts")));
         String logMountDir = str(params.get("logMountDir"));
@@ -354,14 +363,20 @@ public final class AppWorkloadValues {
         return out;
     }
 
-    private static Map<String, Object> resources(Map<String, Object> params) {
+    private static Map<String, Object> resources(Map<String, Object> params, AppGpuRequest gpu, Row approved) {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("requests", Map.of(
                 "cpu", strOrDefault(params.get("cpuRequest"), "100m"),
                 "memory", strOrDefault(params.get("memoryRequest"), "128Mi")));
-        r.put("limits", Map.of(
-                "cpu", strOrDefault(params.get("cpuLimit"), "1"),
-                "memory", strOrDefault(params.get("memoryLimit"), "1Gi")));
+        var limits = new LinkedHashMap<String, String>();
+        limits.put("cpu", strOrDefault(params.get("cpuLimit"), "1"));
+        limits.put("memory", strOrDefault(params.get("memoryLimit"), "1Gi"));
+        if (gpu != null) {
+            if (approved == null || !gpu.specId().equals(approved.specId()))
+                throw new IllegalArgumentException("主容器 GPU 规格尚无已生效额度：" + gpu.specId());
+            limits.put(approved.resourceKey(), Integer.toString(gpu.cards()));
+        }
+        r.put("limits", limits);
         return r;
     }
 

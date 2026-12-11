@@ -5,6 +5,9 @@ import com.coding.common.exception.EnumResponseType;
 import org.springframework.web.bind.annotation.PutMapping;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
+import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.k8sserver.services.WorkloadGpuService;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
@@ -43,8 +46,43 @@ import java.util.List;
 @RequestMapping("/workloads")
 public class WorkloadController extends AbstractNamespacedResourceController<WorkloadDTO> {
 
-    public WorkloadController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver) {
+    private final WorkloadGpuService gpu;
+
+    public WorkloadController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver, WorkloadGpuService gpu) {
         super(operationsFactory, accessResolver);
+        this.gpu = gpu;
+    }
+
+    @PostMapping("/gpu-options")
+    public ResponseData<GpuWorkloadOptions> gpuOptions(@RequestBody WorkloadDTO body) {
+        resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
+        return new ResponseData<>(gpu.options(body.getClusterId(),body.getNamespace()));
+    }
+
+    @PostMapping("/gpu-preview")
+    public ResponseData<GpuSchedulingPreview> gpuPreview(@RequestBody WorkloadDTO body) {
+        resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
+        try {
+            return new ResponseData<>(gpu.preview(body));
+        } catch (IllegalArgumentException invalid) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        }
+    }
+
+    @Override protected void beforeCreate(WorkloadDTO body, String clusterId) {
+        validateGpu(body, clusterId);
+    }
+
+    @Override protected void beforeUpdate(WorkloadDTO body, String clusterId) {
+        validateGpu(body, clusterId);
+    }
+
+    private void validateGpu(WorkloadDTO body, String clusterId) {
+        try {
+            gpu.validate(body, clusterId);
+        } catch (IllegalArgumentException invalid) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        }
     }
 
     @Override

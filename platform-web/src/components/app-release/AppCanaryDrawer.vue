@@ -55,7 +55,7 @@ watch([visible, () => props.liveNo], async ([v], old) => {
 }, { immediate: true })
 
 const ctx = computed(() => ({
-  tenantId: props.tenantId ?? '',
+  tenantId: props.app.tenantId || props.tenantId || '',
   clusterId: props.app.clusterId ?? '',
   namespace: props.app.namespace ?? '',
 }))

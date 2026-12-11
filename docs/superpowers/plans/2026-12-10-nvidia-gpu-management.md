@@ -142,17 +142,32 @@
 
 **交付物**　两条发布入口、GPU 调度预览和部署后按原因展示的诊断信息。
 
-- [ ] **6.1 在工作负载编辑器选择规格**　在 [ResourcesEditor](../../../platform-web/src/components/workload/ResourcesEditor.vue) 增加整卡数量输入；在 [WorkloadEditorView](../../../platform-web/src/views/resource/WorkloadEditorView.vue) 列出当前 NS 已获批的具体型号与单卡显存，允许按最低单卡显存筛选，保存明确的规格 ID 和数量。相同规格自动匹配多个合格节点池。沿用 `ResourcesDTO.limits/requests` 的资源映射和原生调度字段。新增或删除平台生成的标签约束时保留用户已有选择器、亲和性与其他扩展资源；同键已有冲突值时提示用户处理。
-- [ ] **6.2 校验容器申请**　在 [WorkloadValidator](../../../platform-api/src/main/java/com/coding/platformapi/services/validation/WorkloadValidator.java) 校验主容器与 init 容器的 GPU 请求。整卡表单写入正整数 limit；显式 request 必须带有同值 limit。旧对象中用于表达无申请的零值在回读时按无申请处理。编辑其他资源后验证往返转换，无损保留用户原有的自定义资源。
-- [ ] **6.3 接入应用服务与灰度发布**　将主容器的每副本卡数和已选规格 ID 接入 [AppResourcesForm](../../../platform-web/src/components/app-release/AppResourcesForm.vue)、[AppServiceDesired](../../../platform-api/src/main/java/com/coding/platformapi/app/AppServiceDesired.java) 和 [AppWorkloadValues](../../../k8s-server/src/main/java/com/coding/k8sserver/app/AppWorkloadValues.java)。正常及灰度发布共用字段规范、节点约束和校验。每个新 Pod 只计入实际选中规格，变更规格时重新校验。用 `AppServiceDesiredTest` 和 `AppWorkloadValuesTest` 覆盖旧配置、重发、灰度、清除 GPU 和保留原有 CPU/内存配置，核对最终渲染的 Pod 模板。
-- [ ] **6.4 回归资源往返编辑与混合池选择**　通过表单和直接 API 分别提交非法小数、只有 request、request 与 limit 不同的配置，检查错误对应到具体容器。仅使用节点标签的普通 CPU 工作负载仍可保存。启用整卡时若同名共享／未知资源可能被选中，必须落实可区分整卡池的硬约束；无法限定时给出补标签提示。外部共享工作负载继续按原生资源读写。
-- [ ] **6.5 核对消费级与数据中心卡的发布结果**　在资源编辑和应用发布两条路径验证消费级卡与数据中心卡使用相同的获批规格选择器。默认设备插件写入通用键、规格标识和可信硬约束；独立键模式写入对应规格键。覆盖卡型未列入官方矩阵、当前配置实测状态、配额用尽且其他规格有余额，校验无隐式换卡。
-- [ ] **6.6 计算可调度节点**　用节点快照和最终 PodSpec 生成只读预览。先算单副本有效请求，按 Ready、cordon、资源模式、nodeSelector、required 节点亲和性、不可容忍的硬污点与单节点剩余量给出候选数及排除原因。required 的多个 term 按 OR，term 内表达式按 AND，与 nodeSelector 同时满足。preferred 仅参与偏好说明。其他调度插件、存储拓扑、Pod 间亲和与调度瞬时变化标为未覆盖。
-- [ ] **6.7 校验直接绑定节点**　在原有 `nodeName` 输入处同步检查。目标节点确认为 CPU 或与明确的整卡／型号要求冲突时，前后端均提示并拒绝经平台提交；指定目标无法核验获批规格时拒绝该直接绑定并提示改用调度器。对普通选择器当前无候选、余量不足等可随时间恢复的情况给警告，允许等待或扩容。预览一次使用一份带时间的快照，不承诺预留容量。
-- [ ] **6.8 区分准入、调度和运行错误**　把工作负载详情与 [Pod 详情](../../../platform-web/src/views/resource/PodDetailView.vue) 的诊断关联到具体对象。Pod 存在时展示 `FailedScheduling`、kubelet 与启动事件；若配额导致 Pod 创建失败，从 ReplicaSet、Job 等实际创建 Pod 的控制器读取 `FailedCreate`。按目标集群、命名空间与对象 UID 查找，保留原文、原因和发生时间。没有事件或读取受限时明确显示状态。
+- [x] **6.1 在工作负载编辑器选择规格**　在 [ResourcesEditor](../../../platform-web/src/components/workload/ResourcesEditor.vue) 增加整卡数量输入；在 [WorkloadEditorView](../../../platform-web/src/views/resource/WorkloadEditorView.vue) 列出当前 NS 已获批的具体型号与单卡显存，允许按最低单卡显存筛选，保存明确的规格 ID 和数量。相同规格自动匹配多个合格节点池。沿用 `ResourcesDTO.limits/requests` 的资源映射和原生调度字段。新增或删除平台生成的标签约束时保留用户已有选择器、亲和性与其他扩展资源；同键已有冲突值时提示用户处理。
+- [x] **6.2 校验容器申请**　在 [WorkloadValidator](../../../platform-api/src/main/java/com/coding/platformapi/services/validation/WorkloadValidator.java) 校验主容器与 init 容器的 GPU 请求。整卡表单写入正整数 limit；显式 request 必须带有同值 limit。旧对象中用于表达无申请的零值在回读时按无申请处理。编辑其他资源后验证往返转换，无损保留用户原有的自定义资源。
+- [x] **6.3 接入应用服务与灰度发布**　将主容器的每副本卡数和已选规格 ID 接入 [AppResourcesForm](../../../platform-web/src/components/app-release/AppResourcesForm.vue)、[AppServiceDesired](../../../platform-api/src/main/java/com/coding/platformapi/app/AppServiceDesired.java) 和 [AppWorkloadValues](../../../k8s-server/src/main/java/com/coding/k8sserver/app/AppWorkloadValues.java)。正常及灰度发布共用字段规范、节点约束和校验。每个新 Pod 只计入实际选中规格，变更规格时重新校验。用 `AppServiceDesiredTest` 和 `AppWorkloadValuesTest` 覆盖旧配置、重发、灰度、清除 GPU 和保留原有 CPU/内存配置，核对最终渲染的 Pod 模板。
+- [x] **6.4 回归资源往返编辑与混合池选择**　通过表单和直接 API 分别提交非法小数、只有 request、request 与 limit 不同的配置，检查错误对应到具体容器。仅使用节点标签的普通 CPU 工作负载仍可保存。启用整卡时若同名共享／未知资源可能被选中，必须落实可区分整卡池的硬约束；无法限定时给出补标签提示。外部共享工作负载继续按原生资源读写。
+- [x] **6.5 核对消费级与数据中心卡的发布结果**　在资源编辑和应用发布两条路径验证消费级卡与数据中心卡使用相同的获批规格选择器。默认设备插件写入通用键、规格标识和可信硬约束；独立键模式写入对应规格键。覆盖卡型未列入官方矩阵、当前配置实测状态、配额用尽且其他规格有余额，校验无隐式换卡。
+- [x] **6.6 计算可调度节点**　用节点快照和最终 PodSpec 生成只读预览。先算单副本有效请求，按 Ready、cordon、资源模式、nodeSelector、required 节点亲和性、不可容忍的硬污点与单节点剩余量给出候选数及排除原因。required 的多个 term 按 OR，term 内表达式按 AND，与 nodeSelector 同时满足。preferred 仅参与偏好说明。其他调度插件、存储拓扑、Pod 间亲和与调度瞬时变化标为未覆盖。
+- [x] **6.7 校验直接绑定节点**　在原有 `nodeName` 输入处同步检查。目标节点确认为 CPU 或与明确的整卡／型号要求冲突时，前后端均提示并拒绝经平台提交；指定目标无法核验获批规格时拒绝该直接绑定并提示改用调度器。对普通选择器当前无候选、余量不足等可随时间恢复的情况给警告，允许等待或扩容。预览一次使用一份带时间的快照，不承诺预留容量。
+- [x] **6.8 区分准入、调度和运行错误**　把工作负载详情与 [Pod 详情](../../../platform-web/src/views/resource/PodDetailView.vue) 的诊断关联到具体对象。Pod 存在时展示 `FailedScheduling`、kubelet 与启动事件；若配额导致 Pod 创建失败，从 ReplicaSet、Job 等实际创建 Pod 的控制器读取 `FailedCreate`。按目标集群、命名空间与对象 UID 查找，保留原文、原因和发生时间。没有事件或读取受限时明确显示状态。
 - [ ] **6.9 验证多卡必须同节点满足**　用 2 台各剩 1 卡的 GPU 节点和 1 台 CPU 节点测试：单副本申请 2 卡应报告单节点不足；两个各申请 1 卡的副本可以分别匹配。依次加入 CPU-only 选择器、软／硬亲和、硬污点和直接指定 CPU 节点，逐项核对预览和提交策略。部署后比较真实事件，确认不会把配额拒绝显示成资源不足。
 
 **阶段验收**　从租户申请到普通发布、灰度各走一遍。4090 用满、A100 仍有余额时，界面提示 4090 配额不足且保持原规格。单副本需两卡但每台仅空一张时，预览报告单节点不足，Pod 详情可查看真实调度事件。
+
+**阶段六实现（2026-12-11）**　工作负载编辑器在「基础信息 → GPU 整卡规格」选择型号和显存，在主容器及初始化容器的资源栏填写张数。应用服务和灰度发布在「资源与命令」选择同一份获批规格，填写主容器每副本的张数。发布时按当前命名空间重新核对额度与节点约束。已有应用无需补填 GPU 字段。
+
+| 查看位置 | 可核对的内容 |
+|---|---|
+| 发布表单 | 当前 NS 的生效额度、具体型号和单卡显存、官方矩阵记录、当前配置的验收状态。切换规格会重新计算预览。 |
+| 调度预览 | 单个 Pod 的整卡需求、硬条件匹配数、单节点最大剩余、当前候选数和排除原因。不同节点的卡不能拼给同一个 Pod。候选数与命名空间余额独立计算。 |
+| 工作负载、Pod 详情 | 查看当前对象 UID 及控制器所拥有子对象的事件。Pod 尚未创建时检查 ReplicaSet、Job 等创建者的 `FailedCreate`。Pod 创建后查看 `FailedScheduling` 或容器启动、设备挂载等原始事件。 |
+| 应用详情的事件页签 | 按应用对象 UID 筛选 Kubernetes 事件，按服务、阶段、原因、发生时间显示。权限不足、集群读取失败与当前无事件分别提示。 |
+
+存量数据库需执行[发布与诊断权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_11_2__gpu_publication.sql)。发布权限对应两个只读接口 `POST /workloads/gpu-options` 和 `POST /workloads/gpu-preview`。对象诊断沿用现有工作负载、Pod 详情权限。自定义 Kubernetes Role 还需具备相应命名空间事件和子控制器的读取权限。
+
+**阶段六验证记录（2026-12-11）**　后端 clean 构建通过本阶段及相关回归 346 项，前端规格与资源往返测试 7 项通过，Vue 类型检查和生产构建通过。Helm 4.2.0 渲染并解析了灰度 Deployment 的 4090 通用键和 StatefulSet 的 A100 独立键。Edge 使用模拟 API 验证了工作负载保存时保留自定义资源、应用每副本两卡、灰度对话框提交获批型号、预览失败原文，以及创建失败、调度失败和权限不足的展示。本地 Kubernetes API 夹具覆盖了同名对象重建、滚动更新期间同清单重试及另一规格灰度。扩大回归时，两项旧的工作负载可观测性权限测试因基线已缺少其引用的历史 SQL 文件而失败，未计入上述 346 项。
+
+**待现场验收（6.9）**　在试点集群部署两个各空闲一张卡的合格节点，比较单 Pod 两卡和双副本各一卡的预览与调度结果。再分别触发配额拒绝、硬污点和容器启动失败，核对事件对象、发生时间与原文。当前记录仅涵盖本地模拟与模板渲染，尚未在真实集群运行 GPU Pod 或执行存量 MySQL 迁移。
 
 ## 阶段 7　存量迁移、试点与恢复
 
