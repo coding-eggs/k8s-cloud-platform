@@ -20,9 +20,12 @@ import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppReleasePreviewView;
+import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -215,6 +218,56 @@ class AppReleaseServiceTest {
         assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
         assertThat(snapshot.get("buildSource")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
                 .containsEntry("runName", "build-1").containsEntry("nodeName", "push");
+    }
+
+    @Test
+    void automaticDeploymentChecksTheLiveServiceAndOnlyChangesItsImage() {
+        var runs = mock(PipelineRunService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "runs", runs);
+        var run = new PlatformPipelineRun();
+        run.setRunName("build");
+        run.setPipelineId("pipeline");
+        run.setStatus("SUCCEEDED");
+        run.setClusterId("c1");
+        run.setNamespace("demo");
+        run.setTenantId("t1");
+        when(runs.get("build")).thenReturn(run);
+        String digest = "sha256:" + "a".repeat(64);
+        String image = "harbor.local/demo/x:main";
+        var artifact = new BuildArtifact("build","push","api");
+        var target = row("api", svc("1"), false);
+        when(services.selectByKey("app1", "api")).thenReturn(target);
+        when(services.selectByApp("app1")).thenReturn(List.of(target, row("other", svc("draft"), false)));
+        when(services.updateWithVersion(any())).thenReturn(1);
+        when(executions.insert(any())).thenAnswer(call -> {
+            call.getArgument(0, PlatformAppExecution.class).setId(32L);
+            return 1;
+        });
+        live(1, Map.of("api", svc("1"), "other", svc("live")));
+        assertThatThrownBy(() -> service.checkAutomaticTarget(app, "api", "wrong")).hasMessageContaining("仓库");
+        assertThat(service.checkAutomaticTarget(app, "api", "harbor.local/demo/x")).isEqualTo(1);
+        var linked = new java.util.ArrayList<Long>();
+        var automatic = new AppReleaseService.AutomaticRelease(1, linked::add);
+        Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
+                service.createAutomatic("app1", "alice", "t1", artifact, automatic));
+        run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image",image,"digest",""))));
+        assertThatThrownBy(submit::run).hasMessageContaining("摘要");
+        run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image",image,"digest",digest))));
+        app.setLiveReleaseNo(2);
+        assertThatThrownBy(submit::run).hasMessageContaining("线上版本");
+        app.setLiveReleaseNo(1);
+        target.setDesiredJson(JSON.writeValueAsString(svc("1", "DRAFT", "yes")));
+        assertThatThrownBy(submit::run).hasMessageContaining("待发布改动");
+        assertThat(linked).isEmpty();
+        target.setDesiredJson(JSON.writeValueAsString(svc("1")));
+        submit.run();
+        assertThat(linked).containsExactly(32L);
+        assertThat(credentials.getExecution(32L)).isEqualTo("Bearer delegated");
+        var snapshot = AppSnapshot.parse(createdSnapshot()).services();
+        assertThat(snapshot.get("other")).isEqualTo(svc("live"));
+        assertThat(snapshot.get("api")).containsEntry("imageTag", "main@" + digest);
+        assertThat(com.coding.platformapi.app.AppPending.changedFields(svc("1"), snapshot.get("api")))
+                .containsExactlyInAnyOrder("imageTag", "buildSource");
     }
 
     @Test

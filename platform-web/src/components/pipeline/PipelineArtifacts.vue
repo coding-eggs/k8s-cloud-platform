@@ -6,6 +6,7 @@ import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import type { ApplicationView, AppOverview, PipelineRun } from '@/types'
 import AppReleaseDialog from '@/components/app-release/AppReleaseDialog.vue'
+import { deploymentActive } from './runParameters'
 
 interface Artifact { nodeName: string; image: string; digest: string }
 const props = defineProps<{ run: PipelineRun }>()
@@ -47,7 +48,7 @@ async function loadApp(id: string) {
     <div v-for="item in artifacts" :key="item.nodeName">
       <strong>{{ item.nodeName }}</strong> <code>{{ item.image }}{{ item.digest ? '@' + item.digest : '' }}</code>
       <el-button v-if="run.status === 'SUCCEEDED' && perm.has(apiCodes.applicationWrite)"
-                 link type="primary" :disabled="!hasDigest(item)" @click="choose(item)">发布到应用</el-button>
+                 link type="primary" :disabled="!hasDigest(item) || deploymentActive(run)" @click="choose(item)">发布到应用</el-button>
       <span v-if="!hasDigest(item)">该构建产物缺少有效的 SHA-256 摘要</span>
     </div>
     <el-dialog v-model="choosing" title="选择发布目标" width="500px">

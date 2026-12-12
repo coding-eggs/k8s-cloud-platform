@@ -24,6 +24,7 @@ const props = defineProps<{
     /** 用户起的显示名（可空）—— 空就退回显示 id */
     name?: string
     config?: Record<string, string>
+    runSummary?: string
     /** 收尾执行（Tekton 的 finally）：不参与顺序，画布上得看得出来 */
     finallyTask?: boolean
     /** 正在看它的日志（运行详情里点节点看日志）—— 卡片描边亮起来，别让人猜日志区换成了谁 */
@@ -54,7 +55,7 @@ const typeLabel = computed(() => {
   const n = byType(props.data.nodeType)?.label
   return n ? labelOf(props.data.nodeType) : props.data.nodeType
 })
-const summary = computed(() => summaryOf(props.data.nodeType, props.data.config))
+const summary = computed(() => props.data.runSummary || summaryOf(props.data.nodeType, props.data.config))
 
 const STATUS_CLASS: Record<string, string> = {
   SUCCEEDED: 'ok',
@@ -100,7 +101,7 @@ const statusText = computed(() => (props.data.status ? STATUS_TEXT[props.data.st
     <div class="pnode-body">
       <div class="pnode-title">{{ title }}</div>
       <div class="pnode-type">{{ typeLabel }}</div>
-      <div v-if="summary" class="pnode-summary">{{ summary }}</div>
+      <div v-if="summary" class="pnode-summary" :title="summary">{{ summary }}</div>
       <!-- 这次实际构建的 commit（触发时解析并落库）—— 「跑的是哪份代码」不用翻日志 -->
       <div v-if="data.sourceHint" class="pnode-source" :title="data.sourceHintTitle">{{ data.sourceHint }}</div>
       <!-- 不能重试的原因：没有按钮时总得说清为什么（spec §8） -->

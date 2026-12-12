@@ -716,17 +716,6 @@ async function run() {
   runDialogOpen.value = true
 }
 
-async function confirmRun(maskedNodeIds: string[]) {
-  try {
-    const runName = await pipelineApi.run(savedIdForRun.value, effectiveTenantId.value, maskedNodeIds)
-    ElMessage.success(`已触发：${runName}`)
-    runDialogOpen.value = false
-    await router.push({ path: '/pipelines/runs', query: { id: savedIdForRun.value } })
-  } catch {
-    /* 拦截器已提示 */
-  }
-}
-
 async function removePipeline() {
   if (!form.value.id) return
   await ElMessageBox.confirm('删除这条流水线？运行记录与日志**不会**跟着删（那是历史）。', '确认', {
@@ -868,6 +857,9 @@ async function removePipeline() {
         :node="selectedNode"
         :git-connections="gitConnections"
         :registry-connections="registryConnections"
+        :cluster-id="form.clusterId"
+        :namespace="form.namespace"
+        :tenant-id="effectiveTenantId"
         @change="onPropsChange"
         @rename="onRename"
         @run-control="onRunControl"
@@ -880,11 +872,16 @@ async function removePipeline() {
     </el-dialog>
 
     <PipelineRunDialog
+      v-if="runDialogOpen"
       v-model="runDialogOpen"
+      :pipeline-id="savedIdForRun"
+      :cluster-id="form.clusterId"
+      :namespace="form.namespace"
+      :tenant-id="effectiveTenantId"
       :nodes="dialogNodes"
       :edges="dialogEdges"
-      title="触发运行"
-      @confirm="confirmRun"
+      :title="`触发运行 · ${form.name}`"
+      @started="router.push({ path: '/pipelines/runs', query: { id: savedIdForRun } })"
     />
 
     <!-- 构建缓存（2026-11-14 从列表页挪来：它是命名空间级的，跟着这条流水线的位置走） -->

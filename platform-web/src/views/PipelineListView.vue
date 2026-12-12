@@ -14,7 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { pipelineApi } from '@/api'
-import type { Pipeline, PipelineCanvas, PipelineCacheStatus, PipelineFilePatch, PipelineRetryWorkspaces, PipelineSourceRef } from '@/types'
+import type { Pipeline, PipelineCanvas, PipelineCacheStatus, PipelineRetryWorkspaces } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
@@ -108,88 +108,6 @@ async function openRun(row: Pipeline) {
   }
   runTarget.value = row
   runDialogOpen.value = true
-  void loadPreview(row)
-}
-
-// ---- 源码预览（触发前：这次会构建哪个 commit）—— 失败不挡运行 ----
-
-const previewSources = ref<PipelineSourceRef[]>([])
-const previewLoading = ref(false)
-/** 「查看变更」那一次请求在飞（要下载整棵快照，比打开时那次慢得多） */
-const previewDiffLoading = ref(false)
-const previewError = ref<string | null>(null)
-
-/**
- * @param withDiff 用户点了「查看变更」：额外浅取提交对象并算文件级变更。
- *                 失败只提示、**不抹掉已经显示的 sha** —— 变更清单是附加信息，不是运行的前提。
- *
- * <p>⚠️ 这一档会**重新解析一次引用**并整份替换结果，所以分支在两次请求之间前进了的话，
- * 行上的 sha 会跟着变。这是对的：显示什么就钉住什么，用户最后看到的那行才是要构建的提交。
- */
-async function loadPreview(row: Pipeline, withDiff = false) {
-  if (!row.id) return
-
-  if (withDiff) {
-    if (previewDiffLoading.value) return
-    previewDiffLoading.value = true
-    try {
-      previewSources.value = (await pipelineApi.previewSource(row.id, tenantId.value, undefined, true)) ?? []
-    } catch (e) {
-      ElMessage.warning(`变更清单不可用：${(e as Error)?.message || '未知原因'}`)
-    } finally {
-      previewDiffLoading.value = false
-    }
-    return
-  }
-
-  previewSources.value = []
-  previewError.value = null
-  previewLoading.value = true
-  try {
-    previewSources.value = (await pipelineApi.previewSource(row.id, tenantId.value)) ?? []
-  } catch (e) {
-    // 拦截器已提示；这里只留一句话，运行按钮照常可用
-    previewError.value = (e as Error)?.message || '无法解析仓库'
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-function requestDiff() {
-  if (runTarget.value) void loadPreview(runTarget.value, true)
-}
-
-/**
- * 取某个文件的补丁（在对话框的变更清单里点开一行时才调）。
- *
- * <p>触发前还没有运行行，所以走 {@code pipelineId} + 预览回来的那两个 sha —— 它们只用于
- * 取补丁展示，不参与执行决策（真正钉住的是确认时发出去的 {@code pinnedShas}）。
- */
-function loadSourcePatch(source: PipelineSourceRef, path: string): Promise<PipelineFilePatch> {
-  const id = runTarget.value?.id
-  if (!id) return Promise.reject(new Error('没有正在预览的流水线'))
-  return pipelineApi.filePatch({
-    pipelineId: id,
-    nodeId: source.nodeId,
-    path,
-    sha: source.sha,
-    baseSha: source.baseSha,
-    tenantId: tenantId.value,
-  })
-}
-
-async function confirmRun(maskedNodeIds: string[], pinnedShas: Record<string, string>) {
-  const row = runTarget.value
-  if (!row?.id) return
-  try {
-    const pins = Object.keys(pinnedShas ?? {}).length ? pinnedShas : undefined
-    const runName = await pipelineApi.run(row.id, tenantId.value, maskedNodeIds, pins)
-    ElMessage.success(`已触发：${runName}`)
-    runDialogOpen.value = false
-    toRuns(row)
-  } catch {
-    /* 拦截器已提示 */
-  }
 }
 
 // ---- 命名空间级资源（构建缓存 / 待重试工作区，两列）----
@@ -437,17 +355,16 @@ usePaletteAction({
     </el-table>
 
     <PipelineRunDialog
+      v-if="runDialogOpen && runTarget?.id"
       v-model="runDialogOpen"
+      :pipeline-id="runTarget.id"
+      :cluster-id="runTarget.clusterId"
+      :namespace="runTarget.namespace"
+      :tenant-id="tenantId"
       :nodes="runCanvas.nodes"
       :edges="runCanvas.edges"
-      :sources="previewSources"
-      :preview-loading="previewLoading"
-      :preview-error="previewError"
-      :diff-loading="previewDiffLoading"
-      :patch-loader="loadSourcePatch"
-      :title="`触发运行 · ${runTarget?.name ?? ''}`"
-      @confirm="confirmRun"
-      @request-diff="requestDiff"
+      :title="`触发运行 · ${runTarget.name}`"
+      @started="toRuns(runTarget)"
     />
   </div>
 </template>

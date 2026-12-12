@@ -24,6 +24,7 @@ import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
 import { fmtDate } from '@/utils/format'
 import PipelineRunDialog from '@/components/pipeline/PipelineRunDialog.vue'
+import { deployLabels, deploymentActive } from '@/components/pipeline/runParameters'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,15 +105,9 @@ function openRunDialog(): void {
   runDialogOpen.value = true
 }
 
-async function confirmRun(maskedNodeIds: string[]): Promise<void> {
-  try {
-    const runName = await pipelineApi.run(pipelineId.value, effectiveTenantId.value, maskedNodeIds)
-    ElMessage.success(`已触发：${runName}`)
-    runDialogOpen.value = false
-    await load()
-  } catch {
-    /* 拦截器已提示 */
-  }
+function started() {
+  page.value = 1
+  void load()
 }
 
 /** 翻页 / 改每页条数：改完重拉当前页 */
@@ -185,9 +180,17 @@ async function removeRun(r: PipelineRun): Promise<void> {
           <span v-if="(row.attemptNo ?? 1) > 1" class="attempt-tag">第 {{ row.attemptNo }} 次</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="160">
+      <el-table-column label="构建状态" width="130">
         <template #default="{ row }">
           <el-tag :type="tagType(row.status)" size="small">{{ row.status }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="自动部署" width="115">
+        <template #default="{ row }: { row: PipelineRun }">
+          <el-tag v-if="row.deployStatus" :type="tagType(row.deployStatus)" size="small">
+            {{ deployLabels[row.deployStatus] }}
+          </el-tag>
+          <span v-else>—</span>
         </template>
       </el-table-column>
       <!-- ⭐ 开始时间：光看「耗时」不知道这条运行是什么时候跑的（2026-10-16 用户提的） -->
@@ -204,7 +207,7 @@ async function removeRun(r: PipelineRun): Promise<void> {
         <template #default="{ row }">
           <el-button link type="primary" @click="openRun(row)">详情</el-button>
           <el-button link type="danger" :disabled="row.status !== 'RUNNING'" @click="cancel(row)">取消</el-button>
-          <el-button v-if="canManage" link type="danger" :disabled="row.status === 'RUNNING'" @click="removeRun(row)">删除</el-button>
+          <el-button v-if="canManage" link type="danger" :disabled="row.status === 'RUNNING' || deploymentActive(row)" @click="removeRun(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -223,11 +226,16 @@ async function removeRun(r: PipelineRun): Promise<void> {
       />
     </div>
     <PipelineRunDialog
+      v-if="runDialogOpen && pipeline"
       v-model="runDialogOpen"
+      :pipeline-id="pipelineId"
+      :cluster-id="pipeline.clusterId"
+      :namespace="pipeline.namespace"
+      :tenant-id="effectiveTenantId"
       :nodes="runCanvas.nodes"
       :edges="runCanvas.edges"
-      :title="`触发运行 · ${pipeline?.name ?? ''}`"
-      @confirm="confirmRun"
+      :title="`触发运行 · ${pipeline.name}`"
+      @started="started"
     />
   </div>
 </template>

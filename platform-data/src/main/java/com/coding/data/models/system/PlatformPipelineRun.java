@@ -74,6 +74,14 @@ public class PlatformPipelineRun {
      */
     private String sourceJson;
 
+    /** 本次显式提交的覆盖值。实际生效的配置同时保存在 canvasJson 里。 */
+    private String parametersJson;
+
+    /** 构建和应用发布是两个独立的状态。未请求自动发布时，这三列均为空。 */
+    private String deployStatus;
+    private String deployMessage;
+    private Long deployExecutionId;
+
     /**
      * 归档那一刻抓下来的 {@code PipelineRun} YAML。**只写一次**（归档时），之后不再变。
      *

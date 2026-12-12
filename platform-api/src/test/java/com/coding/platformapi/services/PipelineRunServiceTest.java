@@ -44,10 +44,11 @@ class PipelineRunServiceTest {
             mock(com.coding.common.security.AuthContext.class);
 
     private final SourcePreviewService sourcePreview = mock(SourcePreviewService.class);
+    private final PipelineAutoDeployService deployment = mock(PipelineAutoDeployService.class);
 
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
-                    sourcePreview, auth, new PipelineRunRecordWriter(runMapper, logMapper));
+                    sourcePreview, auth, new PipelineRunRecordWriter(runMapper, logMapper), deployment);
 
     private final PipelineRunContext ctx = new PipelineRunContext("c1", "ns1", "t1");
 
@@ -208,6 +209,94 @@ class PipelineRunServiceTest {
     }
 
     // ---- 源码预览 / 钉住（P1）----
+
+    private static final String PARAMETER_CANVAS = """
+            {"nodes":[
+             {"id":"src","type":"git","config":{"repo":"https://git.example.org/app.git","revision":"main"}},
+             {"id":"lib","type":"git","config":{"revision":"release"}},
+             {"id":"build","type":"java","config":{"command":"mvn -P${MAVEN_PROFILE} -DskipTests=${SKIP_TESTS} verify"}},
+             {"id":"image","type":"image","config":{"tagSource":"time"}},
+             {"id":"other","type":"java","config":{"command":"mvn -Pdev -DskipTests package"}}],
+             "edges":[{"from":"build","to":"image"}]}
+            """;
+
+    @Test
+    void previewRunAndHistoryShareTheSelectedSourceWithoutMutatingTheDefinition() {
+        var pipeline = pipeline(PARAMETER_CANVAS);
+        var params = new PipelineRunParameters(Map.of("src", "feature/login", "lib", ""),
+                Map.of("build", "test,fast"), Map.of("build", false), Map.of("image", "v2.0-rc1"), null);
+        var preview = ArgumentCaptor.forClass(String.class);
+        svc.preview("p1", pipeline.getCanvasJson(), List.of("other"), true, params);
+        verify(sourcePreview).preview(eq("p1"), preview.capture(), any(), eq(true));
+        assertThat(preview.getValue()).contains("\"revision\":\"feature/login\"", "\"revision\":\"\"")
+                .doesNotContain("test,fast", "v2.0-rc1", "other");
+
+        var sha = "a".repeat(40);
+        when(sourcePreview.gitNodes(anyString())).thenReturn(List.of(
+                new SourcePreviewService.GitNode("src", "https://git.example.org/app.git", "feature/login", "")));
+        var pins = Map.of("src", sha);
+        svc.run(pipeline, "alice", ctx, List.of("other"), pins, params);
+        var row = ArgumentCaptor.forClass(PlatformPipelineRun.class);
+        var sent = ArgumentCaptor.forClass(String.class);
+        verify(runMapper).insert(row.capture());
+        verify(k8s).createRun(eq("c1"), eq("t1"), eq("ns1"), anyString(), sent.capture(), any(),
+                anyString(), eq(false), eq(pins));
+        verify(sourcePreview).sourceJsonOrNull(eq("p1"), eq(sent.getValue()), any(), eq(pins));
+        assertThat(sent.getValue()).contains("\"revision\":\"feature/login\"", "\"revision\":\"\"",
+                "\"skipTests\":\"false\"", "\"mavenProfile\":\"test,fast\"", "\"tagSource\":\"fixed\"",
+                "\"fixedTag\":\"v2.0-rc1\"", "mvn -P${MAVEN_PROFILE} -DskipTests=${SKIP_TESTS} verify")
+                .doesNotContain("other");
+        assertThat(row.getValue().getCanvasJson()).contains("feature/login", "other", "v2.0-rc1");
+        assertThat(row.getValue().getParametersJson()).contains("\"build\":false", "feature/login")
+                .doesNotContain("autoDeploy", sha);
+        assertThat(pipeline.getCanvasJson()).isEqualTo(PARAMETER_CANVAS);
+        verify(deployment, never()).prepare(any(), any());
+    }
+
+    @Test
+    void invalidOverridesAndHiddenOrMaskedControlsAreRejected() {
+        var p = pipeline(PARAMETER_CANVAS);
+        for (var params : List.of(
+                new PipelineRunParameters(Map.of("src", "bad..branch"), null, null, null, null),
+                new PipelineRunParameters(Map.of("src", "$(tasks.foo)"), null, null, null, null),
+                new PipelineRunParameters(Map.of("other", "main"), null, null, null, null),
+                new PipelineRunParameters(null, Map.of("other", "qa"), null, null, null),
+                new PipelineRunParameters(null, Map.of("build", "dev -X"), null, null, null),
+                new PipelineRunParameters(null, Map.of("build", "qa"), Map.of("other", false), null, null),
+                new PipelineRunParameters(null, Map.of("build", "qa"), null, Map.of("image", "tag/invalid"), null),
+                new PipelineRunParameters(null, null, null, null, null))) {
+            assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of(), Map.of(), params))
+                    .isInstanceOf(CloudPlatformException.class);
+        }
+        var target = new PipelineAutoDeployService.Target("image", "app", "api");
+        var maskedDeploy = new PipelineRunParameters(null, null, null, null, target);
+        assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of("build"), Map.of(), maskedDeploy))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("已屏蔽");
+        verify(runMapper, never()).insert(any());
+        verify(deployment, never()).prepare(any(), any());
+    }
+
+    @Test
+    void autoDeployRequiresPinsAndCleansUpOnInsertFailure() {
+        var p = pipeline(PARAMETER_CANVAS);
+        var target = new PipelineAutoDeployService.Target("image", "app", "api");
+        var params = new PipelineRunParameters(null, Map.of("build", "qa"), null, null, target);
+        when(sourcePreview.gitNodes(anyString())).thenReturn(List.of(
+                new SourcePreviewService.GitNode("src", "https://git.example.org/app.git", "main", "")));
+        assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of("lib"), Map.of(), params))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("Git");
+        verify(deployment, never()).prepare(any(), any());
+
+        when(runMapper.insert(any())).thenThrow(new IllegalStateException("db"));
+        assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of("lib"), Map.of("src", "a".repeat(40)), params))
+                .isInstanceOf(IllegalStateException.class);
+        var row = ArgumentCaptor.forClass(PlatformPipelineRun.class);
+        verify(deployment).prepare(row.capture(), eq(target));
+        verify(deployment).forget(row.getValue().getRunName());
+        String json = row.getValue().getParametersJson();
+        assertThat(json).contains("autoDeploy", "serviceKey");
+        assertThat(PipelineRunParameters.forRetry(json)).contains("mavenProfiles").doesNotContain("autoDeploy");
+    }
 
     @Test
     void aPreviewedCommitIsPinnedIntoTheRunAndRecordedOnTheRow() {

@@ -97,7 +97,7 @@ public class SourcePreviewService {
     /** 完整 commit sha：钉住值只接受这一种形状（短 sha 在预览里给，不能当 pin 用）。 */
     private static final Pattern FULL_SHA = Pattern.compile("^[0-9a-f]{40}$");
 
-    /** 找基线时最多看最近多少次成功运行（足够覆盖「上一次真正跑成功的那条」）。 */
+    /** 在最近的成功运行中寻找同节点、仓库和分支或标签的基线。 */
     private static final int RECENT_RUNS = 20;
 
     private final CredentialService credentials;
@@ -130,6 +130,38 @@ public class SourcePreviewService {
     }
 
     // ------------------------------------------------------------------ 对外
+
+    public record RemoteRefs(List<String> branches, List<String> tags) {
+    }
+
+    /** 只接受已鉴权流水线的画布。仓库和凭据都由节点决定，调用端只选择节点。 */
+    public RemoteRefs refs(String canvasJson, String nodeId, String tenantId) {
+        GitNode node = gitNodes(canvasJson).stream()
+                .filter(n -> StringUtils.hasText(nodeId) && nodeId.equals(n.nodeId()))
+                .findFirst()
+                .orElseThrow(() -> new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
+                        "流水线中找不到指定的 Git 节点"));
+        if (!StringUtils.hasText(node.repo())) {
+            throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "这个节点没有填仓库地址");
+        }
+        CredentialsProvider cred = credentialsFor(node.connectionId(), tenantId);
+        Map<String, Ref> refs;
+        try {
+            refs = listRemote(normalizeRepo(node.repo()), cred);
+        } catch (Exception e) {
+            throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
+                    "读取分支和标签失败，请检查仓库连接或重试");
+        }
+        // git clone --branch 与预览均优先解析同名分支，不能把选不到的同名标签列给用户。
+        List<String> branches = refs.keySet().stream()
+                .filter(name -> name.startsWith(Constants.R_HEADS))
+                .map(name -> name.substring(Constants.R_HEADS.length())).sorted().toList();
+        List<String> tags = refs.keySet().stream()
+                .filter(name -> name.startsWith(Constants.R_TAGS) && !name.endsWith("^{}"))
+                .map(name -> name.substring(Constants.R_TAGS.length()))
+                .filter(name -> !refs.containsKey(Constants.R_HEADS + name)).sorted().toList();
+        return new RemoteRefs(branches, tags);
+    }
 
     /**
      * 触发前预览：逐个 git 节点解析「分支/标签 → 实际 commit」，**不下载对象**。
@@ -366,7 +398,7 @@ public class SourcePreviewService {
 
         // 轻的那一档到此为止：基线只能来自库里记录的上次成功运行（父提交要浅取才知道）
         if (!withDiff) {
-            Baseline base = baseline(pipelineId, node.nodeId(), null);
+            Baseline base = baseline(pipelineId, node, null);
             return PipelineSourceRefDTO.resolved(node.nodeId(), repo, node.revision(), kind, sha,
                     shortSha(sha), base.sha(), base.kind(), base.runName(), null);
         }
@@ -376,14 +408,14 @@ public class SourcePreviewService {
         try {
             session = new RepoSession(url, cred, timeoutSeconds);
         } catch (RuntimeException e) {
-            Baseline base = baseline(pipelineId, node.nodeId(), null);
+            Baseline base = baseline(pipelineId, node, null);
             return PipelineSourceRefDTO.resolved(node.nodeId(), repo, node.revision(), kind, sha,
                     shortSha(sha), base.sha(), base.kind(), base.runName(),
                     "创建临时仓库失败：" + messageOf(e));
         }
         try {
             CommitInfo info = session.readCommit(sha);
-            Baseline base = baseline(pipelineId, node.nodeId(), info == null ? null : info.parentSha());
+            Baseline base = baseline(pipelineId, node, info == null ? null : info.parentSha());
             DiffResult diff = null;
             String warning = info == null
                     ? "取不到提交信息（可能是不允许按 sha 浅取的仓库）" : null;
@@ -422,8 +454,7 @@ public class SourcePreviewService {
         return new UsernamePasswordCredentialsProvider(ref.username(), ref.secret());
     }
 
-    /** 分支/标签 → 实际 commit。默认分支取 {@code HEAD}；优先 heads，其次 tags（与 git clone --branch 同序）。 */
-    private Resolved resolveRef(String url, String revision, CredentialsProvider cred) throws Exception {
+    private Map<String, Ref> listRemote(String url, CredentialsProvider cred) throws Exception {
         LsRemoteCommand cmd = Git.lsRemoteRepository()
                 .setRemote(url)
                 // ⚠️ **不要** setHeads/setTags：那会把返回的 ref 过滤成只有 heads/tags，
@@ -433,8 +464,12 @@ public class SourcePreviewService {
         if (cred != null) {
             cmd.setCredentialsProvider(cred);
         }
-        Map<String, Ref> refs = cmd.callAsMap();
+        return cmd.callAsMap();
+    }
 
+    /** 分支/标签 → 实际 commit。默认分支取 {@code HEAD}；优先 heads，其次 tags（与 git clone --branch 同序）。 */
+    private Resolved resolveRef(String url, String revision, CredentialsProvider cred) throws Exception {
+        Map<String, Ref> refs = listRemote(url, cred);
         if (!StringUtils.hasText(revision)) {
             Ref head = refs.get("HEAD");
             if (head == null) {
@@ -463,10 +498,10 @@ public class SourcePreviewService {
     // ------------------------------------------------------------------ 基线
 
     /**
-     * 对比基线：**最近一次成功运行**里同一个 git 节点的 sha；没有则退回父提交
+     * 对比基线取同节点、同仓库、同分支或标签的最近一次成功提交，没有则退回父提交
      * （「最后一个提交改了什么」）。两者都没有就 {@code none}。
      */
-    private Baseline baseline(String pipelineId, String nodeId, String parentSha) {
+    private Baseline baseline(String pipelineId, GitNode node, String parentSha) {
         if (StringUtils.hasText(pipelineId)) {
             List<PlatformPipelineRun> recent;
             try {
@@ -476,8 +511,8 @@ public class SourcePreviewService {
                 recent = List.of();
             }
             for (PlatformPipelineRun run : recent) {
-                String sha = shaOfNode(run.getSourceJson(), nodeId);
-                if (StringUtils.hasText(sha)) {
+                String sha = shaOfNode(run.getSourceJson(), node);
+                if (isFullSha(sha)) {
                     return new Baseline(sha, "last-success", run.getRunName());
                 }
             }
@@ -488,8 +523,8 @@ public class SourcePreviewService {
         return new Baseline(null, "none", null);
     }
 
-    /** {@code source_json} 里某个节点的 sha；解析不了就当没有（老数据/手工改过）。 */
-    static String shaOfNode(String sourceJson, String nodeId) {
+    /** 钉住的提交 kind 为 pinned，仍保留实际请求的 revision。缺少仓库信息的历史记录不作为基线。 */
+    private static String shaOfNode(String sourceJson, GitNode node) {
         if (!StringUtils.hasText(sourceJson)) {
             return null;
         }
@@ -499,7 +534,9 @@ public class SourcePreviewService {
                 return null;
             }
             for (JsonNode n : arr) {
-                if (nodeId.equals(n.path("nodeId").asString(null))) {
+                if (node.nodeId().equals(n.path("nodeId").asString(null))
+                        && normalizeRepo(node.repo()).equals(normalizeRepo(n.path("repo").asString("")))
+                        && node.revision().trim().equals(n.path("revision").asString("").trim())) {
                     return n.path("sha").asString(null);
                 }
             }

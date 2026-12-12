@@ -32,6 +32,7 @@ import YamlBlock from '@/components/YamlBlock.vue'
 import PipelineNodeVue from '@/components/pipeline/PipelineNodeVue.vue'
 import PipelineSourceFiles from '@/components/pipeline/PipelineSourceFiles.vue'
 import PipelineArtifacts from '@/components/pipeline/PipelineArtifacts.vue'
+import { deployLabels, deploymentActive, runSummary, savedParameters } from '@/components/pipeline/runParameters'
 import { baseText, refText, repoShort } from '@/components/pipeline/sourceRefText'
 
 const route = useRoute()
@@ -78,6 +79,13 @@ const canLogs = computed(() => perm.has(apiCodes.pipelineLogs))
 /** 删除要的是**改流水线**那个码（后端 `/pipeline/run/delete` 用的就是它） */
 const canManage = computed(() => perm.has(apiCodes.pipelineManage))
 const isRunning = computed(() => run.value?.status === 'RUNNING')
+const deployTarget = computed(() => {
+  try {
+    return run.value && savedParameters(run.value).autoDeploy
+  } catch {
+    return null
+  }
+})
 /** 日志面板此刻正在"跟着走"（服务端说能增量 + 运行还没结束）—— 标题上给个提示 */
 const logFollowing = computed(() => logLive.value && isRunning.value)
 
@@ -364,6 +372,7 @@ const dag = computed<{ nodes: Node[]; edges: Edge[] }>(() => {
         nodeType: n.type,
         name: n.name ?? '',
         config: n.config,
+        runSummary: runCanvas.value ? runSummary(n) : undefined,
         // 收尾标记在运行详情里也要看得出来（它与节点状态无关，是画布属性）
         finallyTask: n.finallyTask === true,
         status: maskedSet.value.has(n.id)
@@ -569,7 +578,7 @@ async function init(): Promise<void> {
   if (id && !run.value?.canvasJson) {
     pipeline.value = await pipelineApi.get(id).catch(() => null)
   }
-  if (isRunning.value) startPolling()
+  if (isRunning.value || deploymentActive(run.value)) startPolling()
   // ⚠️ 这里**不再预拉日志**：日志按节点看，而"看哪个节点"由用户点（下面那排 tab 已经去掉）
 }
 
@@ -642,22 +651,30 @@ async function tick(): Promise<void> {
 
 async function refreshRunning(): Promise<void> {
   const r = run.value
-  if (!r || r.status !== 'RUNNING') {
+  if (!r || (r.status !== 'RUNNING' && !deploymentActive(r))) {
     stopPolling()
     return
   }
   try {
+    if (r.status !== 'RUNNING') {
+      // 构建归档后只刷新部署结果，不再向集群查询节点或日志。
+      const fresh = await pipelineApi.runGet(r.runName)
+      if (run.value !== r) return
+      run.value = fresh
+      if (!deploymentActive(fresh)) stopPolling()
+      return
+    }
     const [steps, fresh] = await Promise.all([
       pipelineApi.runSteps(r.runName, effectiveTenantId.value),
       pipelineApi.runGet(r.runName),
     ])
-    if (run.value?.runName !== r.runName) return // 期间换了运行 → 丢弃
+    if (run.value !== r) return // 期间换了运行或已有更新的一轮结果
     liveSteps.value = steps ?? []
     if (fresh) run.value = fresh
     if (run.value?.status !== 'RUNNING') {
       // 归档了：现抓的落点已经没了（Pod 被删），状态改由 stepsJson 提供
       liveSteps.value = []
-      stopPolling()
+      if (!deploymentActive(run.value)) stopPolling()
       // 运行刚终结 → 服务端现在能给出重试计划了
       void loadPlan()
       // ⭐ 收尾：运行一结束就**整段重取**一次日志 —— 归档内容才是权威。
@@ -843,12 +860,23 @@ function jumpToLogBottom(): void {
       <el-button v-if="canRun && isRunning" type="danger" plain @click="cancel">取消</el-button>
       <el-button @click="openYaml">渲染出的 YAML</el-button>
       <!-- 删除：**已结束**的运行才给（还在跑的先取消 —— 后端也拒） -->
-      <el-button v-if="canManage && !isRunning" type="danger" plain @click="removeRun">删除</el-button>
+      <el-button v-if="canManage && !isRunning" type="danger" plain :disabled="deploymentActive(run)" @click="removeRun">删除</el-button>
     </div>
 
     <div v-if="!run && !loading" class="dim empty">没有这条运行（运行名：{{ runName || '（空）' }}）</div>
 
     <template v-if="run">
+      <div v-if="run.deployStatus" class="bar">
+        <b>自动部署</b>
+        <el-tag :type="tagType(run.deployStatus)">{{ deployLabels[run.deployStatus] }}</el-tag>
+        <span v-if="deployTarget">{{ deployTarget.nodeId }} → {{ deployTarget.serviceKey }}</span>
+        <span v-if="run.deployExecutionId" class="dim">发布执行 #{{ run.deployExecutionId }}</span>
+        <span v-if="run.deployMessage">{{ run.deployMessage }}</span>
+        <el-button v-if="deployTarget && perm.has(apiCodes.applicationRead)" link type="primary"
+                   @click="router.push({ name: 'application-detail', params: { id: deployTarget.appId } })">
+          查看应用
+        </el-button>
+      </div>
       <PipelineArtifacts v-if="run.artifactsJson" :key="run.id" :run="run" />
       <!-- ⚠️ 失败原因必须显眼：Tekton 顶层只会给一句 Failed（统计口径），
            真正的报错是后端从**失败那个节点**的 TaskRun 上带下来的原话 -->

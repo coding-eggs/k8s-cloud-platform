@@ -18,6 +18,12 @@ public interface PlatformPipelineRunMapper {
     /** 归档时写状态与耗时。**只写这几列** —— run_name 与 pipeline_id 是身份，不在这里改 */
     int update(PlatformPipelineRun r);
 
+    List<PlatformPipelineRun> listPendingDeployments();
+
+    int updateDeployment(@Param("id") String id, @Param("expected") String expected,
+                         @Param("status") String status, @Param("message") String message,
+                         @Param("executionId") Long executionId);
+
     int deleteById(@Param("id") String id);
 
     boolean hasWorkspaceReference(@Param("clusterId") String clusterId,

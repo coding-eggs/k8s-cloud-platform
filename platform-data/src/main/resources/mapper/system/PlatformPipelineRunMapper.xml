@@ -9,6 +9,10 @@
     <result column="namespace"       jdbcType="VARCHAR"     property="namespace" />
     <result column="canvas_json"     jdbcType="LONGVARCHAR" property="canvasJson" />
     <result column="source_json"     jdbcType="LONGVARCHAR" property="sourceJson" />
+    <result column="parameters_json" jdbcType="LONGVARCHAR" property="parametersJson" />
+    <result column="deploy_status" jdbcType="VARCHAR" property="deployStatus" />
+    <result column="deploy_message" jdbcType="VARCHAR" property="deployMessage" />
+    <result column="deploy_execution_id" jdbcType="BIGINT" property="deployExecutionId" />
     <result column="artifacts_json"  jdbcType="LONGVARCHAR" property="artifactsJson" />
     <result column="tenant_id"       jdbcType="VARCHAR"     property="tenantId" />
     <result column="run_name"        jdbcType="VARCHAR"     property="runName" />
@@ -32,7 +36,7 @@
     id, pipeline_id, cluster_id, namespace, canvas_json, run_name, status, reason, triggered_by,
     start_time, completion_time, steps_json, run_yaml, created_at,
     parent_run_id, attempt_no, retry_from_node, masked_nodes_json, reused_nodes_json, workspace_pvc,
-    source_json, artifacts_json, tenant_id
+    source_json, artifacts_json, tenant_id, parameters_json, deploy_status, deploy_message, deploy_execution_id
   </sql>
 
   <!-- 列表用：**不带 canvas_json / run_yaml 两个大字段** —— 一次历史几十条，
@@ -40,21 +44,22 @@
        重试的两个 JSON 大字段同理不进列表；attempt_no/parent_run_id 要进（「第 N 次」徽标）。 -->
   <sql id="List_Column_List">
     id, pipeline_id, cluster_id, namespace, run_name, status, reason, triggered_by,
-    start_time, completion_time, steps_json, created_at, parent_run_id, attempt_no
+    start_time, completion_time, steps_json, created_at, parent_run_id, attempt_no, deploy_status
   </sql>
 
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformPipelineRun">
     insert into platform_pipeline_run
       (id, pipeline_id, cluster_id, namespace, canvas_json, run_name, status, reason, triggered_by,
        parent_run_id, attempt_no, retry_from_node, masked_nodes_json, reused_nodes_json, workspace_pvc,
-       source_json, tenant_id)
+       source_json, tenant_id, parameters_json, deploy_status)
     values (#{id,jdbcType=VARCHAR}, #{pipelineId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
       #{namespace,jdbcType=VARCHAR}, #{canvasJson,jdbcType=LONGVARCHAR}, #{runName,jdbcType=VARCHAR},
       #{status,jdbcType=VARCHAR}, #{reason,jdbcType=VARCHAR}, #{triggeredBy,jdbcType=VARCHAR},
       #{parentRunId,jdbcType=VARCHAR}, #{attemptNo,jdbcType=INTEGER},
       #{retryFromNode,jdbcType=VARCHAR}, #{maskedNodesJson,jdbcType=LONGVARCHAR},
       #{reusedNodesJson,jdbcType=LONGVARCHAR}, #{workspacePvc,jdbcType=VARCHAR},
-      #{sourceJson,jdbcType=LONGVARCHAR}, #{tenantId,jdbcType=VARCHAR})
+      #{sourceJson,jdbcType=LONGVARCHAR}, #{tenantId,jdbcType=VARCHAR},
+      #{parametersJson,jdbcType=LONGVARCHAR}, #{deployStatus,jdbcType=VARCHAR})
   </insert>
 
   <!-- 归档回写：只写结果列。run_name / pipeline_id / cluster_id / namespace / canvas_json
@@ -69,6 +74,27 @@
         artifacts_json = #{artifactsJson,jdbcType=LONGVARCHAR},
         run_yaml = #{runYaml,jdbcType=LONGVARCHAR}
     where id = #{id,jdbcType=VARCHAR}
+  </update>
+
+  <select id="listPendingDeployments" resultMap="BaseResultMap" useCache="false">
+    select id, run_name, status, deploy_status, deploy_execution_id
+    from platform_pipeline_run r
+    where status &lt;&gt; 'RUNNING' and (
+      deploy_status in ('WAITING', 'DEPLOYING')
+      <!-- 手动继续沿用同一执行号。续跑也可能在两次扫描之间已经成功。 -->
+      or (deploy_status = 'FAILED' and deploy_execution_id is not null and exists (
+        select 1 from platform_app_execution e
+        where e.id = r.deploy_execution_id and e.status in ('PENDING', 'RUNNING', 'SUCCESS')
+      ))
+    )
+    order by created_at, id
+  </select>
+
+  <update id="updateDeployment">
+    update platform_pipeline_run
+    set deploy_status = #{status}, deploy_message = #{message,jdbcType=VARCHAR},
+        deploy_execution_id = #{executionId,jdbcType=BIGINT}
+    where id = #{id} and deploy_status = #{expected}
   </update>
 
   <delete id="deleteById">
@@ -161,6 +187,7 @@
     select <include refid="List_Column_List" />
     from platform_pipeline_run
     where completion_time is not null
+      and (deploy_status is null or deploy_status not in ('WAITING', 'DEPLOYING'))
       and completion_time &lt; #{cutoff,jdbcType=VARCHAR}
   </select>
 

@@ -749,6 +749,31 @@ class BuiltinNodesTest {
     }
 
     /** 一个 step 的环境变量（key → value）—— 断言代理这类东西比逐个 find 清楚。 */
+    @Test
+    void mavenDefaultsCanBeOverriddenWithoutRewritingCustomScripts() {
+        var java = new JavaBuildNode();
+        var defaults = java.render(ctx("java", Map.of()));
+        assertThat(defaults.steps().getFirst().getScript()).endsWith("mvn -B -DskipTests package");
+        var configured = java.render(ctx("java", Map.of("skipTests", "false", "mavenProfile", "dev,local")));
+        assertThat(configured.steps().getFirst().getScript())
+                .contains("mvn -B", "-P", "package").doesNotContain("-DskipTests");
+        assertThat(envOf(configured)).containsEntry("MAVEN_PROFILE", "dev,local");
+
+        String script = "echo build\nmvn -Pprod -Dmaven.test.skip=true clean package";
+        var fixed = java.render(ctx("java", Map.of("command", script, "skipTests", "false", "mavenProfile", "dev")));
+        assertThat(fixed.steps().getFirst().getScript()).endsWith(script);
+        assertThat(envOf(fixed)).doesNotContainKeys("SKIP_TESTS", "MAVEN_PROFILE");
+
+        String custom = "mvn -P${MAVEN_PROFILE} -DskipTests=${SKIP_TESTS} package";
+        var explicit = java.render(ctx("java", Map.of("command", custom, "mavenProfile", "it", "skipTests", "true")));
+        assertThat(explicit.steps().getFirst().getScript()).endsWith(custom);
+        assertThat(envOf(explicit)).containsEntry("SKIP_TESTS", "true").containsEntry("MAVEN_PROFILE", "it");
+        assertThat(envOf(java.render(ctx("java", Map.of("command", custom)))))
+                .containsEntry("SKIP_TESTS", "false");
+        assertThatThrownBy(() -> java.render(ctx("java", Map.of("mavenProfile", "dev -X"))))
+                .isInstanceOf(CloudPlatformException.class);
+    }
+
     private static Map<String, String> envOf(RenderedStep rendered) {
         return rendered.steps().get(0).getEnv().stream()
                 .collect(java.util.stream.Collectors.toMap(

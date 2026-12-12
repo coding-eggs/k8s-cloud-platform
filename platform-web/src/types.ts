@@ -2668,8 +2668,32 @@ export interface Pipeline {
   updatedAt?: string | null
 }
 
+export interface PipelineRemoteRefs {
+  branches: string[]
+  tags: string[]
+}
+
+export interface PipelineDeployTarget {
+  nodeId: string
+  appId: string
+  serviceKey: string
+}
+
+/** 键为画布节点 id。缺省沿用节点配置，显式空 revision 选择仓库默认分支。 */
+export interface PipelineRunParameters {
+  revisionOverrides?: Record<string, string>
+  mavenProfiles?: Record<string, string>
+  skipTests?: Record<string, boolean>
+  imageTags?: Record<string, string>
+  autoDeploy?: PipelineDeployTarget
+}
+
 /** 一次运行。**归档后集群对象就没了，库是运行历史的唯一来源**。 */
 export interface PipelineRun {
+  parametersJson?: string | null
+  deployStatus?: 'WAITING' | 'DEPLOYING' | 'SUCCEEDED' | 'FAILED' | 'SKIPPED' | null
+  deployMessage?: string | null
+  deployExecutionId?: number | null
   artifactsJson?: string | null
   tenantId?: string | null
   id: string
@@ -2731,7 +2755,7 @@ export interface PipelineSourceRef {
   subject?: string | null
   author?: string | null
   committedAt?: string | null
-  /** 对比基线：最近一次成功运行同节点的 sha，没有则为父提交 */
+  /** 对比基线：同一节点、仓库、分支或标签最近一次成功运行的 sha，没有则为父提交 */
   baseSha?: string | null
   /** last-success / parent / none */
   baseKind?: string | null

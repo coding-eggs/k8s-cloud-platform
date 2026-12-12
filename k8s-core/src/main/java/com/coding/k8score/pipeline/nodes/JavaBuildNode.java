@@ -1,12 +1,16 @@
 package com.coding.k8score.pipeline.nodes;
 
+import com.coding.common.models.pipeline.MavenBuildParameters;
 import com.coding.k8score.pipeline.NodeContext;
+import com.coding.k8score.pipeline.NodeField;
+import io.fabric8.kubernetes.api.model.EnvVar;
 import com.coding.k8score.pipeline.PipelineBaseImages;
 import com.coding.k8score.pipeline.NodeSchema;
 import com.coding.k8score.pipeline.PipelineNode;
 import com.coding.k8score.pipeline.RenderedStep;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -59,12 +63,34 @@ public class JavaBuildNode implements PipelineNode {
                 "写完整的 Maven 命令，开头的 mvn 不能省。例：\n"
                         + "  mvn -B -DskipTests package（打 jar，跳过测试）\n"
                         + "  mvn -B clean verify（跑完整校验）\n"
-                        + "只写后面的参数（如 clean package）会被当命令去执行 —— 报 clean: not found。",
-                List.of());
+                        + "运行时参数示例：mvn -B -P${MAVEN_PROFILE} -DskipTests=${SKIP_TESTS} package。\n"
+                        + "自定义脚本原样执行，只开放显式引用的变量。",
+                List.of(NodeField.advancedText("mavenProfile", "默认 Maven Profile",
+                                "多个用英文逗号分隔。命令引用了 ${MAVEN_PROFILE} 时，必须在此处或运行时提供。"),
+                        new NodeField("skipTests", "默认跳过测试", NodeField.FieldType.SELECT,
+                                false, null, "默认命令跳过测试，自定义命令中的 ${SKIP_TESTS} 默认是 false。",
+                                "", List.of(new NodeField.Option("", "跟随命令默认值"),
+                                        new NodeField.Option("true", "跳过测试"),
+                                        new NodeField.Option("false", "不跳过测试")), true)));
     }
 
     @Override
     public RenderedStep render(NodeContext ctx) {
-        return BuildStep.render(ctx, DEFAULT_IMAGE, DEFAULT_COMMAND, List.of());
+        String command = ctx.value("command");
+        String profile = ctx.value("mavenProfile");
+        String skip = ctx.value("skipTests");
+        List<EnvVar> env = new ArrayList<>();
+        if (MavenBuildParameters.allowsProfile(command) && !profile.isEmpty()) {
+            MavenBuildParameters.validateProfile(profile);
+            env.add(BuildStep.env("MAVEN_PROFILE", profile));
+        }
+        String defaultCommand = DEFAULT_COMMAND;
+        if (command.isEmpty()) {
+            defaultCommand = "mvn -B" + ("false".equals(skip) ? "" : " -DskipTests")
+                    + (profile.isEmpty() ? "" : " -P\"${MAVEN_PROFILE}\"") + " package";
+        } else if (MavenBuildParameters.allowsSkipTests(command)) {
+            env.add(BuildStep.env("SKIP_TESTS", Boolean.toString("true".equals(skip))));
+        }
+        return BuildStep.render(ctx, DEFAULT_IMAGE, defaultCommand, env);
     }
 }

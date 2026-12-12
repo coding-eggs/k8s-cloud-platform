@@ -60,6 +60,8 @@ import type {
   PipelineConnection,
   PipelineNodeType,
   PipelineRun,
+  PipelineRemoteRefs,
+  PipelineRunParameters,
   PipelineRunLog,
   PipelineRetryPlan,
   PipelineRetryWorkspaces,
@@ -1041,6 +1043,8 @@ export const pipelineApi = {
   gitConnections: () => http.post<never, PipelineConnection[]>('/pipeline/git-connections'),
   /** 同上，但面向**镜像节点**（排除 git）—— 少了它，镜像节点只能手打连接 id */
   registryConnections: () => http.post<never, PipelineConnection[]>('/pipeline/registry-connections'),
+  remoteRefs: (id: string, nodeId: string, tenantId?: string) =>
+    http.post<never, PipelineRemoteRefs>('/pipeline/run/refs', { id, nodeId, tenantId }, { timeout: 45_000 }),
 
   /**
    * ⚠️ 下面几个端点里有**一半要走到 k8s-server**（触发 / 取消 / 节点落点 / 日志 / YAML），
@@ -1055,9 +1059,9 @@ export const pipelineApi = {
    * 单个节点解析失败不会整体报错 —— 该节点带 `error` 返回，运行照旧可走。
    */
   previewSource: (pipelineId: string, tenantId?: string, maskedNodeIds?: string[],
-                  withDiff?: boolean) =>
+                  withDiff?: boolean, parameters?: Pick<PipelineRunParameters, 'revisionOverrides'>) =>
     http.post<never, PipelineSourceRef[]>('/pipeline/run/preview',
-      { id: pipelineId, tenantId, maskedNodeIds, withDiff },
+      { id: pipelineId, tenantId, maskedNodeIds, withDiff, parameters },
       // 轻档是并行的、每个节点 30s 上限 —— 45s 还没回就是真出问题了，
       // 不该让用户对着默认的 120s 超时干等。重档要下整棵树，留足时间。
       { timeout: withDiff ? 120_000 : 45_000 }),
@@ -1093,9 +1097,9 @@ export const pipelineApi = {
    *                   这次按这些 sha 构建，取不到即失败 —— 不会悄悄换成仓库当前的 tip。
    */
   run: (pipelineId: string, tenantId?: string, maskedNodeIds?: string[],
-        pinnedShas?: Record<string, string>) =>
+        pinnedShas?: Record<string, string>, parameters?: PipelineRunParameters) =>
     http.post<never, string>('/pipeline/run',
-      { id: pipelineId, tenantId, maskedNodeIds, pinnedShas }),
+      { id: pipelineId, tenantId, maskedNodeIds, pinnedShas, parameters }),
   /** 重试计划（只读）：前端据此决定哪些节点有「重试」按钮 */
   retryPlan: (runName: string, tenantId?: string) =>
     http.post<never, PipelineRetryPlan>('/pipeline/run/retry/plan', { runName, tenantId }),
