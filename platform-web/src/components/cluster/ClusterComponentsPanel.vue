@@ -1601,7 +1601,8 @@ function copyImage(text: string): void {
       </div>
       <template v-if="editingGpu && gpuRow">
         <div class="cc-section-title">集群预检</div>
-        <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version" />
+        <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
+                                   :toolkit-enabled="applyDialog.values['toolkit.enabled']" />
       </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->
       <template v-for="g in genericGroups" :key="g">
@@ -1720,7 +1721,7 @@ function copyImage(text: string): void {
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
             <div v-if="gpuHostToolkit && f.key === 'toolkit.enabled'" class="cc-form-hint">
-              {{ applyDialog.values[f.key] ? '上次启用了自动配置。请核对各池的预装环境后手动关闭，再提交变更。' : '由节点维护方配置 Toolkit。' }}
+              {{ applyDialog.values[f.key] ? '请确认各目标节点已预装 Toolkit，再关闭此开关。' : '接入 GPU 节点前，请确认节点已安装 Toolkit 并配置好容器运行时。' }}
             </div>
             <div v-else-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
@@ -1735,7 +1736,10 @@ function copyImage(text: string): void {
         <span class="cc-form-label">安装条件确认</span>
         <div class="cc-form-control">
           <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对目标节点池的镜像基线、驱动及 Toolkit 维护方</el-checkbox>
-          <div class="cc-form-hint">请确认命名空间允许特权组件，并核对各节点池的运行时配置。启用 Toolkit 可能触发运行时重载。</div>
+          <div class="cc-form-hint">
+            请确认命名空间允许特权组件，并核对各节点池的运行时配置。
+            <span v-if="applyDialog.values['toolkit.enabled']">启用 Toolkit 自动配置可能触发运行时重载。</span>
+          </div>
         </div>
       </div>
       <div v-if="applyDialog.showCalico" class="cc-section-title">网络（Calico）</div>

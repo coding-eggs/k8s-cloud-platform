@@ -4,7 +4,20 @@ import type { GpuOperatorPreflight, K8sComponentStatus } from '@/types'
 import { gpuState } from '@/utils/gpu'
 import { gpuHelmBlock, ownershipLabels } from '@/utils/gpuOperator'
 
-const props = defineProps<{ row: K8sComponentStatus; targetVersion?: string }>()
+const props = withDefaults(defineProps<{
+  row: K8sComponentStatus
+  targetVersion?: string
+  toolkitEnabled?: boolean
+}>(), { toolkitEnabled: undefined })
+
+const hostToolkitHint = computed(() => {
+  // 表单以当前开关为准，独立预检只展示上次保存的值或默认策略。
+  const enabled = props.toolkitEnabled ?? props.row.editableFields?.find(f => f.key === 'toolkit.enabled')?.currentValue
+  if (enabled === true) return '上次启用了 Toolkit 自动配置。编辑或升级时，请在提交前关闭此项。'
+  if (enabled === false) return '已关闭 Toolkit 自动配置，由节点维护方管理。'
+  return 'Toolkit 自动配置默认关闭，由节点维护方管理。'
+})
+
 const probe = computed(() => props.row.gpuPreflight)
 const version = computed(() => props.targetVersion || props.row.availableVersions?.[0])
 const docs = computed(() => {
@@ -53,7 +66,8 @@ const runtimeGroups = computed(() => {
         <div v-if="runtimeGroups.has('Docker')">Docker 未列入此版本的运行时验证矩阵。接入 GPU 前请先核对节点运行时，或复用外部 GPU 能力。</div>
         <div v-else-if="runtimeGroups.size > 1">不同运行时共用一套 Helm 配置，无法统一配置 Toolkit。</div>
         <div v-else>{{ runtimeGroups.size ? '节点系统或运行时尚未确认兼容。' : '当前没有待配置的 GPU 节点。' }}</div>
-        请关闭 Toolkit 自动配置。各节点池自行维护 Toolkit，运行时统一后可重新探测。
+        {{ hostToolkitHint }}
+        <span v-if="runtimeGroups.size > 1">统一各节点池的运行时后，可重新探测。</span>
       </div>
       <div v-else-if="row.gpuToolkitMode === 'CRIO'">CRI-O 使用 Operator 默认配置。请核对发行版、CDI 和 Toolkit 维护方式。</div>
       <div v-else-if="row.gpuToolkitMode === 'CONTAINERD'">containerd 路径为预设值或上次安装值，请核对节点上的实际路径。</div>
