@@ -1,6 +1,7 @@
 package com.coding.data.mapper.system;
 
 import java.util.Collection;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.StatusCount;
 import com.coding.data.models.system.PlatformPipeline;
 import org.apache.ibatis.annotations.Param;
@@ -38,10 +39,20 @@ public interface PlatformPipelineMapper {
      *
      * <p>⚠️ **不能只按命名空间名查**：不同集群可以有同名命名空间，按名字查会把别的集群的流水线带出来。
      */
-    List<PlatformPipeline> listByPairs(@Param("pairs") List<com.coding.data.models.auth.PlatformTenantNamespace> pairs);
+    List<PlatformPipeline> listByPairs(@Param("pairs") List<PlatformTenantNamespace> pairs);
 
     /** 平台侧（无租户帽、未指定位置）看全部 */
     List<PlatformPipeline> listAll();
+
+    record Activity(String id, long runningCount, long waitingDeployCount, long deployingCount, String activeRunName) {}
+
+    /** 只读活跃运行的聚合。位置对为 null 表示平台全量，空集合无结果。 */
+    List<Activity> listActivity(@Param("pairs") List<PlatformTenantNamespace> pairs);
+
+    record LatestBuild(String id, String sourceJson, String canvasJson, String maskedNodesJson) {}
+
+    /** 按已校验可见的流水线 ID 批量查最近一次运行，不限运行状态。没有运行记录的流水线不返回。 */
+    List<LatestBuild> listLatestBuilds(@Param("ids") List<String> ids);
 
     /** 概览计数；clusterId 为 null = 全部集群，namespaces 为 null = 不限、空集合 = 无结果 */
     List<StatusCount> countLatestRunStatus(@Param("clusterId") String clusterId,

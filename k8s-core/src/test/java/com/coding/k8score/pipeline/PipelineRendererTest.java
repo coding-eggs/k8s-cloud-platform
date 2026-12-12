@@ -98,6 +98,8 @@ class PipelineRendererTest {
 
         assertThat(spec.getTasks()).hasSize(1);
         assertThat(spec.getTasks().get(0).getName()).isEqualTo("n1");
+        assertThat(spec.getTasks().getFirst().getTaskSpec().getResults()).singleElement()
+                .satisfies(result -> assertThat(result.getName()).isEqualTo("git-commit"));
     }
 
     @Test

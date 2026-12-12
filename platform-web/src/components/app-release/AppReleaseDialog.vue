@@ -15,7 +15,7 @@ import { appReleaseApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import AppTagInput from './AppTagInput.vue'
 import type { AppReleasePreview, AppServiceRow } from '@/types'
-import { errMsg, imageTag, tagLabel } from './releaseUtil'
+import { errMsg, imageTag, releaseCommits, tagLabel } from './releaseUtil'
 import { APP_SETTINGS_KEY } from './appFeatures'
 
 const props = defineProps<{
@@ -133,6 +133,7 @@ async function refreshPreview(): Promise<void> {
 }
 
 const requiredKeys = computed(() => preview.value?.requiredKeys ?? [])
+const commits = computed(() => releaseCommits(preview.value))
 const problems = computed(() => preview.value?.problems ?? [])
 const warnings = computed(() => preview.value?.warnings ?? [])
 const canConfirm = computed(() =>
@@ -178,7 +179,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="发布" width="760px" class="app-rel-dlg" destroy-on-close>
+  <el-dialog v-model="visible" title="发布" width="min(760px, 96vw)" class="app-rel-dlg" destroy-on-close>
     <div class="app-rel-dlg__lead">勾选本次要发布的服务。没勾选的服务不会被重启；只想发新版本时，直接改 tag 即可。</div>
 
     <el-table :data="services" size="small" row-key="key">
@@ -223,7 +224,7 @@ async function submit(): Promise<void> {
           <el-link
             v-if="artifact?.serviceKey !== row.key && !isDeleted(row) && row.newTag && (tags[row.key] ?? '').trim() !== row.newTagRef"
             type="warning"
-            :underline="false"
+            underline="never"
             class="app-rel-dlg__newtag"
             :disabled="!row.newTagRef"
             @click="row.newTagRef && setTag(row.key, row.newTagRef)"
@@ -287,8 +288,21 @@ async function submit(): Promise<void> {
     </div>
 
     <el-form label-position="top" class="app-rel-dlg__note" @submit.prevent>
-      <el-form-item label="发布说明（可选）">
-        <el-input v-model="note" type="textarea" :rows="2" maxlength="200" show-word-limit placeholder="如：修复下单超时" />
+      <template v-if="commits.length">
+        <div class="app-rel-dlg__heading">
+          <b>Git 提交说明</b>
+          <span class="app-rel-dlg__muted">发布时自动写入发布记录</span>
+        </div>
+        <div class="app-rel-dlg__commits" role="region" aria-label="Git 提交说明" tabindex="0">
+          <div v-for="(commit, index) in commits" :key="commit.sha + index" class="app-rel-dlg__commit">
+            <code :title="commit.sha">{{ commit.shortSha }}</code>
+            <span>{{ commit.message }}</span>
+          </div>
+        </div>
+      </template>
+      <el-form-item :label="commits.length ? '补充说明（可选）' : '发布说明（可选）'">
+        <el-input v-model="note" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
+                  maxlength="512" show-word-limit placeholder="可填写发布原因、影响范围或验证事项" />
       </el-form-item>
     </el-form>
 
@@ -319,5 +333,26 @@ async function submit(): Promise<void> {
 .app-rel-dlg .app-rel-dlg__obj.is-add { color: var(--el-color-success); }
 .app-rel-dlg .app-rel-dlg__obj.is-del { color: var(--el-color-danger); }
 .app-rel-dlg .app-rel-dlg__note { margin-top: 12px; }
+.app-rel-dlg .app-rel-dlg__heading { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+.app-rel-dlg .app-rel-dlg__commits {
+  margin: 8px 0 12px;
+  padding: 0 12px;
+  max-height: min(28vh, 240px);
+  overflow: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+.app-rel-dlg .app-rel-dlg__commit {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.app-rel-dlg .app-rel-dlg__commit + .app-rel-dlg__commit { border-top: 1px solid var(--el-border-color-lighter); }
+.app-rel-dlg .app-rel-dlg__commit code { color: var(--el-color-primary); }
+.app-rel-dlg .app-rel-dlg__commit span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .app-rel-dlg .is-edited .el-input__wrapper { box-shadow: 0 0 0 1px var(--el-color-warning) inset; }
 </style>

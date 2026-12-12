@@ -20,6 +20,8 @@ import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.services.CredentialService;
 import com.coding.platformapi.services.PipelineCapabilityService;
 import com.coding.platformapi.services.PipelineRunService;
+import com.coding.platformapi.services.PipelineRunParameters;
+import com.coding.platformapi.services.SourcePreviewService;
 import com.coding.platformapi.services.PipelineService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -78,7 +80,8 @@ public class PipelineController {
     }
 
     @PostMapping("/list")
-    @Operation(summary = "流水线列表", description = "命名空间级；租户帽态下必须持有该命名空间的分配行")
+    @Operation(summary = "流水线列表", description = "按可见的集群和命名空间返回流水线、上次构建分支和各阶段任务数量。"
+            + "activityOnly=true 时仅返回有活动的流水线 ID、上次构建分支和活动统计。")
     public ResponseData<List<PipelineDTO>> list(@RequestBody PipelineDTO query) {
         return new ResponseData<>(pipelineService.list(query));
     }
@@ -196,11 +199,11 @@ public class PipelineController {
      *                   这次运行按这些 sha 构建，取不到就失败，不会悄悄换成仓库 tip。
      */
     public record RunRequest(String id, String tenantId, List<String> maskedNodeIds,
-                             java.util.Map<String, String> pinnedShas) {
+                             java.util.Map<String, String> pinnedShas, PipelineRunParameters parameters) {
 
         /** 老客户端（不带 pin）的兼容形态。 */
         public RunRequest(String id, String tenantId, List<String> maskedNodeIds) {
-            this(id, tenantId, maskedNodeIds, null);
+            this(id, tenantId, maskedNodeIds, null, null);
         }
     }
 
@@ -217,7 +220,17 @@ public class PipelineController {
                 new PipelineRunContext(pipeline.getClusterId(), pipeline.getNamespace(),
                         auth.effectiveTenantId(request.tenantId())),
                 request.maskedNodeIds() == null ? List.of() : request.maskedNodeIds(),
-                request.pinnedShas()));
+                request.pinnedShas(), request.parameters()));
+    }
+
+    public record RefsRequest(String id, String nodeId, String tenantId) { }
+
+    @PostMapping("/run/refs")
+    @Operation(summary = "查询已保存 Git 节点的远程分支和标签")
+    @Auditable(action = AuditAction.PIPELINE_PREVIEW_SOURCE, target = "#request.id")
+    public ResponseData<SourcePreviewService.RemoteRefs> refs(@RequestBody RefsRequest request) {
+        PipelineDTO pipeline = pipelineService.get(request.id());
+        return new ResponseData<>(runService.refs(pipeline.getCanvasJson(), request.nodeId()));
     }
 
     /**
@@ -230,7 +243,7 @@ public class PipelineController {
      *                 打开对话框时是 false —— 只 ls-remote，不下载对象
      */
     public record PreviewRequest(String id, String tenantId, List<String> maskedNodeIds,
-                                 Boolean withDiff) {
+                                 Boolean withDiff, PipelineRunParameters parameters) {
     }
 
     @PostMapping("/run/preview")
@@ -242,7 +255,7 @@ public class PipelineController {
             @RequestBody PreviewRequest request) {
         PipelineDTO pipeline = pipelineService.get(request.id());   // 顺带校验归属
         return new ResponseData<>(runService.preview(pipeline.getId(), pipeline.getCanvasJson(),
-                request.maskedNodeIds(), Boolean.TRUE.equals(request.withDiff())));
+                request.maskedNodeIds(), Boolean.TRUE.equals(request.withDiff()), request.parameters()));
     }
 
     /**

@@ -34,6 +34,7 @@ import io.fabric8.tekton.v1.TaskRun;
 import io.fabric8.tekton.v1.PipelineRunStatus;
 import io.fabric8.tekton.v1.TaskRunStatus;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import com.coding.common.models.pipeline.PipelineCacheStatusDTO;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
@@ -885,7 +886,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                 }
             }
             steps.add(new PipelineRunSnapshotDTO.StepLog(
-                    step.nodeName(), step.status(), log.toString(), truncated, size, step.artifact()));
+                    step.nodeName(), step.status(), log.toString(), truncated, size, step.artifact(), step.gitCommit()));
         }
 
         return new PipelineRunSnapshotDTO(
@@ -1064,15 +1065,19 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                         .toList();
         String image = null;
         String digest = null;
+        PipelineGitCommit gitCommit = null;
         if ("SUCCEEDED".equals(status) && st != null && st.getResults() != null) {
             for (var result : st.getResults()) {
-                if (result.getValue() == null) continue;
+                if (result == null || result.getValue() == null) continue;
+                if (PipelineGitCommit.RESULT_NAME.equals(result.getName())) {
+                    gitCommit = PipelineGitCommit.fromResult(result.getValue().getStringVal());
+                }
                 if ("image-ref".equals(result.getName())) image = result.getValue().getStringVal();
                 if ("image-digest".equals(result.getName())) digest = result.getValue().getStringVal();
             }
         }
         return new PipelineStepRefDTO(nodeName, status, podName, containers, messageOf(st),
-                PipelineImageArtifact.from(nodeName, image, digest));
+                PipelineImageArtifact.from(nodeName, image, digest), gitCommit);
     }
 
     private PipelineRun fetch(String namespace, String name) {

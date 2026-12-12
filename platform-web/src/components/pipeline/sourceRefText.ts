@@ -17,7 +17,7 @@ export function repoShort(repo: string): string {
 /** 分支/标签那一栏：默认分支与「已钉住」要说人话 */
 export function refText(s: PipelineSourceRef): string {
   if (s.kind === 'default') return '默认分支'
-  if (s.kind === 'pinned') return '已钉住的提交'
+  if (s.kind === 'pinned') return `${s.revision || '默认分支'} · 已锁定提交`
   if (s.kind === 'tag') return `标签 ${s.revision ?? ''}`
   return `分支 ${s.revision ?? ''}`
 }

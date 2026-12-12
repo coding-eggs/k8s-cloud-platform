@@ -52,8 +52,7 @@ import java.util.regex.Pattern;
  * </ol>
  *
  * <h2>⚠️ 本类不渲染</h2>
- * 它把**画布 JSON** 原样发给 k8s-server，渲染在那边（spec §7 的改定块）。
- * 它唯一要读懂画布的地方是**连接引用**：那些 id 必须逐条问过「被授权了吗」（spec §5.3）。
+ * 合并本次参数并裁剪画布后，交给 k8s-server 渲染。连接引用仍逐条授权。
  */
 @Slf4j
 @Service
@@ -85,6 +84,7 @@ public class PipelineRunService {
     private final NamespaceAccessGuard access;
     /** git 节点的源码解析（sha 预览 / 触发时落库）。 */
     private final SourcePreviewService sourcePreview;
+    private final PipelineAutoDeployService deployment;
     /**
      * 只用来取「**调用者是谁**」—— 连接授权按它判（见 {@link #resolveConnections}）。
      * K8s 侧的身份仍然用 {@code ctx.tenantId()}，两者不能混。
@@ -98,7 +98,9 @@ public class PipelineRunService {
                               NamespaceAccessGuard access,
                               SourcePreviewService sourcePreview,
                               com.coding.common.security.AuthContext auth,
-                              PipelineRunRecordWriter records) {
+                              PipelineRunRecordWriter records,
+                              @org.springframework.context.annotation.Lazy PipelineAutoDeployService deployment) {
+        this.deployment = deployment;
         this.records = records;
         this.runMapper = runMapper;
         this.logMapper = logMapper;
@@ -137,8 +139,16 @@ public class PipelineRunService {
      */
     public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
                       List<String> maskedNodeIds, Map<String, String> pinnedShas) {
+        return run(pipeline, user, ctx, maskedNodeIds, pinnedShas, null);
+    }
+
+    public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
+                      List<String> maskedNodeIds, Map<String, String> pinnedShas, PipelineRunParameters parameters) {
         String canvas = pipeline.getCanvasJson();
         Set<String> masked = PipelineCanvasMask.maskedClosure(canvas, maskedNodeIds);
+        if (parameters != null) {
+            canvas = parameters.apply(canvas, masked, false);
+        }
         // ⚠️ 落库的是**完整画布**（详情页要画全图）；发给 k8s-server 的是**裁剪后的子画布**。
         //    这两者从本批起有意不同，别以为写错了。
         String toRun = PipelineCanvasMask.trim(canvas, allBut(canvas, masked), null);
@@ -146,6 +156,10 @@ public class PipelineRunService {
         // 钉住的提交：**形状不对就拒**（不会静默丢掉一个用户以为生效的 pin）；
         // 不在本次要跑的画布里的节点（被屏蔽）直接忽略。
         Map<String, String> pins = sanitizePins(toRun, pinnedShas);
+        boolean deploy = parameters != null && parameters.autoDeploy() != null;
+        if (deploy && sourcePreview.gitNodes(toRun).stream().anyMatch(node -> !pins.containsKey(node.nodeId()))) {
+            throw PipelineCanvasMask.invalid("自动部署前必须确认所有参与构建的 Git 提交，请重新预览源码");
+        }
 
         // ① 解析连接：**逐条校授权 + 解密**（绕过前端直接打接口也一样）。
         //    只解析**本次真要跑**的子画布 —— 被屏蔽节点的连接不要求授权（它这次不跑）。
@@ -175,7 +189,18 @@ public class PipelineRunService {
         row.setAttemptNo(1);
         row.setStatus("RUNNING");
         row.setTriggeredBy(user);
-        runMapper.insert(row);
+        if (parameters != null) {
+            row.setParametersJson(JSON.writeValueAsString(parameters));
+        }
+        if (deploy) {
+            deployment.prepare(row, parameters.autoDeploy());
+        }
+        try {
+            runMapper.insert(row);
+        } catch (RuntimeException e) {
+            if (deploy) deployment.forget(runName);
+            throw e;
+        }
 
         // ④ 再创建。失败就把刚写的那行撤掉 —— 库里不能留一条 RUNNING 的孤儿
         try {
@@ -188,6 +213,7 @@ public class PipelineRunService {
             }
         } catch (RuntimeException e) {
             log.warn("创建 PipelineRun 失败，回滚刚落的库：{}", runName, e);
+            if (deploy) deployment.forget(runName);
             runMapper.deleteById(row.getId());
             throw e;
         }
@@ -297,6 +323,7 @@ public class PipelineRunService {
         // 同时把父运行钉住的 sha 继续钉给本次要跑的 git 节点 —— 重试不该在「同一块工作区」上
         // 悄悄换成仓库现在的 tip。
         row.setSourceJson(parent.getSourceJson());
+        row.setParametersJson(PipelineRunParameters.forRetry(parent.getParametersJson()));
         Map<String, String> pins = sanitizePins(trimmed, pinsOf(parent.getSourceJson()));
         row.setStatus("RUNNING");
         row.setTriggeredBy(user);
@@ -466,6 +493,9 @@ public class PipelineRunService {
         if ("RUNNING".equals(row.getStatus())) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "这条运行还在跑，先取消它，等结束之后再删：" + runName);
+        }
+        if ("WAITING".equals(row.getDeployStatus()) || "DEPLOYING".equals(row.getDeployStatus())) {
+            throw PipelineCanvasMask.invalid("自动部署尚未结束，请稍后删除运行记录");
         }
         if (records.deleteHistory(row.getId())) {
             releaseIfUnreferenced(row);
@@ -803,8 +833,20 @@ public class PipelineRunService {
      */
     public List<PipelineSourceRefDTO> preview(
             String pipelineId, String canvasJson, List<String> maskedNodeIds, boolean withDiff) {
+        return preview(pipelineId, canvasJson, maskedNodeIds, withDiff, null);
+    }
+
+    public SourcePreviewService.RemoteRefs refs(String canvasJson, String nodeId) {
+        return sourcePreview.refs(canvasJson, nodeId, auth.hatTenantId());
+    }
+
+    public List<PipelineSourceRefDTO> preview(String pipelineId, String canvasJson,
+            List<String> maskedNodeIds, boolean withDiff, PipelineRunParameters parameters) {
         Set<String> masked = PipelineCanvasMask.maskedClosure(canvasJson,
                 maskedNodeIds == null ? List.of() : maskedNodeIds);
+        if (parameters != null) {
+            canvasJson = parameters.apply(canvasJson, masked, true);
+        }
         String toRun = PipelineCanvasMask.trim(canvasJson, allBut(canvasJson, masked), null);
         return sourcePreview.preview(pipelineId, toRun, auth.hatTenantId(), withDiff);
     }

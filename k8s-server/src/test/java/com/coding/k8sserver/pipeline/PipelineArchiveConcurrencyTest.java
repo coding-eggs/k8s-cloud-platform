@@ -1,6 +1,7 @@
 package com.coding.k8sserver.pipeline;
 
 import com.coding.common.models.k8s.ResourceType;
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
@@ -50,7 +51,7 @@ class PipelineArchiveConcurrencyTest {
                     CREATE TABLE platform_pipeline_run (
                       id VARCHAR(64) PRIMARY KEY, run_name VARCHAR(253) NOT NULL UNIQUE, status VARCHAR(32) NOT NULL,
                       reason VARCHAR(1024), start_time VARCHAR(64), completion_time VARCHAR(64),
-                      steps_json TEXT, artifacts_json TEXT, run_yaml TEXT)
+                      steps_json TEXT, artifacts_json TEXT, run_yaml TEXT, canvas_json TEXT, source_json TEXT)
                     """);
             db.execute("""
                     CREATE TABLE platform_pipeline_run_log (
@@ -58,6 +59,9 @@ class PipelineArchiveConcurrencyTest {
                       content TEXT, truncated TINYINT, size_bytes INT, UNIQUE (run_id, node_name))
                     """);
             db.update("INSERT INTO platform_pipeline_run (id, run_name, status) VALUES ('a','a','RUNNING'),('b','b','RUNNING')");
+            db.update("UPDATE platform_pipeline_run SET canvas_json=?, source_json=? WHERE id='a'",
+                    "{\"nodes\":[{\"id\":\"build\",\"type\":\"git\",\"config\":{\"repo\":\"repo.git\"}}]}",
+                    "[{\"nodeId\":\"build\",\"repo\":\"repo.git\",\"baseKind\":\"parent\"}]");
             var firstArchive = first.getBean(PipelineArchiveService.class);
             var peerArchive = peer.getBean(PipelineArchiveService.class);
             var firstTx = new TransactionTemplate(first.getBean(DataSourceTransactionManager.class));
@@ -104,6 +108,8 @@ class PipelineArchiveConcurrencyTest {
                 assertThat(peerArchive.markLost("a")).isFalse();
                 assertThat(db.queryForObject("SELECT content FROM platform_pipeline_run_log WHERE run_id='a'", String.class))
                         .isEqualTo("complete log");
+                assertThat(db.queryForObject("SELECT source_json FROM platform_pipeline_run WHERE id='a'", String.class))
+                        .contains("\"baseKind\":\"parent\"", "\"message\":\"complete log\"");
             } finally {
                 finish.countDown();
             }
@@ -121,7 +127,8 @@ class PipelineArchiveConcurrencyTest {
 
     private static PipelineRunSnapshotDTO snapshot(String name, String status, String log) {
         return new PipelineRunSnapshotDTO("cluster", "ns", name, status, null, null, null,
-                List.of(new PipelineRunSnapshotDTO.StepLog("build", status, log, false, log.length())), null);
+                List.of(new PipelineRunSnapshotDTO.StepLog("build", status, log, false, log.length(), null,
+                        new PipelineGitCommit("a".repeat(40), log))), null);
     }
 
     private static AnnotationConfigApplicationContext replica(String url, String user, String password) {

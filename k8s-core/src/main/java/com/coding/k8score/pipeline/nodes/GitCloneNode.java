@@ -1,10 +1,12 @@
 package com.coding.k8score.pipeline.nodes;
 
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import com.coding.k8score.pipeline.*;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.tekton.v1.Step;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -125,7 +127,12 @@ public class GitCloneNode implements PipelineNode {
             script.append("fi\n");
         }
         // 实际构建的 commit **永远出现在日志里**（不依赖 Tekton results；预览核对与排障都靠这行）
-        script.append("git -C ").append(shellQuote(dir)).append(" log -1 --format='commit: %H %.12s'\n");
+        script.append("git -C ").append(shellQuote(dir)).append(" log -1 --format='commit: %H %<(96,trunc)%s'\n");
+        // 完整正文只经过管道，不进入脚本或日志。先限字节再编码，避免 JSON 转义使结果超限。
+        script.append("git -C ").append(shellQuote(dir))
+              .append(" log -1 --encoding=UTF-8 --pretty=format:'%H%n%B' | head -c ")
+              .append(PipelineGitCommit.CAPTURE_BYTES)
+              .append(" | base64 | tr -d '\\n' > \"$GIT_COMMIT_RESULT\" || true\n");
         // 把短 sha 落下来给下游拼 tag 用。
         // ⚠️ shell 的命令替换必须写成 $$(...) —— Tekton 会把未转义的 $(x) 当成**自己的**变量替换，
         // 解析不到就直接报错（这是 Tekton 脚本最常见的坑）。
@@ -141,10 +148,9 @@ public class GitCloneNode implements PipelineNode {
         step.setComputeResources(BuildStep.resources(ctx.value("memory")));
         // 代理（留空 = 直连，一个变量都不加）—— GitHub 的 pack 下载实测会在 10MiB 处卡死，
         // 真出不去时这一步就是"能不能拉代码"的分界线
-        List<EnvVar> env = ProxyEnv.of(ctx.value("proxy"));
-        if (!env.isEmpty()) {
-            step.setEnv(env);
-        }
+        List<EnvVar> env = new ArrayList<>(ProxyEnv.of(ctx.value("proxy")));
+        env.add(new EnvVar("GIT_COMMIT_RESULT", "$(results." + PipelineGitCommit.RESULT_NAME + ".path)", null));
+        step.setEnv(env);
         return useCredentials
                 ? new RenderedStep(List.of(step),
                         List.of(new RenderedStep.WorkspaceRef(CREDS_WORKSPACE, CREDS_MOUNT)))

@@ -1,21 +1,30 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
+import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.models.PipelineFileChangeDTO;
 import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineSourceRefDTO;
 import com.coding.platformapi.outbound.OutboundProxy;
 import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 源码预览的**纯解析**部分（画布读取、sha 形状、基线解析）与**diff 本体**。
@@ -77,18 +86,74 @@ class SourcePreviewServiceTest {
     }
 
     @Test
-    void theBaselineIsTheShaRecordedForThatNodeInPreviousRuns() {
-        String sourceJson = """
-                [{"nodeId":"git-1","sha":"9a01c2f3d4e5f60718293a4b5c6d7e8f90123456"},
-                 {"nodeId":"git-2","sha":null}]""";
+    void refsAreSortedAndHideTagsShadowedByABranch(@TempDir Path repo) throws Exception {
+        try (Git git = openRepo(repo)) {
+            writeAndCommit(git, "first", f -> f.write("a.txt", "a\n"));
+            git.branchCreate().setName("feature/login").call();
+            git.tag().setName("v2").setMessage("release").call();
+            git.tag().setName("v1").setAnnotated(false).call();
+            git.tag().setName("main").setAnnotated(false).call();
+            String canvas = """
+                    {"nodes":[{"id":"git-1","type":"git","config":{"repo":"%s"}}]}"""
+                    .formatted(repo.toUri());
 
-        assertThat(SourcePreviewService.shaOfNode(sourceJson, "git-1"))
-                .isEqualTo("9a01c2f3d4e5f60718293a4b5c6d7e8f90123456");
-        assertThat(SourcePreviewService.shaOfNode(sourceJson, "git-2")).isNull();
-        assertThat(SourcePreviewService.shaOfNode(sourceJson, "nope")).isNull();
-        assertThat(SourcePreviewService.shaOfNode(null, "git-1")).isNull();
-        // 老数据/手工改过：解析不了就当没有，不能让预览整个失败
-        assertThat(SourcePreviewService.shaOfNode("{not json", "git-1")).isNull();
+            var refs = svc.refs(canvas, "git-1", "t1");
+
+            assertThat(refs.branches()).containsExactly("feature/login", "main");
+            assertThat(refs.tags()).containsExactly("v1", "v2");
+        }
+    }
+
+    @Test
+    void refsOnlyUseAnAuthorizedGitNodeFromTheCanvas() {
+        CredentialService credentials = mock(CredentialService.class);
+        when(credentials.resolveForPipeline("conn-1", "GIT", "t1"))
+                .thenThrow(new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "连接未授权"));
+        var service = new SourcePreviewService(credentials, mock(PlatformPipelineRunMapper.class),
+                new OutboundProxy("", 0, ""), 5000, 200);
+        String canvas = """
+                {"nodes":[
+                  {"id":"git-1","type":"git","config":{"repo":"https://example.test/a.git","connectionId":"conn-1"}},
+                  {"id":"shell","type":"shell","config":{"repo":"https://example.test/b.git"}},
+                  {"id":"empty","type":"git","config":{}}
+                ]}""";
+        assertThatThrownBy(() -> service.refs(canvas, "git-1", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessage("连接未授权");
+        assertThatThrownBy(() -> service.refs(canvas, "shell", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("Git 节点");
+        assertThatThrownBy(() -> service.refs(canvas, "empty", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("仓库地址");
+    }
+
+    @Test
+    void baselineSkipsOtherNodesReposAndRevisionsEvenWhenPinned() {
+        var runs = mock(PlatformPipelineRunMapper.class);
+        var service = new SourcePreviewService(mock(CredentialService.class), runs,
+                new OutboundProxy("", 0, ""), 5000, 200);
+        String canvas = """
+                {"nodes":[{"id":"git-1","type":"git","config":{"repo":"https://git.test/a","revision":"main"}}]}""";
+        String sha = "9a01c2f3d4e5f60718293a4b5c6d7e8f90123456";
+        var invalid = new PlatformPipelineRun();
+        invalid.setSourceJson("{not json");
+        var unrelated = new PlatformPipelineRun();
+        unrelated.setSourceJson("""
+                [{"nodeId":"git-2","repo":"https://git.test/a","revision":"main","sha":"%1$s"},
+                 {"nodeId":"git-1","repo":"https://git.test/b","revision":"main","sha":"%1$s"},
+                 {"nodeId":"git-1","repo":"https://git.test/a","revision":"develop","sha":"%1$s"},
+                 {"nodeId":"git-1","repo":"https://git.test/a","revision":"main","sha":null}]"""
+                .formatted(sha));
+        var previous = new PlatformPipelineRun();
+        previous.setRunName("matching-run");
+        previous.setSourceJson("""
+                [{"nodeId":"git-1","repo":"https://git.test/a","revision":"main","kind":"pinned","sha":"%s"}]"""
+                .formatted(sha));
+        when(runs.listRecentSucceeded(eq("pipeline"), anyInt()))
+                .thenReturn(List.of(new PlatformPipelineRun(), invalid, unrelated, previous));
+
+        var source = service.resolve("pipeline", canvas, "t1", Map.of("git-1", "f".repeat(40)), false).getFirst();
+
+        assertThat(source.baseRunName()).isEqualTo("matching-run");
+        assertThat(source.baseSha()).isEqualTo(sha);
     }
 
     // ------------------------------------------------------------------ diff（本地仓库，真跑）

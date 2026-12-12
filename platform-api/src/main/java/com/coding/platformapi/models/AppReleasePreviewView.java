@@ -9,7 +9,11 @@ import java.util.List;
  */
 public record AppReleasePreviewView(List<Change> changes, List<String> pendingKeys, List<String> selectedKeys,
                                     List<String> requiredKeys, List<String> addedObjects,
-                                    List<String> removedObjects, List<String> problems, List<String> warnings) {
+                                    List<String> removedObjects, List<String> problems, List<String> warnings,
+                                    List<CommitMessage> commitMessages) {
+
+    /** 服务端按本次发布的镜像产物提取，确认发布时重新核对。 */
+    public record CommitMessage(String sha, String message) {}
 
     /** type：ADDED / CHANGED / DELETED；fields：CHANGED 时变化的字段名 */
     public record Change(String key, String type, List<String> fields, String fromImage, String toImage) {

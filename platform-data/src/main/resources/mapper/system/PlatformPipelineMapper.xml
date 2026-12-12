@@ -60,19 +60,22 @@
     order by name
   </select>
 
-  <!-- 租户级：按「集群 + 命名空间」对查；只按 ns 名查会跨集群串数据 -->
-  <select id="listByPairs" resultMap="BaseResultMap">
-    select <include refid="Base_Column_List" />
-    from platform_pipeline
-    where
+  <!-- 定义与活动共用位置范围。用 OR 避免重复分配行放大运行计数。 -->
+  <sql id="VisiblePairs">
     <choose>
       <when test="pairs != null and pairs.size() > 0">
         <foreach collection="pairs" item="p" open="(" separator=" or " close=")">
-          (cluster_id = #{p.clusterId,jdbcType=VARCHAR} and namespace = #{p.namespace,jdbcType=VARCHAR})
+          (p.cluster_id = #{p.clusterId,jdbcType=VARCHAR} and p.namespace = #{p.namespace,jdbcType=VARCHAR})
         </foreach>
       </when>
       <otherwise>1 = 0</otherwise>
     </choose>
+  </sql>
+
+  <select id="listByPairs" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" />
+    from platform_pipeline p
+    where <include refid="VisiblePairs" />
     order by name
   </select>
 
@@ -80,6 +83,61 @@
     select <include refid="Base_Column_List" />
     from platform_pipeline
     order by name
+  </select>
+
+  <resultMap id="ActivityMap" type="com.coding.data.mapper.system.PlatformPipelineMapper$Activity">
+    <constructor>
+      <idArg column="id" javaType="String" />
+      <arg column="running_count" javaType="_long" />
+      <arg column="waiting_deploy_count" javaType="_long" />
+      <arg column="deploying_count" javaType="_long" />
+      <arg column="active_run_name" javaType="String" />
+    </constructor>
+  </resultMap>
+
+  <!-- 构建期间也可能已经有 WAITING 标记，只有构建成功后才进入部署统计。 -->
+  <select id="listActivity" resultMap="ActivityMap" useCache="false">
+    select p.id,
+           count(case when r.status = 'RUNNING' then 1 end) as running_count,
+           count(case when r.status = 'SUCCEEDED' and r.deploy_status = 'WAITING' then 1 end) as waiting_deploy_count,
+           count(case when r.status = 'SUCCEEDED' and r.deploy_status = 'DEPLOYING' then 1 end) as deploying_count,
+           case when count(*) = 1 then max(r.run_name) end as active_run_name
+    from platform_pipeline p
+    join platform_pipeline_run r
+      on r.pipeline_id = p.id and r.cluster_id = p.cluster_id and r.namespace = p.namespace
+    where (r.status = 'RUNNING' or (r.status = 'SUCCEEDED' and r.deploy_status in ('WAITING', 'DEPLOYING')))
+    <if test="pairs != null">and <include refid="VisiblePairs" /></if>
+    group by p.id
+  </select>
+
+  <resultMap id="LatestBuildMap" type="com.coding.data.mapper.system.PlatformPipelineMapper$LatestBuild">
+    <constructor>
+      <idArg column="id" javaType="String" />
+      <arg column="source_json" javaType="String" />
+      <arg column="canvas_json" javaType="String" />
+      <arg column="masked_nodes_json" javaType="String" />
+    </constructor>
+  </resultMap>
+
+  <!-- 先限定位置再取最新一次。只有缺少分支信息的旧记录才回传运行快照，空字符串表示默认分支。 -->
+  <select id="listLatestBuilds" resultMap="LatestBuildMap" useCache="false">
+    select p.id, r.source_json,
+           case when locate('"revision":"', replace(r.source_json, ' ', '')) &gt; 0
+                then null else r.canvas_json end as canvas_json,
+           r.masked_nodes_json
+    from platform_pipeline p
+    join platform_pipeline_run r on r.id = (
+      select r2.id from platform_pipeline_run r2
+      where r2.pipeline_id = p.id and r2.cluster_id = p.cluster_id and r2.namespace = p.namespace
+      order by r2.created_at desc, r2.id desc limit 1
+    )
+    where
+    <choose>
+      <when test="ids != null and !ids.isEmpty()">
+        p.id in <foreach collection="ids" item="id" open="(" separator="," close=")">#{id,jdbcType=VARCHAR}</foreach>
+      </when>
+      <otherwise>1 = 0</otherwise>
+    </choose>
   </select>
 
   <resultMap id="StatusCountMap" type="com.coding.data.models.system.StatusCount">

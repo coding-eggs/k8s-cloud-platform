@@ -1,6 +1,7 @@
 package com.coding.k8sserver.pipeline;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
@@ -55,6 +56,59 @@ class PipelineArchiveServiceTest {
 
     private static PipelineRunSnapshotDTO.StepLog step(String node, String log, boolean truncated, int size) {
         return new PipelineRunSnapshotDTO.StepLog(node, "SUCCEEDED", log, truncated, size);
+    }
+
+    @Test
+    void gitResultsOnlyEnrichMatchingSourcesAndPreserveReusedMetadata() {
+        var row = running();
+        String sha = "a".repeat(40);
+        row.setCanvasJson("""
+                {"nodes":[{"id":"a","type":"git","config":{"repo":"a.git"}},
+                          {"id":"b","type":"git","config":{"repo":"b.git"}},
+                          {"id":"c","type":"git","config":{"repo":"c.git"}},
+                          {"id":"d","type":"shell","config":{"repo":"d.git"}},
+                          {"id":"e","type":"git","config":{"repo":"e.git"}},
+                          {"id":"f","type":"git","config":{"repo":"f.git"}}]}""");
+        row.setSourceJson("""
+                [{"nodeId":"a","repo":"a.git","sha":"%1$s","shortSha":"aaaaaaa","baseKind":"parent"},
+                 {"nodeId":"b","repo":"b.git","sha":null,"error":"连接失败","revision":"main"},
+                 {"nodeId":"c","repo":"c.git","sha":"%1$s","message":"重试沿用"},
+                 {"nodeId":"d","repo":"d.git","sha":"%1$s"},
+                 {"nodeId":"e","repo":"e.git","sha":"%1$s"},
+                 {"nodeId":"f","repo":"other.git","sha":"%1$s"}]""".formatted(sha));
+        when(runMapper.lockForArchive("r1")).thenReturn(row);
+        var a = new PipelineGitCommit(sha, "标题\n\n第二段");
+        var b = new PipelineGitCommit("b".repeat(40), "新的提交");
+        svc.persist(snapshot("SUCCEEDED",
+                new PipelineRunSnapshotDTO.StepLog("a","SUCCEEDED","",false,0,null,a),
+                new PipelineRunSnapshotDTO.StepLog("b","SUCCEEDED","",false,0,null,b),
+                new PipelineRunSnapshotDTO.StepLog("d","SUCCEEDED","",false,0,null,a),
+                new PipelineRunSnapshotDTO.StepLog("e","SUCCEEDED","",false,0,null,b),
+                new PipelineRunSnapshotDTO.StepLog("f","SUCCEEDED","",false,0,null,a)));
+
+        var sources = tools.jackson.databind.json.JsonMapper.builder().build().readTree(row.getSourceJson());
+        assertThat(sources.get(0).path("message").asString()).isEqualTo(a.message());
+        assertThat(sources.get(0).path("subject").asString()).isEqualTo("标题");
+        assertThat(sources.get(0).path("baseKind").asString()).isEqualTo("parent");
+        assertThat(sources.get(1).path("sha").asString()).isEqualTo(b.sha());
+        assertThat(sources.get(1).path("shortSha").asString()).isEqualTo("bbbbbbb");
+        assertThat(sources.get(1).path("revision").asString()).isEqualTo("main");
+        assertThat(sources.get(1).has("error")).isFalse();
+        assertThat(sources.get(2).path("message").asString()).isEqualTo("重试沿用");
+        for (int i = 3; i < 6; i++) assertThat(sources.get(i).has("message")).isFalse();
+    }
+
+    @Test
+    void malformedPreviewDataCannotPreventArchiving() {
+        var row = running();
+        row.setCanvasJson("{\"nodes\":[]}");
+        row.setSourceJson("[ broken");
+        when(runMapper.lockForArchive("r1")).thenReturn(row);
+        var commit = new PipelineGitCommit("c".repeat(40), "标题");
+        svc.persist(snapshot("FAILED", new PipelineRunSnapshotDTO.StepLog("a","SUCCEEDED","",false,0,null,commit)));
+        assertThat(row.getSourceJson()).isEqualTo("[ broken");
+        assertThat(row.getStatus()).isEqualTo("FAILED");
+        verify(runMapper).update(row);
     }
 
     @Test

@@ -27,7 +27,7 @@ import java.util.List;
  * @param subject     提交标题（浅取到 commit 对象才有）
  * @param author      提交作者
  * @param committedAt 提交时间（UTC ISO-8601）
- * @param baseSha     对比基线：最近一次**成功**运行用的同一个节点的 sha，没有则为父提交
+ * @param baseSha     对比基线取同节点、同仓库、同分支或标签的最近成功提交，未命中时可回退到父提交
  * @param baseKind    {@code last-success} / {@code parent} / {@code none}
  * @param baseRunName 基线来自哪次运行（{@code last-success} 时有）
  * @param files       变更文件清单（只有 {@code withDiff} 的请求才有；受 {@code truncated} 限制）

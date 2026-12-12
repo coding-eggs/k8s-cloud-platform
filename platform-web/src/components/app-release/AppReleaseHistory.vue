@@ -167,8 +167,12 @@ const CANARY_TYPE: Record<string, string> = {
           <StatusBadge :label="RELEASE_STATUS[row.status]?.text ?? row.status" :type="RELEASE_STATUS[row.status]?.type ?? 'neutral'" />
         </template>
       </el-table-column>
-      <el-table-column label="说明" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.note || '—' }}</template>
+      <el-table-column label="说明" min-width="200">
+        <template #default="{ row }">
+          <button v-if="row.note" type="button" class="app-rel-hist__note" title="查看完整发布说明"
+                  @click="openDetail(row.releaseNo)">{{ row.note }}</button>
+          <span v-else>—</span>
+        </template>
       </el-table-column>
       <el-table-column label="发起人" width="110">
         <template #default="{ row }">{{ row.createdBy || '—' }}</template>
@@ -206,7 +210,7 @@ const CANARY_TYPE: Record<string, string> = {
     <AppPromotionDialog v-if="promotionSource !== null" :key="promotionSource" :app-id="appId" :source-app="sourceApp"
       :release-no="promotionSource" :tenant-id="tenantId" @closed="promotionSource = null" />
 
-    <el-drawer v-model="detailVisible" :title="detail ? `发布 #${detail.releaseNo}` : '发布详情'" size="640px" class="app-rel-drawer" destroy-on-close @closed="detailClosed">
+    <el-drawer v-model="detailVisible" :title="detail ? `发布 #${detail.releaseNo}` : '发布详情'" size="min(640px, 100%)" class="app-rel-drawer" destroy-on-close @closed="detailClosed">
       <div v-loading="detailLoading" class="app-rel-drawer__body">
         <el-alert v-if="detailError" type="error" :closable="false" show-icon :title="detailError" />
         <template v-if="detail">
@@ -218,7 +222,10 @@ const CANARY_TYPE: Record<string, string> = {
             <span v-else-if="CANARY_TYPE[detail.type]">{{ CANARY_TYPE[detail.type] }}</span>
             <span>{{ detail.createdBy || '—' }} · {{ fmtDate(detail.createdAt) }}</span>
           </div>
-          <p v-if="detail.note" class="app-rel-drawer__note">{{ detail.note }}</p>
+          <template v-if="detail.note">
+            <h4>发布说明</h4>
+            <div class="app-rel-drawer__message" tabindex="0">{{ detail.note }}</div>
+          </template>
           <p v-if="detail.type === 'PROMOTION' && detail.sourceAppId && detail.sourceReleaseNo" class="app-rel-drawer__note">
             晋级来源 · <router-link :to="{ name: 'application-detail', params: { id: detail.sourceAppId }, query: { releaseNo: detail.sourceReleaseNo } }">
               应用 {{ detail.sourceAppId }} / 发布 #{{ detail.sourceReleaseNo }}
@@ -268,6 +275,23 @@ const CANARY_TYPE: Record<string, string> = {
 
 <style scoped>
 .app-rel-hist__tag { margin-left: 6px; }
+.app-rel-hist__note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.app-rel-hist__note:hover { color: var(--el-color-primary); }
 .app-rel-hist__pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 </style>
 
@@ -276,6 +300,13 @@ const CANARY_TYPE: Record<string, string> = {
 .app-rel-drawer .app-rel-drawer__body { min-height: 60px; }
 .app-rel-drawer .app-rel-drawer__meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 .app-rel-drawer .app-rel-drawer__note { margin: 10px 0 0; }
+.app-rel-drawer .app-rel-drawer__message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  max-height: 40vh;
+  overflow: auto;
+}
 .app-rel-drawer h4 { margin: 18px 0 8px; font-size: 14px; }
 .app-rel-drawer .app-rel-drawer__muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .app-rel-drawer .app-rel-drawer__svc { padding: 8px 0; border-bottom: 1px solid var(--el-border-color-lighter); }

@@ -93,7 +93,7 @@ function verify() {
     <el-tabs v-model="tab">
       <el-tab-pane name="history" label="计划与运行记录">
         <el-button :loading="loading" @click="refresh">刷新</el-button>
-        <h3>快照计划</h3>
+        <h3 class="mt-6">快照计划</h3>
         <el-table :data="data?.plans ?? []" empty-text="暂无计划">
           <el-table-column prop="pvcName" label="来源 PVC" min-width="110" />
           <el-table-column label="时间 / 保留" min-width="140">

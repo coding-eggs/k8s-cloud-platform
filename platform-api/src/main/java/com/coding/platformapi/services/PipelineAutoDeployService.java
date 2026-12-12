@@ -1,0 +1,266 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.system.PlatformAppExecutionMapper;
+import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformPipelineRunMapper;
+import com.coding.data.models.system.PlatformPipelineRun;
+import com.coding.platformapi.k8s.K8sServerGateway;
+import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** 仅在构建归档成功后提交一次应用发布。构建状态、发布状态分开记录。 */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PipelineAutoDeployService {
+
+    public record Binding(String nodeId, String serviceKey) {}
+
+    /** 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey, String note) {
+        public Target(String nodeId, String appId, String serviceKey) {
+            this(appId, null, nodeId, serviceKey, null);
+        }
+
+        List<Binding> bindings() {
+            if (note != null && note.length() > ReleaseNotes.SUPPLEMENT_MAX) {
+                throw error("补充说明不能超过 " + ReleaseNotes.SUPPLEMENT_MAX + " 个字符");
+            }
+            if (targets != null && (nodeId != null || serviceKey != null)) {
+                throw error("自动部署不能同时指定单服务和多服务参数");
+            }
+            var items = targets != null ? targets : List.of(new Binding(nodeId, serviceKey));
+            if (!StringUtils.hasText(appId) || items.isEmpty()) {
+                throw error("请选择自动部署的应用和至少一个服务");
+            }
+            var seen = new HashSet<String>();
+            for (Binding item : items) {
+                if (item == null || !StringUtils.hasText(item.nodeId()) || !StringUtils.hasText(item.serviceKey())) {
+                    throw error("每个自动部署的服务都要指定镜像节点");
+                }
+                if (!seen.add(item.serviceKey())) {
+                    throw error("自动部署的服务重复：" + item.serviceKey());
+                }
+            }
+            return items;
+        }
+    }
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String KEY = "platform:pipeline:deploy:cred:";
+    private static final String EXPIRED = "自动部署凭据已失效，请重新登录后从构建产物手动发布";
+
+    private final PlatformPipelineRunMapper runs;
+    private final PlatformApplicationMapper apps;
+    private final PlatformAppExecutionMapper executions;
+    private final AppReleaseService releases;
+    private final CredentialService credentials;
+    private final PermissionClosureService permissions;
+    private final AuthContext auth;
+    private final JwtDecoder decoder;
+    private final StringRedisTemplate redis;
+    private final AtomicBoolean scanning = new AtomicBoolean();
+
+    /** 触发方只有流水线运行权限时，不能通过代发绕过应用发布权限。 */
+    public void prepare(PlatformPipelineRun run, Target target) {
+        if (target == null) return;
+        authorize(run);
+        var bindings = target.bindings();
+        var app = AppGuard.require(apps, target.appId(), run.getTenantId());
+        if (!Objects.equals(run.getTenantId(), app.getTenantId())
+                || !Objects.equals(run.getClusterId(), app.getClusterId())
+                || !Objects.equals(run.getNamespace(), app.getNamespace())) {
+            throw error("自动部署仅支持同一租户、集群和命名空间的应用");
+        }
+        int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
+
+        // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)
+                || jwt.getExpiresAt() == null) throw error(EXPIRED);
+        Duration ttl = Duration.between(Instant.now(), jwt.getExpiresAt());
+        if (ttl.toMillis() <= 0) throw error(EXPIRED);
+        try {
+            redis.opsForValue().set(KEY + run.getRunName(), JSON.createObjectNode()
+                    .put("live", live).put("token", jwt.getTokenValue()).toString(), ttl);
+        } catch (RuntimeException e) {
+            throw error("暂时无法保存自动部署凭据，请稍后重试");
+        }
+        run.setDeployStatus("WAITING");
+    }
+
+    private void authorize(PlatformPipelineRun run) {
+        var user = auth.current();
+        String tenant = auth.hatTenantId();
+        if (user == null || !Objects.equals(user.getUsername(), run.getTriggeredBy())
+                || (tenant == null ? !auth.isPlatformSide() : !tenant.equals(run.getTenantId()))
+                || !permissions.permissions(user.getUsername(), tenant).contains("tenant:application:write")) {
+            throw error("自动部署需要当前租户的应用发布权限");
+        }
+    }
+
+    /** 同一仓库连接只查一次，同一个镜像节点可部署给多个使用该镜像的服务。 */
+    private Map<String, String> repositories(PlatformPipelineRun run, List<Binding> bindings) {
+        var selected = new HashSet<String>();
+        bindings.forEach(binding -> selected.add(binding.nodeId()));
+        Map<String, PipelineConnectionRef> registries = new HashMap<>();
+        Map<String, String> byNode = new HashMap<>();
+        for (var node : JSON.readTree(run.getCanvasJson()).path("nodes")) {
+            String id = node.path("id").asString("");
+            if (!selected.contains(id) || !"image".equals(node.path("type").asString(""))) continue;
+            var config = node.path("config");
+            String repo = config.path("imageName").asString("").trim();
+            String connection = config.path("registryConnectionId").asString("").trim();
+            var registry = registries.computeIfAbsent(connection,
+                    key -> credentials.endpointOnlyRef(key, null, auth.hatTenantId()));
+            String project = registry.missingProjectFor(repo);
+            byNode.put(id, registry.host() + "/" + (project == null ? repo : project + "/" + repo));
+        }
+        Map<String, String> byService = new LinkedHashMap<>();
+        for (Binding binding : bindings) {
+            if (!byNode.containsKey(binding.nodeId())) {
+                throw error("服务 " + binding.serviceKey() + " 的镜像节点不存在");
+            }
+            byService.put(binding.serviceKey(), byNode.get(binding.nodeId()));
+        }
+        return byService;
+    }
+
+    public void forget(String runName) {
+        try {
+            redis.delete(KEY + runName);
+        } catch (RuntimeException e) {
+            log.warn("自动部署 {} 临时凭据未清理，等待 TTL 到期", runName);
+        }
+    }
+
+    /** 发布校验可能调集群接口，不能阻塞应用发布执行器的调度线程。 */
+    @Scheduled(fixedDelayString = "${platform.pipeline.deploy-delay-ms:3000}")
+    void tick() {
+        if (scanning.compareAndSet(false, true)) {
+            Thread.startVirtualThread(() -> {
+                try {
+                    for (var run : runs.listPendingDeployments()) {
+                        try {
+                            advance(run);
+                        } catch (RuntimeException e) {
+                            log.warn("同步自动部署状态失败，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("查询待部署流水线失败，原因 {}", e.getClass().getSimpleName());
+                } finally {
+                    scanning.set(false);
+                }
+            });
+        }
+    }
+
+    void advance(PlatformPipelineRun candidate) {
+        if ("DEPLOYING".equals(candidate.getDeployStatus())
+                || ("FAILED".equals(candidate.getDeployStatus()) && candidate.getDeployExecutionId() != null)) {
+            followExecution(candidate);
+            return;
+        }
+        if (!"WAITING".equals(candidate.getDeployStatus()) || "RUNNING".equals(candidate.getStatus())) return;
+        if (!"SUCCEEDED".equals(candidate.getStatus())) {
+            runs.updateDeployment(candidate.getId(), "WAITING", "SKIPPED", "构建未成功，已跳过自动部署", null);
+            forget(candidate.getRunName());
+            return;
+        }
+        var run = runs.selectById(candidate.getId());
+        if (run == null || !"WAITING".equals(run.getDeployStatus()) || !"SUCCEEDED".equals(run.getStatus())) return;
+        try {
+            deploy(run);
+        } catch (RuntimeException e) {
+            String message = e instanceof CloudPlatformException ? e.getMessage()
+                    : "自动部署未能启动，请从构建产物手动发布";
+            if (message != null && message.length() > 500) message = message.substring(0, 500);
+            runs.updateDeployment(run.getId(), "WAITING", "FAILED", message, null);
+            log.warn("自动部署未启动，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
+        }
+        forget(run.getRunName());
+    }
+
+    private void deploy(PlatformPipelineRun run) {
+        Target target = JSON.treeToValue(JSON.readTree(run.getParametersJson()).path("autoDeploy"), Target.class);
+        String delegation = redis.opsForValue().get(KEY + run.getRunName());
+        if (delegation == null) throw error(EXPIRED);
+        var data = JSON.readTree(delegation);
+        Jwt jwt;
+        try {
+            jwt = decoder.decode(data.path("token").asString(""));
+        } catch (JwtException e) {
+            throw error(EXPIRED);
+        }
+        if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())) throw error(EXPIRED);
+
+        var previous = SecurityContextHolder.getContext();
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new JwtAuthenticationToken(jwt));
+        SecurityContextHolder.setContext(context);
+        try {
+            authorize(run);
+            var artifacts = target.bindings().stream()
+                    .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
+                    .toList();
+            var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), target.note(), executionId -> {
+                // 与应用发布使用同一事务。多个实例即使都读到 WAITING，也只有一个可以提交。
+                if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
+                        "已提交应用发布", executionId) != 1) throw error("自动部署已处理或运行已删除");
+            });
+            K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () ->
+                    releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic));
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
+    }
+
+    private void followExecution(PlatformPipelineRun run) {
+        Long id = run.getDeployExecutionId();
+        var execution = id == null ? null : executions.selectById(id);
+        if (execution == null) {
+            runs.updateDeployment(run.getId(), "DEPLOYING", "FAILED", "发布执行记录不存在", id);
+        } else if ("SUCCESS".equals(execution.getStatus())) {
+            runs.updateDeployment(run.getId(), run.getDeployStatus(), "SUCCEEDED", "发布成功，版本 " + execution.getReleaseNo(), id);
+        } else if ("FAILED".equals(run.getDeployStatus())
+                && ("PENDING".equals(execution.getStatus()) || "RUNNING".equals(execution.getStatus()))) {
+            runs.updateDeployment(run.getId(), "FAILED", "DEPLOYING", "已继续应用发布", id);
+        } else if ("FAILED".equals(execution.getStatus()) || "INTERRUPTED".equals(execution.getStatus())) {
+            String reason = "FAILED".equals(execution.getStatus()) ? "发布失败" : "发布已中断";
+            runs.updateDeployment(run.getId(), "DEPLOYING", "FAILED", reason + "，请到应用发布记录查看", id);
+        }
+    }
+
+    private static CloudPlatformException error(String message) {
+        return new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, message);
+    }
+}

@@ -13,9 +13,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { usePipelineNodeTypes } from '@/composables/usePipelineNodeTypes'
 import { useImageSuggest } from '@/composables/useImageSuggest'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
+import PipelineDeployTarget from './PipelineDeployTarget.vue'
+import { javaOptions } from './runParameters'
 import type {
   PipelineCanvasNode,
   PipelineConnection,
+  PipelineDeployTarget as DeployTarget,
   PipelineNodeField,
   PipelineRunControlPatch,
   RegistrySuggestItem,
@@ -27,6 +32,9 @@ const props = defineProps<{
   gitConnections: PipelineConnection[]
   /** 可引用的镜像仓库连接（同上；镜像节点的目标地址由它决定） */
   registryConnections: PipelineConnection[]
+  clusterId?: string
+  namespace?: string
+  tenantId?: string
 }>()
 const emit = defineEmits<{
   (e: 'change'): void
@@ -38,13 +46,19 @@ const emit = defineEmits<{
 
 const { byType, optionsOf, presetOf, load: loadNodeTypes } = usePipelineNodeTypes()
 const { fetchImageSuggestions } = useImageSuggest()
+const perm = usePermission()
 
 // 自己也要拉一次节点 schema：这份单例由**先挂载的那个组件**填，面板不拉的话
 // 单独用（父组件没拉过）就只会显示「未知节点类型」。load() 是幂等的（单例缓存 inflight）
 onMounted(loadNodeTypes)
 
 const schema = computed(() => byType(props.node.type))
-const fields = computed(() => schema.value?.fields ?? [])
+const fields = computed(() => {
+  const fields = schema.value?.fields ?? []
+  if (props.node.type !== 'java') return fields
+  const options = javaOptions(props.node)
+  return fields.filter(f => (f.key !== 'mavenProfile' || options.profile) && (f.key !== 'skipTests' || options.tests))
+})
 const isShell = computed(() => props.node.type === 'shell')
 const isGit = computed(() => props.node.type === 'git')
 /** 面板标题：起了名就是名，没起就还是 id（总是有东西可看） */
@@ -55,8 +69,17 @@ function valueOf(key: string): string {
 }
 
 function setValue(key: string, v: string) {
+  if (key === 'registryConnectionId' || key === 'imageName') {
+    delete props.node.config.deployAppId
+    delete props.node.config.deployServiceKey
+  }
   props.node.config[key] = v
   emit('change')
+}
+
+function changeTarget({ appId, targets }: DeployTarget) {
+  setValue('deployAppId', appId)
+  setValue('deployServiceKey', targets[0]?.serviceKey || '')
 }
 
 /**
@@ -255,6 +278,18 @@ function setWhen(v: string) {
 
         <div v-if="f.help" class="props-help">{{ f.help }}</div>
       </div>
+    </template>
+
+    <template v-if="node.type === 'image' && perm.has(apiCodes.applicationWrite)">
+      <div class="props-section">默认发布目标（可选）</div>
+      <PipelineDeployTarget :nodes="[node]" :connections="registryConnections"
+                            :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
+                            :model-value="{
+                              appId: node.config.deployAppId || '',
+                              targets: node.config.deployServiceKey ? [{ nodeId: node.id, serviceKey: node.config.deployServiceKey }] : [],
+                            }"
+                            editing @update:model-value="changeTarget" />
+      <div class="props-help">运行时开启自动部署，才会发布到该目标。</div>
     </template>
 
     <!-- 运行控制：**画布级**的东西（与上面那个「名称」一样不在 fields 里）——

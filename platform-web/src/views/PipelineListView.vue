@@ -8,17 +8,18 @@
  * <p>构建缓存、待重试工作区、CI 能力探测都是**命名空间级**的，2026-11-14 起挪到编辑器页；
  * 这里点「运行」时按该行位置现探一次能力，不可用就给出原因、不弹运行对话框。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { VideoPlay } from '@element-plus/icons-vue'
+import { Clock, Loading, VideoPlay } from '@element-plus/icons-vue'
 import { pipelineApi } from '@/api'
-import type { Pipeline, PipelineCanvas, PipelineCacheStatus, PipelineFilePatch, PipelineRetryWorkspaces, PipelineSourceRef } from '@/types'
+import type { Pipeline, PipelineActivity, PipelineCanvas, PipelineCacheStatus, PipelineRetryWorkspaces } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
 import PipelineRunDialog from '@/components/pipeline/PipelineRunDialog.vue'
+import { activityByPipeline, lastBuildSummary, type ActivityBadge } from '@/components/pipeline/pipelineActivity'
 import { fmtBytes, fmtDate } from '@/utils/format'
 
 const route = useRoute()
@@ -27,11 +28,14 @@ const perm = usePermission()
 // 租户取自上下文（token / 代管轨）；集群与命名空间不跟顶栏 —— 列表跨集群列出本租户全部流水线
 const { tenantId, ensure } = useApplicationContext()
 
-const rows = ref<Pipeline[]>([])
+type PipelineRow = Pipeline & { activity?: ActivityBadge; lastBuild?: ReturnType<typeof lastBuildSummary> }
+const rows = ref<PipelineRow[]>([])
 const loading = ref(false)
 const keyword = ref('')
-/** 首轮加载完成前不响应租户变化（onMounted 自己会按上下文加载一次），避免重复请求 */
 const ready = ref(false)
+const onlyActive = ref(false)
+const activitySupported = ref(false)
+const activityStale = ref(false)
 
 /** 触发对话框：取消勾选 = 本次屏蔽该节点及其下游 */
 const runDialogOpen = ref(false)
@@ -47,32 +51,88 @@ const runCanvas = computed<PipelineCanvas>(() => {
 const canManage = computed(() => perm.has(apiCodes.pipelineManage))
 const canRun = computed(() => perm.has(apiCodes.pipelineRun))
 
-const filtered = computed(() => {
+const matching = computed(() => {
   const k = keyword.value.trim().toLowerCase()
-  return k ? rows.value.filter((r) => r.name.toLowerCase().includes(k)) : rows.value
+  return k ? rows.value.filter(r => r.name.toLowerCase().includes(k)) : rows.value
+})
+const active = computed(() => matching.value.filter(row => row.activity))
+const filtered = computed(() => onlyActive.value ? active.value : matching.value)
+const emptyText = computed(() => {
+  if (!rows.value.length) return '还没有流水线'
+  if (!matching.value.length) return '没有匹配的流水线'
+  return '当前没有执行中的流水线'
 })
 
+// 手动刷新、切租户或离开页面后，上一轮请求的结果不再适用。
+let generation = 0
+let polling = false
+let timer: number | undefined
+
+function updateActivity(list: Partial<PipelineActivity>[]) {
+  const byId = activityByPipeline(list)
+  const builds = new Map(list.map(item => [item.id, lastBuildSummary(item.lastBuildRefs)]))
+  for (const row of rows.value) {
+    row.activity = byId.get(row.id ?? '')
+    // 轮询只返回仍有任务的行，构建结束后保留上次分支。
+    if (builds.has(row.id)) row.lastBuild = builds.get(row.id)
+  }
+  activityStale.value = false
+}
+
 async function load() {
+  const current = ++generation
   loading.value = true
   try {
     // 不带集群/命名空间 = 本租户全部集群
-    rows.value = (await pipelineApi.list(undefined, undefined, tenantId.value)) ?? []
+    const list = (await pipelineApi.list(undefined, undefined, tenantId.value)) ?? []
+    if (current !== generation) return
+    rows.value = list
+    updateActivity(list)
+    // 旧版服务端会忽略 activityOnly 并返回全部画布，升级期间禁用轮询。
+    activitySupported.value = list.some(row => row.runningCount != null)
+    if (!activitySupported.value) onlyActive.value = false
   } catch {
+    if (current !== generation) return
     rows.value = []
+    activitySupported.value = false
+    activityStale.value = false
   } finally {
-    loading.value = false
+    if (current === generation) loading.value = false
   }
   // 两列命名空间级状态**不阻塞表格**：行先画出来，这两格各自填（见 loadNamespaceState）
   void loadNamespaceState()
 }
 
+/** 只刷新任务，不重新探测各集群的缓存和工作区。即使当前空闲也能发现别人发起的运行。 */
+async function refreshActivity() {
+  if (document.hidden || loading.value || polling || !activitySupported.value) return
+  const current = generation
+  polling = true
+  try {
+    const list = await pipelineApi.activity(tenantId.value)
+    if (current === generation) updateActivity(list)
+  } catch {
+    if (current === generation) activityStale.value = true
+  } finally {
+    polling = false
+  }
+}
+
 onMounted(async () => {
+  timer = window.setInterval(refreshActivity, 5_000)
+  document.addEventListener('visibilitychange', refreshActivity)
   await ensure()
-  await load()
   ready.value = true
 })
-watch(tenantId, () => {
+onBeforeUnmount(() => {
+  generation++
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', refreshActivity)
+})
+watch([ready, tenantId], () => {
   if (!ready.value) return
+  rows.value = []
+  onlyActive.value = false
   void load()
 })
 
@@ -108,88 +168,6 @@ async function openRun(row: Pipeline) {
   }
   runTarget.value = row
   runDialogOpen.value = true
-  void loadPreview(row)
-}
-
-// ---- 源码预览（触发前：这次会构建哪个 commit）—— 失败不挡运行 ----
-
-const previewSources = ref<PipelineSourceRef[]>([])
-const previewLoading = ref(false)
-/** 「查看变更」那一次请求在飞（要下载整棵快照，比打开时那次慢得多） */
-const previewDiffLoading = ref(false)
-const previewError = ref<string | null>(null)
-
-/**
- * @param withDiff 用户点了「查看变更」：额外浅取提交对象并算文件级变更。
- *                 失败只提示、**不抹掉已经显示的 sha** —— 变更清单是附加信息，不是运行的前提。
- *
- * <p>⚠️ 这一档会**重新解析一次引用**并整份替换结果，所以分支在两次请求之间前进了的话，
- * 行上的 sha 会跟着变。这是对的：显示什么就钉住什么，用户最后看到的那行才是要构建的提交。
- */
-async function loadPreview(row: Pipeline, withDiff = false) {
-  if (!row.id) return
-
-  if (withDiff) {
-    if (previewDiffLoading.value) return
-    previewDiffLoading.value = true
-    try {
-      previewSources.value = (await pipelineApi.previewSource(row.id, tenantId.value, undefined, true)) ?? []
-    } catch (e) {
-      ElMessage.warning(`变更清单不可用：${(e as Error)?.message || '未知原因'}`)
-    } finally {
-      previewDiffLoading.value = false
-    }
-    return
-  }
-
-  previewSources.value = []
-  previewError.value = null
-  previewLoading.value = true
-  try {
-    previewSources.value = (await pipelineApi.previewSource(row.id, tenantId.value)) ?? []
-  } catch (e) {
-    // 拦截器已提示；这里只留一句话，运行按钮照常可用
-    previewError.value = (e as Error)?.message || '无法解析仓库'
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-function requestDiff() {
-  if (runTarget.value) void loadPreview(runTarget.value, true)
-}
-
-/**
- * 取某个文件的补丁（在对话框的变更清单里点开一行时才调）。
- *
- * <p>触发前还没有运行行，所以走 {@code pipelineId} + 预览回来的那两个 sha —— 它们只用于
- * 取补丁展示，不参与执行决策（真正钉住的是确认时发出去的 {@code pinnedShas}）。
- */
-function loadSourcePatch(source: PipelineSourceRef, path: string): Promise<PipelineFilePatch> {
-  const id = runTarget.value?.id
-  if (!id) return Promise.reject(new Error('没有正在预览的流水线'))
-  return pipelineApi.filePatch({
-    pipelineId: id,
-    nodeId: source.nodeId,
-    path,
-    sha: source.sha,
-    baseSha: source.baseSha,
-    tenantId: tenantId.value,
-  })
-}
-
-async function confirmRun(maskedNodeIds: string[], pinnedShas: Record<string, string>) {
-  const row = runTarget.value
-  if (!row?.id) return
-  try {
-    const pins = Object.keys(pinnedShas ?? {}).length ? pinnedShas : undefined
-    const runName = await pipelineApi.run(row.id, tenantId.value, maskedNodeIds, pins)
-    ElMessage.success(`已触发：${runName}`)
-    runDialogOpen.value = false
-    toRuns(row)
-  } catch {
-    /* 拦截器已提示 */
-  }
 }
 
 // ---- 命名空间级资源（构建缓存 / 待重试工作区，两列）----
@@ -364,6 +342,10 @@ usePaletteAction({
   <div class="page">
     <div class="bar">
       <el-input v-model="keyword" placeholder="按名字筛选" clearable style="width: 220px" />
+      <el-checkbox v-if="activitySupported" v-model="onlyActive" class="active-filter">
+        只看执行中（{{ active.length }}）
+      </el-checkbox>
+      <span v-if="activityStale" class="stale" role="status">任务状态刷新失败，显示上次结果</span>
       <div class="spacer" />
       <el-button @click="load">刷新</el-button>
       <el-button v-if="canManage" type="primary" @click="toEditor()">新建流水线</el-button>
@@ -374,11 +356,36 @@ usePaletteAction({
       :data="filtered"
       row-key="id"
       size="default"
-      empty-text="还没有流水线"
+      :empty-text="emptyText"
     >
-      <el-table-column label="名称" min-width="200">
+      <el-table-column label="名称" min-width="270">
         <template #default="{ row }">
-          <a class="name" :class="{ focus: row.id === focusId }" @click="toEditor(row)">{{ row.name }}</a>
+          <div class="name-cell">
+            <a class="name" :class="{ focus: row.id === focusId }" :title="row.name" @click="toEditor(row)">{{ row.name }}</a>
+            <RouterLink v-if="row.activity" :to="row.activity.to" class="activity"
+                        :class="{ waiting: row.activity.waiting }" :title="row.activity.hint"
+                        :aria-label="row.name + ' ' + row.activity.label + '，' + row.activity.hint">
+              <el-icon v-if="row.activity.waiting"><Clock /></el-icon>
+              <el-icon v-else class="is-loading"><Loading /></el-icon>
+              {{ row.activity.label }}
+            </RouterLink>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="上次构建分支" width="190">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.lastBuild" placement="top">
+            <template #content>
+              <div v-for="entry in row.lastBuild.entries" :key="entry.nodeId" class="build-ref-detail">
+                {{ entry.nodeId }} · {{ entry.label }}
+              </div>
+            </template>
+            <span class="build-ref">
+              <code>{{ row.lastBuild.first }}</code>
+              <span v-if="row.lastBuild.more" class="dim-cell">+{{ row.lastBuild.more }}</span>
+            </span>
+          </el-tooltip>
+          <span v-else class="dim-cell">—</span>
         </template>
       </el-table-column>
       <!-- 列表按租户跨集群：位置作为列标出（集群名拿不到时退回 id） -->
@@ -437,17 +444,16 @@ usePaletteAction({
     </el-table>
 
     <PipelineRunDialog
+      v-if="runDialogOpen && runTarget?.id"
       v-model="runDialogOpen"
+      :pipeline-id="runTarget.id"
+      :cluster-id="runTarget.clusterId"
+      :namespace="runTarget.namespace"
+      :tenant-id="tenantId"
       :nodes="runCanvas.nodes"
       :edges="runCanvas.edges"
-      :sources="previewSources"
-      :preview-loading="previewLoading"
-      :preview-error="previewError"
-      :diff-loading="previewDiffLoading"
-      :patch-loader="loadSourcePatch"
-      :title="`触发运行 · ${runTarget?.name ?? ''}`"
-      @confirm="confirmRun"
-      @request-diff="requestDiff"
+      :title="`触发运行 · ${runTarget.name}`"
+      @started="toRuns(runTarget)"
     />
   </div>
 </template>
@@ -460,18 +466,54 @@ usePaletteAction({
 }
 .bar {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   align-items: center;
 }
+.active-filter { margin-right: 0; }
+.bar .el-button + .el-button { margin-left: 0; }
+.stale { font-size: 12px; color: var(--warning); }
 .spacer {
   flex: 1;
+}
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .name {
   color: var(--el-color-primary);
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .name.focus {
   font-weight: 600;
+}
+.build-ref { display: flex; align-items: center; gap: 6px; }
+.build-ref code { font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.build-ref-detail { max-width: min(460px, 75vw); overflow-wrap: anywhere; }
+.activity {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  flex: none;
+  gap: 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 22px;
+  text-decoration: none;
+}
+.activity.waiting {
+  color: color-mix(in srgb, var(--warning) 70%, var(--text-1));
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.activity:hover, .activity:focus-visible { box-shadow: inset 0 0 0 1px currentColor; }
+@media (prefers-reduced-motion: reduce) {
+  .activity .is-loading { animation: none; }
 }
 
 /* ---- 命名空间级的两列 ---- */

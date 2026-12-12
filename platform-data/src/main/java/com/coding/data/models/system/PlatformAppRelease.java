@@ -4,7 +4,7 @@ import lombok.Data;
 
 import java.util.Date;
 
-/** 应用的一次发布（表 platform_app_release）。内容不可变，只有 status / note 可更新。 */
+/** 应用的一次发布（表 platform_app_release）。发布说明不可变，后续只更新状态和渲染结果。 */
 @Data
 public class PlatformAppRelease {
 

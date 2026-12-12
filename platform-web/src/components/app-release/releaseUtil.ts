@@ -2,9 +2,16 @@
  * 发布 / 回滚 UI 的纯函数：错误文案、镜像 tag、快照差异、状态文案。
  * 差异在前端算（回滚确认用 release/get 取目标和线上两份快照比较），不加后端端点。
  */
-import type { AppEnvRow, AppRelease, AppServiceDesired } from '@/types'
+import type { AppEnvRow, AppRelease, AppReleasePreview, AppServiceDesired } from '@/types'
 
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+/** 只缩短界面上的 SHA，保留原始提交正文及其换行。 */
+export function releaseCommits(preview?: Pick<AppReleasePreview, 'commitMessages'> | null) {
+  return (preview?.commitMessages ?? [])
+    .filter(c => c.sha?.trim() && c.message?.trim())
+    .map(({ sha, message }) => ({ sha, shortSha: sha.slice(0, 7), message }))
+}
 
 /** 后端业务错误原文（拦截器对非 200 码抛 Error(msg)，HTTP 错误则在 response.data.msg）；不改写，包括「线上已变化，请刷新后重试」 */
 export function errMsg(e: unknown, fallback = '操作失败'): string {

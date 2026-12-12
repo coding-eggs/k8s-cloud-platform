@@ -2,6 +2,7 @@ package com.coding.k8sserver.pipeline;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
@@ -11,10 +12,14 @@ import com.coding.data.models.system.PlatformPipelineRunLog;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 归档的**落库那一半**：把快照写进平台库。
@@ -126,10 +131,63 @@ public class PipelineArchiveService {
         row.setStepsJson(stepsJson(steps));
         row.setArtifactsJson(JSON.writeValueAsString(steps.stream()
                 .map(PipelineRunSnapshotDTO.StepLog::artifact).filter(java.util.Objects::nonNull).toList()));
+        mergeCommits(row, steps);
         // YAML 是**归档这一刻**才拿得到的东西（对象马上就被删了），所以它跟着这次回写一起进去
         row.setRunYaml(snapshot.runYaml());
         runMapper.update(row);
         return row.getStatus();
+    }
+
+    /** 只补写本次成功检出的 Git 节点。重试没跑到的节点沿用父运行的源码记录。 */
+    private static void mergeCommits(PlatformPipelineRun row, List<PipelineRunSnapshotDTO.StepLog> steps) {
+        Map<String, PipelineGitCommit> commits = new HashMap<>();
+        for (var step : steps) {
+            if ("SUCCEEDED".equals(step.status()) && step.gitCommit() != null) {
+                commits.put(step.nodeName(), step.gitCommit());
+            }
+        }
+        if (commits.isEmpty() || row.getCanvasJson() == null) return;
+        try {
+            var tree = row.getSourceJson() == null ? JSON.createArrayNode() : JSON.readTree(row.getSourceJson());
+            if (!(tree instanceof ArrayNode sources)) return;
+            Map<String, ObjectNode> byId = new HashMap<>();
+            for (var source : sources) {
+                if (source instanceof ObjectNode object) byId.put(object.path("nodeId").asString(""), object);
+            }
+            boolean changed = false;
+            for (var node : JSON.readTree(row.getCanvasJson()).path("nodes")) {
+                String id = node.path("id").asString("");
+                if (id.isBlank() || !"git".equals(node.path("type").asString(""))) continue;
+                var commit = commits.get(id);
+                if (commit == null) continue;
+                var config = node.path("config");
+                String repo = config.path("repo").asString("");
+                if (repo.isBlank()) continue;
+                ObjectNode source = byId.get(id);
+                if (source == null) {
+                    source = sources.addObject().put("nodeId", id).put("repo", repo)
+                            .put("revision", config.path("revision").asString("")).put("baseKind", "none");
+                }
+                // 绝不把别的仓库或另一份提交的正文贴到已经记录的 SHA 上。
+                String sha = source.path("sha").asString("");
+                if (!repo.equals(source.path("repo").asString(""))
+                        || (!sha.isBlank() && !sha.equals(commit.sha()))) continue;
+                if (sha.isBlank()) {
+                    source.put("sha", commit.sha()).put("shortSha", commit.sha().substring(0, 7));
+                    source.remove("error");
+                    if (source.path("revision").asString("").isBlank()) source.put("kind", "default");
+                }
+                if (!commit.message().isBlank()) {
+                    source.put("message", commit.message());
+                    source.put("subject", commit.message().lines().findFirst().orElse(""));
+                }
+                changed = true;
+            }
+            if (changed) row.setSourceJson(JSON.writeValueAsString(sources));
+        } catch (RuntimeException e) {
+            // 元数据损坏不应阻断终态写入，也不要输出仓库正文。
+            log.warn("跳过运行 {} 的提交信息补充，原因 {}", row.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /**

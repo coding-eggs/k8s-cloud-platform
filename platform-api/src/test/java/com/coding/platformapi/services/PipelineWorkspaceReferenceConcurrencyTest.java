@@ -32,7 +32,8 @@ class PipelineWorkspaceReferenceConcurrencyTest {
                   id varchar primary key, run_name varchar unique, pipeline_id varchar, cluster_id varchar,
                   namespace varchar, canvas_json text, status varchar, reason varchar, triggered_by varchar,
                   parent_run_id varchar, attempt_no int, retry_from_node varchar, masked_nodes_json text,
-                  reused_nodes_json text, workspace_pvc varchar, source_json text, tenant_id varchar)
+                  reused_nodes_json text, workspace_pvc varchar, source_json text, tenant_id varchar,
+                  parameters_json text, deploy_status varchar)
                 """);
         db.execute("create table platform_pipeline_run_log (run_id varchar)");
         db.update("insert into platform_pipeline_run (id,run_name,status,cluster_id,namespace,workspace_pvc) "

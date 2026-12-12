@@ -66,13 +66,21 @@ public class PlatformPipelineRun {
     /**
      * 本次运行各 git 节点解析出的源码信息（JSON 数组，见 platform-api 的
      * {@code PipelineSourceRefDTO}）：repo / 分支或标签 / 实际 commit sha / 提交标题 /
-     * 基线 sha。**触发时写一次**（归档回写不碰它）。
+     * 基线 sha。触发时写入，归档时用实际检出的 Git 提交补充标题和正文。
      *
      * <p>为什么必须落库：归档会把集群里的 PipelineRun / TaskRun / Pod 全删掉，而
      * 「这次到底构建了哪个 commit」「上次成功运行用的是哪个」只有这一份能留住的记录。
      * 预览的「先看后跑」也是靠它把预览到的 sha 钉进运行（pin）并事后追溯。
      */
     private String sourceJson;
+
+    /** 本次显式提交的覆盖值。实际生效的配置同时保存在 canvasJson 里。 */
+    private String parametersJson;
+
+    /** 构建和应用发布是两个独立的状态。未请求自动发布时，这三列均为空。 */
+    private String deployStatus;
+    private String deployMessage;
+    private Long deployExecutionId;
 
     /**
      * 归档那一刻抓下来的 {@code PipelineRun} YAML。**只写一次**（归档时），之后不再变。
