@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
@@ -10,6 +11,7 @@ import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,6 +27,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -34,7 +41,35 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class PipelineAutoDeployService {
 
-    public record Target(String nodeId, String appId, String serviceKey) {}
+    public record Binding(String nodeId, String serviceKey) {}
+
+    /** 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey) {
+        public Target(String nodeId, String appId, String serviceKey) {
+            this(appId, null, nodeId, serviceKey);
+        }
+
+        List<Binding> bindings() {
+            if (targets != null && (nodeId != null || serviceKey != null)) {
+                throw error("自动部署不能同时指定单服务和多服务参数");
+            }
+            var items = targets != null ? targets : List.of(new Binding(nodeId, serviceKey));
+            if (!StringUtils.hasText(appId) || items.isEmpty()) {
+                throw error("请选择自动部署的应用和至少一个服务");
+            }
+            var seen = new HashSet<String>();
+            for (Binding item : items) {
+                if (item == null || !StringUtils.hasText(item.nodeId()) || !StringUtils.hasText(item.serviceKey())) {
+                    throw error("每个自动部署的服务都要指定镜像节点");
+                }
+                if (!seen.add(item.serviceKey())) {
+                    throw error("自动部署的服务重复：" + item.serviceKey());
+                }
+            }
+            return items;
+        }
+    }
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String KEY = "platform:pipeline:deploy:cred:";
@@ -55,17 +90,14 @@ public class PipelineAutoDeployService {
     public void prepare(PlatformPipelineRun run, Target target) {
         if (target == null) return;
         authorize(run);
-        if (!StringUtils.hasText(target.nodeId()) || !StringUtils.hasText(target.appId())
-                || !StringUtils.hasText(target.serviceKey())) {
-            throw error("请选择自动部署的镜像节点、应用和服务");
-        }
+        var bindings = target.bindings();
         var app = AppGuard.require(apps, target.appId(), run.getTenantId());
         if (!Objects.equals(run.getTenantId(), app.getTenantId())
                 || !Objects.equals(run.getClusterId(), app.getClusterId())
                 || !Objects.equals(run.getNamespace(), app.getNamespace())) {
             throw error("自动部署仅支持同一租户、集群和命名空间的应用");
         }
-        int live = releases.checkAutomaticTarget(app, target.serviceKey(), repository(run, target.nodeId()));
+        int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
 
         // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
         var authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -92,18 +124,31 @@ public class PipelineAutoDeployService {
         }
     }
 
-    private String repository(PlatformPipelineRun run, String nodeId) {
+    /** 同一仓库连接只查一次，同一个镜像节点可部署给多个使用该镜像的服务。 */
+    private Map<String, String> repositories(PlatformPipelineRun run, List<Binding> bindings) {
+        var selected = new HashSet<String>();
+        bindings.forEach(binding -> selected.add(binding.nodeId()));
+        Map<String, PipelineConnectionRef> registries = new HashMap<>();
+        Map<String, String> byNode = new HashMap<>();
         for (var node : JSON.readTree(run.getCanvasJson()).path("nodes")) {
-            if (nodeId.equals(node.path("id").asString("")) && "image".equals(node.path("type").asString(""))) {
-                var config = node.path("config");
-                String repo = config.path("imageName").asString("").trim();
-                var registry = credentials.endpointOnlyRef(config.path("registryConnectionId").asString("").trim(),
-                        null, auth.hatTenantId());
-                String project = registry.missingProjectFor(repo);
-                return registry.host() + "/" + (project == null ? repo : project + "/" + repo);
-            }
+            String id = node.path("id").asString("");
+            if (!selected.contains(id) || !"image".equals(node.path("type").asString(""))) continue;
+            var config = node.path("config");
+            String repo = config.path("imageName").asString("").trim();
+            String connection = config.path("registryConnectionId").asString("").trim();
+            var registry = registries.computeIfAbsent(connection,
+                    key -> credentials.endpointOnlyRef(key, null, auth.hatTenantId()));
+            String project = registry.missingProjectFor(repo);
+            byNode.put(id, registry.host() + "/" + (project == null ? repo : project + "/" + repo));
         }
-        throw error("自动部署的镜像节点不存在");
+        Map<String, String> byService = new LinkedHashMap<>();
+        for (Binding binding : bindings) {
+            if (!byNode.containsKey(binding.nodeId())) {
+                throw error("服务 " + binding.serviceKey() + " 的镜像节点不存在");
+            }
+            byService.put(binding.serviceKey(), byNode.get(binding.nodeId()));
+        }
+        return byService;
     }
 
     public void forget(String runName) {
@@ -181,14 +226,16 @@ public class PipelineAutoDeployService {
         SecurityContextHolder.setContext(context);
         try {
             authorize(run);
-            var artifact = new BuildArtifact(run.getRunName(), target.nodeId(), target.serviceKey());
+            var artifacts = target.bindings().stream()
+                    .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
+                    .toList();
             var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), executionId -> {
                 // 与应用发布使用同一事务。多个实例即使都读到 WAITING，也只有一个可以提交。
                 if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
                         "已提交应用发布", executionId) != 1) throw error("自动部署已处理或运行已删除");
             });
             K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () ->
-                    releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifact, automatic));
+                    releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic));
         } finally {
             SecurityContextHolder.setContext(previous);
         }

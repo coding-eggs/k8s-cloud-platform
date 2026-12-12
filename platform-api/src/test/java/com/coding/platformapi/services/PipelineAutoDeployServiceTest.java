@@ -30,8 +30,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,7 +82,7 @@ class PipelineAutoDeployServiceTest {
         when(apps.selectById("app")).thenReturn(app);
         when(credentials.endpointOnlyRef("harbor", null, "tenant"))
                 .thenReturn(new PipelineConnectionRef("harbor", "https://registry:8443/", null, null, "proj"));
-        when(releases.checkAutomaticTarget(app, "api", "registry:8443/proj/api")).thenReturn(3);
+        when(releases.checkAutomaticTargets(app, Map.of("api", "registry:8443/proj/api"))).thenReturn(3);
         var jwt = new Jwt("opaque", Instant.now(), Instant.now().plusSeconds(300), Map.of("alg","none"),
                 Map.of("data", Map.of("username", "alice","tenantInfo", Map.of("tenantId", "tenant"))));
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
@@ -99,6 +101,75 @@ class PipelineAutoDeployServiceTest {
     @AfterEach
     void cleanup() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void fiveImagesFromOnePipelineAreBoundToOneApplicationRelease() {
+        var json = JsonMapper.builder().build();
+        var keys = List.of("platform-api", "platform-auth", "platform-gateway", "platform-web", "k8s-server");
+        var images = keys.stream().map(key -> Map.of("type", "image", "id", "push-" + key,
+                "config", Map.of("registryConnectionId", "harbor", "imageName", key))).toList();
+        var bindings = keys.stream().map(key -> Map.of("nodeId", "push-" + key, "serviceKey", key)).toList();
+        var params = json.convertValue(Map.of("autoDeploy", Map.of("appId", "app", "targets", bindings)),
+                PipelineRunParameters.class);
+        run.setCanvasJson(params.apply(json.writeValueAsString(Map.of("nodes", images)), Set.of(), false));
+        run.setParametersJson(json.writeValueAsString(params));
+        assertThat(PipelineRunParameters.forRetry(run.getParametersJson())).isNull();
+        Map<String, String> repositories = new LinkedHashMap<>();
+        keys.forEach(key -> repositories.put(key, "registry:8443/proj/" + key));
+        when(releases.checkAutomaticTargets(app, repositories)).thenReturn(3);
+
+        service.prepare(run, params.autoDeploy());
+        verify(credentials).endpointOnlyRef("harbor", null, "tenant");
+        verify(releases).checkAutomaticTargets(app, repositories);
+        assertThat(run.getDeployStatus()).isEqualTo("WAITING");
+        SecurityContextHolder.clearContext();
+        run.setStatus("SUCCEEDED");
+        service.advance(run);
+        var expected = keys.stream().map(key -> new BuildArtifact("build", "push-" + key, key)).toList();
+        verify(releases).createAutomatic(eq("app"), eq("alice"), eq("tenant"), eq(expected),
+                argThat(release -> release.liveReleaseNo() == 3));
+        verifyNoMoreInteractions(releases);
+        verify(redis).delete(KEY);
+    }
+
+    @Test
+    void aSingleImageMayBackMultipleServicesButNotTheSameServiceTwice() {
+        var json = JsonMapper.builder().build();
+        var params = json.readValue("""
+                {"autoDeploy":{"appId":"app","targets":[
+                  {"nodeId":"push","serviceKey":"api"},{"nodeId":"push","serviceKey":"worker"}]}}
+                """, PipelineRunParameters.class);
+        service.prepare(run, params.autoDeploy());
+        verify(releases).checkAutomaticTargets(app, Map.of("api", "registry:8443/proj/api",
+                "worker", "registry:8443/proj/api"));
+        verify(credentials).endpointOnlyRef("harbor", null, "tenant");
+    }
+
+    @Test
+    void malformedAmbiguousOrMaskedTargetsCannotStartPartialReleases() {
+        var json = JsonMapper.builder().build();
+        var item = new PipelineAutoDeployService.Binding("push", "api");
+        for (var invalid : List.of(
+                new PipelineAutoDeployService.Target("app", List.of(), null, null),
+                new PipelineAutoDeployService.Target("app", List.of(item), "push", "api"),
+                new PipelineAutoDeployService.Target("app", List.of(item, item), null, null),
+                new PipelineAutoDeployService.Target("app", List.of(item,
+                        new PipelineAutoDeployService.Binding("second", "")), null, null))) {
+            assertThatThrownBy(() -> service.prepare(run, invalid)).isInstanceOf(CloudPlatformException.class);
+        }
+        var params = json.readValue("""
+                {"autoDeploy":{"appId":"app","targets":[
+                  {"nodeId":"push","serviceKey":"api"},{"nodeId":"second","serviceKey":"worker"}]}}
+                """, PipelineRunParameters.class);
+        String canvas = """
+                {"nodes":[{"id":"push","type":"image"},{"id":"second","type":"image"}]}
+                """;
+        assertThatThrownBy(() -> params.apply(canvas, Set.of("second"), false))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("second");
+        assertThatThrownBy(() -> params.apply(run.getCanvasJson(), Set.of(), false))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("second");
+        verifyNoInteractions(values, releases);
     }
 
     @Test
@@ -203,7 +274,7 @@ class PipelineAutoDeployServiceTest {
         run.setStatus("SUCCEEDED");
         when(runs.updateDeployment(eq("r"), eq("WAITING"), eq("DEPLOYING"), anyString(), eq(42L))).thenReturn(1);
         when(releases.createAutomatic(eq("app"), eq("alice"), eq("tenant"),
-                eq(new BuildArtifact("build","push","api")), any())).thenAnswer(call -> {
+                eq(List.of(new BuildArtifact("build","push","api"))), any())).thenAnswer(call -> {
             assertThat(auth.current().getUsername()).isEqualTo("alice");
             assertThat(K8sServerGateway.delegatedAuthorization()).isEqualTo("Bearer opaque");
             AppReleaseService.AutomaticRelease request = call.getArgument(4);

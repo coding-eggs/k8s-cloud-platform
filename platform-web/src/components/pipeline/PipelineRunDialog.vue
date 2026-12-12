@@ -32,7 +32,7 @@ import PipelineDeployTarget from './PipelineDeployTarget.vue'
 import PipelineRevisionSelect from './PipelineRevisionSelect.vue'
 import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
-import { buildParameters, emptyParameters, imageTagHint, javaOptions, parameterError, previousParameters, runSummary } from './runParameters'
+import { buildParameters, defaultDeployment, emptyParameters, imageTagHint, javaOptions, parameterError, previousParameters, runSummary } from './runParameters'
 import { useRunPreview } from './useRunPreview'
 
 const props = defineProps<{
@@ -206,7 +206,6 @@ const builds = computed(() => active.value
     error: parameterError(node, draft.value),
   }))
   .filter(({ java }) => !java || java.profile || java.tests))
-const deployNode = computed(() => images.value.find(n => n.id === deploy.value?.nodeId))
 const parameters = computed(() => buildParameters(active.value, { ...draft.value, autoDeploy: deploy.value }))
 const {
   gitNodes, sources, pinnedShas, previewLoading, diffLoading, previewError, loadPreview, patchLoader,
@@ -216,24 +215,32 @@ function canDiff(s: PipelineSourceRef): boolean {
   return Boolean(s.sha && s.baseSha && s.sha !== s.baseSha)
 }
 
-function selectImage(nodeId?: string) {
-  const node = images.value.find(n => n.id === nodeId)
+function enableDeploy(on: boolean) {
   validTarget.value = false
-  deploy.value = node ? {
-    nodeId: node.id, appId: node.config.deployAppId || '', serviceKey: node.config.deployServiceKey || '',
-  } : undefined
+  deploy.value = on ? defaultDeployment(images.value) : undefined
 }
 
-function changeTarget(appId: string, serviceKey: string) {
-  if (deploy.value) deploy.value = { ...deploy.value, appId, serviceKey }
-}
-
-watch(deployNode, async node => {
-  if (!node) {
-    selectImage()
-    return
+watch(images, nodes => {
+  if (!deploy.value) return
+  if (!nodes.length) return enableDeploy(false)
+  const targets = deploy.value.targets.filter(t => !t.nodeId || nodes.some(n => n.id === t.nodeId))
+  if (targets.length !== deploy.value.targets.length) {
+    deploy.value = { ...deploy.value, targets }
+    ElMessage.info('已移除被屏蔽镜像节点对应的部署服务')
   }
-  if (!connections.value.length) connections.value = await pipelineApi.registryConnections().catch(() => [])
+})
+
+let fetchingConnections = false
+watch(() => !!deploy.value, async enabled => {
+  if (!enabled || fetchingConnections || connections.value.length) return
+  fetchingConnections = true
+  try {
+    connections.value = await pipelineApi.registryConnections()
+  } catch {
+    // 拦截器已提示
+  } finally {
+    fetchingConnections = false
+  }
 })
 
 async function reuseLast() {
@@ -262,7 +269,7 @@ async function reuseLast() {
 const blocked = computed(() => {
   if (!props.pipelineId || !runnableCount.value) return '请选择要运行的节点'
   if (builds.value.some(row => row.error)) return '请检查构建参数'
-  if (deploy.value && (!canDeploy.value || !deployNode.value || !validTarget.value)) return '请选择可用的发布目标'
+  if (deploy.value && (!canDeploy.value || !validTarget.value || !parameters.value.autoDeploy)) return '请选择应用、服务和对应的镜像节点'
   if (previewLoading.value || diffLoading.value) return '正在解析提交'
   const overridden = Object.keys(parameters.value.revisionOverrides ?? {})
   if (overridden.some(id => !pinnedShas.value[id])) return '所选分支或标签未解析成功，请刷新或恢复节点配置'
@@ -397,21 +404,15 @@ async function confirm() {
         <div class="param-row">
           <b>自动部署</b>
           <el-switch :model-value="Boolean(deploy)" aria-label="自动部署"
-                     @update:model-value="(on: boolean) => selectImage(on ? images[0]?.id : undefined)" />
+                     @update:model-value="(on: boolean) => enableDeploy(on)" />
           <span v-if="!deploy" class="src-note">关闭时只构建，不发布</span>
         </div>
-        <div v-if="deploy && deployNode" class="deployment">
-          <el-select :model-value="deploy.nodeId" aria-label="镜像来源" @change="selectImage">
-            <el-option v-for="n in images" :key="n.id" :value="n.id" :label="n.name || n.id" />
-          </el-select>
-          <PipelineDeployTarget :key="deployNode.id" :node="deployNode" :connections="connections"
-                                :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
-                                :app-id="deploy.appId" :service-key="deploy.serviceKey"
-                                @change="changeTarget" @valid="validTarget = $event" />
-        </div>
+        <PipelineDeployTarget v-if="deploy" v-model="deploy" class="deployment" :nodes="images" :connections="connections"
+                              :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
+                              @valid="validTarget = $event" />
       </div>
 
-      <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽发布所用的镜像节点会关闭自动部署。</div>
+      <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会移除其发布目标。</div>
       <div class="graph">
         <VueFlow
           :id="flowId"
@@ -445,7 +446,7 @@ async function confirm() {
     </div>
     <template #footer>
       <div class="toolbar">
-        <span>{{ blocked || (deploy ? '构建成功后将自动发布到所选服务' : '') }}</span>
+        <span>{{ blocked || (deploy ? '构建成功后将一起发布 ' + deploy.targets.length + ' 个服务' : '') }}</span>
         <div>
           <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
           <el-button type="primary" :disabled="Boolean(blocked) || reusing" :loading="submitting" @click="confirm">
@@ -530,13 +531,7 @@ async function confirm() {
   .build-node { min-height: 0; }
   .node-name { flex-basis: 180px; }
 }
-.deployment {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
-  gap: 8px;
-}
 @media (max-width: 640px) {
-  .deployment { grid-template-columns: 1fr; }
   .node-name { flex-basis: 100%; }
   .build-row { grid-template-columns: minmax(0, 1fr); row-gap: 12px; }
   .test-policy :deep(.el-segmented__item) { padding-inline: 2px; }

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { PipelineCanvasNode, PipelineRun } from '../../../types.ts'
+import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
   buildParameters, deploymentActive, imageRepo, javaOptions, parameterError, previewPins, previousParameters, runSummary,
+  defaultDeployment, deploymentPlan, deploymentRows, selectAllServices,
 } from '../runParameters.ts'
 
 const git = { id: 'git', type: 'git', config: { revision: 'main', repo: 'https://git.example.com/project' } }
@@ -53,7 +54,7 @@ test('更换分支或屏蔽节点时不得提交旧 SHA', () => {
 
 test('复用上次参数保留分支和发布目标，忽略历史 SHA、已换仓库的节点和被屏蔽节点', () => {
   const previous = previousParameters(nodes, lastRun)
-  assert.deepEqual(previous.autoDeploy, autoDeploy)
+  assert.deepEqual(previous.autoDeploy, { appId: 'app', targets: [{ nodeId: image.id, serviceKey: 'backend' }] })
   assert.deepEqual(previous.draft, {
     revisionOverrides: { git: 'feature/login' }, mavenProfiles: { java: 'ci' }, skipTests: { java: false },
     imageTags: { image: 'v1' },
@@ -114,4 +115,68 @@ test('画布摘要展示本次运行的值，原始配置保持不变', () => {
   assert.equal(runSummary(git), 'main · https://git.example.com/project')
   assert.equal(runSummary(java), '跳过测试')
   assert.equal(runSummary(image), 'Git 短 SHA · backend')
+})
+
+const connections = [{ id: 'reg', name: 'reg', endpoint: 'https://harbor.example', project: 'proj' }]
+const worker = { ...image, id: 'worker', config: { ...image.config, imageName: 'worker' } }
+const backend = { nodeId: image.id, serviceKey: 'api' }
+const job = { nodeId: image.id, serviceKey: 'job' }
+const cron = { nodeId: worker.id, serviceKey: 'cron' }
+const plan = { appId: 'app', targets: [backend, job, cron] }
+function service(key: string, repo: string, pending?: string): AppServiceRow {
+  return { key, desired: { imageRepo: 'harbor.example/proj/' + repo }, pending } as AppServiceRow
+}
+
+test('应用的五个服务均可见，按仓库匹配不同节点，同一镜像可供多个服务使用', () => {
+  const rows = deploymentRows([
+    service('api', 'backend'), service('job', 'backend'), service('cron', 'worker'),
+    service('ui', 'other'), service('settings', 'worker', 'CHANGED'),
+  ], [image, worker], connections)
+  assert.equal(rows.length, 5)
+  assert.match(rows[3]!.reason, /没有匹配/)
+  assert.match(rows[4]!.reason, /待发布/)
+  assert.deepEqual(selectAllServices(rows, new Map()), plan.targets)
+  assert.deepEqual(defaultDeployment([image, worker]), { appId: '', targets: [] })
+})
+
+test('未上线、待删除和灰度服务显示禁用原因，批量勾选会略过这些行', () => {
+  const rows = deploymentRows([
+    service('new', 'backend', 'ADDED'), service('deleting', 'backend', 'DELETED'),
+    { ...service('canary', 'backend'), canary: {} } as AppServiceRow,
+  ], [image], connections)
+  assert.deepEqual(rows.map(r => r.reason), ['服务尚未上线', '服务待删除', '正在灰度发布'])
+  assert.deepEqual(selectAllServices(rows, new Map()), [])
+})
+
+test('同仓库存在多个候选时必须明确指定来源，再次全选保留已选节点', () => {
+  const other = { ...image, id: 'other' }
+  const rows = deploymentRows([service('api', 'backend')], [image, other], connections)
+  assert.deepEqual(rows[0]!.candidates, [image, other])
+  assert.deepEqual(selectAllServices(rows, new Map()), [{ serviceKey: 'api', nodeId: '' }])
+  assert.deepEqual(selectAllServices(rows, new Map([['api', 'other']])), [{ serviceKey: 'api', nodeId: 'other' }])
+})
+
+test('恢复同一应用多个明确的默认目标，不把不同应用的默认值混在一起', () => {
+  const a = { ...image, config: { ...image.config, deployAppId: 'app', deployServiceKey: 'api' } }
+  const b = { ...worker, config: { ...worker.config, deployAppId: 'app', deployServiceKey: 'cron' } }
+  const c = { ...a, id: 'prod', config: { ...a.config, deployAppId: 'prod' } }
+  const defaults = { appId: 'app', targets: [backend, cron] }
+  assert.deepEqual(defaultDeployment([a, b]), defaults)
+  assert.deepEqual(defaultDeployment([a, b, c]), { appId: '', targets: [] })
+  assert.deepEqual(defaultDeployment([a, b, c], 'app'), defaults)
+  assert.deepEqual(defaultDeployment([a, { ...a, id: 'other' }]).targets, [{ nodeId: '', serviceKey: 'api' }])
+})
+
+test('旧单服务记录仍可读，多服务记录复用时排除已屏蔽节点和仓库已变更的目标', () => {
+  assert.deepEqual(deploymentPlan(autoDeploy), { appId: 'app', targets: [{ serviceKey: 'backend', nodeId: 'image' }] })
+  const run = {
+    ...lastRun, parametersJson: JSON.stringify({ autoDeploy: plan }),
+    canvasJson: JSON.stringify({ nodes: [image, worker] }),
+  }
+  assert.deepEqual(previousParameters([image, worker], run).autoDeploy, plan)
+  assert.deepEqual(buildParameters([image, worker], { autoDeploy: plan }).autoDeploy, plan)
+  const remaining = { appId: 'app', targets: [backend, job] }
+  assert.deepEqual(buildParameters([image], { autoDeploy: plan }).autoDeploy, remaining)
+  assert.deepEqual(previousParameters([image, { ...worker, config: { ...worker.config, imageName: 'other' } }], run).autoDeploy, remaining)
+  assert.equal(buildParameters([], { autoDeploy: plan }).autoDeploy, undefined)
 })

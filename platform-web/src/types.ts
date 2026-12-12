@@ -2673,10 +2673,14 @@ export interface PipelineRemoteRefs {
   tags: string[]
 }
 
-export interface PipelineDeployTarget {
+export interface PipelineServiceTarget {
   nodeId: string
-  appId: string
   serviceKey: string
+}
+
+export interface PipelineDeployTarget {
+  appId: string
+  targets: PipelineServiceTarget[]
 }
 
 /** 键为画布节点 id。缺省沿用节点配置，显式空 revision 选择仓库默认分支。 */
@@ -2685,7 +2689,8 @@ export interface PipelineRunParameters {
   mavenProfiles?: Record<string, string>
   skipTests?: Record<string, boolean>
   imageTags?: Record<string, string>
-  autoDeploy?: PipelineDeployTarget
+  /** 旧版只有单个节点与服务，读取历史时仍需兼容。 */
+  autoDeploy?: PipelineDeployTarget | (PipelineServiceTarget & { appId: string })
 }
 
 /** 一次运行。**归档后集群对象就没了，库是运行历史的唯一来源**。 */

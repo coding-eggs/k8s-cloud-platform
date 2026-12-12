@@ -32,7 +32,7 @@ import YamlBlock from '@/components/YamlBlock.vue'
 import PipelineNodeVue from '@/components/pipeline/PipelineNodeVue.vue'
 import PipelineSourceFiles from '@/components/pipeline/PipelineSourceFiles.vue'
 import PipelineArtifacts from '@/components/pipeline/PipelineArtifacts.vue'
-import { deployLabels, deploymentActive, runSummary, savedParameters } from '@/components/pipeline/runParameters'
+import { deployLabels, deploymentActive, deploymentPlan, runSummary, savedParameters } from '@/components/pipeline/runParameters'
 import { baseText, refText, repoShort } from '@/components/pipeline/sourceRefText'
 
 const route = useRoute()
@@ -81,7 +81,7 @@ const canManage = computed(() => perm.has(apiCodes.pipelineManage))
 const isRunning = computed(() => run.value?.status === 'RUNNING')
 const deployTarget = computed(() => {
   try {
-    return run.value && savedParameters(run.value).autoDeploy
+    return run.value && deploymentPlan(savedParameters(run.value).autoDeploy)
   } catch {
     return null
   }
@@ -866,10 +866,12 @@ function jumpToLogBottom(): void {
     <div v-if="!run && !loading" class="dim empty">没有这条运行（运行名：{{ runName || '（空）' }}）</div>
 
     <template v-if="run">
-      <div v-if="run.deployStatus" class="bar">
+      <div v-if="run.deployStatus" class="bar deployment">
         <b>自动部署</b>
         <el-tag :type="tagType(run.deployStatus)">{{ deployLabels[run.deployStatus] }}</el-tag>
-        <span v-if="deployTarget">{{ deployTarget.nodeId }} → {{ deployTarget.serviceKey }}</span>
+        <span v-for="target in deployTarget?.targets" :key="target.serviceKey">
+          {{ target.nodeId }} → {{ target.serviceKey }}
+        </span>
         <span v-if="run.deployExecutionId" class="dim">发布执行 #{{ run.deployExecutionId }}</span>
         <span v-if="run.deployMessage">{{ run.deployMessage }}</span>
         <el-button v-if="deployTarget && perm.has(apiCodes.applicationRead)" link type="primary"
@@ -1019,6 +1021,7 @@ function jumpToLogBottom(): void {
   gap: 8px;
   align-items: center;
 }
+.deployment { flex-wrap: wrap; overflow-wrap: anywhere; }
 .run-name {
   font-weight: 600;
   word-break: break-all;

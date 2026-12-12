@@ -20,6 +20,7 @@ import { javaOptions } from './runParameters'
 import type {
   PipelineCanvasNode,
   PipelineConnection,
+  PipelineDeployTarget as DeployTarget,
   PipelineNodeField,
   PipelineRunControlPatch,
   RegistrySuggestItem,
@@ -76,9 +77,9 @@ function setValue(key: string, v: string) {
   emit('change')
 }
 
-function changeTarget(appId: string, serviceKey: string) {
+function changeTarget({ appId, targets }: DeployTarget) {
   setValue('deployAppId', appId)
-  setValue('deployServiceKey', serviceKey)
+  setValue('deployServiceKey', targets[0]?.serviceKey || '')
 }
 
 /**
@@ -281,10 +282,13 @@ function setWhen(v: string) {
 
     <template v-if="node.type === 'image' && perm.has(apiCodes.applicationWrite)">
       <div class="props-section">默认发布目标（可选）</div>
-      <PipelineDeployTarget :key="node.id" :node="node" :connections="registryConnections"
+      <PipelineDeployTarget :nodes="[node]" :connections="registryConnections"
                             :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
-                            :app-id="node.config.deployAppId" :service-key="node.config.deployServiceKey"
-                            editing @change="changeTarget" />
+                            :model-value="{
+                              appId: node.config.deployAppId || '',
+                              targets: node.config.deployServiceKey ? [{ nodeId: node.id, serviceKey: node.config.deployServiceKey }] : [],
+                            }"
+                            editing @update:model-value="changeTarget" />
       <div class="props-help">运行时开启自动部署，才会发布到该目标。</div>
     </template>
 

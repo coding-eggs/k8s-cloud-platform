@@ -78,7 +78,9 @@ public record PipelineRunParameters(Map<String, String> revisionOverrides,
             });
         }
         if (autoDeploy != null) {
-            config(nodes, autoDeploy.nodeId(), "image");
+            for (var binding : autoDeploy.bindings()) {
+                config(nodes, binding.nodeId(), "image");
+            }
         }
         for (ObjectNode node : nodes.values()) {
             JsonNode cfg = node.path("config");
