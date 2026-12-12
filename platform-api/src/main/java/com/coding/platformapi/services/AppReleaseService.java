@@ -72,7 +72,6 @@ public class AppReleaseService {
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final JavaType OBJECT_LIST =
             JSON.getTypeFactory().constructCollectionType(List.class, AppObjectRefDTO.class);
-    private static final int NOTE_MAX = 512;
 
     private final PlatformApplicationMapper apps;
     private final PlatformAppServiceMapper services;
@@ -90,6 +89,7 @@ public class AppReleaseService {
     private final AppFeatureGate featureGate;
     private final IngressPortService ingressPorts;
     private final AppCopyBindings copyBindings;
+    private final ReleaseArtifactLookup artifactLookup;
     @org.springframework.beans.factory.annotation.Autowired
     private PipelineRunService runs;
 
@@ -99,7 +99,9 @@ public class AppReleaseService {
                              AppReleasePipeline pipeline, AppReleaseExecutor executor,
                              ApplicationDeployCredentials credentials, AppExecutionLease leases, K8sAppClient client,
                              AppImageUpdates imageUpdates, PlatformTransactionManager transactionManager,
-                             AppFeatureGate featureGate, IngressPortService ingressPorts, AppCopyBindings copyBindings) {
+                             AppFeatureGate featureGate, IngressPortService ingressPorts, AppCopyBindings copyBindings,
+                             ReleaseArtifactLookup artifactLookup) {
+        this.artifactLookup = artifactLookup;
         this.copyBindings = copyBindings;
         this.ingressPorts = ingressPorts;
         this.apps = apps;
@@ -170,7 +172,7 @@ public class AppReleaseService {
         }
         return new AppReleasePreviewView(changes,
                 plan.changes.stream().map(AppPending.Change::key).toList(),
-                plan.selected, plan.required, added, removed, problems, warnings);
+                plan.selected, plan.required, added, removed, problems, warnings, plan.commitMessages);
     }
 
     // ------------------------------------------------------------------ 创建
@@ -193,7 +195,7 @@ public class AppReleaseService {
     }
 
     /** 自动部署只能替换已有服务的镜像。绑定执行号与发布在同一事务内，任何一项失败均回滚。 */
-    record AutomaticRelease(int liveReleaseNo, Consumer<Long> bindExecution) {}
+    record AutomaticRelease(int liveReleaseNo, String note, Consumer<Long> bindExecution) {}
 
     Long createAutomatic(String appId, String operator, String tenantId, List<BuildArtifact> artifacts,
                          AutomaticRelease automatic) {
@@ -212,12 +214,15 @@ public class AppReleaseService {
             }
             if (!keys.add(artifact.serviceKey())) throw error("自动部署服务重复：" + artifact.serviceKey());
         }
-        return create(appId, List.copyOf(keys), Map.of(), "流水线自动部署 " + runName,
+        return create(appId, List.copyOf(keys), Map.of(), automatic.note(),
                 operator, tenantId, artifacts, automatic);
     }
 
     private Long create(String appId, List<String> selectedKeys, Map<String, String> images, String note,
                         String operator, String tenantId, List<BuildArtifact> artifacts, AutomaticRelease automatic) {
+        if (note != null && note.length() > ReleaseNotes.SUPPLEMENT_MAX) {
+            throw error("补充说明不能超过 " + ReleaseNotes.SUPPLEMENT_MAX + " 个字符");
+        }
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         String authorization = automatic == null ? K8sServerGateway.currentAuthorization()
                 : K8sServerGateway.delegatedAuthorization();
@@ -249,7 +254,9 @@ public class AppReleaseService {
             throw error(String.join("；", problems));
         }
 
-        return launch(app, authorization, plannedLive, plan.next.toJson(), "NORMAL", null, note, operator, () -> {
+        String releaseNote = ReleaseNotes.compose(plan.commitMessages, note,
+                automatic == null ? null : artifacts.getFirst().runName());
+        return launch(app, authorization, plannedLive, plan.next.toJson(), "NORMAL", null, releaseNote, operator, () -> {
             for (PlatformAppService row : plan.overridden) {
                 if (services.updateWithVersion(row) == 0) {
                     throw error("配置冲突：服务 " + row.getServiceKey() + " 已被他人修改，请刷新后重试");
@@ -315,8 +322,9 @@ public class AppReleaseService {
                     release.setPromotionKey(origin.key());
                     release.setPromotionServices(JSON.writeValueAsString(origin.services()));
                 }
-                release.setNote(note == null ? null
-                        : (note.length() > NOTE_MAX ? note.substring(0, NOTE_MAX) : note));
+                // 普通发布已分别限制了提交正文和补充说明的大小，合并后不再截成 512 字符。
+                release.setNote(!"NORMAL".equals(type) && note != null && note.length() > ReleaseNotes.SUPPLEMENT_MAX
+                        ? note.substring(0, ReleaseNotes.SUPPLEMENT_MAX) : note);
                 release.setStatus("RENDERED");
                 release.setCreatedBy(operator);
                 release.setCreatedAt(new Date());
@@ -787,7 +795,8 @@ public class AppReleaseService {
 
     private record Plan(AppSnapshot next, List<AppPending.Change> changes, List<String> selected,
                         List<String> required, List<String> errors, List<PlatformAppService> overridden,
-                        Map<String, Map<String, Object>> desiredByKey, AppSnapshot live) {
+                        Map<String, Map<String, Object>> desiredByKey, AppSnapshot live,
+                        List<AppReleasePreviewView.CommitMessage> commitMessages) {
     }
 
     /** 触发前核对线上版本与仓库，真正发布时用同一份计划读取的行再校验一次。 */
@@ -820,7 +829,8 @@ public class AppReleaseService {
 
     /** 一次运行只读一次归档。按节点找镜像，按目标服务保留各自的来源和摘要。 */
     private Map<String, Map<String, Object>> applyArtifacts(PlatformApplication app, List<BuildArtifact> artifacts,
-            List<String> selected, Map<String, PlatformAppService> stored, Map<String, String> tags, boolean automatic) {
+            List<String> selected, Map<String, PlatformAppService> stored, Map<String, String> tags, boolean automatic,
+            ReleaseNotes notes) {
         if (artifacts.isEmpty()) return Map.of();
         for (var artifact : artifacts) {
             if (artifact.serviceKey() == null || !selected.contains(artifact.serviceKey())) {
@@ -839,14 +849,6 @@ public class AppReleaseService {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("runName", run.getRunName());
         source.put("pipelineId", run.getPipelineId());
-        if (run.getSourceJson() != null) {
-            List<String> commits = new ArrayList<>();
-            JSON.readTree(run.getSourceJson()).forEach(s -> {
-                String sha = s.path("sha").asString("");
-                if (!sha.isBlank()) commits.add(sha);
-            });
-            source.put("commits", commits);
-        }
         Map<String, Map<String, Object>> sources = new HashMap<>();
         for (var artifact : artifacts) {
             String key = artifact.serviceKey();
@@ -867,6 +869,7 @@ public class AppReleaseService {
             }
             var buildSource = new LinkedHashMap<>(source);
             buildSource.put("nodeName", artifact.nodeName());
+            if (run.getSourceJson() != null) buildSource.put("commits", notes.include(run, artifact.nodeName()));
             sources.put(key, buildSource);
         }
         return sources;
@@ -885,7 +888,8 @@ public class AppReleaseService {
         List<String> selected = selectedKeys == null ? List.of()
                 : selectedKeys.stream().filter(k -> k != null && !k.isBlank()).distinct().toList();
         Map<String, String> tags = new HashMap<>(images == null ? Map.of() : images);
-        var buildSources = applyArtifacts(app, artifacts, selected, storedByKey, tags, automatic);
+        ReleaseNotes notes = new ReleaseNotes();
+        var buildSources = applyArtifacts(app, artifacts, selected, storedByKey, tags, automatic, notes);
         List<String> errors = new ArrayList<>();
 
         // 镜像 tag 覆盖先于「有没有改动」的判断：desired 与线上相同、只想换 tag 发布也成立
@@ -1011,12 +1015,29 @@ public class AppReleaseService {
         AppSnapshot snapshot = new AppSnapshot(next, currentDeps,
                 selected.contains(AppSettings.KEY) ? settings : live.app());
         errors.addAll(copyBindings.releaseProblems(copyPending, app, snapshot, selected));
+        // 从应用选择或采用镜像时没有显式的运行引用。只查本次真正更换的、已锁定摘要的镜像。
+        Map<String, String> pinned = new LinkedHashMap<>();
+        for (String key : selected) {
+            if (buildSources.containsKey(key) || !next.containsKey(key)) continue;
+            String image = AppServiceDesired.image(next.get(key));
+            var before = live.services().get(key);
+            if (image.contains("@sha256:") && (before == null || !image.equals(AppServiceDesired.image(before)))) {
+                pinned.put(key, image);
+            }
+        }
+        if (!pinned.isEmpty() && errors.isEmpty()) {
+            var matches = artifactLookup.find(app, pinned);
+            for (String key : pinned.keySet()) {
+                var match = matches.get(key);
+                if (match != null) notes.include(match.run(), match.nodeName());
+            }
+        }
         if (!appFields.isEmpty()) {
             changes = new ArrayList<>(changes);
             changes.add(0, new AppPending.Change(AppSettings.KEY, "CHANGED", appFields));
         }
         return new Plan(snapshot, changes, selected, new ArrayList<>(required), errors, overridden,
-                desiredByKey, live);
+                desiredByKey, live, notes.messages());
     }
 
     private AppReleasePreviewView.Change toChange(AppPending.Change c, Plan plan) {

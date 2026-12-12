@@ -110,10 +110,13 @@ class BuiltinNodesTest {
         String script = step.steps().get(0).getScript();
         assertThat(script).contains("fetch --depth 1 origin").contains(sha);
         assertThat(script).contains("checkout --detach").contains(sha);
+        assertThat(script).containsSubsequence("checkout --detach", "log -1 --encoding=UTF-8 --pretty=format:'%H%n%B'",
+                "head -c 2090", "base64", "tr -d '\\n'", "> \"$GIT_COMMIT_RESULT\" || true");
+        assertThat(envOf(step)).containsEntry("GIT_COMMIT_RESULT", "$(results.git-commit.path)");
         // 实际构建的 commit 永远出现在日志里（预览核对与排障都靠它）
         assertThat(script).contains("commit: %H");
         // 不用命令替换：`$$(` 不还原、裸 `$(` 会被 Tekton 当自己的变量
-        assertThat(script).doesNotContain("$$(").doesNotContain("$(git");
+        assertThat(script).doesNotContain("$(");
     }
 
     @Test

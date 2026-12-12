@@ -3,6 +3,7 @@ package com.coding.k8score.pipeline;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
+import com.coding.common.models.pipeline.PipelineGitCommit;
 import io.fabric8.tekton.v1.EmbeddedTask;
 import io.fabric8.tekton.v1.PipelineSpec;
 import io.fabric8.tekton.v1.PipelineTask;
@@ -190,6 +191,9 @@ public final class PipelineRenderer {
                 taskSpec.setResults(List.of(
                         new TaskResultBuilder().withName("image-ref").withType("string").build(),
                         new TaskResultBuilder().withName("image-digest").withType("string").build()));
+            } else if ("git".equals(n.type())) {
+                taskSpec.setResults(List.of(new TaskResultBuilder()
+                        .withName(PipelineGitCommit.RESULT_NAME).withType("string").build()));
             }
             // 隐式共享 workspace：每个 task 都挂上，用户不用管。
             // ⚠️ 挂载点**显式写死**成 /workspace（Tekton 的默认值是 /workspace/<名字>，见 WORKSPACE_MOUNT）

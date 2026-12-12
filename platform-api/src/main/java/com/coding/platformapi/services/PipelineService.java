@@ -3,19 +3,27 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PipelineDTO;
+import com.coding.common.models.k8s.dto.PipelineDTO.BuildRef;
 import com.coding.common.utils.ULIDGenerator;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.mapper.system.PlatformPipelineMapper;
+import com.coding.data.mapper.system.PlatformPipelineMapper.Activity;
+import com.coding.data.mapper.system.PlatformPipelineMapper.LatestBuild;
 import com.coding.data.models.system.PlatformPipeline;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.common.security.AuthContext;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -120,33 +128,104 @@ public class PipelineService {
         String namespace = query.getNamespace();
         String tenantId = auth.effectiveTenantId(query.getTenantId());
 
-        List<PlatformPipeline> rows;
-        if (!isBlank(clusterId) && !isBlank(namespace)) {
+        boolean namespaced = !isBlank(clusterId) && !isBlank(namespace);
+        List<PlatformTenantNamespace> pairs = null; // 仅平台全量使用 null
+        if (namespaced) {
             access.assertAccessible(clusterId, namespace);
-            rows = mapper.listByNamespace(clusterId, namespace);
+            var location = new PlatformTenantNamespace();
+            location.setClusterId(clusterId);
+            location.setNamespace(namespace);
+            pairs = List.of(location);
         } else if (!isBlank(tenantId)) {
-            List<com.coding.data.models.auth.PlatformTenantNamespace> pairs =
-                    allocations.listByTenant(tenantId).stream()
-                            .filter(a -> a.getClusterId() != null && a.getNamespace() != null)
-                            .filter(a -> isBlank(clusterId) || clusterId.equals(a.getClusterId()))
-                            .toList();
-            rows = pairs.isEmpty() ? List.of() : mapper.listByPairs(pairs);
-        } else {
-            rows = mapper.listAll();
+            pairs = allocations.listByTenant(tenantId).stream()
+                    .filter(a -> a.getClusterId() != null && a.getNamespace() != null)
+                    .filter(a -> isBlank(clusterId) || clusterId.equals(a.getClusterId()))
+                    .toList();
+            if (pairs.isEmpty()) return List.of();
         }
 
-        java.util.Map<String, String> names = clusterNames();
-        return rows.stream().map(p -> {
+        List<Activity> active = mapper.listActivity(pairs);
+        if (Boolean.TRUE.equals(query.getActivityOnly())) {
+            return withLastBuildRefs(active.stream().map(a -> {
+                PipelineDTO d = new ActivityRow();
+                d.setId(a.id());
+                setActivity(d, a);
+                return d;
+            }).toList());
+        }
+
+        List<PlatformPipeline> rows = namespaced ? mapper.listByNamespace(clusterId, namespace)
+                : pairs == null ? mapper.listAll() : mapper.listByPairs(pairs);
+        Map<String, Activity> byId = new HashMap<>();
+        active.forEach(a -> byId.put(a.id(), a));
+        Map<String, String> names = clusterNames();
+        return withLastBuildRefs(rows.stream().map(p -> {
             PipelineDTO d = toDto(p);
+            setActivity(d, byId.get(p.getId()));
             // 集群已删除 → null，前端退回 clusterId，不伪造
             d.setClusterName(names.get(p.getClusterId()));
             return d;
-        }).toList();
+        }).toList());
+    }
+
+    /** 只查询本次可见的流水线。轮询时范围已缩小到有活动的行。 */
+    private List<PipelineDTO> withLastBuildRefs(List<PipelineDTO> rows) {
+        if (rows.isEmpty()) return rows;
+        Map<String, PipelineDTO> byId = new HashMap<>();
+        rows.forEach(row -> byId.put(row.getId(), row));
+        for (LatestBuild build : mapper.listLatestBuilds(List.copyOf(byId.keySet()))) {
+            PipelineDTO row = byId.get(build.id());
+            if (row != null) row.setLastBuildRefs(lastBuildRefs(build));
+        }
+        return rows;
+    }
+
+    /** 旧运行可能没有源码快照，回退到当次运行画布，避免把后来编辑的默认分支当成构建分支。 */
+    private static List<BuildRef> lastBuildRefs(LatestBuild build) {
+        var masked = PipelineRunService.parseIds(build.maskedNodesJson());
+        Map<String, BuildRef> refs = new LinkedHashMap<>();
+        for (JsonNode source : snapshotArray(build.sourceJson(), false)) {
+            String id = source.path("nodeId").asString("");
+            if (id.isBlank() || masked.contains(id) || !source.path("revision").isString()) continue;
+            String revision = source.path("revision").asString("").trim();
+            String kind = revision.isEmpty() ? "default" : source.path("kind").asString("");
+            refs.put(id, new BuildRef(id, revision, kind));
+        }
+        for (JsonNode node : snapshotArray(build.canvasJson(), true)) {
+            String id = node.path("id").asString("");
+            if (!"git".equals(node.path("type").asString("")) || id.isBlank() || masked.contains(id)) continue;
+            String revision = node.path("config").path("revision").asString("").trim();
+            refs.putIfAbsent(id, new BuildRef(id, revision, revision.isEmpty() ? "default" : ""));
+        }
+        return List.copyOf(refs.values());
+    }
+
+    private static Iterable<JsonNode> snapshotArray(String json, boolean canvas) {
+        if (isBlank(json)) return List.of();
+        try {
+            JsonNode root = PipelineCanvasMask.root(json);
+            JsonNode nodes = canvas ? root.path("nodes") : root;
+            if (nodes.isArray()) return nodes;
+        } catch (CloudPlatformException ignored) {
+            // 损坏的历史快照不应阻塞其他流水线展示。
+        }
+        return List.of();
+    }
+
+    /** 轮询响应省略继承的资源空字段，普通列表和详情继续沿用原序列化约定。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private static final class ActivityRow extends PipelineDTO {}
+
+    private static void setActivity(PipelineDTO row, Activity activity) {
+        row.setRunningCount(activity == null ? 0L : activity.runningCount());
+        row.setWaitingDeployCount(activity == null ? 0L : activity.waitingDeployCount());
+        row.setDeployingCount(activity == null ? 0L : activity.deployingCount());
+        row.setActiveRunName(activity == null ? null : activity.activeRunName());
     }
 
     /** clusterId → 集群名（一次查全表；集群数量很小） */
-    private java.util.Map<String, String> clusterNames() {
-        java.util.Map<String, String> out = new java.util.HashMap<>();
+    private Map<String, String> clusterNames() {
+        Map<String, String> out = new HashMap<>();
         for (ClusterService.ClusterOption c : clusters.options()) {
             out.put(c.clusterId(), c.clusterName());
         }

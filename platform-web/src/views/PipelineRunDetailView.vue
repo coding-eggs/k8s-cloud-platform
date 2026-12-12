@@ -878,6 +878,10 @@ function jumpToLogBottom(): void {
                    @click="router.push({ name: 'application-detail', params: { id: deployTarget.appId } })">
           查看应用
         </el-button>
+        <div v-if="deployTarget?.note" class="deployment-note">
+          <b>发布补充说明</b>
+          <span>{{ deployTarget.note }}</span>
+        </div>
       </div>
       <PipelineArtifacts v-if="run.artifactsJson" :key="run.id" :run="run" />
       <!-- ⚠️ 失败原因必须显眼：Tekton 顶层只会给一句 Failed（统计口径），
@@ -1022,6 +1026,8 @@ function jumpToLogBottom(): void {
   align-items: center;
 }
 .deployment { flex-wrap: wrap; overflow-wrap: anywhere; }
+.deployment-note { flex-basis: 100%; display: grid; gap: 4px; font-size: 13px; }
+.deployment-note span { white-space: pre-wrap; max-height: 10em; overflow: auto; }
 .run-name {
   font-weight: 600;
   word-break: break-all;

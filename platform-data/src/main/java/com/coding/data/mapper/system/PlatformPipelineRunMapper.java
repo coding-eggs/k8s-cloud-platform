@@ -15,7 +15,7 @@ public interface PlatformPipelineRunMapper {
 
     int insert(PlatformPipelineRun r);
 
-    /** 归档时写状态与耗时。**只写这几列** —— run_name 与 pipeline_id 是身份，不在这里改 */
+    /** 归档时更新终态、耗时、源码提交信息与构建结果，保留运行身份和画布。 */
     int update(PlatformPipelineRun r);
 
     List<PlatformPipelineRun> listPendingDeployments();
@@ -53,6 +53,12 @@ public interface PlatformPipelineRunMapper {
      */
     List<PlatformPipelineRun> listRecentSucceeded(@Param("pipelineId") String pipelineId,
                                                   @Param("limit") int limit);
+
+    /** 应用发布按镜像摘要批量筛选归档。结果仍须按同一个产物中的完整镜像、摘要和上游提交核对。 */
+    List<PlatformPipelineRun> listArtifactSources(@Param("tenantId") String tenantId,
+                                                  @Param("clusterId") String clusterId,
+                                                  @Param("namespace") String namespace,
+                                                  @Param("digests") List<String> digests);
 
     /** 全部（跨命名空间/流水线）。保留清理与启动对账用 */
     List<PlatformPipelineRun> listAll();

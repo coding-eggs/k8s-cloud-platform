@@ -139,6 +139,25 @@ test('应用的五个服务均可见，按仓库匹配不同节点，同一镜�
   assert.deepEqual(defaultDeployment([image, worker]), { appId: '', targets: [] })
 })
 
+test('屏蔽上游后隐藏所有下游镜像对应的服务，原本不匹配的服务仍可见，恢复后可重新全选', () => {
+  const services = [service('api', 'backend'), service('job', 'backend'), service('cron', 'worker'), service('ui', 'other')]
+  const masked = deploymentRows(services, [], connections, [java, image, worker])
+  assert.deepEqual(masked.map(row => row.serviceKey), ['ui'])
+  assert.deepEqual(selectAllServices(masked, new Map()), [])
+  const restored = deploymentRows(services, [image, worker], connections)
+  assert.equal(restored.length, 4)
+  assert.deepEqual(selectAllServices(restored, new Map()), plan.targets)
+})
+
+test('同仓库还有运行节点时保留服务，全选和镜像 Tag 仅使用运行中的节点', () => {
+  const alternate = { ...image, id: 'alternate' }
+  const rows = deploymentRows([service('api', 'backend'), service('cron', 'worker')], [alternate], connections, [image, worker])
+  assert.deepEqual(rows.map(row => row.serviceKey), ['api'])
+  assert.deepEqual(selectAllServices(rows, new Map([['api', image.id]])), [{ serviceKey: 'api', nodeId: alternate.id }])
+  assert.deepEqual(buildParameters([alternate], { imageTags: { image: 'old', worker: 'old', alternate: 'new' } }),
+    { imageTags: { alternate: 'new' } })
+})
+
 test('未上线、待删除和灰度服务显示禁用原因，批量勾选会略过这些行', () => {
   const rows = deploymentRows([
     service('new', 'backend', 'ADDED'), service('deleting', 'backend', 'DELETED'),
@@ -179,4 +198,25 @@ test('旧单服务记录仍可读，多服务记录复用时排除已屏蔽节�
   assert.deepEqual(buildParameters([image], { autoDeploy: plan }).autoDeploy, remaining)
   assert.deepEqual(previousParameters([image, { ...worker, config: { ...worker.config, imageName: 'other' } }], run).autoDeploy, remaining)
   assert.equal(buildParameters([], { autoDeploy: plan }).autoDeploy, undefined)
+})
+
+test('自动部署仅保存本次的多行补充说明，调整目标服务时保留，复用历史参数时清空', () => {
+  const note = '验证登录接口\n\n  观察错误率'
+  const deployment = { ...plan, note: '  ' + note + '\n' }
+  const partial = buildParameters([image], { autoDeploy: deployment })
+  assert.deepEqual(partial.autoDeploy, { appId: plan.appId, targets: [backend, job], note })
+  assert.deepEqual(deploymentPlan({ ...autoDeploy, note })?.note, note)
+  const run = {
+    ...lastRun, canvasJson: JSON.stringify({ nodes: [image, worker] }),
+    parametersJson: JSON.stringify({ autoDeploy: deployment }),
+  }
+  assert.deepEqual(previousParameters([image, worker], run).autoDeploy, plan)
+  assert.deepEqual(buildParameters([image, worker], { autoDeploy: { ...plan, note: ' \n' } }), { autoDeploy: plan })
+  assert.deepEqual(buildParameters([], { autoDeploy: deployment }), {})
+})
+
+test('512 字符的发布补充说明完整发送，不附带客户端构造的提交内容', () => {
+  const note = '发'.repeat(512)
+  const deployment = { ...plan, note, commitMessages: [{ sha: 'test', message: '客户端说明' }] }
+  assert.deepEqual(buildParameters([image, worker], { autoDeploy: deployment }), { autoDeploy: { ...plan, note } })
 })

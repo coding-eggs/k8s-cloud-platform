@@ -40,7 +40,12 @@ public record PipelineRunSnapshotDTO(String clusterId,
      * @param log 已被 k8s-server 按上限截断
      */
     public record StepLog(String nodeName, String status, String log,
-                          boolean truncated, int sizeBytes, PipelineImageArtifact artifact) {
+                          boolean truncated, int sizeBytes, PipelineImageArtifact artifact, PipelineGitCommit gitCommit) {
+        public StepLog(String nodeName, String status, String log, boolean truncated, int sizeBytes,
+                       PipelineImageArtifact artifact) {
+            this(nodeName, status, log, truncated, sizeBytes, artifact, null);
+        }
+
         public StepLog(String nodeName, String status, String log, boolean truncated, int sizeBytes) {
             this(nodeName, status, log, truncated, sizeBytes, null);
         }

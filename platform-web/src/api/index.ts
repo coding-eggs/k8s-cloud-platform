@@ -56,6 +56,7 @@ import type {
   K8sGrpcRoute,
   K8sHpa,
   Pipeline,
+  PipelineActivity,
   PipelineCapability,
   PipelineConnection,
   PipelineNodeType,
@@ -1029,6 +1030,10 @@ export const pipelineApi = {
   /** clusterId/namespace 都不传 = 本租户全部集群（流水线页按租户展示，不挂顶栏） */
   list: (clusterId?: string, namespace?: string, tenantId?: string) =>
     http.post<never, Pipeline[]>('/pipeline/list', { clusterId, namespace, tenantId }),
+  /** 后台只更新任务标记，失败时页面保留上次状态并标注，避免每轮轮询都弹错误消息。 */
+  activity: (tenantId?: string) =>
+    http.post<never, PipelineActivity[]>('/pipeline/list', { tenantId, activityOnly: true },
+      { silent403: true, timeout: 10_000 }),
   get: (id: string) => http.post<never, Pipeline>('/pipeline/get', { id }),
   create: (body: Pipeline) => http.post<never, Pipeline>('/pipeline/create', body),
   update: (body: Pipeline) => http.post<never, Pipeline>('/pipeline/update', body),

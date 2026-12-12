@@ -67,6 +67,7 @@ class AppReleaseServiceTest {
     private ApplicationDeployCredentials credentials;
     private K8sAppClient client;
     private AppReleaseService service;
+    private final ReleaseArtifactLookup artifactLookup = mock(ReleaseArtifactLookup.class);
     private AppReleasePipeline pipeline;
     private PlatformApplication app;
     private AppImageUpdates imageUpdates;
@@ -103,7 +104,7 @@ class AppReleaseServiceTest {
                 pipeline, executor, credentials, new AppExecutionLease("test-instance"), client, imageUpdates,
                 mock(PlatformTransactionManager.class),
                 new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags, mock(GatewayService.class)),
-                ingressPorts, copyBindings);
+                ingressPorts, copyBindings, artifactLookup);
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -165,9 +166,13 @@ class AppReleaseServiceTest {
     }
 
     private String createdSnapshot() {
+        return createdRelease().getSnapshotJson();
+    }
+
+    private PlatformAppRelease createdRelease() {
         ArgumentCaptor<PlatformAppRelease> cap = ArgumentCaptor.forClass(PlatformAppRelease.class);
         verify(releases).insert(cap.capture());
-        return cap.getValue().getSnapshotJson();
+        return cap.getValue();
     }
 
     /** 创建执行时就把归属和租约写进行里：只有本进程有这个执行的凭据，别的实例不该来抢。 */
@@ -209,18 +214,66 @@ class AppReleaseServiceTest {
         assertThatThrownBy(() -> service.preview("app1",List.of("api"),Map.of(),"t1",artifact)).isInstanceOf(RuntimeException.class);
         run.setTenantId("t1");
         String archivedImage = "harbor.local/demo/x:main@" + digest;
+        run.setCanvasJson("""
+                {"nodes":[{"id":"repo"},{"id":"compile"},{"id":"push"},{"id":"other"}],
+                 "edges":[{"from":"repo","to":"compile"},{"from":"compile","to":"push"}]}
+                """);
+        String message = "修复批量发布\n\n" + "保留完整正文。".repeat(95);
+        String sha = "1".repeat(40);
+        run.setSourceJson(JSON.writeValueAsString(List.of(
+                Map.of("nodeId","other","sha","2".repeat(40),"message","无关仓库"),
+                Map.of("nodeId","repo","sha",sha,"message",message))));
         var preview = service.preview("app1", List.of("api"), Map.of(), "t1", artifact);
         assertThat(preview.problems()).isEmpty();
+        assertThat(preview.commitMessages()).singleElement().satisfies(commit -> {
+            assertThat(commit.sha()).isEqualTo(sha);
+            assertThat(commit.message()).isEqualTo(message);
+        });
         assertThat(preview.changes()).singleElement().satisfies(change -> assertThat(change.toImage()).isEqualTo(archivedImage));
         var render = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
         verify(client).render(render.capture());
         assertThat(render.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", archivedImage);
-        service.create("app1",List.of("api"),Map.of(),null,"bob","t1",artifact);
-        var snapshot = AppSnapshot.parse(createdSnapshot()).services().get("api");
+        service.create("app1",List.of("api"),Map.of(),"  请验证批量发布  ","bob","t1",artifact);
+        var release = createdRelease();
+        assertThat(release.getNote()).isEqualTo("[1111111] " + message + "\n\n补充说明\n请验证批量发布");
+        var snapshot = AppSnapshot.parse(release.getSnapshotJson()).services().get("api");
         assertThat(snapshot).containsEntry("imageTag", "main@" + digest);
         assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
         assertThat(snapshot.get("buildSource")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
-                .containsEntry("runName", "build-1").containsEntry("nodeName", "push");
+                .containsEntry("runName", "build-1").containsEntry("nodeName", "push").containsEntry("commits", List.of(sha));
+    }
+
+    @Test
+    void recommendedDigestUsesVerifiedArchiveEvenWithoutAnExplicitBuildArtifact() {
+        var run = new PlatformPipelineRun();
+        run.setRunName("build-2");
+        run.setCanvasJson("""
+                {"nodes":[{"id":"repo"},{"id":"push"}],"edges":[{"from":"repo","to":"push"}]}
+                """);
+        run.setSourceJson(JSON.writeValueAsString(List.of(
+                Map.of("nodeId","repo","sha","b".repeat(40),"subject","修复超时"))));
+        String tag = "main@sha256:" + "a".repeat(64);
+        var target = row("api", svc("1"), false);
+        when(services.selectByApp("app1")).thenReturn(List.of(target));
+        when(services.updateWithVersion(any())).thenReturn(1);
+        var pinned = Map.of("api", "harbor.local/demo/x:" + tag);
+        when(artifactLookup.find(app, pinned)).thenReturn(Map.of("api", new ReleaseArtifactLookup.Match(run, "push")));
+        var preview = service.preview("app1", List.of("api"), Map.of("api", tag), "t1");
+        assertThat(preview.commitMessages()).singleElement().satisfies(c -> assertThat(c.message()).isEqualTo("修复超时"));
+        service.create("app1", List.of("api"), Map.of("api", tag), null, "bob", "t1");
+        assertThat(createdRelease().getNote()).isEqualTo("[bbbbbbb] 修复超时");
+        verify(artifactLookup, times(2)).find(app, pinned);
+    }
+
+    @Test
+    void unpinnedImageDoesNotInventCommitInformationAndSupplementIsLimitedSeparately() {
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("main"), false)));
+        assertThat(service.preview("app1", List.of("api"), Map.of(), "t1").commitMessages()).isEmpty();
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), "a".repeat(513), "bob", "t1"))
+                .hasMessageContaining("512");
+        service.create("app1", List.of("api"), Map.of(), "正常配置变更", "bob", "t1");
+        assertThat(createdRelease().getNote()).isEqualTo("正常配置变更");
+        org.mockito.Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
@@ -249,7 +302,7 @@ class AppReleaseServiceTest {
         assertThatThrownBy(() -> service.checkAutomaticTargets(app, Map.of("api", "wrong"))).hasMessageContaining("仓库");
         assertThat(service.checkAutomaticTargets(app, Map.of("api", "harbor.local/demo/x"))).isEqualTo(1);
         var linked = new java.util.ArrayList<Long>();
-        var automatic = new AppReleaseService.AutomaticRelease(1, linked::add);
+        var automatic = new AppReleaseService.AutomaticRelease(1, null, linked::add);
         Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", List.of(artifact), automatic));
         run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image",image,"digest",""))));
@@ -318,6 +371,24 @@ class AppReleaseServiceTest {
     }
 
     @Test
+    void automaticDeploymentCombinesDistinctCommitsOnceAndPreservesOperatorNotes() {
+        var batch = fiveServices();
+        batch.run().setCanvasJson("""
+                {"nodes":[{"id":"a"},{"id":"b"},{"id":"push-1"},{"id":"push-3"},{"id":"push-4"},{"id":"push-5"}],
+                 "edges":[{"from":"a","to":"push-1"},{"from":"a","to":"push-3"},
+                          {"from":"b","to":"push-4"},{"from":"b","to":"push-5"}]}
+                """);
+        batch.run().setSourceJson(JSON.writeValueAsString(List.of(
+                Map.of("nodeId","a","sha","a".repeat(40),"message","更新后端"),
+                Map.of("nodeId","b","sha","b".repeat(40),"message","更新前端"))));
+        K8sServerGateway.runAs("Bearer delegated", () -> service.createAutomatic("app1", "alice", "t1",
+                batch.targets(), new AppReleaseService.AutomaticRelease(3, "上线后检查探针", id -> {})));
+        var release = createdRelease();
+        assertThat(release.getNote()).isEqualTo("[aaaaaaa] 更新后端\n\n[bbbbbbb] 更新前端\n\n流水线自动部署 batch\n\n补充说明\n上线后检查探针");
+        org.mockito.Mockito.verifyNoInteractions(artifactLookup);
+    }
+
+    @Test
     void fiveServicesShareOneReleaseAndEachKeepsItsOwnDigestAndNode() {
         var batch = fiveServices();
         assertThat(service.checkAutomaticTargets(app, batch.repositories())).isEqualTo(3);
@@ -325,7 +396,7 @@ class AppReleaseServiceTest {
         verify(releases).selectByNo("app1", 3);
         var linked = new ArrayList<Long>();
         K8sServerGateway.runAs("Bearer delegated", () -> service.createAutomatic("app1", "alice", "t1",
-                batch.targets(), new AppReleaseService.AutomaticRelease(3, linked::add)));
+                batch.targets(), new AppReleaseService.AutomaticRelease(3, null, linked::add)));
         assertThat(linked).containsExactly(73L);
         verify(executions).insert(any());
         verify(services, times(5)).updateWithVersion(any());
@@ -347,7 +418,7 @@ class AppReleaseServiceTest {
         var linked = new ArrayList<Long>();
         Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", batch.targets(),
-                        new AppReleaseService.AutomaticRelease(3, linked::add)));
+                        new AppReleaseService.AutomaticRelease(3, null, linked::add)));
         var last = batch.targets().getLast();
         batch.targets().set(4, new BuildArtifact("other", last.nodeName(), last.serviceKey()));
         assertThatThrownBy(submit::run).hasMessageContaining("同一次运行");

@@ -4,6 +4,8 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
 import com.coding.k8score.pipeline.PipelineNodeRegistry;
 import io.fabric8.tekton.v1.ChildStatusReference;
+import io.fabric8.tekton.v1.ParamValue;
+import io.fabric8.tekton.v1.TaskRunResult;
 import io.fabric8.tekton.v1.StepState;
 import io.fabric8.tekton.v1.TaskRun;
 import io.fabric8.tekton.v1.TaskRunStatus;
@@ -92,6 +94,30 @@ class PipelineRunOperationsTest {
             tr.getStatus().setConditions(List.of(c));
         }
         return tr;
+    }
+
+    @Test
+    void onlySuccessfulTasksCarryDecodedCheckoutResultsInTheArchive() {
+        String sha = "b".repeat(40);
+        String body = "标题\n\n多行 '正文'\n$(echo test)";
+        var result = new TaskRunResult();
+        result.setName("git-commit");
+        result.setValue(new ParamValue(java.util.Base64.getEncoder().encodeToString(
+                (sha + "\n" + body + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        var task = taskRun("git-pod", "step-clone", "True", "Succeeded");
+        task.getStatus().setResults(List.of(result));
+        var step = PipelineRunOperations.toStepRef("git", task);
+        assertThat(step.gitCommit().sha()).isEqualTo(sha);
+        assertThat(step.gitCommit().message()).isEqualTo(body);
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        String response = json.writeValueAsString(step);
+        assertThat(response).doesNotContain("gitCommit", sha);
+        assertThat(json.readValue(response, PipelineStepRefDTO.class).nodeName()).isEqualTo("git");
+        var failed = taskRun("git-pod", "step-clone", "False", "Failed");
+        failed.getStatus().setResults(List.of(result));
+        assertThat(PipelineRunOperations.toStepRef("git", failed).gitCommit()).isNull();
+        result.setValue(new ParamValue("bad-data"));
+        assertThat(PipelineRunOperations.toStepRef("git", task).gitCommit()).isNull();
     }
 
     @Test

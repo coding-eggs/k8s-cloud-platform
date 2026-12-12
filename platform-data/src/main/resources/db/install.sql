@@ -236,7 +236,7 @@ CREATE TABLE `platform_app_release` (
   `source_app_id` varchar(64) DEFAULT NULL COMMENT '晋级来源应用',
   `promotion_key` char(64) DEFAULT NULL COMMENT '晋级请求去重键',
   `promotion_services` text DEFAULT NULL COMMENT '本次晋级的服务 key 列表',
-  `note` varchar(512) DEFAULT NULL,
+  `note` mediumtext COMMENT '发布说明（归档的 Git 提交信息及用户补充说明）',
   `status` varchar(16) NOT NULL DEFAULT 'RENDERED' COMMENT 'RENDERED / DEPLOYED / FAILED',
   `created_by` varchar(128) DEFAULT NULL,
   `created_at` datetime NOT NULL,

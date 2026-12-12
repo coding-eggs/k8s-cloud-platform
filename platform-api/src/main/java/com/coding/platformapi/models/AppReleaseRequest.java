@@ -22,6 +22,7 @@ public class AppReleaseRequest {
 
     public record BuildArtifact(String runName, String nodeName, String serviceKey) {}
 
+    /** 普通发布只接受用户的补充说明，提交信息由后端从构建归档生成。 */
     private String note;
 
     private Integer releaseNo;

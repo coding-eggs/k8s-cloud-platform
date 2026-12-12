@@ -34,11 +34,13 @@ export function imageTagHint(node: PipelineCanvasNode) {
 
 export function deploymentPlan(value: PipelineRunParameters['autoDeploy']): PipelineDeployTarget | undefined {
   if (!value?.appId) return
+  const note = value.note?.trim()
+  const app = { appId: value.appId, ...(note ? { note } : {}) }
   if ('targets' in value && Array.isArray(value.targets) && value.targets.length) {
-    return { appId: value.appId, targets: value.targets }
+    return { ...app, targets: value.targets }
   }
   if ('nodeId' in value && value.nodeId && value.serviceKey) {
-    return { appId: value.appId, targets: [{ nodeId: value.nodeId, serviceKey: value.serviceKey }] }
+    return { ...app, targets: [{ nodeId: value.nodeId, serviceKey: value.serviceKey }] }
   }
 }
 
@@ -55,14 +57,24 @@ export function defaultDeployment(images: PipelineCanvasNode[], appId?: string):
   return { appId: app, targets: Array.from(defaults, ([serviceKey, nodeId]) => ({ serviceKey, nodeId })) }
 }
 
-/** 服务清单来自应用，仓库匹配只决定可选来源，不隐藏任何服务。 */
-export function deploymentRows(services: AppServiceRow[], images: PipelineCanvasNode[], connections: PipelineConnection[]) {
+/** 只隐藏所有镜像来源都被屏蔽的服务。原本就没有匹配节点的服务保留不可选原因。 */
+export function deploymentRows(
+  services: AppServiceRow[], images: PipelineCanvasNode[], connections: PipelineConnection[],
+  maskedNodes: PipelineCanvasNode[] = [],
+) {
   const sources = new Map<string, PipelineCanvasNode[]>()
   for (const node of images) {
     const repo = imageRepo(node, connections)
     if (repo) sources.set(repo, [...(sources.get(repo) ?? []), node])
   }
-  return services.map(service => {
+  const hiddenRepos = new Set<string>()
+  for (const node of maskedNodes) {
+    if (node.type !== 'image' || !node.config) continue
+    const repo = imageRepo(node, connections)
+    if (repo && !sources.has(repo)) hiddenRepos.add(repo)
+  }
+  const visible = services.filter(service => !hiddenRepos.has(service.desired?.imageRepo || ''))
+  return visible.map(service => {
     const repo = service.desired?.imageRepo || ''
     const candidates = sources.get(repo) ?? []
     let reason = ''
@@ -91,7 +103,7 @@ function activeDeployment(value: PipelineRunParameters['autoDeploy'], imageIds: 
   const plan = deploymentPlan(value)
   if (!plan) return
   const targets = plan.targets.filter(t => imageIds.has(t.nodeId))
-  if (targets.length) return { appId: plan.appId, targets }
+  if (targets.length) return { ...plan, targets }
 }
 
 /** 在运行弹窗和运行快照里优先展示实际分支、参数和镜像版本，避免长仓库地址把它们挤出卡片。 */
@@ -208,7 +220,10 @@ export function previousParameters(nodes: PipelineCanvasNode[], run: PipelineRun
       imageIds.add(id)
     }
   }
-  return { draft, autoDeploy: activeDeployment(last.autoDeploy, imageIds) }
+  // 历史补充说明属于当次发布，复用时仅恢复应用与目标服务。
+  const previous = activeDeployment(last.autoDeploy, imageIds)
+  const autoDeploy = previous && { appId: previous.appId, targets: previous.targets }
+  return { draft, autoDeploy }
 }
 
 export function previewPins(nodes: PipelineCanvasNode[], sources: PipelineSourceRef[], params: PipelineRunParameters) {

@@ -31,6 +31,6 @@ public interface PlatformAppReleaseMapper {
     int updateRendered(@Param("id") Long id, @Param("manifest") String manifest,
                        @Param("objectsJson") String objectsJson);
 
-    /** 只更新 status / note，其余内容不可变。 */
+    /** 发布说明随发布创建后即固定，后续只更新 status。 */
     int updateById(PlatformAppRelease record);
 }

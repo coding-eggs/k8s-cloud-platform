@@ -9,6 +9,7 @@ import { defaultDeployment, deploymentRows, imageRepo, selectAllServices } from 
 
 const props = defineProps<{
   nodes: PipelineCanvasNode[]
+  maskedNodes?: PipelineCanvasNode[]
   tenantId?: string
   clusterId?: string
   namespace?: string
@@ -26,7 +27,7 @@ const overview = ref<AppOverview>()
 const loadingApps = ref(false)
 const loadingServices = ref(false)
 const selectedApp = computed(() => apps.value.find(app => app.id === props.modelValue.appId))
-const rows = computed(() => deploymentRows(overview.value?.services ?? [], props.nodes, props.connections))
+const rows = computed(() => deploymentRows(overview.value?.services ?? [], props.nodes, props.connections, props.maskedNodes))
 const available = computed(() => rows.value.filter(row => !row.reason))
 const selected = computed(() => new Map(props.modelValue.targets.map(t => [t.serviceKey, t.nodeId])))
 const allChecked = computed(() => available.value.length > 0 && available.value.every(row => selected.value.has(row.serviceKey)))
@@ -60,16 +61,21 @@ function toggleAll(checked: boolean) {
   setTargets(checked ? selectAllServices(rows.value, selected.value) : [])
 }
 
-// 勾选后若屏蔽了一个候选节点，原来待选的来源可能只剩一个。
-watch(available, rows => {
-  if (!pendingSource.value) return
+// 同仓库多个来源待选时，屏蔽上游可能同时移除全部候选，也可能只剩一个。
+watch(rows, visible => {
+  if (!pendingSource.value || !overview.value) return
+  const services = overview.value.services
   let changed = false
-  const targets = props.modelValue.targets.map(target => {
-    if (target.nodeId) return target
-    const nodeId = rows.find(row => row.serviceKey === target.serviceKey)?.singleSource
-    if (!nodeId) return target
+  const targets = props.modelValue.targets.flatMap(target => {
+    if (target.nodeId) return [target]
+    const row = visible.find(row => row.serviceKey === target.serviceKey)
+    if (!row && services.some(service => service.key === target.serviceKey)) {
+      changed = true
+      return []
+    }
+    if (!row?.singleSource || row.reason) return [target]
     changed = true
-    return { ...target, nodeId }
+    return [{ ...target, nodeId: row.singleSource }]
   })
   if (changed) setTargets(targets)
 })
@@ -148,7 +154,7 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
 
     <div v-else-if="loadingServices" class="note">正在加载应用服务…</div>
     <template v-else-if="overview">
-      <div v-if="!rows.length" class="note">应用下没有服务</div>
+      <div v-if="!rows.length" class="note">{{ overview.services.length ? '该应用对应的镜像节点已全部屏蔽' : '应用下没有服务' }}</div>
       <div v-else class="service-list">
         <div class="service-row service-head">
           <el-checkbox :model-value="allChecked" :indeterminate="selected.size > 0 && !allChecked"

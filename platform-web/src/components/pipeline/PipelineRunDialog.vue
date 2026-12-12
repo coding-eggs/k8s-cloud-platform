@@ -59,6 +59,8 @@ function setTestPolicy(id: string, value: string | number | boolean) {
 }
 
 const deploy = ref<DeployTarget>()
+// 独立于目标选择器，切换服务、勾选节点或复用历史参数时保留用户刚输入的内容。
+const deployNote = ref('')
 const connections = ref<PipelineConnection[]>([])
 const validTarget = ref(false)
 const reusing = ref(false)
@@ -206,7 +208,10 @@ const builds = computed(() => active.value
     error: parameterError(node, draft.value),
   }))
   .filter(({ java }) => !java || java.profile || java.tests))
-const parameters = computed(() => buildParameters(active.value, { ...draft.value, autoDeploy: deploy.value }))
+const parameters = computed(() => buildParameters(active.value, {
+  ...draft.value,
+  autoDeploy: deploy.value ? { ...deploy.value, note: deployNote.value } : undefined,
+}))
 const {
   gitNodes, sources, pinnedShas, previewLoading, diffLoading, previewError, loadPreview, patchLoader,
 } = useRunPreview(props, active, masked, parameters)
@@ -407,12 +412,18 @@ async function confirm() {
                      @update:model-value="(on: boolean) => enableDeploy(on)" />
           <span v-if="!deploy" class="src-note">关闭时只构建，不发布</span>
         </div>
-        <PipelineDeployTarget v-if="deploy" v-model="deploy" class="deployment" :nodes="images" :connections="connections"
+        <PipelineDeployTarget v-if="deploy" v-model="deploy" class="deployment" :nodes="images" :masked-nodes="masked" :connections="connections"
                               :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
                               @valid="validTarget = $event" />
+        <label v-if="deploy" class="build-field deployment-note">
+          <span>发布补充说明（可选）</span>
+          <el-input v-model="deployNote" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
+                    maxlength="512" show-word-limit placeholder="可填写发布原因、影响范围或验证事项" />
+          <span class="src-note">构建成功后，平台会将本次可核实的 Git 提交说明自动写入发布记录。</span>
+        </label>
       </div>
 
-      <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会移除其发布目标。</div>
+      <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会隐藏对应的 Tag 和部署服务，并取消相关勾选。</div>
       <div class="graph">
         <VueFlow
           :id="flowId"
@@ -477,6 +488,7 @@ async function confirm() {
 .param-row { column-gap: 16px; }
 .node-name { flex: 0 1 22%; overflow-wrap: anywhere; }
 .param-row + .param-row, .param-row + .deployment { margin-top: 8px; }
+.deployment-note { margin-top: 12px; font-size: 13px; }
 .build-row {
   display: grid;
   grid-template-columns: minmax(152px, 22%) minmax(0, 1fr) minmax(310px, 1fr);

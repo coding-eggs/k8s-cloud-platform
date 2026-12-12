@@ -45,12 +45,15 @@ public class PipelineAutoDeployService {
 
     /** 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey) {
+    public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey, String note) {
         public Target(String nodeId, String appId, String serviceKey) {
-            this(appId, null, nodeId, serviceKey);
+            this(appId, null, nodeId, serviceKey, null);
         }
 
         List<Binding> bindings() {
+            if (note != null && note.length() > ReleaseNotes.SUPPLEMENT_MAX) {
+                throw error("补充说明不能超过 " + ReleaseNotes.SUPPLEMENT_MAX + " 个字符");
+            }
             if (targets != null && (nodeId != null || serviceKey != null)) {
                 throw error("自动部署不能同时指定单服务和多服务参数");
             }
@@ -229,7 +232,7 @@ public class PipelineAutoDeployService {
             var artifacts = target.bindings().stream()
                     .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
                     .toList();
-            var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), executionId -> {
+            var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), target.note(), executionId -> {
                 // 与应用发布使用同一事务。多个实例即使都读到 WAITING，也只有一个可以提交。
                 if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
                         "已提交应用发布", executionId) != 1) throw error("自动部署已处理或运行已删除");

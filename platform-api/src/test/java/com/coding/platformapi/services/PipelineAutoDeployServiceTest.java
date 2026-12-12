@@ -110,7 +110,7 @@ class PipelineAutoDeployServiceTest {
         var images = keys.stream().map(key -> Map.of("type", "image", "id", "push-" + key,
                 "config", Map.of("registryConnectionId", "harbor", "imageName", key))).toList();
         var bindings = keys.stream().map(key -> Map.of("nodeId", "push-" + key, "serviceKey", key)).toList();
-        var params = json.convertValue(Map.of("autoDeploy", Map.of("appId", "app", "targets", bindings)),
+        var params = json.convertValue(Map.of("autoDeploy", Map.of("appId", "app", "targets", bindings, "note", "验证服务探针")),
                 PipelineRunParameters.class);
         run.setCanvasJson(params.apply(json.writeValueAsString(Map.of("nodes", images)), Set.of(), false));
         run.setParametersJson(json.writeValueAsString(params));
@@ -128,7 +128,7 @@ class PipelineAutoDeployServiceTest {
         service.advance(run);
         var expected = keys.stream().map(key -> new BuildArtifact("build", "push-" + key, key)).toList();
         verify(releases).createAutomatic(eq("app"), eq("alice"), eq("tenant"), eq(expected),
-                argThat(release -> release.liveReleaseNo() == 3));
+                argThat(release -> release.liveReleaseNo() == 3 && "验证服务探针".equals(release.note())));
         verifyNoMoreInteractions(releases);
         verify(redis).delete(KEY);
     }
@@ -151,11 +151,12 @@ class PipelineAutoDeployServiceTest {
         var json = JsonMapper.builder().build();
         var item = new PipelineAutoDeployService.Binding("push", "api");
         for (var invalid : List.of(
-                new PipelineAutoDeployService.Target("app", List.of(), null, null),
-                new PipelineAutoDeployService.Target("app", List.of(item), "push", "api"),
-                new PipelineAutoDeployService.Target("app", List.of(item, item), null, null),
+                new PipelineAutoDeployService.Target("app", List.of(), null, null, null),
+                new PipelineAutoDeployService.Target("app", List.of(item), "push", "api", null),
+                new PipelineAutoDeployService.Target("app", List.of(item, item), null, null, null),
+                new PipelineAutoDeployService.Target("app", List.of(item), null, null, "a".repeat(513)),
                 new PipelineAutoDeployService.Target("app", List.of(item,
-                        new PipelineAutoDeployService.Binding("second", "")), null, null))) {
+                        new PipelineAutoDeployService.Binding("second", "")), null, null, null))) {
             assertThatThrownBy(() -> service.prepare(run, invalid)).isInstanceOf(CloudPlatformException.class);
         }
         var params = json.readValue("""

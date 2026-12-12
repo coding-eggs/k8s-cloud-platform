@@ -2653,8 +2653,23 @@ export interface PageResult<T> {
   total: number
 }
 
-export interface Pipeline {
-  id?: string
+export interface PipelineBuildRef {
+  nodeId: string
+  revision: string
+  kind?: string
+}
+
+/** 流水线列表的当前任务统计。三种状态互斥，单个任务可以直接跳转到运行详情。 */
+export interface PipelineActivity {
+  id: string
+  runningCount: number
+  waitingDeployCount: number
+  deployingCount: number
+  activeRunName?: string | null
+  lastBuildRefs?: PipelineBuildRef[]
+}
+
+export interface Pipeline extends Partial<PipelineActivity> {
   clusterId?: string
   /** 集群名（列表跨集群展示用；集群已删除时为空，展示退回 clusterId） */
   clusterName?: string | null
@@ -2681,6 +2696,8 @@ export interface PipelineServiceTarget {
 export interface PipelineDeployTarget {
   appId: string
   targets: PipelineServiceTarget[]
+  /** 仅本次发布填写的补充说明，Git 提交信息由服务端生成。 */
+  note?: string
 }
 
 /** 键为画布节点 id。缺省沿用节点配置，显式空 revision 选择仓库默认分支。 */
@@ -2690,7 +2707,7 @@ export interface PipelineRunParameters {
   skipTests?: Record<string, boolean>
   imageTags?: Record<string, string>
   /** 旧版只有单个节点与服务，读取历史时仍需兼容。 */
-  autoDeploy?: PipelineDeployTarget | (PipelineServiceTarget & { appId: string })
+  autoDeploy?: PipelineDeployTarget | (PipelineServiceTarget & { appId: string; note?: string })
 }
 
 /** 一次运行。**归档后集群对象就没了，库是运行历史的唯一来源**。 */
@@ -2716,7 +2733,7 @@ export interface PipelineRun {
   stepsJson?: string | null
   /**
    * 本次运行各 git 节点解析出的源码信息（JSON 数组字符串，形状见 {@link PipelineSourceRef}）。
-   * **触发时写一次**；归档后集群对象全被删掉，这里就是「这次到底构建了哪个 commit」的唯一记录。
+   * 触发时解析，归档时补充实际检出的提交标题和正文。
    * 老运行没有这个字段（能力上线前的运行）。
    */
   sourceJson?: string | null
@@ -2758,6 +2775,8 @@ export interface PipelineSourceRef {
   sha?: string | null
   shortSha?: string | null
   subject?: string | null
+  /** Git 节点在构建归档时采集的提交说明，旧记录可能没有。 */
+  message?: string | null
   author?: string | null
   committedAt?: string | null
   /** 对比基线：同一节点、仓库、分支或标签最近一次成功运行的 sha，没有则为父提交 */
@@ -3489,6 +3508,8 @@ export interface AppReleasePreviewChange {
   toImage?: string | null
 }
 export interface AppReleasePreview {
+  /** 来自所选镜像构建记录，确认发布时只提交用户补充的 note。 */
+  commitMessages?: { sha: string; message: string }[]
   changes: AppReleasePreviewChange[]
   pendingKeys: string[]
   selectedKeys: string[]

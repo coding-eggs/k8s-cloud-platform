@@ -71,6 +71,7 @@
         start_time = #{startTime,jdbcType=VARCHAR},
         completion_time = #{completionTime,jdbcType=VARCHAR},
         steps_json = #{stepsJson,jdbcType=LONGVARCHAR},
+        source_json = #{sourceJson,jdbcType=LONGVARCHAR},
         artifacts_json = #{artifactsJson,jdbcType=LONGVARCHAR},
         run_yaml = #{runYaml,jdbcType=LONGVARCHAR}
     where id = #{id,jdbcType=VARCHAR}
@@ -120,7 +121,7 @@
   </select>
 
   <select id="lockForArchive" resultMap="BaseResultMap" useCache="false" flushCache="true">
-    select id, status from platform_pipeline_run where run_name = #{runName,jdbcType=VARCHAR}
+    select id, status, canvas_json, source_json from platform_pipeline_run where run_name = #{runName,jdbcType=VARCHAR}
     for update
   </select>
 
@@ -143,6 +144,29 @@
       and status = 'SUCCEEDED'
     order by start_time desc, created_at desc, id desc
     limit #{limit}
+  </select>
+
+  <!-- 摘要位于文本 JSON 中，先排除不含任何目标摘要的行。不能取最近 N 次，旧运行也可能命中同一产物。 -->
+  <select id="listArtifactSources" resultMap="BaseResultMap" useCache="false">
+    select id, pipeline_id, run_name, tenant_id, cluster_id, namespace, status,
+           artifacts_json, source_json, canvas_json
+    from platform_pipeline_run
+    where status = 'SUCCEEDED'
+      and cluster_id = #{clusterId,jdbcType=VARCHAR}
+      and namespace = #{namespace,jdbcType=VARCHAR}
+      <choose>
+        <when test="tenantId == null">and tenant_id is null</when>
+        <otherwise>and tenant_id = #{tenantId,jdbcType=VARCHAR}</otherwise>
+      </choose>
+      <choose>
+        <when test="digests != null and !digests.isEmpty()">
+          <foreach collection="digests" item="digest" open="and (" separator=" or " close=")">
+            locate(#{digest,jdbcType=VARCHAR}, artifacts_json) &gt; 0
+          </foreach>
+        </when>
+        <otherwise>and 1 = 0</otherwise>
+      </choose>
+    order by created_at desc, id desc
   </select>
 
   <select id="listAll" resultMap="BaseResultMap">

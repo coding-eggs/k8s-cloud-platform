@@ -80,7 +80,8 @@ public class PipelineController {
     }
 
     @PostMapping("/list")
-    @Operation(summary = "流水线列表", description = "命名空间级；租户帽态下必须持有该命名空间的分配行")
+    @Operation(summary = "流水线列表", description = "按可见的集群和命名空间返回流水线、上次构建分支和各阶段任务数量。"
+            + "activityOnly=true 时仅返回有活动的流水线 ID、上次构建分支和活动统计。")
     public ResponseData<List<PipelineDTO>> list(@RequestBody PipelineDTO query) {
         return new ResponseData<>(pipelineService.list(query));
     }

@@ -1,5 +1,7 @@
 package com.coding.common.models.pipeline;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.List;
 
 /**
@@ -27,7 +29,13 @@ import java.util.List;
  *                   对排障毫无信息量，真因就在这一层）
  */
 public record PipelineStepRefDTO(String nodeName, String status, String podName,
-                                 List<String> containers, String message, PipelineImageArtifact artifact) {
+                                 List<String> containers, String message, PipelineImageArtifact artifact,
+                                 @JsonIgnore PipelineGitCommit gitCommit) {
+    public PipelineStepRefDTO(String nodeName, String status, String podName, List<String> containers,
+                              String message, PipelineImageArtifact artifact) {
+        this(nodeName, status, podName, containers, message, artifact, null);
+    }
+
     public PipelineStepRefDTO(String nodeName, String status, String podName, List<String> containers, String message) {
         this(nodeName, status, podName, containers, message, null);
     }

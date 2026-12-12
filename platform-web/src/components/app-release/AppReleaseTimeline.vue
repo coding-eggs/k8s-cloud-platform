@@ -46,8 +46,8 @@ watch(() => [props.application.id, props.releaseNo, props.tenantId, refresh.valu
   const release = detail.status === 'fulfilled' ? detail.value : undefined
   if (!release) notices.push('发布记录读取失败')
   if (release && Number.isFinite(instant(release.createdAt))) {
-    entries.push({ at: instant(release.createdAt), source: '发布', title: '创建发布记录',
-      message: [release.createdBy, release.note].filter(Boolean).join(' · ') })
+    entries.push({ at: instant(release.createdAt), source: '发布',
+      title: ['创建发布记录', release.createdBy].filter(Boolean).join(' · '), message: release.note || '' })
   }
   const logRows = logs.status === 'fulfilled' ? logs.value : []
   if (logs.status === 'rejected') notices.push('执行日志读取失败')
@@ -124,7 +124,7 @@ function logTarget(object?: Entry['object']) {
         <li v-for="(r, i) in visible" :key="i" :class="{ incident: r.incident }">
           <small><time>{{ apiDate(r.at) }}</time> · {{ r.source }}</small>
           <strong>{{ r.title }}</strong>
-          <span v-if="r.message">{{ r.message }}</span>
+          <span v-if="r.message" :class="{ 'release-note': r.source === '发布' }">{{ r.message }}</span>
           <router-link v-if="logTarget(r.object)" :to="logTarget(r.object)!">查看事发日志</router-link>
         </li>
       </ol>
@@ -143,6 +143,7 @@ ol { list-style: none; padding: 0; }
 li { margin-left: 4px; border-left: 2px solid var(--el-border-color); padding: 4px 12px 14px; display: grid; gap: 3px; font-size: 13px; }
 li.incident { border-color: var(--el-color-warning); }
 li span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.release-note { max-height: 35vh; overflow: auto; line-height: 1.6; }
 a { color: var(--el-color-primary); }
 details { font-size: 13px; }
 summary { cursor: pointer; }

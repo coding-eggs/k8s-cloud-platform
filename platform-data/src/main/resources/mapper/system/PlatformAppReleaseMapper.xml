@@ -14,7 +14,7 @@
     <result column="source_app_id"     jdbcType="VARCHAR"     property="sourceAppId" />
     <result column="promotion_key"     jdbcType="CHAR"        property="promotionKey" />
     <result column="promotion_services" jdbcType="LONGVARCHAR" property="promotionServices" />
-    <result column="note"              jdbcType="VARCHAR"     property="note" />
+    <result column="note"              jdbcType="LONGVARCHAR" property="note" />
     <result column="status"            jdbcType="VARCHAR"     property="status" />
     <result column="created_by"        jdbcType="VARCHAR"     property="createdBy" />
     <result column="created_at"        jdbcType="TIMESTAMP"   property="createdAt" />
@@ -58,7 +58,7 @@
       (#{appId,jdbcType=VARCHAR}, #{releaseNo,jdbcType=INTEGER}, #{snapshotJson,jdbcType=LONGVARCHAR},
        #{objectsJson,jdbcType=LONGVARCHAR}, #{manifest,jdbcType=LONGVARCHAR}, #{type,jdbcType=VARCHAR},
        #{sourceReleaseNo,jdbcType=INTEGER}, #{sourceAppId,jdbcType=VARCHAR}, #{promotionKey,jdbcType=CHAR},
-       #{promotionServices,jdbcType=LONGVARCHAR}, #{note,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
+       #{promotionServices,jdbcType=LONGVARCHAR}, #{note,jdbcType=LONGVARCHAR}, #{status,jdbcType=VARCHAR},
        #{createdBy,jdbcType=VARCHAR}, #{createdAt,jdbcType=TIMESTAMP})
   </insert>
 
@@ -72,10 +72,7 @@
 
   <update id="updateById" parameterType="com.coding.data.models.system.PlatformAppRelease">
     update platform_app_release
-    <set>
-      <if test="status != null">`status` = #{status,jdbcType=VARCHAR},</if>
-      <if test="note != null">note = #{note,jdbcType=VARCHAR},</if>
-    </set>
+    set `status` = #{status,jdbcType=VARCHAR}
     where id = #{id,jdbcType=BIGINT}
   </update>
 
