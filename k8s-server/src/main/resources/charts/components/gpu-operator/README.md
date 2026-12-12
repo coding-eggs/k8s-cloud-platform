@@ -7,6 +7,9 @@
 | 节点或集群现状 | 安装策略 |
 |---|---|
 | 新建 Linux/containerd GPU 池 | 允许 Operator 管理驱动及 Toolkit，启用 Device Plugin。启用 PSA 的集群须允许 `gpu-operator` 命名空间运行 privileged Pod。 |
+| Linux/CRI-O GPU 池 | 核对所选系统、CRI-O 与 CDI 的兼容性。使用 Chart 默认的 Toolkit 配置，不传入 containerd 路径。 |
+| 多种运行时共存，或待发现节点的运行时无法确认 | 由各池维护 Toolkit。平台禁用统一的 Toolkit 自动配置，升级时需显式关闭旧配置。已确认无 GPU 的节点不参与判断。 |
+| Docker 节点 | Docker 未列入 [NVIDIA 26.7 运行时验证矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html#supported-container-runtimes)。硬件待发现时禁用 Toolkit 自动配置。确认 GPU 节点使用 Docker 后，平台限制 Helm 安装和升级，可复用已有的外部组件。 |
 | 所有 GPU 节点有可用驱动 | 设 `driver.enabled=false`。若所有节点也已由宿主机维护 Toolkit、配置了可用的运行时集成，可另设 `toolkit.enabled=false`。 |
 | 预装驱动的 GeForce 与需要安装驱动的 A100 共存 | 保持集群级 `driver.enabled=true`，由节点管理员在已核验宿主机驱动的节点上预先设置 `nvidia.com/gpu.deploy.driver=false`。Device Plugin 仍可由 Operator 管理。 |
 | 已部署 NFD | 核对现有 NFD 正在向 GPU 节点发布 PCI 标签，再设 `nfd.enabled=false`。保留原 NFD 的升级责任。 |

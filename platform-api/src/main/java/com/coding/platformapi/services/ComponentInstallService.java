@@ -274,11 +274,6 @@ public class ComponentInstallService {
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：已装实例上改会在下发时被拒。
         // 只拿**成功**记录比：失败记录里的值还没真正落成 STS，不该挡用户改
-        if (gpu) {
-            var values = merged.getFirst().contractValues();
-            GpuComponent.reject(GpuOperatorPolicy.valuesBlock(preflight, values));
-            GpuComponent.helmValues(values); // validate paths before queuing the operation
-        }
         validateTempoPersistence(merged, last);
         validateCsiNfsStorageClass(req.getClusterId(), merged);
         validateIngressPortPool(req.getClusterId(), merged);
@@ -313,6 +308,11 @@ public class ComponentInstallService {
                         ? com.coding.platformapi.images.ImageRegistry.OFFICIAL
                         : imageRegistry.resolve(req.getClusterId());
         final List<ReleaseSpec> releases = effective;
+        // 保留原始可编辑值用于重试，发给 Helm 的副本按本次预检转换。
+        final List<ReleaseSpec> releasesToApply;
+        if (gpu) releasesToApply = List.of(GpuComponent.forHelm(preflight, releases.getFirst()));
+        else if (harbor != null && Boolean.TRUE.equals(harbor.getMigrationPaused())) releasesToApply = pauseHarborApplications(releases);
+        else releasesToApply = releases;
         // Thanos compactor 的保留期下限（raw ≥ 40h、5m ≥ 10d）：违反时 helm 照样成功，
         // 但 compactor 启动即 CrashLoopBackOff —— 必须在下发之前拒（2026-10-20 实锤）
         validateThanosRetention(releases);
@@ -345,8 +345,6 @@ public class ComponentInstallService {
         Long id = op.getId();
         // worker 线程没有请求上下文：把发起人的 Authorization 显式带进去（否则 k8s-server 401）
         String authorization = K8sServerGateway.currentAuthorization();
-        List<ReleaseSpec> releasesToApply = harbor != null && Boolean.TRUE.equals(harbor.getMigrationPaused())
-                ? pauseHarborApplications(releases) : releases;
         executor.submit(() -> K8sServerGateway.runAs(authorization,
                 () -> run(id, req.getClusterId(), req.getComponentCode(), op.getAction(),
                         List.copyOf(releasesToApply), recipe.platformAlerting(), alertWebhookUrl, thanos, otel,
@@ -2348,7 +2346,6 @@ public class ComponentInstallService {
             dto.setValues("istio-gateway".equals(r.chartCode())
                     ? withoutGatewayListenerFields(IngressPortPool.render(r.contractValues()))
                     : r.contractValues());
-            if (GpuOperatorPolicy.CODE.equals(r.chartCode())) dto.setValues(GpuComponent.helmValues(r.contractValues()));
             if (registry != null && registry.enabled()) {
                 dto.setImageRegistryHost(registry.host());
                 dto.setImageRegistryProject(registry.project());

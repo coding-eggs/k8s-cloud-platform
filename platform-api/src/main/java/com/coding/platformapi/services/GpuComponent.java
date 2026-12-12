@@ -5,6 +5,7 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.platformapi.components.DeepMerge;
+import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +16,7 @@ final class GpuComponent {
 
     static void project(ComponentStatusDTO row, GpuOperatorPreflightDTO p) {
         row.setGpuPreflight(p);
+        row.setGpuToolkitMode(GpuOperatorPolicy.toolkitMode(p));
         row.setGpuBlockReason(GpuOperatorPolicy.helmBlock(p));
         row.setState(ClusterComponentService.UNKNOWN);
         if (p == null) {
@@ -54,7 +56,12 @@ final class GpuComponent {
     static Map<String, Object> inputs(GpuOperatorPreflightDTO p, Map<String, Object> user,
                                       boolean hasBaseline) {
         Map<String, Object> values = new LinkedHashMap<>();
-        if (!hasBaseline && GpuOperatorPolicy.hostToolkitAcrossPool(p)) values.put("toolkit.enabled", false);
+        var mode = GpuOperatorPolicy.toolkitMode(p);
+        if (mode != GpuOperatorPolicy.ToolkitMode.CONTAINERD && user != null
+                && (user.containsKey("containerdConfig") || user.containsKey("containerdSocket")))
+            reject("当前节点不使用统一的 containerd 配置，请重新探测");
+        if (!hasBaseline && (mode == GpuOperatorPolicy.ToolkitMode.HOST || GpuOperatorPolicy.hostToolkitAcrossPool(p)))
+            values.put("toolkit.enabled", false);
         if (user != null) values.putAll(user);
         if ("EXTERNAL".equals(p.getNfdOwnership())) {
             if (Boolean.TRUE.equals(values.get("nfd.enabled"))) reject("已有外部 NFD，请选择复用现有 NFD");
@@ -63,12 +70,25 @@ final class GpuComponent {
         return values;
     }
 
-    static Map<String, Object> helmValues(Map<String, Object> saved) {
+    /** Keep the editable paths in the operation snapshot, never forward them to an unrelated runtime. */
+    static ReleaseSpec forHelm(GpuOperatorPreflightDTO p, ReleaseSpec release) {
+        var values = helmValues(p, release.contractValues());
+        reject(GpuOperatorPolicy.valuesBlock(p, values));
+        return new ReleaseSpec(release.releaseName(), release.namespace(), release.chartCode(), release.chartVersion(),
+                values, release.editableValues(), release.preserveUnknownPlaceholders(), release.primary(),
+                release.appVersion(), release.applyMode());
+    }
+
+    private static Map<String, Object> helmValues(GpuOperatorPreflightDTO p, Map<String, Object> saved) {
         var values = new LinkedHashMap<>(saved);
-        String config = absolutePath(values.remove("containerdConfig"), "containerd 配置文件");
-        String socket = absolutePath(values.remove("containerdSocket"), "containerd socket");
+        var configPath = values.remove("containerdConfig");
+        var socketPath = values.remove("containerdSocket");
+        if (GpuOperatorPolicy.toolkitMode(p) != GpuOperatorPolicy.ToolkitMode.CONTAINERD
+                || !(values.get("toolkit") instanceof Map<?, ?> toolkit)
+                || !Boolean.TRUE.equals(toolkit.get("enabled"))) return values;
+        String config = absolutePath(configPath, "containerd 配置文件");
+        String socket = absolutePath(socketPath, "containerd socket");
         if (config.equals(socket)) reject("containerd 配置文件和 socket 必须是不同路径");
-        if (!Boolean.TRUE.equals(((Map<?, ?>) values.get("toolkit")).get("enabled"))) return values;
         List<Map<String, String>> env = List.of(Map.of("name", "CONTAINERD_CONFIG", "value", config),
                 Map.of("name", "CONTAINERD_SOCKET", "value", socket));
         return DeepMerge.merge(values, Map.of("toolkit", Map.of("env", env)));

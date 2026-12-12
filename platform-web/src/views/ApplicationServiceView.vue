@@ -14,6 +14,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi, podApi, serviceApi, workloadApi } from '@/api'
 import { useNodeAddresses } from '@/composables/useNodeAddresses'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { useTenantApplicationId } from '@/router/tenantSwitch'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { podLabelSelector } from '@/utils/podSelector'
@@ -51,7 +52,7 @@ const { state, setTenant, setCluster, setNamespace } = useResourceContext()
 const perm = usePermission()
 const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 
-const appId = computed(() => String(route.params.id ?? ''))
+const appId = useTenantApplicationId(route, () => perm.currentTenant?.tenantId)
 const key = computed(() => String(route.params.key ?? ''))
 
 const app = ref<ApplicationView | null>(null)
@@ -403,6 +404,7 @@ async function loadPods(): Promise<void> {
   podError.value = false
   try {
     const d = await workloadApi.get(workloadName.value, ctx.value)
+    if (!appId.value) return
     wl.value = d
     pods.value = (await podApi.list({ ...ctx.value, labelSelector: podLabelSelector(d.selector, workloadName.value) })) ?? []
   } catch {
@@ -459,6 +461,10 @@ onMounted(async () => {
   await load()
 })
 watch([key, appId], () => {
+  if (!appId.value) {
+    app.value = null
+    row.value = null
+  }
   wl.value = null
   pods.value = []
   copyItems.value = []

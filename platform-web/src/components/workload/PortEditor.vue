@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { watch } from 'vue'
 import type { ContainerPort } from '@/types/workload'
 import { ensureModelList } from './modelList'
 const model = defineModel<ContainerPort[]>()
 const PROTOCOLS = ['TCP', 'UDP', 'SCTP']
 
-/** 端口必填：默认至少一行，不用点添加就有；编辑已有负载且原无端口时也补一行 */
 function blankPort(): ContainerPort { return { containerPort: null, protocol: 'TCP', name: '' } }
-watch(model, (v) => { if (!v || v.length === 0) model.value = [blankPort()] }, { immediate: true })
 
 function add(): void { ensureModelList(model).push(blankPort()) }
 function remove(i: number): void { model.value?.splice(i, 1) }
@@ -21,7 +18,7 @@ function remove(i: number): void { model.value?.splice(i, 1) }
         <el-option v-for="x in PROTOCOLS" :key="x" :label="x" :value="x" />
       </el-select>
       <el-input v-model="p.name" placeholder="名称（可选）" style="width: 160px" />
-      <el-button link type="danger" :disabled="!model || model.length <= 1" @click="remove(i)">删除</el-button>
+      <el-button link type="danger" @click="remove(i)">删除</el-button>
     </div>
     <el-button class="add-row-btn" plain @click="add">+ 添加端口</el-button>
   </div>

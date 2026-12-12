@@ -7,7 +7,6 @@ import type {
   Affinity,
   ContainerDef,
   ContainerPort,
-  NodeSelectorTerm,
   PodSpec,
   PvcTemplate,
   Strategy,
@@ -37,6 +36,7 @@ import FieldHelp from '@/components/workload/FieldHelp.vue'
 import GpuSpecPicker from '@/components/workload/GpuSpecPicker.vue'
 import type { ApprovedGpuSpec, PodTemplate } from '@/api/workloadGpu'
 import { applyGpuPlacement, changeGpuKey, gpuQuantityError, GPU_SPEC_LABEL, readGpuDraft } from '@/utils/workloadGpu'
+import { workloadForSubmit } from '@/utils/workloadSubmit'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { containsInCidr, expandCidrToIps, isIp } from '@/utils/ipUtil'
@@ -726,77 +726,6 @@ const formVisible = computed(() => !editing.value || detailState.value === 'load
 // ---------- 提交：本地校验 → 归一化 → 组装 body ----------
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 
-/** NodeSelectorTerm 是否有实际内容（空 term 在 OR 语义下匹配所有节点，会令整个 required 失效） */
-function termHasContent(t: NodeSelectorTerm): boolean {
-  return (t.matchExpressions?.length ?? 0) > 0 || (t.matchFields?.length ?? 0) > 0
-}
-
-/** 提交前归一化：imagePullPolicy '' → null；无 handler（httpGet/tcpSocket/exec）的 probe 壳 → null（A2 兜底）；affinity 剔除空 term（空 nodeSelectorTerm 序列化为 {}，OR 语义下静默废掉整个 required） */
-function normalizeForSubmit(): void {
-  // STS：空壳的保留策略 / ordinals 归一化为 null（避免提交 {} 被 SSA 建出空对象）
-  const pol = form.persistentVolumeClaimRetentionPolicy
-  if (pol && !pol.whenDeleted && !pol.whenScaled) form.persistentVolumeClaimRetentionPolicy = null
-  if (form.ordinals && form.ordinals.start == null) form.ordinals = null
-
-  // 固定 IP：trim 去空；门控不满足（daemonset/多副本）强制置 null，防旧值随行提交
-  const pt0 = form.podTemplate
-  if (pt0?.staticIps) {
-    const kept = pt0.staticIps.map((s) => s.trim()).filter(Boolean)
-    pt0.staticIps = staticIpAllowed.value && kept.length > 0 ? kept : null
-  }
-
-  const spec = form.podTemplate?.spec
-  if (!spec) return
-
-  // 镜像拉取凭据：空名行剔除；全空 → null。不剔的话会提交 {name:""}，K8s 直接拒（"name required"）
-  if (spec.imagePullSecrets) {
-    const kept = spec.imagePullSecrets
-      .map((s) => ({ name: (s.name ?? '').trim() }))
-      .filter((s) => s.name)
-    spec.imagePullSecrets = kept.length > 0 ? kept : null
-  }
-
-  for (const c of [...spec.containers, ...(spec.initContainers ?? [])]) {
-    if (c.imagePullPolicy === '') c.imagePullPolicy = null
-    for (const k of ['livenessProbe', 'readinessProbe', 'startupProbe'] as const) {
-      const p = c[k]
-      if (p && !p.httpGet && !p.tcpSocket && !p.exec) c[k] = null
-    }
-    // 端口默认补的一行可能没填 containerPort → 剔除空端口，全空则置 null（避免提交 {containerPort:null}）
-    if (c.ports && c.ports.length > 0) {
-      const kept = c.ports.filter((p) => p.containerPort != null)
-      c.ports = kept.length > 0 ? kept : null
-    }
-  }
-  const aff = spec.affinity
-  if (!aff) return
-  const na = aff.nodeAffinity
-  if (na) {
-    if (na.required) {
-      const kept = na.required.nodeSelectorTerms.filter(termHasContent)
-      na.required = kept.length > 0 ? { nodeSelectorTerms: kept } : null
-    }
-    if (na.preferred) {
-      const keptPref = na.preferred.filter((p) => termHasContent(p.preference))
-      na.preferred = keptPref.length > 0 ? keptPref : null
-    }
-    if (!na.required && !na.preferred) aff.nodeAffinity = null
-  }
-  const pa = aff.podAntiAffinity
-  if (pa) {
-    if (pa.required && pa.required.length === 0) pa.required = null
-    if (pa.preferred && pa.preferred.length === 0) pa.preferred = null
-    if (!pa.required && !pa.preferred) aff.podAntiAffinity = null
-  }
-  const pf = aff.podAffinity
-  if (pf) {
-    if (pf.required && pf.required.length === 0) pf.required = null
-    if (pf.preferred && pf.preferred.length === 0) pf.preferred = null
-    if (!pf.required && !pf.preferred) aff.podAffinity = null
-  }
-  if (!aff.nodeAffinity && !aff.podAffinity && !aff.podAntiAffinity) spec.affinity = null
-}
-
 const saving = ref(false)
 
 async function submit(): Promise<void> {
@@ -883,10 +812,9 @@ async function submit(): Promise<void> {
     }
   }
 
-  normalizeForSubmit()
-  const body: WorkloadDetail = { ...form, namespace: state.namespace!, kind: form.kind, podTemplate: gpuPayload.value.template }
-  if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
-  if (body.kind === 'daemonset') body.replicas = null
+  const body = workloadForSubmit({
+    ...form, namespace: state.namespace!, podTemplate: gpuPayload.value.template,
+  }, staticIpAllowed.value)
 
   saving.value = true
   try {
@@ -1024,8 +952,8 @@ const contextDesc = computed(() => {
 
 
                   <!-- #6 端口在镜像和命令中间 -->
-                  <el-form-item required>
-                    <template #label>端口 <FieldHelp tip="容器监听的端口，供 Service / 探针按名或按号引用。" /></template>
+                  <el-form-item>
+                    <template #label>端口 <FieldHelp tip="选填。需要声明容器监听端口时添加，供 Service 或探针引用。" /></template>
                     <PortEditor v-model="pPorts" />
                   </el-form-item>
                   <!-- #4 命令在镜像下；参数与命令同行、在命令左侧 -->

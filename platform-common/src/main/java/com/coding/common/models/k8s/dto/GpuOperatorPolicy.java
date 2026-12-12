@@ -47,12 +47,41 @@ public final class GpuOperatorPolicy {
             if (conflicting(node.getDriver()) || conflicting(node.getToolkit())) {
                 return "GPU 节点 " + node.getName() + " 同时存在宿主机与 Operator 维护证据，请先核对节点归属";
             }
-            if (!"linux".equalsIgnoreCase(node.getOs()) || node.getRuntime() == null
-                    || !node.getRuntime().startsWith("containerd://")) {
-                return "GPU 节点 " + node.getName() + " 尚未确认 Linux/containerd 基线";
+            if (runtime(node) == ToolkitMode.HOST) {
+                String runtime = Objects.toString(node.getRuntime(), "未知");
+                if (runtime.startsWith("docker://")) return "GPU 节点 " + node.getName()
+                        + " 使用 Docker，未列入当前 Operator 运行时验证矩阵。请先迁移到适配的 containerd 或 CRI-O，或复用外部 GPU 能力";
+                return "GPU 节点 " + node.getName() + " 运行时为 " + runtime
+                        + "，请核对 Linux、containerd 或 CRI-O 基线后重新探测";
             }
         }
         return null;
+    }
+
+    /** One Helm release has one Toolkit configuration. Only confirmed CPU-only nodes are out of scope. */
+    public enum ToolkitMode { CONTAINERD, CRIO, HOST }
+
+    public static ToolkitMode toolkitMode(GpuOperatorPreflightDTO p) {
+        if (p == null || p.getNodes() == null) return ToolkitMode.HOST;
+        ToolkitMode mode = null;
+        for (var node : p.getNodes()) {
+            if ("ABSENT".equals(node.getDiscovery())) continue;
+            ToolkitMode runtime = runtime(node);
+            if (runtime == ToolkitMode.HOST || (mode != null && mode != runtime)) return ToolkitMode.HOST;
+            mode = runtime;
+        }
+        return mode == null ? ToolkitMode.HOST : mode;
+    }
+
+    private static ToolkitMode runtime(GpuOperatorPreflightDTO.NodeEvidence node) {
+        if (!"linux".equalsIgnoreCase(node.getOs()) || node.getRuntime() == null) return ToolkitMode.HOST;
+        String[] parts = node.getRuntime().split("://", 2);
+        if (parts.length != 2 || parts[1].isBlank()) return ToolkitMode.HOST;
+        return switch (parts[0]) {
+            case "containerd" -> ToolkitMode.CONTAINERD;
+            case "cri-o", "crio" -> ToolkitMode.CRIO;
+            default -> ToolkitMode.HOST;
+        };
     }
 
     private static boolean target(GpuOperatorPreflightDTO.NodeEvidence node) {
@@ -89,6 +118,13 @@ public final class GpuOperatorPolicy {
                 || !(values.get("migManager") instanceof Map<?, ?> manager) || !Boolean.FALSE.equals(manager.get("enabled"))) {
             return "整卡方案要求启用 Device Plugin、使用 none MIG 策略并关闭 MIG Manager";
         }
+        ToolkitMode mode = toolkitMode(p);
+        if (enabled(values, "toolkit") && mode == ToolkitMode.HOST)
+            return "运行时混用、尚未确认或缺少适配节点，请关闭 Toolkit 自动配置并核对宿主机环境";
+        var env = ((Map<?, ?>) values.get("toolkit")).get("env");
+        if (mode != ToolkitMode.CONTAINERD && env instanceof List<?> vars && vars.stream().anyMatch(
+                v -> v instanceof Map<?, ?> item && item.get("name") instanceof String key && key.startsWith("CONTAINERD_")))
+            return "当前节点运行时已变化，不能下发 containerd 路径，请重新探测";
         if (enabled(values, "nfd") && "EXTERNAL".equals(p.getNfdOwnership())) return "已有外部 NFD，请复用并关闭 nfd.enabled";
         if (!enabled(values, "nfd") && "PLATFORM".equals(p.getNfdOwnership()))
             return "当前 NFD 随本 release 安装，请先迁移 NFD，避免升级删除正在使用的发现组件";

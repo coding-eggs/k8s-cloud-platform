@@ -1141,6 +1141,7 @@ export interface GpuOperatorPreflight {
 export interface K8sComponentStatus {
   gpuPreflight?: GpuOperatorPreflight | null
   gpuBlockReason?: string | null
+  gpuToolkitMode?: 'CONTAINERD' | 'CRIO' | 'HOST' | null
   code: string
   name: string
   state: K8sComponentState

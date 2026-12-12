@@ -9,7 +9,8 @@ Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`�
 | GPU | x86 数据中心型号涵盖 A100、H100、L4、L40S 等。GeForce RTX 4090 未列入官方矩阵；可复用宿主机驱动接入，实际可用性以对应节点池的 CUDA 验收为准。 |
 | OS 与 Kubernetes | 上游裸机／直通虚拟机表列出 Ubuntu 22.04、24.04、26.04 LTS 与 Kubernetes 1.33–1.37 等组合。RHEL 8/9 需逐项核对具体小版本、发行版及容器运行时。Chart 元数据的最低版本约束为 `>= 1.16.0-0`。 |
 | Linux 内核 | 安装容器驱动时，宿主机运行内核必须适配目标驱动。以 Ubuntu 22.04 为例，上游列出 5.15、6.5、6.8，其中 6.8 仅限非预编译驱动容器。预编译镜像需覆盖实际内核和发行版。 |
-| containerd | 官方验证表列出 containerd 2.0–2.4 搭配 Ubuntu 22.04、24.04、26.04 或 RHEL 8、9。本平台按 Linux/containerd 整卡场景接入。 |
+| containerd | 官方验证表列出 containerd 2.0–2.4 搭配 Ubuntu 22.04、24.04、26.04 或 RHEL 8、9。本平台仅在目标节点统一使用 Linux/containerd 且启用 Toolkit 时下发 containerd 路径。 |
+| CRI-O | 按官方矩阵核对发行版。平台使用 Chart 默认的 Toolkit 配置。Docker、混合运行时和待发现节点的处理见[运行时策略](../README.md#选择安装策略)。 |
 | 默认组件 | 驱动 `595.91.07`，内核模块类型 `auto`，Toolkit `v1.20.2`，Device Plugin 和 GFD `v0.20.2`，NFD `0.20.1`。 |
 
 矩阵核对日期为 2026-12-10。现场需对照同一物理节点的型号、OS、内核、Kubernetes、containerd 与所选驱动。[NVIDIA 26.7 支持矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html)

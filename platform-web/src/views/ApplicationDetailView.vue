@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi } from '@/api'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { useTenantApplicationId } from '@/router/tenantSwitch'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import PageHeader from '@/components/PageHeader.vue'
@@ -45,7 +46,7 @@ const perm = usePermission()
 /** 写操作（添加/移除服务、发布）要 tenant:application:write；后端同样会拒，这里只是不让用户点注定失败的按钮 */
 const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 
-const appId = computed(() => String(route.params.id ?? ''))
+const appId = useTenantApplicationId(route, () => perm.currentTenant?.tenantId)
 const app = ref<ApplicationView | null>(null)
 const copyVisible = ref(false)
 const hasUncertainCopy = ref(false)

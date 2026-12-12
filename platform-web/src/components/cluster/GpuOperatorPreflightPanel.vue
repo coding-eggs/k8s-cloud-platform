@@ -17,6 +17,16 @@ const policies: Record<GpuOperatorPreflight['namespacePolicy'], string> = {
 }
 const accessLabels = { ALLOWED: '已允许', DENIED: '权限不足', UNKNOWN: '未知' }
 const maintenance = ['driver', 'toolkit'] as const
+const runtimeGroups = computed(() => {
+  const counts = new Map<string, number>()
+  for (const node of probe.value?.nodes ?? []) {
+    if (node.discovery === 'ABSENT') continue
+    const id = node.runtime?.split('://')[0]
+    const name = id === 'docker' ? 'Docker' : id === 'cri-o' || id === 'crio' ? 'CRI-O' : id || '未知'
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return counts
+})
 </script>
 
 <template>
@@ -28,6 +38,8 @@ const maintenance = ['driver', 'toolkit'] as const
         <dt>平台固定 release</dt><dd>{{ ownershipLabels[probe.releaseOwnership] }}</dd>
         <dt>发现与上报</dt>
         <dd>发现 {{ probe.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ probe.reportedGpuNodes ?? '未知' }} 个已上报 GPU 资源</dd>
+        <dt>GPU 与待发现节点</dt>
+        <dd>{{ Array.from(runtimeGroups, ([name, count]) => name + ' × ' + count).join(' · ') || '暂无目标节点' }}</dd>
         <dt>硬件发现 NFD</dt>
         <dd>{{ ownershipLabels[probe.nfdOwnership] }}<span v-if="probe.nfdWorkloads?.length"> · {{ probe.nfdWorkloads.join('、') }}</span></dd>
         <dt>独立设备插件</dt>
@@ -37,6 +49,14 @@ const maintenance = ['driver', 'toolkit'] as const
           <span v-if="probe.missingPermissions?.length"> · 缺少 {{ probe.missingPermissions.join('、') }}</span>
         </dd>
       </dl>
+      <div v-if="row.gpuToolkitMode === 'HOST'" class="gpu-block" role="status">
+        <div v-if="runtimeGroups.has('Docker')">Docker 未列入此版本的运行时验证矩阵。接入 GPU 前请先核对节点运行时，或复用外部 GPU 能力。</div>
+        <div v-else-if="runtimeGroups.size > 1">不同运行时共用一套 Helm 配置，无法统一配置 Toolkit。</div>
+        <div v-else>{{ runtimeGroups.size ? '节点系统或运行时尚未确认兼容。' : '当前没有待配置的 GPU 节点。' }}</div>
+        请关闭 Toolkit 自动配置。各节点池自行维护 Toolkit，运行时统一后可重新探测。
+      </div>
+      <div v-else-if="row.gpuToolkitMode === 'CRIO'">CRI-O 使用 Operator 默认配置。请核对发行版、CDI 和 Toolkit 维护方式。</div>
+      <div v-else-if="row.gpuToolkitMode === 'CONTAINERD'">containerd 路径为预设值或上次安装值，请核对节点上的实际路径。</div>
       <div v-if="probe.unknownScopes?.length" class="gpu-block">
         探测范围不完整
         <ul><li v-for="scope in probe.unknownScopes" :key="scope">{{ scope }}</li></ul>
@@ -77,7 +97,7 @@ const maintenance = ['driver', 'toolkit'] as const
       <p v-if="/^v?26\.7\.3$/.test(version ?? '')">
         默认驱动 595.91.07，Container Toolkit 1.20.2，Device Plugin 0.20.2。
       </p>
-      <p>安装前请核对 GPU 型号、操作系统、内核、Kubernetes 与 containerd 版本。GeForce 型号即使未列入官方矩阵也可纳管，计算能力需在对应节点池实测。</p>
+      <p>安装前请核对 GPU 型号、操作系统、内核、Kubernetes 与容器运行时版本。GeForce 型号即使未列入官方矩阵也可纳管，计算能力需在对应节点池实测。</p>
       <a :href="`${docs}/platform-support.html`" target="_blank" rel="noopener noreferrer">NVIDIA 支持矩阵</a>
       <a :href="`${docs}/getting-started.html`" target="_blank" rel="noopener noreferrer">安装与预装驱动说明</a>
       <a :href="`${docs}/release-notes.html`" target="_blank" rel="noopener noreferrer">版本说明</a>

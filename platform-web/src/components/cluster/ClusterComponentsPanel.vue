@@ -25,7 +25,7 @@ import type {
 import { clusterApi } from '@/api'
 import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
-import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, ownershipLabels } from '@/utils/gpuOperator'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
@@ -622,6 +622,16 @@ const gpuBaselineConfirmed = ref(false)
 const gpuValidationOpen = ref(false)
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
+const gpuHostToolkit = computed(() => editingGpu.value && gpuRow.value?.gpuToolkitMode === 'HOST')
+const gpuApplyBlock = computed(() => {
+  if (!editingGpu.value) return null
+  if (!gpuRow.value) return '尚未取得 GPU 预检结果'
+  if (gpuHostToolkit.value && applyDialog.value.values['toolkit.enabled']) return '请先关闭 Toolkit 自动配置'
+  return gpuHelmBlock(gpuRow.value) || (!gpuBaselineConfirmed.value ? '请先核对节点镜像基线和特权运行条件' : null)
+})
+function gpuFieldVisible(key: string) {
+  return !editingGpu.value || showGpuField(key, gpuRow.value?.gpuToolkitMode, applyDialog.value.values['toolkit.enabled'])
+}
 
 const initialHarbor = computed<K8sHarborInstall>(() => JSON.parse(applyDialog.value.initialHarbor))
 const canSwitchHarborSource = computed(() =>
@@ -689,7 +699,7 @@ function sizeBytes(value: string): number | null {
 
 function fieldsOf(group: string): K8sEditableField[] {
   return applyDialog.value.fields.filter(
-    (f) => (f.group || '其他配置') === group && !isHarborCustomField(f.key)
+    (f) => (f.group || '其他配置') === group && !isHarborCustomField(f.key) && gpuFieldVisible(f.key)
       && f.type !== 'resources')
 }
 
@@ -986,8 +996,8 @@ async function loadStorageClassOptions(): Promise<void> {
 
 function confirmApply(): void {
   const d = applyDialog.value
-  if (editingGpu.value && (!gpuBaselineConfirmed.value || !gpuRow.value || gpuHelmBlock(gpuRow.value))) {
-    ElMessage.error(gpuRow.value && gpuHelmBlock(gpuRow.value) || '请先核对节点镜像基线和特权运行条件')
+  if (gpuApplyBlock.value) {
+    ElMessage.error(gpuApplyBlock.value)
     return
   }
   // 对象存储：StorageClass 必填（后端也会拒；这里先挡一下，省一次往返）
@@ -1056,7 +1066,7 @@ function confirmApply(): void {
   }
   const editable: Record<string, unknown> = {}
   for (const f of d.fields) {
-    if (isFieldIrrelevant(f.key)) continue   // 外部库/Redis、未开 Trivy：这些 PVC 字段不提交
+    if (isFieldIrrelevant(f.key) || !gpuFieldVisible(f.key)) continue
     if (f.type === 'resources') {
       const form: ResourceFormValues = {
         requestsCpu: String(d.values[`${f.key}.requestsCpu`] ?? ''),
@@ -1182,6 +1192,8 @@ function confirmApply(): void {
       editable[f.key] = value
     }
   }
+  // 即使和页面预填相同也显式提交，防止重新探测改变默认策略后意外接管 Toolkit。
+  if (editingGpu.value && d.values['toolkit.enabled'] === false) editable['toolkit.enabled'] = false
   // 网格缓冲窗口的字段间约束（后端还会再拒一次，这里是即时反馈）
   const hboneValues: Record<string, unknown> = {}
   for (const f of d.fields) {
@@ -1682,7 +1694,8 @@ function copyImage(text: string): void {
               <el-option v-for="o in f.options ?? []" :key="o" :label="o" :value="o" />
             </el-select>
             <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]"
-                       :disabled="editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL'" />
+                       :disabled="(editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL')
+                         || (gpuHostToolkit && f.key === 'toolkit.enabled' && !applyDialog.values[f.key])" />
             <el-input-number v-else-if="f.type === 'number'" v-model="applyDialog.values[f.key]" :min="0" />
             <div v-else-if="f.type === 'windowMiB'" class="cc-inline-unit">
               <el-input-number v-model="applyDialog.values[f.key]" :min="1" :max="2047" :step="1"
@@ -1706,7 +1719,10 @@ function copyImage(text: string): void {
             <el-input v-else-if="f.type === 'duration'" v-model="applyDialog.values[f.key]"
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
-            <div v-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
+            <div v-if="gpuHostToolkit && f.key === 'toolkit.enabled'" class="cc-form-hint">
+              {{ applyDialog.values[f.key] ? '上次启用了自动配置。请核对各池的预装环境后手动关闭，再提交变更。' : '由节点维护方配置 Toolkit。' }}
+            </div>
+            <div v-else-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
                  class="cc-form-hint">
               存储类与容量不能在这里改：StatefulSet 的 volumeClaimTemplates 不可变；扩容需 StorageClass 支持并在集群侧操作 PVC
@@ -1719,7 +1735,7 @@ function copyImage(text: string): void {
         <span class="cc-form-label">安装条件确认</span>
         <div class="cc-form-control">
           <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对目标节点池的镜像基线、驱动及 Toolkit 维护方</el-checkbox>
-          <div class="cc-form-hint">确认范围包括命名空间的特权运行策略、各池的 containerd 配置与 socket 路径，以及启用 Toolkit 时可能触发的热重载。</div>
+          <div class="cc-form-hint">请确认命名空间允许特权组件，并核对各节点池的运行时配置。启用 Toolkit 可能触发运行时重载。</div>
         </div>
       </div>
       <div v-if="applyDialog.showCalico" class="cc-section-title">网络（Calico）</div>
@@ -2492,7 +2508,7 @@ function copyImage(text: string): void {
       </div>
       <template #footer>
         <el-button @click="applyDialog.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="editingGpu && (!gpuBaselineConfirmed || !gpuRow || !!gpuHelmBlock(gpuRow))"
+        <el-button type="primary" :disabled="!!gpuApplyBlock"
                    @click="confirmApply">确定</el-button>
       </template>
     </el-dialog>

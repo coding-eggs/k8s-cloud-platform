@@ -16,6 +16,7 @@ public class ComponentStatusDTO {
     private String code;
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight;
     private String gpuBlockReason;
+    private com.coding.common.models.k8s.dto.GpuOperatorPolicy.ToolkitMode gpuToolkitMode;
     private String name;
     /** 四态之一，见类注释 */
     private String state;
