@@ -148,6 +148,80 @@ class ComponentInstallServiceTest {
         assertThat(GpuOperatorPolicy.helmBlock(p)).isNull();
     }
 
+    private static GpuOperatorPreflightDTO.NodeEvidence skippedWslNode() {
+        var node = gpuNode("gpu-node1", "containerd://2.2.1", "DISCOVERED");
+        node.setKernelVersion("6.18.58.1-microsoft-standard-WSL2");
+        node.setSkipDriver(true);
+        node.setSkipToolkit(true);
+        var owner = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        owner.setObserved("EXTERNAL");
+        node.setToolkit(owner);
+        node.setDriver(owner);
+        return node;
+    }
+
+    @Test
+    void skippedWslAndUnrelatedDockerNodesKeepBothGlobalSwitchesOnForNewGpus() {
+        var p = gpuPreflight();
+        var wsl = skippedWslNode();
+        var control = gpuNode("control", "docker://29.8.1", "PENDING");
+        var cpu = gpuNode("cpu", "docker://29.8.1", "ABSENT");
+        p.setNodes(List.of(cpu));
+        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.AUTO);
+        p.setNodes(List.of(control, cpu, wsl));
+        p.setDiscoveredGpuNodes(1);
+        var status = new ComponentStatusDTO();
+        GpuComponent.project(status, p);
+        assertThat(status.getGpuToolkitMode()).isEqualTo(GpuOperatorPolicy.ToolkitMode.AUTO);
+        assertThat(status.getGpuBlockReason()).isNull();
+        assertThat(GpuComponent.inputs(p, Map.of(), false)).doesNotContainKey("toolkit.enabled");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of()), "admin");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
+        var values = releases.getValue().getFirst().getValues();
+        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", true));
+        assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", true));
+        assertThat(values).doesNotContainKeys("containerdSocket", "containerdConfig");
+
+        var worker = gpuNode("worker", "containerd://2.2.1", "DISCOVERED");
+        p.setNodes(List.of(control, cpu, wsl, worker));
+        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.CONTAINERD);
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        worker.setRuntime("cri-o://1.35.0");
+        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.HOST);
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("Toolkit");
+    }
+
+    @Test
+    void wslRequiresRealSkipLabelsForEachEnabledOperand() {
+        var p = gpuPreflight();
+        var node = skippedWslNode();
+        p.setNodes(List.of(node));
+        var values = new java.util.LinkedHashMap<String, Object>();
+        values.put("driver", Map.of("enabled", true));
+        values.put("toolkit", Map.of("enabled", true));
+        values.put("nfd", Map.of("enabled", true));
+        values.put("devicePlugin", Map.of("enabled", true));
+        values.put("migManager", Map.of("enabled", false));
+        values.put("mig", Map.of("strategy", "none"));
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        node.setSkipDriver(null);
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.driver=false");
+        node.setDriver(null);
+        node.setToolkit(null);
+        node.setDiscovery("PENDING");
+        node.setWslGpuHint(true);
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.driver=false");
+        values.put("driver", Map.of("enabled", false));
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        node.setSkipToolkit(false);
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.container-toolkit=false");
+        values.put("toolkit", Map.of("enabled", false));
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+    }
+
     @Test
     void crioInstallUsesChartDefaultsWithoutInjectingContainerdPaths() {
         var p = gpuPreflight();

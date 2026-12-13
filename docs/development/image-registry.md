@@ -70,19 +70,22 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 
 | 场景 | 参数 | 同步内容 |
 |---|---|---|
-| 当前 WSL 节点跳过驱动和 Toolkit 部署，集群尚无 NFD | `--gpu-operator` | Operator、Device Plugin、DCGM Exporter、NFD 共 4 个镜像。Validator 和 Helm 钩子复用 Operator，GFD 复用 Device Plugin |
-| 集群已有外部 NFD | 追加 `--gpu-external-nfd` | 跳过随附 NFD |
+| 允许 Operator 接管今后加入的 Linux GPU 节点，WSL 单独跳过驱动和 Toolkit | `--gpu-operator --gpu-full` | 9 个已锁定的整卡镜像。已同步基础 4 个时只需补齐 Toolkit、Driver Manager 和 3 个 Ubuntu 驱动 |
+| 仅需基础组件，例如所有节点都由宿主机维护驱动和 Toolkit | `--gpu-operator` | Operator、Device Plugin、DCGM Exporter、NFD 共 4 个镜像。Validator 和 Helm 钩子复用 Operator，GFD 复用 Device Plugin |
+| 集群已有外部 NFD | 追加 `--gpu-external-nfd` | 跳过随附 NFD。若 NFD 由当前 Operator release 安装，仍需保留其镜像 |
 | 由 Operator 安装 Toolkit | 追加 `--gpu-toolkit` | 增加 Container Toolkit |
 | 由 Operator 部署 Linux 驱动 | 追加 `--gpu-driver-os ubuntu24.04` | 增加 Driver Manager 和该系统的驱动。当前锁定 `ubuntu22.04`、`ubuntu24.04`、`ubuntu26.04`，混合节点池可重复传入 |
 | 集群设置了额外的项目路径 | 追加 `--gpu-project platform` | 仅当平台项目配置为 `platform` 时使用。默认保留按上游分项目的约定 |
+
+**准备后续扩容**。先按下方示例核验并补齐镜像，再开启集群级自动部署。脚本不修改节点标签或集群配置。WSL 使用宿主机驱动和 Toolkit 时，请确认该节点的 `nvidia.com/gpu.deploy.driver` 和 `nvidia.com/gpu.deploy.container-toolkit` 都为 `false`。若由 Operator 安装容器驱动，请核对新节点的操作系统在驱动清单内，并确认容器运行时通过平台预检。
+
+`--gpu-full` 与 `--gpu-toolkit`、`--gpu-driver-os` 互斥。只需准备某个系统的驱动和 Toolkit 时，把示例中的 `--gpu-full` 替换为 `--gpu-toolkit --gpu-driver-os ubuntu24.04`。核验与同步须使用相同的参数。
 
 在仓库根目录用 Bash 执行。脚本从环境变量读取 `HARBOR_ADMIN_USER`（默认 `admin`）和 `HARBOR_ADMIN_PASSWORD`。只读检查需要目标项目的读取权限。原生复制需要配置项目、上游和复制规则的权限。
 
 ```bash
 export HARBOR_URL=https://harbor.ackcp.cloud
-gpu=(python3 scripts/harbor-replication.py --gpu-operator)
-# 如果目标是由 OP 管理驱动和 Toolkit 的 Ubuntu 24.04 节点，取消下一行注释
-# gpu+=(--gpu-toolkit --gpu-driver-os ubuntu24.04)
+gpu=(python3 scripts/harbor-replication.py --gpu-operator --gpu-full)
 
 # 离线列出来源、目标和固定摘要
 "${gpu[@]}" --dry-run
@@ -106,7 +109,31 @@ skopeo login harbor.ackcp.cloud
 
 表单选「平台 Harbor」时，平台在 Helm 渲染前改写仓库前缀，涵盖 NFD 子 Chart、安装升级及卸载钩子、`ClusterPolicy` 的仓库字段。驱动版本仍是 `595.91.07`，由 Operator 根据目标系统拼接实际标签。选择「官方」或未配置平台仓库时使用原始上游。已配置的仓库缺少镜像时，节点不会自动切回上游。切源前应先核验镜像，已有集群的组件可能因修改镜像地址发生滚动更新。
 
-此清单覆盖平台的整卡模式。宿主机驱动、Linux 驱动安装时需要的 OS 软件包、独立的 CUDA 验收 Job 和用户工作负载镜像由各自的流程准备。WSL 节点跳过驱动和 Toolkit 部署后，仍需验证节点运行时和设备注册。
+宿主机驱动、Linux 驱动安装时需要的 OS 软件包、独立的 CUDA 验收 Job 和用户工作负载镜像由各自的流程准备。WSL 节点跳过驱动和 Toolkit 部署后，仍需验证节点运行时和设备注册。
+
+#### 可选的 CUDA 验收镜像
+
+`--gpu-full` 仅同步 Operator 整卡组件。平台自动验收 Job 使用 [GpuValidationJobs.java](../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuValidationJobs.java) 中的 `docker.io/nvidia/cuda@sha256:…`，按 CPU 架构锁定摘要。选择平台 Harbor 不会改变这个引用。若测试节点无法访问 Docker Hub，可单独将需要的架构复制到 Harbor，随后在验收节点预拉并补上原始引用。
+
+以下示例适用于 Linux/amd64 和默认 containerd 套接字。先在已登录 Harbor 的运维机核对目标项目 `docker.io` 和标签。目标已存在且摘要匹配时跳过复制，同名标签有冲突时请停止并核对版本。
+
+```bash
+digest=sha256:5645fec64549cc35930eee9d85aafd2b0006c0c3f22632be5a1d85e2604e9749
+repo=harbor.ackcp.cloud/docker.io/nvidia/cuda
+skopeo copy --preserve-digests "docker://docker.io/nvidia/cuda@$digest" \
+  "docker://$repo:12.4.1-devel-ubuntu22.04-amd64"
+```
+
+在目标节点设置相同的 `digest` 和 `repo` 后执行。预拉命令按摘要读取镜像，检查本地引用后再添加别名。
+
+```bash
+set -euo pipefail
+original="docker.io/nvidia/cuda@$digest"
+if ! sudo ctr -n k8s.io images ls -q | grep -Fx "$original"; then
+  sudo crictl --runtime-endpoint unix:///run/containerd/containerd.sock --timeout 20m pull "$repo@$digest"
+  sudo ctr -n k8s.io images tag "$repo@$digest" "$original"
+fi
+```
 
 #### 扩容前同步 Calico v3.30.3
 

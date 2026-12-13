@@ -16,6 +16,8 @@
     python3 scripts/harbor-replication.py --all
     python3 scripts/harbor-replication.py --gpu-operator --dry-run  # 整卡基础镜像与 NFD
     python3 scripts/harbor-replication.py --gpu-operator --trigger  # 只补缺失标签，校验摘要
+    python3 scripts/harbor-replication.py --gpu-operator --gpu-full --trigger  # 含 Toolkit 和全部已锁定的 Linux 驱动
+    python3 scripts/harbor-replication.py --gpu-operator --gpu-full --verify
     python3 scripts/harbor-replication.py --gpu-operator --gpu-toolkit --gpu-driver-os ubuntu24.04 --trigger
     python3 scripts/harbor-replication.py --calico --dry-run  # 仅列出扩容用的五个镜像和摘要
     python3 scripts/harbor-replication.py --calico --trigger  # 串行补齐并校验
@@ -506,19 +508,28 @@ def gpu_operator_images(args):
         raise RuntimeError('--gpu-project 只接受单个 Harbor 项目名')
     with GPU_MANIFEST.open(encoding='utf-8') as f:
         manifest = json.load(f)
-    selected = dict(manifest['base'])
+    groups = ['base']
     if not args.gpu_external_nfd:
-        selected.update(manifest['nfd'])
-    if args.gpu_toolkit:
-        selected.update(manifest['toolkit'])
-    if args.gpu_driver_os:
-        selected.update(manifest['driverManager'])
-        drivers = {ref.rsplit('-', 1)[1]: ref for ref in manifest['drivers']}
+        groups.append('nfd')
+    if args.gpu_full or args.gpu_toolkit:
+        groups.append('toolkit')
+    if args.gpu_full or args.gpu_driver_os:
+        groups.extend(['driverManager', 'drivers'])
+
+    selected = {}
+    for name in groups:
+        entries = manifest[name]
+        if not isinstance(entries, dict) or not entries:
+            raise RuntimeError(f'GPU 镜像清单的 {name} 分组为空或格式错误')
+        if name != 'drivers' or args.gpu_full:
+            selected.update(entries)
+            continue
+        drivers = {ref.rsplit('-', 1)[1]: ref for ref in entries}
         for os_name in args.gpu_driver_os:
             if os_name not in drivers:
                 raise RuntimeError(f'未锁定此系统的驱动镜像 {os_name}，可选 {", ".join(drivers)}')
             ref = drivers[os_name]
-            selected[ref] = manifest['drivers'][ref]
+            selected[ref] = entries[ref]
 
     images = []
     for ref, digest in selected.items():
@@ -526,8 +537,6 @@ def gpu_operator_images(args):
         if not match or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
             raise RuntimeError(f'GPU 镜像清单格式有误 {ref}')
         images.append(PinnedImage(*match.groups(), digest, args.gpu_project))
-    if not images:
-        raise RuntimeError('GPU 镜像清单为空')
     return images
 
 
@@ -665,6 +674,8 @@ def main():
     parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，默认含 NFD')
     parser.add_argument('--gpu-project', default='', help='与集群的 Harbor 项目前缀一致，留空使用上游主机名作为项目')
     parser.add_argument('--gpu-external-nfd', action='store_true', help='复用集群已有 NFD，跳过随附的 NFD 镜像')
+    parser.add_argument('--gpu-full', action='store_true',
+                        help='准备整卡基础镜像、Toolkit、驱动管理器和清单中全部系统的驱动，默认含 NFD')
     parser.add_argument('--gpu-toolkit', action='store_true', help='额外准备 NVIDIA Container Toolkit')
     parser.add_argument('--gpu-driver-os', action='append', metavar='OS',
                         help='额外准备容器驱动及管理器，按目标系统重复传入，如 ubuntu24.04')
@@ -682,8 +693,11 @@ def main():
         parser.error('--copy-from 需要与 --calico --trigger 一起使用')
     if args.calico and args.gpu_operator:
         parser.error('--gpu-operator 与 --calico 请分开运行')
-    if not args.gpu_operator and (args.gpu_project or args.gpu_driver_os or args.gpu_toolkit or args.gpu_external_nfd or args.skopeo):
+    if not args.gpu_operator and (args.gpu_full or args.gpu_project or args.gpu_driver_os
+                                  or args.gpu_toolkit or args.gpu_external_nfd or args.skopeo):
         parser.error('GPU 镜像选项需要与 --gpu-operator 一起使用')
+    if args.gpu_full and (args.gpu_toolkit or args.gpu_driver_os):
+        parser.error('--gpu-full 已包含 Toolkit 和全部已锁定驱动，请勿与 --gpu-toolkit 或 --gpu-driver-os 同用')
     if args.skopeo and not args.trigger:
         parser.error('--skopeo 需要与 --trigger 一起使用')
     if args.verify and not (args.calico or args.gpu_operator):

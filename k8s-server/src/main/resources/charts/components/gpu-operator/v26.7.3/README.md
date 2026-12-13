@@ -31,7 +31,7 @@ Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`�
 | 复用驱动、Toolkit、NFD | 将三项全局开关设为 false 后，渲染 17 个对象（含 5 个 GPU CRD），ClusterPolicy 保留 `devicePlugin.enabled=true`。 |
 | 自定义 containerd 路径 | 两个绝对路径作为 `CONTAINERD_CONFIG` 和 `CONTAINERD_SOCKET` 出现在 `ClusterPolicy.spec.toolkit.env`。 |
 | 升级模板 | 默认 pre-upgrade Job `gpu-operator-upgrade-crd` 处理 ClusterPolicy、NVIDIADriver、GPUCluster CRD，启用 NFD 时也处理其 CRD。 |
-| 非生产集群与 GPU 实机 | 尚无本版本的现场操作记录。仍需确认控制器就绪、节点上报、消费级和数据中心代表节点的实际驱动及 CUDA 结果。 |
+| 2026-12-13 WSL2 测试节点 | GeForce RTX 5090 D 使用 Windows 驱动 621.47、WSL 本机 Toolkit 和 containerd 2.2.1。手动补充发现标签后，Device Plugin 上报 1 张整卡，Operator CUDA 验证器通过。恢复集群驱动与 Toolkit 开关后，WSL 的两项跳过标签仍生效。平台独立整卡验收和新增 Linux GPU 节点的驱动自动安装尚待实机验证。 |
 
 在本版本目录可复现默认渲染与客户端安装演练。自定义值也可传给这两条命令。
 

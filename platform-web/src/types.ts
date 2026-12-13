@@ -1131,6 +1131,7 @@ export interface GpuOperatorPreflight {
     toolkit?: GpuOwner | null
     skipToolkit?: boolean | null
     skipDriver?: boolean | null
+    wslGpuHint?: boolean | null
   }[]
   namespacePolicy: 'PRIVILEGED' | 'BASELINE' | 'RESTRICTED' | 'UNLABELED' | 'ABSENT' | 'UNKNOWN'
   prerequisitesAccess: 'ALLOWED' | 'DENIED' | 'UNKNOWN'
@@ -1141,7 +1142,7 @@ export interface GpuOperatorPreflight {
 export interface K8sComponentStatus {
   gpuPreflight?: GpuOperatorPreflight | null
   gpuBlockReason?: string | null
-  gpuToolkitMode?: 'CONTAINERD' | 'CRIO' | 'HOST' | null
+  gpuToolkitMode?: 'AUTO' | 'CONTAINERD' | 'CRIO' | 'HOST' | null
   code: string
   name: string
   state: K8sComponentState

@@ -54,7 +54,9 @@ final class GpuComponent {
                         && "OPERATOR".equals(n.getDriver().getObserved())).count()
                 + "，Toolkit 就绪的节点 " + p.getNodes().stream().filter(n -> n.getToolkit() != null
                         && "OPERATOR".equals(n.getToolkit().getObserved())).count()
-                + "；独立设备插件 " + p.getPluginState() + "，NFD " + p.getNfdOwnership();
+                + "；按标签跳过驱动 " + p.getNodes().stream().filter(n -> Boolean.TRUE.equals(n.getSkipDriver())).count()
+                + " 个节点，跳过 Toolkit " + p.getNodes().stream().filter(n -> Boolean.TRUE.equals(n.getSkipToolkit())).count()
+                + " 个节点；独立设备插件 " + p.getPluginState() + "，NFD " + p.getNfdOwnership();
     }
 
     private static String count(Integer value) { return value == null ? "未知" : value.toString(); }

@@ -25,7 +25,7 @@ import type {
 import { clusterApi } from '@/api'
 import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
-import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
@@ -626,7 +626,10 @@ const gpuHostToolkit = computed(() => editingGpu.value && gpuRow.value?.gpuToolk
 const gpuApplyBlock = computed(() => {
   if (!editingGpu.value) return null
   if (!gpuRow.value) return '尚未取得 GPU 预检结果'
-  if (gpuHostToolkit.value && applyDialog.value.values['toolkit.enabled']) return '请先关闭 Toolkit 自动配置'
+  const values = applyDialog.value.values
+  const wslBlock = gpuWslBlock(gpuRow.value.gpuPreflight?.nodes ?? [], values['driver.enabled'], values['toolkit.enabled'])
+  if (wslBlock) return wslBlock
+  if (gpuHostToolkit.value && values['toolkit.enabled']) return '请先关闭 Toolkit 自动配置'
   return gpuHelmBlock(gpuRow.value) || (!gpuBaselineConfirmed.value ? '请先核对节点镜像基线和特权运行条件' : null)
 })
 function gpuFieldVisible(key: string) {
@@ -1602,6 +1605,7 @@ function copyImage(text: string): void {
       <template v-if="editingGpu && gpuRow">
         <div class="cc-section-title">集群预检</div>
         <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
+                                   :driver-enabled="applyDialog.values['driver.enabled']"
                                    :toolkit-enabled="applyDialog.values['toolkit.enabled']" />
       </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->

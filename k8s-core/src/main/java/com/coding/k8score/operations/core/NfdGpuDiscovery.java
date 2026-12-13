@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -8,6 +9,8 @@ import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /** Confirm hardware from the NFD worker's PCI inventory when the node labels alone are inconclusive. */
 final class NfdGpuDiscovery {
@@ -15,6 +18,7 @@ final class NfdGpuDiscovery {
             .withGroup("nfd.k8s-sigs.io").withVersion("v1alpha1").withKind("NodeFeature")
             .withPlural("nodefeatures").withScope("Namespaced").build();
     private static final String NAMESPACE = "platform.node-restriction.kubernetes.io/gpu-nfd-namespace";
+    private static final Set<String> DEFAULT_NAMESPACES = Set.of("gpu-operator", "node-feature-discovery", "kube-system");
 
     private NfdGpuDiscovery() {}
 
@@ -27,26 +31,51 @@ final class NfdGpuDiscovery {
         }
         if (pending.isEmpty()) return;
         try {
+            // Multiple NFD deployments can coexist. A conflicting or partial inventory is inconclusive.
+            Map<String, Boolean> evidence = new HashMap<>();
             for (var report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
                 var md = report.getMetadata();
-                var node = pending.get(md.getName());
-                if (node == null || node.getGpu() == null || !"PENDING".equals(node.getGpu().getDiscovery())
-                        || !md.getName().equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
-                        || !md.getAnnotations().containsKey("nfd.node.kubernetes.io/worker.version")) continue;
-                String ns = node.getLabels().getOrDefault(NAMESPACE, "node-feature-discovery");
-                if (!ns.equals(md.getNamespace()) && !"kube-system".equals(md.getNamespace())) continue;
+                if (md == null || md.getName() == null) continue;
+                String name = md.getName();
+                var node = pending.get(name);
+                if (node == null || !trustedNamespace(node, md.getNamespace())
+                        || md.getLabels() == null || !name.equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
+                        || md.getAnnotations() == null) continue;
+                String version = md.getAnnotations().get("nfd.node.kubernetes.io/worker.version");
+                if (version == null || version.isBlank()) continue;
                 Boolean present = pciGpu(report);
-                if (Boolean.FALSE.equals(present)) node.setGpu(null);
+                if (evidence.containsKey(name) && !Objects.equals(evidence.get(name), present)) present = null;
+                evidence.put(name, present);
+            }
+            evidence.forEach((name, present) -> {
+                var node = pending.get(name);
                 if (Boolean.TRUE.equals(present)) {
                     var gpu = node.getGpu();
                     gpu.setDiscovery("DISCOVERED");
                     gpu.getReasons().clear();
                     gpu.getReasons().add("NFD PCI 盘点发现 NVIDIA GPU，等待设备插件上报");
+                } else if (Boolean.FALSE.equals(present) && !GpuOperatorPolicy.isWslKernel(node.getKernelVersion())
+                        && !wslGpuHint(node)) {
+                    // WSL exposes the Windows GPU through /dev/dxg, which may not appear in PCI inventory.
+                    node.setGpu(null);
                 }
-            }
+            });
         } catch (KubernetesClientException ignored) {
             // Discovery RBAC and CRD are optional; absence of the report is not a negative result.
         }
+    }
+
+    static boolean wslGpuHint(NodeDTO node) {
+        var labels = node.getLabels();
+        return labels != null && ("wsl-dxg-manual".equals(labels.get("platform.coding.com/gpu-discovery"))
+                || (GpuOperatorPolicy.isWslKernel(node.getKernelVersion())
+                && "true".equals(labels.get("feature.node.kubernetes.io/pci-10de.present"))));
+    }
+
+    private static boolean trustedNamespace(NodeDTO node, String namespace) {
+        if (namespace == null || namespace.isBlank()) return false;
+        String selected = node.getLabels().get(NAMESPACE);
+        return selected == null ? DEFAULT_NAMESPACES.contains(namespace) : selected.equals(namespace);
     }
 
     static Boolean pciGpu(GenericKubernetesResource report) {
@@ -60,7 +89,7 @@ final class NfdGpuDiscovery {
         for (var device : devices) {
             if (!(device instanceof Map<?, ?> entry) || !(entry.get("attributes") instanceof Map<?, ?> attrs)
                     || !(attrs.get("vendor") instanceof String vendor) || !(attrs.get("class") instanceof String pciClass)
-                    || !vendor.matches("(?i)[0-9a-f]{4}") || !pciClass.matches("(?i)[0-9a-f]{2,6}")) {
+                    || !vendor.matches("(?i)[0-9a-f]{4}") || !pciClass.matches("(?i)(?:[0-9a-f]{2}){1,3}")) {
                 complete = false;
                 continue;
             }

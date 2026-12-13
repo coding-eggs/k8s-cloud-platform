@@ -59,5 +59,7 @@ public class GpuOperatorPreflightDTO {
         /** Version of the ready device plugin running on this node. */
         private String pluginVersion;
         private String pluginImageId;
+        /** WSL discovery label can attract Operator operands before the device plugin reports a GPU. */
+        private Boolean wslGpuHint;
     }
 }

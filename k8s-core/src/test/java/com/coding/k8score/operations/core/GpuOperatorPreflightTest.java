@@ -159,6 +159,23 @@ class GpuOperatorPreflightTest {
         assertThat(result.getPluginState()).isEqualTo("ABSENT");
     }
 
+    @Test void marksWslDiscoveryBeforePluginReportsWithoutInventingCapacity() {
+        workloads(List.of(), List.of(), List.of());
+        var wsl = new CoreV1NodeConverter().revert(new NodeBuilder().withNewMetadata().withName("wsl")
+                .addToLabels("feature.node.kubernetes.io/pci-10de.present", "true").endMetadata()
+                .withNewStatus().withNewNodeInfo().withKernelVersion("6.18-microsoft-standard-WSL2")
+                .endNodeInfo().endStatus().build());
+        when(nodes.list(null, null)).thenReturn(List.of(wsl));
+        var result = new GpuOperatorPreflight(client, nodes).inspect("target");
+        assertThat(result.getNodes().getFirst().getWslGpuHint()).isTrue();
+        assertThat(result.getNodes().getFirst().getDiscovery()).isEqualTo("PENDING");
+        assertThat(result.getReportedGpuNodes()).isZero();
+        wsl.setKernelVersion("6.8.0-generic");
+        assertThat(NfdGpuDiscovery.wslGpuHint(wsl)).isFalse();
+        wsl.getLabels().put("platform.coding.com/gpu-discovery", "wsl-dxg-manual");
+        assertThat(NfdGpuDiscovery.wslGpuHint(wsl)).isTrue();
+    }
+
     @Test void reportsNodeLevelRuntimeAndDriverEvidenceWithoutChangingOtherPools() {
         workloads(List.of(), List.of(), List.of());
         var converter = new CoreV1NodeConverter();

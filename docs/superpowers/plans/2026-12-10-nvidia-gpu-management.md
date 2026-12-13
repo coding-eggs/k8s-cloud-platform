@@ -51,9 +51,11 @@
 
 **阶段验收**　在非生产集群留下两份操作记录：一份展示首次安装及节点组件就绪情况，一份展示对已有插件或 Operator 的复用判断。验收覆盖外部命名空间、预装驱动以及 CPU 节点。兼容性信息附版本和来源，Helm 成功与节点验收结果分别记录。
 
-**实施记录（2026-12-10）**　集群管理员在「集群详情 → 集群组件 → NVIDIA GPU Operator」可查看预检、安装、编辑、升级与操作记录。平台 release 为 `platform-gpu-operator`，命名空间为 `gpu-operator`。安装会复查外部 Operator、独立设备插件和 NFD 的归属。点击「记录复用」只保存观测证据，外部发布继续由原维护方升级。已确认预装的驱动和 Toolkit 可按节点基线复用，混合池保留其他节点的部署策略。内置版本的镜像使用上游仓库。[组件安装与迁移](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md) · [版本与兼容性](../../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md)
+**实施记录（2026-12-10）**　集群管理员在「集群详情 → 集群组件 → NVIDIA GPU Operator」可查看预检、安装、编辑、升级与操作记录。平台 release 为 `platform-gpu-operator`，命名空间为 `gpu-operator`。安装会复查外部 Operator、独立设备插件和 NFD 的归属。点击「记录复用」只保存观测证据，外部发布继续由原维护方升级。已确认预装的驱动和 Toolkit 可按节点基线复用，混合池保留其他节点的部署策略。新装默认选择平台 Harbor，旧版本升级沿用已保存的来源。[组件安装与迁移](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md) · [版本与兼容性](../../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md)
 
-2.5 和 2.6 已完成本地验证。节点快照覆盖混合 RTX 4090/A100、全池预装、混合 Toolkit、纯 CPU 和读取权限不足。实际 Helm CLI 已验证安装渲染、客户端 dry-run 与升级钩子。仍需在指定非生产集群取得首次安装、已有组件复用两份现场操作记录，并核对节点实际就绪情况。节点池 CUDA 计算验收在阶段 3 执行。
+**混合节点验证（2026-12-13）**　WSL2 的 RTX 5090 D 已通过 Operator CUDA 验证器并上报一张整卡。仅该节点跳过 Linux 驱动和 Toolkit。集群两个开关均已开启，三台普通 Docker 节点经 NFD 盘点无 GPU。扩容前按[镜像同步步骤](../../development/image-registry.md#同步-nvidia-gpu-operator)使用 `--gpu-operator --gpu-full` 补齐镜像，并验证新增 Linux GPU 节点自动部署及平台独立 CUDA 验收。
+
+2.5 和 2.6 已完成本地验证。节点快照覆盖混合 RTX 4090/A100、全池预装、混合 Toolkit、纯 CPU 和读取权限不足。实际 Helm CLI 已验证安装渲染、客户端 dry-run 与升级钩子。仍需在指定非生产集群取得已有外部组件复用的现场操作记录，并核对节点实际就绪情况。节点池 CUDA 计算验收在阶段 3 执行。
 
 ## 阶段 3　节点池 CUDA 自动验收
 

@@ -1,6 +1,7 @@
 package com.coding.common.models.k8s.dto;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -58,19 +59,32 @@ public final class GpuOperatorPolicy {
         return null;
     }
 
-    /** One Helm release has one Toolkit configuration. Only confirmed CPU-only nodes are out of scope. */
-    public enum ToolkitMode { CONTAINERD, CRIO, HOST }
+    /** AUTO keeps the Operator defaults for future GPUs without pinning any runtime paths. */
+    public enum ToolkitMode { AUTO, CONTAINERD, CRIO, HOST }
+
+    public static boolean isWslKernel(String kernelVersion) {
+        return kernelVersion != null && kernelVersion.toLowerCase(Locale.ROOT).contains("wsl");
+    }
 
     public static ToolkitMode toolkitMode(GpuOperatorPreflightDTO p) {
-        if (p == null || p.getNodes() == null) return ToolkitMode.HOST;
+        if (p == null || p.getNodes() == null || p.getNodes().isEmpty()) return ToolkitMode.HOST;
+        // Before discovery finishes, stay conservative. Once a GPU is known, unrelated
+        // pending nodes (e.g. a Docker control plane) do not select the GPU runtime.
+        boolean gpuKnown = p.getNodes().stream().anyMatch(GpuOperatorPolicy::target);
         ToolkitMode mode = null;
         for (var node : p.getNodes()) {
-            if ("ABSENT".equals(node.getDiscovery())) continue;
+            if ("ABSENT".equals(node.getDiscovery()) || Boolean.TRUE.equals(node.getSkipToolkit())
+                    || (gpuKnown && !target(node))) continue;
             ToolkitMode runtime = runtime(node);
             if (runtime == ToolkitMode.HOST || (mode != null && mode != runtime)) return ToolkitMode.HOST;
             mode = runtime;
         }
-        return mode == null ? ToolkitMode.HOST : mode;
+        // GPU Operator v26.7.3 prefers containerd across all GPU nodes, even when
+        // its Toolkit DaemonSet is excluded on the containerd node.
+        if (mode == ToolkitMode.CRIO && p.getNodes().stream().anyMatch(n -> target(n)
+                && Boolean.TRUE.equals(n.getSkipToolkit()) && runtime(n) == ToolkitMode.CONTAINERD))
+            return ToolkitMode.HOST;
+        return mode == null ? ToolkitMode.AUTO : mode;
     }
 
     private static ToolkitMode runtime(GpuOperatorPreflightDTO.NodeEvidence node) {
@@ -85,15 +99,16 @@ public final class GpuOperatorPolicy {
     }
 
     private static boolean target(GpuOperatorPreflightDTO.NodeEvidence node) {
-        return "REPORTED".equals(node.getDiscovery()) || "DISCOVERED".equals(node.getDiscovery())
+        return Boolean.TRUE.equals(node.getWslGpuHint()) || "REPORTED".equals(node.getDiscovery())
+                || "DISCOVERED".equals(node.getDiscovery())
                 || ("PENDING".equals(node.getDiscovery()) && (external(node.getDriver()) || external(node.getToolkit())
                 || conflicting(node.getDriver()) || conflicting(node.getToolkit())));
     }
 
     public static boolean hostToolkitAcrossPool(GpuOperatorPreflightDTO p) {
-        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::target).toList();
-        return !targets.isEmpty() && targets.stream().allMatch(n -> external(n.getToolkit()))
-                && p.getNodes().stream().noneMatch(n -> "PENDING".equals(n.getDiscovery()) && !external(n.getToolkit()));
+        var candidates = p.getNodes().stream().filter(n -> !Boolean.TRUE.equals(n.getSkipToolkit()))
+                .filter(n -> target(n) || "PENDING".equals(n.getDiscovery())).toList();
+        return !candidates.isEmpty() && candidates.stream().allMatch(n -> external(n.getToolkit()));
     }
 
     private static boolean conflicting(NodeGpuDTO.Owner owner) {
@@ -118,6 +133,14 @@ public final class GpuOperatorPolicy {
                 || !(values.get("migManager") instanceof Map<?, ?> manager) || !Boolean.FALSE.equals(manager.get("enabled"))) {
             return "整卡方案要求启用 Device Plugin、使用 none MIG 策略并关闭 MIG Manager";
         }
+        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::target).toList();
+        for (var node : targets) {
+            if (!isWslKernel(node.getKernelVersion()) && !Boolean.TRUE.equals(node.getWslGpuHint())) continue;
+            if (enabled(values, "driver") && !Boolean.TRUE.equals(node.getSkipDriver()))
+                return "WSL 节点 " + node.getName() + " 使用 Windows 驱动，请先设置 nvidia.com/gpu.deploy.driver=false";
+            if (enabled(values, "toolkit") && !Boolean.TRUE.equals(node.getSkipToolkit()))
+                return "WSL 节点 " + node.getName() + " 请先配置本机 Toolkit 并设置 nvidia.com/gpu.deploy.container-toolkit=false";
+        }
         ToolkitMode mode = toolkitMode(p);
         if (enabled(values, "toolkit") && mode == ToolkitMode.HOST)
             return "运行时混用、尚未确认或缺少适配节点，请关闭 Toolkit 自动配置并核对宿主机环境";
@@ -128,7 +151,6 @@ public final class GpuOperatorPolicy {
         if (enabled(values, "nfd") && "EXTERNAL".equals(p.getNfdOwnership())) return "已有外部 NFD，请复用并关闭 nfd.enabled";
         if (!enabled(values, "nfd") && "PLATFORM".equals(p.getNfdOwnership()))
             return "当前 NFD 随本 release 安装，请先迁移 NFD，避免升级删除正在使用的发现组件";
-        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::target).toList();
         if (enabled(values, "toolkit") && targets.stream().anyMatch(n -> external(n.getToolkit())
                 && !Boolean.TRUE.equals(n.getSkipToolkit()))) {
             return "目标节点已有宿主机 Toolkit。全池预装可关闭 Toolkit，混合池请先为预装节点设置 nvidia.com/gpu.deploy.container-toolkit=false";

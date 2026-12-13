@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -183,17 +184,57 @@ class GpuOperatorTest(unittest.TestCase):
             self.assertNotIn('*', extra)
             self.assertNotIn('nvcr.io', sync.IMAGES)
 
+    def test_full_plan_matches_manifest_with_optional_external_nfd(self):
+        groups = json.loads(sync.GPU_MANIFEST.read_text(encoding='utf-8'))
+        expected = {ref: digest for group in groups.values() for ref, digest in group.items()}
+        self.assertEqual(9, len(expected))
+        with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
+                patch('subprocess.run', side_effect=AssertionError('subprocess')):
+            rows = [line.split() for line in self.run_cli('--gpu-full', '--dry-run').splitlines()]
+            self.assertCountEqual(rows, [[ref, 'harbor.example:8443/' + ref, digest]
+                                         for ref, digest in expected.items()])
+            external = self.run_cli('--gpu-full', '--gpu-external-nfd', '--gpu-project', 'platform', '--dry-run')
+            self.assertCountEqual([line.split() for line in external.splitlines()],
+                                  [[ref, 'harbor.example:8443/platform/' + ref, digest]
+                                   for ref, digest in expected.items() if ref not in groups['nfd']])
+
+    def test_full_scope_requires_each_image_group_before_contacting_harbor(self):
+        groups = json.loads(sync.GPU_MANIFEST.read_text(encoding='utf-8'))
+        with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')):
+            for name in ('drivers', 'driverManager', 'toolkit', 'base', 'nfd'):
+                with self.subTest(group=name), patch('json.load', return_value={**groups, name: {}}), \
+                        self.assertRaisesRegex(SystemExit, name):
+                    self.run_cli('--gpu-full', '--trigger', password='test')
+
     def test_bad_options_fail_before_writes(self):
         with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
                 patch('subprocess.run', side_effect=AssertionError('subprocess')), \
                 contextlib.redirect_stderr(io.StringIO()):
             for opt in (('--all',), ('--calico',), ('--only', 'nvcr.io'), ('--verify', '--trigger'),
                         ('--trigger', '--copy-from', 'x.local'), ('--gpu-driver-os', '*'),
+                        ('--gpu-full', '--gpu-toolkit'), ('--gpu-full', '--gpu-driver-os', 'ubuntu24.04'),
+                        ('--gpu-full', '--all'), ('--gpu-full', '--calico'),
                         ('--delete-policy', 'x'), ('--skopeo',), ('--gpu-project', 'invalid/path')):
                 with self.subTest(opt=opt), self.assertRaises(SystemExit):
                     self.run_cli(*opt, password='test')
-            with patch.object(sys, 'argv', ['sync', '--gpu-toolkit']), self.assertRaises(SystemExit):
-                sync.main()
+            for option in ('--gpu-toolkit', '--gpu-full'):
+                with patch.object(sys, 'argv', ['sync', option]), self.assertRaises(SystemExit):
+                    sync.main()
+
+    def test_full_scope_supports_existing_basic_images_and_missing_only_skopeo(self):
+        options = ['--gpu-full', '--gpu-project', 'platform']
+        rows = [line.split() for line in self.run_cli('--dry-run', *options).splitlines()]
+        basic = {r.split()[0] for r in self.run_cli('--dry-run').splitlines()}
+        initial = [{'digest': d} if src in basic else None for src, _, d in rows]
+        missing = [(src, target, d) for src, target, d in rows if src not in basic]
+        self.assertEqual(5, len(missing))
+        replies = initial + [{'project_id': 3}] + [{'digest': d} for _, _, d in missing]
+        with patch.object(sync.Harbor, 'call', side_effect=replies) as api, patch('subprocess.run') as copy:
+            self.run_cli('--trigger', '--skopeo', *options)
+        self.assertTrue(all(c.args[0] == 'GET' for c in api.call_args_list))
+        self.assertEqual([['docker://' + src.rsplit(':', 1)[0] + '@' + digest, 'docker://' + target]
+                          for src, target, digest in missing],
+                         [c.args[0][-2:] for c in copy.call_args_list])
 
     def test_custom_project_matches_platform_project_prefix(self):
         opts = ['--gpu-project', 'platform']
@@ -227,23 +268,27 @@ class GpuOperatorTest(unittest.TestCase):
         self.assertEqual({target for _, target, _ in rows}, targets)
 
     def test_existing_conflicting_or_failed_lookup_never_writes(self):
-        rows = self.run_cli('--dry-run').splitlines()
+        rows = self.run_cli('--gpu-full', '--dry-run').splitlines()
         ok = [{'digest': r.split()[-1]} for r in rows]
         with patch.object(sync.Harbor, 'call', side_effect=ok + ok) as api:
-            self.run_cli('--trigger', password='test')
-            self.run_cli('--verify')
+            self.run_cli('--gpu-full', '--trigger', password='test')
+            self.run_cli('--gpu-full', '--verify')
             self.assertTrue(all(c.args[0] == 'GET' for c in api.call_args_list))
         for bad in ({'digest': 'sha256:' + '0' * 64}, {}, RuntimeError('403')):
             with self.subTest(bad=bad), patch.object(sync.Harbor, 'call', side_effect=[None] + ok[1:-1] + [bad]) as api:
                 with self.assertRaises(SystemExit):
-                    self.run_cli('--trigger', password='test')
+                    self.run_cli('--gpu-full', '--trigger', password='test')
                 self.assertTrue(all(c.args[0] == 'GET' for c in api.call_args_list))
 
     def test_missing_only_multi_registry_and_recheck(self):
-        options = ['--gpu-driver-os', 'ubuntu22.04', '--gpu-driver-os', 'ubuntu24.04']
-        plan = {src: digest for src, dst, digest in
-                (r.split() for r in self.run_cli('--dry-run', *options).splitlines())}
-        found = {ref: d for ref, d in plan.items() if 'nvidia/driver:' not in ref and '/nfd/' not in ref}
+        def plan_for(*opts):
+            return {src: digest for src, dst, digest in
+                    (r.split() for r in self.run_cli('--dry-run', *opts).splitlines())}
+
+        options = ['--gpu-full']
+        plan = plan_for(*options)
+        found = plan_for('--gpu-external-nfd')
+        missing = plan.keys() - found.keys()
         rules = {}
         triggers = []
 
@@ -282,14 +327,16 @@ class GpuOperatorTest(unittest.TestCase):
 
         with patch.object(sync.Harbor, 'call', side_effect=api), \
                 patch.object(sync.Harbor, 'trigger_one', side_effect=replicate):
-            self.assertEqual(len(self.run_cli('--trigger', '--dry-run', *options).splitlines()), 3)
+            preview = self.run_cli('--trigger', '--dry-run', *options)
+            self.assertCountEqual([line.split()[0] for line in preview.splitlines()], missing)
             with self.assertRaises(SystemExit):
                 self.run_cli('--verify', *options)
             self.run_cli('--trigger', *options, password='test')
             self.run_cli('--trigger', *options, password='test')
             self.assertEqual(found, plan)
-            self.assertEqual(len(rules), 3)
-            self.assertEqual(len(triggers), 3)
+            self.run_cli('--verify', *options)
+            self.assertEqual(len(rules), len(missing))
+            self.assertCountEqual(triggers, missing)
             del found[triggers[0]]
             with patch.object(sync.Harbor, 'trigger_one', return_value=True), self.assertRaises(SystemExit):
                 self.run_cli('--trigger', *options, password='test')

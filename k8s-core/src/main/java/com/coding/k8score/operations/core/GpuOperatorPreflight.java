@@ -283,7 +283,8 @@ public class GpuOperatorPreflight {
                     gpu == null ? null : gpu.getToolkit(), node.getLabels() != null
                     && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.container-toolkit")), node.getLabels() != null
                     && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.driver")),
-                    plugin == null ? null : plugin.version(), plugin == null ? null : plugin.imageId()));
+                    plugin == null ? null : plugin.version(), plugin == null ? null : plugin.imageId(),
+                    NfdGpuDiscovery.wslGpuHint(node)));
         }
         result.setDiscoveredGpuNodes(discovered);
         result.setReportedGpuNodes(reported);
