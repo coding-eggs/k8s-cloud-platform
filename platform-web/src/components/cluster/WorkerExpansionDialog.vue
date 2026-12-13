@@ -107,6 +107,7 @@ async function action(jobId: string, operation: 'recheck' | 'cancel') {
   </el-button>
   <el-dialog v-model="open" title="添加工作节点" width="min(920px, 95vw)" @open="load" @close="closed">
     <p>目标集群 {{ clusterId }}。请准备原 Kubespray checkout 及 YAML 或 INI inventory，平台将按节点名称和 InternalIP 跟踪就绪状态。</p>
+    <p>扩容脚本通过 SSH 自动识别 WSL，在节点首次注册时添加标签，让 GPU Operator 跳过该节点的 Linux 驱动和 Toolkit 部署。</p>
     <el-table :data="hosts">
       <el-table-column label="预期节点名称" min-width="145">
         <template #default="{ row }"><el-input v-model.trim="row.name" aria-label="预期节点名称" placeholder="worker-03" /></template>

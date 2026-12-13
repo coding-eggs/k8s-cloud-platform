@@ -29,6 +29,7 @@
 ## 向已有集群添加工作节点
 
 - 节点管理页选择已纳管集群，录入预期节点名称、地址和 SSH 连接参数。复用现有 Kubespray 配置生成器的主机校验。运维在原 Kubespray checkout 与原 inventory 上应用新增 worker 条目，保留控制面、etcd、原有主机变量、CNI、版本和离线资源配置。包内含变更预览、执行步骤及前置条件。执行前校验目标 inventory 与所选集群身份，遇同名或地址冲突则停止。首版面向有原 Kubespray 环境的集群。
+- 预览与 `--apply` 都只探测本批新机器的内核。控制机通过 Ansible 读取 `uname -sr`，以不区分大小写的 WSL 内核标识或 `/proc/sys/fs/binfmt_misc/WSLInterop` 文件识别 WSL。仅对这些主机合并 `kubelet_custom_flags`，使 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` 随 [kubelet 首次注册](https://kubernetes.io/docs/concepts/architecture/nodes/#self-registration-of-nodes)生效。保留其他注册标签，核对 [Kubespray 的 kubelet 模板](https://github.com/kubernetes-sigs/kubespray/blob/v2.32.0/roles/kubernetes/node/templates/kubelet.env.v1beta1.j2#L14) 和最终有效变量。探测失败、显式冲突或更高优先级变量覆盖保护时停止写入。扩容包不会声明 GPU 存在，也不会替 WSL 安装 Toolkit。直接执行 `kubeadm join` 不经过该流程。
 - 平台保存集群、预期名称和节点地址、基线节点身份及开始时间，包在浏览器生成；原 inventory 和 SSH 私钥留在运维端。刷新页面后可继续查看每台机器的等待注册、已注册未就绪、Ready 或等待超时状态。观测错误单独记录，超时后允许重新检查。只满足本次新注册、名称和 InternalIP 匹配且 Ready=True 的节点算成功。重复点击和并发登记不能认领同一节点。
 - 验证包生成与老 inventory 合并、重复节点、目标集群不匹配、部分加入、节点注册延迟、集群不可达及重新打开页面。
 

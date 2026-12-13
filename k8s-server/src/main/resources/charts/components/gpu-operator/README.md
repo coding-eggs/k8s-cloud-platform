@@ -21,7 +21,7 @@
 ## WSL 与 Linux GPU 混合测试
 
 1. 在 Windows 维护驱动，在 WSL 核验 `/dev/dxg`、NVIDIA Container Toolkit 和 containerd 的 GPU 注入。仅在确认 WSL 能访问真实显卡后才开放 GPU 发现。该测试路径不代表 NVIDIA 官方支持 WSL 节点。
-2. 给 **WSL 单节点** 同时设置 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false`。若 NFD 无法从 PCI 发现已验证的 WSL 显卡，在同一次节点更新中补充 `feature.node.kubernetes.io/pci-10de.present=true` 和记录来源的 `platform.coding.com/gpu-discovery=wsl-dxg-manual`。普通 Linux GPU 节点依靠 NFD 自动发现。节点重建或发现标签变化后重新核对跳过标签。
+2. 通过「节点管理 → 添加工作节点」下载新版 Kubespray 扩容包。控制机在预览和 `--apply` 时通过 Ansible 读取新主机的 `uname -sr` 和 WSLInterop 标识。对 WSL 自动把 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` 加到 kubelet 的首次注册参数。直接运行 `kubeadm join` 或使用旧包时，需自行在首次注册前配置这两个标签。若 NFD 无法从 PCI 发现已验证的 WSL 显卡，核对两个跳过标签后再补充 `feature.node.kubernetes.io/pci-10de.present=true` 和记录来源的 `platform.coding.com/gpu-discovery=wsl-dxg-manual`。普通 Linux GPU 节点依靠 NFD 自动发现。节点重建或发现标签变化后重新核对跳过标签。
 3. 集群组件保留 `driver.enabled=true` 和 `toolkit.enabled=true`。对已识别的 WSL GPU，平台在安装或编辑时核对相应跳过标签，缺失时阻止提交并给出标签名称。预检只读取节点，无法拦截绕过平台直接加入集群的新节点。
 4. 检查 WSL 上的 Device Plugin、GFD 和验证器，确认未运行驱动或 Toolkit DaemonSet 的 Pod。核对 `nvidia.com/gpu` 可分配数量，分别检查 Operator CUDA 验证器和平台整卡验收 Job。
 5. 扩容前核对新节点 OS、内核、运行时、拉取权限和驱动镜像。标准路径的兼容 Linux/containerd GPU 节点由现有 Operator 自动管理，无需重装。新节点已有宿主机 Toolkit 时，应在发现前配置对应跳过标签。

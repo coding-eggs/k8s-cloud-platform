@@ -1,4 +1,5 @@
 import copy
+import shlex
 import sys
 import unittest
 from unittest.mock import patch
@@ -75,6 +76,85 @@ class WorkerInventoryTest(unittest.TestCase):
         output = inventory.render_ini(ini, [self.worker])
         self.assertTrue(output.startswith(ini))
         self.assertIn("[kube_node]\nwk ansible_host=10.0.0.2", output)
+
+    def test_wsl_detection_is_per_new_worker_and_does_not_claim_hardware(self):
+        kernels = {"wk": "Linux 6.18.58.1-microsoft-standard-WSL2", "custom": "Linux 6.8.0 WSLInterop",
+                   "native": "Linux 6.8.0-50-generic", "wsl-name-only": "Linux 6.8.0-azure"}
+        variables = {n: {} for n in kernels}
+        flags = inventory.registration_flags(kernels, variables, kernels)
+        expected = "--node-labels=nvidia.com/gpu.deploy.driver=false,nvidia.com/gpu.deploy.container-toolkit=false"
+        self.assertEqual(flags, {"wk": [expected], "custom": [expected]})
+        self.assertEqual(inventory.registration_flags({"wk": "Linux microsoft-wsl2"}, variables, ["wk"]),
+                         {"wk": [expected]})
+        for failed in [{}, {"wk": ""}, {"wk": "Linux"}, {"wk": "Linux 6.0\nWSL"}, {"wk": "Darwin x86_64"}]:
+            with self.subTest(failed=failed), self.assertRaisesRegex(ValueError, "wk"):
+                inventory.registration_flags(failed, variables, ["wk"])
+
+    def test_wsl_registration_preserves_existing_flags_without_duplicating_labels(self):
+        driver, toolkit = inventory.WSL_GPU_LABELS
+        original = ["--max-pods=42", "--node-labels=pool=dev," + driver + "=false"]
+        result = inventory.wsl_flags("wk", {"kubelet_custom_flags": original, "node_labels": {"rack": "a"}})
+        self.assertEqual(result, original + ["--node-labels=" + toolkit + "=false"])
+        self.assertEqual(inventory.wsl_flags("wk", {"kubelet_custom_flags": result}), result)
+        self.assertEqual(inventory.wsl_flags("wk", {"kubelet_custom_flags": ["--node-labels", "pool=a"]}),
+                         ["--node-labels", "pool=a", inventory.WSL_LABEL_FLAG])
+        for conflict in [{"node_labels": {driver: "true"}}, {"node_labels": {toolkit: False}},
+                         {"kubelet_custom_flags": ["--node-labels=" + toolkit + "=true"]},
+                         {"kubelet_custom_flags": ["--node-labels", driver + "=pre-installed"]},
+                         {"kubelet_custom_flags": ["--node-labels={{ dynamic }}"]},
+                         {"kubelet_custom_flags": "{{ flags }}"}, {"kubelet_custom_flags": ["--"]}]:
+            with self.subTest(conflict=conflict), self.assertRaisesRegex(ValueError, "wk"):
+                inventory.wsl_flags("wk", conflict)
+
+    def test_only_wsl_receives_first_registration_flags_in_both_inventory_formats(self):
+        workers = [self.worker, dict(self.worker, name="native", ip="10.0.0.3")]
+        flags = {"wk": ["--node-labels=pool=test", inventory.WSL_LABEL_FLAG]}
+        for doc in [self.hosts, {"kube_node": {"hosts": {"cp": None}}}]:
+            updated = yaml.safe_load(inventory.render(yaml.safe_dump(doc), workers, flags))
+            hosts = (updated["all"] if "all" in updated else updated["kube_node"])["hosts"]
+            self.assertEqual(hosts["wk"]["kubelet_custom_flags"], flags["wk"])
+            self.assertNotIn("kubelet_custom_flags", hosts["native"])
+            self.assertNotIn("node_labels", hosts["wk"])
+        lines = inventory.render_ini("[kube_node]\ncp\n", workers, flags).splitlines()
+        ini_flags = shlex.split(lines[-2])[-1]
+        self.assertEqual(json.loads(ini_flags.split("=", 1)[1]), flags["wk"])
+        self.assertNotIn("kubelet_custom_flags", lines[-1])
+
+    def test_preview_and_apply_probe_only_new_hosts_and_refuse_ineffective_flags(self):
+        import os
+        with tempfile.TemporaryDirectory() as temp:
+            previous = os.getcwd()
+            os.chdir(temp)
+            try:
+                Path("scale.yml").touch()
+                path = Path("hosts.ini")
+                original = "[kube_control_plane]\ncp\n"
+                path.write_text(original)
+                control = {"_meta": {"hostvars": {"cp": {"ip": "10.0.0.1"}}},
+                           "kube_control_plane": {"hosts": ["cp"]}}
+                candidate = copy.deepcopy(control)
+                candidate["kube_node"] = {"hosts": ["wk"]}
+                candidate["_meta"]["hostvars"]["wk"] = inventory.host_vars(self.worker)
+                plan = {"clusterUid": "uid", "workers": [self.worker]}
+                with patch.object(inventory, "probe_controls", return_value={"cp": {"uid": "uid", "nodes": {"items": []}}}), \
+                     patch.object(inventory, "probe_worker_kernels", side_effect=[{}, {"wk": "Linux 6-WSL2"},
+                                                                                 {"wk": "Linux 6-WSL2"}]) as probe, \
+                     patch.object(inventory, "run", side_effect=list(map(json.dumps, [
+                         control, candidate, control, candidate, control, candidate, candidate]))):
+                    with self.assertRaisesRegex(ValueError, "Linux"):
+                        inventory.apply(path, plan, False)
+                    with self.assertRaisesRegex(ValueError, "模板"):
+                        inventory.apply(path, plan, True)
+                    template = Path("roles/kubernetes/node/templates/kubelet.env.v1beta1.j2")
+                    template.parent.mkdir(parents=True)
+                    template.write_text("{{ kubelet_custom_flags | join(' ') }}")
+                    with self.assertRaisesRegex(ValueError, "被覆盖"):
+                        inventory.apply(path, plan, True)
+                self.assertEqual([call.args[1] for call in probe.call_args_list], [["wk"]] * 3)
+                self.assertFalse(list(Path(".").glob(".worker-preview-*")))
+                self.assertEqual(path.read_text(), original)
+            finally:
+                os.chdir(previous)
 
     def test_live_conflict_prevents_original_file_write(self):
         import os

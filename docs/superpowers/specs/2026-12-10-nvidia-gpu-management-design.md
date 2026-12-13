@@ -32,7 +32,7 @@
 | 新 GPU 节点，containerd 已可供 kubelet 使用 | 启用 driver、toolkit 和 Device Plugin | Operator 维护 GPU 驱动、Toolkit、插件及 GPU 注入配置；节点运维维护 containerd 服务和版本。 |
 | 已有可用驱动，新旧节点混合 | 保留 driver 检测。默认 driver Pod 初始化阶段可逐节点识别预装驱动并跳过 | 识别到的驱动继续由宿主机维护，其余符合条件的节点由 Operator 部署驱动。 |
 | GeForce 节点池已有可用驱动 | 优先复用宿主机驱动，Operator 维护 Device Plugin。按节点镜像是否已配置 GPU 注入选择 Toolkit 维护方 | 节点运维负责预装驱动升级。与其他 GPU 池共用 Operator 时沿用逐节点策略，集群级开关的影响范围须在安装页显示。 |
-| WSL2 测试节点与普通 Linux GPU 池共存 | 保持集群级驱动、Toolkit 开关开启。仅给 WSL 设置 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` | Windows 负责驱动，WSL 维护本机 Toolkit 和运行时。Operator 继续管理设备插件，并接管后续符合基线的新 Linux GPU 节点。 |
+| WSL2 测试节点与普通 Linux GPU 池共存 | 保持集群级驱动、Toolkit 开关开启。新增工作节点扩容包识别 WSL，仅给 WSL 的 kubelet 首次注册参数添加 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` | Windows 负责驱动，WSL 维护本机 Toolkit 和运行时。Operator 继续管理设备插件，并接管后续符合基线的新 Linux GPU 节点。 |
 | 所有目标节点统一预装驱动 | `driver.enabled=false`，按实际情况选择 Toolkit | 该开关对整套安装生效。新增节点也要按同一约定提供驱动。 |
 | 驱动、Toolkit、GPU 运行时配置均由节点镜像提供 | 验证版本对应的运行时注入前提后，设置 `driver.enabled=false`、`toolkit.enabled=false` | 继续复用节点侧软件，Operator 负责启用的集群组件。 |
 | 云厂商或外部团队已部署 Operator 或独立 Device Plugin | 探测并显示来源。确认分规格计量能力后开放租户申请；拟迁移时先处理重复插件和资源注册冲突 | 组件中心沿用外部安装保护；管理员可分别查看现有设备能力和组件归属。 |
