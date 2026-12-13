@@ -2,7 +2,7 @@
 
 > **组件级 README（跨版本）**：平台怎么建实例、约定是什么、踩过哪些坑、加新版本要改哪里。
 > 具体 chart 版本的事实（来源/CRD 清单/镜像）在 `1.3.12/README.md`。
-> 设计文档：`docs/superpowers/specs/2026-10-25-milvus-middleware-design.md`。
+> 设计文档：[中间件部署与验收](../../../../../../../docs/development/middleware-store.md)。
 
 ## 1. 概览
 

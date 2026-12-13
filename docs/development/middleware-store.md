@@ -1,8 +1,7 @@
 # 中间件商店
 
-> 设计：[2026-10-22-middleware-store-design.md](../superpowers/specs/2026-10-22-middleware-store-design.md)
-> 计划：[批①-1](../superpowers/plans/2026-10-22-middleware-store-batch1.md)、[批①-2](../superpowers/plans/2026-10-22-middleware-store-batch2.md)
-> 状态：批①-1（底座 + Redis）、批①-2（MySQL/Kafka/ES + Nacos）与**批②（PostgreSQL / RabbitMQ）**已实施；
+固定目录决定可安装的中间件和版本。新增条目应同步维护 Operator 或 chart、实例适配器、表单、连接端点、采集与[受管资源保护](resource-protection.md)。通用 Chart 商店已下线，Helm 执行链仍供组件和中间件复用。
+
 > 2026-10-23 真集群验证：redis 单节点/哨兵、mysql 单节点、kafka 三 broker、nacos 单节点已跑通，
 > PostgreSQL / RabbitMQ 见文末验证记录；ES 在当天晚些的指标批次里补验（green + exporter 指标）。
 > 业务指标（exporter / ServiceMonitor）见 §1.4，默认关闭、创建或编辑时按实例开启。
@@ -13,12 +12,12 @@
 |---|---|---|---|---|
 | Redis | Operator（OT-Container-Kit） | 0.27.0 | 单节点 / 哨兵（数据节点 + 固定 3 哨兵）/ 集群分片 | 平台生成 → `<名称>-credentials` |
 | MySQL | Operator（Percona PS） | 1.2.0 | 单节点 / 高可用集群（Group Replication） | Operator 生成 → `<名称>-secrets` |
-| Kafka | Operator（Strimzi，KRaft） | 1.3.0 | 集群（brokers ≥3，NodePool 双角色） | 无（内网 plain 监听） |
+| Kafka | Operator（Strimzi，KRaft） | 1.3.0 | 集群（brokers ≥3，NodePool 双角色） | 内网 plain 监听，用户管理走 SCRAM |
 | Elasticsearch | Operator（ECK） | 3.5.0 | 集群（nodeSet，count ≥1） | ECK 生成 → `<名称>-es-elastic-user` |
 | Nacos | **Chart**（不是 Operator） | 1.2.0（appVersion 3.2.4） | 单节点 / 集群（内嵌 JRaft 存储） | chart 默认不鉴权 |
 | PostgreSQL | Operator（CloudNativePG） | 0.29.1（appVersion 1.30.1） | 单实例 / 主备（instances ≥3，自动 failover） | Operator 生成 → `<名称>-app` |
 | RabbitMQ | Operator（官方 Cluster Operator，Bitnami 打包） | 4.4.34（appVersion 2.16.1） | 单节点 / 集群（replicas ≥3） | Operator 生成 → `<名称>-default-user` |
-| Milvus | Operator（milvus-operator） | 1.3.12（Milvus 2.6.25） | 单节点 / 集群（woodpecker WAL） | 无（默认不鉴权）；对象存储 AK/SK → `<名称>-milvus-storage` |
+| Milvus | Operator（milvus-operator） | 1.3.12（Milvus 2.6.25） | 单节点 / 集群（woodpecker WAL） | 可选鉴权；对象存储 AK/SK → `<名称>-milvus-storage` |
 
 > Nacos 3.x 集群模式使用内嵌 JRaft 存储，**不需要外置 MySQL**。
 
@@ -101,7 +100,7 @@
   默认隐藏 `.` 开头的系统索引）+ 点索引名看 mapping / settings / aliases（别名里的 filter 也在）。
   **只读**；数据由 k8s-server 直接问 ES（`_cat/indices`、`GET /<索引>`），索引不是 K8s 对象，集群里列不出来。
   连接逻辑与用户管理共用一份（`ElasticsearchRest`），见 `charts/middleware/elasticsearch/README.md` §8；
-- 实例列表（`/apps/instances`）：列 = 类型 / 名称 / 命名空间 / 形态 / 版本 / 状态 / 创建人 / 创建时间（设计 §5.4）；
+- 实例列表（`/apps/instances`）：列 = 类型 / 名称 / 命名空间 / 形态 / 版本 / 状态 / 创建人 / 创建时间；
   可按类型筛选（`instance/list` 的 `code` 参数），只拉这一类实例的实时状态；创建人取台账 `created_by`
   （创建时写入的操作者，租户与平台账号同一字段）。
 - **「版本」列有两个来源**：表单里选了版本的（ES / Kafka / Milvus）取台账（创建时写入、不会被覆盖）；
@@ -117,9 +116,6 @@
   一致 → 按钮显示「重装」，不一致 → 「升级」；不再对所有已安装的 Operator 都显示「升级」。
 
 ## 1.4 业务指标（每款中间件自己的指标）
-
-设计见 [2026-10-23-middleware-metrics-design.md](../superpowers/specs/2026-10-23-middleware-metrics-design.md)，
-计划见 [plans](../superpowers/plans/2026-10-23-middleware-metrics.md)。
 
 - **开关**：创建表单有「采集业务指标」，**默认关**；打开后才装/开指标源并建 Service + ServiceMonitor。
   资源用量（CPU/内存/网络/磁盘）不受影响。开关值记在 `spec_json.metricsEnabled`，详情页据此展示业务指标区；
@@ -149,6 +145,24 @@
 | MySQL | `mysqld_exporter` 边车（`monitor` 用户） | 9104 | 存活、连接数/**连接使用率**、QPS、活跃线程、慢查询、**缓冲池命中率**、行锁等待、连接中断、组复制流控（10 项） |
 | Nacos | chart 原生 `nacos.extraEnv` 开 actuator | 8848（`/nacos/actuator/prometheus`） | 堆/非堆、线程、类、GC、HTTP 请求与**平均响应时间**、CPU、负载、运行时长（10 项） |
 
+## 1.5 列表范围与对外访问
+
+实例列表可跨同一租户已分配的集群和命名空间。详情、改密、删除和对外访问均按实例实际位置重新校验。切换集群或租户后不要复用旧实例的连接信息。
+
+「对外访问」按端点配置，保存后直接应用。网关方式与应用共用端口池，按实例与端点登记占用，重算命名空间的 ListenerSet，再下发路由。ListenerSet 下发失败时释放本次新分配的端口。退出网关方式时先移除路由，重算成功后才释放旧端口。NodePort 由平台分配并持久化，需避开应用已用端口。
+
+| 实例 | 端点与限制 |
+|---|---|
+| MySQL、PostgreSQL | 区分读写和只读端点，核对实际 Service 与后端端口。 |
+| Redis | 单机可用。哨兵和分片模式会向客户端返回内部节点地址，单入口不能完成访问。 |
+| Elasticsearch、Kibana | 以实际启用的端点为准。后端已启用 TLS 时走 TCP 透传。 |
+| RabbitMQ、Milvus | 分清 AMQP 与管理页面。Milvus 使用 gRPC 业务端点。 |
+| Kafka、Nacos | Kafka 依赖各 broker 通告地址，Nacos 客户端还需配对的 gRPC 端口，不能按普通单端点转发。 |
+
+验收时检查实际可达地址、鉴权、改端口和取消暴露后的路由与分配记录。受管路由和 Service 通过实例详情维护。端点目录和限制以 [MiddlewareExposeService](../../platform-api/src/main/java/com/coding/platformapi/services/MiddlewareExposeService.java) 的返回为准。
+
+**调度限制**　租户自选中间件节点和添加容忍的设计已搁置。启用前先确定租户可见节点范围和控制面隔离规则，再分别验证各 Operator、依赖组件、反亲和与已有本地卷的约束。
+
 ## 2. 执行链
 
 ```
@@ -165,21 +179,13 @@
 
 ## 3. 部署
 
-- 批①-2 **无新表、无新权限行**，但新增了一条租户 RBAC 迁移 `V2026_10_22_5`（补
-  `ps.percona.com` / `kafka.strimzi.io` / `elasticsearch.k8s.elastic.co` 三个 apiGroup）；
-- 批②（PostgreSQL / RabbitMQ）同样**无新表、无新权限行**，只新增租户 RBAC 迁移 `V2026_10_23_1`
-  （补 `postgresql.cnpg.io` / `rabbitmq.com`），重放后同样要点一次「重下发全部模板」；
-- 表单可选项端点新增权限行 `perm_mw_form_options`（`/middleware/form-options` → `tenant:middleware:read`），
-  见 `V2026_10_23_2`，已绑 admin / tenant_admin / tenant_member；
-- 详情 / 操作记录 / 改名三个端点见 `V2026_10_23_4`（前两个 `tenant:middleware:read`，改名 `tenant:middleware:write`）；
-- 详情页的「事件」块要在租户 RBAC 模板里有 core/v1 `events`（只读），见 `V2026_10_23_5`；
-- 业务指标的采集资源要能建 ServiceMonitor，租户模板补 `monitoring.coreos.com/servicemonitors`，见 `V2026_10_23_7`；
-- 概览监控曲线的端点见 `V2026_10_23_6`（`tenant:middleware:read`），重放后无需重下发模板；
-- ES 索引页签的两个只读端点（`/middleware/instance/indexes`、`/middleware/instance/index`）见
-  **`V2026_10_29_1`**，都挂 `tenant:middleware:read`（三条内置角色全绑）。**必须先重放它再重建
-  platform-api** —— 表驱动授权下缺行会在启动期 fail-closed，platform-api 直接起不来；
-- **重放后必须点一次「重下发全部模板」**，否则租户创建实例会 403（含采集资源）、详情页的事件也读不到；
-- 重建 k8s-server + platform-api + platform-web；
+1. 全新安装使用 [install.sql](../../platform-data/src/main/resources/db/install.sql)。已有环境升级时，先对照目标版本核查中间件表、表单选项、详情、事件、指标、用户管理和 ES 索引接口的权限及角色绑定，再启动服务并检查权限自检结果。
+2. 核对租户 RBAC 模板覆盖目标中间件的 CR、KafkaUser、只读事件和 ServiceMonitor。修改模板后在「租户 RBAC 模板」执行「重下发全部模板」，并用普通租户验证旧命名空间可读事件、可创建实例和采集资源。
+3. 更新带内置 chart 的 k8s-server、platform-api 和前端。确认 Operator 的 CRD 已注册、控制器就绪且能监听目标命名空间，再部署测试实例。
+4. 启用业务指标后先检查 exporter、Service 端口和 ServiceMonitor 选择器，再从 Prometheus 确认目标健康。用实例名、命名空间和集群标签核对曲线，不能仅凭面板有数据判定归属正确。
+
+### 3.1 镜像和监听范围
+
 - Operator 安装时平台会下发"监听全部命名空间"的 values（Percona `watchAllNamespaces`、Strimzi
   `watchAnyNamespace`）—— 这是 CR 能被 reconcile 的前提，手工安装时别漏；
 - 集群需要能拉取的镜像：
@@ -196,6 +202,25 @@
 
 > ⚠️ Percona 没有 `percona/percona-haproxy` 这个仓库；HAProxy 入口镜像在 PXC operator 的 `-haproxy` tag 里。
 > 哨兵必须用 `redis-sentinel` 镜像，用 `redis` 镜像会以 standalone 起来、30s 后被探针判死循环重启。
+
+### 3.2 实例与用户验收
+
+在隔离实例中使用临时账号验证创建、权限、改密和删除。改密后新连接应接受新口令、拒绝旧口令。等待 Operator 再次协调后复查，避免把短暂成功当成持久生效。验收记录只保留结果，不复制口令和 Secret 内容。支持范围见 [MiddlewareUserRules](../../platform-common/src/main/java/com/coding/common/models/middleware/MiddlewareUserRules.java)。
+
+| 实例 | 关键检查 |
+|---|---|
+| MySQL | 用只读账号查询并验证写入被拒。内置账号改密后核对连接与 Secret 同步。 |
+| PostgreSQL | 核对登录角色、只读授权及口令 Secret。修改应用账号后再检查 CloudNativePG 是否回写。 |
+| Redis | 仅验证 `default` 改密。确认新连接能执行 `PING`，重协调后仍有效。 |
+| RabbitMQ | 核对测试账号在目标 vhost 的读、写和配置权限，删除后无法再登录。 |
+| Elasticsearch | 核对页面用户名和集群用户的映射、CA 信任及改密后访问结果。 |
+| Milvus | 开启鉴权后检查用户列表和 root 改密。另用样本向量验证写入、检索及 9091 指标。测试实例删除前核对保留选项，删除后分别回查 PVC 和平台桶。 |
+| Kafka | 核对 9093 SCRAM 监听、KafkaUser 归属和生成的凭据，确认已有 9092 plain 客户端仍能工作。旧实例缺少监听时先核对实际配置。 |
+| Nacos | 当前未开放用户管理。若启用，先按目标镜像验证首次管理员初始化、登录及角色授权。 |
+
+### 3.3 Milvus 数据留存
+
+区分平台分配的桶与外部 S3。删除前记录桶、授权、数据卷和 etcd 卷的归属。选择保留数据时，检查保留卷和平台桶能否被后续实例接管。选择清理时，实例删除成功后仍需回查平台桶和凭据，处理遗留的清理失败。外部存储由其所有者单独管理。版本与 CRD 细节见 [Milvus 组件说明](../../k8s-server/src/main/resources/charts/middleware/milvus/README.md)。
 
 ## 4. 常见失败
 

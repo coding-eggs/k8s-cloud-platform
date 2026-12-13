@@ -3,7 +3,7 @@ package com.coding.platformapi.registry;
 import java.util.List;
 
 /**
- * 浏览一层的结果。设计见 docs/superpowers/specs/2026-10-14-registry-design.md §5.2。
+ * 浏览一层的结果。设计见 docs/development/image-registry.md §9.2。
  *
  * <p><b>面包屑由后端给、层级深度由方言定</b> —— 前端不认识任何层级名（Harbor 是
  * project→仓库→tag，Artifactory 是仓库→路径→artifact）。这是「加一档前端不用改」的关键。

@@ -1,8 +1,7 @@
 # platform-gateway
 
 平台 API 网关（Spring Cloud Gateway，WebFlux）。浏览器的 `/api/**` 全部经它：**接口级鉴权（权限表）+ 403 审计**在这里，
-业务服务只校验登录、只写业务。设计见 [spec](../docs/superpowers/specs/2026-11-03-platform-gateway-design.md)，
-实施计划见 [plan](../docs/superpowers/plans/2026-11-04-platform-gateway.md)。
+后端服务继续校验登录和业务对象归属。接口权限、执行面身份与审计的分工见[后端分层](../docs/development/backend-layering.md)。
 
 ```
 浏览器 ─▶ nginx /api/**（原样，不去前缀）─▶ platform-gateway :8090
@@ -139,7 +138,7 @@ api 中继直接回 `{"type":"pong"}`、**不转发给 k8s-server**；前端 60s
 
 ## 6. 真跑验收
 
-逐项打勾，结果写回 spec §12。
+逐项记录测试版本、身份、请求、预期与实际结果，保留脱敏证据。记录格式见[前端回归指南](../docs/development/frontend-regression.md)。
 
 - [ ] 登录后菜单与改造前一致；租户视图切换正常
 - [ ] 无权用户调有行接口 → 403，审计页出现一条网关写的 DENIED（requestPath 无 query）

@@ -8,7 +8,7 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * 凭据读写。设计见 docs/superpowers/specs/2026-10-13-credential-management-design.md。
+ * 凭据读写。设计见 docs/development/image-registry.md §9.1。
  *
  * <p><b>{@link #update} 与 {@link #updateVerifyResult} 分开</b>：前者写用户可改的列，
  * 后者只写测试结果两列。合成一个「整体更新」会让「保存」与「测试」互相覆盖 ——
@@ -36,7 +36,7 @@ public interface PlatformCredentialMapper {
     /**
      * 该租户**启用的 registry 凭据**（{@code HARBOR} / {@code DOCKERHUB}）。
      *
-     * <p>用途：拼命名空间的默认拉取凭据（spec 2026-10-31 §6.3）。
+     * <p>用途：拼命名空间的默认拉取凭据。
      * {@code GIT} 与停用的行不算 —— 它们不是拉镜像用的。
      */
     List<PlatformCredential> listEnabledRegistryByTenant(@Param("tenantId") String tenantId);

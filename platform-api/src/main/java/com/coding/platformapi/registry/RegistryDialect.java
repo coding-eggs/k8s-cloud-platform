@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 一种镜像仓库的「方言」。设计见 docs/superpowers/specs/2026-10-14-registry-design.md §2。
+ * 一种镜像仓库的「方言」。设计见 docs/development/image-registry.md §9.2。
  *
  * <p><b>加一档 = 实现它 + 加一个 {@code platform_credential.type} 枚举值 + 加一个 UI 选项</b>，
  * 候选端点 / 浏览端点 / 缓存 / 权限码 / 浏览页 / 前端**全都不用改**。
@@ -12,7 +12,7 @@ import java.util.Set;
  *
  * <p>⚠️ 将来若某一档的**测试连接**方式与 {@code /v2/} 不同（如 JFrog Artifactory 的端点在
  * {@code /artifactory/api/docker/<repo>/v2/}），届时要把 probe 也挪进本接口 ——
- * 现在有意不预加，那会是直到那天都没人调的方法。见 spec §11 的清单。
+ * 现在有意不预加，那会是直到那天都没人调的方法。扩展步骤见 docs/development/image-registry.md §9.2。
  */
 public interface RegistryDialect {
 
@@ -26,7 +26,7 @@ public interface RegistryDialect {
      * （Harbor 是 {@code host/project/repo:tag}），交给前端拼就等于让前端懂方言。
      *
      * <p><b>取不到时返回空列表，不抛</b>：补全是每按键一次的高频动作，
-     * 弹错会掩盖真正的问题，也会让用户以为「填不了镜像」（spec §5.3）。
+     * 弹错会掩盖真正的问题，也会让用户以为「填不了镜像」。
      */
     List<String> suggest(CredentialRef cred, String imagePrefix);
 
@@ -34,7 +34,7 @@ public interface RegistryDialect {
      * 沿层级往下看。{@code path} 为空 = 第一层。
      *
      * <p>与 {@link #suggest} 相反，这里**失败了要抛** —— 用户在页面上主动点了一层，
-     * 什么都不说等于页面坏了（spec §5.3 的姿态差异）。
+     * 什么都不说等于页面坏了。
      */
     BrowseResult browse(CredentialRef cred, List<String> path);
 
@@ -77,7 +77,7 @@ public interface RegistryDialect {
      * <p>存在的理由：Docker Hub 的 endpoint 是**恒定的**（它没有"用户自己的地址"，
      * 出站用的两个站点也写死在方言里），所以那一档把三个别名统一成 {@code docker.io}、
      * 填别的直接拒 —— 不静默改写（管理员会以为配的是个私有 registry）。
-     * 规则归**这一档**声明，不在 {@code CredentialService} 里按 type 分叉（spec §3.7 的同一条判断）。
+     * 规则归**这一档**声明，不在 {@code CredentialService} 里按 type 分叉。
      */
     default String normalizeEndpoint(String endpoint) {
         return endpoint == null ? null : endpoint.trim();

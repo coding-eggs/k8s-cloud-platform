@@ -15,7 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Harbor 方言。设计见 docs/superpowers/specs/2026-10-14-registry-design.md §2.3。
+ * Harbor 方言。设计见 docs/development/image-registry.md §9.2。
  *
  * <p><b>走 Harbor 自己的 REST API</b>，不走 Docker Registry V2 的 {@code _catalog} ——
  * Harbor 默认关闭 catalog，且它的权限模型在自己的 API 里（分析文档 §7.5）。
@@ -44,14 +44,14 @@ public class HarborDialect implements RegistryDialect {
 
     @Override
     public Set<String> authTypes() {
-        // 公共 Harbor project 是真实场景，所以匿名也允许（spec §3.7）
+        // 公共 Harbor project 是真实场景，所以匿名也允许
         return Set.of("BASIC", "NONE");
     }
 
     @Override
     public ProbeSpec probeSpec(CredentialRef cred) {
         // `/v2/` 是 OCI 规范的一部分，所有 registry 都实现 —— 从 CredentialProbe.registryProbeUrl 原样搬过来。
-        // 404 的文案对 Harbor 是「这不是个 registry」（spec §4）
+        // 404 的文案对 Harbor 是「这不是个 registry」
         return new ProbeSpec(base(cred) + "/v2/",
                 "地址不对：该地址不是 registry（/v2/ 不存在）");
     }
@@ -60,13 +60,13 @@ public class HarborDialect implements RegistryDialect {
 
     @Override
     public List<String> suggest(CredentialRef cred, String imagePrefix) {
-        // 补全**静默降级**：任何失败都退回空候选，绝不弹错、绝不阻塞输入（spec §5.3）
+        // 补全**静默降级**：任何失败都退回空候选，绝不弹错、绝不阻塞输入
         try {
             String p = imagePrefix == null ? "" : imagePrefix.trim();
 
             // ⚠️ 输入**不以本连接的 host 开头** = 用户没打 host（隐式 Docker Hub 写法）。
             // 聚合之后这里只可能是「没打 host」：打了别家 host 时 RegistryService 根本不会轮到本连接
-            // （带 host 只问匹配上的那一条，见 spec §2.1）。所以这里走全局关键词搜索，
+            // （带 host 只问匹配上的那一条）。所以这里走全局关键词搜索，
             // 让用户在 Harbor 里也能补出候选 —— 这正是聚合要买的东西。
             if (!p.toLowerCase(Locale.ROOT)
                     .startsWith(RegistryTargetResolver.normalizeEndpoint(cred.endpoint()))) {
@@ -127,7 +127,7 @@ public class HarborDialect implements RegistryDialect {
 
     @Override
     public BrowseResult browse(CredentialRef cred, List<String> path) {
-        // 浏览**不吞错**：用户在页面上主动点了一层，什么都不说等于页面坏了（spec §5.3）
+        // 浏览**不吞错**：用户在页面上主动点了一层，什么都不说等于页面坏了
         if (path == null || path.isEmpty()) {
             // ⚠️ 平台建的 robot 是**项目级**的：只有该 project 的 repository 权限，没有列出全部
             // project 的权限 —— 去调 GET /projects 会被 Harbor 拒成 403，页面上就是

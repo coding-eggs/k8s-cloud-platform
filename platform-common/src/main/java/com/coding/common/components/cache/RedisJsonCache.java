@@ -33,7 +33,7 @@ import java.util.function.Supplier;
  * <p><b>刻意不提供手工失效</b>：本仓用它的地方都允许"旧一个 TTL"，而手工失效要挂到十几个写路径上
  * （角色保存、成员增删、权限点 CRUD、Calico 池变更…），漏一个就从"有上界"变成"永久"。
  * 需要更实时的话，先调 TTL，而不是加失效点。详见
- * {@code docs/superpowers/plans/2026-10-09-permissions-out-of-token.md}。
+ * {@code docs/development/backend-layering.md §3.1}。
  */
 @Slf4j
 @RequiredArgsConstructor

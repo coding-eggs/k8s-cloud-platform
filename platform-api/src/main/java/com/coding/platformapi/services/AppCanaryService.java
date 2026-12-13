@@ -28,8 +28,7 @@ import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
- * 灰度的四个操作（设计 {@code 2026-11-09-app-canary-release-design.md} §5 / §6；
- * 内部灰度 {@code 2026-11-09-app-internal-canary-design.md} §5：L7 网格时集群内调用也分流，external 管网关流量）。
+ * 灰度操作见 docs/development/application-release.md §1.8。L7 网格时集群内调用也分流，external 控制网关流量。
  *
  * <p>每个操作都是一条普通发布：以线上快照为底，只改目标服务的 {@code canary} 块（或把它并回 stable），
  * 走与普通发布相同的执行路径。线上快照里某服务带 canary 块 = 正在灰度；live_release_no 只在执行成功时切换，
@@ -187,7 +186,7 @@ public class AppCanaryService {
     private static final String DEFAULT_WINDOW = "15m";
 
     /**
-     * 两个版本的指标，按来源分组（内部灰度设计 §6）：L7 网格时有「内部调用」（reporter=waypoint），
+     * 两个版本的指标，按来源分组（见 docs/development/application-release.md §1.8）：L7 网格时有「内部调用」（reporter=waypoint），
      * 有网关暴露时有「网关进来」（reporter=source）。只读，不需要凭据与执行锁。时间窗只收 5m / 15m / 1h，其他按 15m。
      */
     public AppCanaryMetricsView metrics(String appId, String serviceKey, String window, String tenantId) {
@@ -234,7 +233,7 @@ public class AppCanaryService {
      */
     private static void requireEligible(String key, Map<String, Object> stable, boolean l7) {
         if (AppServiceDesired.port(stable) == null) {
-            // 后台进程没有 Service：网格路由挂不上、网关也没暴露，灰度版本收不到任何流量（内部灰度设计 §5.1）
+            // 后台进程没有 Service：网格路由挂不上、网关也没暴露，灰度版本收不到任何流量（见 docs/development/application-release.md §1.8）
             throw error("服务 " + key + " 没有端口（后台进程），不能灰度");
         }
         if (!l7 &&AppServiceDesired.gatewayProtocol(stable) == null) {
@@ -246,7 +245,7 @@ public class AppCanaryService {
     }
 
     /**
-     * 网关流量是否参与（内部灰度设计 §4.1 / §5.1）：无网关暴露恒 false；有网关暴露取请求值、再取当前值、再默认 true；
+     * 网关流量是否参与：无网关暴露恒 false；有网关暴露取请求值、再取当前值、再默认 true；
      * 非 L7 时只能为 true（否则没有任何流量分到灰度版本）。
      */
     static boolean resolveExternal(Boolean requested, Boolean current, Map<String, Object> stable, boolean l7) {

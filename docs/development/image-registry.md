@@ -1,7 +1,8 @@
 # 镜像来源纳管 · 运维手册
 
-> 2026-10-28。设计：[specs/2026-10-28-image-registry-mirror-design.md](../superpowers/specs/2026-10-28-image-registry-mirror-design.md)
-> 实施计划：[plans/2026-10-28-image-registry-mirror.md](../superpowers/plans/2026-10-28-image-registry-mirror.md)
+连接与凭据管理见[第 9 节](#registry-connections)，证书轮换见[第 10 节](#registry-tls)。
+
+**平台安装的 Harbor**　安装前从平台服务、目标集群节点和浏览器分别核对 Harbor 域名解析与证书信任。安装后同步一个测试租户，核对项目、机器人账号和平台凭据的归属，再用该租户完成推送和拉取。重复同步应复用已有项目。多副本部署还要核对[分布式锁](distributed-lock.md)和 Redis 配置。回退平台代码不会自动删除 Harbor 内的项目和镜像，处理自动凭据前先核对仍在使用它的流水线与工作负载。
 
 ## 1. 这套东西是什么
 
@@ -332,7 +333,7 @@ Harbor 的复制规则**没有平台过滤**：一个 tag 对应多平台 index 
 | Pod `ImagePullBackOff` + `manifest unknown` | 镜像还没被复制到 Harbor | 按 §3 触发复制 |
 | 建 registry endpoint 报 `the registry is unhealthy` | Harbor 自己够不到上游（典型是 docker.io） | 给 Harbor 配出网代理，见 §3.6 |
 | Pod `x509: certificate signed by unknown authority` | Harbor 证书链不完整（缺中间证书） | 重新下发完整 PEM（`tls.crt` 含中间证书） |
-| Pod `x509: certificate has expired` | Harbor 证书到期 | 见 [续期方案](../superpowers/specs/2026-10-28-harbor-tls-renewal-design.md) |
+| Pod `x509: certificate has expired` | Harbor 证书到期 | 按[证书轮换步骤](#registry-tls)核对线上证书和节点拉取 |
 | `no such host: harbor.ackcp.cloud` | 节点解析不到该域名 | 内网 DNS / 节点 hosts 加记录（**containerd 用节点解析器，不是 CoreDNS**） |
 | 装了组件但镜像仍走公网 | 该 chart 的 image 字段不在识别口径里 | 跑 `ChartImageRenderGuardTest`（本机有 helm 才会执行），它会渲染出具体是哪一份 chart 的哪个镜像还指向上游 |
 | Harbor 里一个镜像占了好几 GB，是不是复制错了 | 不是。多平台 index 会**全量**搬，含 Windows | 构建只拉当前平台那一份（通常一两百 MB）。选镜像时优先小体积，见 §3.7 |
@@ -396,3 +397,40 @@ platform-api / k8s-server / platform-web / platform-auth 的 Deployment 不在�
 > 然后对文件里每一行取 `<项目>/<仓库>`（项目 = 第一段），逐个查 Harbor 的
 > `/api/v2.0/projects/{项目}/repositories` 里有没有。
 
+<a id="registry-connections"></a>
+
+## 9. 凭据、仓库连接与租户拉取
+
+### 9.1 保存和使用
+
+| 环节 | 契约 | 回归检查 |
+|---|---|---|
+| 新建 | 手工凭据来源为 MANUAL，归属按调用身份确定。平台自动创建的 Harbor 凭据关联租户项目和机器人账号。 | 用平台和两个租户的账号分别回查列表。确认租户不能编辑其他租户或平台的连接。 |
+| 编辑 | 认证字段由后端加密保存。修改描述时保留未提交的认证字段和授权开关。只有内部消费方能取到明文。 | 列表、详情、测试结果、错误和审计均不得回显口令。认证内容的指纹用于区分改密和改描述，随机密文本身不能用来比较。 |
+| 使用 | 区分管理连接与在流水线使用连接的权限。使用平台连接需要显式授权。服务端按调用者身份复核连接可见性，不能根据请求中的目标租户直接放行。 | 对同一个连接分别验证候选、保存、预览与运行。停用或撤销授权后重新触发，应重新校验。 |
+| 测试 | Git 探测使用仓库的 `info/refs?service=git-upload-pack`，检查智能协议响应，普通登录页返回 200 不代表仓库可用。仓库探测按连接类型选择协议和认证方式。 | 分别测试有效凭据、错误口令、匿名连接和不可达地址。将连通性错误与没有匹配仓库分开显示。 |
+
+### 9.2 镜像补全和浏览
+
+[RegistryTargetResolver](../../platform-api/src/main/java/com/coding/platformapi/registry/RegistryTargetResolver.java)解析输入。外部请求只能使用已配置连接的 endpoint。输入中的 host 用于筛选连接，不能用来拼接任意目标 URL。
+
+- 有 host 时按完整边界匹配，带端口等更具体的 endpoint 优先。没有匹配时不向未知地址发请求。区分 `harbor.example/team/app` 和不含 host 的 `team/app`。
+- 无 host 时并发查询可见连接，在总等待上限内合并结果，并显示来源连接名。单个连接超时或失败时仍保留其他候选，用户可以手动输入。主动浏览指定连接时则应显示错误。
+- Harbor 按项目浏览仓库。Docker Hub 有独立的名称解析、认证和探测规则。增加仓库类型时，成套实现 `RegistryDialect` 的探测、补全、浏览和支持的认证方式，核对类型注册、分页、超时及跨租户缓存隔离。
+
+### 9.3 项目同步与拉取凭据
+
+[RegistryPullSecretService](../../platform-api/src/main/java/com/coding/platformapi/services/RegistryPullSecretService.java)按集群和租户汇总可用的 registry 凭据。同一 host 优先使用平台管理的机器人账号。平台只维护专用的 `platform-registry-pull` Secret，将其关联到业务命名空间的 default ServiceAccount。租户管理用的 ServiceAccount 位于另一个命名空间，不能直接赋给业务 Pod。
+
+分配命名空间、轮换机器人或重新启用租户后，检查每个目标空间的同步结果。失败时按空间重试，核对项目归属、host、Secret 引用和新 Pod 拉取事件。使用自定义 ServiceAccount 的工作负载还要核查它自己的拉取配置。已有 Pod 或节点镜像缓存不能证明新凭据可用。
+
+<a id="registry-tls"></a>
+
+## 10. Harbor 证书轮换
+
+续期由集群运维安排。平台安装时沿用既有 Secret 的场景，先确认名称、命名空间和证书覆盖的主机名。证书私钥不可进入操作快照、工单或日志。
+
+1. 根据 DNS 服务商能力选择 cert-manager 的 DNS-01 签发，或由既有 ACME 客户端在续期钩子中更新 TLS Secret。确定由谁维护该 Secret，避免两个签发流程相互覆盖。
+2. 核查新证书有效期、证书链和 SAN。使用相同域名与 SNI 访问实际入口，比较线上证书和 Secret 中证书的 SHA-256 指纹。只核对 Secret 会漏掉入口仍在提供旧证书的情况。
+3. 若指纹不同，先确认 TLS 终止位置及挂载更新。入口不能热加载时，在维护窗口按实际部署滚动更新对应代理。外部负载均衡器终止 TLS 时应在该处换证。
+4. 分别从平台验证 API、从新节点验证私有镜像拉取，并用测试项目验证推送。出现 `x509` 错误时先区分过期、主机名不匹配和信任链缺失。建议提前 14 天告警，在测试环境演练一次轮换。

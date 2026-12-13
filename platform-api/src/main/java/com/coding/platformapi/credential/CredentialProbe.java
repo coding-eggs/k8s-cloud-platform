@@ -4,13 +4,12 @@ package com.coding.platformapi.credential;
  * 测试连接的**纯规则**：URL 构造与响应判定。**不含 IO**，所以可单测。
  * 出站那一半在 {@link CredentialProbeClient}。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-13-credential-management-design.md §5，
- * 每条规则的依据都在 §0 的实测表里。
+ * <p>连接探测规则见 docs/development/image-registry.md §9.1。
  */
 public final class CredentialProbe {
 
     /**
-     * git 智能协议的 pkt-line 头。**200 的响应体必须以此开头才算通过**（spec §5.3）。
+     * git 智能协议的 pkt-line 头。**200 的响应体必须以此开头才算通过**。
      *
      * <p>只看状态码会被一整类假阳性骗过：反向代理的登录页、SSO 跳转、captive portal
      * 都可能对 {@code info/refs} 返回 200 + HTML。
@@ -24,7 +23,7 @@ public final class CredentialProbe {
      * 规范化 git 探测 URL：去尾部斜杠 + 补 scheme（缺省 https）+ 拼
      * {@code /info/refs?service=git-upload-pack}。
      *
-     * <p><b>不猜 {@code .git} 后缀</b>（spec §5.2）：实测 GitLab 省略它是 301、gitee 是 200，
+     * <p><b>不猜 {@code .git} 后缀</b>：实测 GitLab 省略它是 301、gitee 是 200，
      * 各 host 不一致。补后缀是一种猜测，猜错在别的 host 上就是假阴性，且用户看不出为什么。
      *
      * <p><b>但补 scheme 是另一回事</b>：用户手输 host（`gitlab.example.com/g/r.git`）是常态，
@@ -51,7 +50,7 @@ public final class CredentialProbe {
     /**
      * git 探测的结果判定。
      *
-     * <p><b>401 / 403 的文案必须二义</b>（spec §5.4）：实测「不存在的仓库」与「凭据错」
+     * <p><b>401 / 403 的文案必须二义</b>：实测「不存在的仓库」与「凭据错」
      * 返回同一个 401，所以分不清。写「密码错误」会把管理员引去改一个没问题的密码。
      */
     public static ProbeResult classifyGit(int status, String body, String location) {
@@ -81,7 +80,7 @@ public final class CredentialProbe {
      * @param anonymous 该连接是不是匿名的。**401 的读法随之不同**：
      *                  OCI 规范下任何 registry 的 {@code GET /v2/} 未认证时返 401 是**正常行为** ——
      *                  它是「这是个 registry 且它要认证」，不是「你的凭据错了」。
-     *                  对匿名连接判失败的话，**每一条匿名连接一建出来就是红的**（spec §3.7）。
+     *                  对匿名连接判失败的话，**每一条匿名连接一建出来就是红的**。
      *                  403 是真实的拒绝（IP 被封等），两种都报。
      */
     public static ProbeResult classifyRegistry(int status, boolean anonymous) {

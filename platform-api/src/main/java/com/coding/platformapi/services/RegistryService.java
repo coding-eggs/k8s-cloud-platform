@@ -39,8 +39,7 @@ import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 
 /**
- * 镜像仓库的三个只读入口。设计见 docs/superpowers/specs/2026-10-14-registry-design.md
- * 与 docs/superpowers/specs/2026-10-14-registry-dockerhub-design.md。
+ * 镜像仓库的三个只读入口。设计见 docs/development/image-registry.md §9.2。
  *
  * <h3>本类守的三条边界</h3>
  * <ol>
@@ -53,7 +52,7 @@ import java.util.stream.Collectors;
  * </ol>
  *
  * <p>本类**不标审计**：三个入口都是高频只读（补全甚至是每按键一次），逐次写审计等于淹掉审计表，
- * 且它不改任何状态。见 spec §8。
+ * 且它不改任何状态。
  */
 @Slf4j
 @Service
@@ -72,7 +71,7 @@ public class RegistryService {
 
     private final RedisJsonCache cache;
 
-    /** 补全的并发出口 —— 无 host 时一次输入要让 N 个来源各查一遍（spec §2.5）。 */
+    /** 补全的并发出口 —— 无 host 时一次输入要让 N 个来源各查一遍。 */
     private final RegistrySuggestExecutor suggestExecutor;
 
     /**
@@ -120,7 +119,7 @@ public class RegistryService {
     }
 
     /**
-     * 仓库清单（spec §3.3 / §6.1）：一个 {@code host[:port]} 一行。
+     * 仓库清单：一个 {@code host[:port]} 一行。
      *
      * <p>起点是 {@link #allSources}（已经过 {@code visibleTo} 过滤、已含内置档），
      * 所以租户天然看不到别人的仓库与平台共享 robot。管理员**额外**看到
@@ -143,7 +142,7 @@ public class RegistryService {
             installedByHost.keySet().forEach(h -> byHost.computeIfAbsent(h, k -> new ArrayList<>()));
         }
 
-        // 项目台账：租户只数自己的，管理员数全部（spec §6.4.1）
+        // 项目台账：租户只数自己的，管理员数全部
         List<PlatformRegistryProject> projects = projectMapper.selectAll().stream()
                 .filter(p -> hatTenantId == null || hatTenantId.equals(p.getTenantId()))
                 .toList();
@@ -242,7 +241,7 @@ public class RegistryService {
     /**
      * 挑本次参与补全的来源。
      *
-     * <p>⚠️ <b>带 host 且匹配不上时返回空列表 = 零请求</b>，这是 spec §2.6 的硬边界：
+     * <p>⚠️ <b>带 host 且匹配不上时返回空列表 = 零请求</b>：
      * 用户输入里的 host 只用于匹配，**绝不参与构造目标地址**。
      */
     private List<Source> pickTargets(String prefix, List<Source> sources) {
@@ -323,7 +322,7 @@ public class RegistryService {
         return null;
     }
 
-    /** 浏览。**不吞错** —— 用户在页面上主动点了一层，失败要说（spec §5.3）。 */
+    /** 浏览。**不吞错** —— 用户在页面上主动点了一层，失败要说。 */
     public BrowseResult browse(RegistryBrowseRequest req) {
         return browse(req, null);
     }

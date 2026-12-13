@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 角色管理：自定义角色 CRUD + 权限勾选全量重存（spec §3.4.1 scope 不变量）。
+ * 角色管理：自定义角色 CRUD + 权限勾选全量重存。
  *
  * <p>不变量自 2026-10-08 起是**单向**的：TENANT 角色只能持 tenant: 族；PLATFORM 角色不限
  * （理由与后果见 {@link #assertScopeMatches}）。「该角色可分配哪些权限点」由
@@ -151,7 +151,7 @@ public class RoleService {
 
     /**
      * scope 不变量：**TENANT 角色只能持 tenant: 族**。
-     * 原始动机是防"租户管理员"被勾出建租户权限（spec §3.4 不变量 1），方向只有一个：
+     * 原始动机是防"租户管理员"被勾出建租户权限，方向只有一个：
      * 租户族不能向上够。
      *
      * <p>PLATFORM 侧**不设反向限制**（2026-10-08 起）。平台族在运行时本就是租户族的超集 ——
@@ -160,7 +160,7 @@ public class RoleService {
      * 原先的反向限制只是对称，代价是造不出"平台运维/审计"这类只管一部分的平台角色，且为救内置
      * admin（持有全部资源域 tenant:* 码，见 V2026_09_29_2）必须硬编码 `code=admin` 特例 —— 该特例随本次删除。
      *
-     * <p>⚠️ 后果（已接受，见 docs/superpowers/plans/2026-10-08-role-assignable-permissions.md）：
+     * <p>⚠️ 后果（已接受，见 docs/development/backend-layering.md §3.2）：
      * 持 platform:role:manage 的角色可给自己勾满两族 ⇒ 事实上的全权；给 PLATFORM 角色勾租户码
      * = 授权它对**任何**租户做那件事（无 tenantInfo 的 token 走 admin 代操作分支，边界只剩分配表）。
      */

@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
  * 补全的并发出口。一次输入可能要让 N 条连接各自查一次 ——
  * 串行会把整条时间线拖到「最慢那条 × N」，而补全是每按键一次的高频动作。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-14-registry-dockerhub-design.md §2.5。
+ * <p>设计见 docs/development/image-registry.md §9.2。
  */
 @Slf4j
 @Component
@@ -39,7 +39,7 @@ public class RegistrySuggestExecutor {
      * 顺序错了就会把候选挂到错的连接上。
      *
      * <p>任何一条抛异常或超时都**只影响它自己**：该位置返回空列表，别的照常。
-     * 这仍是 S3.1 spec §5.3 那条「补全静默降级」的姿态，只是**逐连接**适用。
+     * 这仍是 补全失败时的静默降级策略，按连接独立执行。
      */
     public List<List<String>> allOf(List<Callable<List<String>>> tasks) {
         if (tasks == null || tasks.isEmpty()) {

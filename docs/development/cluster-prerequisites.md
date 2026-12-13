@@ -344,4 +344,49 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 | 2026-10-17 | coding-cluster（研发） | 加 5 个 ServiceMonitor/PodMonitor（istiod / ztunnel / istio-cni / waypoint / external-gateway），全部 `release: ps` | 网格指标以前**一条都没人抓**（Thanos 里 `istio_*` = 0），S2.4 拓扑图没米下锅 |
 | 2026-10-17 | coding-cluster（研发） | `default`：movie 前后端 pod 模板打 `istio.io/dataplane-mode: ambient`，`movie-service` 打 `istio.io/use-waypoint: waypoint-all` | 光抓不够 —— 没有负载在网格里，抓到的只有基础设施自身的 xDS 指标，**没有 L7**。mysql/es/redis 有意没动 |
 
-**这些改动只存在于集群里、不在仓库里** —— 换集群/重建集群时必须重做（§1.7 里有可直接粘贴的清单）。
+重建集群时核对现网配置。平台安装或升级会维护 §1.7 的五个采集对象，另需核对业务负载的网格标签和流量。
+
+## 4. 网格接入与链路追踪
+
+### 4.1 命名空间和工作负载
+
+- Calico 地址池绑定写入命名空间的 `cni.projectcalico.org/ipv4pools` 和 `cni.projectcalico.org/ipv6pools` 对应注解。指定工作负载固定 IP 前核对地址池与命名空间绑定。
+- `istio.io/dataplane-mode`、`istio.io/use-waypoint` 由专用控件维护。通用标签编辑器隐藏并保留这两个键。请求字段为 `null` 时维持原值，空字符串删除覆盖以恢复继承，显式 `none` 表示排除。只改普通标签时要检查网格配置没有丢失。
+- 平台侧通过 `/mesh/status` 检查 ztunnel，通过 `/mesh/gateways` 获取候选。租户工作负载按集群能力显示入口，通过 `/gateways/list` 获取同命名空间候选。允许多个 waypoint，Pod 级只选 `waypoint-for` 为 `workload` 或 `all` 的对象。
+- 行操作调用 `POST /workloads/{name}/mesh-toggle`，使用 `tenant:workload:update`，只更新网格标签，不重写工作负载规格。指定具体名称时检查 waypoint 存在并实际接管流量。查询候选失败时需复查日志和转发路径，标签写入成功不足以证明 L7 策略已生效。
+
+### 4.2 追踪验收
+
+核对目标集群的 OpenTelemetry 采集链和 Tempo 查询端点。用一条可识别的请求跨两个服务，确认应用沿途透传 `traceparent`。在链路追踪页按集群、命名空间和时间范围回查同一 Trace ID，核对上下游跨度和耗时。若只有拓扑指标，分别检查采样、导出、追踪后端和业务透传。参见[指标、日志、链路和告警](observability.md)。
+
+## 5. 运维功能验收
+
+以下步骤用于核对节点、配额和卷快照。变更类验证使用隔离的测试资源。
+
+| 入口 | 验收重点 |
+|---|---|
+| 节点维护 | 预览不改变节点状态。核对受影响 Pod、就绪副本和共享 PDB，重点看同一预算被多个 Pod 竞争的情况。预览后对象变化时重新核对 UID。 |
+| 配额扩容 | 比较近七天 CPU、内存和工作负载差异。跨集群同名空间必须隔离，切换申请后丢弃过期响应，缺样与真实零值分别显示。 |
+| 定时卷快照 | 检查计划时区、暂停和补跑，同一时刻只生成一次。新快照就绪后才能轮转旧快照，保留手动和验证中的快照。核对 UID、失败通知和重试记录。 |
+| 恢复验证 | 隔离使用临时 PVC 和 Pod，确认只读挂载实际可读并核对清理结果。验证业务一致性还需应用层检查。 |
+| 工作节点扩容 | 在运维端核对原 Kubespray inventory 与集群身份。仅合并新增 worker，保留控制面和既有变量。按新注册节点、名称、InternalIP、Ready 核验，刷新后检查重复登记、部分成功与超时重查。 |
+
+### 5.1 从快照恢复新卷
+
+先核对源快照与目标 PVC 在同一命名空间、快照已就绪、快照类 driver 与目标存储类 provisioner 匹配。未明确指定快照类时先检查默认类，再检查是否只有一个候选。多个候选且无默认值时显式选择。申请容量不得小于已知的 restoreSize。删除快照前核对快照类的后端删除策略。
+
+## 6. 组件安装与集群生成
+
+**集群角色**　`MANAGEMENT` 表示承载平台及共享底座的管理集群，`BUSINESS` 表示业务集群。选择安装项前先确认角色和已有共享组件，业务集群的指标写入地址应指向可达的 Receive 入口。
+
+**组件生命周期**　区分 CRD 存在、控制器就绪和功能可用。探测失败或能力快照缺失时显示未知，不能判成未安装。先查集群连接、API 权限和探测结果，再决定是否安装。已有外部 release 应先核对资源归属，不自动接管。
+
+安装或升级前记录目标集群、组件版本、依赖、镜像来源和当前配置。检查渲染清单中的集群级对象、CRD、命名空间及已有资源归属。升级后核对 Helm release、控制器就绪、能力刷新和实际功能。安装顺序、版本及上游差异见[组件说明](../../k8s-server/src/main/resources/charts/components/README.md)。涉及集群网络和共享入口的变更先评估业务依赖。
+
+**集群向导**　向导生成 Kubespray inventory 和操作说明，实际执行由运维端负责。导入后复核主机名、地址、SSH 参数、控制面、etcd 与 worker 角色，避免空角色主机或隐藏的旧角色。切换 etcd 模式后重新核对分组。对照拓扑检查压缩包中的 hosts.yaml、group_vars 和说明文件，避免覆盖已有集群的 inventory。改动生成器后在 platform-web 运行 `npm run test:install-plan`。
+
+## 7. 网络资源核对
+
+- Calico 地址池、保留地址和 BGP 配置属于集群资源。IPAM 使用情况从块及分配信息派生，核对地址池 CIDR、块归属、已分配地址和保留范围。派生视图只能作为查询依据，不能把瞬时空闲地址当成预留结果。
+- Gateway API 按资源种类检查已安装的 CRD 和[版本支持](../resource-version-handling.md)。某一类型缺失时仍应能浏览其他类型。编辑时保留多条父引用，区分省略 kind 的 Gateway、空 group 的 Service 和跨集群 ServiceImport。
+- `sectionName` 对 Gateway 表示监听器名，对 Service 表示端口名，`port` 单独记录。保存后回读 YAML，核对引用、匹配条件、后端及未建模的过滤器。用实际转发和未匹配请求分别验证，详情见[前端回归指南](frontend-regression.md)。

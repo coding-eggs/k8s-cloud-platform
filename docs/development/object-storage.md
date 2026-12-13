@@ -76,6 +76,10 @@
 - 管理员：全部租户的桶、**当前大小 / 容量上限**（`50.00 MiB / 1.00 GiB`，未设上限只显示用量）、
   代建桶（可填容量上限）、行内「配额」改已有桶的上限、行内「公开读」开关、设每租户的**桶数**上限、发/吊销凭据、删除桶。
 
+### 当前目录内搜索
+
+浏览目录时使用 `delimiter="/"` 分组。搜索时将当前目录与输入拼成 key 前缀，省略 delimiter，递归返回匹配的对象。例如在 `reports/` 输入 `2026`，可以找到 `reports/2026/summary.csv`，不会匹配 `reports/archive-2026.csv`。切换目录、桶或关键词时重置分页游标并忽略过期响应，清空关键词恢复目录浏览。
+
 ## 6. 限制与已知问题
 
 1. **写操作只到单对象**：上传（≤100MB，流式直传不落临时文件）与删除单个对象；
@@ -123,16 +127,7 @@ application.yaml 里只剩平台策略（两端都有 `platform.object-storage`�
 
 ## 7. 部署
 
-1. 重放 `V2026_10_25_1__cluster_object_storage_url.sql`（`k8s_cluster.object_storage_url`）、
-   `V2026_10_25_2__object_storage_write.sql`（上传/删除端点的权限行）、
-   `V2026_10_25_3__object_storage_bucket_stats_permission.sql`（桶用量端点）、
-   `V2026_10_25_4__object_bucket_quota.sql`（桶容量上限列）、
-   `V2026_10_25_5__object_storage_bucket_quota_set_permission.sql`（改配额的端点）、
-   `V2026_10_25_6__object_bucket_anonymous_read.sql`（匿名读列 + 端点），
-   再重放 `V2026_10_24_1__object_storage.sql`（表 + 页面码 + 权限行 + 角色绑定）与
-   `V2026_10_24_2__object_storage_credentials_list_permission.sql`（补「凭据列表」端点）；
-   ⚠️ **漏任何一条端点权限行，platform-api 启动期会 fail-closed**（`PermissionCrossCheckRunner`），
-   这类漏配由 `ObjectStoragePermissionMigrationTest` 在单测里挡住；
+1. 全新环境使用 [install.sql](../../platform-data/src/main/resources/db/install.sql)。升级时先核对集群对象存储地址、桶及容量列、凭据表、页面和读写权限、角色绑定。
 2. 重建 `platform-common`、`platform-data`、`k8s-server`（S3 客户端 + 新端点）、`platform-api`、`platform-web`；
 3. 已装过 SeaweedFS 的集群：到「集群组件」对对象存储执行一次「编辑/重放」——
    `s3.existingConfigSecret` 会把配置切到平台管理（这一步是发凭据的前提）。
@@ -141,3 +136,9 @@ application.yaml 里只剩平台策略（两端都有 `platform.object-storage`�
      平台这侧打得通的地址（留空推导的是 ClusterIP 名字，平台在集群外必定解析不了；集群外要先把
      `seaweedfs-s3` 暴露成 NodePort/LB 或起 port-forward，注意 NodePort 默认区间 30000–32767）；
      以及 S3 网关是否已挂平台配置（没挂时 k8s-server 会明确提示重放）。
+
+### HTTPS 入口与签名
+
+集群外访问可在网关终止 TLS，集群内客户端保持已有 S3 Service 地址。外部域名须与证书 SAN 一致，网关应保留签名所用的 Host、路径和查询参数。平台服务访问地址与浏览器下载地址可能不同，各自核对 DNS、证书链和可达性。
+
+切换后验证列桶、上传、下载内容比对、删除及集群内已有使用方。能建立 HTTPS 连接但收到 403 时继续核对凭据、权限和签名。预签名地址生成后不能直接替换域名。换证后核对实际入口证书和有效期。

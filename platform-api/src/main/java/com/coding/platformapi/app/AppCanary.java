@@ -7,12 +7,12 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 入口灰度在发布快照里的形状：{@code services.<key>.canary} 块（设计 {@code 2026-11-09-app-canary-release-design.md} §4.1）。
+ * 入口灰度在发布快照里的形状：{@code services.<key>.canary} 块（设计 docs/development/application-release.md §1.8）。
  *
  * <pre>{"desired":{...canary 的完整期望配置...},"replicas":1,"weight":10,"header":{"name":"x-canary","value":"true"},
  *  "external":true}</pre>
  *
- * {@code external}（内部灰度设计 {@code 2026-11-09-app-internal-canary-design.md} §4.1）：网关进来的流量是否参与灰度；
+ * {@code external}（内部灰度设计 docs/development/application-release.md §1.8）：网关进来的流量是否参与灰度；
  * 旧块没有这个字段按 true（与入口灰度行为一致）。
  *
  * 线上快照里某服务带这个块 = 该服务正在灰度；不单独存状态。服务台账 {@code desired} 始终是 stable，不含此块。

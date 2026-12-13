@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  * <p><b>代打 {@code labels.namespace}</b>：Alertmanager 推到平台的 payload 里没有
  * 「这条规则是谁建的」这个字段，{@code labels.namespace} 是唯一能带过来的归属线索，
  * 而它是**规则作者自己填的**、不可信。平台在下发时覆写它，是唯一能保证归属可信的写法
- * （见 docs/superpowers/specs/2026-10-17-alerting-design.md 决策 5）。
+ * （见 docs/development/observability.md §4）。
  *
  * <p>只打 {@code alert} 规则：{@code record} 规则不产生告警，给它打 namespace 只会污染指标标签。
  */

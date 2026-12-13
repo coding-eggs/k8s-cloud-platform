@@ -37,7 +37,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 凭据库。设计见 docs/superpowers/specs/2026-10-13-credential-management-design.md。
+ * 凭据库。设计见 docs/development/image-registry.md §9.1。
  *
  * <h3>三条不可动摇的契约</h3>
  * <ol>
@@ -164,7 +164,7 @@ public class CredentialService {
         }
         c.setDescription(req.getDescription());
         c.setEnabled(req.getEnabled() == null || req.getEnabled() ? 1 : 0);
-        // **默认关**：逐条显式授权（spec §5.3）。不传就是不授权。
+        // **默认关**：逐条显式授权。不传就是不授权。
         c.setUsableByPipelines(req.getUsableByPipelines() != null && req.getUsableByPipelines() ? 1 : 0);
         // 手工建的凭据来源恒为 MANUAL；归属由调用者身份决定（租户自建 → 该租户，管理员 → 平台级）
         c.setSource("MANUAL");
@@ -317,7 +317,7 @@ public class CredentialService {
      * 取明文凭据 —— **内部消费方（S3.1 / S3.5）的唯一入口，不暴露成 HTTP 端点**。
      *
      * <p><b>本方法不记审计</b>：审计由调用方那一层负责。一次 CI 运行可能取用多次，
-     * 记在这里会让一次运行产生 N 条记录（spec §11）。
+     * 记在这里会让一次运行产生 N 条记录。
      */
     public CredentialSecret resolveSecret(String id) {
         PlatformCredential c = mapper.selectById(id);
@@ -360,7 +360,7 @@ public class CredentialService {
                 : dialects.of(type).normalizeEndpoint(endpoint);
     }
 
-    /** 该类型允许的认证方式。**问 dialect，不维护手写清单**（spec §3.7）。 */
+    /** 该类型允许的认证方式。**问 dialect，不维护手写清单**。 */
     private Set<String> allowedAuthTypes(String type) {
         if ("GIT".equals(type)) {
             return GIT_AUTH_TYPES;
@@ -524,7 +524,7 @@ public class CredentialService {
         return c.getId();
     }
 
-    // ---- 流水线里的逐条授权（spec §5.3）----
+    // ---- 流水线里的逐条授权----
 
     /**
      * 可以给流水的 git / 推送节点引用的连接。**窄投影，只回三个字段** ——
@@ -578,7 +578,7 @@ public class CredentialService {
 
     /**
      * 引用一条连接前必须过这里。**明确拒绝，绝不静默降级成"匿名去拉"** ——
-     * 静默降级会让租户以为用的是自己的凭据，实际却是平台匿名出站（spec §5.3 的边界）。
+     * 静默降级会让租户以为用的是自己的凭据，实际却是平台匿名出站。
      *
      * @param expectedType 这个节点要的是 GIT 还是 registry 连接；类型不符也算未授权。
      *                     **传 null = 不校验类型**（镜像节点只要求「是一条被授权的 registry 连接」，

@@ -188,7 +188,7 @@ const sidebarTitle = computed(() =>
 )
 
 // ---------- 顶栏 ----------
-// 顶栏不再显示面包屑：域 tab + 侧栏当前项已经回答了「我在哪」（见 docs/superpowers/specs/2026-10-30-frontend-navigation-ia-design.md §6.1）
+// 顶栏不再显示面包屑：域 tab + 侧栏当前项已经回答了「我在哪」（见 docs/development/frontend-permission-conventions.md §9）
 // 资源管理页在顶栏展示全局上下文级联（租户→集群→命名空间）
 // 详情/编辑页（nav: 'hidden'）除外：它们绑的是「进页时那个命名空间里的那个对象」，
 // 顶栏再让人切 ns 只会把上下文改掉而对象不变（页面数据与所选上下文脱节），
@@ -299,7 +299,7 @@ async function handleLogout(): Promise<void> {
         <ContextSelector v-if="showContextSelector" />
 
         <div class="topbar-right">
-          <!-- 租户切换器（自管轨）：my-tenants 非空即显示；admin 代管用 ContextSelector 筛选器（spec §4.4） -->
+          <!-- 租户切换器（自管轨）：my-tenants 非空即显示；admin 代管用 ContextSelector 筛选器 -->
           <TenantSwitcher />
           <!-- 主题按钮：宽屏独立展示；窄屏收进用户下拉，给级联让位 -->
           <el-tooltip v-if="!narrow" content="切换主题" placement="bottom">

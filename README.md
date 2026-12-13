@@ -437,7 +437,7 @@ k8s-cloud-platform/
 ├── platform-common/     JWT、响应码、通用模型
 ├── platform-data/       MyBatis Mapper/实体 + resources/db/install.sql（全新安装）
 ├── platform-web/        Vue 3 SPA；src/views 按域分目录，utils/clusterInstall 是向导的纯函数
-├── docs/                设计与运维文档（见 §8）；images/ 放 README 截图；dbback/ 早期全量 dump
+├── docs/                开发与运维文档（见 §8）、学习笔记、在研设计和截图
 ├── scripts/             harbor-replication.py（镜像同步进 Harbor）、fetch-k8s-tools.sh（更新 Helm 包）
 └── cert/                本地部署证书（被 .gitignore 排除）
 ```
@@ -459,7 +459,7 @@ k8s-cloud-platform/
   **漏配权限行 = 应用拒绝启动**。网关每 60s 重载权限表。
 - ⚠️ api 自己只校验登录：api / auth 端口必须只对网关开放（NetworkPolicy），见 [platform-gateway/README.md](platform-gateway/README.md)。
 - 权限码**不在 token 里**（2026-10-09 起）：platform-api 在请求期现算权限闭包（30s TTL 缓存），
-  因此改角色**即时生效**，陈旧上界是一个缓存 TTL。
+  角色变更后可能短暂读到旧权限。等缓存刷新后重新请求 `/user/me`，再核对菜单和实际操作。
 - 回滚开关：`platform.jwt.permissions-in-token=true`。
 - 可分配权限集合由后端 `/role/permission/assignable` 下发，**前端不要自己按 `platform:` / `tenant:` 前缀过滤**。
 - **页面码与 API 码是两件事**：页面可见性用 `pageCodes.ts` 的 Page 域码（`meta.requiresPerm`），
@@ -487,7 +487,7 @@ HTTP → Controller（只做绑定与包装）→ Service（业务/编排/降级
 | ④ K8s RBAC | 租户 SA / admin kubeconfig | 集群侧第二道闸 |
 
 新增 controller 必须继承基类或实现 `AccessBoundaryAware`，**读不到声明会被 fail-closed 拒绝**（连平台管理员一起 403）。
-分配表的授权范围完全由 `platform_tenant_namespace` 决定 —— 判断"算不算越权"前先查表，别只看代码。
+普通租户的命名空间范围按 `platform_tenant_namespace` 核对。平台身份优先使用管理端 client，业务归属和代管权限另见[后端分层](docs/development/backend-layering.md)。
 
 ### 7.5 OAuth 必须同源
 
@@ -513,7 +513,8 @@ HTTP → Controller（只做绑定与包装）→ Service（业务/编排/降级
 ### 7.7 数量单位
 
 K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数，内存/存储 = 字节。
-前端负责换算与展示；新增接口沿用这一约定。
+接口用 JSON 数字传递。前端可用 m、Mi、Gi 输入和展示，提交前换回基础单位，例如 250m 传 `0.25`、1 Gi 传 `1073741824`。
+后端用 [QuantityUtil](k8s-core/src/main/java/com/coding/k8score/util/QuantityUtil.java) 转换。读取时调用 `getNumericalAmount()`，写回时用 `new Quantity(bd.toPlainString())` 避免科学计数法。双向转换都保留 `null`，测试需区分未填写和显式填零。
 
 ### 7.8 前端
 
@@ -560,15 +561,20 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 | [2026 年 12 月平台功能与验收记录](docs/development/2026-12-platform-changes.md) | 本次开发的功能入口、安装与多副本验证记录 |
 | [docs/development/image-registry.md](docs/development/image-registry.md) | 镜像来源纳管与 Harbor 复制规则 |
 | [docs/development/resource-protection.md](docs/development/resource-protection.md) | 受管资源保护（组件/中间件实例不可误删） |
-| [docs/development/pvc-migration-nfs-csi.md](docs/development/pvc-migration-nfs-csi.md) | PVC 从 nfs-client 迁到 nfs-csi 的方案 |
 | [k8s-server/README.md](k8s-server/README.md) | 执行面设计原则、端点边界、模块协作 |
+| [platform-api/README.md](platform-api/README.md) | 管理面服务、接口授权边界和启动检查 |
 | [platform-auth/README.md](platform-auth/README.md) | 授权服务器、令牌签发、session-renewal grant |
 | [platform-gateway/README.md](platform-gateway/README.md) | 网关：鉴权与审计、**部署顺序**、NetworkPolicy、长连接、验收清单 |
 | [docs/CHEATSHEET.md](docs/CHEATSHEET.md) | fabric8 Kubernetes Java Client 速查 |
-| [docs/superpowers/specs](docs/superpowers/specs) / [plans](docs/superpowers/plans) | 各批次设计规格与实施计划（含部署 runbook）；集群向导、流水线源码预览、应用暴露/灰度、租户工作流都在这里 |
+| [前端回归指南](docs/development/frontend-regression.md) | 六条业务链路、分角色验收、复测记录及待核对项 |
+| [Prometheus 与 Thanos](docs/remote-write-prometheus-thanos.md) | 现行 remote_write 链路及 Sidecar 备选方案 |
+| [Prometheus Relabeling 学习笔记](docs/learning/prometheus-relabeling.md) | 采集目标与指标的标签处理示例 |
+| [跨版本资源处理](docs/resource-version-handling.md) | 集群能力、资源版本与 converter 选择 |
+| [Tekton 流水线](docs/development/pipeline.md) | 源码预览、参数覆盖、断点重试、工作区回收和自动部署 |
+| [指标、日志、链路和告警](docs/development/observability.md) | 采集与查询范围、拓扑、告警去重和通知排查 |
 
 ---
 
 ## 9. 当前状态
 
-- 全新环境按第 4 节导入安装 SQL、构建并启动服务。历史设计与实施记录保存在 `docs/superpowers/`。
+- 全新环境按第 4 节导入安装 SQL、构建并启动服务。部署和验收以本页及第 8 节的专题文档为准。在研设计和实施计划放在 `docs/superpowers/`。历史设计中的章节号可用 `git ls-tree -r --name-only e185e540 -- docs/superpowers/specs` 找到对应文件，再用 `git show e185e540:文件路径` 查阅。

@@ -1,6 +1,6 @@
 # platform-api
 
-K8s 云平台的**管理面 BFF（Backend for Frontend）与业务中枢**：面向前端 SPA 提供全部 REST 接口，承载**所有平台业务逻辑与数据库访问**，并把一切 K8s 动作经 HTTP 转发给 `k8s-server`。它同时是 OAuth2 **资源服务器**（校验 `platform-auth` 签发的 JWT）和**唯一的细粒度授权点**。
+K8s 云平台的**管理面 BFF（Backend for Frontend）与业务中枢**：面向前端 SPA 提供全部 REST 接口，承载**所有平台业务逻辑与数据库访问**，并把一切 K8s 动作经 HTTP 转发给 `k8s-server`。它同时是 OAuth2 **资源服务器**（校验 `platform-auth` 签发的 JWT），负责登录校验和业务范围检查，接口级权限由 [platform-gateway](../platform-gateway/README.md) 判定。
 
 - **运行端口**：`8081`
 - **技术栈**：Java 21 · Spring Boot 4.0.6 · Spring Security（OAuth2 Resource Server）· MyBatis · MySQL · Thanos（HTTP PromQL）
