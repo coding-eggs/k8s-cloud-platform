@@ -158,6 +158,7 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 
 - **节点管理 → Drain** 先按命名空间、工作负载查看可能受影响的就绪副本、emptyDir 临时数据与 Pod 中断预算。预览有效期为一分钟，提交时集群会再次判断能否驱逐。
 - **节点管理 → 添加工作节点** 登记工作节点名称、IPv4 和 SSH 用户、端口，下载扩容包。在原 Kubespray 环境按包内说明校验 inventory 与集群身份后执行。平台持续跟踪节点注册与 Ready 状态。SSH 私钥留在运维端。
+- **集群组件 → NVIDIA GPU Operator** 按整卡模式接入 GPU。新增兼容 Linux GPU 节点可沿用集群部署策略，新版扩容包为 WSL 单独跳过驱动和 Toolkit。见[各类节点处理方式](k8s-server/src/main/resources/charts/components/gpu-operator/README.md#选择安装策略)和[测试集群记录](k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md#测试集群现场记录)。
 - **租户扩容申请 / 管理员审批 → 扩容用量对照** 展示当前 requests、配额、七天用量均值与观测峰值。CPU 和内存分别列出配对样本差距最大的五个工作负载。历史指标来自 Thanos，每 30 分钟采样，缺样时标注覆盖范围。
 - **卷快照 → 定时快照与恢复验证** 为已绑定的 PVC 设置每日执行时间、时区、保留份数与失败通知。恢复验证会从快照创建临时文件系统卷，挂载后读取目录，记录结果并清理。需要支持快照的 CSI 驱动和集群可拉取的验证镜像；离线集群可在 k8s-server 配置 `platform.snapshot.verification-image`。
 

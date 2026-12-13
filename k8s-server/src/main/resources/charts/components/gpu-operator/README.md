@@ -4,31 +4,69 @@
 
 ## 选择安装策略
 
-| 节点或集群现状 | 安装策略 |
-|---|---|
-| 新建 Linux/containerd GPU 池 | 允许 Operator 管理驱动及 Toolkit，启用 Device Plugin。启用 PSA 的集群须允许 `gpu-operator` 命名空间运行 privileged Pod。 |
-| Linux/CRI-O GPU 池 | 核对所选系统、CRI-O 与 CDI 的兼容性。使用 Chart 默认的 Toolkit 配置，不传入 containerd 路径。 |
-| 当前仅有已跳过驱动和 Toolkit 的 WSL GPU 节点，后续扩容 Linux GPU 节点 | 保持两个集群开关开启。WSL 复用 Windows 驱动、本机 Toolkit 和运行时配置，继续运行 Device Plugin。见下方节点标签要求。 |
-| 目标 GPU 节点的运行时无法统一 | 由各池维护 Toolkit。平台禁用统一的 Toolkit 自动配置，升级时需显式关闭旧配置。v26.7.3 在有 containerd GPU 节点时优先选择 containerd，即使该节点已跳过 Toolkit，此时仍需避免为其他 CRI-O GPU 节点开启自动配置。 |
-| Docker 节点 | Docker 未列入 [NVIDIA 26.7 运行时验证矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html#supported-container-runtimes)。已确认无 GPU 的节点不参与判断。已发现 GPU 时，缺乏 GPU 证据的待发现 Docker 节点也不影响 Toolkit。确认 GPU 节点使用 Docker 后，平台限制 Helm 安装和升级，可复用已有的外部组件。 |
-| 所有 GPU 节点（含未来新增节点）统一预装驱动 | 设 `driver.enabled=false`。若所有节点也已由宿主机维护 Toolkit、配置了可用的运行时集成，可另设 `toolkit.enabled=false`。 |
-| 预装驱动的 GeForce 与需要安装驱动的 A100 共存 | 保持集群级 `driver.enabled=true`，由节点管理员在已核验宿主机驱动的节点上预先设置 `nvidia.com/gpu.deploy.driver=false`。Device Plugin 仍可由 Operator 管理。 |
-| 已部署 NFD | 核对现有 NFD 正在向 GPU 节点发布 PCI 标签，再设 `nfd.enabled=false`。保留原 NFD 的升级责任。 |
-| 已有外部 Operator 或独立 Device Plugin | 复用已有设备注册，保留其维护方。若准备迁移，先核对实际覆盖的节点、驱动与工作负载，分池迁移后再启用新插件。 |
+**希望后续新增 Linux GPU 节点自动接管时，保留集群级驱动和 Toolkit 两个开关。** 仅在由宿主机维护的节点上跳过对应组件。新增节点仍需满足系统、驱动、运行时和镜像拉取条件。兼容节点加入后沿用现有 Operator，无需按型号或按节点重装。
 
-这些 Helm 开关作用于整份 ClusterPolicy。节点是否已安装驱动或 Toolkit 需要核对宿主机或节点组件状态。基础发现使用 `feature.node.kubernetes.io/pci-10de.present=true`。安装后核对 ClusterPolicy、节点 Pod 和可分配资源，GPU 作业的 CUDA 结果另行记录。[NVIDIA 安装指南](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/getting-started.html)
+平台采用整卡方案，启用 Device Plugin，设置 `mig.strategy=none` 和 `migManager.enabled=false`。NFD 发现硬件，GPU Feature Discovery（GFD）补充 GPU 特征，Device Plugin 向 kubelet 注册设备。DCGM Exporter 提供监控指标。平台分别记录这些组件的运行状态和 CUDA 验收结果。参见[本次测试集群记录](v26.7.3/README.md#测试集群现场记录)和 [NVIDIA 安装指南](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/getting-started.html)。
+
+### 先看集群中已有的组件
+
+| 预检结果 | 操作 |
+|---|---|
+| 没有 Operator、独立 Device Plugin 或外部 NFD | 启用随附 NFD。安装前核对 `gpu-operator` 命名空间允许特权 Pod。纯 CPU 集群也可以先安装。 |
+| 已有外部 NFD | 确认其向目标节点发布 PCI 标签，设 `nfd.enabled=false` 复用，原维护方继续升级。 |
+| 当前 NFD 随平台 release 安装 | 保持 `nfd.enabled=true`。关闭前先迁移发现服务。外部与随附 NFD 并存时，先解决来源冲突再升级。 |
+| 云厂商或运维已安装 Operator、独立 Device Plugin，或已有外部 GPU 资源 | 核对设备注册来源，选择「记录复用」。若需平台接管，先分池迁移，避免同一资源重复注册。 |
+| 探测权限不足、宿主机与 Operator 均显示在维护同一组件 | 补齐只读探测权限或核对节点上的实际维护方，重新预检。不要把未知状态当成未安装。 |
+
+### 再按节点选择维护方
+
+下表中的「开」「关」均指集群级 `driver.enabled` 和 `toolkit.enabled`。跳过驱动使用节点标签 `nvidia.com/gpu.deploy.driver=false`，跳过 Toolkit 使用 `nvidia.com/gpu.deploy.container-toolkit=false`。两个标签独立生效，值为小写字符串 `"false"`。
+
+| 节点情况 | 驱动 | Toolkit | 节点处理与预期结果 |
+|---|---|---|---|
+| 已确认无 GPU，包括普通 Docker 控制面或工作节点 | 沿用集群策略 | 沿用集群策略 | 可运行 NFD 和控制组件。无需跳过标签，不下发 GPU 驱动、Toolkit 或设备插件。 |
+| 新增兼容的 Linux/containerd GPU 节点，未预装 GPU 软件 | 开 | 开 | 先准备好 containerd 和对应 OS 驱动镜像。不加跳过标签，等待 NFD 发现、Operator 部署和设备上报。 |
+| Linux 仅预装可用驱动 | 开 | 开 | 默认驱动初始化流程可识别预装驱动。明确由宿主机维护时可提前跳过该节点的驱动，Toolkit 仍由 Operator 配置。 |
+| Linux 已配置宿主机 Toolkit 和运行时，其他池仍需自动配置 | 按驱动来源 | 开 | 先在预装节点跳过 Toolkit。若驱动也由宿主机维护，按需同时跳过驱动。未确认例外时，预检会阻止覆盖已识别的外部 Toolkit。 |
+| 当前及以后所有 GPU 节点均按统一镜像预装 | 可关 | 可关 | 只关闭已由镜像完整提供的项目。关闭后新节点也须自行准备该项。后续要接入空白节点，先为预装节点设置对应跳过标签，再显式开启集群开关。 |
+| Windows 宿主机有卡 | 不适用 | 不适用 | 当前平台的整卡接入流程面向 Linux 工作节点。Windows 本机负责维护 Windows 驱动，可用下述 WSL2 方案进行测试。 |
+| WSL2 测试节点与普通 Linux 节点共存 | 开 | 开 | 仅 WSL 跳过两项。Windows 负责驱动，WSL 维护本机 Toolkit 和容器运行时。发现真实 GPU 后继续由 Operator 管理设备插件。 |
+| GeForce 与数据中心卡混合 | 按节点基线 | 按节点基线 | 一套兼容的 Operator 可管理多个型号。核对驱动对各型号的覆盖范围，分别记录官方支持和对应配置的实测结果。 |
+
+跳过标签只说明部署策略。宿主机维护证据包括 `pre-installed` 或管理员核实后设置的 `platform.node-restriction.kubernetes.io/gpu-driver-owner=host`、`platform.node-restriction.kubernetes.io/gpu-toolkit-owner=host`。若所有 GPU 节点都跳过，两项 Operator 就绪节点数均为 0 也符合预期，仍须核实设备上报和 CUDA 计算。
+
+### Toolkit 预检和运行时
+
+| 现场情况 | 平台处理 |
+|---|---|
+| 已确认全为无卡节点，或所有已知 GPU 节点都跳过 Toolkit | `AUTO` 保留 Chart 默认配置，不注入 containerd 路径。首次安装可保持开关开启，编辑或升级沿用上次保存值。 |
+| 需要配置的节点统一使用 Linux/containerd | `CONTAINERD` 允许核对配置文件和 socket，开启 Toolkit 时才下发路径。 |
+| 目标统一为 CRI-O，Operator 可正确选取运行时 | `CRIO` 使用 Chart 默认配置，核对发行版和 CDI，省略 containerd 路径。 |
+| 目标混用 containerd 和 CRI-O，或跳过的 containerd GPU 节点仍影响 CRI-O 目标 | `HOST` 要求关闭统一配置，按池维护 Toolkit 或先统一运行时。[v26.7.3 的运行时选择逻辑](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/controllers/state_manager.go#L673-L710)会优先选择 containerd。 |
+| 尚无 GPU 证据，仍有 Docker 或未知运行时节点待发现 | 暂时限制 Toolkit 自动配置。补齐 NFD 报告后重新探测。已有明确 GPU 目标时，无 GPU 证据的待发现节点不参与运行时选择。 |
+| 已确认 GPU 节点使用 Docker | 该组合未列入 [26.7 运行时验证矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html#supported-container-runtimes)。平台阻止安装或升级，先迁移至兼容运行时或复用外部 GPU 能力。 |
+
+若需要 Operator 部署驱动的 GPU 节点存在多个不同的 OS 镜像版本，平台会阻止统一部署。先统一系统基线，或为相应节点准备宿主机驱动。把多种 OS 的驱动镜像同步到 Harbor 只解决镜像可用性。
 
 ## WSL 与 Linux GPU 混合测试
 
-1. 在 Windows 维护驱动，在 WSL 核验 `/dev/dxg`、NVIDIA Container Toolkit 和 containerd 的 GPU 注入。仅在确认 WSL 能访问真实显卡后才开放 GPU 发现。该测试路径不代表 NVIDIA 官方支持 WSL 节点。
-2. 通过「节点管理 → 添加工作节点」下载新版 Kubespray 扩容包。控制机在预览和 `--apply` 时通过 Ansible 读取新主机的 `uname -sr` 和 WSLInterop 标识。对 WSL 自动把 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` 加到 kubelet 的首次注册参数。直接运行 `kubeadm join` 或使用旧包时，需自行在首次注册前配置这两个标签。若 NFD 无法从 PCI 发现已验证的 WSL 显卡，核对两个跳过标签后再补充 `feature.node.kubernetes.io/pci-10de.present=true` 和记录来源的 `platform.coding.com/gpu-discovery=wsl-dxg-manual`。普通 Linux GPU 节点依靠 NFD 自动发现。节点重建或发现标签变化后重新核对跳过标签。
-3. 集群组件保留 `driver.enabled=true` 和 `toolkit.enabled=true`。对已识别的 WSL GPU，平台在安装或编辑时核对相应跳过标签，缺失时阻止提交并给出标签名称。预检只读取节点，无法拦截绕过平台直接加入集群的新节点。
-4. 检查 WSL 上的 Device Plugin、GFD 和验证器，确认未运行驱动或 Toolkit DaemonSet 的 Pod。核对 `nvidia.com/gpu` 可分配数量，分别检查 Operator CUDA 验证器和平台整卡验收 Job。
-5. 扩容前核对新节点 OS、内核、运行时、拉取权限和驱动镜像。标准路径的兼容 Linux/containerd GPU 节点由现有 Operator 自动管理，无需重装。新节点已有宿主机 Toolkit 时，应在发现前配置对应跳过标签。
+1. 在 Windows 维护驱动，在 WSL 核验 `/dev/dxg`、本机 NVIDIA Container Toolkit 和 containerd 的设备注入。WSL 属于平台测试路径，官方兼容性另查支持矩阵。
+2. 通过「节点管理 → 添加工作节点」下载新版 Kubespray 扩容包。在原控制机预览和执行 `--apply` 时，[扩容脚本](../../../../../../../platform-web/src/utils/clusterInstall/worker_inventory.py)均通过 Ansible 读取本批主机的 `uname -sr` 和 WSLInterop 标识。识别为 WSL 时，把两项跳过标签合入 `kubelet_custom_flags`，随 kubelet 首次注册生效。脚本保留原有注册参数和其他标签。探测失败、标签冲突或最终参数被覆盖时停止写入 inventory。
+3. 旧扩容包或直接执行 `kubeadm join` 不经过该逻辑，需事先自行配置这两个首次注册标签。已入群的 WSL 节点应先核对现有标签。节点重建或发现标签发生变化后重新检查。组件安装、编辑和升级预检会提示已识别 WSL GPU 缺少的对应标签，无法拦截绕过扩容包的入群操作。
+4. 扩容包不会安装 Toolkit，也不会声明机器有 GPU。仅当已在 WSL 验证真实显卡可用、两个跳过标签都生效、NFD 仍无法从 PCI 发现显卡时，才由管理员为该测试节点补充 `feature.node.kubernetes.io/pci-10de.present=true` 和来源标记 `platform.coding.com/gpu-discovery=wsl-dxg-manual`。普通 Linux 节点使用 NFD 自动发现。
+5. 核对 WSL 上 Device Plugin、GFD 和验证器状态，确认没有驱动和 Toolkit Pod。后续新增普通 Linux GPU 节点时，分别核对其驱动、Toolkit、设备注册以及普通容器能否启动。
 
-平台默认从 `gpu-operator`、`node-feature-discovery`、`kube-system` 读取 NFD 的 NodeFeature 报告。若节点有 `platform.node-restriction.kubernetes.io/gpu-nfd-namespace` 标签，则只采信指定来源。报告缺失、不完整、相互冲突或 WSL 的 PCI 盘点未发现 GPU 时，单凭这些报告不能排除 GPU。
+## 如何判断接入结果
 
-已确认无 GPU 或所有 GPU 节点明确跳过 Toolkit 时，平台使用 `AUTO`，不向 Chart 注入 containerd 路径。若尚无已知 GPU 且仍有节点待发现，平台保留运行时预检，Docker 或未知运行时会限制自动配置。升级沿用已保存的开关，原先关闭的开关需要显式开启。
+| 观察到的状态 | 下一步 |
+|---|---|
+| 控制器就绪，发现 0 台 GPU | 纯 CPU 集群可接受。预期有卡时检查 NFD Worker、NodeFeature 来源及 PCI 标签，WSL 另查上方流程。 |
+| 已发现 GPU，未上报 `nvidia.com/gpu` | 查看目标节点的组件 Pod 和事件，核对跳过标签、驱动、Toolkit、运行时注入与 Device Plugin 注册。镜像拉取失败时先核对来源、对应 OS 标签和仓库权限。 |
+| 已上报卡数，剩余为 0 | 对照节点可分配总量和 Pod 申请量。等待整卡释放，验收不抢占业务。 |
+| Operator CUDA 验证器已成功 | 继续在「集群组件 → CUDA 验收」核对平台独立申请一张整卡的 Job。只有证据齐全、计算正确的当前配置才能标记为整卡验收通过。 |
+| 平台验收受阻或超时 | 查看该次 Job、Pod 事件和归档日志，分别检查调度、镜像拉取、容器创建和设备注入。修复后重测，并确认验收卡已释放。 |
+
+平台默认读取 `gpu-operator`、`node-feature-discovery`、`kube-system` 的 NFD 报告。若节点有 `platform.node-restriction.kubernetes.io/gpu-nfd-namespace`，只采信指定来源。报告缺失、不完整、相互冲突或 WSL 的 PCI 盘点未发现 GPU 时，保留待发现状态，避免误判无卡。
 
 ## 镜像来源
 

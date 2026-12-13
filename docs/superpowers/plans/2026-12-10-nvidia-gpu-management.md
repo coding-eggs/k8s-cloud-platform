@@ -34,7 +34,7 @@
 
 外部设备插件可沿用 GFD 的型号、显存与共享策略标签。需要管理员补充基线时，使用 `platform.node-restriction.kubernetes.io/` 前缀下的 `gpu-pool`、`gpu-mode=whole`、`gpu-memory-gb`；独立资源键通过 `gpu-resource-domain` 与 `gpu-resource` 对应节点真正上报的域名和资源名称。NFD 安装在自定义命名空间时可用 `gpu-nfd-namespace` 指向其盘点来源。这些标签应由集群管理员维护。目录会核对整卡选择条件和资源键在全体节点的使用情况。
 
-已通过节点与 Pod 快照回归、Vue 类型检查、生产构建和 Chrome 页面验证。浏览器用例覆盖整卡剩余量、规格目录、节点详情、设备 UUID 与工作负载关联，以及纯 CPU 节点。真实集群的 DCGM 采样和硬件 CUDA 实测尚待现场验证，CUDA 验收任务归入阶段 3。
+已通过节点与 Pod 快照回归、Vue 类型检查、生产构建和 Chrome 页面验证。浏览器用例覆盖整卡剩余量、规格目录、节点详情、设备 UUID 与工作负载关联，以及纯 CPU 节点。DCGM Exporter 已在测试节点运行，指标采样和设备映射仍需现场验证。平台独立 CUDA 验收见阶段 3。
 
 ## 阶段 2　Operator 安装、升级与已有组件复用
 
@@ -45,7 +45,7 @@
 - [x] **2.1 固定版本并登记兼容范围**　已锁定 `v26.7.3`，目标集群按该版本的官方矩阵核对。按[仓库目录约定](../../../k8s-server/src/main/resources/charts/components/README.md)将官方 Chart、依赖、来源与摘要入库到 `k8s-server/src/main/resources/charts/components/gpu-operator/<版本>/`。组件级 README 写安装策略、特殊路径、升级与迁移；版本 README 列硬件／OS／内核／Kubernetes／containerd 支持条件、默认驱动及实测组合。发布页展示该版本的说明和来源链接。[NVIDIA 26.7 支持矩阵](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/platform-support.html)
 - [x] **2.2 注册组件及健康探测**　在 [ComponentRecipeCatalog](../../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java) 注册固定 release、命名空间 `gpu-operator`、主 release 与 Chart 应用版本。在 [ClusterComponentCatalog](../../../platform-api/src/main/java/com/coding/platformapi/components/ClusterComponentCatalog.java) 注册 `gpu-operator`。以实际渲染得到的控制器 Deployment 名称／镜像判定安装存在性；区分存在、就绪和版本。分别探测节点上报的 GPU 能力。
 - [x] **2.3 预检安装冲突和权限**　扩展 [ComponentInstallService](../../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java) 的只读预检。识别外部 Operator（含自定义命名空间）、独立插件和 NFD，检查节点运行时种类与版本、命名空间特权 Pod 策略等安装前提。探测范围不足返回未知与缺失权限；遇到同节点同资源的重复注册，提示复用已有能力或先迁移。沿用平台已有外部安装保护。
-- [x] **2.4 提供驱动及 Toolkit 安装选项**　在 [ClusterComponentsPanel](../../../platform-web/src/components/cluster/ClusterComponentsPanel.vue) 通过现有可编辑字段接入 driver、Toolkit、NFD 和运行时路径。已运行 NFD 时写入 `nfd.enabled=false`。明确每项是集群配置或节点现状，显示 Toolkit 可能写配置和触发重载。运行时非标准路径使用管理员确认的 config/socket 值。升级和重试沿用上次成功的显式策略，避免默认值重新开启外部维护项。
+- [x] **2.4 提供驱动及 Toolkit 安装选项**　在 [ClusterComponentsPanel](../../../platform-web/src/components/cluster/ClusterComponentsPanel.vue) 通过现有可编辑字段接入 driver、Toolkit、NFD 和运行时路径。仅复用外部 NFD 时写入 `nfd.enabled=false`。当前 release 随附的 NFD 需保持开启，直到完成发现服务迁移。明确每项是集群配置或节点现状，显示 Toolkit 可能写配置和触发重载。运行时非标准路径使用管理员确认的 config/socket 值。升级和重试沿用上次成功的显式策略，避免默认值重新开启外部维护项。
 - [ ] **2.5 验证消费级与预装节点策略**　在安装预检中允许 GeForce 消费级显卡接入同一套 Operator。已装可用驱动的消费级节点默认建议复用宿主机驱动，Device Plugin 交给 Operator；Toolkit 按镜像基线选择。用 4090 与 A100 共存的集群测试，确认「官方矩阵未列出」允许继续，且复用策略不会意外关闭其他池的驱动管理。
 - [ ] **2.6 验证重试及无卡集群**　扩展 `ComponentRecipeCatalogTest`、`ClusterComponentCatalogTest`、`ComponentInstallServiceTest` 与 `ChartBundleTest`。覆盖新装、外部安装、只有独立插件、自定义命名空间、无权限、安装失败重试和保留显式关闭项。核对 `helm template` 渲染及 dry-run 结果；纯 CPU 测试集群能展示控制器状态和零个已发现 GPU 节点。
 
@@ -53,7 +53,16 @@
 
 **实施记录（2026-12-10）**　集群管理员在「集群详情 → 集群组件 → NVIDIA GPU Operator」可查看预检、安装、编辑、升级与操作记录。平台 release 为 `platform-gpu-operator`，命名空间为 `gpu-operator`。安装会复查外部 Operator、独立设备插件和 NFD 的归属。点击「记录复用」只保存观测证据，外部发布继续由原维护方升级。已确认预装的驱动和 Toolkit 可按节点基线复用，混合池保留其他节点的部署策略。新装默认选择平台 Harbor，旧版本升级沿用已保存的来源。[组件安装与迁移](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md) · [版本与兼容性](../../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md)
 
-**混合节点验证（2026-12-13）**　WSL2 的 RTX 5090 D 已通过 Operator CUDA 验证器并上报一张整卡。仅该节点跳过 Linux 驱动和 Toolkit。集群两个开关均已开启，三台普通 Docker 节点经 NFD 盘点无 GPU。扩容前按[镜像同步步骤](../../development/image-registry.md#同步-nvidia-gpu-operator)使用 `--gpu-operator --gpu-full` 补齐镜像，并验证新增 Linux GPU 节点自动部署及平台独立 CUDA 验收。
+**混合节点验证（2026-12-13）**　测试集群已恢复驱动和 Toolkit 自动部署，随附 NFD 保持开启。WSL2 上报一张 RTX 5090 D，单独跳过驱动和 Toolkit。三台 Docker 节点经 NFD 盘点无卡。详见[版本实测与待验项](../../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md#测试集群现场记录)。
+
+**按场景执行扩容**
+
+| 场景 | 入群前 | 入群后核对 |
+|---|---|---|
+| 新增标准 Linux GPU 节点 | 根据[节点策略](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#选择安装策略)核对驱动覆盖范围、OS 和运行时。采用 Harbor 时按[镜像同步步骤](../../development/image-registry.md#同步-nvidia-gpu-operator)运行 `--gpu-operator --gpu-full --trigger` 和 `--verify`，确保目标 OS 镜像可拉取。 | NFD 发现硬件，驱动、Toolkit 和 Device Plugin 按预期部署。检查整卡资源、普通容器和平台 CUDA Job。 |
+| 新增预装节点 | 明确驱动和 Toolkit 各自的维护方。按节点设置对应跳过标签，保留其他池的部署开关。 | 核对宿主机证据与组件 Pod，确保没有重复部署。 |
+| 新增 WSL 测试节点 | 发布新版 `platform-web` 后重新下载扩容包。控制机预览和 `--apply` 都检查内核。确认两个跳过标签已合入首次注册参数，再按包内步骤执行 `facts.yml` 和 `scale.yml`。 | 确认没有 Linux 驱动和 Toolkit Pod。单独核验 Windows 驱动、WSL 运行时与真实显卡，按[WSL 操作步骤](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#wsl-与-linux-gpu-混合测试)处理发现与验收。 |
+| 新增普通 CPU 节点 | 保留原 kubelet 参数，无需 GPU 配置。 | NFD 可以运行，不应出现该节点的 GPU 资源。报告不完整时继续显示待发现。 |
 
 2.5 和 2.6 已完成本地验证。节点快照覆盖混合 RTX 4090/A100、全池预装、混合 Toolkit、纯 CPU 和读取权限不足。实际 Helm CLI 已验证安装渲染、客户端 dry-run 与升级钩子。仍需在指定非生产集群取得已有外部组件复用的现场操作记录，并核对节点实际就绪情况。节点池 CUDA 计算验收在阶段 3 执行。
 
@@ -79,7 +88,7 @@
 
 需要跨节点复用结果时，运维在 `platform.node-restriction.kubernetes.io/` 前缀下维护 `gpu-pool` 和已核实的 `gpu-runtime-baseline`；使用专门 RuntimeClass 时再填 `gpu-runtime-class`。宿主机维护 Toolkit 时可提供 `gpu-toolkit-owner=host` 与 `gpu-toolkit-version`。多卡节点通过已核实的 `gpu-single-spec=true` 表示所有设备属于同一规格。缺少关键版本或同规格证据时，结果仅归属于受测节点。已有业务节点的配置或驱动变化会生成新的验收分组。
 
-现场验收仍待接入目标 GPU 集群；模拟测试结果不会写入业务集群的验收历史。
+**现场进度（2026-12-13）**　测试集群已接入。Operator 的 CUDA 验证器成功，平台首次申请一张卡的独立验收 Job 超时并记为 `BLOCKED`。确认目标环境已发布包含 `1705dff6` 修复的 `k8s-server` 后，在「集群组件 → CUDA 验收」重测。记录 Job UID、实际节点、设备 UUID、镜像摘要和计算结果，确认整卡释放后再更新试点结论。
 
 ## 阶段 4　命名空间分规格配额执行
 
@@ -169,7 +178,7 @@
 
 **阶段六验证记录（2026-12-11）**　后端 clean 构建通过本阶段及相关回归 346 项，前端规格与资源往返测试 7 项通过，Vue 类型检查和生产构建通过。Helm 4.2.0 渲染并解析了灰度 Deployment 的 4090 通用键和 StatefulSet 的 A100 独立键。Edge 使用模拟 API 验证了工作负载保存时保留自定义资源、应用每副本两卡、灰度对话框提交获批型号、预览失败原文，以及创建失败、调度失败和权限不足的展示。本地 Kubernetes API 夹具覆盖了同名对象重建、滚动更新期间同清单重试及另一规格灰度。扩大回归时，两项旧的工作负载可观测性权限测试因基线已缺少其引用的历史 SQL 文件而失败，未计入上述 346 项。
 
-**待现场验收（6.9）**　在试点集群部署两个各空闲一张卡的合格节点，比较单 Pod 两卡和双副本各一卡的预览与调度结果。再分别触发配额拒绝、硬污点和容器启动失败，核对事件对象、发生时间与原文。当前记录仅涵盖本地模拟与模板渲染，尚未在真实集群运行 GPU Pod 或执行已有平台数据库的 MySQL 版本升级。
+**待现场验收（6.9）**　在试点集群部署两个各空闲一张卡的合格节点，比较单 Pod 两卡和双副本各一卡的预览与调度结果。再分别触发配额拒绝、硬污点和容器启动失败，核对事件对象、发生时间与原文。当前阶段的租户工作负载和应用发布仅完成模拟与模板渲染。Operator 验证器的成功结果不覆盖这些发布路径。已有平台数据库的 MySQL 版本升级需另行核实。
 
 ## 阶段 7　首次上线、真卡试点与回退
 
@@ -177,7 +186,7 @@ GPU 管理是平台首次上线的功能。首批命名空间从零按规格申�
 
 **前置条件**　准备非生产集群、试点命名空间和至少一台 GPU 节点。已有平台数据库按前述版本升级脚本增加表和权限，新装平台使用安装脚本。
 
-- [ ] **7.1 接入首个节点池**　记录试点节点接入前的驱动、Toolkit 和 containerd 配置。在组件中心预检并选择安装或复用策略，核对节点上报的型号、单卡显存和整卡数。记录代表节点的 CUDA 验收结果，官方支持情况单独展示。
+- [ ] **7.1 接入首个节点池**　WSL 测试节点已上报整卡，平台独立验收仍受阻，标准 Linux GPU 节点的自动接管待验证。记录试点节点接入前的驱动、Toolkit 和 containerd 配置。在组件中心预检并选择安装或复用策略，核对节点上报的型号、单卡显存和整卡数。记录代表节点的 CUDA 验收结果，官方支持情况单独展示。
 - [ ] **7.2 验证首次申请和发布**　在试点命名空间按具体规格首次申请整卡。批准并确认额度生效后，通过工作负载、应用普通发布和灰度发布验证实际分配、超额拒绝与调度提示。释放测试 Pod 后核对对应规格的用量和余额。
 - [ ] **7.3 演练试点回退**　暂停试点发布，清理试点工作负载，确认卡已释放。按试点前记录回退本次更改的组件和宿主机配置，验证普通容器可启动。重新接入后复测设备注册和 CUDA 计算。
 

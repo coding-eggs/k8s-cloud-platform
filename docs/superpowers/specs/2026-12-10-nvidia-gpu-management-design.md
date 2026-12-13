@@ -25,16 +25,19 @@
 
 ## 三、安装与管理责任
 
+**混合节点池以集群开关决定新增节点的默认行为，以节点标签表达例外。** 整卡方案保持 Device Plugin 开启，MIG 策略为 `none`，关闭 MIG Manager。需要接管后续 Linux GPU 节点时，集群保留 `driver.enabled=true` 和 `toolkit.enabled=true`。个别节点复用宿主机组件时，只跳过对应组件，继续保留设备注册、特征发现和监控。详见[节点与运行时处理表](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#选择安装策略)。
+
 集群安装一次 Operator。Node Feature Discovery（NFD）发现硬件后，Operator 按 NVIDIA PCI 标签选择节点；驱动让内核识别 GPU，Toolkit 让 containerd 能向容器注入设备，Device Plugin 向 kubelet 注册可分配资源。纯 CPU 节点可以运行硬件发现 Pod，驱动、Toolkit 和 GPU 插件只部署到符合条件的 GPU 节点。以后加入符合条件的 GPU 节点，已有策略自动生效。[NVIDIA 26.7 安装与节点选择](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/getting-started.html)
 
 | 节点或集群现状 | 安装选择 | 安装后责任 |
 |---|---|---|
 | 新 GPU 节点，containerd 已可供 kubelet 使用 | 启用 driver、toolkit 和 Device Plugin | Operator 维护 GPU 驱动、Toolkit、插件及 GPU 注入配置；节点运维维护 containerd 服务和版本。 |
-| 已有可用驱动，新旧节点混合 | 保留 driver 检测。默认 driver Pod 初始化阶段可逐节点识别预装驱动并跳过 | 识别到的驱动继续由宿主机维护，其余符合条件的节点由 Operator 部署驱动。 |
+| Linux 已有可用驱动，新旧节点混合 | 保留驱动检测，驱动 Pod 初始化时可识别预装驱动。确定由宿主机长期维护时，提前给该节点设置 `nvidia.com/gpu.deploy.driver=false` | 预装驱动由节点维护方升级，其余符合条件的节点由 Operator 部署。 |
+| 部分 Linux 节点已配置宿主机 Toolkit | 保持集群 Toolkit 自动配置开启，在预装节点设置 `nvidia.com/gpu.deploy.container-toolkit=false` | 运维核实预装节点的运行时注入。平台发现外部 Toolkit 且未设置跳过标签时阻止自动配置。 |
 | GeForce 节点池已有可用驱动 | 优先复用宿主机驱动，Operator 维护 Device Plugin。按节点镜像是否已配置 GPU 注入选择 Toolkit 维护方 | 节点运维负责预装驱动升级。与其他 GPU 池共用 Operator 时沿用逐节点策略，集群级开关的影响范围须在安装页显示。 |
 | WSL2 测试节点与普通 Linux GPU 池共存 | 保持集群级驱动、Toolkit 开关开启。新增工作节点扩容包识别 WSL，仅给 WSL 的 kubelet 首次注册参数添加 `nvidia.com/gpu.deploy.driver=false` 和 `nvidia.com/gpu.deploy.container-toolkit=false` | Windows 负责驱动，WSL 维护本机 Toolkit 和运行时。Operator 继续管理设备插件，并接管后续符合基线的新 Linux GPU 节点。 |
-| 所有目标节点统一预装驱动 | `driver.enabled=false`，按实际情况选择 Toolkit | 该开关对整套安装生效。新增节点也要按同一约定提供驱动。 |
-| 驱动、Toolkit、GPU 运行时配置均由节点镜像提供 | 验证版本对应的运行时注入前提后，设置 `driver.enabled=false`、`toolkit.enabled=false` | 继续复用节点侧软件，Operator 负责启用的集群组件。 |
+| 所有目标节点及未来新增节点统一预装驱动 | `driver.enabled=false`，按实际情况选择 Toolkit | 该开关对整套安装生效。新增节点也要按同一约定提供驱动。 |
+| 当前及新增节点的驱动、Toolkit 和 GPU 运行时配置均由镜像提供 | 验证版本对应的运行时注入前提后，设置 `driver.enabled=false`、`toolkit.enabled=false` | 继续复用节点侧软件，Operator 负责启用的集群组件。 |
 | 云厂商或外部团队已部署 Operator 或独立 Device Plugin | 探测并显示来源。确认分规格计量能力后开放租户申请；拟迁移时先处理重复插件和资源注册冲突 | 组件中心沿用外部安装保护；管理员可分别查看现有设备能力和组件归属。 |
 
 Toolkit 运行时预检优先使用具有 GPU 证据的节点，剔除无卡节点和明确跳过 Toolkit 的节点。若当前 GPU 节点都已跳过，允许保持开启并沿用 Chart 默认配置。若 Operator 会为 CRI-O 目标选错 containerd 运行时，则保留宿主机维护策略。组件页分别展示跳过范围与实际就绪状态。
@@ -60,11 +63,13 @@ Toolkit 运行时预检优先使用具有 GPU 证据的节点，剔除无卡节�
 
 一个集群可用一套兼容的 Operator 管理多种卡。若同一驱动分支覆盖所有型号，使用统一配置；若不同池确需不同驱动，优先在安装前确定是否使用当前版本支持的 `NVIDIADriver` CR，给不同驱动设置互不重叠的节点选择器。默认 ClusterPolicy 驱动容器方案还需满足目标 GPU 工作节点的 OS 版本条件。已运行的集群切换驱动管理模式时，按具体版本的迁移支持单独处理。[驱动 CR 与节点选择](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/gpu-driver-configuration.html)
 
-安装前只读检查 NFD、已有 Operator/Device Plugin、节点标签、运行时版本及权限。已确认现有 NFD 时复用；未安装 NFD 或缺少权限时，硬件发现结果显示「待发现」或「未知」。集群页并列报告控制器健康、发现的 GPU 节点数、已上报整卡的节点数和 CUDA 验证结果。例如「Operator 正常，发现 0 个 GPU 节点」是可接受状态；「发现 2 个 GPU 节点，仅 1 个上报资源」应定位到另一个节点并列出驱动、Toolkit、插件状态。安装记录、调度能力和验证时间各自保留。
+安装前只读检查 NFD、已有 Operator/Device Plugin、节点标签、运行时版本及权限。已确认外部 NFD 时复用。随平台安装的 NFD 继续由原 release 维护，两种来源并存时先处理冲突。未安装 NFD 或缺少权限时，硬件发现结果显示「待发现」或「未知」。集群页并列报告控制器健康、发现的 GPU 节点数、已上报整卡的节点数和 CUDA 验证结果。例如「Operator 正常，发现 0 个 GPU 节点」是可接受状态；「发现 2 个 GPU 节点，仅 1 个上报资源」应定位到另一个节点并列出驱动、Toolkit、插件状态。安装记录、调度能力和验证时间各自保留。
 
 外部安装可能使用自定义命名空间。存在性检查覆盖管理员获授权查询的命名空间；范围不完整时展示探测范围和未知项，避免以默认命名空间内没有 Deployment 为由重复安装。
 
 ### 节点池自动验收
+
+控制器就绪、节点上报整卡、Operator CUDA 验证器成功、平台独立验收 Job 通过分别记录。前三项不能替代最后一项。即使 Operator 管理的驱动和 Toolkit 就绪节点数都为零，全部按标签跳过的宿主机仍可能正常上报设备。管理员按[现场记录](../../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md#测试集群现场记录)核对各项证据。
 
 1. **触发与范围。** 节点池首次上报整卡，或驱动、Operator 升级后自动验收。每个集群内按节点池、GPU 型号与架构、实际驱动版本、Operator 版本、Toolkit／Device Plugin 版本及运行时配置基线分组。不同配置各选一个代表节点；同配置新增节点可引用本池记录，并显示「代表节点验证」及其范围。关键配置未知时只记录已测节点。单节点混装多种卡时，样本仅覆盖测试容器实际获得的型号。
 2. **执行。** 从组内选择 Ready、可调度且有空闲整卡的节点。测试 Job 通过硬节点选择条件限定代表节点，经默认调度器在平台验收命名空间申请一张该规格的实际设备资源。它运行与目标架构和驱动兼容的固定摘要镜像，执行一次小规模 CUDA 运算并核对结果。测试用卡计入占用；池内无空卡时显示「等待空闲 GPU」，资源释放后再试，禁止抢占业务。

@@ -31,7 +31,6 @@ Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`�
 | 复用驱动、Toolkit、NFD | 将三项全局开关设为 false 后，渲染 17 个对象（含 5 个 GPU CRD），ClusterPolicy 保留 `devicePlugin.enabled=true`。 |
 | 自定义 containerd 路径 | 两个绝对路径作为 `CONTAINERD_CONFIG` 和 `CONTAINERD_SOCKET` 出现在 `ClusterPolicy.spec.toolkit.env`。 |
 | 升级模板 | 默认 pre-upgrade Job `gpu-operator-upgrade-crd` 处理 ClusterPolicy、NVIDIADriver、GPUCluster CRD，启用 NFD 时也处理其 CRD。 |
-| 2026-12-13 WSL2 测试节点 | GeForce RTX 5090 D 使用 Windows 驱动 621.47、WSL 本机 Toolkit 和 containerd 2.2.1。手动补充发现标签后，Device Plugin 上报 1 张整卡，Operator CUDA 验证器通过。恢复集群驱动与 Toolkit 开关后，WSL 的两项跳过标签仍生效。平台独立整卡验收和新增 Linux GPU 节点的驱动自动安装尚待实机验证。 |
 
 在本版本目录可复现默认渲染与客户端安装演练。自定义值也可传给这两条命令。
 
@@ -39,5 +38,24 @@ Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`�
 helm template platform-gpu-operator ./chart -n gpu-operator --kube-version 1.35.0 --include-crds
 helm install platform-gpu-operator ./chart -n gpu-operator --dry-run=client
 ```
+
+## 测试集群现场记录
+
+**2026-12-13 复核。** 平台管理的 `v26.7.3` 控制器就绪 1/1，使用平台 Harbor。当前整卡方案的驱动、Toolkit、随附 NFD 和 Device Plugin 均已启用，MIG 策略为 `none`，MIG Manager 关闭。以下结果仅覆盖本次测试环境。
+
+| 检查项 | 实际观察 | 结论 |
+|---|---|---|
+| 普通节点 | 三台 Docker 29.8.1 节点经 NFD 盘点无 GPU | 保留现有运行时。未验证 Docker GPU 节点。 |
+| WSL2 测试节点 | `gpu-node1` 运行 containerd 2.2.1，复用 Windows 驱动 621.47 和 WSL 本机 Toolkit。两个跳过标签都是 `false`，未下发驱动或 Toolkit Pod。 | 集群开关保持开启。Operator 驱动和 Toolkit 就绪节点数均为 0，符合逐节点跳过策略。 |
+| 发现与上报 | WSL 经核验后手动补充发现标签。NFD、GFD、Device Plugin v0.20.2、DCGM Exporter 和 Operator Validator 在运行。 | 发现 1 台，已上报 1 台。Exporter 的运行状态不代表监控采样已经验收。 |
+| 设备容量 | GeForce RTX 5090 D，标称档位由管理员确认是 32 GB，节点报告 32607 MiB。整卡资源 `nvidia.com/gpu` 可分配 1，已申请 0，剩余 1。 | 数量为复核时的快照。该组合的测试结果不扩展到其他卡型，也不改变官方支持矩阵。 |
+| Operator 自带 CUDA 验证器 | Pod 为 `Succeeded` | 该节点已通过 Operator 的 CUDA 检查。 |
+| 平台独立整卡验收 | 首次申请 1 张卡的 Job 记录为 `BLOCKED`，事件为 `DeadlineExceeded`。节点盘点的 CUDA 字段为 `NOT_RUN`。 | 尚无平台验收通过记录。修复版发布后重新验收并归档计算证据。 |
+
+**现场与分支版本差异。** 复核时测试环境预检仍显示 `CONTAINERD`。分支中的新策略会排除已跳过 Toolkit 的 WSL 节点，此时没有待配置目标，应显示 `AUTO`，不填写 containerd 路径。发布新版后应核对该变化及两个集群开关的保存值。
+
+**扩容包验证范围。** 用本机 WSL2 的实际内核和 WSLInterop 标识完成探测，并用临时 YAML、INI inventory 和 Kubespray v2.32.0 模板验证两个标签进入 WSL 的 kubelet 首次注册参数，普通 Linux 样例保留原配置。现有 WSL 节点未重新入群。跨主机 SSH 扩容和新增标准 Linux GPU 节点的驱动、Toolkit 自动部署仍待实机验证。
+
+**镜像准备。** 复核时按 `--gpu-operator --gpu-full` 检查 9 个锁定镜像，基础 4 项、Toolkit 和 Driver Manager 已齐，缺少驱动 `595.91.07` 的 Ubuntu 22.04、24.04、26.04 标签。扩容时按[镜像来源与检查步骤](../README.md#镜像来源)重新核对实际仓库。平台独立 CUDA 验收镜像另行准备。
 
 [集群安装策略、特殊路径与升级步骤](../README.md)
