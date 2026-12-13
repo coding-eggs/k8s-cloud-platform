@@ -22,6 +22,7 @@ const props = defineProps<{
   replicas?: number
 }>()
 
+const minimumGpuGb = ref<number>()
 const selected = ref<ApprovedGpuSpec | null>(null)
 function selectGpu(id: string) {
   if (id) {
@@ -77,15 +78,22 @@ const problem = computed(() => {
     <AppQuantityInput v-model="form.memoryLimit" kind="memory" :disabled="disabled" placeholder="如 512，留空不设" />
     <div v-if="problem" class="app-resf__err">{{ problem }}</div>
   </el-form-item>
+  <el-form-item label="最低单卡显存">
+    <el-input-number v-model="minimumGpuGb" class="app-resf__number" :min="0" :controls="false"
+                     :disabled="disabled" placeholder="留空不限" aria-label="最低单卡显存 GB" />
+    <span class="app-resf__unit">GB</span>
+  </el-form-item>
   <el-form-item label="整卡 GPU 规格">
-    <GpuSpecPicker :model-value="form.gpuSpecId" :disabled="disabled" :tenant-id="ctx.tenantId"
+    <GpuSpecPicker :model-value="form.gpuSpecId" :minimum-gb="minimumGpuGb ?? 0"
+                   :disabled="disabled" :tenant-id="ctx.tenantId"
                    :cluster-id="ctx.clusterId" :namespace="ctx.namespace" :pod-template="gpuPreview.template"
                    :kind="form.persistenceEnabled ? 'statefulset' : 'deployment'" :replicas="replicas ?? form.replicas ?? 1"
                    @update:model-value="selectGpu" @resolved="selected = $event" />
     <div v-if="gpuPreview.error" class="app-resf__err">{{ gpuPreview.error }}</div>
   </el-form-item>
-  <el-form-item v-if="form.gpuSpecId" label="每副本 GPU 张数">
-    <el-input-number v-model="form.gpuCards" :step="1" :disabled="disabled" />
+  <el-form-item v-if="form.gpuSpecId" label="每副本卡数">
+    <el-input-number v-model="form.gpuCards" class="app-resf__number" :step="1" :disabled="disabled" />
+    <span class="app-resf__unit">张</span>
     <div v-if="gpuCardsProblem(form)" class="app-resf__err">{{ gpuCardsProblem(form) }}</div>
   </el-form-item>
   <el-form-item label="启动命令"><StringListEditor v-model="form.command" :disabled="disabled" placeholder="一个参数，如 sh；留空则用镜像默认" /></el-form-item>
@@ -99,6 +107,8 @@ const problem = computed(() => {
   </el-form-item>
 </template>
 
-<style>
+<style scoped>
+.app-resf__number { width: 180px; }
+.app-resf__unit { margin-left: 8px; color: var(--el-text-color-regular); font-size: 13px; }
 .app-resf__err { width: 100%; margin-top: 6px; color: var(--el-color-danger); font-size: 12px; }
 </style>

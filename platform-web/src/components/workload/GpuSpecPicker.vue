@@ -8,6 +8,8 @@ const props = defineProps<{
   tenantId?: string | null; clusterId?: string | null; namespace?: string | null
   modelValue?: string | null; disabled?: boolean; podTemplate?: PodTemplate | null; replicas?: number | null
   kind?: string
+  /** 外层表单提供显存筛选值时，隐藏内置筛选框。 */
+  minimumGb?: number
 }>()
 const emit = defineEmits<{
   'update:modelValue': [specId: string]
@@ -24,7 +26,7 @@ const previewError = ref('')
 const scope = computed(() => props.tenantId && props.clusterId && props.namespace
   ? { tenantId: props.tenantId, clusterId: props.clusterId, namespace: props.namespace } : null)
 const selected = computed(() => options.value.find(o => o.specId === props.modelValue) ?? null)
-const filtered = computed(() => options.value.filter(o => o.nominalGb >= (minimum.value ?? 0)))
+const filtered = computed(() => options.value.filter(o => o.nominalGb >= (props.minimumGb ?? minimum.value ?? 0)))
 const retry = ref(0)
 watch([scope, retry], async ([current], _, cleanup) => {
   let active = true
@@ -93,7 +95,7 @@ const quotaShort = computed(() => {
 <template>
   <div class="gpu-picker">
     <div class="gpu-fields">
-      <label>最低单卡显存
+      <label v-if="minimumGb == null">最低单卡显存
         <el-input-number v-model="minimum" aria-label="最低单卡显存 GB" :min="0" :controls="false" placeholder="GB" />
       </label>
       <el-select :model-value="modelValue || undefined" clearable filterable :disabled="disabled" :loading="loading"
