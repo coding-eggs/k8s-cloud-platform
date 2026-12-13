@@ -178,7 +178,8 @@ public class GpuValidationJobs {
                 .withPreemptionPolicy("Never").withRestartPolicy("Never").withAutomountServiceAccountToken(false)
                 .withRuntimeClassName(req.getRuntimeClassName()).withNodeSelector(selectors).withAffinity(affinity)
                 .withTerminationGracePeriodSeconds(5L)
-                .withNewSecurityContext().withRunAsNonRoot(true).withRunAsGroup(65532L).withFsGroup(65532L)
+                // containerd 创建 Pod 沙箱时要求 runAsGroup 与 runAsUser 同时出现在 Pod 级别。
+                .withNewSecurityContext().withRunAsNonRoot(true).withRunAsUser(65532L).withRunAsGroup(65532L).withFsGroup(65532L)
                 .withNewSeccompProfile().withType("RuntimeDefault").endSeccompProfile().endSecurityContext()
                 .addNewToleration().withKey("nvidia.com/gpu").withOperator("Exists").endToleration()
                 .addNewVolume().withName("scratch").withNewEmptyDir().withSizeLimit(new Quantity("256Mi"))
@@ -200,6 +201,9 @@ public class GpuValidationJobs {
                 || !present(req.getNodeName()) || !req.getNodeName().equals(job.getMetadata().getAnnotations().get(TARGET)))
             return null;
         var desired = build(req,arch).getSpec();
+        // 旧 Job 仅容器设置了 UID。重建其精确模板以便归档和清理，其余字段仍须完全匹配。
+        if (templateSpec.getSecurityContext() != null && templateSpec.getSecurityContext().getRunAsUser() == null)
+            desired.getTemplate().getSpec().getSecurityContext().setRunAsUser(null);
         if (!Objects.equals(desired.getActiveDeadlineSeconds(),job.getSpec().getActiveDeadlineSeconds())
                 || !Objects.equals(0,job.getSpec().getBackoffLimit()) || !Objects.equals(1,job.getSpec().getParallelism())
                 || !Objects.equals(1,job.getSpec().getCompletions()) || Boolean.TRUE.equals(job.getSpec().getSuspend())
@@ -235,6 +239,8 @@ public class GpuValidationJobs {
             if (present(r.getNodeName()) && !r.getNodeName().equals(req.getNodeName()))
                 return status(r, "BLOCKED", "实际调度节点与代表节点不符");
         }
+        if (desired.getSecurityContext().getRunAsUser() == null)
+            return status(r, "BLOCKED", "旧版验收 Job 缺少 Pod 级 runAsUser，请在清理完成后重新验收");
         var c = pod == null ? null : containerStatus(pod);
         var terminated = c == null || c.getState() == null ? null : c.getState().getTerminated();
         if (terminated != null && terminated.getFinishedAt() != null) r.setFinishedAt(terminated.getFinishedAt());

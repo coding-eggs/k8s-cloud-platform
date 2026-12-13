@@ -6,6 +6,8 @@ import io.fabric8.kubernetes.api.model.batch.v1.*;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -43,6 +45,10 @@ class GpuValidationJobsTest {
         assertThat(spec.getPreemptionPolicy()).isEqualTo("Never");
         assertThat(spec.getTolerations()).extracting(Toleration::getKey).containsOnly("nvidia.com/gpu");
         assertThat(spec.getAutomountServiceAccountToken()).isFalse();
+        assertThat(spec.getSecurityContext().getRunAsUser()).isEqualTo(65532L);
+        assertThat(spec.getSecurityContext().getRunAsGroup()).isEqualTo(65532L);
+        assertThat(spec.getSecurityContext().getFsGroup()).isEqualTo(65532L);
+        assertThat(c.getSecurityContext().getRunAsUser()).isEqualTo(spec.getSecurityContext().getRunAsUser());
         assertThat(c.getSecurityContext().getAllowPrivilegeEscalation()).isFalse();
         assertThat(c.getResources().getRequests().get("nvidia.com/gpu").getAmount()).isEqualTo("1");
         assertThat(c.getResources().getLimits().get("nvidia.com/gpu").getAmount()).isEqualTo("1");
@@ -77,6 +83,16 @@ class GpuValidationJobsTest {
         var evidence = "GPU-PROBE-V1\tGPU-9df84b01-0000-4111-9000-222222222222\tNVIDIA GeForce RTX 4090\t24000\t12040\t98176\t570.11";
         terminated.setMessage(evidence);
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
+        var legacyJob = new JobBuilder(job).build();
+        legacyJob.getSpec().getTemplate().getSpec().getSecurityContext().setRunAsUser(null);
+        var legacyPod = new PodBuilder(p).build();
+        legacyPod.getSpec().getSecurityContext().setRunAsUser(null);
+        var legacy = jobs.evaluate(r, legacyJob, legacyPod, null);
+        assertThat(legacy.getStatus()).isEqualTo("BLOCKED");
+        assertThat(legacy.getJobUid()).isEqualTo("uid-a");
+        assertThat(legacy.getPodName()).isEqualTo("pod-a");
+        assertThat(legacy.getComputation()).isNull();
+        assertThat(jobs.evaluate(r, job, legacyPod, null).getStatus()).isEqualTo("BLOCKED");
         var cs = p.getStatus().getContainerStatuses().getFirst();
         cs.setImageID("docker://sha256:0131784115794405cb36a8068a82d7aea0937196d1d6e844b9dd021252ccf7e4");
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
@@ -149,7 +165,9 @@ class GpuValidationJobsTest {
         assertThat(jobs.evaluate(req,job,pod,runtime).getStatus()).isEqualTo("BLOCKED");
     }
 
-    @Test void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion(boolean legacy) throws Exception {
         var req = request();
         var objects = new ConcurrentHashMap<String,HasMetadata>();
         var requests = new CopyOnWriteArrayList<String>();
@@ -208,6 +226,15 @@ class GpuValidationJobsTest {
             assertThat(deletion.get()).isNull();
             req.setJobUid(first.getJobUid());
             var ownedJob = (Job)objects.values().stream().filter(item -> item instanceof Job).findFirst().orElseThrow();
+            var security = ownedJob.getSpec().getTemplate().getSpec().getSecurityContext();
+            security.setRunAsUser(0L);
+            assertThat(jobs.observe(client,req).getJobUid()).isNull();
+            assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("BLOCKED");
+            assertThat(deletion.get()).isNull();
+            security.setRunAsUser(legacy ? null : 65532L);
+            var observed = jobs.observe(client, req);
+            assertThat(observed.getStatus()).isEqualTo(legacy ? "BLOCKED" : "PENDING");
+            assertThat(observed.getJobUid()).isEqualTo("uid-Job");
             ownedJob.getMetadata().getAnnotations().put("platform.coding.com/cuda-target","another-node");
             assertThat(jobs.observe(client,req).getJobUid()).isNull();
             assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("BLOCKED");
