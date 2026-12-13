@@ -273,6 +273,9 @@ public class ClusterComponentService {
     /** 把一份 values 快照里的平台输入 / 可编辑当前值填回状态（成功与失败记录共用） */
     private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile) {
         Map<String, Object> platform = platformOf(snapshot);
+        if ("gpu-operator".equals(s.getCode())) {
+            s.setImageSourceCurrent(GpuComponent.savedImageSource(platform).name());
+        }
         if (s.isPlatformAlerting() && platform.get("alertWebhookUrl") instanceof String url) {
             s.setAlertWebhookUrl(url);
         }

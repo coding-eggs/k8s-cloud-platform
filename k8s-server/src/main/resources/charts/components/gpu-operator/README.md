@@ -17,7 +17,11 @@
 
 这些 Helm 开关作用于整份 ClusterPolicy。节点是否已安装驱动或 Toolkit 需要核对宿主机或节点组件状态。基础发现使用 `feature.node.kubernetes.io/pci-10de.present=true`。安装后核对 ClusterPolicy、节点 Pod 和可分配资源，GPU 作业的 CUDA 结果另行记录。[NVIDIA 安装指南](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/getting-started.html)
 
-Operator 会按操作系统选择和组装驱动及其他组件的镜像地址，当前组件使用上游镜像源。安装前需确保目标节点可以拉取所选驱动、Toolkit、Device Plugin 及 NFD 镜像。
+## 镜像来源
+
+新装默认选择平台 Harbor。先按[同步步骤](../../../../../../../docs/development/image-registry.md#同步-nvidia-gpu-operator)准备[对应版本的镜像](v26.7.3/harbor-images.json)，并核对目标节点能从该仓库拉取镜像。编辑或升级沿用已保存的镜像来源，缺少来源记录的旧快照沿用官方源。若选择官方或集群未配置平台仓库，节点需要能访问 `nvcr.io`，使用随附 NFD 时还需访问 `registry.k8s.io` 及其重定向地址。
+
+平台通过 Helm values 覆盖各组件的 `repository` 及 `node-feature-discovery.image.repository`，保留上游 Chart 内容、镜像短名和版本。使用容器驱动时按目标节点 OS 准备驱动镜像，禁止给 WSL 部署 Linux 驱动。
 
 ## containerd 配置
 

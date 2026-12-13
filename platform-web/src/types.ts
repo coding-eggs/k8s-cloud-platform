@@ -1213,6 +1213,8 @@ export interface K8sComponentStatus {
    * 安装表单里不给这个选项 —— 判据在后端 `ImageMirroring`，前端不要自己按 code 判断。
    */
   imageMirroring?: boolean
+  /** GPU 组件上次使用的镜像来源 */
+  imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
   harborCurrent?: K8sHarborInstall | null
 }

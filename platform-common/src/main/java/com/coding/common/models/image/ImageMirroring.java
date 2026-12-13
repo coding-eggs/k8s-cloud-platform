@@ -15,14 +15,12 @@ import java.util.Set;
  * {@code helm --wait} 900s 超时 → 平台 {@code --rollback-on-failure} 把改动原样撤回。
  * 本质是自举问题：换 CNI 的镜像，得先有 CNI。
  *
- * <p>NVIDIA GPU Operator 按 OS 与内核动态拼接驱动镜像，通用镜像改写无法覆盖其节点组件。
- *
  * <p>Harbor 组件本身永远走官方是另一条规则（按组件 code 判断，见 {@code ComponentInstallService}）——
  * 那是镜像仓库自举，与这里按 chart 判的名单互不相干。
  */
 public final class ImageMirroring {
 
-    private static final Set<String> OFFICIAL_ONLY_CHARTS = Set.of("tigera-operator", "gpu-operator");
+    private static final Set<String> OFFICIAL_ONLY_CHARTS = Set.of("tigera-operator");
 
     private ImageMirroring() {
     }

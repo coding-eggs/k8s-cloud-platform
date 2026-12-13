@@ -821,9 +821,9 @@ public class ComponentRecipeCatalog {
 
     /** 可编辑字段的展示文案（key 是路径形式）；没有登记的 key 原样显示 */
     private static final Map<String, String> EDITABLE_LABELS = Map.ofEntries(
-            Map.entry("driver.enabled", "由 Operator 部署驱动（逐节点识别预装驱动）"),
-            Map.entry("toolkit.enabled", "由 Operator 配置 NVIDIA Container Toolkit"),
-            Map.entry("nfd.enabled", "安装随附的 Node Feature Discovery"),
+            Map.entry("driver.enabled", "由 Operator 部署驱动"),
+            Map.entry("toolkit.enabled", "由 Operator 配置 Toolkit"),
+            Map.entry("nfd.enabled", "安装节点特征发现（NFD）"),
             Map.entry("containerdConfig", "containerd 配置文件"),
             Map.entry("containerdSocket", "containerd socket"),
             Map.entry("prometheus.prometheusSpec.retention", "指标保留时长（如 15d）"),

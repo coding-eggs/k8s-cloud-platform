@@ -5,8 +5,7 @@
 
 ## 1. 这套东西是什么
 
-组件、中间件（含 Operator）用到的镜像**改从平台 Harbor 的 `platform` 项目拉**，而不是公网。
-表单里可选「平台 Harbor（默认）/ 官方」；切回官方 = 行为完全回到纳管之前。
+支持切换镜像来源的组件和中间件默认从平台 Harbor 拉取镜像。Harbor 默认以各上游主机名作为项目名。仅当集群配置了额外的项目前缀时，才在上游主机名前加上该前缀。表单选择「官方」可直接使用上游地址。
 
 ## 2. 涉及的地址与凭据
 
@@ -14,7 +13,7 @@
 |---|---|
 | Harbor 入口 | `https://harbor.ackcp.cloud`（DigiCert 证书，2027-01-25 到期） |
 | 镜像前缀 | `harbor.ackcp.cloud/<上游主机>/<仓库路径>:<tag>`（**一个上游一个项目**，项目名就是上游主机） |
-| 拉取 | **项目已设公开读**（匿名可 pull），节点不需要 imagePullSecret |
+| 拉取 | 公开读项目可匿名拉取，私有项目需给节点或工作负载配置拉取凭据 |
 | 推送 | Harbor 的复制规则（用管理凭据）；租户项目仍是私有 + 各自 robot |
 
 本集群 `platform` 项目 id=2，`public=true`（2026-10-28 已切）。
@@ -65,7 +64,99 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
    `dest_namespace = 上游主机`、`dest_namespace_replace_count = 0`、tag 过滤器 = 表里列的版本；
 4. `--trigger` 时立刻触发一次复制。
 
-**维护（加版本 / 加组件时）**：改脚本顶部的 `IMAGES` 表 —— 新增一行 `仓库:tag`，
+#### 同步 NVIDIA GPU Operator
+
+先在能访问 Harbor 的运维机上准备镜像，再到集群组件表单选择「平台 Harbor」。不需要 kubeconfig，也不读取节点和工作负载。脚本和组件镜像清单共用 [v26.7.3 镜像及多架构摘要](../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/harbor-images.json)。这份清单独立于 `--all`，版本随内置 Chart 一起维护。
+
+| 场景 | 参数 | 同步内容 |
+|---|---|---|
+| 当前 WSL 节点跳过驱动和 Toolkit 部署，集群尚无 NFD | `--gpu-operator` | Operator、Device Plugin、DCGM Exporter、NFD 共 4 个镜像。Validator 和 Helm 钩子复用 Operator，GFD 复用 Device Plugin |
+| 集群已有外部 NFD | 追加 `--gpu-external-nfd` | 跳过随附 NFD |
+| 由 Operator 安装 Toolkit | 追加 `--gpu-toolkit` | 增加 Container Toolkit |
+| 由 Operator 部署 Linux 驱动 | 追加 `--gpu-driver-os ubuntu24.04` | 增加 Driver Manager 和该系统的驱动。当前锁定 `ubuntu22.04`、`ubuntu24.04`、`ubuntu26.04`，混合节点池可重复传入 |
+| 集群设置了额外的项目路径 | 追加 `--gpu-project platform` | 仅当平台项目配置为 `platform` 时使用。默认保留按上游分项目的约定 |
+
+在仓库根目录用 Bash 执行。脚本从环境变量读取 `HARBOR_ADMIN_USER`（默认 `admin`）和 `HARBOR_ADMIN_PASSWORD`。只读检查需要目标项目的读取权限。原生复制需要配置项目、上游和复制规则的权限。
+
+```bash
+export HARBOR_URL=https://harbor.ackcp.cloud
+gpu=(python3 scripts/harbor-replication.py --gpu-operator)
+# 如果目标是由 OP 管理驱动和 Toolkit 的 Ubuntu 24.04 节点，取消下一行注释
+# gpu+=(--gpu-toolkit --gpu-driver-os ubuntu24.04)
+
+# 离线列出来源、目标和固定摘要
+"${gpu[@]}" --dry-run
+# 只读列出缺失项
+"${gpu[@]}" --trigger --dry-run
+# 串行同步缺失项并回读摘要
+"${gpu[@]}" --trigger
+# 独立核验，全部通过才返回 0
+"${gpu[@]}" --verify
+```
+
+省略 `--trigger` 只准备缺失项的复制规则。脚本先核对所有目标，再按准确的仓库和标签配置手动规则。已存在且摘要一致时跳过。预检时遇到 HTTP 401、403、网络异常或同名标签的摘要冲突会停止本次操作。默认落点为 `harbor.ackcp.cloud/nvcr.io/nvidia/gpu-operator:v26.7.3` 和 `harbor.ackcp.cloud/registry.k8s.io/nfd/node-feature-discovery:v0.20.1` 等。新建项目默认公开读，已有项目保留原可见性。私有项目需另行配置节点拉取凭据。
+
+**上游访问受限时**，若 Harbor 无法访问 NGC 或 Kubernetes 的镜像重定向地址，可在能访问上游和目标 Harbor 的运维机使用 Skopeo。先创建好目标项目，使用可推送账号登录。脚本从官方按摘要复制全部架构，仍需 Harbor API 的读取权限。
+
+```bash
+skopeo login harbor.ackcp.cloud
+"${gpu[@]}" --trigger --skopeo
+"${gpu[@]}" --verify
+```
+
+表单选「平台 Harbor」时，平台在 Helm 渲染前改写仓库前缀，涵盖 NFD 子 Chart、安装升级及卸载钩子、`ClusterPolicy` 的仓库字段。驱动版本仍是 `595.91.07`，由 Operator 根据目标系统拼接实际标签。选择「官方」或未配置平台仓库时使用原始上游。已配置的仓库缺少镜像时，节点不会自动切回上游。切源前应先核验镜像，已有集群的组件可能因修改镜像地址发生滚动更新。
+
+此清单覆盖平台的整卡模式。宿主机驱动、Linux 驱动安装时需要的 OS 软件包、独立的 CUDA 验收 Job 和用户工作负载镜像由各自的流程准备。WSL 节点跳过驱动和 Toolkit 部署后，仍需验证节点运行时和设备注册。
+
+#### 扩容前同步 Calico v3.30.3
+
+`coding-cluster` 当前的工作节点需要 `docker.io/calico/` 下的 `node`、`cni`、`pod2daemon-flexvol`、`csi` 和 `node-driver-registrar`。脚本用 `CALICO_WORKER_TAG` 和 `CALICO_WORKER_IMAGES` 固定这五个镜像的版本和多架构索引摘要。更换版本时要重新核对现有节点的容器、初始化容器及摘要。内置 Calico v3.33.0 的清单不同，不能直接套用。
+
+这个清单只在指定 `--calico` 时使用。原有 `--all` 范围不变。先在能访问 Harbor 的运维机执行离线预览或只读检查，公开项目允许匿名核验。
+
+```bash
+export HARBOR_URL=https://harbor.ackcp.cloud
+python3 scripts/harbor-replication.py --calico --dry-run
+python3 scripts/harbor-replication.py --calico --verify
+```
+
+**Harbor 可访问 Docker Hub 时**，按上文设置 `HARBOR_ADMIN_PASSWORD`，运行以下命令。省略 `--trigger` 只配置项目、上游和复制规则。沿用已有项目的可见性，缺少 `docker.io` 项目时会创建公开读项目。
+
+```bash
+python3 scripts/harbor-replication.py --calico --trigger
+```
+
+**Harbor 无法直连 Docker Hub 时**，也可以用装有 [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md) 的运维机中转。目标 `docker.io` 项目须已存在。用有推送权限的账号登录目标 Harbor，来源镜像站只用匿名访问。若目标项目为私有，另设 `HARBOR_ADMIN_USER` 和 `HARBOR_ADMIN_PASSWORD` 供脚本读取项目和摘要，该账号只需读取权限。脚本按固定摘要复制全部架构，保留目标路径，例如 `harbor.ackcp.cloud/docker.io/calico/node:v3.30.3`。这个方式不创建 Harbor 复制规则。
+
+```bash
+skopeo login harbor.ackcp.cloud
+python3 scripts/harbor-replication.py --calico --trigger --copy-from docker.m.daocloud.io
+```
+
+两种同步方式都按顺序只补缺失的标签，并在复制后重新读取 Harbor 摘要。已有标签摘要冲突时跳过该镜像并报错。只读核验或同步返回非零退出码时，请排查缺失、权限、网络及版本冲突，确认五项都通过再扩容。
+
+**新节点预拉**。同步镜像不会修改 Tigera Operator、Installation 或现有 DaemonSet，也不会让 kubelet 自动切换仓库。对使用默认 containerd 套接字、镜像策略为 `IfNotPresent` 的新节点，可在入群前用以下 Bash 命令从 Harbor 拉取，并补上工作负载引用的原始名称。节点需能解析 Harbor 域名并信任其证书。只在新节点执行，已有同名本地镜像时检查摘要，避免覆盖。
+
+```bash
+set -euo pipefail
+export HARBOR_URL=https://harbor.ackcp.cloud
+python3 scripts/harbor-replication.py --calico --verify
+python3 scripts/harbor-replication.py --calico --dry-run |
+while read -r original target digest; do
+  local_digest=$(sudo ctr -n k8s.io images ls | awk -v ref="$original" '$1 == ref {print $3}')
+  if [[ -n "$local_digest" ]]; then
+    [[ "$local_digest" == "$digest" ]] || { echo "本地镜像冲突 $original" >&2; exit 1; }
+    continue
+  fi
+  pinned="${target%:*}@$digest"
+  sudo crictl --runtime-endpoint unix:///run/containerd/containerd.sock --timeout 10m pull "$pinned"
+  sudo ctr -n k8s.io images tag "$pinned" "$original"
+done
+```
+
+#### 维护常规镜像清单
+
+加版本或组件时，在脚本顶部的 `IMAGES` 表新增一行 `仓库:tag`，
 或给已有仓库补一个 tag，然后重跑 `--all`；只会新增缺失的那条规则。
 
 ```python
@@ -116,6 +207,7 @@ Endpoint 地址：
 | quay.io | `https://quay.io` |
 | ghcr.io | `https://ghcr.io` |
 | registry.k8s.io | `https://registry.k8s.io` |
+| nvcr.io（仅 GPU 定向同步） | `https://nvcr.io` |
 | docker.elastic.co | `https://docker.elastic.co` |
 
 > `registry.istio.io` 不在列表里：Istio 1.31.3 起 chart 的 `hub` 改成 `docker.io/istio`
@@ -186,7 +278,7 @@ Endpoint 地址：
 > 原来的 `bitnami/*` 已 `manifest unknown`。这条覆盖写在
 > `MiddlewareOperatorCatalog` 里，复制规则要照着它配。
 
-> **calico 的工作负载镜像有意不纳管，固定走上游 quay.io。**
+> **内置 Calico v3.33.0 的部署地址固定走上游 quay.io。** 现有 v3.30.3 集群扩容可按 [扩容预拉步骤](#扩容前同步-calico-v3303) 单独同步 Docker Hub 镜像。
 >
 > 它们的镜像由 tigera-operator **运行时**决定（chart 里没有，`helm template` 看不到，
 > `kubectl get imagesets` 也是空的；v3.33.0 实际只有 `calico/calico`、`calico/node`、
@@ -395,4 +487,3 @@ platform-api / k8s-server / platform-web / platform-auth 的 Deployment 不在�
 >
 > 然后对文件里每一行取 `<项目>/<仓库>`（项目 = 第一段），逐个查 Harbor 的
 > `/api/v2.0/projects/{项目}/repositories` 里有没有。
-

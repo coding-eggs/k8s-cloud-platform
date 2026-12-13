@@ -2,6 +2,12 @@
 
 Chart 与应用版本均为 `v26.7.3`。内嵌 `node-feature-discovery 0.20.1`，可从本地目录渲染；实际安装所需容器镜像仍需由节点拉取。NGC 官方 Helm 索引与下载包的 SHA-256 均为 `506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7`。[NGC 版本页](https://catalog.ngc.nvidia.com/orgs/nvidia/-/helm-charts/gpu-operator/v26.7.3) · [包来源](provenance.yaml)
 
+## Harbor 镜像清单
+
+[harbor-images.json](harbor-images.json) 与原厂 `chart/` 同级，供同步脚本和平台镜像清单共同读取。基础组件锁定 Operator、Device Plugin、DCGM Exporter 和随附 NFD，额外按部署策略选取 Toolkit 与驱动。平台仅在选择 Harbor 时注入仓库地址。上游驱动按 OS 拼接标签，参见 [NVIDIA 私有仓库部署说明](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/install-gpu-operator-air-gapped.html)。
+
+升级 Chart 时同时更新脚本中的版本路径、精确镜像及多架构摘要，跑脚本测试和 `ChartImageRenderGuardTest`，核对控制器、NFD、ClusterPolicy 和 Helm 钩子在两种来源下的渲染结果。
+
 ## 支持条件
 
 | 项目 | v26.7 系列官方矩阵与本平台范围 |

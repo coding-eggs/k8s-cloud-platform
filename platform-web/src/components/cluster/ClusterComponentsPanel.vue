@@ -905,7 +905,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     seaweed,
     initialSeaweed: JSON.stringify(seaweed),
     showHarbor: !!row.harborRegistry,
-    imageSource: row.imageMirroring === false ? 'OFFICIAL' : 'PLATFORM',
+    imageSource: row.imageMirroring === false ? 'OFFICIAL' : (row.imageSourceCurrent ?? 'PLATFORM'),
     // 自举类组件（calico）固定官方：表单里不给「平台 Harbor」选项
     imageMirroring: row.imageMirroring !== false,
     harbor,
@@ -1721,7 +1721,7 @@ function copyImage(text: string): void {
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
             <div v-if="gpuHostToolkit && f.key === 'toolkit.enabled'" class="cc-form-hint">
-              {{ applyDialog.values[f.key] ? '请确认各目标节点已预装 Toolkit，再关闭此开关。' : '接入 GPU 节点前，请确认节点已安装 Toolkit 并配置好容器运行时。' }}
+              {{ applyDialog.values[f.key] ? '请确认各目标节点已预装 NVIDIA Container Toolkit，再关闭此开关。' : '接入 GPU 节点前，请确认已安装 NVIDIA Container Toolkit 并配置好容器运行时。' }}
             </div>
             <div v-else-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
@@ -1791,8 +1791,13 @@ function copyImage(text: string): void {
             <template v-if="applyDialog.showHarbor">
               Harbor 组件本身永远走官方（镜像不可能从自己拉）
             </template>
-            <template v-else-if="!applyDialog.imageMirroring">
-              {{ editingGpu ? 'GPU Operator 及其节点组件使用官方镜像。' : '该组件固定使用官方镜像。' }}
+            <template v-else-if="!applyDialog.imageMirroring">该组件固定使用官方镜像。</template>
+            <template v-else-if="editingGpu && applyDialog.imageSource === 'PLATFORM'">
+              请先同步 GPU Operator 和所选组件的镜像。由 Operator 部署驱动时，需按目标节点的操作系统同步驱动镜像。
+              未配置平台仓库时使用官方源。
+            </template>
+            <template v-else-if="editingGpu">
+              请确认节点能访问 <code>nvcr.io</code><span v-if="applyDialog.values['nfd.enabled']"> 和 <code>registry.k8s.io</code></span>。
             </template>
             <template v-else>
               平台 Harbor 会把该组件用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>

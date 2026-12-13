@@ -60,6 +60,26 @@ class ChartImageOverlayTest {
     }
 
     @Test
+    void gpuOperatorMirrorsOnlyRepositoryPrefixesAndTheBundledNfdImage() throws Exception {
+        Path chart = Path.of("src/main/resources/charts/components/gpu-operator/v26.7.3/chart");
+        String prefix = "harbor.example:8443/platform/";
+        Map<String, Object> overlay = ChartImageOverlay.of(chart, "harbor.example:8443", "platform");
+
+        for (String key : List.of("operator", "validator", "devicePlugin", "gfd")) {
+            assertThat(overlay.get(key)).as(key).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia"));
+        }
+        for (String key : List.of("toolkit", "dcgmExporter")) {
+            assertThat(overlay.get(key)).as(key).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia/k8s"));
+        }
+        assertThat(overlay.get("driver")).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia",
+                "manager", Map.of("repository", prefix + "nvcr.io/nvidia/cloud-native")));
+        assertThat(overlay.get("node-feature-discovery")).isEqualTo(Map.of("image", Map.of(
+                "repository", prefix + "registry.k8s.io/nfd/node-feature-discovery")));
+        assertThat(overlay).doesNotContainKey("nfd");
+        assertThat(ChartImageOverlay.of(chart, "", "")).isEmpty();
+    }
+
+    @Test
     void overlayIsEmptyWhenNothingLooksLikeAnImage() {
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("imagePullPolicy", "IfNotPresent");

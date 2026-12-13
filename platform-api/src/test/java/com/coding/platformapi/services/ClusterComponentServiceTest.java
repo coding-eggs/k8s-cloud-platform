@@ -8,6 +8,7 @@ import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.components.ClusterComponentCatalog;
 import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
+import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -80,6 +81,35 @@ class ClusterComponentServiceTest {
 
         assertThat(s.getState()).isEqualTo("NOT_INSTALLED");
         assertThat(s.getDetail()).contains("没有找到");
+    }
+
+    @Test
+    void gpuOperatorAllowsImageSourceSelectionWhileCalicoRemainsOfficialOnly() {
+        var rows = svc(List.of()).adminStatus("c1");
+
+        assertThat(find(rows, "gpu-operator").isImageMirroring()).isTrue();
+        assertThat(find(rows, "calico").isImageMirroring()).isFalse();
+    }
+
+    @Test
+    void gpuEditFormRestoresOfficialSelectionFromInstallSnapshot() {
+        var op = new PlatformComponentOperation();
+        op.setComponentCode("gpu-operator");
+        op.setStatus("SUCCESS");
+        op.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false}},
+                 "__platform":{"imageSource":"OFFICIAL"}}
+                """);
+        var ops = operationMapper();
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(op));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var svc = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache(), profileService(), new ComponentRecipeCatalog(), ops);
+
+        var gpu = find(svc.status("c1"), "gpu-operator");
+        assertThat(gpu.isImageMirroring()).isTrue();
+        assertThat(gpu.getImageSourceCurrent()).isEqualTo("OFFICIAL");
     }
 
     @Test

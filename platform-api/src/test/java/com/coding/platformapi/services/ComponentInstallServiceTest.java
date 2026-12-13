@@ -22,6 +22,10 @@ import com.coding.platformapi.models.TempoStorageConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -299,6 +303,7 @@ class ComponentInstallServiceTest {
         p.setReleaseOwnership("PLATFORM");
         p.setOperatorOwnership("PLATFORM");
         p.setNfdOwnership("EXTERNAL");
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
         var last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
                 {"platform-gpu-operator":{"driver":{"enabled":false},"toolkit":{"enabled":false},"nfd":{"enabled":false},
@@ -314,6 +319,8 @@ class ComponentInstallServiceTest {
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
             verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq(action), releases.capture());
+            // 旧版 GPU 快照没有镜像来源，升级和失败后重试都保留官方源。
+            assertThat(releases.getValue().getFirst().getImageRegistryHost()).isNull();
             var values = releases.getValue().getFirst().getValues();
             assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false));
             assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", false));
@@ -2115,6 +2122,78 @@ class ComponentInstallServiceTest {
             assertThat(s.getImageRegistryHost()).isEqualTo("harbor.ackcp.cloud");
             assertThat(s.getImageRegistryProject()).isEqualTo("platform");
         });
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "PLATFORM")
+    void newGpuInstallUsesConfiguredHarborByDefaultOrWhenSelected(String source) {
+        gpuPreflight();
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+
+        assertThat(capturedComponentSpecs("gpu-operator", source)).singleElement().satisfies(spec -> {
+            assertThat(spec.getReleaseName()).isEqualTo(GpuOperatorPolicy.RELEASE);
+            assertThat(spec.getImageRegistryHost()).isEqualTo(HARBOR_REGISTRY.host());
+            assertThat(spec.getImageRegistryProject()).isEqualTo(HARBOR_REGISTRY.project());
+        });
+    }
+
+    @Test
+    void gpuOfficialSourceBypassesConfiguredHarbor() {
+        gpuPreflight();
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+
+        assertThat(capturedComponentSpecs("gpu-operator", "OFFICIAL")).singleElement().satisfies(spec -> {
+            assertThat(spec.getImageRegistryHost()).isNull();
+            assertThat(spec.getImageRegistryProject()).isNull();
+        });
+        verify(imageRegistry, never()).resolve("c1");
+    }
+
+    @Test
+    void gpuInstallFallsBackToOfficialWhenHarborIsUnavailable() {
+        gpuPreflight();
+
+        assertThat(capturedComponentSpecs("gpu-operator", "PLATFORM")).singleElement().satisfies(spec -> {
+            assertThat(spec.getImageRegistryHost()).isNull();
+            assertThat(spec.getImageRegistryProject()).isNull();
+        });
+        verify(imageRegistry).resolve("c1");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "OFFICIAL,,OFFICIAL",
+            "PLATFORM,,PLATFORM",
+            "OFFICIAL,PLATFORM,PLATFORM",
+            "PLATFORM,OFFICIAL,OFFICIAL"
+    })
+    void gpuUpgradeKeepsPreviousImageSourceUnlessExplicitlyChanged(String previous, String requested, String expected) {
+        var p = gpuPreflight();
+        p.setReleaseOwnership("PLATFORM");
+        p.setOperatorOwnership("PLATFORM");
+        var last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false},"toolkit":{"enabled":false}},
+                 "__platform":{"imageSource":"%s"}}
+                """.formatted(previous));
+        when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last);
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var request = new ComponentApplyRequest("c1", "gpu-operator", "UPGRADE", null, Map.of());
+        request.setImageSource(requested);
+
+        service().apply(request, "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("UPGRADE"), specs.capture());
+        assertThat(specs.getValue()).singleElement().extracting(ReleaseInstallSpecDTO::getImageRegistryHost)
+                .isEqualTo("PLATFORM".equals(expected) ? HARBOR_REGISTRY.host() : null);
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        var snapshot = tools.jackson.databind.json.JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
+        assertThat(snapshot.path("__platform").path("imageSource").asString()).isEqualTo(expected);
     }
 
     @Test

@@ -1,12 +1,16 @@
 package com.coding.k8sserver.components;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -52,29 +56,11 @@ class ChartImageRenderGuardTest {
         for (Path chartDir : charts) {
             String name = CHARTS.relativize(chartDir).toString().replace('\\', '/');
             Map<String, Object> overlay = ChartImageOverlay.of(chartDir, HOST, "");
-            List<String> command = new ArrayList<>(List.of("helm", "template", "t",
-                    chartDir.toAbsolutePath().toString(),
-                    "--namespace", "t-check"));
-            if (!overlay.isEmpty()) {
-                Path file = Files.createTempFile("image-overlay", ".yaml");
-                Files.writeString(file, YAML.writeValueAsString(overlay));
-                command.add("-f");
-                command.add(file.toAbsolutePath().toString());
-            }
-
-            Process process = new ProcessBuilder(command).start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(process.waitFor(180, TimeUnit.SECONDS))
-                    .as("helm 渲染超时：" + name).isTrue();
-            assertThat(process.exitValue()).as("helm 渲染失败 %s：%s", name, stderr).isZero();
-
-            for (String line : stdout.split("\n")) {
-                Matcher m = IMAGE.matcher(line);
-                if (!m.matches()) {
-                    continue;
-                }
-                String image = m.group(1);
+            String stdout = render(chartDir, overlay);
+            var images = name.startsWith("components/gpu-operator/")
+                    ? gpuRender(stdout).images().values()
+                    : stdout.lines().map(IMAGE::matcher).filter(Matcher::matches).map(m -> m.group(1)).toList();
+            for (String image : images) {
                 if (image.startsWith("{") || image.contains("{{") || NOT_PULLED.contains(image)) {
                     continue;
                 }
@@ -105,6 +91,112 @@ class ChartImageRenderGuardTest {
         assertThat(problems).as("PLATFORM 模式下仍会从上游拉的镜像").isEmpty();
         assertThat(seen[0]).as("至少渲染出几十个镜像（防「一个都没匹配到」的假通过）")
                 .isGreaterThan(30);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "PLATFORM, true, true, true",
+            "PLATFORM, false, false, true",
+            "PLATFORM, true, false, false",
+            "OFFICIAL, false, true, true"
+    })
+    void gpuOperatorImagesFollowTheSelectedSource(String source, boolean driver, boolean toolkit, boolean nfd)
+            throws Exception {
+        assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染护栏");
+        Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
+        String host = "PLATFORM".equals(source) ? HOST : "";
+        String prefix = host.isEmpty() ? "" : host + "/";
+        Map<String, Object> values = ChartImageOverlay.merge(ChartImageOverlay.of(chart, host, ""), Map.of(
+                "driver", Map.of("enabled", driver), "toolkit", Map.of("enabled", toolkit),
+                "nfd", Map.of("enabled", nfd), "devicePlugin", Map.of("enabled", true),
+                "mig", Map.of("strategy", "none"), "migManager", Map.of("enabled", false),
+                "operator", Map.of("cleanupCRD", true)));
+        String output = render(chart, values, "--is-upgrade");
+        GpuRender result = gpuRender(output);
+        assertThat(result.policy().at("/driver/enabled").asBoolean()).isEqualTo(driver);
+        assertThat(result.policy().at("/toolkit/enabled").asBoolean()).isEqualTo(toolkit);
+        Map<String, String> refs = result.images();
+
+        String operator = prefix + "nvcr.io/nvidia/gpu-operator:v26.7.3";
+        String manager = prefix + "nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1";
+        String plugin = prefix + "nvcr.io/nvidia/k8s-device-plugin:v0.20.2";
+        assertThat(refs).containsEntry("gpu-operator/gpu-operator", operator)
+                .containsEntry("gpu-operator-upgrade-crd/upgrade-crd", operator)
+                .containsEntry("gpu-operator-cleanup-crd/cleanup-crd", operator)
+                .containsEntry("gpu-operator-cleanup-gpucluster/cleanup-gpucluster", operator)
+                .containsEntry("VALIDATOR_IMAGE", operator).containsEntry("DRIVER_MANAGER_IMAGE", manager)
+                .containsEntry("policy.validator", operator).containsEntry("policy.driver.manager", manager)
+                .containsEntry("policy.driver", prefix + "nvcr.io/nvidia/driver:595.91.07")
+                .containsEntry("policy.toolkit", prefix + "nvcr.io/nvidia/k8s/container-toolkit:v1.20.2")
+                .containsEntry("policy.devicePlugin", plugin).containsEntry("policy.gfd", plugin)
+                .containsEntry("policy.dcgmExporter", prefix + "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless");
+        for (String suffix : List.of("worker/worker", "master/master", "gc/gc", "prune/nfd-master")) {
+            String name = "t-node-feature-discovery-" + suffix;
+            if (nfd) {
+                assertThat(refs).containsEntry(name, prefix + "registry.k8s.io/nfd/node-feature-discovery:v0.20.1");
+            } else {
+                assertThat(refs).doesNotContainKey(name);
+            }
+        }
+        if (host.isEmpty()) assertThat(output).doesNotContain(HOST);
+    }
+
+    private record GpuRender(Map<String, String> images, JsonNode policy) {}
+
+    /** ClusterPolicy 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */
+    private static GpuRender gpuRender(String output) {
+        JsonNode policy = null;
+        Map<String, String> refs = new LinkedHashMap<>();
+        for (String doc : output.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            JsonNode resource = YAML.readTree(doc);
+            if ("ClusterPolicy".equals(resource.path("kind").asString(""))) {
+                policy = resource.path("spec");
+                collectPolicyImages(policy, "policy", refs);
+                continue;
+            }
+            String name = resource.path("metadata").path("name").asString("");
+            JsonNode pod = resource.path("spec").path("template").path("spec");
+            for (String section : List.of("initContainers", "containers")) {
+                for (JsonNode container : pod.path(section)) {
+                    refs.put(name + "/" + container.path("name").asString(), container.path("image").asString());
+                    for (JsonNode env : container.path("env")) {
+                        String key = env.path("name").asString();
+                        if (key.endsWith("_IMAGE")) refs.put(key, env.path("value").asString());
+                    }
+                }
+            }
+        }
+        assertThat(policy).as("ClusterPolicy.spec").isNotNull();
+        return new GpuRender(refs, policy);
+    }
+
+    private static void collectPolicyImages(JsonNode node, String path, Map<String, String> refs) {
+        if (node.has("image") && (node.has("repository") || node.path("enabled").asBoolean(true))) {
+            refs.put(path, node.path("repository").asString("") + "/" + node.path("image").asString()
+                    + ":" + node.path("version").asString(""));
+        }
+        for (var entry : node.properties()) {
+            if (entry.getValue().isObject()) {
+                collectPolicyImages(entry.getValue(), path + "." + entry.getKey(), refs);
+            }
+        }
+    }
+
+    private static String render(Path chartDir, Map<String, Object> values, String... options) throws Exception {
+        List<String> command = new ArrayList<>(List.of("helm", "template", "t",
+                chartDir.toAbsolutePath().toString(), "--namespace", "t-check"));
+        if (!values.isEmpty()) command.addAll(List.of("-f", "-"));
+        command.addAll(List.of(options));
+        Process process = new ProcessBuilder(command).start();
+        try (var stdin = process.getOutputStream()) {
+            if (!values.isEmpty()) stdin.write(YAML.writeValueAsString(values).getBytes(StandardCharsets.UTF_8));
+        }
+        String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor(180, TimeUnit.SECONDS)).as("helm 渲染超时：" + chartDir).isTrue();
+        assertThat(process.exitValue()).as("helm 渲染失败 %s：%s", chartDir, stderr).isZero();
+        return stdout;
     }
 
     /** 顶层 chart：{@code charts/<kind>/<name>/<version>/chart}，自举类与 harbor 自己排除 */

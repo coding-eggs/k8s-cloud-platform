@@ -85,6 +85,8 @@ public class ComponentStatusDTO {
      * 网络在滚动期间起不来，所以直接不给这个开关 —— 而不是给了再在后台悄悄忽略。
      */
     private boolean imageMirroring = true;
+    /** GPU 组件上次使用的镜像来源，编辑、重试及升级沿用。 */
+    private String imageSourceCurrent;
     /** Calico 默认值（表单预填） */
     private String defaultPodCidr;
     private String defaultEncapsulation;

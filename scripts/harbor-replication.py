@@ -14,6 +14,13 @@
     export HARBOR_URL=https://harbor.ackcp.cloud
     export HARBOR_ADMIN_PASSWORD='...'          # 平台生成的，存在 Secret harbor/platform-harbor-secrets
     python3 scripts/harbor-replication.py --all
+    python3 scripts/harbor-replication.py --gpu-operator --dry-run  # 整卡基础镜像与 NFD
+    python3 scripts/harbor-replication.py --gpu-operator --trigger  # 只补缺失标签，校验摘要
+    python3 scripts/harbor-replication.py --gpu-operator --gpu-toolkit --gpu-driver-os ubuntu24.04 --trigger
+    python3 scripts/harbor-replication.py --calico --dry-run  # 仅列出扩容用的五个镜像和摘要
+    python3 scripts/harbor-replication.py --calico --trigger  # 串行补齐并校验
+    python3 scripts/harbor-replication.py --calico --verify   # 只核对目标摘要
+    python3 scripts/harbor-replication.py --calico --trigger --copy-from docker.m.daocloud.io  # 需 skopeo
     python3 scripts/harbor-replication.py --dry-run            # 只看会做什么
     python3 scripts/harbor-replication.py --only quay.io --trigger
     python3 scripts/harbor-replication.py --status             # 看最近的执行结果
@@ -21,18 +28,24 @@
     python3 scripts/harbor-replication.py --delete-policy NAME # 删规则（删 IMAGES 条目**不会**删 Harbor 里的规则）
     python3 scripts/harbor-replication.py --delete-repo P/R    # 删仓库及其全部 tag
 
-维护：新版本上线时改下面的 ``IMAGES`` 表（加 tag 或加一整行），重跑 ``--all`` 即可。
+维护：常规镜像更新 ``IMAGES`` 后重跑 ``--all``。GPU 和扩容用的 Calico 分别维护
+``GPU_MANIFEST`` 和 ``CALICO_WORKER_IMAGES``，使用各自的定向同步命令。
 已存在的项目/endpoint/规则会被跳过或更新，不会重复创建。
 """
 
 import argparse
 import base64
+import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+from typing import NamedTuple
 
 # ---------------------------------------------------------------------------
 # 平台支持的集群 patch 版本（与 platform-web/src/utils/clusterInstall/kubespray.ts 的
@@ -173,8 +186,20 @@ IMAGES = {
     # 真要支持 1.30.6 再把这行加回来，并先给上游建 endpoint（Harbor 得能连上 registry.istio.io）。
 }
 
+# 现有集群扩容时预热节点镜像，不改 tigera-operator 的 Installation 或 DaemonSet。
+# 保持独立于 IMAGES：内置 Chart 用的是另一版 Calico。升级时重新核对上游多架构索引摘要。
+CALICO_WORKER_TAG = 'v3.30.3'
+CALICO_WORKER_IMAGES = {
+    'calico/node': 'sha256:92d8bcca3280cd27b9c98cb6e70c3af10ad6ff8accd288919b04ae0cd6021c2e',
+    'calico/cni': 'sha256:b32ac832411b188a8adc9e31b3e23cbbecd6d63c182a3802e947303f97c2f700',
+    'calico/pod2daemon-flexvol': 'sha256:39fc2b85c1a98987fdf784d7b3c0403f1646d4ef51f6d990c96da882923f13fd',
+    'calico/csi': 'sha256:e14f5f7c46b3393459293dfffdd579d9214cb77516f735d2719fdda8b1e6c62f',
+    'calico/node-driver-registrar': 'sha256:d2ae39ae320b9cba7aafec124d7c415b0d4be14100e231d90bfae4d0102057ab',
+}
+
 # 上游 endpoint 的类型（Harbor 对 docker.io / quay / ghcr 有专门适配器）
 REGISTRY_TYPES = {
+    'nvcr.io': ('docker-registry', 'https://nvcr.io'),
     'docker.io': ('docker-hub', 'https://registry-1.docker.io'),
     'quay.io': ('quay', 'https://quay.io'),
     'ghcr.io': ('ghcr', 'https://ghcr.io'),
@@ -192,22 +217,28 @@ class Harbor:
     def __init__(self, url, user, password, dry_run=False):
         self.url = url.rstrip('/')
         token = base64.b64encode(f'{user}:{password}'.encode()).decode()
-        self.auth = 'Basic ' + token
+        self.auth = 'Basic ' + token if password else None
         self.dry_run = dry_run
 
-    def call(self, method, path, body=None, allow=(200, 201, 204)):
+    def call(self, method, path, body=None, allow=(200, 201, 204), return_location=False):
         if self.dry_run and method != 'GET':
             print(f'    [dry-run] {method} {path} {json.dumps(body, ensure_ascii=False) if body else ""}')
             return None
         data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method)
-        req.add_header('Authorization', self.auth)
+        if self.auth:
+            req.add_header('Authorization', self.auth)
         if data is not None:
             req.add_header('Content-Type', 'application/json')
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
+                if return_location:
+                    return resp.headers.get('Location')
                 raw = resp.read().decode() or 'null'
-                return json.loads(raw) if raw.strip() else None
+                payload = json.loads(raw) if raw.strip() else None
+                if method == 'GET' and 404 in allow and payload is None:
+                    raise RuntimeError(f'Harbor 查询返回空响应，{path}')
+                return payload
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors='replace')
             if e.code in allow:
@@ -235,10 +266,10 @@ class Harbor:
         return self.paged('/api/v2.0/replication/policies')
 
     # -- 项目 ---------------------------------------------------------------
-    def ensure_project(self, name):
+    def ensure_project(self, name, keep_visibility=False):
         cur = self.call('GET', f'/api/v2.0/projects/{urllib.parse.quote(name)}', allow=(200, 404))
         if isinstance(cur, dict) and cur.get('project_id'):
-            if (cur.get('metadata') or {}).get('public') != 'true':
+            if not keep_visibility and (cur.get('metadata') or {}).get('public') != 'true':
                 self.call('PUT', f'/api/v2.0/projects/{urllib.parse.quote(name)}',
                           {'metadata': {'public': 'true'}})
                 return 'public'
@@ -286,42 +317,49 @@ class Harbor:
                 self.call('POST', '/api/v2.0/replication/policies', policy)
                 out.append((policy['name'], 'created'))
                 continue
-            if same_policy(cur, policy):
+            if same_policy(cur, policy) and (cur.get('src_registry') or {}).get('id') == registry_id:
                 out.append((policy['name'], 'ok'))
                 continue
             self.call('PUT', f'/api/v2.0/replication/policies/{cur["id"]}', policy)
             out.append((policy['name'], 'updated'))
         return out
 
-    def trigger(self, name):
-        for p in self.policies():
-            if p['name'] == name:
-                self.call('POST', '/api/v2.0/replication/executions', {'policy_id': p['id']})
-                return True
-        return False
-
     def trigger_one(self, name, wait=True, timeout=1800, interval=5):
-        """触发一条规则；wait=True 时等它到终态再返回（配额紧张时分批跑用）。"""
-        if not self.trigger(name):
+        """串行复制时只等待本次执行，避免误用同一规则的历史记录。"""
+        policy_id = self.policy_id(name)
+        if policy_id < 0:
             print(f'  {name}: 找不到规则，跳过')
-            return
-        if not wait:
-            print(f'  {name}: 已触发')
-            return
-        executions = self.paged('/api/v2.0/replication/executions')
-        mine = [e for e in executions if e['policy_id'] == self.policy_id(name)]
-        if not mine:
-            print(f'  {name}: 触发后查不到执行记录')
-            return
-        execution = max(mine, key=lambda e: e['id'])
+            return False
+
+        path = '/api/v2.0/replication/executions'
+
+        def execution_ids():
+            return {e['id'] for e in self.paged(f'{path}?policy_id={policy_id}') if e['policy_id'] == policy_id}
+
+        previous = execution_ids() if wait and not self.dry_run else set()
+        location = self.call('POST', path, {'policy_id': policy_id}, return_location=True)
+        if not wait or self.dry_run:
+            return True
+
+        # 有些版本或反向代理没有返回 Location。仅在能唯一识别新执行时回退到列表。
+        match = re.search(r'/executions/([0-9]+)/?$', urllib.parse.urlsplit(location or '').path)
+        if match:
+            execution_id = int(match[1])
+        else:
+            created = execution_ids() - previous
+            if len(created) != 1:
+                print(f'  {name}: 无法唯一确定新执行，请在 Harbor 核对')
+                return False
+            execution_id = created.pop()
+
         import time
         waited = 0
         while waited < timeout:
-            current = self.call('GET', f'/api/v2.0/replication/executions/{execution["id"]}')
+            current = self.call('GET', f'{path}/{execution_id}')
             status = (current or {}).get('status', '?')
             if status in ('Succeed', 'Failed', 'Stopped'):
                 print(f'  {name}: {status} ok={current.get("succeed")} failed={current.get("failed")}')
-                return
+                return status == 'Succeed'
             time.sleep(interval)
             waited += interval
         print(f'  {name}: 等待超时（仍在 {status}）')
@@ -438,6 +476,176 @@ def same_policy(current, desired):
             and bool(current.get('copy_by_chunk')) == desired['copy_by_chunk'])
 
 
+# 与组件的镜像清单共用一份锁定文件。没有 kubeconfig 依赖，不在 --all 中拉取可选的驱动。
+GPU_MANIFEST = (Path(__file__).resolve().parents[1] / 'k8s-server/src/main/resources/charts'
+                / 'components/gpu-operator/v26.7.3/harbor-images.json')
+
+
+class PinnedImage(NamedTuple):
+    upstream: str
+    repo: str
+    tag: str
+    digest: str
+    project: str = ''
+
+    @property
+    def ref(self):
+        return f'{self.upstream}/{self.repo}:{self.tag}'
+
+    @property
+    def namespace(self):
+        return f'{self.project}/{self.upstream}' if self.project else self.upstream
+
+    @property
+    def destination(self):
+        return f'{self.namespace}/{self.repo}:{self.tag}'
+
+
+def gpu_operator_images(args):
+    if args.gpu_project and not re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', args.gpu_project):
+        raise RuntimeError('--gpu-project 只接受单个 Harbor 项目名')
+    with GPU_MANIFEST.open(encoding='utf-8') as f:
+        manifest = json.load(f)
+    selected = dict(manifest['base'])
+    if not args.gpu_external_nfd:
+        selected.update(manifest['nfd'])
+    if args.gpu_toolkit:
+        selected.update(manifest['toolkit'])
+    if args.gpu_driver_os:
+        selected.update(manifest['driverManager'])
+        drivers = {ref.rsplit('-', 1)[1]: ref for ref in manifest['drivers']}
+        for os_name in args.gpu_driver_os:
+            if os_name not in drivers:
+                raise RuntimeError(f'未锁定此系统的驱动镜像 {os_name}，可选 {", ".join(drivers)}')
+            ref = drivers[os_name]
+            selected[ref] = manifest['drivers'][ref]
+
+    images = []
+    for ref, digest in selected.items():
+        match = re.fullmatch(r'(nvcr\.io|registry\.k8s\.io)/([a-z0-9._/-]+):([a-zA-Z0-9_][a-zA-Z0-9._-]*)', ref)
+        if not match or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+            raise RuntimeError(f'GPU 镜像清单格式有误 {ref}')
+        images.append(PinnedImage(*match.groups(), digest, args.gpu_project))
+    if not images:
+        raise RuntimeError('GPU 镜像清单为空')
+    return images
+
+
+def artifact_digest(harbor, image):
+    project, repo = image.destination.rsplit(':', 1)[0].split('/', 1)
+    encoded = urllib.parse.quote(urllib.parse.quote(repo, safe=''), safe='')
+    path = f'/api/v2.0/projects/{project}/repositories/{encoded}/artifacts/{image.tag}'
+    artifact = harbor.call('GET', path, allow=(200, 404))
+    if artifact is None:
+        return None
+    if not isinstance(artifact, dict) or not artifact.get('digest'):
+        raise RuntimeError(f'{image.ref} 未返回镜像摘要')
+    actual = artifact['digest']
+    if actual != image.digest:
+        raise RuntimeError(f'{image.ref} 摘要冲突，预期 {image.digest}，实际 {actual}，不会覆盖')
+    return actual
+
+
+def pinned_policies(harbor, missing, gpu):
+    names = {}
+    for project in sorted({img.project or img.upstream for img in missing}):
+        harbor.ensure_project(project, keep_visibility=True)
+    for upstream in sorted({img.upstream for img in missing}):
+        registry_id, _ = harbor.ensure_registry(upstream)
+        policies = []
+        for img in missing:
+            if img.upstream != upstream:
+                continue
+            policy = make_policy(upstream, img.repo, [{'type': 'tag', 'value': img.tag}], index=0)
+            if gpu:
+                # 两个系统共用一个 driver 仓库，规则名必须与所选系统和清单顺序无关。
+                suffix = hashlib.sha256(img.destination.encode()).hexdigest()[:12]
+                policy['dest_namespace'] = img.namespace
+                policy['description'] = f'{img.ref} -> {img.destination}'
+                policy['name'] = policy['name'][:46] + '-' + suffix
+            policy['src_registry'] = {'id': registry_id}
+            policy['override'] = False
+            names[img] = policy['name']
+            policies.append(policy)
+        for name, state in harbor.ensure_policies(registry_id, policies):
+            print(f'  {name}: {state}')
+    return names
+
+
+def sync_pinned_images(harbor, args):
+    """先核对完整批次，只有明确返回 404 的标签才进入同步。"""
+    registry = urllib.parse.urlsplit(harbor.url)
+    if (registry.scheme not in ('http', 'https') or not registry.hostname or registry.username is not None
+            or registry.path or registry.query or registry.fragment):
+        sys.exit('HARBOR_URL 应为 Harbor 根地址，例如 https://harbor.ackcp.cloud')
+    if args.copy_from is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?', args.copy_from):
+        sys.exit('--copy-from 只接受镜像站域名和可选端口')
+    images = gpu_operator_images(args) if args.gpu_operator else [
+        PinnedImage('docker.io', repo, CALICO_WORKER_TAG, digest) for repo, digest in CALICO_WORKER_IMAGES.items()]
+    direct = bool(args.copy_from or args.skopeo)
+
+    def source(img):
+        if direct:
+            return f'{args.copy_from or img.upstream}/{img.repo}@{img.digest}'
+        return img.ref
+
+    def target(img):
+        return f'{registry.netloc}/{img.destination}'
+
+    if args.dry_run and not args.trigger:
+        for img in images:
+            print(source(img), target(img), img.digest, sep='\t')
+        return
+
+    missing = [img for img in images if artifact_digest(harbor, img) is None]
+    if args.dry_run:
+        for img in missing:
+            print(source(img), target(img), img.digest, sep='\t')
+        return
+
+    for img in images:
+        if img not in missing:
+            print(f'  [已存在] {target(img)} {img.digest}')
+    if not missing:
+        return
+    if args.verify:
+        sys.exit('Harbor 缺少镜像 ' + ', '.join(target(img) for img in missing))
+
+    if direct:
+        for name in sorted({img.project or img.upstream for img in missing}):
+            project = harbor.call('GET', f'/api/v2.0/projects/{name}', allow=(200, 404))
+            if not project or not project.get('project_id'):
+                sys.exit(f'请先确认 Harbor 的 {name} 项目存在且当前账号可读')
+    else:
+        if not harbor.auth:
+            sys.exit('配置复制规则需要 HARBOR_ADMIN_PASSWORD')
+        names = pinned_policies(harbor, missing, args.gpu_operator)
+        if not args.trigger:
+            print('规则已就绪。加 --trigger 执行同步并校验摘要。')
+            return
+
+    failures = []
+    for img in missing:
+        if direct:
+            try:
+                subprocess.run(['skopeo', 'copy', '--src-no-creds', '--all', '--preserve-digests',
+                                '--retry-times', '3', 'docker://' + source(img), 'docker://' + target(img)],
+                               check=True)
+                ok = True
+            except FileNotFoundError:
+                sys.exit('本机复制需要安装 skopeo')
+            except subprocess.CalledProcessError:
+                ok = False
+        else:
+            ok = harbor.trigger_one(names[img])
+        if ok and artifact_digest(harbor, img):
+            print(f'  [通过] {target(img)} {img.digest}')
+        else:
+            failures.append(target(img))
+    if failures:
+        sys.exit(f'有 {len(failures)} 个镜像未通过校验，{", ".join(failures)}')
+
+
 def main():
     parser = argparse.ArgumentParser(description='把上游镜像同步进平台 Harbor')
     parser.add_argument('--all', action='store_true', help='项目 + endpoint + 规则')
@@ -452,12 +660,45 @@ def main():
     parser.add_argument('--delete-policy', metavar='NAME', help='删除指定名字的复制规则')
     parser.add_argument('--delete-repo', metavar='PROJECT/REPO', help='删除 Harbor 里的仓库（含全部 tag）')
     parser.add_argument('--only', metavar='UPSTREAM', help='只处理某个上游，如 quay.io')
+    parser.add_argument('--calico', action='store_true',
+                        help=f'仅准备扩容所需的 Calico {CALICO_WORKER_TAG} 规则，--trigger 时串行同步并校验')
+    parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，默认含 NFD')
+    parser.add_argument('--gpu-project', default='', help='与集群的 Harbor 项目前缀一致，留空使用上游主机名作为项目')
+    parser.add_argument('--gpu-external-nfd', action='store_true', help='复用集群已有 NFD，跳过随附的 NFD 镜像')
+    parser.add_argument('--gpu-toolkit', action='store_true', help='额外准备 NVIDIA Container Toolkit')
+    parser.add_argument('--gpu-driver-os', action='append', metavar='OS',
+                        help='额外准备容器驱动及管理器，按目标系统重复传入，如 ubuntu24.04')
+    parser.add_argument('--skopeo', action='store_true', help='配合 --gpu-operator --trigger 从官方按摘要直接复制')
+    parser.add_argument('--verify', action='store_true', help='配合 --calico 或 --gpu-operator，只读核对目标摘要')
+    parser.add_argument('--copy-from', metavar='REGISTRY',
+                        help='配合 --calico --trigger，用本机 skopeo 从指定镜像站按摘要复制')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
 
     url = os.environ.get('HARBOR_URL', 'http://127.0.0.1:30002')
     user = os.environ.get('HARBOR_ADMIN_USER', 'admin')
     password = os.environ.get('HARBOR_ADMIN_PASSWORD')
+    if args.copy_from is not None and not (args.calico and args.trigger):
+        parser.error('--copy-from 需要与 --calico --trigger 一起使用')
+    if args.calico and args.gpu_operator:
+        parser.error('--gpu-operator 与 --calico 请分开运行')
+    if not args.gpu_operator and (args.gpu_project or args.gpu_driver_os or args.gpu_toolkit or args.gpu_external_nfd or args.skopeo):
+        parser.error('GPU 镜像选项需要与 --gpu-operator 一起使用')
+    if args.skopeo and not args.trigger:
+        parser.error('--skopeo 需要与 --trigger 一起使用')
+    if args.verify and not (args.calico or args.gpu_operator):
+        parser.error('--verify 需要与 --calico 或 --gpu-operator 一起使用')
+    if args.calico or args.gpu_operator:
+        if (args.all or args.only or args.status or args.stop or args.delete_policy or args.delete_repo
+                or args.ensure_projects or args.ensure_registries or args.ensure_policies):
+            parser.error('定向同步不能与 --all、上游筛选、管理命令或分步配置选项一起使用')
+        if args.verify and (args.trigger or args.dry_run or args.sequential):
+            parser.error('--verify 是独立的只读操作')
+        try:
+            return sync_pinned_images(Harbor(url, user, password, args.dry_run), args)
+        except (RuntimeError, OSError, ValueError, KeyError) as exc:
+            sys.exit(str(exc))
+
     if not password and not (args.status or args.stop):
         sys.exit('缺少 HARBOR_ADMIN_PASSWORD（平台生成，见 Secret harbor/platform-harbor-secrets）')
 
@@ -537,7 +778,7 @@ def main():
                 print(f'  已串行跑完 {len(policies)} 条复制')
             else:
                 for p in policies:
-                    harbor.trigger(p['name'])
+                    harbor.trigger_one(p['name'], wait=False)
                 print(f'  已触发 {len(policies)} 条复制')
 
     print('\n完成。核对：Harbor 的 Projects 里看各上游项目的仓库数，或用 --status 看执行结果。')
