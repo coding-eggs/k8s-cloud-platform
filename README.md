@@ -164,6 +164,8 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 
 ### 3.1 集群与租户管理
 
+[Kubernetes 准入 Webhook 实战](docs/development/admission-webhooks/README.md) 从 Pod 标签练习入手，演示变更、验证和 GPU 分规格准入排错。
+
 在 **集群管理 → 版本与配置对比** 中选择 2～4 个集群，核对 Kubernetes、Istio、Calico 版本和组件配置。页面区分集群登记值、组件探测结果和最近安装的规格快照。下图选择了「有差异」，可见两个集群的 Kubernetes 版本、容器运行时和角色不同。选择「含未知」可查看因集群停用或探测失败而缺失的信息。
 
 ![测试环境中两个集群的版本、容器运行时与角色差异](docs/images/cluster-comparison.png)

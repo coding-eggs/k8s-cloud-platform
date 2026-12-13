@@ -275,6 +275,8 @@ mvn -pl k8s-server test
 
 ## GPU 分规格准入部署
 
+初次接触准入控制时，可先阅读 [Kubernetes 准入 Webhook 实战](../docs/development/admission-webhooks/README.md)，通过离线示例理解补丁、拒绝响应与配额预占。
+
 受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、创建和更新 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
 
 ### 服务端与集群身份

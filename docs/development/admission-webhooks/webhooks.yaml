@@ -1,0 +1,56 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: admission-lab-mutate
+  annotations:
+    cert-manager.io/inject-ca-from: admission-lab-system/lab-serving
+webhooks:
+  - name: mutate.lab.example.com
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 3
+    reinvocationPolicy: IfNeeded
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: admission-lab
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+    clientConfig:
+      service:
+        namespace: admission-lab-system
+        name: admission-lab
+        port: 443
+        path: /mutate
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: admission-lab-validate
+  annotations:
+    cert-manager.io/inject-ca-from: admission-lab-system/lab-serving
+webhooks:
+  - name: validate.lab.example.com
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 3
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: admission-lab
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+    clientConfig:
+      service:
+        namespace: admission-lab-system
+        name: admission-lab
+        port: 443
+        path: /validate
