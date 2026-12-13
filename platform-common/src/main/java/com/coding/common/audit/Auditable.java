@@ -8,7 +8,7 @@ import java.lang.annotation.Target;
 /**
  * 标记一个**写操作的 Controller 端点**，由 {@link AuditAspect} 记录审计。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-13-audit-log-design.md。
+ * <p>设计见 docs/development/backend-layering.md §3.3。
  *
  * <p><b>标在 Controller 层</b>：审计的单元是「一次用户请求」，不是「一次内部方法调用」——
  * Controller 端点与用户动作 1:1，而 Service 方法可能被多个入口复用、或被内部编排调用

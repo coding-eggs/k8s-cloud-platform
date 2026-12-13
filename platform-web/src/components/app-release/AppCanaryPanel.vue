@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * 灰度管理（应用页服务列表「管理灰度」抽屉，spec §9）：未灰度时说明 + 开始；灰度中时权重 / header、指标对比、两个版本的 Pod、全量 / 回退。
+ * 灰度管理（应用页服务列表「管理灰度」抽屉）：未灰度时说明 + 开始；灰度中时权重 / header、指标对比、两个版本的 Pod、全量 / 回退。
  * 平台只给指标，好不好由租户自己判断：canary 错误率比 stable 高 1 个百分点以上时数字标橙，不拦操作。
- * 内部灰度（设计 2026-11-09-app-internal-canary-design.md）：应用为 L7 网格时集群内调用也按同一权重分流；
+ * 内部灰度（设计 docs/development/application-release.md §1.8）：应用为 L7 网格时集群内调用也按同一权重分流；
  * 有网关暴露时「外部流量参与灰度」开关决定网关流量是否分流；指标分「内部调用」「网关进来」两组。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'

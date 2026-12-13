@@ -67,7 +67,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
 
 > **2026-10-08 变更**：`/resource/**`（api 侧）、`/resources/**` 与 `/admin/**`（k8s-server 侧）三条前缀族
 > 已**统一去掉**，两跳的 URL 空间因此重合（api `/configmaps` ≡ k8s-server `/configmaps`）。路径此后
-> 只用于寻址。见 §3 与 `superpowers/plans/2026-10-08-prefix-and-boundary.md`。
+> 只用于寻址。见 §3 和 §4。
 
 ### 2.2 拆分规则
 
@@ -86,10 +86,9 @@ Service 负责 query 组装与转发，controller 负责响应流。
 ## 3. 安全边界分四层（`K8s*Client` 不是边界）
 
 ```
-① platform-api 权限表        platform_permission(API 域) → PermissionRegistry → PermissionAuthorizationManager
-                             URL+method → code（ANY-of），默认拒绝，启动期交叉校验 fail-closed
-                             ← 细粒度"能不能做这件事"只在这一处判
-        │  (JWT 原样透传到 k8s-server)
+① platform-gateway 接口授权   GatewayAuthorizationManager → PermissionDecider → 权限表
+                             服务 + 方法 + 服务内路径 → code（ANY-of），默认拒绝
+        │  platform-api 校验登录、核对业务归属，向 k8s-server 透传 JWT
         ▼
 ② k8s-server 端点边界         BoundaryAuthorizationManager：读目标 handler 声明的 AccessBoundary
                              · PLATFORM → 要求 PLATFORM_SCOPE（= data.platformRoles 非空）
@@ -101,7 +100,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
 ③ k8s-server 资源边界         ResourceAccessResolver：回答"能碰哪些 namespace、用谁的凭据"
                              · 命名空间域(租户边界)：分配表三元组 (tenantId, clusterId, namespace) 必须存在
                              · 命名空间域(平台边界)：只校验集群已登记，一律 admin client
-                             · admin 分支（token 无 tenantInfo）：额外要求调用方是平台侧身份
+                             · 平台侧身份优先，tenantInfo 不决定是否使用 admin client
                              · 集群域：只校验集群已登记
         │
         ▼
@@ -135,16 +134,24 @@ Service 负责 query 组装与转发，controller 负责响应流。
 - **本批有意没做**：k8s-server 侧的启动期交叉校验。它的失败模式是"授权不足"（未分类即 403，连平台
   管理员一起 403，不显眼但**不静默放行**），与 ① 那个 fail-closed 校验（失败模式是**静默放行**）性质相反，
   故不需要。
-- **权限码不在 token 里**（2026-10-09 起）：`data.permissions` 不再签发。platform-api 于认证期按
-  `(username, tenantId)` 现算（`PermissionClosureService` + 30s TTL 缓存，见 `PermissionClosureResolver`），
-  k8s-server 显式传 `JwtPermissionResolver.noop()` —— **本层没有权限码语义**，判权只用 `PLATFORM_SCOPE`
-  + 分配表，也不该为此去查业务库（与"k8s-server 零业务逻辑"一致）。
-  旧做法把全量码表塞进 token：长度随**产品权限点总数**增长，却要过 WS 握手 query 4KB / HTTP 头 8KB
-  两道硬上限（2026-10-08 就以 `BufferOverflowException` 炸过 exec），且带 1 小时保鲜期 ——
-  规则热加载而主体不热。搬出后 token 回到 ~300 字节，改角色**即时生效**（陈旧上界 = 缓存 TTL）。
-  回滚开关：`platform.jwt.permissions-in-token=true`（转换器 claim 优先，行为与改动前一致）。
+- **权限闭包**由网关和 platform-api 按用户与租户计算，共用默认 30 秒的 Redis 缓存。角色变更后可能短暂读到旧权限。默认 JWT 不携带权限码，避免权限集合变大影响 WebSocket 握手。前端通过 `/user/me` 取权限，k8s-server 按角色范围和资源分配判定边界。
+
+### 3.2 权限变更与上线验收
+
+1. 全新安装使用 [install.sql](../../platform-data/src/main/resources/db/install.sql)。升级前备份数据库，检查目标版本增量里的服务名、接口行、内置角色绑定及管理员归属。缺少升级路径时先核对版本差异，不能在已有业务库重复导入安装脚本。
+2. 按[网关部署说明](../../platform-gateway/README.md)限制后端端口可达范围，核对 auth 和 api 启动时的端点交叉校验。启动失败先查服务名、方法、路径和权限行。回退时保持网关、服务与权限数据版本匹配，保留可用管理员账号。
+3. 角色编辑使用 `/role/permission/assignable`。TENANT 只能保存 `tenant:` 族，PLATFORM 可持两族。授给平台角色的租户操作可能跨租户生效，`platform:role:manage` 能扩大可分配权限，须复核授权范围。
+4. 分别用平台角色、租户可写和只读用户登录，核对 `/user/me` 与菜单、接口结果。切换合法租户后续期应保留该租户，非成员切换应失败。跨租户命名空间访问应被拒绝。授权或回收后等缓存刷新再核对，并验证 Pod 终端可正常建立连接。
 
 ---
+
+### 3.3 代管、归属与审计
+
+- 分开判断调用者身份、操作对象的归属和 K8s client。平台代管仍需通过网关的接口授权与各业务服务的归属检查。切到租户视图会收窄日志、链路和凭据等业务查询，不能据此推断执行面正在使用租户 SA。
+- 分配、回收和恢复空间时核对集群与命名空间组合、当前租户和分配状态。到期保留的资源不能直接转给另一租户。模板重下发后检查已有空间的 RoleBinding 和[镜像拉取凭据](image-registry.md#registry-connections)。
+- 一次用户请求对应一次审计。写操作在 Controller 端点显式标注 `@Auditable`，查询也可能使用 POST，不能仅按 HTTP 方法分类。能从一级字段提取的作用域直接记录，复杂对象显式指定目标。对象存储操作还需保留桶和完整对象键。
+- 网关记录授权拒绝，业务侧记录请求成功或失败。业务异常原样传递，审计失败不能覆盖原始结果。异步受理成功不代表后台执行成功，排障时按主体、时间、集群和对象关联执行记录。审计中不要保存完整请求体、令牌、Secret 或认证明文。
+- 回归至少覆盖成功写入、业务异常、网关拒绝和普通查询，核对日志条数、作用域、对象路径与敏感字段。
 
 ## 4. k8s-server 侧：controller 声明自己的访问边界
 
@@ -165,9 +172,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
   **与 token 有无 `tenantInfo` 无关** —— 这一点是必须的：集群级 controller 不调用
   `ResourceAccessResolver`，而租户成员的 token **是带** `tenantInfo` 的，"有 tenantInfo 就走租户逻辑"
   对它们等于没有校验。
-- **`TENANT`**：租户边界。租户 token 的 tenantId 以 JWT claim 为唯一来源；无 tenantInfo 的 token
-  必须显式传 tenantId 代操作**且必须是平台侧身份**；两者都过分配表三元组校验。client 按模式选
-  tenant/admin。
+- **`TENANT`**：由 [ResourceAccessResolver](../../k8s-server/src/main/java/com/coding/k8sserver/components/ResourceAccessResolver.java) 解析。平台角色非空时优先走平台路径，检查已登记集群，使用 admin client。即使带有 tenantInfo 也不会切换为租户 SA。普通租户以签名中的 tenantId 为准，必须通过分配表三元组校验，再使用租户 SA。两种身份均没有时拒绝。
 - **`UPSTREAM`**：本层不做边界判定，收窄在上游服务层。当前两个：`PersistentVolumeController`（按
   `claimRef.namespace` 收窄）与 `NodeAddressController`（`GET /nodes/addresses`，上游是 platform-api 的
   权限码 `tenant:cluster:capability:view`）。选它等于显式承认"这一族对象的隔离不归本层"，
@@ -247,7 +252,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
 | | 单个命名空间 | 跨命名空间 |
 |---|---|---|
 | 租户边界 | ✅ `/list`（分配表三元组） | ❌ 不该有 —— "我的全部命名空间"是业务，属 platform-api 扇出 |
-| 平台边界 | ✅ `/list` + 显式 tenantId 代操作；单 ns **行**（快照采样）走 `POST /namespacestats/platform/get`（PLATFORM + admin client，供跨命名空间汇总/命名空间详情页，**不查分配表** —— 行本身不含租户维度） | ✅ **`/list-all`**（本批补的；含无租户的命名空间） |
+| 平台边界 | ✅ `/list`（平台代管，按需标注 tenantId）；单 ns **行**（快照采样）走 `POST /namespacestats/platform/get`（PLATFORM + admin client，供跨命名空间汇总/命名空间详情页，**不查分配表** —— 行本身不含租户维度） | ✅ **`/list-all`**（本批补的；含无租户的命名空间） |
 
 **2026-10-10 补齐记录**：上表「平台边界 × 跨命名空间」那格此前只有 ConfigMap / Pod 两个 ops 覆写了 `listAll`，
 本批把其余 **18 个**命名空间级 ops 全部补齐 —— 含 istio 族（Gateway + HttpRoute / GRPCRoute / TCP|TLS|UDPRoute），
@@ -294,7 +299,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
 | controller 直连 client | 12/13 个资源 controller | 全部下沉 Service，controller 只做绑定与包装 |
 | `/user/logout` 死配置 | `application.yaml` 的 ignore-urls 里登记了一个不存在的端点，掩盖了"根本没有登出端点" | 改为真实存在的 `/session/logout` |
 | 错误的类注释 | `AbstractClusterResourceController` 声称"仅 PLATFORM:admin 可访问（SecurityFilterChain 对 /admin/** 统一要求）"，而 PV/SC/ClusterRole 实际挂在 `/resources/**` | 注释如实改写；该错误正是 PV 跨租户可读、SC 全员可读两个越权面的认知根因 |
-| **路径前缀当授权判据** | `/admin/** → PLATFORM:admin`：把传输寻址当授权概念、硬编码 `admin` 角色名（与权限表不同源），且只覆盖 14 个路由 → `nodes`/`persistentvolumes`/`storageclasses`/`clusterroles` **任何已认证 token 都能读写** | 边界改由 controller 声明（`AccessBoundary`）+ `BoundaryAuthorizationManager`；判据换成 `PLATFORM_SCOPE`（= 持有任意 PLATFORM-scope 角色）；三族前缀一并去掉。见 `superpowers/plans/2026-10-08-prefix-and-boundary.md` |
+| **路径前缀当授权判据** | `/admin/** → PLATFORM:admin`：把传输寻址当授权概念、硬编码 `admin` 角色名（与权限表不同源），且只覆盖 14 个路由 → `nodes`/`persistentvolumes`/`storageclasses`/`clusterroles` **任何已认证 token 都能读写** | 边界改由 controller 声明（`AccessBoundary`）+ `BoundaryAuthorizationManager`；判据换成 `PLATFORM_SCOPE`（= 持有任意 PLATFORM-scope 角色）；三族前缀一并去掉。见 §3.1、§4 |
 | **admin 代操作不校验调用方身份** | `ResourceAccessResolver` 的 admin 分支（token 无 tenantInfo → tenantId 由调用方提供 + admin client）只校验分配表三元组，不校验调用方是不是平台侧 → 传任意租户的三元组即可拿 cluster-admin 凭据代操作 | `assertPlatformSide()`：进入 admin 模式前要求 `PLATFORM_SCOPE`；`resolvePlatformNamespacedAccess` 同样加 |
 | **WS 握手绕过边界判定** | `WebSocketHttpRequestHandler` 里那层 handler 被 `WebSocketHandlerDecoratorFactory` 包着，按最外层读声明读不到 → 握手 403（补测试时才暴露） | `WebSocketHandlerDecorator.unwrap(...)` 剥装饰器链；`PodExecWebSocketHandler` 实现 `AccessBoundaryAware`，`BoundaryAuthorizationManagerTest` 用"装饰后的真实形态"钉住 |
 

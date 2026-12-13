@@ -8,7 +8,7 @@ import java.util.Locale;
 /**
  * 把用户在输入框里打的整串，归到某一条已配的连接上。**纯函数、无 IO。**
  *
- * <p>设计见 docs/superpowers/specs/2026-10-14-registry-design.md §4.1。三条硬边界都在这里：
+ * <p>设计见 docs/development/image-registry.md §9.2。三条硬边界都在这里：
  * <ol>
  *   <li><b>host 边界必须在 {@code /}、{@code :} 或串尾</b> —— 否则
  *       {@code harbor.example.com.evil.com} 会冒充 {@code harbor.example.com}；</li>

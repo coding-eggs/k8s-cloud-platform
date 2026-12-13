@@ -7,11 +7,10 @@ import java.util.Date;
 /**
  * 流水线定义（表 {@code platform_pipeline}）。
  *
- * <p>设计与迁移见 docs/superpowers/specs/2026-10-15-ci-tekton-design.md 与
- * {@code V2026_10_15_1__pipeline.sql}。
+ * <p>运行与归档见 docs/development/pipeline.md，表结构见 platform-data/src/main/resources/db/install.sql。
  *
  * <p><b>没有 tenant_id</b>：归属由「cluster_id + namespace」决定，租户身份走分配表
- * （{@code platform_tenant_namespace}）反查 —— 与 Deployment/Service 一样（spec §5.2）。
+ * （{@code platform_tenant_namespace}）反查 —— 与 Deployment/Service 一样。
  *
  * <p><b>没有 deletedAt</b>：硬删除，与 {@link PlatformCredential} 同一条判断。
  */

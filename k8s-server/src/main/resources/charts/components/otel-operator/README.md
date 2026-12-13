@@ -2,8 +2,8 @@
 
 > **这是组件级 README（跨版本）**：平台怎么装、约定是什么、踩过哪些坑、加新版本要改哪里。
 > 本组件 = operator chart（两遍）+ **Tempo chart（仅 MANAGEMENT）**。Tempo 的细节见
-> [tempo/README.md](../tempo/README.md)；设计全文见
-> `docs/superpowers/specs/2026-10-18-otel-observability-design.md`。
+> [tempo/README.md](../tempo/README.md)；采集、查询和租户范围见
+> [采集与查询指南](../../../../../../../docs/development/observability.md)。
 > 本次安装的 chart 版本、collector 镜像 tag 与来源见版本目录：`<version>/README.md`（当前 `0.126.0/`）。
 
 ## 1. 概览

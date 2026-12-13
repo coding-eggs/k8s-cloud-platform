@@ -3,7 +3,7 @@ package com.coding.k8score.pipeline;
 import java.util.List;
 
 /**
- * 一个**内置**流水线节点。设计见 docs/superpowers/specs/2026-10-15-ci-tekton-design.md §2。
+ * 一个**内置**流水线节点。设计见 docs/development/pipeline.md。
  *
  * <p><b>加一个节点 = 加一个类</b>，实现本接口并在构造器上标 {@code @Component}。
  * 表单由 {@link #formSchema()} 驱动（加字段不用写 Vue）；「字段 → taskSpec」用 Java 写

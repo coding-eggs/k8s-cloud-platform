@@ -253,7 +253,7 @@ SPA 侧逻辑已落地在 `platform-web/src/auth/oauth.ts`：`renewAccessToken()
 
 ## 客户端管理与 Scope
 
-设计见 `docs/superpowers/specs/2026-11-03-oauth-client-management-in-platform-design.md`。
+客户端管理经[平台网关](../platform-gateway/README.md)进入认证服务。变更客户端后分别验证回调地址、允许的授权方式、Scope 和签发结果。停用与重置密钥还要检查旧配置无法再发起新的授权。
 
 - **入口**：平台「组织 → OAuth 客户端」页 → `/api/oauth-clients/**` → 平台网关（权限 `platform:oauth-client:view|manage`，只绑 admin）→ 本模块 `/internal/clients/**`（写操作在这里记审计）。写逻辑留在这里，因为对称密钥要用 auth 自己的加密密钥落库。
 - **内置客户端**（`platform.client.builtin=true`，迁移 `V2026_11_03_2` 给 `platform-web-client` 打标）：不可删除、不可停用，只能改回调地址、登出回调与 access token TTL（< 会话空闲超时）。

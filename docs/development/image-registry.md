@@ -1,7 +1,8 @@
 # 镜像来源纳管 · 运维手册
 
-> 2026-10-28。设计：[specs/2026-10-28-image-registry-mirror-design.md](../superpowers/specs/2026-10-28-image-registry-mirror-design.md)
-> 实施计划：[plans/2026-10-28-image-registry-mirror.md](../superpowers/plans/2026-10-28-image-registry-mirror.md)
+连接与凭据管理见[第 9 节](#registry-connections)，证书轮换见[第 10 节](#registry-tls)。
+
+**平台安装的 Harbor**　安装前从平台服务、目标集群节点和浏览器分别核对 Harbor 域名解析与证书信任。安装后同步一个测试租户，核对项目、机器人账号和平台凭据的归属，再用该租户完成推送和拉取。重复同步应复用已有项目。多副本部署还要核对[分布式锁](distributed-lock.md)和 Redis 配置。回退平台代码不会自动删除 Harbor 内的项目和镜像，处理自动凭据前先核对仍在使用它的流水线与工作负载。
 
 ## 1. 这套东西是什么
 
@@ -16,26 +17,41 @@
 | 拉取 | 公开读项目可匿名拉取，私有项目需给节点或工作负载配置拉取凭据 |
 | 推送 | Harbor 的复制规则（用管理凭据）；租户项目仍是私有 + 各自 robot |
 
-本集群 `platform` 项目 id=2，`public=true`（2026-10-28 已切）。
+## 3. 选择镜像同步方式
 
-## 3. Harbor 侧：把镜像搬进来（复制规则）
+先确认组件实际使用的镜像地址，再选[同步脚本](../../scripts/harbor-replication.py)的运行模式。平台切换镜像来源只会改写引用，镜像需要提前同步到目标仓库。
 
-平台**不搬运镜像**：k8s-server 只改写地址，镜像得先在 Harbor 里存在。搬运靠 Harbor 的
-**Replication（复制）规则**。
+| 目标 | 参数与清单 | 目标路径与校验 |
+|---|---|---|
+| 常规组件、中间件、流水线基础镜像 | `--all` 读取 `IMAGES`，用 `--only` 限定上游 | 按上游分项目，按标签配置复制规则。触发后检查执行结果和目标标签。 |
+| [GPU Operator](#同步-nvidia-gpu-operator) | `--gpu-operator` 读取版本目录中的 `harbor-images.json` | 默认按上游分项目。指定 `--gpu-project` 可多加一层项目前缀，按清单校验摘要。 |
+| [Calico v3.30.3 扩容预拉](#扩容前同步-calico-v3303) | `--calico` 读取 `CALICO_WORKER_IMAGES` | 目标项目固定为 `docker.io`，校验五个镜像摘要。 |
+| [CUDA 验收 Job](#可选的-cuda-验收镜像) | 单独按 CPU 架构准备 | 不在以上批次内，保留验收 Job 引用的原始摘要。 |
 
-> ⚠️ 一条规则只能管**一个仓库 + 一个 tag**：Harbor 的资源过滤器是 **AND** 语义（tag 也一样）—— 一条策略里放两个
-> name 过滤器就什么都匹配不到（2026-10-28 实测：2 个 name → 0 个任务；`opstree/*` 通配也不匹配）。
-> 所以「一条规则一个上游」不成立，规则数是仓库数量级（当前 46 条）。
+**分开执行三种模式。** `--all` 不含两个定向清单。`--gpu-operator` 与 `--calico` 互斥，均不能和 `--all`、`--only` 或管理命令混用。定向同步使用相同的镜像选择参数完成以下步骤。
 
-### 3.0 一键脚本（推荐）
+| 操作 | 是否访问 Harbor | 结果 |
+|---|---|---|
+| `--dry-run` | 否 | 离线列出来源、目标、摘要三列。 |
+| `--trigger --dry-run` | 只读 | 只列出缺失的标签。摘要冲突或读取失败时停止。 |
+| 不加操作参数 | 读写 | 仅为缺失项准备项目、上游和手动规则，不触发复制。 |
+| `--trigger` | 读写 | 先核对整个批次，再串行补缺并回读摘要。 |
+| `--verify` | 只读 | 独立核验，缺失、摘要冲突或访问失败均返回非零。不可同时加 `--trigger`、`--dry-run` 或 `--sequential`。 |
+
+原生定向同步保留已有项目的可见性，新建项目默认公开读。若需要私有仓库，请先创建私有项目并配置拉取权限。运维机中转时，GPU 用 `--trigger --skopeo`，Calico 用 `--trigger --copy-from <镜像站>`。两者都需要目标项目已存在，源端匿名按摘要读取，目标端使用本机 Skopeo 的登录凭据，Harbor API 另需项目读取权限。
+
+### 3.0 常规同步
+
+**执行前核对项目权限。** 常规模式会把选中的上游同名项目设为公开读，包括已有的私有项目。若这些项目必须保持私有，请勿运行该模式的项目配置步骤。常规 `--dry-run` 仍会向 Harbor 发送 GET 请求，需要配置凭据。预览可能打印拟提交的请求体，避免在设置了 Docker Hub PAT 时共享输出。
+
+在仓库根目录运行，`HARBOR_URL` 使用 Harbor 根地址。通过运维环境注入 `HARBOR_ADMIN_PASSWORD`，`HARBOR_ADMIN_USER` 默认是 `admin`。
 
 ```bash
-export HARBOR_URL=http://192.168.31.80:30002
-export HARBOR_ADMIN_PASSWORD='...'   # 平台生成，见 Secret harbor/platform-harbor-secrets
-python3 scripts/harbor-replication.py --all            # 项目 + endpoint + 规则（幂等）
-python3 scripts/harbor-replication.py --dry-run        # 只看会做什么
+export HARBOR_URL=https://harbor.ackcp.cloud
+python3 scripts/harbor-replication.py --dry-run
+python3 scripts/harbor-replication.py --all            # 配置项目、上游和手动规则
 python3 scripts/harbor-replication.py --only quay.io --trigger
-python3 scripts/harbor-replication.py --status         # 最近的复制执行结果
+python3 scripts/harbor-replication.py --status         # 查看最近的复制执行
 ```
 
 **Docker Hub 限流**：匿名拉取按**出口 IP** 限流（实测 `x-ratelimit-limit: 100;w=3600`），
@@ -56,17 +72,11 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 任务数是 0，或者只有部分 platform 的 manifest 落了但没打 tag）。**直接重触发一次**即可，
 不用改配置（2026-10-29 `calico/third-party-cni-plugins` 前两次都这样，第三次成功）。
 
-脚本做四件事，都幂等（已存在就跳过/更新，不重复建）：
+常规清单目前包含 5 个上游，脚本按同名或同 URL 复用 endpoint。每组仓库和标签生成一条手动规则。仅配置规则不会搬运镜像，须另加 `--trigger`。
 
-1. 建 6 个上游项目并设**公开读**；
-2. 建 6 个上游 registry endpoint（同名或同 URL 已有就复用）；
-3. 按「一个仓库一条规则」建复制策略：
-   `dest_namespace = 上游主机`、`dest_namespace_replace_count = 0`、tag 过滤器 = 表里列的版本；
-4. `--trigger` 时立刻触发一次复制。
+### 同步 NVIDIA GPU Operator
 
-#### 同步 NVIDIA GPU Operator
-
-先在能访问 Harbor 的运维机上准备镜像，再到集群组件表单选择「平台 Harbor」。不需要 kubeconfig，也不读取节点和工作负载。脚本和组件镜像清单共用 [v26.7.3 镜像及多架构摘要](../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/harbor-images.json)。这份清单独立于 `--all`，版本随内置 Chart 一起维护。
+先按[节点安装策略](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#选择安装策略)确认驱动、Toolkit 和 NFD 由谁维护，再在能访问 Harbor 的运维机上准备镜像，再到集群组件表单选择「平台 Harbor」。不需要 kubeconfig，也不读取节点和工作负载。脚本和组件镜像清单共用 [v26.7.3 镜像及多架构摘要](../../k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/harbor-images.json)。这份清单独立于 `--all`，版本随内置 Chart 一起维护。
 
 | 场景 | 参数 | 同步内容 |
 |---|---|---|
@@ -79,7 +89,7 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 
 **准备后续扩容**。先按下方示例核验并补齐镜像，再开启集群级自动部署。脚本不修改节点标签或集群配置。WSL 使用宿主机驱动和 Toolkit 时，请确认该节点的 `nvidia.com/gpu.deploy.driver` 和 `nvidia.com/gpu.deploy.container-toolkit` 都为 `false`。若由 Operator 安装容器驱动，请核对新节点的操作系统在驱动清单内，并确认容器运行时通过平台预检。
 
-`--gpu-full` 与 `--gpu-toolkit`、`--gpu-driver-os` 互斥。只需准备某个系统的驱动和 Toolkit 时，把示例中的 `--gpu-full` 替换为 `--gpu-toolkit --gpu-driver-os ubuntu24.04`。核验与同步须使用相同的参数。
+`--gpu-full` 与 `--gpu-toolkit`、`--gpu-driver-os` 互斥。只需准备某个系统的驱动和 Toolkit 时，把示例中的 `--gpu-full` 替换为 `--gpu-toolkit --gpu-driver-os ubuntu24.04`。核验与同步须使用相同的镜像选择参数。`--gpu-project` 只接受单个项目名。例如配置 `--gpu-project platform` 后，Operator 的目标为 `harbor.ackcp.cloud/platform/nvcr.io/nvidia/gpu-operator:v26.7.3`。仅为 WSL 跳过驱动和 Toolkit 时仍需为同集群的 Linux 节点准备相应镜像，见[新增工作节点](cluster-prerequisites.md#wsl-worker-registration)。
 
 在仓库根目录用 Bash 执行。脚本从环境变量读取 `HARBOR_ADMIN_USER`（默认 `admin`）和 `HARBOR_ADMIN_PASSWORD`。只读检查需要目标项目的读取权限。原生复制需要配置项目、上游和复制规则的权限。
 
@@ -135,7 +145,7 @@ if ! sudo ctr -n k8s.io images ls -q | grep -Fx "$original"; then
 fi
 ```
 
-#### 扩容前同步 Calico v3.30.3
+### 扩容前同步 Calico v3.30.3
 
 `coding-cluster` 当前的工作节点需要 `docker.io/calico/` 下的 `node`、`cni`、`pod2daemon-flexvol`、`csi` 和 `node-driver-registrar`。脚本用 `CALICO_WORKER_TAG` 和 `CALICO_WORKER_IMAGES` 固定这五个镜像的版本和多架构索引摘要。更换版本时要重新核对现有节点的容器、初始化容器及摘要。内置 Calico v3.33.0 的清单不同，不能直接套用。
 
@@ -160,7 +170,7 @@ skopeo login harbor.ackcp.cloud
 python3 scripts/harbor-replication.py --calico --trigger --copy-from docker.m.daocloud.io
 ```
 
-两种同步方式都按顺序只补缺失的标签，并在复制后重新读取 Harbor 摘要。已有标签摘要冲突时跳过该镜像并报错。只读核验或同步返回非零退出码时，请排查缺失、权限、网络及版本冲突，确认五项都通过再扩容。
+两种同步方式都按顺序只补缺失的标签，并在复制后重新读取 Harbor 摘要。预检发现已有标签摘要冲突时，整批停止，不会覆盖该标签。只读核验或同步返回非零退出码时，请排查缺失、权限、网络及版本冲突，确认五项都通过再扩容。
 
 **新节点预拉**。同步镜像不会修改 Tigera Operator、Installation 或现有 DaemonSet，也不会让 kubelet 自动切换仓库。对使用默认 containerd 套接字、镜像策略为 `IfNotPresent` 的新节点，可在入群前用以下 Bash 命令从 Harbor 拉取，并补上工作负载引用的原始名称。节点需能解析 Harbor 域名并信任其证书。只在新节点执行，已有同名本地镜像时检查摘要，避免覆盖。
 
@@ -181,10 +191,10 @@ while read -r original target digest; do
 done
 ```
 
-#### 维护常规镜像清单
+### 维护常规镜像清单
 
 加版本或组件时，在脚本顶部的 `IMAGES` 表新增一行 `仓库:tag`，
-或给已有仓库补一个 tag，然后重跑 `--all`；只会新增缺失的那条规则。
+或给已有仓库补一个 tag，然后重跑 `--all` 并核对新增和更新的规则。
 
 ```python
 IMAGES = {
@@ -204,8 +214,7 @@ IMAGES = {
 - 中间件允许创建新版本（ES / Milvus）时，把新版本加一行 —— 脚本按 tag 精确复制；
 - **一个 tag 一条规则**：tag 过滤器也是 AND，两个 tag 放同一条策略里匹配不到任何东西
   （2026-10-29 实测：`library/golang` 带 `1.22` + `1.23-alpine` → 任务 0 item；只留一个就正常）。
-  脚本按 tag 数自动拆成 `-t1`、`-t2` … 多条规则；
-- 规则名 = `mirror-<上游>-<仓库>-tN`，删规则/endpoint 脚本**不做**（避免误删），要删在 Harbor UI 里删。
+- 常规模式按仓库内去重排序后的标签生成规则名，首条无后缀，后续为 `-t1`、`-t2` 等。标签调整可能更新原有规则。从 `IMAGES` 移除条目不会自动删除 Harbor 旧规则。需要手动清理时先核对规则名、目标路径和执行状态。
 - **删规则前先停掉没结束的执行**，否则 Harbor 报 `contains executions that aren't in final status`。
   接口是 `PUT /api/v2.0/replication/executions/<id>` + `{"status":"Stopped"}`（**PATCH 会 405**）。
 - **优先挑体积小的镜像**：多平台 index 会把 Windows 等用不上的平台一起搬进 Harbor，
@@ -217,14 +226,14 @@ Harbor → `Administration → Replications → New Replication Rule`：
 
 | 字段 | 值 |
 |---|---|
-| Name | `mirror-dockerio` / `mirror-quay` / … |
+| Name | 例如 `mirror-docker-io-alpine-git`，用仓库和标签区分规则 |
 | Replication mode | **Pull-based**（Harbor 主动去上游拉） |
 | Source registry | 该上游的 endpoint（下表） |
-| Destination namespace | **上游主机名**（`docker.io` / `quay.io` / `ghcr.io` / `registry.k8s.io` / `docker.elastic.co` / `registry.istio.io`）—— 也就是目标项目名 |
-| `dest_namespace_replace_count` | **必须设 0**。默认的 `-1`（legacy）会把源路径的第一段换成项目名：`opstree/redis-operator` → `quay.io/redis-operator`，丢掉 `opstree` |
-| Source resource filter | `Name` 填仓库路径，`Tag` 留空（`*`） |
-| Trigger mode | `Manual`（首次全量按需点）+ `Scheduled`（每日增量） |
-| Bandwidth / Override | 默认；勾 **Override**，否则上游重新打 tag 时不会更新 |
+| Destination namespace | 常规模式填写上游主机名，例如 `quay.io`。GPU 指定项目前缀时为 `<项目>/<上游主机>`。 |
+| `dest_namespace_replace_count` | 设为 0，保留完整的上游仓库路径。 |
+| Source resource filter | Name 填仓库路径，Tag 填该条目的精确标签。多个 tag 过滤器按 AND 组合。 |
+| Trigger mode | Manual。脚本不会配置每日定时任务。 |
+| Override | 常规规则开启，GPU 和 Calico 定向规则关闭。定向同步发现标签冲突时停止，先核对摘要。 |
 
 Endpoint 地址：
 
@@ -249,11 +258,9 @@ Endpoint 地址：
 > 私有上游（docker.io 的 library 镜像）需要 Harbor 管理员为 docker.io 配一个只读 robot 或允许匿名
 > —— 匿名拉 Docker Hub 有速率限制，正式环境建议配账号。
 
-### 3.2 基础集：需要复制到 `platform` 的仓库
+### 3.2 常规镜像清单与用途
 
-下面是**内置 chart 默认值 + 中间件实例**真正会拉的仓库（平台改写后都在 `<上游主机>/…` 项目里）。
-**这张表与 `scripts/harbor-replication.py` 的 `IMAGES` 是同一份**：动手时改脚本那张表（执行用的权威表），
-这里跟着同步。
+下表按用途列出常规镜像示例。具体仓库、版本与规则以脚本的 `IMAGES` 和 `build_policies` 为准。GPU Operator 和指定版本的 Calico 扩容镜像使用第 3 节的独立清单。
 
 **Kubernetes / Istio / 监控栈**
 
@@ -299,7 +306,7 @@ Endpoint 地址：
 | `ghcr.io/cloudnative-pg/cloudnative-pg` | PostgreSQL Operator |
 | `milvusdb/milvus-operator`、`milvusdb/milvus` | Milvus |
 | `docker.io/bitnamilegacy/rabbitmq-cluster-operator`、`docker.io/bitnamilegacy/rmq-default-credential-updater`、`docker.io/library/rabbitmq` | RabbitMQ（见下方注意） |
-| `nacos/nacos-server` | Nacos（已暂缓，chart 仍在） |
+| `docker.io/nacos/nacos-server` | Nacos，当前常规清单使用 `v3.2.4` |
 
 > **RabbitMQ 用的是 `bitnamilegacy`**：Bitnami 2025 起把历史 tag 挪到了 `bitnamilegacy/*`，
 > 原来的 `bitnami/*` 已 `manifest unknown`。这条覆盖写在
@@ -319,11 +326,11 @@ Endpoint 地址：
 >
 > 本质是**自举问题**：换 CNI 的镜像，得先有 CNI。跟 Harbor 组件本身永远走官方是同一个道理。
 > 所以 **tigera-operator 整份 chart 被直接跳过**（`ChartImagePins.skipRewrite`）：`Installation.spec.registry`
-> 不注入，连 chart 里那个 operator 的 Deployment 镜像也保持官方，`IMAGES` 表里也没有它的条目。
+> 不注入，Operator 的 Deployment 也保持官方地址。`IMAGES` 虽含 `quay.io/tigera/operator:v1.44.0`，同步这条镜像并不会让集群改用 Harbor。
 > **安装表单里也不再给「平台 Harbor」这个选项**（`ComponentStatusDTO.imageMirroring=false`）——
 > 判据只有一处：`platform-common` 的 `ImageMirroring`，三边（k8s-server 改写 / platform-api 传参 /
 > 前端表单）都读它。
-> （后续交付方向是**离线部署 calico**，届时另行规划。）
+> v3.30.3 扩容预拉只在新节点补齐原始引用，不更改集群部署策略。
 
 > **流水线预设节点的默认镜像也指向 Harbor**（`k8score.pipeline.PipelineBaseImages`）。
 > 涉及：git 克隆（`alpine/git`）、构建并推送（`quay.io/buildah/stable`）、四个构建节点的默认
@@ -338,7 +345,7 @@ Endpoint 地址：
 
 | 位置 | 原因 | 处理 |
 |---|---|---|
-| **平台自身 4 个镜像** | 不在本仓库 | 见 §7 |
+| **平台自身镜像** | 由平台构建流程生成 | 见 §7 |
 | **Harbor 自己**（`docker.io/goharbor/*`） | 它就是仓库本身，自举拉不到自己 | 永远走官方 |
 | **calico 的运行期镜像**（`Installation` → `ImageSet`） | chart 里没有这些镜像，operator 运行时才拼出来；改前缀会让 calico-node/typha 滚动，单节点集群 CNI 一断就装不完 | 固定走上游 quay.io；离线交付另做方案 |
 
@@ -347,12 +354,11 @@ Endpoint 地址：
 > （`ghcr.io/cloudnative-pg/postgresql:18.2`）、`MilvusMiddlewareAdapter.ETCD_REPOSITORY/ETCD_TAG`
 > （`docker.io/bitnamilegacy/etcd:3.5.21-debian-12-r6`）。改这两个常量要同步 `IMAGES` 表。
 
-### 3.4 首次全量 + 核对
+### 3.4 首次同步与核对
 
-1. `python3 scripts/harbor-replication.py --all --trigger`（或在 `Replications` 里对每条规则点 **REPLICATE**）。
-2. 核对：`GET /v2/<repo>/manifests/<tag>`（用 Harbor 凭据）返回 200；或直接看 `Projects → platform → Repositories` 的仓库数。
-3. 平台页面上的「镜像清单」抽屉（组件页 → 镜像清单）列的是**当前内置 chart 能识别的上游镜像**，
-   可以用来生成过滤器的 Name 列表；它与改写共用同一套规则，但看不到「Operator 运行时才决定」的那两处（见 §3.3）。
+1. 确认常规项目允许公开读后，执行 `python3 scripts/harbor-replication.py --all --trigger`。可加 `--sequential` 等待每条规则结束。
+2. 用 `--status` 检查执行结果，再到各上游同名项目核对仓库路径与标签。提交复制任务成功不代表所有镜像已可拉取。
+3. 对照组件页的镜像清单与实际渲染结果。GPU Operator 和扩容预拉的 Calico 另用对应模式的 `--verify` 检查。
 
 ### 3.5 不想用复制规则
 
@@ -427,7 +433,7 @@ Harbor 的复制规则**没有平台过滤**：一个 tag 对应多平台 index 
 | 配置 | 位置 | 说明 |
 |---|---|---|
 | `platform.image-registry.host` | platform-api `application.yaml` / 环境变量 | 默认镜像仓库（一般留空：平台先取本集群、再取管理集群的 Harbor 安装记录） |
-| `platform.image-registry.project` | 同上 | **默认留空** = 一上游一项目；填了会多一层前缀（`<harbor>/<project>/<上游主机>/…`），这种布局复制规则落不了，只能手工搬 |
+| `platform.image-registry.project` | 同上 | **默认留空** = 一上游一项目；填了会多一层前缀（`<harbor>/<project>/<上游主机>/…`），GPU 定向同步用相同的 `--gpu-project`。常规模式与 Calico 定向模式不读取此配置，使用额外前缀时需自行对齐路径 |
 | `platform.image-registry.enabled` | 同上 | `false` = 全局关闭改写（回退开关） |
 | `k8s_cluster.image_registry_host/project` | 集群设置 | 按集群覆盖（业务集群连不到平台 Harbor 时用） |
 
@@ -451,11 +457,11 @@ Harbor 的复制规则**没有平台过滤**：一个 tag 对应多平台 index 
 | Pod `ImagePullBackOff` + `manifest unknown` | 镜像还没被复制到 Harbor | 按 §3 触发复制 |
 | 建 registry endpoint 报 `the registry is unhealthy` | Harbor 自己够不到上游（典型是 docker.io） | 给 Harbor 配出网代理，见 §3.6 |
 | Pod `x509: certificate signed by unknown authority` | Harbor 证书链不完整（缺中间证书） | 重新下发完整 PEM（`tls.crt` 含中间证书） |
-| Pod `x509: certificate has expired` | Harbor 证书到期 | 见 [续期方案](../superpowers/specs/2026-10-28-harbor-tls-renewal-design.md) |
+| Pod `x509: certificate has expired` | Harbor 证书到期 | 按[证书轮换步骤](#registry-tls)核对线上证书和节点拉取 |
 | `no such host: harbor.ackcp.cloud` | 节点解析不到该域名 | 内网 DNS / 节点 hosts 加记录（**containerd 用节点解析器，不是 CoreDNS**） |
 | 装了组件但镜像仍走公网 | 该 chart 的 image 字段不在识别口径里 | 跑 `ChartImageRenderGuardTest`（本机有 helm 才会执行），它会渲染出具体是哪一份 chart 的哪个镜像还指向上游 |
 | Harbor 里一个镜像占了好几 GB，是不是复制错了 | 不是。多平台 index 会**全量**搬，含 Windows | 构建只拉当前平台那一份（通常一两百 MB）。选镜像时优先小体积，见 §3.7 |
-| 复制执行一直 `InProgress`、artifact 有子 manifest 但没有 tag | 同一个策略被并发触发了两次，两条执行互相抢推送锁 | 两条都 `Stopped` 后**重新触发一次**。停接口见 §3.0 最后一条 |
+| 复制执行一直 `InProgress`、artifact 有子 manifest 但没有 tag | 同一个策略被并发触发了两次，两条执行互相抢推送锁 | 两条都 `Stopped` 后**重新触发一次**。停止执行的注意事项见 §3.0 |
 
 ## 7. 平台自身镜像
 
@@ -488,7 +494,7 @@ platform-api / k8s-server / platform-web / platform-auth 的 Deployment 不在�
 | `hub` | Istio 的 `global.hub` | **只加前缀**（见下），`hub` 后面 chart 还会拼 `/pilot:tag` |
 | 模板里拼死的 | tekton 的 operator/webhook 镜像名 | 靠 `ChartImagePins` 的兜底表 |
 
-另外两条容易漏的：
+另外几处容易遗漏的改写：
 
 - **子 chart 也要改**：helm 只用父 values 覆盖子 chart 的默认值，父 values 里没写的镜像仍然来自
   `chart/charts/<sub>/values.yaml`。`ChartImageOverlay` 会遍历所有子 chart，按父 `Chart.yaml`
@@ -514,3 +520,41 @@ platform-api / k8s-server / platform-web / platform-auth 的 Deployment 不在�
 >
 > 然后对文件里每一行取 `<项目>/<仓库>`（项目 = 第一段），逐个查 Harbor 的
 > `/api/v2.0/projects/{项目}/repositories` 里有没有。
+
+<a id="registry-connections"></a>
+
+## 9. 凭据、仓库连接与租户拉取
+
+### 9.1 保存和使用
+
+| 环节 | 契约 | 回归检查 |
+|---|---|---|
+| 新建 | 手工凭据来源为 MANUAL，归属按调用身份确定。平台自动创建的 Harbor 凭据关联租户项目和机器人账号。 | 用平台和两个租户的账号分别回查列表。确认租户不能编辑其他租户或平台的连接。 |
+| 编辑 | 认证字段由后端加密保存。修改描述时保留未提交的认证字段和授权开关。只有内部消费方能取到明文。 | 列表、详情、测试结果、错误和审计均不得回显口令。认证内容的指纹用于区分改密和改描述，随机密文本身不能用来比较。 |
+| 使用 | 区分管理连接与在流水线使用连接的权限。使用平台连接需要显式授权。服务端按调用者身份复核连接可见性，不能根据请求中的目标租户直接放行。 | 对同一个连接分别验证候选、保存、预览与运行。停用或撤销授权后重新触发，应重新校验。 |
+| 测试 | Git 探测使用仓库的 `info/refs?service=git-upload-pack`，检查智能协议响应，普通登录页返回 200 不代表仓库可用。仓库探测按连接类型选择协议和认证方式。 | 分别测试有效凭据、错误口令、匿名连接和不可达地址。将连通性错误与没有匹配仓库分开显示。 |
+
+### 9.2 镜像补全和浏览
+
+[RegistryTargetResolver](../../platform-api/src/main/java/com/coding/platformapi/registry/RegistryTargetResolver.java)解析输入。外部请求只能使用已配置连接的 endpoint。输入中的 host 用于筛选连接，不能用来拼接任意目标 URL。
+
+- 有 host 时按完整边界匹配，带端口等更具体的 endpoint 优先。没有匹配时不向未知地址发请求。区分 `harbor.example/team/app` 和不含 host 的 `team/app`。
+- 无 host 时并发查询可见连接，在总等待上限内合并结果，并显示来源连接名。单个连接超时或失败时仍保留其他候选，用户可以手动输入。主动浏览指定连接时则应显示错误。
+- Harbor 按项目浏览仓库。Docker Hub 有独立的名称解析、认证和探测规则。增加仓库类型时，成套实现 `RegistryDialect` 的探测、补全、浏览和支持的认证方式，核对类型注册、分页、超时及跨租户缓存隔离。
+
+### 9.3 项目同步与拉取凭据
+
+[RegistryPullSecretService](../../platform-api/src/main/java/com/coding/platformapi/services/RegistryPullSecretService.java)按集群和租户汇总可用的 registry 凭据。同一 host 优先使用平台管理的机器人账号。平台只维护专用的 `platform-registry-pull` Secret，将其关联到业务命名空间的 default ServiceAccount。租户管理用的 ServiceAccount 位于另一个命名空间，不能直接赋给业务 Pod。
+
+分配命名空间、轮换机器人或重新启用租户后，检查每个目标空间的同步结果。失败时按空间重试，核对项目归属、host、Secret 引用和新 Pod 拉取事件。使用自定义 ServiceAccount 的工作负载还要核查它自己的拉取配置。已有 Pod 或节点镜像缓存不能证明新凭据可用。
+
+<a id="registry-tls"></a>
+
+## 10. Harbor 证书轮换
+
+续期由集群运维安排。平台安装时沿用既有 Secret 的场景，先确认名称、命名空间和证书覆盖的主机名。证书私钥不可进入操作快照、工单或日志。
+
+1. 根据 DNS 服务商能力选择 cert-manager 的 DNS-01 签发，或由既有 ACME 客户端在续期钩子中更新 TLS Secret。确定由谁维护该 Secret，避免两个签发流程相互覆盖。
+2. 核查新证书有效期、证书链和 SAN。使用相同域名与 SNI 访问实际入口，比较线上证书和 Secret 中证书的 SHA-256 指纹。只核对 Secret 会漏掉入口仍在提供旧证书的情况。
+3. 若指纹不同，先确认 TLS 终止位置及挂载更新。入口不能热加载时，在维护窗口按实际部署滚动更新对应代理。外部负载均衡器终止 TLS 时应在该处换证。
+4. 分别从平台验证 API、从新节点验证私有镜像拉取，并用测试项目验证推送。出现 `x509` 错误时先区分过期、主机名不匹配和信任链缺失。建议提前 14 天告警，在测试环境演练一次轮换。

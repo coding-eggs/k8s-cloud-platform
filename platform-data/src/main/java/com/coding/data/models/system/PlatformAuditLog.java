@@ -7,7 +7,7 @@ import java.util.Date;
 /**
  * 平台审计日志（表 platform_audit_log）。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-13-audit-log-design.md。
+ * <p>设计见 docs/development/backend-layering.md §3.3。
  *
  * <p><b>审计记录必须自包含</b>：一旦落库就不得依赖其他表才读得懂，所以 actorDisplayName 冗余存
  * （账号改名或删除后，历史记录仍要能回答「当时是谁做的」）。但只冗余这一个 ——

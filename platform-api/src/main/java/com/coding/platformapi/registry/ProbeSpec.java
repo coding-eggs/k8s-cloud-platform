@@ -14,7 +14,7 @@ package com.coding.platformapi.registry;
  * <b>仍然只在 {@code CredentialProbeClient} 一处</b>，各档只给 URL 与文案 ——
  * 那几条安全要求散到各档去实现，迟早会漏掉一条。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-14-registry-dockerhub-design.md §4。
+ * <p>设计见 docs/development/image-registry.md §9.2。
  *
  * @param authorizationHeader 非空 = 探测时**带这个头**（Docker Hub 的站点 API 只认 Bearer，
  *                            必须在探测前先换 token —— 见 {@link DockerHubDialect#probeSpec}）。

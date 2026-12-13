@@ -26,7 +26,7 @@ import java.util.Map;
  * 命名空间的**默认拉取凭据**：把租户的 registry 凭据拼成 docker config，交给 k8s-server 写成 Secret
  * 并挂到该命名空间的 {@code default} ServiceAccount 上。
  *
- * <p>设计见 spec {@code 2026-10-31-platform-tenant-boundary-tightening-design.md} §6。
+ * <p>设计见 docs/development/image-registry.md §9.3。
  *
  * <h2>为什么是 default SA 而不是租户 SA</h2>
  * 租户 SA {@code tn-<sa>} 在 platform-system，Pod 的 {@code serviceAccountName} 只能引用同一个

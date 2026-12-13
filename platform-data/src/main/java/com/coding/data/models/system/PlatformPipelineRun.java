@@ -7,15 +7,14 @@ import java.util.Date;
 /**
  * 一次流水线运行（表 {@code platform_pipeline_run}）。
  *
- * <p>设计与迁移见 docs/superpowers/specs/2026-10-15-ci-tekton-design.md §4 与
- * {@code V2026_10_15_1__pipeline.sql}。
+ * <p>运行与归档见 docs/development/pipeline.md，表结构见 platform-data/src/main/resources/db/install.sql。
  *
  * <p><b>本表是运行历史的唯一来源</b>：集群里的 {@code PipelineRun} 归档后会被删掉
- * （连 TaskRun 与 Pod 一起），所以读历史一律读这里，不读集群（spec §4.3 的分界线就是
+ * （连 TaskRun 与 Pod 一起），所以读历史一律读这里，不读集群（分界线是
  * 「这个 run 归档了没有」）。
  *
  * <p><b>{@link #runName} 是归档幂等键</b>：集群里的 PipelineRun 名，**由平台先生成**
- * （spec §4.5①：先生成名字 → 幂等键从源头就有，也不会出现「集群里有对象、库里没记录」的孤儿）。
+ * （先生成名字 → 幂等键从源头就有，也不会出现「集群里有对象、库里没记录」的孤儿）。
  * 它在库里有**全局唯一索引**（uk_run_name），所以生成时必须带时间戳 + 随机后缀。
  *
  * <p><b>{@link #startTime} / {@link #completionTime} 是字符串</b>：存 Tekton 给的 RFC3339 原文，
@@ -85,7 +84,7 @@ public class PlatformPipelineRun {
     /**
      * 归档那一刻抓下来的 {@code PipelineRun} YAML。**只写一次**（归档时），之后不再变。
      *
-     * <p>为什么必须在那一刻抓：同一时刻 k8s-server 就把集群里的对象删了（spec §4.1），
+     * <p>为什么必须在那一刻抓：同一时刻 k8s-server 就把集群里的对象删了，
      * 而「当年跑的到底是什么」只有那一瞬间能拿到。事后想补，只能拿画布重渲染 ——
      * 那对引用了连接的流水线根本渲染不出来（节点拒绝在没有凭据的情况下渲染），
      * 而且会画出一份**当年没跑过**的东西。运行详情的 YAML 就是从这里读的（2026-10-15 加）。

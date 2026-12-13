@@ -8,7 +8,7 @@ import java.util.List;
  * 补全结果。
  *
  * <p>每条都带**来源连接名**：一次输入会同时问多条连接（聚合，见
- * docs/superpowers/specs/2026-10-14-registry-dockerhub-design.md §2），
+ * docs/development/image-registry.md §9.2），
  * 而「这条候选是哪个仓库来的」是唯一无法从候选串里推出来的信息
  * （Harbor 档的候选串自带 host，但「是哪个连接」推不出来）。
  */

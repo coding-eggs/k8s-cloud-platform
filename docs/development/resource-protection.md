@@ -1,6 +1,6 @@
 # 受管资源保护（平台组件 / 中间件实例）
 
-> 设计：spec §7。实现在 k8s-server 的 `ManagedResourceGuard` + `MiddlewareCrLookup`；
+> 实现在 k8s-server 的 `ManagedResourceGuard` + `MiddlewareCrLookup`；
 > 前端 `utils/managedResource.ts` 只做置灰与提示，**拒绝在后端**。
 
 ## 1. 什么算"受管"

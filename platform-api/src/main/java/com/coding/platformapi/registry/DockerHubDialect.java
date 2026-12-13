@@ -20,7 +20,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Docker Hub 方言。设计见 docs/superpowers/specs/2026-10-14-registry-dockerhub-design.md §3。
+ * Docker Hub 方言。设计见 docs/development/image-registry.md §9.2。
  *
  * <h3>两个与其他档不同的地方</h3>
  * <ol>
@@ -43,7 +43,7 @@ import java.util.Set;
  * （分析文档 §7.5 前提 2）。选它是因为官方 OCI 路径 {@code registry-1.docker.io/v2/…/tags/list}
  * **没有搜索接口**（补全根本做不出来），且 {@code tags/list} 只给 tag 名，
  * 浏览页要的三列得逐 tag 再取 manifest（N+1）。
- * 代价就是：**必须缓存 + 静默降级**（spec §2.4 / §3.2）。
+ * 代价就是：**必须缓存 + 静默降级**。
  */
 @Slf4j
 @Component
@@ -61,7 +61,7 @@ public class DockerHubDialect implements RegistryDialect {
      *
      * <p>匿名那一份由**内置档**提供（它直接构造，不走 {@code CredentialService} 的校验）——
      * 所以这里放行 {@code NONE} 只会造出一个与内置档一模一样、候选完全重复的第二来源。
-     * 声明的归属仍然在这一档自己身上（不回到 {@code CredentialService} 里手写清单，spec §3.7）。
+     * 声明的归属仍然在这一档自己身上（不回到 {@code CredentialService} 里手写清单）。
      */
     private static final Set<String> AUTH_TYPES = Set.of("BASIC");
 
@@ -235,7 +235,7 @@ public class DockerHubDialect implements RegistryDialect {
 
     @Override
     public List<String> suggest(CredentialRef cred, String imagePrefix) {
-        // 补全**静默降级**：任何失败都退回空候选（spec §2.5 / S3.1 spec §5.3）
+        // 补全**静默降级**：任何失败都退回空候选
         try {
             String p = imagePrefix == null ? "" : imagePrefix.trim();
             String hostPrefix = hostPrefixOf(p);
@@ -298,7 +298,7 @@ public class DockerHubDialect implements RegistryDialect {
 
     @Override
     public BrowseResult browse(CredentialRef cred, List<String> path) {
-        // 浏览**不吞错**：用户主动点了一层，什么都不说等于页面坏了（S3.1 spec §5.3）
+        // 浏览**不吞错**：用户主动点了一层，什么都不说等于页面坏了
         if (path == null || path.isEmpty()) {
             List<BrowseResult.Node> first = new ArrayList<>();
             first.add(new BrowseResult.Node(LIBRARY, true, null,
@@ -321,7 +321,7 @@ public class DockerHubDialect implements RegistryDialect {
             String ns = path.get(0);
             String repo = path.get(1);
             List<TagInfo> tags = parseTags(fetch(cred, tagsUrl(ns, repo)));
-            // 叶子的 copyText 与补全同一条规则：library 下剥前缀（spec §3.3）
+            // 叶子的 copyText 与补全同一条规则：library 下剥前缀
             String copyName = (LIBRARY.equals(ns) ? "" : ns + "/") + repo;
             return new BrowseResult(
                     List.of(new BrowseResult.Crumb(ns, List.of(ns)),

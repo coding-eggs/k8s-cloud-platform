@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * 告警事件（表 platform_alert_event）。**一次 firing 会话一行**。
  *
- * <p>设计见 docs/superpowers/specs/2026-10-17-alerting-design.md。
+ * <p>设计见 docs/development/observability.md §4。
  *
  * <p><b>幂等键 = (clusterId, fingerprint, startsAt)</b>，理由见迁移文件的注释 —— 一句话：
  * fingerprint 单独不够（它跨会话不变），加 startsAt 才是一次会话。
@@ -19,7 +19,7 @@ import java.util.List;
  *
  * <p>{@code namespace} 来自 Alertmanager payload 的 {@code labels.namespace}，是**规则作者自报的**。
  * 平台在下发 PrometheusRule 时代打这个标签（见 PrometheusRuleService），所以经平台建的规则可信；
- * 但租户 kubectl 直连建的规则可以伪造。**只能注入、不能读取**（spec §13 残留风险）。
+ * 但租户 kubectl 直连建的规则可以伪造。**只能注入、不能读取**。
  */
 @Data
 public class PlatformAlertEvent {

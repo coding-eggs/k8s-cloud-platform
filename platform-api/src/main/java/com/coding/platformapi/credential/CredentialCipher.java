@@ -14,7 +14,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /**
- * 凭据密文的加解密与指纹。设计见 docs/superpowers/specs/2026-10-13-credential-management-design.md §3。
+ * 凭据密文的加解密与指纹。设计见 docs/development/image-registry.md §9.1。
  *
  * <h3>复用算法，不复用主密钥</h3>
  * 算法复用 {@link AESUtils}（kubeconfig 的先例），但**主密钥是独立配的**

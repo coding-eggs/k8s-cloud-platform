@@ -97,7 +97,7 @@ TENANT 角色持非 `tenant:` 码；**PLATFORM 角色两族都可持**（此前�
   （闭包自 2026-10-09 起由 `POST /user/me` 现算，**不再来自 token** —— 见 §1.6。）
 - 曾经有一个 sessionStorage 标记「本标签页用户显式选了平台视图」（用于防止单租户成员被 `bootstrap` 静默弹回）。
   它只服务那个已不成立的前提，**已随本次收敛整体删除**（`markPlatformViewChoice` / `hasPlatformViewChoice` /
-  `clearPlatformViewChoice`）。代码注释里引用的 spec §4.4/§4.5 旧时序，以本节为准。
+  `clearPlatformViewChoice`）。视图切换和退出时按本节重置选择。
 
 ### 1.6 权限闭包来自 `POST /user/me`，**不在 token 里**
 
@@ -164,9 +164,7 @@ token 的 `data` claim 只提供小而稳的部分：`platformRoles` / `tenantIn
 | 8 | `stores/nodeCatalog.ts` | `/nodes/list` → `platform:cluster:manage` | 租户开工作负载编辑器（「调度策略」的 nodeName/nodeSelector 下拉，页面 mount 即触发） | 权限位短路；候选为空时各下拉退化为自由输入。**租户侧节点候选尚无替代**，见 §6 备注 |
 | 9 | `views/NamespaceEditorView.vue` | `/calico/ippool/list` → `platform:cluster:manage` | 角色只有命名空间权限时进命名空间编辑页 | 显式权限位短路（此前只靠 `hasCalico` 间接挡住，依赖不显式的不变量） |
 
-> 8 与 9 是靠**浏览器实测**发现的：给假 admin token 装 XHR stub 后驱动页面，记录实际发出的请求，
-> 才看出 `/nodes/list` 被触发了。光靠读代码做清单会漏 —— 交互触发的调用不 grep 不出来。
-> 复现方式见本仓 `docs/superpowers/plans/2026-10-07-architecture-convergence.md` §3。
+**浏览器复测**　使用能打开编辑器但无节点或地址池管理权限的账号，清空网络面板后分别进入工作负载和命名空间编辑器。依次展开调度、绑定池等可选区块，检查初始化和交互阶段都没有发出未授权的候选请求。再用有权限账号验证下拉能正常加载。切换角色后先等权限缓存刷新，核对 `/user/me`。更多用例见[前端回归指南](frontend-regression.md)。
 
 > 顺带发现：`views/OverviewView.vue` 与 `views/resource/WorkloadEditorView.vue`（保留 IP 候选块）
 > 早就是正确写法（`perm.has(...) ? api() : Promise.resolve([])` / 函数首行 return），是本批其它地方的参照样板。
@@ -231,12 +229,18 @@ token 的 `data` claim 只提供小而稳的部分：`platformRoles` / `tenantIn
 ## 8. 新增一个页面的 checklist
 
 1. **建 Page 行**：`platform_permission` 加一行（`domain='Page'`，`resource=路由 path`，`action='VIEW'`，
-   `code='<scope>:page:<key>'`），写进 Flyway 迁移。
+   `code='<scope>:page:<key>'`），同步更新安装 SQL 和对应增量 SQL。
 2. **绑内置角色**：新页面的码需要绑到 `builtin_role_admin`（以及租户页的 `builtin_role_tenant_admin` /
    `builtin_role_tenant_member`），否则升级后内置角色看不到它。
 3. **`pageCodes.ts`** 加常量。
 4. **路由**：`meta.requiresPerm: [pageCodes.xxx]`；`context: 'full'` 表示顶栏展示租户→集群→命名空间级联。
-5. **菜单**：`layouts/MainLayout.vue` 加条目，`v-if` 用同一个 page code；分组标题的 `v-if` 与其下条目同源。
+5. **菜单**由路由 meta 派生。填写 `domain`、`icon`、`order`，检查侧栏与命令面板的可见性一致。
 6. **该页的数据拉取**：逐个检查是否需要 §4 的权限位短路；若需要的是"更高的权限码才拿得到的数据"，
    走 §5 开窄端点。
 7. **API 域行**：页面调用的每个后端接口都要有 API 域权限行（那是后端的事，但漏了会在启动期被交叉校验拦下）。
+
+## 9. 导航与上下文
+
+顶栏选择业务域，侧栏定位当前页面。域归属取路由 meta，是否显示在菜单由可见性配置决定。详情页和编辑页即使不显示菜单项，也要正确高亮所属域。平台视图和租户视图共用页面时核对两种域映射。切换视图后重新解析当前页面，失去权限时返回可访问的入口。
+
+列表跨集群展示时，从行记录带入实际集群与命名空间，不能使用上一次顶栏选择覆盖目标。详情返回和表单保存应保留原筛选上下文。测试菜单、命令面板、深链、刷新和浏览器后退，尤其检查同名空间、旧请求晚到和目标已失效三种情况。

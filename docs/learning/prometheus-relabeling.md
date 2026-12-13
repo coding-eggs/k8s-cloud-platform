@@ -8,7 +8,7 @@
 
 ## 目录
 
-- [一、核心概念：指标名就是 `__name__`，其余都是 label](#一核心概念指标名就是__name__其余都是-label)
+- [一、核心概念：指标名就是 `__name__`，其余都是 label](#一核心概念指标名就是-__name__其余都是-label)
 - [二、两个阶段的整体分工](#二两个阶段的整体分工)
 - [三、Relabelings（抓前 / 目标重标签）](#三relabelings抓前--目标重标签)
   - [3.1 可用标签](#31-可用标签)
@@ -16,10 +16,10 @@
 - [四、MetricRelabelings（抓后 / 指标重标签）](#四metricrelabelings抓后--指标重标签)
   - [4.1 可用标签](#41-可用标签)
   - [4.2 典型配置示例](#42-典型配置示例)
-- [五、sourceLabels 是什么](#五sourcelabels是什么)
+- [五、sourceLabels 是什么](#五sourcelabels-是什么)
 - [六、regex 的作用与 4 种身份](#六regex-的作用与-4-种身份)
 - [七、MetricRelabelings 能否添加 label](#七metricrelabelings-能否添加-label)
-- [八、Discovered labels vs /metrics 文本](#八discovered-labels-vs--metrics-文本)
+- [八、Discovered labels vs /metrics 文本](#八discovered-labels-vs-metrics-文本)
 - [九、添加自定义 label 的位置选择](#九添加自定义-label-的位置选择)
 - [十、__name__ 在两个阶段的存在性](#十__name__-在两个阶段的存在性)
 - [十一、完整时间线](#十一完整时间线)

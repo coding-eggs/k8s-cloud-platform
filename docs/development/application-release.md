@@ -1,7 +1,6 @@
 # 应用发布
 
-> 设计：`docs/superpowers/specs/2026-11-01-application-release-redesign-design.md`
-> 本文取代旧的「应用编排（画布）」文档：画布、整份 spec、预检/部署/操作记录/修订历史已于 Task 13 删除。
+服务配置保存期望状态，发布快照记录实际发布的版本。运行记录、回滚、复制和灰度均需区分这两种状态。相关流程见[流水线](pipeline.md)、[应用复制](application-copy.md)和[环境晋级](environment-promotion.md)。
 
 ## 1. 模型
 
@@ -88,8 +87,7 @@ PRECHECK 后直接跳到 PRUNE，删掉台账 `platform_application_resource` �
 
 ### 1.5 对外暴露（NodePort / 网关端口）
 
-服务配置「基本」页签：有端口的服务可选「不暴露 / NodePort / 网关 HTTP / 网关 TCP」
-（设计 `docs/superpowers/specs/2026-11-08-app-istio-exposure-design.md`）。
+服务配置「基本」页签：有端口的服务可选「不暴露 / NodePort / 网关 HTTP / 网关 TCP」。
 
 - **NodePort**：端口固定在 30000-32767。留空则**保存时由平台挑一个空闲端口写进 desired**（`AppNodePortAllocator`），
   之后发布 / 回滚都不变——不交给 K8s 随机（本集群 nodePort 范围是 1-65535，随机会落到低端口或端口池段）。
@@ -139,7 +137,7 @@ PRECHECK 后直接跳到 PRUNE，删掉台账 `platform_application_resource` �
 第一个 Pod 原因也拼进执行的 `message`，所以超时失败的报错里能直接看到。
 写日志失败只记 warn，不影响发布。前端：进度面板下方时间线（随轮询刷新）、发布记录详情抽屉里也有一份。
 
-### 1.7 HPA / 可观测 / 服务网格（设计 `docs/superpowers/specs/2026-11-07-app-service-hpa-observability-mesh-design.md`）
+### 1.7 HPA / 可观测 / 服务网格
 
 都**随发布渲染**；资源页不能改应用对象（`platform.coding/managed=true` 被 `ManagedResourceGuard` 拒绝写入），
 所以不在工作负载页 / Service 页配。服务页只做配置与摘要，细节跳已有页面。
@@ -193,7 +191,7 @@ HPA 扩出来的副本强制打回。配置页「副本数」此时只读。只�
 `platform-app-replicas-handover` 按**线上当前值**认领一次 `spec.replicas`（K8s SSA 文档「Transferring ownership」），
 交接失败就不写清单、发布报错。真集群结论见 §5 的真跑项。
 
-### 1.8 入口灰度（设计 `docs/superpowers/specs/2026-11-09-app-canary-release-design.md`）
+### 1.8 入口灰度
 
 **模型**：灰度状态只存在发布快照里 —— `services.<key>.canary = {desired, replicas, weight, header{name,value}|null, external}`，
 不建新表。线上快照带这个块 = 该服务正在灰度；服务台账的 desired 始终是 stable。`AppCanary` 是唯一读写这个块的地方；
@@ -233,7 +231,7 @@ live_release_no 只在执行成功时切换，所以失败的操作不改变「�
 `external` = `reporter="source"`（网关进来，服务网关暴露时才有），没有的组为 null；单项查不到为 null（前端「暂无数据」）。
 前端只在 canary 错误率比 stable 高 1 个百分点以上时标橙，不拦操作。
 
-**内部灰度**（设计 `docs/superpowers/specs/2026-11-09-app-internal-canary-design.md`）：
+**内部灰度**：
 
 - 前提三分：应用线上设置为 L7 网格（`mesh.mode=l7` 且选了 waypoint，`AppSettings.isL7`）→ 集群内调用也分流，没网关暴露的服务也能灰度；
   非 L7 但网关暴露 → 只分网关流量（同入口灰度）；两者都不是 → 不能灰度。
@@ -314,9 +312,9 @@ key 不能以它结尾。
 
 ## 3. 上线
 
-按顺序执行，**迁移与代码必须同批**。
+新环境按[全新安装步骤](../../README.md#42-全新安装数据库)初始化，直接前往第 5 节验收。下文及 §3.1 只记录旧画布版本的一次性迁移，所列开发期 SQL 并非当前版本安装步骤。已有环境升级前先确认来源版本、数据备份及对应迁移是否齐全。
 
-1. **上线前在平台库查旧应用，并用线上现有构建删掉部署过的**（设计 §11：不迁移旧应用）：
+1. **上线前在平台库查旧应用，并用线上现有构建删掉部署过的**（仅限旧画布迁移）：
    ```sql
    SELECT id, name, namespace, status, current_revision,
           EXISTS (SELECT 1 FROM platform_application_resource r WHERE r.app_id = a.id) AS has_objects
@@ -403,7 +401,7 @@ key 不能以它结尾。
 
 ## 5. 验收清单（未验证，部署后由使用者在真集群执行）
 
-设计 §12 的验收在分支上**没有跑过**（未部署、实现期不连集群），上线后逐条执行：
+在目标集群按以下清单逐条核验并记录结果。
 
 - [ ] 重复发布不新建中间件实例，也不重跑初始化脚本。
 - [ ] 只改环境变量会滚动 Pod，未勾选的服务不重启。
@@ -457,7 +455,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 - [ ] hostPath：租户账号看不到该选项、直接调接口保存被拒（"只允许平台管理员"）；管理员保存后 Pod 能读写节点路径。
 - [ ] 回滚到设置调度前的版本：nodeSelector / tolerations / affinity / volumes 随之消失。
 
-入口灰度（§1.8，设计 §10）：
+入口灰度（§1.8）：
 
 - [ ] 网关按权重分流，含 0 和 100 两个边界；HTTP 带 `x-canary: true` 的请求总进 canary（header 规则优先于权重）。
 - [ ] 开始灰度时 canary 镜像不存在：执行停在 HEALTH 失败，canary 收不到任何流量（ROUTE 没执行）；之后可直接「回退」。
@@ -467,7 +465,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 - [ ] TCP 服务按权重分连接。
 - [ ] 全量失败（如新配置起不来）后回退：服务恢复为灰度前配置，台账不残留待发布改动。
 
-内部灰度（§1.8「内部灰度」，设计 §9）：
+内部灰度（§1.8「内部灰度」）：
 
 - [ ] waypoint 上挂 Service 的 HTTPRoute 按权重分流，含 0 / 100 边界；header 规则优先于权重；集群内另一个服务（如 web）调 stable Service 的结果符合权重。
 - [ ] TCPRoute 挂 Service 在 waypoint 上是否支持。不支持则 TCP 服务前提里加一条（L7 下也不能内部灰度），HTTP 不受影响。结论：（待回填）

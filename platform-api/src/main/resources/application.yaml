@@ -109,7 +109,7 @@ platform:
       targets: ${OUTBOUND_PROXY_TARGETS:hub.docker.com,github.com}   # 逗号分隔；只有这些走代理
   pipeline:
     # ===== CI（Tekton，S3.5 第 ① 片）=====
-    # 设计见 docs/superpowers/specs/2026-10-15-ci-tekton-design.md §4.5 / §4bis。
+    # 设计见 docs/development/pipeline.md。
     # ⚠️ archive.enabled 与 run.* 都**不在这里** —— 读它们的是 k8s-server 的
     # 节拍器与归档链（整条链都在那边）。配在这一侧会变成"改了不生效"的静默坑。
     log:
