@@ -219,7 +219,7 @@ function openDrain(row: K8sNode) {
       </el-table-column>
     </el-table>
 
-    <section v-if="specs.length">
+    <section v-if="specs.length" class="gpu-catalog">
       <h3>整卡规格目录</h3>
       <el-table :data="specs" row-key="id" stripe>
         <el-table-column prop="product" label="具体型号" min-width="170" />
@@ -239,4 +239,6 @@ function openDrain(row: K8sNode) {
 
 <style scoped>
 .ml-1 { margin-left: 6px; }
+.gpu-catalog { margin-top: 16px; }
+.gpu-catalog h3 { margin: 0 0 8px; }
 </style>
