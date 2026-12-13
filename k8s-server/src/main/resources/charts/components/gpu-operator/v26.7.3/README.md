@@ -50,9 +50,11 @@ helm install platform-gpu-operator ./chart -n gpu-operator --dry-run=client
 | 发现与上报 | WSL 经核验后手动补充发现标签。NFD、GFD、Device Plugin v0.20.2、DCGM Exporter 和 Operator Validator 在运行。 | 发现 1 台，已上报 1 台。Exporter 的运行状态不代表监控采样已经验收。 |
 | 设备容量 | GeForce RTX 5090 D，标称档位由管理员确认是 32 GB，节点报告 32607 MiB。整卡资源 `nvidia.com/gpu` 可分配 1，已申请 0，剩余 1。 | 数量为复核时的快照。该组合的测试结果不扩展到其他卡型，也不改变官方支持矩阵。 |
 | Operator 自带 CUDA 验证器 | Pod 为 `Succeeded` | 该节点已通过 Operator 的 CUDA 检查。 |
-| 平台独立整卡验收 | 首次申请 1 张卡的 Job 记录为 `BLOCKED`，事件为 `DeadlineExceeded`。节点盘点的 CUDA 字段为 `NOT_RUN`。 | 尚无平台验收通过记录。修复版发布后重新验收并归档计算证据。 |
+| 平台独立整卡验收 | 第 3 次验收于 2026-12-13 15:29:51（北京时间）通过。Job 申请 1 张卡，识别到 RTX 5090 D，CUDA 运行时报告 32579 MiB，256 项逐一校验正确，校验和为 `98176`。 | `PASSED` 只覆盖该节点当前配置。验收 Pod 已自动清理，剩余 1 张。官方矩阵仍为未列出。 |
 
-**现场与分支版本差异。** 复核时测试环境预检仍显示 `CONTAINERD`。分支中的新策略会排除已跳过 Toolkit 的 WSL 节点，此时没有待配置目标，应显示 `AUTO`，不填写 containerd 路径。发布新版后应核对该变化及两个集群开关的保存值。
+**受阻与复测。** 第 1 次验收因旧模板缺少 Pod 级运行用户而超时。第 2 次验收的 Pod 事件显示设备插件 CDI 规范指向 `/usr/local/nvidia/toolkit/nvidia-cdi-hook`，WSL 的 Toolkit 1.20.2 实际提供 `/usr/bin/nvidia-cdi-hook`。在该节点为插件路径创建指向宿主机文件的兼容软链接后，第 3 次验收通过。没有重启 containerd 或 kubelet。平台当前预检显示 `AUTO`，驱动和 Toolkit 集群开关均开启。
+
+管理员可在「集群组件 → CUDA 验收」查看设备和计算证据。基础节点盘点的 `cuda` 字段仍返回 `NOT_RUN`，当前配置的验收结论以独立验收记录为准。
 
 **扩容包验证范围。** 用本机 WSL2 的实际内核和 WSLInterop 标识完成探测，并用临时 YAML、INI inventory 和 Kubespray v2.32.0 模板验证两个标签进入 WSL 的 kubelet 首次注册参数，普通 Linux 样例保留原配置。现有 WSL 节点未重新入群。跨主机 SSH 扩容和新增标准 Linux GPU 节点的驱动、Toolkit 自动部署仍待实机验证。
 

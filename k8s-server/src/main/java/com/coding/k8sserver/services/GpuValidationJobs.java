@@ -27,6 +27,7 @@ public class GpuValidationJobs {
     private static final String ATTEMPT = "platform.coding.com/cuda-attempt";
     private static final String TARGET = "platform.coding.com/cuda-target";
     private static final String POD_OWNER = "batch.kubernetes.io/controller-uid";
+    private static final String MISSING_CDI_HOOK = "验收容器启动失败，节点找不到 nvidia-cdi-hook。请核对 CDI 配置中的路径与宿主机 Toolkit 安装路径";
     // NVIDIA Docker Hub manifests for cuda:12.4.1-devel-ubuntu22.04, one per Linux architecture.
     private static final Map<String,String> DIGEST = Map.of(
             "amd64","sha256:5645fec64549cc35930eee9d85aafd2b0006c0c3f22632be5a1d85e2604e9749",
@@ -81,6 +82,9 @@ public class GpuValidationJobs {
                 ? client.resources(RuntimeClass.class).withName(req.getRuntimeClassName()).get() : null;
         result = evaluate(req, job, pod, runtime);
         if (pod != null && result.getPodName() != null && !"RUNNING".equals(result.getStatus()) && !"PENDING".equals(result.getStatus())) {
+            if ("BLOCKED".equals(result.getStatus()) && Objects.toString(result.getReason(), "").startsWith("BackoffLimitExceeded ")
+                    && missingCdiHookEvent(client, pod))
+                result.setReason(MISSING_CDI_HOOK);
             var c = containerStatus(pod);
             // A pending Pod never opened a log. Finished probes must archive their log before deletion.
             if (c != null && c.getState() != null && c.getState().getTerminated() != null)
@@ -242,15 +246,21 @@ public class GpuValidationJobs {
         if (desired.getSecurityContext().getRunAsUser() == null)
             return status(r, "BLOCKED", "旧版验收 Job 缺少 Pod 级 runAsUser，请在清理完成后重新验收");
         var c = pod == null ? null : containerStatus(pod);
-        var terminated = c == null || c.getState() == null ? null : c.getState().getTerminated();
+        var state = c == null ? null : c.getState();
+        var terminated = state == null ? null : state.getTerminated();
+        var waiting = state == null ? null : state.getWaiting();
         if (terminated != null && terminated.getFinishedAt() != null) r.setFinishedAt(terminated.getFinishedAt());
         var failed = js == null ? null : js.getConditions().stream()
                 .filter(i -> "True".equals(i.getStatus()) && "Failed".equals(i.getType())).findFirst().orElse(null);
-        if (failed != null) {
-            if (terminated != null && Objects.equals(terminated.getExitCode(),41))
-                return status(r, "FAILED", "CUDA 计算执行或逐项数值校验失败");
+        if (failed != null && terminated != null && Objects.equals(terminated.getExitCode(),41))
+            return status(r, "FAILED", "CUDA 计算执行或逐项数值校验失败");
+        // 容器启动失败时 Job 通常只报 BackoffLimitExceeded。只返回固定诊断，不回显运行时参数。
+        if ((terminated != null && !Objects.equals(0, terminated.getExitCode()) && missingCdiHook(terminated.getMessage()))
+                || (waiting != null && missingCdiHook(waiting.getMessage()))
+                || (failed != null && pod != null && pod.getStatus() != null && missingCdiHook(pod.getStatus().getMessage())))
+            return status(r, "BLOCKED", MISSING_CDI_HOOK);
+        if (failed != null)
             return status(r, "BLOCKED", Objects.toString(failed.getReason(), "JobFailed") + " " + Objects.toString(failed.getMessage(), ""));
-        }
         boolean complete = js != null && js.getConditions().stream().anyMatch(i -> "True".equals(i.getStatus()) && "Complete".equals(i.getType()));
         if (complete) {
             if (pod == null || pod.getStatus() == null || !present(r.getNodeName()) || !"Succeeded".equals(pod.getStatus().getPhase())
@@ -273,8 +283,7 @@ public class GpuValidationJobs {
                     return status(r, busy ? "WAITING_GPU" : "BLOCKED", msg);
                 }
             }
-            if (c != null && c.getState() != null && c.getState().getWaiting() != null) {
-                var waiting = c.getState().getWaiting();
+            if (waiting != null) {
                 if (Set.of("ImagePullBackOff","ErrImagePull","CreateContainerConfigError","CreateContainerError","InvalidImageName")
                         .contains(Objects.toString(waiting.getReason(),"")))
                     return status(r,"BLOCKED", waiting.getReason() + " " + Objects.toString(waiting.getMessage(),""));
@@ -283,6 +292,30 @@ public class GpuValidationJobs {
         return status(r, pod != null && present(r.getNodeName()) ? "RUNNING" : "PENDING", null);
     }
 
+
+    private static boolean missingCdiHook(String message) {
+        return message != null && message.contains("/nvidia-cdi-hook: no such file or directory");
+    }
+
+    private static boolean missingCdiHookEvent(KubernetesClient client, Pod pod) {
+        var uid = pod.getMetadata().getUid();
+        if (!present(uid)) return false;
+        try {
+            var events = client.v1().events().inNamespace(NAMESPACE).withField("involvedObject.uid", uid)
+                    .withField("reason", "Failed").list().getItems();
+            return events.stream().anyMatch(event -> {
+                var ref = event.getInvolvedObject();
+                return ref != null && "Pod".equals(ref.getKind()) && uid.equals(ref.getUid())
+                        && NAMESPACE.equals(ref.getNamespace()) && pod.getMetadata().getName().equals(ref.getName())
+                        && event.getMetadata() != null && NAMESPACE.equals(event.getMetadata().getNamespace())
+                        && "Warning".equals(event.getType()) && "Failed".equals(event.getReason())
+                        && missingCdiHook(event.getMessage());
+            });
+        } catch (KubernetesClientException ignored) {
+            // 事件可能已过期或无读取权限，保留原 Job 结论。
+            return false;
+        }
+    }
 
     private static boolean matchesImageId(String imageId, String arch) {
         if (imageId == null) return false;

@@ -79,6 +79,10 @@ const runtimeGroups = computed(() => {
         </dd>
       </dl>
       <div v-if="wslBlock" class="gpu-block" role="alert">{{ wslBlock }}</div>
+      <div v-if="skipToolkits.length || nodes.some(node => node.toolkit?.observed === 'EXTERNAL')">
+        复用宿主机 Toolkit 时，请在节点上核对设备插件 CDI 配置中的 <code>nvidia-cdi-hook</code> 路径是否可执行。
+        节点 API 无法读取主机文件，接入后请运行整卡验收。
+      </div>
       <div v-if="row.gpuToolkitMode === 'HOST'" class="gpu-block" role="status">
         <div v-if="runtimeGroups.has('Docker')">Docker 未列入此版本的运行时验证矩阵。接入 GPU 前请先核对节点运行时，或复用外部 GPU 能力。</div>
         <div v-else-if="runtimeGroups.size > 1">不同运行时共用一套 Helm 配置，无法统一配置 Toolkit。</div>

@@ -56,6 +56,16 @@
 4. 扩容包不会安装 Toolkit，也不会声明机器有 GPU。仅当已在 WSL 验证真实显卡可用、两个跳过标签都生效、NFD 仍无法从 PCI 发现显卡时，才由管理员为该测试节点补充 `feature.node.kubernetes.io/pci-10de.present=true` 和来源标记 `platform.coding.com/gpu-discovery=wsl-dxg-manual`。普通 Linux 节点使用 NFD 自动发现。
 5. 核对 WSL 上 Device Plugin、GFD 和验证器状态，确认没有驱动和 Toolkit Pod。后续新增普通 Linux GPU 节点时，分别核对其驱动、Toolkit、设备注册以及普通容器能否启动。
 
+### 复用宿主机 Toolkit 时检查 CDI 路径
+
+Operator 自带验证器和申请整卡的业务 Pod 可能使用不同的 CDI 规范。遇到 `BackoffLimitExceeded` 时，先查看验收 Pod 的 `Failed` 事件。若包含 `nvidia-cdi-hook: no such file or directory`，容器在启动阶段就已受阻。
+
+1. 在目标节点核对设备插件生成的 `/var/run/cdi/k8s.device-plugin.nvidia.com-gpu.json` 中的 hook 路径。另一个文件 `/var/run/cdi/nvidia.yaml` 可以同时存在，仅核对后者不足以确认插件的路径可用。
+2. 核实插件引用的文件存在且可执行。若插件指向 `/usr/local/nvidia/toolkit/nvidia-cdi-hook`，宿主机软件包只提供 `/usr/bin/nvidia-cdi-hook`，可由节点维护方在确认文件来源、目录权限和目标路径空闲后建立兼容软链接。不要覆盖现有文件或直接编辑自动生成的 CDI 规范。节点重建、Toolkit 升级或维护方变化后重新核对。
+3. 在「集群组件 → CUDA 验收」重新验收，核实实际设备、计算结果和卡数回收。
+
+新版扩容包在预览及 `--apply` 时只读核对这两个常见路径。带 `/dev/dxg` 的 WSL 若还没有插件规范，脚本会在默认路径不可执行时提醒后续检查。该提示不会阻止入群或改写主机文件。组件页只提供检查提示，Kubernetes 节点 API 无法直接确认文件状态。
+
 ## 如何判断接入结果
 
 | 观察到的状态 | 下一步 |

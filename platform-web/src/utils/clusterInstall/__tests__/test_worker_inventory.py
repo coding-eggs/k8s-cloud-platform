@@ -90,6 +90,24 @@ class WorkerInventoryTest(unittest.TestCase):
             with self.subTest(failed=failed), self.assertRaisesRegex(ValueError, "wk"):
                 inventory.registration_flags(failed, variables, ["wk"])
 
+    def test_cdi_check_distinguishes_a_missing_hook_from_a_new_wsl_host(self):
+        wsl = "Linux 6.18-microsoft-WSL2"
+        native = "Linux 6.8-generic"
+        with patch("builtins.print") as report:
+            self.assertEqual(inventory.read_kernel_probe("native", native), native)
+            self.assertEqual(inventory.read_kernel_probe("wsl", wsl), wsl)
+            self.assertEqual(inventory.read_kernel_probe("native", native + "\nCDI_DXG_CHECK"), native)
+            report.assert_not_called()
+            signals = "\r\nCDI_PLUGIN_HOOK_MISSING\r\nCDI_HOST_HOOK_FOUND"
+            self.assertEqual(inventory.read_kernel_probe("worker", native + signals), native)
+            hint = report.call_args.args[-1]
+            self.assertIn("/usr/local/nvidia/toolkit/nvidia-cdi-hook", hint)
+            self.assertIn("/usr/bin/nvidia-cdi-hook", hint)
+            self.assertEqual(inventory.read_kernel_probe("wsl", wsl + "\nCDI_DXG_CHECK"), wsl)
+            self.assertIn("尚无设备插件", report.call_args.args[-1])
+            with self.assertRaises(ValueError):
+                inventory.read_kernel_probe("wsl", wsl + "\nunexpected")
+
     def test_wsl_registration_preserves_existing_flags_without_duplicating_labels(self):
         driver, toolkit = inventory.WSL_GPU_LABELS
         original = ["--max-pods=42", "--node-labels=pool=dev," + driver + "=false"]

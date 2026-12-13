@@ -208,17 +208,49 @@ def checked_candidate(inventory, expanded, workers):
         Path(candidate.name).unlink(missing_ok=True)
 
 
+# 只检查路径，不执行 hook。插件的 CDI 规范与宿主机 nvidia.yaml 可以同时存在。
+WORKER_PROBE = r"""
+kernel=$(uname -sr) || exit 1
+if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then kernel="$kernel WSLInterop"; fi
+printf '%s\n' "$kernel"
+spec=/var/run/cdi/k8s.device-plugin.nvidia.com-gpu.json
+plugin_hook=/usr/local/nvidia/toolkit/nvidia-cdi-hook
+host_hook=/usr/bin/nvidia-cdi-hook
+if [ -f "$plugin_hook" ] && [ -x "$plugin_hook" ]; then
+    exit 0
+fi
+if [ -r "$spec" ] && grep -Fq "\"$plugin_hook\"" "$spec"; then
+    echo CDI_PLUGIN_HOOK_MISSING
+elif [ ! -e "$spec" ] && [ -e /dev/dxg ]; then
+    echo CDI_DXG_CHECK
+else
+    exit 0
+fi
+if [ -f "$host_hook" ] && [ -x "$host_hook" ]; then echo CDI_HOST_HOOK_FOUND; fi
+"""
+
+
+def read_kernel_probe(name, output):
+    kernel, *signals = output.strip().splitlines() or [""]
+    if signals:
+        if signals[0] not in ("CDI_PLUGIN_HOOK_MISSING", "CDI_DXG_CHECK") or signals[1:] not in ([], ["CDI_HOST_HOOK_FOUND"]):
+            raise ValueError("新增节点探测结果异常: " + name)
+        # 新节点可能还没有插件生成的 CDI 文件，此时只能提示核对，不能断定路径冲突。
+        if signals[0] == "CDI_PLUGIN_HOOK_MISSING" or "wsl" in kernel.lower():
+            detail = ("设备插件的 CDI 配置引用了当前不可执行的路径" if signals[0] == "CDI_PLUGIN_HOOK_MISSING"
+                      else "尚无设备插件 CDI 配置，请在启用 GPU 前核对插件默认路径")
+            found = "。本机已找到 /usr/bin/nvidia-cdi-hook" if len(signals) == 2 else ""
+            print("提示", name, detail + " /usr/local/nvidia/toolkit/nvidia-cdi-hook" + found + "。")
+    return kernel
+
+
 def probe_worker_kernels(inventory, names):
     # 目标机可能尚未安装 Python。直接读取当前内核，避免使用控制机或缓存的 facts。
     with tempfile.TemporaryDirectory(prefix="worker-kernel-") as directory:
         root = Path(directory)
         files = {name: str(root / str(i)) for i, name in enumerate(names)}
-        # 自定义 WSL 内核可能不含 WSL 字样，额外检查实际注册的互操作处理器。
-        probe = ('kernel=$(uname -sr) || exit 1; '
-                 'if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then kernel="$kernel WSLInterop"; fi; '
-                 'printf "%s\\n" "$kernel"')
         tasks = [
-            {"name": "读取新增节点内核", "ansible.builtin.raw": probe,
+            {"name": "读取新增节点内核", "ansible.builtin.raw": WORKER_PROBE,
              "register": "worker_kernel", "changed_when": False},
             {"name": "保存本批内核信息到控制机", "ansible.builtin.copy": {
                 "content": "{{ worker_kernel.stdout | trim }}",
@@ -230,7 +262,7 @@ def probe_worker_kernels(inventory, names):
         playbook = root / "kernels.yml"
         playbook.write_text(yaml.safe_dump([play], allow_unicode=True), encoding="utf-8")
         subprocess.run(["ansible-playbook", "-i", str(inventory), str(playbook)], check=True)
-        return {name: Path(path).read_text(encoding="utf-8").strip()
+        return {name: read_kernel_probe(name, Path(path).read_text(encoding="utf-8"))
                 for name, path in files.items() if Path(path).is_file()}
 
 

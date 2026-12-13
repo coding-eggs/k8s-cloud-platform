@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
+import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.batch.v1.*;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
@@ -114,6 +115,78 @@ class GpuValidationJobsTest {
         p.getSpec().setNodeName("worker-2");
         p.getStatus().getContainerStatuses().getFirst().setImageID("docker.io/foreign@sha256:" + "1".repeat(64));
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("BLOCKED");
+    }
+
+    @Test void missingCdiHookExplainsStartupBlockWithoutExposingRuntimeDetails() {
+        var req = request();
+        var job = jobs.build(req, "amd64");
+        job.getMetadata().setUid("uid-a");
+        job.setStatus(new JobStatusBuilder().addNewCondition().withType("Failed").withStatus("True")
+                .withReason("BackoffLimitExceeded").endCondition().build());
+        String message = "error running createContainer hook #0: fork/exec /usr/local/nvidia/toolkit/nvidia-cdi-hook: "
+                + "no such file or directory, token=private";
+        var pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation")
+                .addToLabels("app.kubernetes.io/managed-by", "platform-gpu-validation").addNewOwnerReference()
+                .withApiVersion("batch/v1").withName(job.getMetadata().getName()).withKind("Job")
+                .withUid("uid-a").withController(true).endOwnerReference().endMetadata()
+                .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().withPhase("Failed")
+                .addNewContainerStatus().withName("cuda").withNewState().withNewTerminated().withExitCode(128)
+                .withReason("StartError").withMessage(message).endTerminated().endState()
+                .endContainerStatus().endStatus().build();
+        pod.getSpec().setNodeName("worker-2");
+        var result = jobs.evaluate(req, job, pod, null);
+        assertThat(result.getStatus()).isEqualTo("BLOCKED");
+        assertThat(result.getReason()).contains("nvidia-cdi-hook", "Toolkit").doesNotContain("private", "BackoffLimitExceeded");
+        var state = pod.getStatus().getContainerStatuses().getFirst().getState();
+        state.getTerminated().setExitCode(41);
+        assertThat(jobs.evaluate(req, job, pod, null).getStatus()).isEqualTo("FAILED");
+        state.getTerminated().setExitCode(128);
+        state.getTerminated().setMessage("fork/exec /other: no such file or directory");
+        assertThat(jobs.evaluate(req, job, pod, null).getReason()).contains("BackoffLimitExceeded");
+        pod.getStatus().setMessage(message);
+        assertThat(jobs.evaluate(req, job, pod, null).getReason()).isEqualTo(result.getReason());
+        pod.getStatus().setMessage(null);
+        job.setStatus(null);
+        pod.getStatus().setPhase("Pending");
+        state.setTerminated(null);
+        state.setWaiting(new ContainerStateWaitingBuilder().withReason("RunContainerError").withMessage(message).build());
+        assertThat(jobs.evaluate(req, job, pod, null).getReason()).isEqualTo(result.getReason());
+    }
+
+    @Test void backoffOnlyUsesMatchingPodFailureEventsAndToleratesDeniedReads() throws Exception {
+        var req = request();
+        var job = jobs.build(req, "amd64");
+        job.getMetadata().setUid("job-a");
+        job.setStatus(new JobStatusBuilder().addNewCondition().withType("Failed").withStatus("True")
+                .withReason("BackoffLimitExceeded").endCondition().build());
+        String ns = GpuValidationJobs.NAMESPACE;
+        var pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace(ns).withUid("pod-uid")
+                .addToLabels("app.kubernetes.io/managed-by", ns).addNewOwnerReference().withApiVersion("batch/v1")
+                .withKind("Job").withName(job.getMetadata().getName()).withUid("job-a").withController(true)
+                .endOwnerReference().endMetadata().withSpec(job.getSpec().getTemplate().getSpec())
+                .withNewStatus().withPhase("Failed").endStatus().build();
+        pod.getSpec().setNodeName("worker-2");
+        var event = new EventBuilder().withNewMetadata().withNamespace(ns).endMetadata()
+                .withNewInvolvedObject().withKind("Pod").withNamespace(ns).withUid("pod-uid").withName("pod-a")
+                .endInvolvedObject().withType("Warning").withReason("Failed")
+                .withMessage("fork/exec /usr/local/nvidia/toolkit/nvidia-cdi-hook: no such file or directory, token=private").build();
+        try (var api = new KubernetesApiFixture()) {
+            String core = "/api/v1/namespaces/" + ns + "/";
+            api.get("/apis/batch/v1/namespaces/" + ns + "/jobs/" + job.getMetadata().getName(), job);
+            api.get(core + "pods", new PodListBuilder().withItems(pod).build());
+            api.forbid(core + "events");
+            assertThat(jobs.observe(api.client, req).getReason()).contains("BackoffLimitExceeded");
+            api.get(core + "events", new EventListBuilder().withItems(
+                    new EventBuilder(event).editInvolvedObject().withUid("previous").endInvolvedObject().build(),
+                    new EventBuilder(event).editInvolvedObject().withNamespace("other").endInvolvedObject().build(),
+                    new EventBuilder(event).editMetadata().withNamespace("other").endMetadata().build(),
+                    new EventBuilder(event).withReason("Other").build()).build());
+            assertThat(jobs.observe(api.client, req).getReason()).contains("BackoffLimitExceeded");
+            api.get(core + "events", new EventListBuilder().withItems(event).build());
+            var result = jobs.observe(api.client, req);
+            assertThat(result.getStatus()).isEqualTo("BLOCKED");
+            assertThat(result.getReason()).contains("nvidia-cdi-hook", "Toolkit").doesNotContain("private", "BackoffLimitExceeded");
+        }
     }
 
     @Test void pendingCapacityRaceRetainsJobUidAndNonGpuSchedulingFailuresRemainBlocked() {
