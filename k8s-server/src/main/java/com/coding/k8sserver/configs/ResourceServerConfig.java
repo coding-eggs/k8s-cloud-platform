@@ -69,7 +69,7 @@ public class ResourceServerConfig {
 				.csrf(AbstractHttpConfigurer::disable)
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers("/callback").permitAll()
-						// The callback controller authenticates the apiserver's TLS peer certificate per cluster.
+						// The dedicated HTTPS connector and per-cluster source check protect this callback.
 						.requestMatchers(org.springframework.http.HttpMethod.POST, "/admission/gpu/*").permitAll()
 						.requestMatchers( properties.getIgnoreUrls()).permitAll()
 						//边界判定：读目标 handler 自己声明的 AccessBoundary（BoundaryAuthorizationManager）。

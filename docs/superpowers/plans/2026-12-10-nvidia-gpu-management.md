@@ -115,7 +115,7 @@
 
 后台也会定期复核已生效的版本。节点规格映射变化或所需回调验证失败时，控制面可写的情况下会把平台专用 GPU 配额收紧至零；恢复验证后重新应用目标额度。对于 FPGA、网络设备等其他扩展资源，所有发布该键的节点都须有管理员维护的非 GPU 证据。例如 `network.example/rdma` 使用 `non-gpu.network.example.node-restriction.kubernetes.io/rdma=true`。集群应启用 NodeRestriction 并限制节点标签管理权限，才能信任此类标记。
 
-已有平台数据库依次应用 [额度账本迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_7__gpu_quota.sql) 和 [期望版本及管理员权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_8__gpu_quota_policy.sql)。首次部署时按 [回调证书与 apiserver 配置](../../../k8s-server/README.md) 建立双向认证。对已获准但未写入 Kubernetes 的请求，自动回收需要运维核实整个控制面的最长创建时限，详见 [预占回收说明](gpu-quota-ledger-operations.md)。
+已有平台数据库依次应用 [额度账本迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_7__gpu_quota.sql) 和 [期望版本及管理员权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_8__gpu_quota_policy.sql)。首次部署时按 [GPU 分规格准入部署](../../../k8s-server/README.md#gpu-分规格准入部署) 配置单向 HTTPS 和可信来源。管理集群通过 Service 回调，外部集群通过统一 HTTPS 地址回调并登记各自控制面独占的出口 IP。链路需保留源地址并隔离非受信流量，不支持共享 NAT。无需修改 kube-apiserver 配置。对已获准但未写入 Kubernetes 的请求，自动回收需要运维核实整个控制面的最长创建时限，详见 [预占回收说明](gpu-quota-ledger-operations.md)。
 
 **本地验收记录（2026-12-10）**　Maven 定向回归共 89 项通过，无失败和跳过。H2/MyBatis 使用两个账本服务实例争用同一额度，验证仅一个成功，并覆盖 dry-run、存量归集、使用中冻结与撤销、终态释放、失败创建及命名空间重建。Fabric8 模型和客户端替身验证了直接创建和控制器 Pod、独立资源键及原生配额回读、通用键降级、旧版本拒写及回调身份校验。前端类型检查与生产构建通过。4.4 的真实 API Server 现场记录待补。
 
@@ -139,7 +139,7 @@
 |---|---|
 | 读取可申请规格 | `POST /namespace-requests/gpu-options`。开通时提交启用集群 ID，扩容时只提交分配 ID；服务端按登录租户解析实际集群和命名空间。审批人通过 `POST /namespace-requests/review-gpu?requestId=…` 核对申请对象。 |
 | 提交申请 | 现有 `/namespace-requests/submit` 新增可选 `gpuItems` 数组。每行提交 `specId`、`targetValue` 和 `baseline`。从未授权的规格使用 `baseline: null`，已授权且上限为零时传 `0`。型号、显存、来源、已用与命名空间身份由服务端记录。 |
-| 首次启用通用键 | 已配置回调且集群接受注册 dry-run 时，目录显示「审批时启用并核验准入」。批准后在实际目标空间完成双向认证的回调挑战，成功才写入分项额度。仅总量和不可识别的规格无法选择。新空间在 GPU 配额生效后发放租户 RoleBinding。 |
+| 首次启用通用键 | 已配置回调且集群接受注册 dry-run 时，目录显示「审批时启用并核验准入」。批准后在实际目标空间核对回调来源并验证 dry-run 挑战，成功才写入分项额度。仅总量和不可识别的规格无法选择。新空间在 GPU 配额生效后发放租户 RoleBinding。 |
 | 执行与重试 | 审批前复核所选行基线、型号、资源键、显存档位和执行能力。执行按命名空间 UID、版本及绝对目标提交，重试先读取实际状态。GPU 与常规配额混单还需核对常规 ResourceQuota 的 `status.hard`。等待集群确认时在原审批身份下每 5 秒再检查一次，最多 12 次，重启或超时后可人工重试。 |
 | 处理失败 | 页面保留原审批人与意见，显示执行人、失败原因。管理员可重试或对已失败的 GPU 申请填写原因并结束执行。已创建空间及已写入的额度保留在命名空间管理中，结束操作不会回滚 Kubernetes 对象。 |
 

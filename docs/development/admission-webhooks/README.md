@@ -247,9 +247,9 @@ kubectl delete namespace admission-lab admission-lab-system --ignore-not-found
 
 | 场景 | 请求路径 | 适合条件 | 需要承担的依赖 |
 |---|---|---|---|
-| 集中式 URL，项目当前 GPU 实现 | 各集群 API Server → 平台 HTTPS 回调 → 中心账本 | 各控制面可回连平台，需要共享现有校验和事务 | 网络、平台、数据库都在准入请求路径上 |
-| 同集群复用已有服务 | API Server → 集群内 k8s-server Service → 中心账本 | 平台与目标集群同处一处，已有服务可提供 HTTPS | 仍依赖平台和数据库，需实现 Service 注册和认证 |
-| 每集群一个转发组件 | 本地 Service → 平台配额服务 | 需要本地入口，但愿意保留中心账本 | 业务集群仍需实时访问平台 |
+| 管理集群，当前 GPU 实现 | 本地 API Server → k8s-server Service → 中心账本 | `service-cluster-id` 指定本集群，Service 转发到准入端口 | 依赖本地网络、平台和数据库 |
+| 外部集群，当前 GPU 实现 | 外部 API Server → 平台 HTTPS 回调 → 中心账本 | 各控制面能访问统一的 `base-url`，且可区分各集群的来源 IP | 还依赖跨集群回调链路 |
+| 每集群一个转发组件，讨论方案 | 本地 Service → 平台配额服务 | 需要本地入口，但愿意保留中心账本 | 业务集群仍需实时访问平台 |
 | 每集群自治，讨论方案 | 本地 Service → 本地控制器及配额资源 | 跨集群链路不稳定，要求在平台离线时继续执行已有配额 | 需额外设计配额一致性、故障恢复、控制器升级和状态同步 |
 
 ### 怎样选 clientConfig
@@ -276,14 +276,17 @@ clientConfig:
 
 业务集群 B 中的 `service.name` 查找 B 自己的 Service，无法直接引用管理集群 A 的 Service。使用 URL 时，应从每台 API Server 所在网络检查域名解析、路由和证书，开发机浏览器能打开平台页面无法证明回调可达。
 
-### 证书为什么分两边
+### 项目怎样保护 GPU 配额回调
 
-| 谁验证谁 | 用到什么 | 常见误解 |
-|---|---|---|
-| API Server 验证 Webhook 服务 | 服务端证书的 SAN，以及 `caBundle` 或受信系统根 | 把客户端证书指纹填入 caBundle |
-| 项目 Webhook 验证 API Server | 控制面专用客户端证书、服务端信任库、平台按集群登记的证书指纹 | 把平台管理集群时用的 kubeconfig 证书当作回调证书 |
+`k8s-server` 的业务接口继续使用 8080。配置 `tls-cert-file` 和 `tls-key-file` 后，GPU 回调使用独立的 Tomcat HTTPS 端口，默认 8443。API Server 校验服务端证书，无需客户端证书，也无需修改 kube-apiserver 配置。以下属性都位于 `platform.gpu.admission` 下。
 
-[Service 回调与 API Server 身份认证](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)是独立的配置问题。服务端 TLS 能证明服务身份，单凭 Service、请求体中的 `userInfo` 或路径里的集群 ID，无法证明请求由可信 API Server 发出。实验回调不会修改外部状态。真实扣额接口必须防止伪造预占，切换到 Service 时也不能直接删除当前的客户端认证。
+| 检查项 | 配置与行为 |
+|---|---|
+| 服务端证书 | [Kubernetes 对 Service 回调的要求](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)是 SAN 包含 `<service>.<namespace>.svc`。使用 URL 时证书还须覆盖对应的域名或 IP。私有 CA 可通过 `ca-bundle` 或 `ca-file` 提供，平台注册时写入 `caBundle` |
+| 管理集群的请求来源 | 优先按集群 ID 配置 `source-ips`。未显式指定时，读取 `default` 命名空间下 `kubernetes` Service 的 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)，使用就绪的控制面地址 |
+| 外部集群的请求来源 | 在 `source-ips.<集群ID>` 登记该集群控制面独占的出口 IP，多地址用英文逗号分隔，覆盖所有 API Server。平台按请求对应的集群核对实际 TCP 对端，不采信转发头 |
+
+**来源 IP 校验依赖可信网络隔离，无法像客户端证书一样提供密码学身份证明。** 链路须保留可信源地址。共享 NAT、共享代理或能让普通工作负载使用同一出口的网络都不适用。不要把共享出口加入允许列表。路径中的集群 ID 和请求里的 `userInfo` 也不能证明请求来源。
 
 ## 5. 沿源码走一遍平台的 GPU 准入
 
@@ -296,8 +299,8 @@ clientConfig:
 | 1 | [NamespaceGpuQuota.vue](../../../platform-web/src/components/namespace/NamespaceGpuQuota.vue) 的 `change` | 启用和设置额度是两个动作。启用不会自动赠送一张卡 |
 | 2 | [GpuQuotaManagement.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaManagement.java) 的 `enableAdmission` | 核对命名空间身份和变更版本，调用注册逻辑 |
 | 3 | [GpuQuotaWebhookRegistration.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaWebhookRegistration.java) 的 `desired`、`install` | 为每个受管 NS 构建 `platform-gpu-quota.<namespaceUid>`，写入并回读比对 |
-| 4 | 同文件的 `probe`、`confirmsProbe` | 用随机名称发起一次申请 1 张卡的服务端 dry-run，要求目标回调拒绝并原样返回随机挑战 |
-| 5 | [GpuQuotaWebhookController.java](../../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/GpuQuotaWebhookController.java) 的 `validate` | 先认证调用方，再处理探针或普通请求，回写请求 UID |
+| 4 | 同文件的 `probe`、`confirmsProbe` | 首次启用先只匹配探针，核验后才切换到正式规则并复验。探针用随机名称模拟申请 1 张卡，要求目标回调拒绝并原样返回随机挑战 |
+| 5 | [GpuQuotaWebhookController.java](../../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/GpuQuotaWebhookController.java) 的 `validate` | 通过 [GpuQuotaWebhookSources](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaWebhookSources.java) 核对实际对端 IP，再处理探针或普通请求，回写请求 UID |
 
 **为什么探针收到 403 反而算成功？** 控制器专门识别 dry-run 的探针请求。注册端核对拒绝码、目标 Webhook 名和这次随机生成的挑战。RBAC 拒绝、证书错误或其他准入控制器拒绝均不能代替这个结果。探针不启动容器、不预占卡，也不能证明 CUDA 能跑通。CUDA 验收另有实际计算测试。
 
@@ -331,28 +334,25 @@ kubectl -n "$NS" get events --field-selector reason=FailedScheduling
 
 | 现象 | 优先判断 | 下一步 |
 |---|---|---|
-| 集群缺少唯一、有效的准入客户端证书 SHA-256 指纹 | 平台准备注册配置时的本地检查失败 | 按下方步骤核对集群 ID、格式和重复项。此时尚未验证回调链路 |
+| 没有可用的 GPU 准入来源 | 无法确定允许回调的控制面来源 | 核对管理集群 ID、就绪 EndpointSlice 或外部集群的独占出口配置 |
 | `no endpoints available for service` | Service 找不到就绪实例 | 看服务命名空间、selector、就绪探针和 EndpointSlice |
-| `x509: certificate signed by unknown authority` | 证书链未获信任 | 根据报错端区分服务端 CA 与客户端 CA，检查 caBundle 注入和实际加载的证书 |
+| `x509: certificate signed by unknown authority` | 证书链未获信任 | 检查 Webhook 的 caBundle 或系统受信根是否能验证实际服务端证书链 |
 | `certificate is valid for ...` | 服务名与证书 SAN 不匹配 | Service 模式核对 `<service>.<namespace>.svc`，URL 模式核对主机名 |
 | `context deadline exceeded` | 网络受阻或处理超时 | 查控制面到回调端口、网络策略、服务日志和数据库耗时 |
-| `failed calling webhook` 且 HTTP 403 | 服务拒绝了回调本身 | 查 TLS 客户端身份、指纹映射、代理是否提前终止 TLS |
+| `failed calling webhook` 且 HTTP 403 | 服务拒绝了回调本身 | 核对实际 TCP 对端、集群 ID 和允许的源地址，检查是否经过共享代理或 SNAT |
 | `denied the request` 并带规格或额度提示 | 回调给出了有效业务拒绝 | 查模板、授权规格、使用量和预占。把 Fail 改为 Ignore 也不会放行 |
 | 预期回调却直接通过 | 规则未命中或故障被忽略 | 检查上下文、命名空间、操作、子资源、CEL 条件、failurePolicy，确认使用 server dry-run |
 
-### 针对项目的指纹报错
+### 检查 GPU 回调链路
 
-[GpuQuotaWebhookProperties.java](../../../k8s-server/src/main/java/com/coding/k8sserver/configs/GpuQuotaWebhookProperties.java) 在构造回调 URL 时先执行 `pins(cluster)`。排查顺序如下。
-
-1. 确认生效配置中的 `platform.gpu.admission.client-sha256` 映射使用平台登记的集群 ID。映射为空、ID 不合法、使用集群显示名称或配置未加载都会导致匹配失败。
-2. 只对控制面实际用于回调的**客户端叶子证书**读取指纹。下面的 `apiserver-client.pem` 是示例路径。不要传输私钥或完整 kubeconfig。
+1. 对照 [项目部署说明](../../../k8s-server/README.md#gpu-分规格准入部署)，确认 `clientConfig` 指向正确集群的 HTTPS 入口，Service 的目标端口为准入端口。业务端口不提供回调。
+2. 管理集群自动发现来源时，可用下列只读命令查看候选地址，核对就绪条件、实际对端和网络隔离。限制非受信用户修改 `default` 下的 EndpointSlice。外部集群则核对 `platform.gpu.admission.source-ips.<集群ID>`。不要用 `X-Forwarded-For` 补齐被代理改写的地址。
 
    ```bash
-   openssl x509 -in apiserver-client.pem -noout -fingerprint -sha256
+   kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o yaml
    ```
 
-3. 取等号后的指纹值。代码接受大小写和冒号，标准化后要求 64 位十六进制字符。同集群多张证书用逗号分隔，每项都要有效，不能与其他集群共用同一指纹。
-4. 指纹检查通过后还要确认 HTTPS、服务端证书、客户端信任库及各控制面的 Webhook 凭据。结合 [项目部署说明](../../../k8s-server/README.md#gpu-分规格准入部署) 和 [OpenSSL 指纹说明](https://docs.openssl.org/3.5/man1/openssl-x509/) 核对。不要随意填入其他证书的指纹来跳过检查。
+3. 轮换服务端证书后滚动重启回调副本。若签发 CA 也变化，先让各受管命名空间的 Webhook 信任新旧 CA，再切换证书。逐台控制面验证第 5 节的 dry-run 挑战，通过后再撤下旧 CA。
 
 ### 上线前自查
 

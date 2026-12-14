@@ -4,13 +4,22 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.client.dsl.NamespaceableResource;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.api.model.admissionregistration.v1.ValidatingWebhookConfiguration;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.admissionregistration.v1.ValidatingWebhookConfigurationBuilder;
 import org.junit.jupiter.api.Test;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -19,9 +28,11 @@ class GpuQuotaWebhookRegistrationTest {
 
     @Test void checksAllFinalPodWritesAndBindingPathsInOnlyTheIntendedNamespace() {
         settings.setBaseUrl("https://admission.example.org");
-        settings.setClientSha256(Map.of("cluster-1", "a".repeat(64)));
-        var manifest = new GpuQuotaWebhookRegistration(null, settings).desired("cluster-1", "training", "uid-1");
-        var recreated = new GpuQuotaWebhookRegistration(null, settings).desired("cluster-1", "training", "uid-2");
+        settings.setTlsCertFile("/tls/tls.crt");
+        settings.setTlsKeyFile("/tls/tls.key");
+        settings.setCaBundle("Y2E=");
+        var manifest = new GpuQuotaWebhookRegistration(null, settings, null).desired("cluster-1", "training", "uid-1");
+        var recreated = new GpuQuotaWebhookRegistration(null, settings, null).desired("cluster-1", "training", "uid-2");
         assertThat(manifest.getMetadata().getOwnerReferences().getFirst().getUid()).isEqualTo("uid-1");
         assertThat(manifest.getMetadata().getName()).isNotEqualTo(recreated.getMetadata().getName());
         assertThat(GpuQuotaWebhookRegistration.matches(manifest, recreated)).isFalse();
@@ -37,10 +48,68 @@ class GpuQuotaWebhookRegistrationTest {
                 .contains("oldObject", "initContainers", "ephemeralContainers", "resourceClaims", "limits", "requests");
         assertThat(hook.getClientConfig().getUrl()).isEqualTo("https://admission.example.org/admission/gpu/cluster-1");
 
+        assertThat(hook.getClientConfig().getService()).isNull();
+        assertThat(hook.getClientConfig().getCaBundle()).isEqualTo("Y2E=");
         var drifted = new ValidatingWebhookConfigurationBuilder(manifest)
                 .editFirstWebhook().withFailurePolicy("Ignore").endWebhook().build();
         assertThat(GpuQuotaWebhookRegistration.matches(manifest, drifted)).isFalse();
         assertThat(GpuQuotaWebhookRegistration.matches(manifest, manifest)).isTrue();
+    }
+
+    @Test void firstEnableChecksTlsBeforeMatchingAnyLivePodAndCanResume() {
+        settings.setBaseUrl("https://gpu.example.org");
+        settings.setTlsCertFile("/tls/tls.crt");
+        settings.setTlsKeyFile("/tls/tls.key");
+        settings.setSourceIps(Map.of("west", "192.0.2.1"));
+        KubernetesClientFactory clients = mock();
+        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        when(clients.getAdminClient("west")).thenReturn(client);
+        var service = new GpuQuotaWebhookRegistration(clients, settings, new GpuQuotaWebhookSources(settings, clients));
+        Resource<Namespace> ns = mock();
+        when(client.namespaces().withName("training")).thenReturn(ns);
+        when(ns.get()).thenReturn(new NamespaceBuilder().withNewMetadata().withName("training")
+                .withUid("uid-1").endMetadata().build());
+        var stored = new AtomicReference<ValidatingWebhookConfiguration>();
+        when(client.resource(any(ValidatingWebhookConfiguration.class))).thenAnswer(i -> {
+            ValidatingWebhookConfiguration manifest = i.getArgument(0);
+            NamespaceableResource<ValidatingWebhookConfiguration> resource = mock();
+            when(resource.get()).thenAnswer(call -> stored.get());
+            when(resource.create()).thenAnswer(call -> {
+                stored.set(manifest);
+                return manifest;
+            });
+            when(resource.lockResourceVersion()).thenReturn(resource);
+            when(resource.update()).thenAnswer(call -> {
+                stored.set(manifest);
+                return manifest;
+            });
+            return resource;
+        });
+        var ready = new AtomicBoolean();
+        when(client.resource(any(Pod.class))).thenAnswer(i -> {
+            Pod pod = i.getArgument(0);
+            NamespaceableResource<Pod> resource = mock();
+            when(resource.dryRun()).thenReturn(resource);
+            when(resource.create()).thenAnswer(call -> {
+                if (!ready.get()) throw refused(500, "TLS error");
+                var hook = stored.get().getWebhooks().getFirst();
+                throw refused(403, "admission webhook \"" + hook.getName()
+                        + "\" denied the request: gpu quota admission probe " + pod.getMetadata().getName());
+            });
+            return resource;
+        });
+
+        assertThatThrownBy(() -> service.install("west", "training", "uid-1")).hasMessageContaining("TLS error");
+        var staged = stored.get().getWebhooks().getFirst();
+        assertThat(staged.getName()).startsWith("probe.");
+        assertThat(staged.getMatchConditions()).anySatisfy(c ->
+                assertThat(c.getExpression()).contains("request.dryRun", "gpu-quota-probe-"));
+        assertThat(service.verified("west", "training", "uid-1")).isFalse();
+
+        ready.set(true);
+        service.install("west", "training", "uid-1");
+        assertThat(service.verified("west", "training", "uid-1")).isTrue();
+        assertThat(stored.get().getWebhooks().getFirst().getMatchConditions()).hasSize(1);
     }
 
     @Test void staleNamespaceUidCannotRegisterOrVerifyTheNewNamespace() {
@@ -52,7 +121,7 @@ class GpuQuotaWebhookRegistrationTest {
         Resource<Namespace> resource = mock();
         when(client.namespaces().withName("training")).thenReturn(resource);
         when(resource.get()).thenReturn(recreated);
-        var service = new GpuQuotaWebhookRegistration(clients, settings);
+        var service = new GpuQuotaWebhookRegistration(clients, settings, null);
         assertThatThrownBy(() -> service.install("west", "training", "uid-1"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("UID");
         assertThat(service.verified("west", "training", "uid-1")).isFalse();
@@ -74,13 +143,36 @@ class GpuQuotaWebhookRegistrationTest {
         return new KubernetesClientException(status);
     }
 
-    @Test void rejectsMissingIdentityDuplicateIdentityAndInsecureAddress() {
+    @Test void localServiceUsesItsOwnPortAndServerCa(@TempDir Path dir) throws Exception {
+        var ca = Files.writeString(dir.resolve("ca.crt"), "test-ca");
+        settings.setTlsCertFile("/tls/tls.crt");
+        settings.setTlsKeyFile("/tls/tls.key");
+        settings.setCaFile(ca.toString());
+        settings.setServiceClusterId("east");
+        settings.setServiceNamespace("platform");
+        settings.setBaseUrl("https://admission.example.org:8443/");
+        var local = settings.clientConfig("east");
+        assertThat(local.getUrl()).isNull();
+        assertThat(local.getService().getName()).isEqualTo("k8s-server");
+        assertThat(local.getService().getNamespace()).isEqualTo("platform");
+        assertThat(local.getService().getPort()).isEqualTo(443);
+        assertThat(local.getService().getPath()).isEqualTo("/admission/gpu/east");
+        assertThat(Base64.getDecoder().decode(local.getCaBundle())).isEqualTo(Files.readAllBytes(ca));
+        assertThat(settings.clientConfig("west").getUrl()).isEqualTo("https://admission.example.org:8443/admission/gpu/west");
+    }
+
+    @Test void rejectsMissingServerTlsInvalidClusterAndInsecureAddress() {
         settings.setBaseUrl("https://admission.example.org");
-        assertThatThrownBy(() -> settings.url("east")).isInstanceOf(IllegalStateException.class);
-        settings.setClientSha256(Map.of("east", "b".repeat(64), "west", "B".repeat(64)));
-        assertThatThrownBy(() -> settings.url("east")).isInstanceOf(IllegalStateException.class);
-        settings.setClientSha256(Map.of("east", "b".repeat(64)));
-        settings.setBaseUrl("http://admission.example.org");
-        assertThatThrownBy(() -> settings.url("east")).isInstanceOf(IllegalStateException.class);
+        assertThat(settings.hasTlsFiles()).isFalse();
+        assertThatThrownBy(() -> settings.clientConfig("east")).hasMessageContaining("HTTPS");
+        settings.setTlsCertFile("/tls/tls.crt");
+        assertThatThrownBy(settings::hasTlsFiles).hasMessageContaining("私钥");
+        settings.setTlsKeyFile("/tls/tls.key");
+        assertThatThrownBy(() -> settings.clientConfig("../east")).isInstanceOf(IllegalStateException.class);
+        for (String bad : new String[]{"http://admission.example.org", "https://user@example.org",
+                "https://example.org/?id=a", "https://example.org/#x", "https://example.org/path"}) {
+            settings.setBaseUrl(bad);
+            assertThatThrownBy(() -> settings.clientConfig("east")).isInstanceOf(IllegalStateException.class);
+        }
     }
 }

@@ -279,63 +279,79 @@ mvn -pl k8s-server test
 
 受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、创建和更新 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
 
-### 服务端与集群身份
+### 单向 HTTPS 与回调来源
 
-向各 kube-apiserver 提供可达的 k8s-server HTTPS 地址。可单独部署同版本 k8s-server 回调副本，共用平台数据库和集群访问配置。TLS 直接终止于该副本的 Servlet 容器。负载均衡可用四层透传。为各集群签发独立的 clientAuth 客户端证书。回调凭据是客户端证书及私钥，私钥由目标集群的控制平面持有。
+平台为 GPU 准入提供一个独立的 HTTPS 监听，默认使用 8443，仅允许 `POST /admission/gpu/{clusterId}`。8080 继续提供原有业务 HTTP 接口。无需客户端证书、指纹或 kube-apiserver 启动参数。平台仍通过现有 Kubernetes API 权限注册命名空间的 ValidatingWebhookConfiguration。
 
-在执行注册的 k8s-server 及所有回调副本挂载相同的 Spring 配置。集群 ID 与平台登记值一致，可以用 `openssl x509 -in apiserver-client.pem -noout -fingerprint -sha256` 读取叶子证书指纹。
+#### 同集群接入
+
+以 `platform` 命名空间中的 `k8s-server` Service 为例。下列名称和 ID 都是示例，按部署实际值替换。
+
+1. 签发服务端证书，DNS SAN 至少包含 `k8s-server.platform.svc`。已有 cert-manager 时可用现有 Issuer 签发。将服务端证书链 `tls.crt`、未加密 PEM 私钥 `tls.key` 以只读 Secret 卷挂载到所有 k8s-server 副本，确保容器进程可读。使用私有 CA 时一并挂载公开的 CA 证书 `ca.crt`。CA 私钥无需交给服务。
+2. 给 k8s-server 的 Deployment 增加下列环境变量和挂载。原有业务配置保持不变。如果证书中间链和根 CA 分别维护，可单独挂载 CA 文件。
+
+```yaml
+# Deployment 的 spec.template.spec 片段，合并到现有同名容器
+containers:
+  - name: k8s-server
+    env:
+      - name: GPU_ADMISSION_TLS_CERT_FILE
+        value: /run/gpu-admission/tls.crt
+      - name: GPU_ADMISSION_TLS_KEY_FILE
+        value: /run/gpu-admission/tls.key
+      - name: GPU_ADMISSION_CA_FILE
+        value: /run/gpu-admission/ca.crt
+      - name: GPU_ADMISSION_SERVICE_CLUSTER_ID
+        value: "<平台登记的管理集群 ID>"
+      - name: GPU_ADMISSION_SERVICE_NAMESPACE
+        value: platform
+    volumeMounts:
+      - name: gpu-admission-tls
+        mountPath: /run/gpu-admission
+        readOnly: true
+volumes:
+  - name: gpu-admission-tls
+    secret:
+      secretName: gpu-admission-tls
+```
+
+3. 在原有内部 Service 的 `spec.ports` 列表中追加下列端口。多端口 Service 要给原端口也命名。避免将准入端口通过业务网关公开。
+
+```yaml
+- name: gpu-admission
+  protocol: TCP
+  port: 443
+  targetPort: 8443
+```
+
+4. 管理集群的 `clientConfig.service` 引用上述 Service。未手动指定来源时，k8s-server 通过已有管理凭据读取 `default` 命名空间中带 `kubernetes.io/service-name=kubernetes` 的就绪 EndpointSlice 地址，缓存 15 秒。该查找需要 `list endpointslices.discovery.k8s.io`，且只能由可信管理员管理这些 EndpointSlice。若控制面实际出口不同，可在下方 `source-ips` 中按集群 ID 覆盖。
+
+两个 TLS 文件均未配置时不启动附加端口，原有业务仍可运行。仅提供其一或证书、私钥无法加载时修正配置后再启动。端口可用 `GPU_ADMISSION_HTTPS_PORT` 覆盖，Service 名和端口可用 `GPU_ADMISSION_SERVICE_NAME`、`GPU_ADMISSION_SERVICE_PORT` 覆盖。平台优先使用 `GPU_ADMISSION_CA_BUNDLE` 中的 Base64 PEM，其次读取 `GPU_ADMISSION_CA_FILE`，均为空时由 API Server 使用系统信任根。
+
+#### 外部集群接入
+
+外部集群使用统一的 HTTPS 地址。服务端证书还要覆盖回调域名或 IP，入口需保留原始源地址并将 TLS 流量透传到专用端口。配置示例可合并到所有副本共用的 Spring 配置中。
 
 ```yaml
 platform:
   gpu:
     admission:
       base-url: https://gpu-admission.example.org:8443
-      ca-bundle: ${GPU_ADMISSION_CA_BUNDLE:}
-      client-sha256:
-        cluster-west: ${GPU_ADMISSION_WEST_CERT_SHA256}
-        cluster-east: ${GPU_ADMISSION_EAST_CERT_SHA256}
+      source-ips:
+        cluster-west: "192.0.2.10,192.0.2.11"
+        cluster-east: "192.0.2.12"
 ```
 
-`ca-bundle` 是回调服务端证书 CA 链的 PEM 文件整体 Base64，省略时 kube-apiserver 用系统根验证。回调副本的 TLS 连接器可用以下 Spring Boot 配置。服务端证书的 DNS SAN 包含 `gpu-admission.example.org`，信任库包含给各集群签发回调客户端证书的 CA。
+`base-url` 也可用 `GPU_ADMISSION_BASE_URL` 指定，仅填写 HTTPS 协议、主机和可选端口，平台会追加回调路径和集群 ID。每个外部集群登记控制面独占的 TCP 出口 IP，包含每台 API Server。映射键使用平台登记的集群 ID。单集群只使用 Service 时，可省略整个外部配置段。
 
-```yaml
-server:
-  port: 8443
-  ssl:
-    enabled: true
-    key-store: file:/run/tls/webhook-server.p12
-    key-store-password: ${GPU_TLS_KEYSTORE_PASSWORD}
-    key-store-type: PKCS12
-    trust-store: file:/run/tls/webhook-client-ca.p12
-    trust-store-password: ${GPU_TLS_TRUSTSTORE_PASSWORD}
-    trust-store-type: PKCS12
-    client-auth: need
-```
+多集群部署建议同时显式登记管理集群的独占来源。如果管理集群使用自动发现，外部回调也需要获取管理集群的控制面地址以排除地址冲突。15 秒缓存到期后若读取失败，受管回调会被拒绝。
 
-在目标集群每一台 kube-apiserver 加载的 `--admission-control-config-file` 中合并以下插件配置。该 kubeconfig 的用户名按 webhook URL 的 host 和显式端口匹配，客户端证书和私钥均使用 apiserver 容器可读的挂载路径。同集群多个 apiserver 可各用一张专用证书，指纹用逗号分隔列在该集群配置项下。轮换时先在全部回调副本同时信任新旧 CA、登记新旧指纹，再滚动替换各控制平面的凭证。逐台通过各自 API endpoint 验证 dry-run 已到达回调，最后移除旧指纹与旧 CA。经集群负载均衡发起的一次验证只证明命中该请求的 apiserver 已生效。[Kubernetes API server 身份认证](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#authenticate-apiservers)
-
-```yaml
-apiVersion: apiserver.config.k8s.io/v1
-kind: AdmissionConfiguration
-plugins:
-  - name: ValidatingAdmissionWebhook
-    configuration:
-      apiVersion: apiserver.config.k8s.io/v1
-      kind: WebhookAdmissionConfiguration
-      kubeConfigFile: /etc/kubernetes/gpu-webhook-client.yaml
----
-# /etc/kubernetes/gpu-webhook-client.yaml
-apiVersion: v1
-kind: Config
-users:
-  - name: gpu-admission.example.org:8443
-    user:
-      client-certificate: /etc/kubernetes/pki/gpu-webhook-client.crt
-      client-key: /etc/kubernetes/pki/gpu-webhook-client.key
-```
+**单向 TLS 仅验证服务端身份。** 写配额前，平台校验专用连接器得到的真实 TCP 对端 IP，不信任代理头、路径或请求体自报的身份。该方案依赖可信且隔离的控制面网络，应限制准入端口仅允许这些控制面访问。来源地址不得在集群之间共用。共享 SNAT、共享反向代理、租户可以使用控制面 hostNetwork 或伪造控制面出口的环境都不适用。请先隔离网络，切勿将共享出口加入允许列表。
 
 ### 生效核验与故障行为
 
-平台注册后读回并比对完整 webhook 规则，随后通过目标集群发起带随机名称的 GPU dry-run Pod。只有指定 webhook 拒绝该探针并原样返回随机挑战，才记为已验证。配置尚未传播、CA 或客户端指纹不匹配、无权创建探针、其他准入策略先行拒绝时，均应检查错误并重试注册或核验。探针不创建 Pod、不预占额度。服务端地址、证书或 CA 轮换后重新核验各受管命名空间。
+首次启用时，平台先注册仅匹配 dry-run 探针的临时规则。正常的 403 挑战应答必须包含目标 Webhook 名和随机探针名，随后才切换为正式策略并再次验证。首次探针失败时，修复 HTTPS、来源地址、权限或网络后重试。探针不会创建实际 Pod，也不会预占额度。已生效的规则在回调故障时仍按 Fail 策略执行。
+
+服务端证书和私钥在监听器启动时加载。Secret 更新后滚动重启 k8s-server，检查每个实例。更换 CA 时先让新旧 CA 同时受信，更新受管命名空间的 webhook 配置后再轮换证书，最后移除旧 CA。高可用控制面应逐台验证，负载均衡后一次成功只说明命中的 API Server 可达。参考 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) 和 [Tomcat HTTPS 连接器](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)。
 
 受管命名空间内，扩展资源或设备 claim 的 Pod 会在所有 mutation 完成后接受验证，覆盖直接创建、控制器创建及更新。API server 在回调失败时拒绝匹配的请求。普通 CPU/内存 Pod 在 API server 本地完成匹配，可继续创建并由默认调度器调度。平台信任经 API server 认证的 `system:kube-scheduler` 按最终硬约束绑定已获准的 Pod。其他身份提交的 Pod binding 由 webhook 检查。集群 RBAC 应将调度器的 impersonate 权限和 webhook 配置修改权限限定于受信控制平面。

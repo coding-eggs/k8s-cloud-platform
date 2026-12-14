@@ -1,17 +1,17 @@
 package com.coding.k8sserver.configs;
 
+import io.fabric8.kubernetes.api.model.admissionregistration.v1.WebhookClientConfig;
+import io.fabric8.kubernetes.api.model.admissionregistration.v1.WebhookClientConfigBuilder;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.net.URI;
-import java.security.MessageDigest;
-import java.security.cert.X509Certificate;
-import java.util.Arrays;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Locale;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Map;
 
 @Component
@@ -19,49 +19,60 @@ import java.util.Map;
 @Getter
 @Setter
 public class GpuQuotaWebhookProperties {
-    private String baseUrl = "";
-    /** Base64-encoded PEM bundle for the webhook server certificate, or empty for system roots. */
+    private int httpsPort = 8443;
+    private String tlsCertFile = "";
+    private String tlsKeyFile = "";
     private String caBundle = "";
-    /** Exact cluster ID -> comma-separated SHA-256 pins, including both generations during rotation. */
-    private Map<String, String> clientSha256 = Map.of();
+    private String caFile = "";
+    private String baseUrl = "";
+    /** Only this cluster can refer to the platform's local Service. */
+    private String serviceClusterId = "";
+    private String serviceNamespace = "";
+    private String serviceName = "k8s-server";
+    private int servicePort = 443;
+    /** Exact cluster ID -> comma-separated, dedicated source addresses as seen by Tomcat. */
+    private Map<String, String> sourceIps = Map.of();
 
-    public String url(String cluster) {
-        if (pins(cluster).isEmpty()) throw new IllegalStateException("集群缺少唯一、有效的准入客户端证书 SHA-256 指纹");
+    public boolean hasTlsFiles() {
+        if (tlsCertFile.isBlank() != tlsKeyFile.isBlank())
+            throw new IllegalStateException("GPU 准入服务端证书和私钥必须同时配置");
+        return !tlsCertFile.isBlank();
+    }
+
+    public boolean localService(String cluster) {
+        return !serviceClusterId.isBlank() && serviceClusterId.equals(cluster);
+    }
+
+    public WebhookClientConfig clientConfig(String cluster) {
+        if (cluster == null || !cluster.matches("[A-Za-z0-9_-]{1,128}"))
+            throw new IllegalStateException("GPU 准入集群 ID 无效");
+        if (!hasTlsFiles()) throw new IllegalStateException("请在 k8s-server 配置 GPU 准入 HTTPS 服务端证书和私钥");
+        String path = "/admission/gpu/" + cluster;
+        var builder = new WebhookClientConfigBuilder().withCaBundle(serverCa());
+        if (localService(cluster)) {
+            if (serviceName.isBlank() || serviceNamespace.isBlank() || servicePort < 1 || servicePort > 65535)
+                throw new IllegalStateException("请核对 GPU 准入 Service 名称、命名空间和端口");
+            return builder.withNewService().withName(serviceName).withNamespace(serviceNamespace)
+                    .withPort(servicePort).withPath(path).endService().build();
+        }
         URI base = URI.create(baseUrl);
         if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getUserInfo() != null
-                || base.getQuery() != null || base.getFragment() != null) {
-            throw new IllegalStateException("GPU 准入地址须使用有效的 HTTPS 地址");
+                || base.getQuery() != null || base.getFragment() != null || base.getPort() == 0 || base.getPort() > 65535
+                || !(base.getPath().isEmpty() || "/".equals(base.getPath()))) {
+            throw new IllegalStateException("GPU 准入地址须为 HTTPS，示例 https://gpu.example.org:8443");
         }
-        return base.toASCIIString().replaceAll("/+$", "") + "/admission/gpu/" + cluster;
+        return builder.withUrl("https://" + base.getRawAuthority() + path).build();
     }
 
-    public boolean authenticates(String cluster, X509Certificate certificate) {
-        var expected = pins(cluster);
-        if (expected.isEmpty() || certificate == null) return false;
+    private String serverCa() {
+        if (!caBundle.isBlank()) return caBundle.strip();
+        if (caFile.isBlank()) return null; // Use the API server's system trust roots.
         try {
-            certificate.checkValidity();
-            byte[] actual = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
-            return expected.stream().anyMatch(pin -> MessageDigest.isEqual(HexFormat.of().parseHex(pin), actual));
-        } catch (java.security.GeneralSecurityException invalidCertificate) {
-            return false;
+            byte[] bytes = Files.readAllBytes(Path.of(caFile));
+            if (bytes.length == 0) throw new IllegalStateException("GPU 准入 CA 文件为空");
+            return Base64.getEncoder().encodeToString(bytes);
+        } catch (IOException e) {
+            throw new IllegalStateException("无法读取 GPU 准入服务端 CA 文件", e);
         }
-    }
-
-    private List<String> pins(String cluster) {
-        if (cluster == null || !cluster.matches("[A-Za-z0-9_-]{1,128}")) return List.of();
-        var expected = splitPins(clientSha256.get(cluster));
-        if (expected.isEmpty() || expected.stream().anyMatch(p -> !p.matches("[a-f0-9]{64}"))) return List.of();
-        boolean shared = clientSha256.entrySet().stream().filter(e -> !cluster.equals(e.getKey()))
-                .flatMap(e -> splitPins(e.getValue()).stream()).anyMatch(expected::contains);
-        return shared ? List.of() : expected;
-    }
-
-    private static List<String> splitPins(String input) {
-        return input == null ? List.of() : Arrays.stream(input.split(",", -1))
-                .map(GpuQuotaWebhookProperties::normalized).distinct().toList();
-    }
-
-    private static String normalized(String pin) {
-        return pin == null ? "" : pin.trim().replace(":", "").toLowerCase(Locale.ROOT);
     }
 }

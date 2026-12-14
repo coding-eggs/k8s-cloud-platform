@@ -1,15 +1,14 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.k8sserver.configs.GpuQuotaHttpsConfiguration;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
 import com.coding.k8sserver.services.GpuQuotaAdmissionService;
+import com.coding.k8sserver.services.GpuQuotaWebhookSources;
 import io.fabric8.kubernetes.api.model.admission.v1.AdmissionResponseBuilder;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.cert.X509Certificate;
-import java.util.HexFormat;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
@@ -19,17 +18,13 @@ import static org.mockito.Mockito.*;
 class GpuQuotaWebhookControllerTest {
     private final GpuQuotaWebhookProperties tls = new GpuQuotaWebhookProperties();
     private final GpuQuotaAdmissionService admission = mock(GpuQuotaAdmissionService.class);
-    private final GpuQuotaWebhookController controller = new GpuQuotaWebhookController(tls, admission);
+    private final GpuQuotaWebhookController controller = new GpuQuotaWebhookController(new GpuQuotaWebhookSources(tls, null), admission);
 
     private MockHttpServletRequest request(String name, boolean dryRun) throws Exception {
-        byte[] certBytes = "test-apiserver-certificate".getBytes(StandardCharsets.UTF_8);
-        X509Certificate certificate = mock(X509Certificate.class);
-        when(certificate.getEncoded()).thenReturn(certBytes);
-        tls.setClientSha256(Map.of("west", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certBytes)),
-                "east", "c".repeat(64)));
+        tls.setSourceIps(Map.of("west", "192.0.2.10, 192.0.2.11", "east", "192.0.2.12"));
         var http = new MockHttpServletRequest();
         http.setSecure(true);
-        http.setAttribute("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate});
+        http.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.10");
         http.setContent(("""
                 {"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{
                   "uid":"review-uid","kind":{"group":"","version":"v1","kind":"Pod"},
@@ -43,21 +38,26 @@ class GpuQuotaWebhookControllerTest {
         var wrong = request("worker", false);
         assertThat(controller.validate("east", wrong).getStatusCode().value()).isEqualTo(403);
         var spoofed = request("worker", false);
-        spoofed.removeAttribute("jakarta.servlet.request.X509Certificate");
-        spoofed.addHeader("X-Forwarded-Client-Cert", "test-apiserver-certificate");
+        spoofed.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.99");
+        spoofed.addHeader("X-Forwarded-For", "192.0.2.10");
+        spoofed.addHeader("X-Forwarded-Proto", "https");
         assertThat(controller.validate("west", spoofed).getStatusCode().value()).isEqualTo(403);
+        var insecure = request("worker", false);
+        insecure.setSecure(false);
+        assertThat(controller.validate("west", insecure).getStatusCode().value()).isEqualTo(403);
+        var wrongConnector = request("worker", false);
+        wrongConnector.removeAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS);
+        assertThat(controller.validate("west", wrongConnector).getStatusCode().value()).isEqualTo(403);
         verifyNoInteractions(admission);
     }
 
-    @Test void acceptsAnOverlappingRotationOnlyWithinTheSameCluster() throws Exception {
+    @Test void acceptsBothControlPlaneAddressesWithoutClientCertificates() throws Exception {
         var http = request("ordinary", false);
-        String old = tls.getClientSha256().get("west");
-        String next = "a".repeat(64);
-        tls.setClientSha256(Map.of("west", next + "," + old));
         when(admission.admit(eq("west"), any())).thenReturn(new AdmissionResponseBuilder().withAllowed(true).build());
         assertThat(controller.validate("west", http).getBody().getResponse().getAllowed()).isTrue();
-        tls.setClientSha256(Map.of("west", next + "," + old, "east", next));
-        assertThat(controller.validate("west", http).getStatusCode().value()).isEqualTo(403);
+        http = request("ordinary", false);
+        http.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.11");
+        assertThat(controller.validate("west", http).getBody().getResponse().getAllowed()).isTrue();
     }
 
     @Test void passesDryRunToAdmissionAndEchoesReviewUid() throws Exception {

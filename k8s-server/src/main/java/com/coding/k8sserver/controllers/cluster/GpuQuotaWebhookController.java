@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.cluster;
 
-import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
+import com.coding.k8sserver.configs.GpuQuotaHttpsConfiguration;
+import com.coding.k8sserver.services.GpuQuotaWebhookSources;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
@@ -19,27 +20,32 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
-import java.security.cert.X509Certificate;
 
 @RestController
 @RequiredArgsConstructor
 @Slf4j
 public class GpuQuotaWebhookController implements AccessBoundaryAware {
-    // Fallback for any route other than the explicitly permitted mTLS callback.
+    // Fallback for any route other than the dedicated HTTPS callback.
     @Override public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
     private static final KubernetesSerialization JSON = new KubernetesSerialization();
-    private final GpuQuotaWebhookProperties tls;
+    private final GpuQuotaWebhookSources sources;
     private final GpuQuotaAdmissionService admission;
 
     @PostMapping(value = "/admission/gpu/{cluster}", consumes = "application/json", produces = "application/json")
     public ResponseEntity<AdmissionReview> validate(@PathVariable String cluster, HttpServletRequest http) throws IOException {
-        // Only the TLS connector's peer certificate is trusted. Proxy-provided certificate headers
-        // and AdmissionReview.userInfo are never used to authenticate the callback.
-        var peer = http.getAttribute("jakarta.servlet.request.X509Certificate");
-        if (!http.isSecure() || !(peer instanceof X509Certificate[] chain) || chain.length == 0
-                || !tls.authenticates(cluster, chain[0])) return ResponseEntity.status(403).build();
+        Object peer = http.getAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS);
+        if (!http.isSecure() || !(peer instanceof String address)) return ResponseEntity.status(403).build();
+        try {
+            if (!sources.allows(cluster, address)) {
+                log.warn("GPU admission rejected source {} for cluster {}", address, cluster);
+                return ResponseEntity.status(403).build();
+            }
+        } catch (RuntimeException e) {
+            log.warn("GPU admission source verification failed for cluster {}", cluster, e);
+            return ResponseEntity.status(403).build();
+        }
 
         AdmissionReview review;
         try {
