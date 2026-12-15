@@ -1,8 +1,9 @@
-import type { CertificatePolicy } from '../api/certificates'
+import type { CertificateIssue, CertificatePolicy } from '../api/certificates'
 import type { K8sService } from '../types'
 import { appIdOf } from '../components/app-release/appOwner.ts'
 import { matchesPattern, splitNames, validResourceName } from './certificates.ts'
 
+export type CertificateNames = Pick<CertificateIssue, 'name' | 'secretName'>
 export type DnsSource = 'app' | 'workload' | 'service'
 export type DnsWorkload = { namespace: string; podTemplate?: { labels?: Record<string, string> | null } | null }
 
@@ -25,6 +26,12 @@ export function servicesForWorkload(services: K8sService[], namespace: string, w
     const selector = Object.entries(s.selector ?? {})
     return selector.length > 0 && selector.every(([key, value]) => Object.hasOwn(labels, key) && labels[key] === value)
   })
+}
+
+// 一张证书可包含多个 Service，后续选择只补空字段。长名称用独立的 DNS 段，避免截断后重名。
+export function serviceCertificateNames(service: string, current: CertificateNames): CertificateNames {
+  const name = current.name || service + (service.length <= 59 ? '-tls' : '.tls')
+  return { name, secretName: current.secretName || name }
 }
 
 export function normalizeClusterDomain(raw: string): string {

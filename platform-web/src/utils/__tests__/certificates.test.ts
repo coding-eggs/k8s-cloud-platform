@@ -50,8 +50,8 @@ const form: CertificateIssue = {
   durationDays: 90, renewBeforeDays: 30, rotateKey: true,
 }
 
-test('平台可申请 GPU 准入证书，未获授权的租户不能使用同一模板', () => {
-  const body = { ...form, name: 'gpu-admission-tls', secretName: 'gpu-admission-tls', dnsNames: ['k8s-server.team.svc'] }
+test('平台可申请 Service 证书，租户快速填写仍受签发策略约束', () => {
+  const body = { ...form, name: 'orders-tls', secretName: 'orders-tls', dnsNames: ['orders.team.svc'] }
   assert.equal(issueError(body), '')
   assert.ok(issueError(body, policy))
   assert.ok(issueError(form, null))

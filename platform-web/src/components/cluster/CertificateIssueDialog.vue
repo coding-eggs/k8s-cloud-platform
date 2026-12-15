@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { CertificateIssue, CertificateQuery, CertificateStatus, CertificateView } from '@/api/certificates'
 import { issueError, splitNames } from '@/utils/certificates'
-import { appendDnsNames, type DnsSource } from '@/utils/certificateDns'
+import { appendDnsNames, type CertificateNames, type DnsSource } from '@/utils/certificateDns'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import CertificateDnsPicker from './CertificateDnsPicker.vue'
@@ -35,21 +35,19 @@ const dnsSource = ref<DnsSource>()
 const sources = computed(() => {
   const result: { key: DnsSource; label: string }[] = []
   if (!perm.has(apiCodes.serviceList) || (!platform && !tenantId.value)) return result
-  if (perm.has(apiCodes.applicationRead)) result.push({ key: 'app', label: '从应用添加' })
-  if (perm.has(apiCodes.workloadList)) result.push({ key: 'workload', label: '从工作负载添加' })
-  result.push({ key: 'service', label: '从 Service 添加' })
+  if (perm.has(apiCodes.applicationRead)) result.push({ key: 'app', label: '从应用' })
+  if (perm.has(apiCodes.workloadList)) result.push({ key: 'workload', label: '从工作负载' })
+  result.push({ key: 'service', label: '从 Service ' })
   return result
 })
 
-function addDns(names: string[]): void {
-  dns.value = appendDnsNames(dns.value, names)
+function applySelection(additions: string[], names?: CertificateNames): void {
+  if (!row && names) {
+    name.value = names.name
+    secret.value = names.secretName
+  }
+  if (additions.length) dns.value = appendDnsNames(dns.value, additions)
   dnsSource.value = undefined
-}
-
-function fillWebhook(): void {
-  if (!name.value) name.value = 'gpu-admission-tls'
-  if (!secret.value) secret.value = name.value
-  addDns(['k8s-server.' + props.query.namespace + '.svc'])
 }
 
 function save(): void {
@@ -70,9 +68,12 @@ function save(): void {
   <el-dialog :model-value="true" append-to-body width="min(660px, 94vw)" top="6vh" :close-on-click-modal="false"
              :title="(row ? '编辑证书' : '申请证书') + ' · ' + query.namespace" @close="emit('close')">
     <el-form label-width="116px" :disabled="busy" @submit.prevent>
-      <el-form-item v-if="platform && !row" label="快速填写">
-        <el-button plain type="primary" @click="fillWebhook">GPU 准入 · 同集群 k8s-server</el-button>
-        <div class="form-tip">请选择 k8s-server 所在命名空间，并使用内部 CA 签发。跨集群时请填写回调地址实际使用的域名或 IP。</div>
+      <el-form-item v-if="!row && sources.length" label="快速填写">
+        <div class="fill-sources">
+          <el-button v-for="item in sources" :key="item.key" type="primary" plain
+                     @click="dnsSource = item.key">{{ item.label }}填写</el-button>
+        </div>
+        <div class="form-tip">按所选 Service 补齐证书和 Secret 名称，追加 DNS，保留已填内容。</div>
       </el-form-item>
       <el-form-item label="证书名称" required>
         <el-input v-model.trim="name" :disabled="!!row" placeholder="Certificate 名称" maxlength="253" />
@@ -89,9 +90,9 @@ function save(): void {
       </el-form-item>
       <el-form-item label="DNS 名称">
         <el-input v-model="dns" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="每行一个，例如 api.example.com" />
-        <div v-if="sources.length" class="dns-sources">
+        <div v-if="row && sources.length" class="dns-sources">
           <el-button v-for="item in sources" :key="item.key" type="primary" link
-                     @click="dnsSource = item.key">{{ item.label }}</el-button>
+                     @click="dnsSource = item.key">{{ item.label }}添加</el-button>
         </div>
       </el-form-item>
       <el-form-item label="IP 地址">
@@ -113,11 +114,14 @@ function save(): void {
   </el-dialog>
   <CertificateDnsPicker v-if="dnsSource && sources.some(item => item.key === dnsSource)" :source="dnsSource"
                         :query="query" :tenant-id="tenantId" :policy="policy" :existing="dns"
-                        @close="dnsSource = undefined" @add="addDns" />
+                        :new-names="row ? undefined : { name, secretName: secret }"
+                        @close="dnsSource = undefined" @add="applySelection" />
 </template>
 
 <style scoped>
-.dns-sources { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
-.dns-sources .el-button { margin: 0; padding: 0; font-size: 13px; }
+.fill-sources, .dns-sources { display: flex; flex-wrap: wrap; gap: 8px; }
+.fill-sources .el-button, .dns-sources .el-button { margin: 0; }
+.dns-sources { column-gap: 18px; margin-top: 8px; }
+.dns-sources .el-button { padding: 0; font-size: 13px; }
 .form-tip { width: 100%; color: var(--text-3); font-size: 12px; line-height: 1.6; margin-top: 6px; }
 </style>

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import type { CertificatePolicy } from '../../api/certificates.ts'
 import type { K8sService } from '../../types.ts'
 import type { WorkloadDetail } from '../../types/workload.ts'
-import { servicesForApplication, servicesForWorkload, serviceDnsOptions, appendDnsNames } from '../certificateDns.ts'
+import {
+  servicesForApplication, servicesForWorkload, serviceDnsOptions, appendDnsNames, serviceCertificateNames,
+} from '../certificateDns.ts'
+import { validResourceName } from '../certificates.ts'
 
 const appLabel = 'platform.coding/app'
 const service: K8sService = {
@@ -19,6 +22,40 @@ const policy: CertificatePolicy = {
   clusterId: 'cluster', namespace: 'team', enabled: true, issuerKind: 'Issuer', issuerName: 'team-ca',
   dnsPatterns: ['*.team.svc'], allowWildcard: false, maxDurationDays: 90, ipAddresses: [],
 }
+
+test('三种快速填写入口均使用所选 Service 的名称，包含不同服务名的工作负载和灰度应用', () => {
+  const gray = { ...service, name: 'orders-http-canary' }
+  const fromApp = servicesForApplication([service, gray], 'team', 'app-42')
+  const fromWorkload = servicesForWorkload([service], 'team', workload)
+  const empty = { name: '', secretName: '' }
+  for (const s of [fromApp[0]!, fromWorkload[0]!, service]) {
+    assert.deepEqual(serviceCertificateNames(s.name, empty), { name: 'orders-http-tls', secretName: 'orders-http-tls' })
+    assert.equal(serviceDnsOptions(s.name, 'team', 'cluster.local')[0]?.name, 'orders-http.team.svc')
+  }
+  assert.deepEqual(serviceCertificateNames(fromApp[1]!.name, empty),
+    { name: 'orders-http-canary-tls', secretName: 'orders-http-canary-tls' })
+})
+
+test('快速填写只补齐空名称，追加其他服务时保留首个服务名和自定义值', () => {
+  const custom = { name: 'team-cert', secretName: 'team-secret' }
+  assert.deepEqual(serviceCertificateNames('orders', custom), custom)
+  assert.deepEqual(serviceCertificateNames('orders', { name: 'team-cert', secretName: '' }),
+    { name: 'team-cert', secretName: 'team-cert' })
+  assert.deepEqual(serviceCertificateNames('orders', { name: '', secretName: 'team-secret' }),
+    { name: 'orders-tls', secretName: 'team-secret' })
+  const first = serviceCertificateNames('orders', { name: '', secretName: '' })
+  assert.deepEqual(serviceCertificateNames('payments', first), first)
+})
+
+test('长 Service 名保留完整标识，生成的证书和 Secret 名每段最多 63 字符', () => {
+  for (const length of [59, 60, 63]) {
+    const base = 'a'.repeat(length)
+    const names = serviceCertificateNames(base, { name: '', secretName: '' })
+    assert.equal(names.name, base + (length === 59 ? '-tls' : '.tls'))
+    assert.equal(names.secretName, names.name)
+    assert.ok(validResourceName(names.name))
+  }
+})
 
 test('从应用标签关联同空间的真实 Service，保留灰度，不猜测名称或引用 ExternalName', () => {
   const canary = {
