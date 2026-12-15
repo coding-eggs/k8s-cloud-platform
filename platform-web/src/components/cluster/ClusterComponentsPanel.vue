@@ -23,6 +23,8 @@ import type {
   K8sThanosInstall, SecretRefOption,
 } from '@/types'
 import { clusterApi } from '@/api'
+import { usePermission } from '@/stores/permission'
+import { pageCodes } from '@/pageCodes'
 import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
 import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
@@ -32,6 +34,7 @@ import {
 } from '@/utils/hboneWindows'
 
 const router = useRouter()
+const perm = usePermission()
 
 const props = defineProps<{
   /** 集群 id（Harbor 镜像项目弹窗要它） */
@@ -1579,6 +1582,10 @@ function copyImage(text: string): void {
           <!-- UNKNOWN / 无 recipe：不给装 —— "不知道"不是"没有"；没有 recipe 就明确说"暂不支持" -->
           <span v-else-if="row.state === 'UNKNOWN'" class="cc-readonly">—</span>
           <span v-else class="cc-readonly">暂不支持</span>
+          <el-button v-if="row.code === 'cert-manager' && row.state !== 'NOT_INSTALLED' && canRefresh && perm.isAdmin && perm.has(pageCodes.clusterCertificate)"
+                     link type="primary" @click="router.push({ name: 'cluster-certificates', query: { clusterId } })">
+            证书管理
+          </el-button>
         </template>
       </el-table-column>
     </el-table>

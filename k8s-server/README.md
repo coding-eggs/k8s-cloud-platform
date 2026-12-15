@@ -275,6 +275,8 @@ mvn -pl k8s-server test
 
 ## GPU 分规格准入部署
 
+平台管理员可在「集群 → 证书管理」申请 TLS Secret。详见 [cert-manager 签发、租户授权与 GPU 准入接入](../docs/development/cert-manager.md)。
+
 初次接触准入控制时，可先阅读 [Kubernetes 准入 Webhook 实战](../docs/development/admission-webhooks/README.md)，通过离线示例理解补丁、拒绝响应与配额预占。
 
 受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、创建和更新 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
@@ -352,6 +354,6 @@ platform:
 
 首次启用时，平台先注册仅匹配 dry-run 探针的临时规则。正常的 403 挑战应答必须包含目标 Webhook 名和随机探针名，随后才切换为正式策略并再次验证。首次探针失败时，修复 HTTPS、来源地址、权限或网络后重试。探针不会创建实际 Pod，也不会预占额度。已生效的规则在回调故障时仍按 Fail 策略执行。
 
-服务端证书和私钥在监听器启动时加载。Secret 更新后滚动重启 k8s-server，检查每个实例。更换 CA 时先让新旧 CA 同时受信，更新受管命名空间的 webhook 配置后再轮换证书，最后移除旧 CA。高可用控制面应逐台验证，负载均衡后一次成功只说明命中的 API Server 可达。参考 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) 和 [Tomcat HTTPS 连接器](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)。
+服务端证书和私钥在监听器启动时加载。cert-manager 续期并更新 Secret 后，请手动滚动重启 k8s-server，检查每个实例实际提供的证书。更换 CA 时先让新旧 CA 同时受信，更新受管命名空间的 webhook 配置后再轮换证书，最后移除旧 CA。高可用控制面应逐台验证，负载均衡后一次成功只说明命中的 API Server 可达。参考 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) 和 [Tomcat HTTPS 连接器](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)。
 
 受管命名空间内，扩展资源或设备 claim 的 Pod 会在所有 mutation 完成后接受验证，覆盖直接创建、控制器创建及更新。API server 在回调失败时拒绝匹配的请求。普通 CPU/内存 Pod 在 API server 本地完成匹配，可继续创建并由默认调度器调度。平台信任经 API server 认证的 `system:kube-scheduler` 按最终硬约束绑定已获准的 Pod。其他身份提交的 Pod binding 由 webhook 检查。集群 RBAC 应将调度器的 impersonate 权限和 webhook 配置修改权限限定于受信控制平面。

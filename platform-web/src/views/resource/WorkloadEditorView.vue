@@ -31,6 +31,8 @@ import PortEditor from '@/components/workload/PortEditor.vue'
 import AffinityEditor from '@/components/workload/AffinityEditor.vue'
 import TolerationEditor from '@/components/workload/TolerationEditor.vue'
 import VolumeEditor from '@/components/workload/VolumeEditor.vue'
+import TlsCertificateMount from '@/components/workload/TlsCertificateMount.vue'
+import type { TlsMountChange } from '@/utils/tlsMount'
 import PvcTemplateEditor from '@/components/workload/PvcTemplateEditor.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
 import GpuSpecPicker from '@/components/workload/GpuSpecPicker.vue'
@@ -617,10 +619,33 @@ const volumeClaimTemplates = computed<PvcTemplate[] | undefined>({
 })
 
 // ---------- volumeNames：spec.volumes ∪ STS volumeClaimTemplates（模板名同样可被容器按名挂载） ----------
+const claimTemplateNames = computed(() => form.kind === 'statefulset'
+  ? (form.volumeClaimTemplates ?? []).map(t => t.name) : [])
 const volumeNames = computed(() => [
   ...(form.podTemplate?.spec.volumes ?? []).map((v) => v.name),
-  ...(form.kind === 'statefulset' ? (form.volumeClaimTemplates ?? []).map((t) => t.name) : []),
+  ...claimTemplateNames.value,
 ])
+
+const tlsContainers = computed(() => {
+  const spec = form.podTemplate?.spec
+  return [
+    ...(spec?.containers ?? []).map((container, i) => ({
+      container, label: (i ? '容器 ' + (i + 1) : '主容器') + (container.name ? ' · ' + container.name : ''),
+    })),
+    ...(spec?.initContainers ?? []).map((container, i) => ({
+      container, label: '初始化容器 ' + (i + 1) + (container.name ? ' · ' + container.name : ''),
+    })),
+  ]
+})
+const tlsTargets = computed(() => tlsContainers.value.map(t => ({ label: t.label, mounts: t.container.volumeMounts })))
+
+function addTlsMount({ index, volume, mount }: TlsMountChange): void {
+  const target = tlsContainers.value[index]
+  if (!target || !ready.value) return
+  if (volume) volumes.value = [...(volumes.value ?? []), volume]
+  target.container.volumeMounts = [...(target.container.volumeMounts ?? []), mount]
+  ElMessage.success('挂载已添加到' + target.label + '，请保存工作负载')
+}
 
 // ---------- kind 切换：清掉各 kind 专属字段，避免提交不一致 body ----------
 watch(
@@ -1169,7 +1194,13 @@ const contextDesc = computed(() => {
           <!-- 模块⑤：存储（volumes 全 kind；pvc 模板仅 statefulset） -->
           <div v-show="activeModule === 'storage'" class="module-block">
             <el-card shadow="never" class="sec-card">
-              <template #header><span class="sec-title">卷 volumes <FieldHelp tip="Pod 级卷定义，供容器按名挂载（emptyDir / configMap / secret / PVC 等）。" /></span></template>
+              <template #header>
+                <div class="sec-head">
+                  <span class="sec-title">卷 volumes <FieldHelp tip="Pod 级卷定义，供容器按名挂载（emptyDir / configMap / secret / PVC 等）。" /></span>
+                  <TlsCertificateMount :context="state" :targets="tlsTargets" :volumes="volumes"
+                                       :reserved-names="claimTemplateNames" :disabled="!ready" @apply="addTlsMount" />
+                </div>
+              </template>
               <VolumeEditor v-model="volumes" />
             </el-card>
             <el-card v-if="form.kind === 'statefulset'" shadow="never" class="sec-card">

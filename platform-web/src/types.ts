@@ -533,6 +533,7 @@ export interface K8sConfigMap {
 
 /** Secret（data 为明文，后端已从 base64 解码） */
 export interface K8sSecret {
+  annotations?: Record<string, string> | null
   name: string
   namespace: string
   labels?: Record<string, string> | null

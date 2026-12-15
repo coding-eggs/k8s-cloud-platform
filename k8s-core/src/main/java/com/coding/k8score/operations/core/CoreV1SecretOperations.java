@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.SecretDTO;
 import com.coding.k8score.converter.CommonConverter;
+import com.coding.k8score.converter.impl.core.CoreV1SecretConverter;
 import com.coding.k8score.operations.NamespacedOperations;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.ListOptions;
@@ -120,10 +121,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
                 .inNamespace(namespace)
                 .withName(name)
                 .get();
-        if (secret != null && secret.getMetadata() != null) {
-            secret.getMetadata().setManagedFields(null);
-        }
-        return Serialization.asYaml(secret);
+        return Serialization.asYaml(CoreV1SecretConverter.displayCopy(secret));
     }
 
 }

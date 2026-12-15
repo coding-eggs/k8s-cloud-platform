@@ -109,6 +109,29 @@ class AppWorkloadChartRenderTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void tlsMountUsesExistingSecretAndReceivesDirectoryUpdates() throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        for (boolean stateful : List.of(false, true)) {
+            var docs = render(Map.of("image", "demo:v1", "port", 443, "persistenceEnabled", stateful,
+                    "podVolumes", List.of(Map.of("name", "tls-web", "secret", Map.of("secretName", "web-tls"))),
+                    "podVolumeMounts", List.of(Map.of("name", "tls-web", "mountPath", "/etc/tls", "readOnly", true))));
+            var controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-api");
+            var pod = at(controller, "spec", "template", "spec");
+            var volumes = (List<Map<String, Object>>) pod.get("volumes");
+            assertThat(volumes).anySatisfy(v -> {
+                assertThat(v.get("name")).isEqualTo("tls-web");
+                assertThat(at(v, "secret")).containsOnlyKeys("secretName").containsEntry("secretName", "web-tls");
+            });
+            var container = ((List<Map<String, Object>>) pod.get("containers")).getFirst();
+            assertThat((List<Map<String, Object>>) container.get("volumeMounts")).anySatisfy(m ->
+                    assertThat(m).containsEntry("name","tls-web").containsEntry("readOnly",true)
+                            .containsEntry("mountPath","/etc/tls").doesNotContainKeys("subPath","subPathExpr"));
+            assertThat(find(docs, "Secret", "web-tls")).isNull();
+        }
+    }
+
+    @Test
     void podTemplatesContainOnlyTheirOwnGpuResourceAndPools() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         for (boolean stateful : List.of(false, true)) {

@@ -631,7 +631,7 @@ watch([key, appId], () => {
 
           <el-tab-pane name="volumes">
             <template #label>挂载<i v-if="volumesInvalid" class="app-svc__tab-dot" title="这个页签有没填完的内容">•</i></template>
-            <AppVolumesForm :form="form" :disabled="readonly" />
+            <AppVolumesForm :form="form" :ctx="ctx" :service-key="key" :disabled="readonly" />
           </el-tab-pane>
 
           <el-tab-pane label="高级" name="advanced">

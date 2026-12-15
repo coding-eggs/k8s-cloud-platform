@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -135,6 +136,52 @@ public class K8sComponentClient {
     public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {
         return gateway.exchange(HttpMethod.POST, "/namespace-gpu-options", null, query,
                 gateway.responseType(GpuRequestOptions.class));
+    }
+
+    public ManagedTlsCertificate.View certificates(boolean platform, ManagedTlsCertificate.Query query) {
+        return certificateRequest(platform, "", query, ManagedTlsCertificate.View.class);
+    }
+
+    public List<ManagedTlsCertificate.Usage> certificateUsages(boolean platform, ManagedTlsCertificate.UsageQuery body) {
+        return gateway.exchange(HttpMethod.POST, certificateBase(platform) + "/usages", null, body,
+                gateway.listResponseType(ManagedTlsCertificate.Usage.class));
+    }
+
+    public List<ManagedTlsCertificate.Mountable> certificateMountOptions(ManagedTlsCertificate.MountQuery body) {
+        return gateway.exchange(HttpMethod.POST, "/certificates/mount-options", null, body,
+                gateway.listResponseType(ManagedTlsCertificate.Mountable.class));
+    }
+
+    public ManagedTlsCertificate.Status issueCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
+        return certificateRequest(platform, "/issue", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public ManagedTlsCertificate.Status updateCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
+        return certificateRequest(platform, "/update", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public ManagedTlsCertificate.Status renewCertificate(boolean platform, ManagedTlsCertificate.Action body) {
+        return certificateRequest(platform, "/renew", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public void deleteCertificate(boolean platform, ManagedTlsCertificate.Action body) {
+        certificateRequest(platform, "/delete", body, Void.class);
+    }
+
+    public ManagedTlsCertificate.Issuer createCertificateIssuer(ManagedTlsCertificate.IssuerSetup body) {
+        return certificateRequest(true, "/issuer", body, ManagedTlsCertificate.Issuer.class);
+    }
+
+    public void setCertificatePolicy(ManagedTlsCertificate.Policy body) {
+        certificateRequest(true, "/policy", body, Void.class);
+    }
+
+    private <T> T certificateRequest(boolean platform, String action, ManagedTlsCertificate.Scoped body, Class<T> type) {
+        return gateway.exchange(HttpMethod.POST, certificateBase(platform) + action, null, body, gateway.responseType(type));
+    }
+
+    private static String certificateBase(boolean platform) {
+        return platform ? "/components/certificates" : "/certificates";
     }
 
     public GpuNamespaceQuota.View gpuQuotas(GpuNamespaceQuota.Query query) {

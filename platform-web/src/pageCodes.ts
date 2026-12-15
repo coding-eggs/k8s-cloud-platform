@@ -21,6 +21,7 @@
 export const pageCodes = {
   // ---- 平台管理 ----
   cluster: 'platform:page:cluster',
+  clusterCertificate: 'platform:page:certificate.list',
   node: {
     list: 'platform:page:node',
     detail: 'platform:page:node.detail',
@@ -78,6 +79,7 @@ export const pageCodes = {
   },
   configmap: { list: 'tenant:page:configmap.list', edit: 'tenant:page:configmap.edit' },
   secret: { list: 'tenant:page:secret.list', edit: 'tenant:page:secret.edit' },
+  certificate: 'tenant:page:certificate.list',
   service: { list: 'tenant:page:service.list', edit: 'tenant:page:service.edit' },
   pvc: { list: 'tenant:page:pvc.list' },
   /** S4.3 卷快照（租户视图；门控在页面内，菜单不随集群能力隐藏） */

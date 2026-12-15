@@ -57,6 +57,11 @@ export const apiCodes = {
   memberManage: 'tenant:member:manage',
   configmapList: 'tenant:configmap:list',
   secretList: 'tenant:secret:list',
+  workloadList: 'tenant:workload:list',
+  serviceList: 'tenant:service:list',
+  podList: 'tenant:pod:list',
+  certificateRead: 'tenant:certificate:read',
+  certificateManage: 'tenant:certificate:manage',
   pvcList: 'tenant:pvc:list',
   /** 创建 PVC（编辑器是列表页内的对话框，没有独立页面码 → 只能挂动词码） */
   pvcCreate: 'tenant:pvc:create',

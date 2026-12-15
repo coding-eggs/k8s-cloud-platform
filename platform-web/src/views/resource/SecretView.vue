@@ -6,6 +6,7 @@ import { usePaletteAction } from '@/composables/usePaletteAction'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { secretApi } from '@/api'
+import { certificateOf, platformCertificateSecret } from '@/utils/certificates'
 import type { K8sSecret } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
@@ -45,7 +46,10 @@ async function refresh(): Promise<void> {
   if (!ready.value) return
   loading.value = true
   try {
-    list.value = await secretApi.list(ctxParams.value)
+    const request = ctxParams.value
+    const result = await secretApi.list(request)
+    if (request !== ctxParams.value) return
+    list.value = result
     // ?open=<name>：从中间件详情等外部入口直达该 Secret 的详情抽屉；首次加载后清掉参数
     if (!autoOpened && route.query.open) {
       autoOpened = true
@@ -133,7 +137,7 @@ async function openDetail(row: K8sSecret): Promise<void> {
 }
 
 watch(detailTab, async (tab) => {
-  if (tab === 'yaml' && detail.value && !yamlText.value) {
+  if (tab === 'yaml' && detail.value && !platformCertificateSecret(detail.value) && !yamlText.value) {
     try {
       yamlText.value = await secretApi.getYaml(detail.value.name, ctxParams.value)
     } catch {
@@ -150,6 +154,8 @@ onMounted(() => {
 watch(
   [() => [state.tenantId, state.clusterId, state.namespace], ready],
   () => {
+    drawerVisible.value = false
+    list.value = []
     if (ready.value) void refresh()
   },
 )
@@ -189,7 +195,11 @@ usePaletteAction({
       <el-table v-loading="loading || !ready" :data="filtered" stripe>
         <el-table-column label="名称" width="500">
           <template #default="{ row }">
-            <code class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code><ManagedOwnerTag :row="row" :cluster-id="state.clusterId" :tenant-id="state.tenantId" />
+            <code class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code>
+            <el-tag v-if="platformCertificateSecret(row) || certificateOf(row)" size="small" effect="plain" class="ml-2">
+              cert-manager · {{ certificateOf(row) || '托管证书' }}
+            </el-tag>
+            <ManagedOwnerTag v-if="!platformCertificateSecret(row)" :row="row" :cluster-id="state.clusterId" :tenant-id="state.tenantId" />
           </template>
         </el-table-column>
         <el-table-column label="类型" min-width="190">
@@ -199,7 +209,7 @@ usePaletteAction({
         </el-table-column>
 
         <el-table-column label="可编辑" min-width="150">
-          <template #default="{ row }"><el-tag :type="row.immutable? 'warning' : 'success' ">{{ !row.immutable }}</el-tag></template>
+          <template #default="{ row }"><el-tag v-if="platformCertificateSecret(row)" type="info">证书托管</el-tag><el-tag v-else :type="row.immutable? 'warning' : 'success' ">{{ !row.immutable }}</el-tag></template>
         </el-table-column>
         <el-table-column label="数据项" min-width="100">
           <template #default="{ row }">{{ Object.keys(row.data ?? {}).length }} 项</template>
@@ -211,7 +221,10 @@ usePaletteAction({
 
         <el-table-column width="64" fixed="right">
           <template #default="{ row }">
-            <el-dropdown trigger="click">
+            <el-tooltip v-if="platformCertificateSecret(row)" content="由 cert-manager 维护，请通过对应证书管理" placement="top">
+              <el-button link :icon="MoreFilled" disabled />
+            </el-tooltip>
+            <el-dropdown v-else trigger="click">
               <el-button link type="primary" :icon="MoreFilled" />
               <template #dropdown>
                 <el-dropdown-menu>
@@ -229,7 +242,14 @@ usePaletteAction({
 
     <!-- 详情 -->
     <el-drawer v-model="drawerVisible" :title="`Secret · ${detail?.name ?? ''}`" size="640px">
-      <el-tabs v-model="detailTab">
+      <template v-if="detail && platformCertificateSecret(detail)">
+        <el-alert type="info" :closable="false" title="此 Secret 由 cert-manager 维护，证书和私钥内容不可查看。"/>
+        <el-descriptions :column="1" class="mt-4">
+          <el-descriptions-item label="关联证书">{{ certificateOf(detail) || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="数据项">{{ Object.keys(detail.data ?? {}).join('、') || '—' }}</el-descriptions-item>
+        </el-descriptions>
+      </template>
+      <el-tabs v-else v-model="detailTab">
         <el-tab-pane label="数据（脱敏）" name="data">
           <div class="mask-bar">
             <el-switch v-model="showPlain" inline-prompt active-text="显示明文" inactive-text="掩码" />

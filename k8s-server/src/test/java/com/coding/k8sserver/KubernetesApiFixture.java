@@ -12,11 +12,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Loopback Kubernetes API with explicit fixtures for reads and server-side apply dry-runs. */
+/** Loopback Kubernetes API. Writes require explicit method and path fixtures. */
 public final class KubernetesApiFixture implements AutoCloseable {
     private record Reply(int status,String json) {}
     private final Map<String,Reply> dryRuns = new ConcurrentHashMap<>();
     private final Map<String,Reply> paths = new ConcurrentHashMap<>();
+    private final Map<String,Reply> writes = new ConcurrentHashMap<>();
+    private final Map<String,String> posted = new ConcurrentHashMap<>();
     private final HttpServer server;
     private final KubernetesSerialization json = new KubernetesSerialization();
     public final KubernetesClient client;
@@ -28,6 +30,16 @@ public final class KubernetesApiFixture implements AutoCloseable {
                     && exchange.getRequestURI().getQuery().contains("dryRun=All") ? dryRuns : paths;
             var reply = responses == paths && !"GET".equals(exchange.getRequestMethod()) ? new Reply(405,"{}")
                     : responses.getOrDefault(exchange.getRequestURI().getPath(),new Reply(404,"{}"));
+            String method = exchange.getRequestMethod();
+            if ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method)) {
+                var path = exchange.getRequestURI().getPath();
+                boolean dry = exchange.getRequestURI().getQuery() != null &&
+                        exchange.getRequestURI().getQuery().contains("dryRun=All");
+                String key = (dry ? "DRY " : "") + method + " " + path;
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                posted.put(key, body);
+                reply = writes.getOrDefault(key, reply);
+            }
             byte[] data = reply.json().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type","application/json");
             exchange.sendResponseHeaders(reply.status(),data.length);
@@ -38,6 +50,12 @@ public final class KubernetesApiFixture implements AutoCloseable {
                 .withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build()).build();
     }
 
+    public void write(String method, String path, int status, Object body) {
+        writes.put(method + " " + path, new Reply(status, json.asJson(body)));
+    }
+    public String written(String method, String path) { return posted.get(method + " " + path); }
+    public void post(String path, Object body) { write("POST", path, 201, body); }
+    public String posted(String path) { return written("POST", path); }
     public void get(String path, Object body) { paths.put(path,new Reply(200,json.asJson(body))); }
     public void dryRunApply(String path, Object body) { dryRuns.put(path, new Reply(200,json.asJson(body))); }
     public void forbid(String path) { paths.put(path,new Reply(403,"{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"code\":403,\"reason\":\"Forbidden\"}")); }

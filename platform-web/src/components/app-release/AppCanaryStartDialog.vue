@@ -249,7 +249,7 @@ async function submit(): Promise<void> {
         <AppSchedulingForm :form="form" :cluster-id="ctx.clusterId" />
       </el-tab-pane>
       <el-tab-pane label="挂载" name="volumes">
-        <AppVolumesForm :form="form" />
+        <AppVolumesForm :form="form" :ctx="ctx" :service-key="serviceKey" />
       </el-tab-pane>
     </el-tabs>
     <el-alert v-if="probeOff" type="warning" :closable="false" show-icon

@@ -107,6 +107,9 @@ logging:
 # CI（Tekton）：归档整条链都在本进程内完成（抓快照 → 落库 → 删对象），
 # **没有任何跨进程调用**，所以这里不需要共享密钥、也不需要 platform-api 的地址。
 platform:
+  certificates:
+    cluster-resource-namespace: ${CERT_MANAGER_CLUSTER_RESOURCE_NAMESPACE:cert-manager}
+    controller-service-account: ${CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT:cert-manager:cert-manager}
   gpu:
     admission:
       # 两个 PEM 文件都配置时才启用独立的单向 HTTPS 监听，业务 HTTP 不变。

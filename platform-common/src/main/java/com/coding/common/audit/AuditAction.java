@@ -450,6 +450,14 @@ public final class AuditAction {
 
     public static final String SECRET_DELETE = "secret:delete";
 
+    // ---- cert-manager ----
+    public static final String CERTIFICATE_ISSUE = "certificate:issue";
+    public static final String CERTIFICATE_UPDATE = "certificate:update";
+    public static final String CERTIFICATE_RENEW = "certificate:renew";
+    public static final String CERTIFICATE_DELETE = "certificate:delete";
+    public static final String CERTIFICATE_ISSUER_CREATE = "certificate:issuer-create";
+    public static final String CERTIFICATE_POLICY_SET = "certificate:policy-set";
+
 
     // ---- Service ----
     public static final String SERVICE_CREATE = "service:create";
