@@ -14,15 +14,31 @@
 | `CERT_MANAGER_CLUSTER_RESOURCE_NAMESPACE` | `cert-manager` | ClusterIssuer 读取 CA Secret 的命名空间，对应控制器的 `--cluster-resource-namespace` |
 | `CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT` | `cert-manager:cert-manager` | 允许更新状态和创建底层请求的 cert-manager 控制器身份，格式为 `命名空间:服务账号` |
 
-这两个参数对同一套 k8s-server 管理的集群共用。启用策略之前先核对实际控制器身份和集群资源命名空间。若使用独立审批器、定制控制器账号、Ingress 或 Gateway 自动申请证书，先评估下方的原生准入限制。
+这两个参数对同一套 k8s-server 管理的集群共用。内置 Chart 使用 `platform-cert-manager` 作为 release 名，若控制器实际使用同名服务账号，启用租户签发策略时需配置 `CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT=cert-manager:platform-cert-manager`。启用策略之前先核对实际控制器身份和集群资源命名空间。若使用独立审批器、定制控制器账号、Ingress 或 Gateway 自动申请证书，先评估下方的原生准入限制。
+
+## 平台部署在 default 租户时
+
+平台管理员可以代管已分配的命名空间。部署 k8s-server 的空间决定服务端 TLS Secret 存放位置。集群签发者的 CA 私钥保存在 cert-manager 控制器的集群资源命名空间，两者可分别归属同一个平台自用租户，无需迁移应用或取消分配。平台按实际分配和管理权限判断，租户名 `default` 没有特殊权限。
+
+| 签发方式和 CA 所在空间 | 平台行为 |
+|---|---|
+| 集群级 ClusterIssuer，集群资源空间未分配 | 保持原流程，可引用已有 CA 或初始化内部根 CA。 |
+| 集群级 ClusterIssuer，集群资源空间已分配，租户由平台管理 | 页面显示租户和空间名称。租户可无成员，也可仅保留持有效平台 `admin` 角色的历史成员。平台管理员核对实际访问权限后勾选确认。 |
+| 集群资源空间存在普通成员、租户停用、分配过期、非唯一或 UID 不匹配 | 禁止在这里创建或引用集群 CA。检查实际归属和控制器的集群资源命名空间。服务端证书仍可存放在业务空间。 |
+| 命名空间级 Issuer | CA 密钥和服务在同一命名空间。已分配给租户的空间改用受信的 ClusterIssuer。 |
+| 自签名 SelfSigned | 不引用 CA Secret，不可授权租户使用。 |
+
+平台在 ClusterIssuer 和初始化的辅助资源注解 `platform.coding/ca-binding` 中记录管理员确认的集群、空间、UID、租户 ID 与分配 ID。每次列出、创建、授权、申请、更新和手动续期时重新检查。分配记录缺少历史 UID 时使用当前 Namespace UID。若已分配的空间中有未经确认的外部 CA 签发者，可核对已有 CA Secret 后使用新名称创建 ClusterIssuer。旧对象不会被平台改写。
+
+**成员检查不能替代集群 RBAC。** 该租户的服务账号可能已获得读取 Secret 和部署 Pod 的权限。确认只有可信的维护人员和控制器能使用这些权限，持有租户凭据的其他程序也要纳入检查。加入业务成员、向外提供凭据或重新分配空间前，应先将 CA 隔离并按需更换根密钥。平台复查失败会阻止经平台发起的新签发和手动续期，不会移除已有 RoleBinding、销毁密钥或停止 cert-manager 自主续期。
 
 ## 先给 GPU Webhook 签发证书
 
 本功能延续现有 GPU 方案。GPU Operator 负责设备组件，分规格配额由 k8s-server 的准入 Webhook 校验。[GPU Operator 安装策略](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md)保留集群级驱动与 Toolkit 自动部署。[WSL 节点扩容](cluster-prerequisites.md#工作节点扩容中的-wsl-识别)仍在首次注册时单独跳过这两项，复用宿主机驱动和节点维护的 Toolkit。签发证书不会触发节点变更或重新验收。
 
 1. 在平台视图打开 **集群 → 证书管理**。选择部署 k8s-server 的集群和实际命名空间。管理员可以选择未分配租户的命名空间。
-2. 在 **签发者** 中优先选择已就绪的内部 CA。只有一个平台命名空间需要证书时，建议使用该空间的 Issuer。已有 CA Secret 时选择「使用已有 CA Secret」，确认包含 CA 证书和对应私钥。多租户业务签发应使用独立的业务信任链。
-3. 没有内部 CA 的测试环境可选 **新建签发者 → 当前命名空间 → 初始化内部根 CA**。假设名称为 `platform-ca`，平台依次创建自签名辅助 Issuer `platform-ca-selfsigned`、根 Certificate `platform-ca-root` 和 CA Issuer `platform-ca`。cert-manager 生成同名根 Secret。等待刷新到 CA Issuer 就绪后再申请服务端证书。部分创建失败可以用相同名称重试，已有外部对象不会被接管。
+2. 在 **签发者** 中优先选择已就绪的内部 CA。只有在集群资源空间中确实存在包含 CA 证书和对应私钥的 Secret 时，才选择「集群 → 使用已有 CA Secret」。该字段填已有的 Secret 名称。多租户业务签发应使用独立的业务信任链。
+3. 首次搭建时，在 **新建签发者 → 集群 → 初始化内部根 CA** 填入 `platform`。若 `cert-manager` 归属平台自用的 `default` 租户，核对权限并勾选确认。平台创建辅助 Issuer `platform-selfsigned`、根 Certificate `platform-root` 和 ClusterIssuer `platform`。cert-manager 生成根 Secret `platform-root`。刷新到签发者就绪后再申请服务端证书。同一次分配下部分创建失败可以用相同名称重试。
 4. 打开 **证书列表 → 申请证书 → GPU 准入 · 同集群 k8s-server**，选择刚才的 CA 签发者。默认生成 `gpu-admission-tls`。如果 Service 名或命名空间不同，请改为真实的 `<service>.<namespace>.svc`。跨集群时把回调实际使用的 DNS 名或 IP 也加到证书中。
 5. 提交后刷新，确认 Certificate 已就绪、同命名空间的 TLS Secret 已有证书和私钥。将 **服务端 Secret** 挂载到 k8s-server。CA 私钥只保留在签发端。私有 CA 的公开信任链应经独立可信途径核对，缺少 `ca.crt` 时单独提供 CA 文件。
 6. 按 [GPU 准入部署说明](../../k8s-server/README.md#gpu-分规格准入部署) 配置挂载、环境变量、Service 端口和回调来源。默认业务 HTTP 仍为 8080，准入 HTTPS 使用 8443，同集群 Service 以 443 转发。无需客户端证书或修改 kube-apiserver 启动参数。发布后再启用准入并检查 dry-run 探针。
@@ -45,8 +61,8 @@
 
 ## 租户自助申请
 
-- 平台管理员需要 `admin` 角色和 `platform:cluster:manage`。在 **签发策略** 下选已分配的租户命名空间，每个空间授权一个已就绪的签发者。CA 私钥不得存放在租户可访问的空间，也不要把保存根密钥的命名空间再分配给租户。
-- 租户视图通过 **资源 → 证书** 进入，需要当前租户的有效分配、页面权限及 `tenant:certificate:read`。写操作还要 `tenant:certificate:manage`。SQL 默认给租户管理员读写，已有 Secret 列表权限的租户角色增加只读入口。平台身份不能借租户入口代签。
+- 平台管理员需要 `admin` 角色和 `platform:cluster:manage`。在 **签发策略** 下选已分配的租户命名空间，每个空间授权一个已就绪的签发者。只向业务命名空间授权签发叶子证书。CA 密钥留在平台管理的空间。
+- 租户视图通过 **资源 → 证书** 进入，需要当前租户的有效分配、页面权限及 `tenant:certificate:read`。写操作还要 `tenant:certificate:manage`。SQL 默认给租户管理员读写，已有 Secret 列表权限的租户角色增加只读入口。平台管理员也可以打开这个入口，沿用顶栏所选集群和命名空间，以平台权限管理证书。页面标明管理员身份，签发者和策略仍在平台视图维护。
 - 默认无签发授权。每项 DNS 规则是完整域名或单层通配规则。例如 `*.example.com` 匹配 `api.example.com`，不匹配 `example.com` 或 `a.b.example.com`。只有单独允许申请通配符证书时，才可直接申请已授权的 `*.example.com`。IP 地址逐个匹配。禁止签发 CA。表单默认有效期 90 天，提前 30 天续期，可切换续期时是否更换私钥。最终到期时间以签发结果为准。
 - 平台使用受限请求字段生成 Certificate。创建前检查同名 Certificate、目标 Secret 和其他 Certificate 的目标名称。租户只能查看和操作本次分配下由租户端创建的证书。修改、手动续期和删除均检查 resourceVersion。外部证书与初始化的根证书只读。手动续期通过状态子资源触发，旧证书保留到新证书就绪。
 - 托管 Secret 带 `platform.coding/managed-by=cert-manager` 标签。普通 Secret 列表、详情和 YAML 隐藏其数据内容，限制直接修改和删除。具有 Kubernetes 读 Secret 权限或可挂载该 Secret 的工作负载仍能使用私钥，应按命名空间划分信任边界。
@@ -87,6 +103,9 @@ k8s-server 不为证书续期运行轮询任务或 Watch。证书列表和挂载
 | 检查项 | 预期结果 |
 |---|---|
 | 未安装 cert-manager、没有签发者或签发者未就绪 | 有明确提示，无法提交到未就绪的签发者 |
+| 平台代管空间创建集群 CA | 归属与实际分配一致，确认后可以初始化或引用已有根证书。切换范围或签发方式后重新确认。 |
+| 普通成员加入、重新分配或重建 CA 所在空间 | 原确认无法继续用于平台签发，签发者列表提示原因。 |
+| 管理员切换租户视图 | 资源菜单显示证书入口，仅管理顶栏所选空间。普通租户仍按授权申请。 |
 | 同名 Secret 或另一张证书已引用目标 Secret | 拒绝创建，不覆盖原对象 |
 | 平台申请 GPU 服务端证书 | 探针使用实际 Service DNS 完成 HTTPS 校验，8080 的业务接口正常 |
 | 租户申请授权范围外的域名、IP 或超过最长有效期 | 前端提示，直接请求接口也被拒绝 |

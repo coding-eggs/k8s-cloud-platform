@@ -47,7 +47,8 @@ public class CertificateManagement {
 
     public View read(Scope s) {
         var grant = policies.read(s);
-        var choices = issuers.list(s.client(), s.ns()).stream()
+        var catalog = issuers.list(s.client(), s.cluster(), s.ns());
+        var choices = catalog.issuers().stream()
                 .filter(i -> !s.tenant() || grant != null && i.kind().equals(grant.issuerKind())
                         && i.name().equals(grant.issuerName())).toList();
         var rows = list(s).stream().filter(c -> !s.tenant() || owned(s, c)).toList();
@@ -64,7 +65,8 @@ public class CertificateManagement {
         }
         var results = rows.stream().map(c -> status(s, c, keys.getOrDefault(c.get("spec","secretName"), Set.of())))
                 .sorted(Comparator.comparing(Status::name)).toList();
-        return new View(choices, results, grant, s.tenant() ? null : issuers.clusterResourceNamespace());
+        return new View(choices, results, grant, s.tenant() ? null : issuers.clusterResourceNamespace(),
+                s.tenant() ? null : catalog.clusterCa(), s.tenant() ? null : catalog.localCaBlockedReason());
     }
 
     static List<GenericKubernetesResource> list(Scope s) {

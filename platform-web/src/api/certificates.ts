@@ -19,6 +19,7 @@ export interface IssuerSetup extends CertificateQuery {
   name: string
   type: 'CA' | 'SelfSigned' | 'Bootstrap'
   secretName: string
+  caBinding?: string | null
 }
 
 export interface CertificatePolicy extends CertificateQuery {
@@ -58,7 +59,9 @@ export interface CertificateView {
   issuers: CertificateIssuer[]
   certificates: CertificateStatus[]
   policy: CertificatePolicy | null
-  clusterResourceNamespace: string
+  clusterResourceNamespace: string | null
+  clusterCa?: { tenantName: string | null; binding: string | null; blockedReason: string | null } | null
+  localCaBlockedReason?: string | null
 }
 
 export type MountableCertificate = Pick<CertificateStatus,

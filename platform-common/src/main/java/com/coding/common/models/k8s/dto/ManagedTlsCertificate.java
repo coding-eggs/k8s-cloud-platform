@@ -25,7 +25,7 @@ public final class ManagedTlsCertificate {
             implements Scoped {}
     public record Action(String clusterId, String namespace, String name, String resourceVersion) implements Scoped {}
     public record IssuerSetup(String clusterId, String namespace, String kind, String name, String type,
-                              String secretName) implements Scoped {}
+                              String secretName, String caBinding) implements Scoped {}
     public record Policy(String clusterId, String namespace, boolean enabled, String issuerKind, String issuerName,
                          List<String> dnsPatterns, List<String> ipAddresses, boolean allowWildcard,
                          int maxDurationDays) implements Scoped {}
@@ -35,5 +35,8 @@ public final class ManagedTlsCertificate {
                          List<String> dnsNames, List<String> ipAddresses, int durationDays, int renewBeforeDays,
                          boolean rotateKey, String resourceVersion, boolean ready, String message, String notAfter,
                          String renewalTime, boolean hasCa, boolean editable) {}
-    public record View(List<Issuer> issuers, List<Status> certificates, Policy policy, String clusterResourceNamespace) {}
+    /** 仅平台管理员可见。已分配的集群 CA 空间须在创建签发者时确认当前归属。 */
+    public record CaStorage(String tenantName, String binding, String blockedReason) {}
+    public record View(List<Issuer> issuers, List<Status> certificates, Policy policy, String clusterResourceNamespace,
+                       CaStorage clusterCa, String localCaBlockedReason) {}
 }

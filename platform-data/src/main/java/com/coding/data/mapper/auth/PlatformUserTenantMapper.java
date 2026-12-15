@@ -25,6 +25,9 @@ public interface PlatformUserTenantMapper {
 
     List<PlatformUserTenant> selectByTenantId(@Param("tenantId") String tenantId);
 
+    /** 历史成员中仍持有有效平台 admin 角色的用户按平台管理员处理。 */
+    boolean hasNonAdminMember(@Param("tenantId") String tenantId);
+
     /** 去重成员数；tenantId 为 null = 全平台 */
     long countDistinctUsers(@Param("tenantId") String tenantId);
 }

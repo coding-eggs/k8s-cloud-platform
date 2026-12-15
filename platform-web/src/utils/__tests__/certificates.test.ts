@@ -1,7 +1,44 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { CertificateIssue, CertificatePolicy } from '../../api/certificates.ts'
-import { certificateOf, platformCertificateSecret, issueError, policyError, splitNames, validResourceName } from '../certificates.ts'
+import { apiCodes } from '../../apiCodes.ts'
+import { pageCodes } from '../../pageCodes.ts'
+import { certificateAccess, certificateOf, platformCertificateSecret, issueError, policyError, splitNames, validResourceName } from '../certificates.ts'
+
+function permissions(platformRoles: string[], codes: string[], tenantId = 't1') {
+  return {
+    isAdmin: platformRoles.includes('admin'), platformRoles,
+    currentTenant: tenantId ? { tenantId } : null,
+    has: (code: string) => codes.includes(code),
+  }
+}
+
+test('管理员在租户资源页使用平台身份，只有平台证书管理页可配置签发者和授权', () => {
+  const codes = [pageCodes.clusterCertificate, apiCodes.clusterManage]
+  const admin = permissions(['admin'], codes)
+  assert.deepEqual(certificateAccess(admin, false), { mode: 'admin', canWrite: true })
+  assert.deepEqual(certificateAccess(permissions(['admin'], codes, ''), true), { mode: 'cluster', canWrite: true })
+  const tenantCodes = [pageCodes.certificate, apiCodes.certificateRead, apiCodes.certificateManage]
+  assert.deepEqual(certificateAccess(permissions(['admin'], [...codes, ...tenantCodes]), false), { mode: 'admin', canWrite: true })
+  for (const missing of codes) {
+    const partial = permissions(['admin'], [...codes.filter(code => code !== missing), ...tenantCodes])
+    assert.equal(certificateAccess(partial, false), null)
+    assert.equal(certificateAccess(partial, true), null)
+  }
+  assert.equal(certificateAccess(permissions(['operator'], [...codes, ...tenantCodes]), false), null)
+})
+
+test('普通租户须有租户上下文、页面和读取权限，写入另需管理权限', () => {
+  const read = [pageCodes.certificate, apiCodes.certificateRead]
+  const manage = [...read, apiCodes.certificateManage]
+  assert.deepEqual(certificateAccess(permissions([], read), false), { mode: 'tenant', canWrite: false })
+  assert.deepEqual(certificateAccess(permissions([], manage), false), { mode: 'tenant', canWrite: true })
+  assert.equal(certificateAccess(permissions([], manage), true), null)
+  assert.equal(certificateAccess(permissions([], manage, ''), false), null)
+  for (const missing of read) {
+    assert.equal(certificateAccess(permissions([], manage.filter(code => code !== missing)), false), null)
+  }
+})
 
 const scope = { clusterId: 'c', namespace: 'team', issuerKind: 'ClusterIssuer', issuerName: 'internal' } as const
 const policy: CertificatePolicy = {

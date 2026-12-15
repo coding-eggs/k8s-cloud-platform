@@ -41,7 +41,9 @@ class CertificateManagementTest {
         tenant = new Scope(api.client, "c", "platform", "uid", "alloc", "t");
         var issuer = new Issuer("ClusterIssuer","ca","CA",true,"OK");
         when(issuers.requireReady(api.client,"c","platform","ClusterIssuer","ca")).thenReturn(issuer);
-        when(issuers.list(api.client, "platform")).thenReturn(List.of(issuer, new Issuer("Issuer","other","CA",true,"")));
+        when(issuers.list(api.client, "c", "platform")).thenReturn(new CertificateIssuers.Catalog(
+                List.of(issuer, new Issuer("Issuer","other","CA",true,"")),
+                new CaStorage("default", "managed-ca-binding", null), "仅可使用集群签发者"));
         list();
     }
 
@@ -60,6 +62,12 @@ class CertificateManagementTest {
 
     private GenericKubernetesResource posted(String path) {
         return json.unmarshal(api.posted(path), GenericKubernetesResource.class);
+    }
+
+    @Test void aBindingIsNotAuthorityToCreateAnIssuer() {
+        var setup = new IssuerSetup("c", "platform", "ClusterIssuer", "internal", "Bootstrap", null, "managed-ca-binding");
+        assertThatThrownBy(() -> service.createIssuer(tenant, setup)).hasMessageContaining("平台管理员");
+        verify(issuers, never()).create(any(), any());
     }
 
     @Test void onlyCreatesLeafCertificateNeverPrivateKeyOrSecret() {
@@ -172,6 +180,10 @@ class CertificateManagementTest {
         api.get(SECRET,Map.of("kind","SecretList","apiVersion","v1","items",List.of()));
         var result = service.read(tenant);
         assertThat(result.policy()).isEqualTo(GRANT);
+        assertThat(result.clusterCa()).isNull();
+        assertThat(result.localCaBlockedReason()).isNull();
+        assertThat(result.clusterResourceNamespace()).isNull();
+        assertThat(service.read(admin).clusterCa().binding()).isEqualTo("managed-ca-binding");
         assertThat(result.issuers()).extracting(Issuer::name).containsExactly("ca");
         assertThat(result.certificates()).hasSize(1);
         var other = new Scope(api.client,"c","platform","uid","different","t");

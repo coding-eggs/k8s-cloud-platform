@@ -6,6 +6,7 @@ import type { K8sClusterOption } from '@/types'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
+import { certificateAccess } from '@/utils/certificates'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import CertificateWorkspace from '@/components/cluster/CertificateWorkspace.vue'
@@ -14,10 +15,8 @@ const props = defineProps<{ platform: boolean }>()
 const perm = usePermission()
 const route = useRoute()
 const { state, ready, load } = useResourceContext()
-const canRead = computed(() => props.platform
-  ? perm.isAdmin && perm.has(apiCodes.clusterManage)
-  : !!perm.currentTenant && !perm.platformRoles.length && perm.has(apiCodes.certificateRead))
-const canWrite = computed(() => canRead.value && (props.platform || perm.has(apiCodes.certificateManage)))
+const access = computed(() => certificateAccess(perm, props.platform))
+const canRead = computed(() => !!access.value)
 const clusters = ref<K8sClusterOption[]>([])
 const cluster = ref('')
 const namespaces = ref<string[]>([])
@@ -27,6 +26,7 @@ const loadingNamespaces = ref(false)
 const query = computed(() => {
   if (!canRead.value) return null
   if (props.platform) return cluster.value && ns.value ? { clusterId: cluster.value, namespace: ns.value } : null
+  if (perm.currentTenant && perm.currentTenant.tenantId !== state.tenantId) return null
   return ready.value && state.clusterId && state.namespace ? { clusterId: state.clusterId, namespace: state.namespace } : null
 })
 
@@ -83,13 +83,11 @@ const workspace = ref<InstanceType<typeof CertificateWorkspace>>()
       </template>
       <el-button :disabled="!query || workspace?.busy" :loading="workspace?.loading" @click="workspace?.refresh()">刷新</el-button>
     </PageHeader>
-    <EmptyState v-if="!platform && perm.platformRoles.length" title="平台身份无法代理租户申请证书"
-                description="请切回平台视图，通过「集群 → 证书管理」管理证书。" />
-    <EmptyState v-else-if="!canRead" title="当前账号无权查看证书" />
+    <EmptyState v-if="!access" title="当前账号无权查看证书" />
     <EmptyState v-else-if="!query" :title="platform ? '请选择集群和命名空间' : '请在顶栏选择租户、集群和命名空间'" />
     <CertificateWorkspace v-else ref="workspace"
-      :key="[platform, platform ? '' : state.tenantId, query.clusterId, query.namespace, canWrite].join('/')"
-      :platform="platform" :query="query" :can-write="canWrite"
+      :key="[access.mode, platform ? '' : state.tenantId, query.clusterId, query.namespace, access.canWrite].join('/')"
+      :mode="access.mode" :query="query" :can-write="access.canWrite"
       :can-inspect="perm.has(apiCodes.workloadList) && perm.has(apiCodes.podList)" />
   </div>
 </template>

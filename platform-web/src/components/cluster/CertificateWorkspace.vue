@@ -6,13 +6,15 @@ import type {
   CertificateIssue, CertificatePolicy, CertificateQuery, CertificateStatus, CertificateView, IssuerSetup,
 } from '@/api/certificates'
 import { fmtDate } from '@/utils/format'
+import type { CertificateMode } from '@/utils/certificates'
 import CertificateUsageDialog from './CertificateUsageDialog.vue'
 import CertificateIssueDialog from './CertificateIssueDialog.vue'
 import CertificateIssuerDialog from './CertificateIssuerDialog.vue'
 import CertificatePolicyForm from './CertificatePolicyForm.vue'
 
-const props = defineProps<{ platform: boolean; query: CertificateQuery; canWrite: boolean; canInspect?: boolean }>()
-const api = props.platform ? clusterCertificateApi : tenantCertificateApi
+const props = defineProps<{ mode: CertificateMode; query: CertificateQuery; canWrite: boolean; canInspect?: boolean }>()
+const platform = props.mode !== 'tenant'
+const api = platform ? clusterCertificateApi : tenantCertificateApi
 const view = ref<CertificateView>()
 const loading = ref(false)
 const saving = ref(false)
@@ -22,7 +24,7 @@ const editing = ref<CertificateStatus | null>(null)
 const inspecting = ref<CertificateStatus | null>(null)
 const policy = computed(() => view.value?.policy)
 const busy = computed(() => saving.value || !!dialog.value || !!inspecting.value)
-const canIssue = computed(() => props.canWrite && (props.platform || policy.value?.enabled)
+const canIssue = computed(() => props.canWrite && (platform || policy.value?.enabled)
   && view.value?.issuers.some(i => i.ready))
 let current = true
 let revision = 0
@@ -105,11 +107,15 @@ function setPolicy(body: CertificatePolicy): void {
   <section v-loading="loading || (saving && !dialog)" class="panel cert-panel">
     <el-alert v-if="!view && !loading" type="warning" :closable="false" title="无法读取证书，请核对命名空间、cert-manager 安装状态和访问权限后刷新。" />
     <template v-if="view">
-      <el-tabs v-if="platform" v-model="tab">
+      <el-tabs v-if="mode === 'cluster'" v-model="tab">
         <el-tab-pane label="证书列表" name="certificates" />
         <el-tab-pane label="签发者" name="issuers" />
         <el-tab-pane label="签发策略" name="policy" />
       </el-tabs>
+      <div v-else-if="mode === 'admin'" class="scope">
+        <el-tag size="small" type="warning">平台管理员</el-tag>
+        <span>当前以平台权限管理「{{ query.namespace }}」的证书。请到平台视图「集群 → 证书管理」配置签发者和签发策略。</span>
+      </div>
       <template v-else>
         <div v-if="policy?.enabled" class="scope">
           <strong>当前授权</strong>
@@ -125,7 +131,7 @@ function setPolicy(body: CertificatePolicy): void {
       <template v-if="tab === 'certificates'">
         <div class="toolbar">
           <span v-if="!view.issuers.some(i => i.ready) && (platform || policy?.enabled)">
-            {{ platform ? '暂无就绪的签发者，请到「签发者」查看或创建。' : (view.issuers[0]?.message || '授权签发者未就绪，请联系平台管理员。') }}
+            {{ platform ? '暂无就绪的签发者，请在平台视图「证书管理」中查看或创建。' : (view.issuers[0]?.message || '授权签发者未就绪，请联系平台管理员。') }}
           </span>
           <span v-else>签发和续期由 cert-manager 异步处理。请刷新查看状态。</span>
           <el-button v-if="canWrite" type="primary" :disabled="!canIssue" @click="openIssue(null)">申请证书</el-button>
@@ -174,7 +180,7 @@ function setPolicy(body: CertificatePolicy): void {
         </el-table>
       </template>
 
-      <template v-if="platform && tab === 'issuers'">
+      <template v-if="mode === 'cluster' && tab === 'issuers'">
         <div class="toolbar">
           <span>当前命名空间的 Issuer 和集群级 ClusterIssuer。集群级 CA Secret 位于 {{ view.clusterResourceNamespace }}。</span>
           <el-button type="primary" @click="dialog = 'issuer'">新建签发者</el-button>
@@ -189,11 +195,11 @@ function setPolicy(body: CertificatePolicy): void {
           <el-table-column label="说明" prop="message" min-width="280" />
         </el-table>
       </template>
-      <CertificatePolicyForm v-if="platform && tab === 'policy'" :key="revision" :query="query" :view="view" :busy="saving" @save="setPolicy" />
+      <CertificatePolicyForm v-if="mode === 'cluster' && tab === 'policy'" :key="revision" :query="query" :view="view" :busy="saving" @save="setPolicy" />
       <CertificateUsageDialog v-if="inspecting" :platform="platform" :query="query" :row="inspecting" @close="inspecting = null" />
       <CertificateIssueDialog v-if="dialog === 'issue'" :row="editing" :query="query" :view="view" :platform="platform"
                               :busy="saving" @close="dialog = null" @save="saveCertificate" />
-      <CertificateIssuerDialog v-if="platform && dialog === 'issuer'" :query="query" :cluster-resource-namespace="view.clusterResourceNamespace"
+      <CertificateIssuerDialog v-if="mode === 'cluster' && dialog === 'issuer'" :query="query" :view="view"
                                :busy="saving" @close="dialog = null" @save="createIssuer" />
     </template>
   </section>

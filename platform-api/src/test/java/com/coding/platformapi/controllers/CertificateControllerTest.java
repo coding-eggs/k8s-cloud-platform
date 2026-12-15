@@ -40,7 +40,8 @@ class CertificateControllerTest {
     private static final Issue ISSUE = new Issue("c", "demo", "web", "web-tls", "Issuer", "internal",
             List.of("web.demo.svc"), List.of(), 90, 15, true, null);
     private static final Action ACTION = new Action("c", "demo", "web", "42");
-    private static final IssuerSetup ISSUER = new IssuerSetup("c", "demo", "Issuer", "internal", "CA", "root");
+    private static final IssuerSetup ISSUER = new IssuerSetup("c", "demo", "ClusterIssuer", "internal", "CA", "root",
+            "c/cert-manager/uid/t/allocation");
     private static final Policy POLICY = new Policy("c", "demo", true, "Issuer", "internal",
             List.of("web.demo.svc"), List.of(), false, 90);
 
@@ -69,6 +70,7 @@ class CertificateControllerTest {
         login(List.of("operator"), "", "platform:cluster:manage");
         assertThatThrownBy(() -> cluster.read(QUERY)).isInstanceOf(CloudPlatformException.class);
         assertThatThrownBy(() -> cluster.issue(ISSUE)).isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> cluster.issuer(ISSUER)).isInstanceOf(CloudPlatformException.class);
         login(List.of("admin"), "");
         assertThatThrownBy(() -> cluster.issuer(ISSUER)).isInstanceOf(CloudPlatformException.class);
         assertThatThrownBy(() -> cluster.policy(POLICY)).isInstanceOf(CloudPlatformException.class);
