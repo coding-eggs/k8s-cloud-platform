@@ -28,7 +28,7 @@ public class GpuQuotaWebhookProperties {
     private String serviceNamespace = "";
     private String serviceName = "k8s-server";
     private int servicePort = 443;
-    /** 网关的 HTTP 后端。0 根据现有 Service 的 HTTP 端口自动选择。 */
+    /** 网关的 HTTP 后端。0 表示使用应用已发布路由中的 Service 端口。 */
     private int backendPort;
     public String backendNamespace() { return serviceNamespace.isBlank() ? "platform-system" : serviceNamespace; }
 

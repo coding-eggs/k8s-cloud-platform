@@ -19,8 +19,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * 管理集群入口的一条业务集群专用策略。只匹配从自动主机端点进入的 TCP NodePort 流量。
- * 调用者须先独占并核对网关 Service 的实际 nodePort，撤除监听后才能移除策略及归还端口。
+ * 所有目标集群在管理集群共用一条策略，只匹配从自动主机端点进入的应用 HTTPS NodePort。
+ * 最后一个集群停用时移除策略，应用端口和监听仍由应用管理。
  */
 @Component
 public class GpuAdmissionNetworkPolicy {
@@ -41,16 +41,22 @@ public class GpuAdmissionNetworkPolicy {
     }
 
     public void ensure(KubernetesClient management, String clusterId, int nodePort, Set<String> allowedIPs) {
-        reconcile(management, clusterId, nodePort, allowedIPs, true);
+        reconcile(management, clusterId, nodePort, allowedIPs, true, nodePort);
+    }
+
+    /** 原地替换共享策略。只接受上一次记录的端口，或重试时已写入的新端口。 */
+    void move(KubernetesClient management, String owner, int previous, int next, Set<String> allowedIPs) {
+        checkPort(previous);
+        reconcile(management, owner, next, allowedIPs, true, previous);
     }
 
     /** 回调验证只能读，不能按回调请求创建、修复或放宽策略。 */
     public void verify(KubernetesClient management, String clusterId, int nodePort, Set<String> allowedIPs) {
-        reconcile(management, clusterId, nodePort, allowedIPs, false);
+        reconcile(management, clusterId, nodePort, allowedIPs, false, nodePort);
     }
 
     private void reconcile(KubernetesClient client, String clusterId, int nodePort, Set<String> allowedIPs,
-                           boolean write) {
+                           boolean write, int previous) {
         String logicalName = name(clusterId);
         var expected = spec(nodePort, allowedIPs);
         var api = CalicoPolicyApi.resolve(client);
@@ -60,8 +66,11 @@ public class GpuAdmissionNetworkPolicy {
         String storedName = api.policyName(logicalName, "default");
         var policy = policies.withName(storedName).get();
         if (policy != null) {
-            checkOwner(policy, clusterId, nodePort);
-            if (matches(policy, expected)) return;
+            var annotations = policy.getMetadata().getAnnotations();
+            boolean moving = previous != nodePort && annotations != null
+                    && Integer.toString(previous).equals(annotations.get(NODE_PORT));
+            checkOwner(policy, clusterId, moving ? previous : nodePort);
+            if (!moving && matches(policy, expected)) return;
         }
         if (!write) throw new IllegalStateException("GPU 准入来源策略不存在或与当前控制面不一致：" + storedName);
 
@@ -77,6 +86,7 @@ public class GpuAdmissionNetworkPolicy {
         } else {
             // 原地替换规则，不能先删后建，否则已有端口会短暂失去保护。
             policy.getMetadata().getLabels().put(TIER, "default");
+            policy.getMetadata().getAnnotations().put(NODE_PORT, Integer.toString(nodePort));
             policy.setAdditionalProperty("spec", expected);
             policies.resource(policy).lockResourceVersion().update();
         }

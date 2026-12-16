@@ -34,13 +34,6 @@ public class GpuQuotaController implements AccessBoundaryAware {
         return new ResponseData<>(management.apply(change));
     }
 
-    @PostMapping("/refresh-admission")
-    public ResponseData<Boolean> refresh(@RequestBody Query query) {
-        access.assertClusterAccess(query.clusterId());
-        management.refreshAdmission(query.clusterId());
-        return new ResponseData<>(Boolean.TRUE);
-    }
-
     @PostMapping("/disable-admission")
     public ResponseData<View> disable(@RequestBody Change change) {
         access.assertClusterAccess(change.clusterId());

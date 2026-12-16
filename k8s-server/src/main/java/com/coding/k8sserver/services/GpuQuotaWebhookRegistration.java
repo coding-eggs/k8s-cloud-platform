@@ -106,6 +106,34 @@ public class GpuQuotaWebhookRegistration {
         probe(client, namespace, expected.getWebhooks().getFirst().getName());
     }
 
+    /** 只迁移仍归原命名空间 UID 的托管规则，保留探针阶段及所有准入约束。 */
+    static void moveEndpoint(KubernetesClient client, ValidatingWebhookConfiguration existing, WebhookClientConfig next) {
+        var meta = existing.getMetadata();
+        if (meta == null || meta.getOwnerReferences() == null || meta.getOwnerReferences().size() != 1
+                || meta.getResourceVersion() == null || existing.getWebhooks().size() != 1)
+            throw new IllegalStateException("无法确认 GPU 准入配置归属");
+        var owner = meta.getOwnerReferences().getFirst();
+        var current = existing.getWebhooks().getFirst().getClientConfig();
+        var expected = desired(owner.getName(), owner.getUid(), current);
+        if (isProbeOnly(existing)) expected = probeOnly(expected);
+        if (!expected.getMetadata().getName().equals(meta.getName()) || !matches(expected, existing)
+                || current.getUrl() == null || current.getService() != null)
+            throw new IllegalStateException("GPU 准入规则或归属已变化，保留原配置");
+        var oldUrl = java.net.URI.create(current.getUrl());
+        var newUrl = java.net.URI.create(next.getUrl());
+        if (!"https".equals(oldUrl.getScheme()) || oldUrl.getPort() < 1 || oldUrl.getUserInfo() != null
+                || !newUrl.getRawPath().equals(oldUrl.getRawPath()) || !newUrl.getHost().equals(oldUrl.getHost())
+                || oldUrl.getRawQuery() != null || oldUrl.getRawFragment() != null)
+            throw new IllegalStateException("仅允许更新原 GPU 准入地址的端口");
+        checkNamespace(client, owner.getName(), owner.getUid());
+        var updated = new ValidatingWebhookConfigurationBuilder(existing).editFirstWebhook()
+                .withClientConfig(next).endWebhook().build();
+        if (!matches(updated, existing)) replace(client, updated, existing);
+        if (!matches(updated, client.resource(updated).get()))
+            throw new IllegalStateException("目标集群尚未保存新的 GPU 回调地址");
+        probe(client, owner.getName(), updated.getWebhooks().getFirst().getName(), true);
+    }
+
     private static ValidatingWebhookConfiguration replace(KubernetesClient client,
             ValidatingWebhookConfiguration desired, ValidatingWebhookConfiguration current) {
         desired.getMetadata().setResourceVersion(current.getMetadata().getResourceVersion());
@@ -211,7 +239,7 @@ public class GpuQuotaWebhookRegistration {
                 var uri = java.net.URI.create(url);
                 if ("https".equals(uri.getScheme()) && uri.getHost() != null && uri.getPort() > 0
                         && uri.getPath().startsWith(GpuAdmissionRoute.PATH + "gw-")) {
-                    return new State(true, "https://" + uri.getHost() + ":" + uri.getPort(), gateway.policy(cluster));
+                    return new State(true, "https://" + uri.getHost() + ":" + uri.getPort(), gateway.policy());
                 }
             }
             return new State(true, null, null);
@@ -231,12 +259,12 @@ public class GpuQuotaWebhookRegistration {
         try {
             gateway.cleanupIfUnused(cluster);
         } catch (RuntimeException e) {
-            // 集群侧删除已成功，不能回滚额度状态。保留端口占用，交给后续对账安全重试。
-            log.warn("GPU 专用入口等待下次清理，集群 {}，原因类型 {}", cluster, e.getClass().getSimpleName());
+            // 集群侧删除已成功，不能回滚额度状态。保留入口引用，交给后续对账重试。
+            log.warn("GPU 共享入口成员等待下次清理，集群 {}，原因类型 {}", cluster, e.getClass().getSimpleName());
         }
     }
 
-    void reconcileGateways(String cluster) { gateway.reconcile(cluster); }
+    void reconcileGateways() { gateway.reconcile(); }
 
     static boolean matches(ValidatingWebhookConfiguration desired, ValidatingWebhookConfiguration actual) {
         return sameOwner(desired, actual) && Objects.equals(desired.getWebhooks(), actual.getWebhooks());

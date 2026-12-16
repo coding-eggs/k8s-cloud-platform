@@ -513,13 +513,13 @@ public class ClusterService {
 
     /** 组件防护只针对回调入口所在集群，不限制业务集群自身的网关配置。 */
     boolean hostsGpuAdmission(String clusterId) {
-        return ingressPortMapper.activeGpuAdmissions().stream().anyMatch(port -> clusterId.equals(port.getClusterId()));
+        return ingressPortMapper.activeGpuAdmissions().stream().anyMatch(member -> clusterId.equals(member.getManagementId()));
     }
 
-    /** 一条回调分配同时依赖管理集群和目标集群。仅检查 ACTIVE 的 GPU_ADMISSION 端口。 */
+    /** 共享入口和每个使用该入口的目标集群都受保护。 */
     private void requireNoGpuAdmission(String clusterId) {
         boolean inUse = ingressPortMapper.activeGpuAdmissions().stream()
-                .anyMatch(port -> clusterId.equals(port.getClusterId()) || clusterId.equals(port.getServiceKey()));
+                .anyMatch(member -> clusterId.equals(member.getManagementId()) || clusterId.equals(member.getTargetId()));
         if (inUse) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "该集群仍在使用 GPU 准入回调，请先停用相关命名空间的 GPU 准入，再删除集群、变更集群角色或开启租户控制面调度");

@@ -119,6 +119,20 @@ class GpuAdmissionNetworkPolicyTest {
     }
 
     @Test
+    void movingSharedPolicyReplacesTheDestinationInPlaceAndCanRetryAfterACommitFailure() throws Exception {
+        try (var k = new Cluster(CalicoPolicyApi.V3)) {
+            policies.ensure(k.client, "shared", PORT, IPS);
+            assertThatThrownBy(() -> policies.move(k.client, "shared", PORT + 1, PORT + 2, IPS))
+                    .hasMessageContaining("端口");
+            policies.move(k.client, "shared", PORT, PORT + 1, IPS);
+            policies.move(k.client, "shared", PORT, PORT + 1, IPS);
+            policies.verify(k.client, "shared", PORT + 1, IPS);
+            assertThat(k.writes).containsExactly("POST", "PUT");
+            assertThatThrownBy(() -> policies.remove(k.client, "shared", PORT)).hasMessageContaining("端口");
+        }
+    }
+
+    @Test
     void mismatchedOwnershipOrPortCannotModifyOrReleasePolicy() throws Exception {
         try (var k = new Cluster(CalicoPolicyApi.V3)) {
             policies.ensure(k.client, CLUSTER, PORT, IPS);

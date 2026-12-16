@@ -20,7 +20,6 @@ class GpuQuotaAccessTest {
         assertThatThrownBy(() -> controller.apply(change)).hasMessage("denied");
         assertThatThrownBy(() -> controller.enable(change)).hasMessage("denied");
         assertThatThrownBy(() -> controller.disable(change)).hasMessage("denied");
-        assertThatThrownBy(() -> controller.refresh(new Query("other","ns"))).hasMessage("denied");
         verifyNoInteractions(management);
     }
 }

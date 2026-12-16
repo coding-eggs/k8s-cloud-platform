@@ -248,7 +248,7 @@ kubectl delete namespace admission-lab admission-lab-system --ignore-not-found
 | 场景 | 请求路径 | 适合条件 | 需要承担的依赖 |
 |---|---|---|---|
 | 管理集群，当前 GPU 实现 | 本地 API Server → HTTPS 入口 Service → k8s-server → 中心账本 | `service-cluster-id` 指定本集群，Service 指向 TLS 入口 | 依赖本地网络、平台和数据库 |
-| GPU 自动管理入口 | API Server → 管理集群 Calico 和 Istio → k8s-server | 每个集群独占网关端口，复用平台域名证书 | 要求入口收到可信控制面地址，且所有节点已覆盖自动主机端点 |
+| GPU 自动管理入口 | API Server → 管理集群 Calico 和 Istio → k8s-server | 全部集群共用应用已发布的 HTTPS 端口，按随机路径区分集群 | 要求入口收到可信控制面地址，且所有节点已覆盖自动主机端点 |
 | 外部集群，显式指定入口 | 外部 API Server → HTTPS 入口 → k8s-server → 中心账本 | 各控制面能访问统一的 `base-url`，且可区分各集群的来源 IP | 还依赖跨集群回调链路 |
 | 每集群一个转发组件，讨论方案 | 本地 Service → 平台配额服务 | 需要本地入口，但愿意保留中心账本 | 业务集群仍需实时访问平台 |
 | 每集群自治，讨论方案 | 本地 Service → 本地控制器及配额资源 | 跨集群链路不稳定，要求在平台离线时继续执行已有配额 | 需额外设计配额一致性、故障恢复、控制器升级和状态同步 |
@@ -279,7 +279,7 @@ clientConfig:
 
 ### 项目怎样保护 GPU 配额回调
 
-使用默认的[自动管理入口](../calico-gpu-admission.md)时，平台会在启用准入时分配专用端口、创建 Calico preDNAT 策略和 Istio 路由。入口按端口区分集群，后端同时检查网关就绪端点、随机回调路径及独立的网关标记。回调标识不应出现在截图和日志中。
+使用默认的[自动管理入口](../calico-gpu-admission.md)时，平台会识别 k8s-server 已发布的网关 HTTPS 端口、合并各集群白名单并创建精确 POST 路由。入口按路径区分集群，后端同时检查网关就绪端点、随机回调路径及独立的网关标记。原服务的 HTTPS 端口变化后，GPU 配额维护任务会更新共享策略、路由及托管 Webhook，并重新核验回调。回调标识不应出现在截图和日志中。
 
 #### 显式指定入口时的配置
 

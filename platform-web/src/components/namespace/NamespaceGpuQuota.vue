@@ -53,9 +53,9 @@ async function change(action: Change) {
     const [title, message, confirmButtonText] = action.kind === 'revoke'
       ? ['撤销规格授权', `撤销 ${version.namespace} 对 ${action.specId} 的授权后，该规格的新 Pod 将被拒绝。`, '撤销授权']
       : action.kind === 'disable'
-        ? ['停用 GPU 准入', `请先撤销命名空间 ${version.namespace} 中依赖准入的分规格额度。停用后将注销该命名空间的 Webhook。同一集群最后一个命名空间停用时，平台将自动收回专用端口和来源策略。`, '确认停用']
+        ? ['停用 GPU 准入', `请先撤销命名空间 ${version.namespace} 中依赖准入的分规格额度。停用后将注销该命名空间的 Webhook。该集群最后一个命名空间停用时将移除该集群的回调路由和来源。所有集群停用后删除共享白名单，保留应用的 HTTPS 入口。`, '确认停用']
         : [retry ? '重新核验 GPU 准入' : '启用 GPU 准入',
-          `平台将为命名空间 ${version.namespace} 注册准入并执行回调探针验证。使用网关时，首次启用会在管理集群准备专用端口和来源策略，同一集群的其他命名空间复用该入口。启用后，未授权规格的新 Pod 和回调不可用时的受管 GPU 请求都会被拒绝。`,
+          `平台将为命名空间 ${version.namespace} 注册准入并执行回调探针验证。请先在管理集群的 k8s-server 应用中发布「网关 HTTPS」。所有集群共用该端口，Calico 仅允许已启用集群的控制面地址访问，端口上的其他外部请求也会被拦截。启用后，未授权规格的新 Pod 和回调不可用时的受管 GPU 请求都会被拒绝。`,
           retry ? '重试核验' : '启用并核验']
     try {
       await ElMessageBox.confirm(message, title, { confirmButtonText, cancelButtonText: '取消', type: 'warning' })
@@ -115,6 +115,8 @@ defineExpose({ refresh: load })
         <span v-if="view.admissionPolicy">来源策略 <code>{{ view.admissionPolicy }}</code></span>
         <span v-if="view.message">{{ view.message }}</span>
       </div>
+      <el-alert v-if="registered && gateway && !view.admissionReady" type="warning" :closable="false" show-icon
+        title="回调尚未通过核验。请检查原应用的网关 HTTPS 和回调连通性。平台会定期识别端口变化并重试，恢复前受管请求可能被拒绝。" />
       <el-table :data="view.rows" row-key="specId" size="small" empty-text="暂无可识别的整卡规格">
         <el-table-column label="GPU 规格 / 资源键" min-width="200">
           <template #default="{ row }">

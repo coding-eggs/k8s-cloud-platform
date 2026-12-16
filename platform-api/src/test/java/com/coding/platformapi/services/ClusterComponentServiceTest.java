@@ -36,6 +36,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,6 +49,22 @@ class ClusterComponentServiceTest {
 
     /** 默认能力组：非空（否则全 UNKNOWN），但**不含** metrics.k8s.io / gateway group —— 让"没命中"真的是没命中 */
     private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of("networking.istio.io", List.of("v1"));
+
+    @Test
+    void refreshOnlyProbesComponentsAndPopulatesTheStatusCache() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var cache = mock(RedisJsonCache.class);
+        var service = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper());
+
+        service.refresh("c1");
+        verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
+                entries -> entries.containsKey("cluster:components:c1") && !entries.get("cluster:components:c1").isEmpty()),
+                any(Duration.class));
+        verify(client).probe(eq("c1"), any());
+        verifyNoMoreInteractions(client);
+    }
 
     @Test
     void gpuAdminStatusShowsExternalControllerInCustomNamespaceOnCpuOnlyCluster() {

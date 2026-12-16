@@ -1,5 +1,6 @@
 package com.coding.data.mapper.system;
 
+import com.coding.data.models.system.GpuAdmissionMember;
 import com.coding.data.models.system.PlatformIngressPort;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
@@ -11,10 +12,27 @@ import java.util.List;
 @Repository
 public interface PlatformIngressPortMapper {
 
-    /** GPU 回调端口独占预留，维护任务只扫描这类分配。 */
-    List<PlatformIngressPort> activeGpuAdmissions();
+    List<GpuAdmissionMember> activeGpuAdmissions();
 
-    PlatformIngressPort lockGpuAdmission(@Param("cluster") String cluster);
+    List<String> lockGpuMembers();
+
+    int moveGpuIngress(@Param("oldId") long oldId, @Param("newId") long newId, @Param("port") int port,
+                       @Param("state") String state);
+
+    int completeGpuMove(@Param("target") String target, @Param("id") long id, @Param("port") int port);
+
+    List<GpuAdmissionMember> gpuIngressCandidates(@Param("management") String management,
+            @Param("namespace") String namespace, @Param("service") String service);
+
+    PlatformIngressPort lockGpuIngress(@Param("id") long id);
+
+    int insertGpuMember(@Param("target") String target, @Param("id") long id, @Param("ips") String ips);
+
+    int updateGpuSources(@Param("target") String target, @Param("id") long id, @Param("ips") String ips);
+
+    int deleteGpuMember(@Param("target") String target, @Param("id") long id);
+
+    int countLegacyGpuAdmissions();
 
     /** 某集群的全部行（含 RELEASED，冷却期判定要用） */
     List<PlatformIngressPort> selectByCluster(@Param("clusterId") String clusterId);

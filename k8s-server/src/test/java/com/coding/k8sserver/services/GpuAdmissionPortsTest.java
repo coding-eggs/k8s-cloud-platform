@@ -1,14 +1,16 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
-import com.coding.data.mapper.system.PlatformComponentOperationMapper;
+import com.coding.data.models.system.GpuAdmissionMember;
 import com.coding.data.mapper.system.PlatformIngressPortMapper;
-import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.IntOrString;
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import io.fabric8.kubernetes.api.model.ServicePort;
@@ -18,29 +20,25 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
-import java.time.Instant;
-import java.util.Date;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class GpuAdmissionPortsTest {
     private static final String MANAGEMENT = "mgmt";
     private static final String CLUSTER = "worker-a";
-    private static final String APP = "gpu-admission";
+    private static final String APP = "app_a";
     private static final String SERVICE = "/api/v1/namespaces/istio-system/services/external-gateway";
     private final PlatformIngressPortMapper rows = mock(PlatformIngressPortMapper.class);
-    private final PlatformComponentOperationMapper components = mock(PlatformComponentOperationMapper.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private KubernetesApiFixture api;
     private GpuAdmissionPorts ports;
@@ -52,17 +50,12 @@ class GpuAdmissionPortsTest {
         when(clients.getAdminClient(MANAGEMENT)).thenReturn(api.client);
         var clusters = mock(K8sClusterMapper.class);
         when(clusters.activeManagementId()).thenReturn(MANAGEMENT);
-        var last = new PlatformComponentOperation();
-        last.setValuesSnapshot("""
-                {"external-gateway":{"platform":{"ingressPortPool":{"from":20000,"to":20003}}}}
-                """);
-        when(components.selectLatestSuccess(MANAGEMENT, "istio")).thenReturn(last);
         when(transactions.getTransaction(any())).thenAnswer(call -> {
             TransactionDefinition tx = call.getArgument(0);
             assertThat(tx.getPropagationBehavior()).isEqualTo(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             return new SimpleTransactionStatus();
         });
-        ports = new GpuAdmissionPorts(clusters, rows, components, clients, new GpuQuotaWebhookProperties(), transactions);
+        ports = new GpuAdmissionPorts(clusters, rows, clients, new GpuQuotaWebhookProperties(), transactions);
         api.get(SERVICE, service(port(20000), port(20001), port(20002), port(20003)));
     }
 
@@ -85,18 +78,11 @@ class GpuAdmissionPortsTest {
         row.setPort(port);
         row.setClusterId(MANAGEMENT);
         row.setNamespace("platform-system");
-        row.setOwnerKind("GPU_ADMISSION");
+        row.setOwnerKind("APP");
         row.setAppId(APP);
-        row.setServiceKey(CLUSTER);
-        row.setProtocol("HTTPS_R");
+        row.setServiceKey("k8s-server");
+        row.setProtocol("HTTPS");
         row.setStatus("ACTIVE");
-        return row;
-    }
-
-    private static PlatformIngressPort released(int port, int minutesAgo) {
-        var row = held(port);
-        row.setStatus("RELEASED");
-        row.setReleasedAt(Date.from(Instant.now().minusSeconds(minutesAgo * 60L)));
         return row;
     }
 
@@ -115,128 +101,128 @@ class GpuAdmissionPortsTest {
         assertThat(GpuAdmissionPorts.declared(null)).isEmpty();
     }
 
-    @Test
-    void previewIntersectsTheActualPoolWithCompleteAllocationsAndDoesNotReserve() {
-        api.get(SERVICE, service(port(19999), port(20000), port(20001), port(20002), port(20003), port(20004)));
-        var app = held(20000);
-        app.setOwnerKind("APP");
-        app.setAppId("app-other");
-        var missingTimestamp = released(20002, 30);
-        missingTimestamp.setReleasedAt(null);
-        when(rows.selectByCluster(MANAGEMENT)).thenReturn(List.of(app, released(20001, 5), missingTimestamp,
-                released(20003, 15)));
-        assertThat(ports.preview(CLUSTER)).isEqualTo(new GpuAdmissionPorts.Binding(MANAGEMENT, CLUSTER, 20003, api.client));
-        verify(rows).selectActiveByService(APP, CLUSTER);
-        verify(rows).selectByCluster(MANAGEMENT);
-        verifyNoMoreInteractions(rows);
-        verifyNoInteractions(transactions);
+    private static GpuAdmissionMember member(String name, String sources) {
+        var row = new GpuAdmissionMember();
+        row.setAppId(APP);
+        row.setManagementId(MANAGEMENT);
+        row.setTargetId(name);
+        row.setIngressId(20001L);
+        row.setPort(20001);
+        row.setNamespace("platform-system");
+        row.setSourceIps(sources);
+        row.setBackendService("cloud-k8s-server");
+        row.setServiceKey("k8s-server");
+        return row;
     }
 
-    @Test
-    void previewRefusesToFallBackToBusyOrUndeclaredPorts() {
-        api.get(SERVICE, service(port(20001), port(20002), port(20004)));
-        when(rows.selectByCluster(MANAGEMENT)).thenReturn(List.of(held(20001), released(20002, 9)));
-        assertThatThrownBy(() -> ports.preview(CLUSTER)).hasMessageContaining("独占 NodePort");
-        when(components.countRunning(MANAGEMENT, "istio")).thenReturn(1);
-        assertThatThrownBy(() -> ports.preview(CLUSTER)).hasMessageContaining("Istio 操作完成");
+    private GpuAdmissionPorts.Binding published() {
+        when(rows.gpuIngressCandidates(MANAGEMENT, "platform-system", "k8s-server"))
+                .thenReturn(List.of(member(null, null)));
+        when(rows.lockGpuIngress(20001L)).thenReturn(held(20001));
+        return ports.preview(CLUSTER);
+    }
+
+    @Test void requiresExactlyOnePublishedServiceAndNeverAllocatesAnUnusedPort() {
+        assertThatThrownBy(() -> ports.preview(CLUSTER)).hasMessageContaining("网关 HTTPS");
+        var b = published();
+        assertThat(b.port()).isEqualTo(20001);
+        assertThat(b.service()).isEqualTo("cloud-k8s-server");
+        when(rows.gpuIngressCandidates(any(),any(),any())).thenReturn(List.of(member(null,null), member(null,null)));
+        assertThatThrownBy(() -> ports.preview(CLUSTER)).hasMessageContaining("多个");
         verify(rows, never()).insert(any());
         verify(rows, never()).reactivate(any());
     }
 
-    @Test
-    void existingBindingIsReusedAcrossNamespacesButItsLiveNodePortIsRechecked() {
-        var row = held(20002);
-        when(rows.selectActiveByService(APP, CLUSTER)).thenReturn(row);
-        when(rows.lockGpuAdmission(CLUSTER)).thenReturn(row);
-        ports.withLock(CLUSTER, true, b -> assertThat(b.port()).isEqualTo(20002));
-        verify(rows, never()).insert(any());
-        verify(rows, never()).reactivate(any());
-        verifyNoInteractions(components);
-        api.get(SERVICE, service(new ServicePortBuilder(port(20002)).withNodePort(30002).build()));
-        assertThatThrownBy(() -> ports.preview(CLUSTER)).hasMessageContaining("NodePort");
+    @Test void membershipChangesUseApplicationRowLockAndNeverReleaseOrMutateTheAppPort() {
+        var b = published();
+        when(rows.insertGpuMember(eq(CLUSTER), eq(b.id()), anyString())).thenReturn(1);
+        ports.remember(b, Set.of("192.0.2.15","192.0.2.14"), true);
+        verify(rows).insertGpuMember(CLUSTER, 20001L, "192.0.2.14,192.0.2.15");
+        when(rows.activeGpuAdmissions()).thenReturn(List.of(member(CLUSTER, "192.0.2.14,192.0.2.15")));
+        ports.remember(b, Set.of("192.0.2.22"), false);
+        verify(rows).updateGpuSources(CLUSTER, 20001L, "192.0.2.22");
+        when(rows.deleteGpuMember(CLUSTER, 20001L)).thenReturn(1);
+        ports.withLock(b, () -> ports.forget(b));
+        verify(rows, times(2)).lockGpuIngress(20001L);
+        verify(rows, times(3)).lockGpuMembers();
+        verify(rows, never()).releaseService(any(),any(),any());
+        verify(rows, never()).updateProtocol(any());
+        verify(rows).deleteGpuMember(CLUSTER, 20001L);
     }
 
-    @Test
-    void lostReactivationRacesAdvanceAndOnlyCooledRowsAreClaimed() {
-        when(rows.selectByCluster(MANAGEMENT)).thenReturn(List.of(
-                released(20000, 5), released(20001, 11), released(20002, 15)));
-        when(rows.reactivate(any())).thenReturn(0, 1);
-        when(rows.lockGpuAdmission(CLUSTER)).thenReturn(held(20002));
-        ports.withLock(CLUSTER, true, b -> assertThat(b.port()).isEqualTo(20002));
-        var claims = ArgumentCaptor.forClass(PlatformIngressPort.class);
-        verify(rows, times(2)).reactivate(claims.capture());
-        assertThat(claims.getAllValues()).extracting(PlatformIngressPort::getId).containsExactly(20001L, 20002L);
-        for (var claim : claims.getAllValues()) {
-            assertThat(claim.getCreatedAt().getTime() - claim.getCooldownCutoff().getTime()).isEqualTo(600_000L);
-            assertThat(claim.getOwnerKind()).isEqualTo("GPU_ADMISSION");
-            assertThat(claim.getProtocol()).isEqualTo("HTTPS_R");
-        }
-        verify(rows, never()).insert(any());
+    @Test void rediscoversOnlyTheOriginalServiceEvenIfTheOldPortOrServiceKeyWasReused() {
+        var previous = published();
+        var next = member(null, null);
+        next.setIngressId(999L);
+        next.setPort(20003);
+        var other = member(null, null);
+        other.setAppId("another");
+        when(rows.gpuIngressCandidates(MANAGEMENT, "platform-system", "k8s-server"))
+                .thenReturn(List.of(other)).thenReturn(List.of(other, next));
+        assertThat(ports.published(previous)).isNull();
+        assertThat(ports.published(previous).port()).isEqualTo(20003);
     }
 
-    @Test
-    void aDuplicateKeyRetriesAgainstTheLatestAllocationAndCommitsBeforeNetworkChanges() {
-        when(rows.selectByCluster(MANAGEMENT)).thenReturn(List.of()).thenReturn(List.of(held(20000)));
-        when(rows.insert(any())).thenThrow(new DuplicateKeyException("uk_ingress_port")).thenReturn(1);
-        when(rows.lockGpuAdmission(CLUSTER)).thenReturn(held(20001));
-        assertThatThrownBy(() -> ports.withLock(CLUSTER, true, b -> {
-            assertThat(b.port()).isEqualTo(20001);
-            throw new IllegalStateException("route timeout");
-        })).hasMessageContaining("route timeout");
-        var order = inOrder(rows, transactions);
-        var claim = ArgumentCaptor.forClass(PlatformIngressPort.class);
-        order.verify(rows).insert(claim.capture());
-        order.verify(transactions).rollback(any());
-        order.verify(rows).insert(claim.capture());
-        order.verify(transactions).commit(any());
-        order.verify(rows).lockGpuAdmission(CLUSTER);
-        order.verify(transactions).rollback(any());
-        var assigned = claim.getValue();
-        assertThat(assigned.getPort()).isEqualTo(20001);
-        assertThat(assigned.getClusterId()).isEqualTo(MANAGEMENT);
-        assertThat(assigned.getServiceKey()).isEqualTo(CLUSTER);
-        assertThat(assigned.getNamespace()).isEqualTo("platform-system");
-        assertThat(assigned.getAppId()).isEqualTo(APP);
-        verify(rows, never()).releaseService(any(), any(), any());
+    @Test void invalidSourceDoesNotPoisonTheSharedSnapshot() {
+        var b = published();
+        assertThatThrownBy(() -> ports.remember(b, Set.of("127.0.0.1"), true))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(rows, never()).insertGpuMember(any(), anyLong(), any());
+        verify(rows, never()).updateGpuSources(any(), anyLong(), any());
     }
 
-    @Test
-    void repeatedReservationConflictStopsWithoutRunningTheGatewayTask() {
-        when(rows.insert(any())).thenThrow(new DuplicateKeyException("uk_ingress_port"));
-        assertThatThrownBy(() -> ports.withLock(CLUSTER, true, b -> { throw new AssertionError(); }))
-                .hasMessageContaining("分配冲突");
-        verify(rows, times(3)).insert(any());
-        verify(rows, never()).lockGpuAdmission(any());
+    @Test void combinesSnapshotsAndRetainsAddressesStillUsedByOtherClusters() {
+        var b = published();
+        when(rows.activeGpuAdmissions()).thenReturn(List.of(member(CLUSTER, "192.0.2.14,192.0.2.15"),
+                member("worker-b","192.0.2.15,2001:db8::1")));
+        assertThat(ports.allowed(b, false)).containsExactlyInAnyOrder("192.0.2.14","192.0.2.15","2001:db8::1");
+        assertThat(ports.allowed(b, true)).containsExactlyInAnyOrder("192.0.2.15","2001:db8::1");
+        assertThat(ports.find("worker-b").port()).isEqualTo(b.port());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"app", "owner", "cluster", "namespace", "protocol", "management"})
-    void refusesForeignOrRepurposedRowsBeforeCleanup(String mismatch) {
-        var row = held(20001);
-        switch (mismatch) {
-            case "app" -> row.setAppId("app-other");
-            case "owner" -> row.setOwnerKind("APP");
-            case "cluster" -> row.setServiceKey("other");
-            case "namespace" -> row.setNamespace("tenant");
-            case "protocol" -> row.setProtocol("HTTPS");
-            case "management" -> row.setClusterId("old-mgmt");
+    @ValueSource(strings = {"released", "other", "draft", "http", "foreign"})
+    void refusesARepurposedPortBeforeWriting(String change) {
+        var b = published();
+        var row = held(b.port());
+        switch (change) {
+            case "released" -> row.setStatus("RELEASED");
+            case "other" -> row.setAppId("other");
+            case "draft" -> row.setProtocol("HTTPS_R");
+            case "http" -> row.setProtocol("HTTP");
+            case "foreign" -> row.setOwnerKind("MIDDLEWARE");
         }
-        when(rows.lockGpuAdmission(CLUSTER)).thenReturn(row);
-        assertThatThrownBy(() -> ports.withLock(CLUSTER, false, ports::release)).hasMessageContaining("归属已变化");
-        verify(rows, never()).releaseService(any(), any(), any());
+        when(rows.lockGpuIngress(b.id())).thenReturn(row);
+        assertThatThrownBy(() -> ports.remember(b, Set.of("192.0.2.31"), true)).hasMessageContaining("已变化");
+        verify(rows, never()).insertGpuMember(any(),anyLong(),any());
     }
 
-    @Test
-    void cleanupNeverReservesAndOnlyReleasesAnExistingLockedRowExactlyOnce() {
-        when(rows.lockGpuAdmission(CLUSTER)).thenReturn(null, held(20001), held(20001));
-        when(rows.releaseService(eq(APP), eq(CLUSTER), any(Date.class))).thenReturn(1, 0);
-        ports.withLock(CLUSTER, false, ports::release);
-        verify(rows, never()).releaseService(any(), any(), any());
-        ports.withLock(CLUSTER, false, ports::release);
-        verify(rows).releaseService(eq(APP), eq(CLUSTER), any(Date.class));
-        assertThatThrownBy(() -> ports.withLock(CLUSTER, false, ports::release)).hasMessageContaining("释放失败");
-        verify(rows, never()).insert(any());
-        verify(rows, never()).reactivate(any());
-        verify(transactions).rollback(any());
+    @Test void liveApplicationRouteAndListenerMustAgreeWithTheAllocatedPortAndBackend() {
+        var b = published();
+        var tls = AppGatewayHttps.DEFAULTS;
+        var labels = Map.of("platform.coding/app", APP, "platform.coding/app-node", b.key());
+        var listener = new GenericKubernetesResource();
+        listener.setMetadata(new ObjectMetaBuilder().withName("platform-ingress").build());
+        listener.setAdditionalProperty("spec", Map.of(
+                "parentRef",Map.of("namespace","istio-system","name","external-gateway"),
+                "listeners",List.of(Map.of("name","p20001-https","port",20001,"protocol","HTTPS",
+                        "hostname",tls.hostname(),"tls",Map.of("mode","Terminate","certificateRefs",
+                        List.of(Map.of("namespace","istio-system","name",tls.secretName())))))));
+        var route = new GenericKubernetesResource();
+        route.setMetadata(new ObjectMetaBuilder().withName(b.service()).withLabels(labels).build());
+        var parent = Map.of("name","platform-ingress","kind","ListenerSet","sectionName","p20001-https");
+        var backend = Map.of("name",b.service(),"port",8080);
+        route.setAdditionalProperty("spec",Map.of("parentRefs",List.of(parent),
+                "rules",List.of(Map.of("backendRefs",List.of(backend)))));
+        assertThat(GpuAdmissionRoute.publishedBackend(b,tls,listener,route)).isEqualTo(8080);
+        assertThatThrownBy(() -> GpuAdmissionRoute.publishedBackend(b,tls,null,route)).hasMessageContaining("监听");
+        assertThatThrownBy(() -> GpuAdmissionRoute.publishedBackend(b,tls,listener,null)).hasMessageContaining("路由");
+        route.setAdditionalProperty("spec",Map.of("parentRefs",List.of(parent),"rules",List.of(Map.of(
+                "backendRefs",List.of(backend),"matches",List.of(Map.of("path",Map.of(
+                        "type","PathPrefix","value","/private")))))));
+        assertThatThrownBy(() -> GpuAdmissionRoute.publishedBackend(b,tls,listener,route)).hasMessageContaining("路径");
+        route.setAdditionalProperty("spec",Map.of("parentRefs",List.of(parent),
+                "rules",List.of(Map.of("backendRefs",List.of(Map.of("name","other","port",8080))))));
+        assertThatThrownBy(() -> GpuAdmissionRoute.publishedBackend(b,tls,listener,route)).hasMessageContaining("路由");
     }
 }

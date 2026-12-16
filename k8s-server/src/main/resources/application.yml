@@ -120,7 +120,7 @@ platform:
       service-name: ${GPU_ADMISSION_SERVICE_NAME:k8s-server}
       backend-port: ${GPU_ADMISSION_BACKEND_PORT:0}
       service-port: ${GPU_ADMISSION_SERVICE_PORT:443}
-      # 留空时使用管理集群的 Istio HTTPS 专用端口与 Calico 策略。显式直连模式见 README。
+      # 留空时使用管理集群中 k8s-server 应用已发布的 HTTPS 端口与共享 Calico 策略。显式直连模式见 README。
       base-url: ${GPU_ADMISSION_BASE_URL:}
   components:
     # S3.6：内置 chart 的根目录（镜像里由 Dockerfile COPY 到 /app/charts）

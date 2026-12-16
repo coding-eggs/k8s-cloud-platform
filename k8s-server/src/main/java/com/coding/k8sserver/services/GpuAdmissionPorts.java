@@ -1,80 +1,119 @@
 package com.coding.k8sserver.services;
 
 import com.coding.data.mapper.k8s.K8sClusterMapper;
-import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformIngressPortMapper;
+import com.coding.data.models.system.GpuAdmissionMember;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.databind.json.JsonMapper;
 
-import java.time.Duration;
-import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Consumer;
+import java.util.function.Supplier;
 
-/** 与业务应用共用同一张分配表、唯一约束和冷却期。HTTPS_R 不由应用 ListenerSet 同步任务发布。 */
+/** GPU 只引用已发布的应用端口。由准入成员行锁串行化跨集群的白名单更新。 */
 @Component
 class GpuAdmissionPorts {
-    static final String OWNER = "GPU_ADMISSION";
-    static final String APP = "gpu-admission";
     static final String NS = "istio-system";
     static final String SERVICE = "external-gateway";
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final K8sClusterMapper clusters;
     private final PlatformIngressPortMapper ports;
-    private final PlatformComponentOperationMapper components;
     private final KubernetesClientFactory clients;
     private final GpuQuotaWebhookProperties settings;
     private final TransactionTemplate separate;
 
     GpuAdmissionPorts(K8sClusterMapper clusters, PlatformIngressPortMapper ports,
-                      PlatformComponentOperationMapper components, KubernetesClientFactory clients,
-                      GpuQuotaWebhookProperties settings, PlatformTransactionManager manager) {
+                      KubernetesClientFactory clients, GpuQuotaWebhookProperties settings,
+                      PlatformTransactionManager manager) {
         this.clusters = clusters;
         this.ports = ports;
-        this.components = components;
         this.clients = clients;
         this.settings = settings;
         this.separate = new TransactionTemplate(manager);
         this.separate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.separate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
-    record Binding(String management, String cluster, int port, KubernetesClient client) {}
+    record Binding(String management, String cluster, int port, KubernetesClient client,
+                   long id, String namespace, String appId, String key, String service) {
+        // published() 已按服务身份过滤。客户端可能在重连时被替换，不能比较客户端实例。
+        boolean samePort(Binding other) {
+            return other != null && id == other.id && port == other.port;
+        }
+    }
 
     static void validateId(String id) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{1,64}")) throw new IllegalArgumentException("无效的集群 ID");
     }
 
-    List<PlatformIngressPort> active() { return ports.activeGpuAdmissions(); }
-
-    private String management() {
-        String id = clusters.activeManagementId();
-        if (id == null || id.isBlank()) throw new IllegalStateException("请先设置并启用管理集群");
-        return id;
-    }
+    List<GpuAdmissionMember> active() { return ports.activeGpuAdmissions(); }
 
     Binding find(String cluster) {
         validateId(cluster);
-        var row = ports.selectActiveByService(APP, cluster);
-        return row == null ? null : binding(row, cluster);
+        return active().stream().filter(m -> cluster.equals(m.getTargetId()))
+                .findFirst().map(m -> binding(m, cluster)).orElse(null);
     }
 
-    private Binding binding(PlatformIngressPort row, String cluster) {
-        if (row == null || !OWNER.equals(row.getOwnerKind()) || !cluster.equals(row.getServiceKey())
-                || !APP.equals(row.getAppId()) || !"HTTPS_R".equals(row.getProtocol())
-                || !settings.backendNamespace().equals(row.getNamespace()) || !management().equals(row.getClusterId()))
-            throw new IllegalStateException("GPU 准入端口归属已变化，请检查管理集群和端口分配");
-        return new Binding(row.getClusterId(), cluster, row.getPort(), clients.getAdminClient(row.getClusterId()));
+    Binding binding(GpuAdmissionMember row, String cluster) {
+        return new Binding(row.getManagementId(), cluster, row.getPort(), clients.getAdminClient(row.getManagementId()),
+                row.getIngressId(), row.getNamespace(), row.getAppId(), row.getServiceKey(), row.getBackendService());
+    }
+
+    Binding preview(String cluster) {
+        validateId(cluster);
+        String management = clusters.activeManagementId();
+        if (management == null || management.isBlank()) throw new IllegalStateException("请先设置并启用管理集群");
+        if (ports.countLegacyGpuAdmissions() > 0)
+            throw new IllegalStateException("仍有旧版独立 GPU 端口，请先使用旧版停用准入并完成回收");
+        var rows = ports.gpuIngressCandidates(management, settings.backendNamespace(), settings.getServiceName());
+        if (rows.isEmpty()) throw new IllegalStateException("请先在管理集群 " + settings.backendNamespace()
+                + " 的 " + settings.getServiceName() + " 应用服务中选择「网关 HTTPS」并发布");
+        if (rows.size() != 1)
+            throw new IllegalStateException("匹配到多个 HTTPS 服务，请用 GPU_ADMISSION_SERVICE_NAME 指定完整 Service 名");
+        var b = binding(rows.getFirst(), cluster);
+        requireSameIngress(b, active());
+        verify(b);
+        return b;
+    }
+
+    /** 端口行可在冷却后被其他应用复用。只跟随原管理集群、命名空间、应用和服务。 */
+    Binding published(Binding previous) {
+        var matches = ports.gpuIngressCandidates(previous.management(), previous.namespace(), previous.key())
+                .stream().filter(m -> sameService(previous, m)).toList();
+        if (matches.size() > 1) throw new IllegalStateException("同一服务匹配多个已发布的 HTTPS 端口");
+        return matches.isEmpty() ? null : binding(matches.getFirst(), previous.cluster());
+    }
+
+    private static boolean sameService(Binding b, GpuAdmissionMember m) {
+        return b.management().equals(m.getManagementId()) && b.namespace().equals(m.getNamespace())
+                && b.appId().equals(m.getAppId()) && b.key().equals(m.getServiceKey())
+                && b.service().equals(m.getBackendService());
+    }
+
+    private static void requireSameIngress(Binding b, List<GpuAdmissionMember> members) {
+        if (members.stream().anyMatch(m -> !sameService(b, m) || b.id() != m.getIngressId() || b.port() != m.getPort()))
+            throw new IllegalStateException("GPU 准入正在等待原应用的 HTTPS 入口同步，请检查应用发布状态后重试");
+    }
+
+    // 仅在持有成员行锁时更改快照。入口更新先提交，远端 dry-run 回调才能读到新端口。
+    void transition(Binding previous, Binding next, String state) {
+        if (ports.moveGpuIngress(previous.id(), next.id(), next.port(), state) == 0)
+            throw new IllegalStateException("GPU 准入入口已变化，请重试");
+    }
+
+    void complete(Binding b) {
+        ports.completeGpuMove(b.cluster(), b.id(), b.port());
+    }
+
+    boolean missing(Binding b) {
+        return active().stream().anyMatch(m -> b.cluster().equals(m.getTargetId()) && "MISSING".equals(m.getSyncState()));
     }
 
     /** 只允许端口池中声明的 TCP 端口，确认 Service、监听和 nodePort 完全一致。 */
@@ -100,78 +139,67 @@ class GpuAdmissionPorts {
         return client.services().inNamespace(NS).withName(SERVICE).get();
     }
 
-    /** 只读预检与正式分配共用选端口逻辑，不根据业务请求指定管理端口。 */
-    Binding preview(String cluster) {
-        validateId(cluster);
-        return choose(cluster, false);
+    /** 取得锁后再次核对归属，防止应用在预检后已将端口释放或切换协议。 */
+    private void lock(Binding b) {
+        var port = ports.lockGpuIngress(b.id());
+        if (port == null || !PlatformIngressPort.ACTIVE.equals(port.getStatus())
+                || !PlatformIngressPort.OWNER_APP.equals(port.getOwnerKind()) || !"HTTPS".equals(port.getProtocol())
+                || !b.management().equals(port.getClusterId()) || !b.namespace().equals(port.getNamespace())
+                || b.port() != port.getPort() || !b.appId().equals(port.getAppId()) || !b.key().equals(port.getServiceKey()))
+            throw new IllegalStateException("应用 HTTPS 端口已变化，请检查 k8s-server 发布状态");
     }
 
-    private Binding choose(String cluster, boolean reserve) {
-        var held = find(cluster);
-        if (held != null) {
-            verify(held);
-            return held;
-        }
-        String id = management();
-        if (components.countRunning(id, "istio") > 0) throw new IllegalStateException("请等待管理集群的 Istio 操作完成");
-        var last = components.selectLatestSuccess(id, "istio");
-        if (last == null || last.getValuesSnapshot() == null) throw new IllegalStateException("管理集群未配置 Istio 应用端口池");
-        var pool = JSON.readTree(last.getValuesSnapshot()).at("/external-gateway/platform/ingressPortPool");
-        int from = pool.path("from").asInt(0), to = pool.path("to").asInt(0);
-        if (from < 1 || to < from || to > 65535) throw new IllegalStateException("管理集群未配置 Istio 应用端口池");
-        var client = clients.getAdminClient(id);
-        var rows = new HashMap<Integer, PlatformIngressPort>();
-        for (var p : ports.selectByCluster(id)) rows.put(p.getPort(), p);
-        var now = new Date();
-        var cutoff = new Date(now.getTime() - Duration.ofMinutes(10).toMillis());
-        for (int port : declared(service(client)).subSet(from, true, to, true)) {
-            var old = rows.get(port);
-            if (old != null && (!PlatformIngressPort.RELEASED.equals(old.getStatus()) || old.getReleasedAt() == null
-                    || !old.getReleasedAt().before(cutoff))) continue;
-            if (reserve) {
-                var row = new PlatformIngressPort();
-                row.setClusterId(id);
-                row.setNamespace(settings.backendNamespace());
-                row.setOwnerKind(OWNER);
-                row.setServiceKey(cluster);
-                row.setAppId(APP);
-                row.setProtocol("HTTPS_R");
-                row.setPort(port);
-                row.setCreatedAt(now);
-                row.setUpdatedAt(now);
-                if (old == null) ports.insert(row);
-                else {
-                    row.setId(old.getId());
-                    row.setCooldownCutoff(cutoff);
-                    if (ports.reactivate(row) != 1) continue;
-                }
-            }
-            return new Binding(id, cluster, port, client);
-        }
-        throw new IllegalStateException("Istio 应用端口池没有可用的独占 NodePort，请核对 external-gateway");
-    }
-
-    /** 先独立提交预留，再持行锁写集群。网络超时不能让其他应用抢到仍有策略的端口。 */
-    void withLock(String cluster, boolean reserve, Consumer<Binding> task) {
-        validateId(cluster);
-        if (reserve) {
-            for (int attempt = 0; ; attempt++) {
-                try {
-                    separate.executeWithoutResult(status -> choose(cluster, true));
-                    break;
-                } catch (DuplicateKeyException race) {
-                    if (attempt >= 2) throw new IllegalStateException("回调端口分配冲突，请重试");
-                }
-            }
-        }
+    /** 探针会从另一线程或副本回调，注册前必须提交成员和地址快照。 */
+    void remember(Binding b, Set<String> sources, boolean create) {
+        // 入库前使用与 Calico 相同的地址校验，避免某个集群的异常 IP 破坏其他集群的策略。
+        GpuAdmissionNetworkPolicy.spec(b.port(), sources);
+        String ips = String.join(",", new TreeSet<>(sources));
         separate.executeWithoutResult(status -> {
-            var row = ports.lockGpuAdmission(cluster);
-            if (row != null || reserve) task.accept(binding(row, cluster));
+            ports.lockGpuMembers();
+            lock(b);
+            var members = active();
+            requireSameIngress(b, members);
+            if (members.stream().anyMatch(m -> "MISSING".equals(m.getSyncState())))
+                throw new IllegalStateException("原应用 HTTPS 入口正在恢复，请等待后台同步后重试");
+            var member = members.stream().filter(m -> b.cluster().equals(m.getTargetId())).findFirst();
+            if (member.isEmpty()) {
+                if (create && ports.insertGpuMember(b.cluster(), b.id(), ips) != 1)
+                    throw new IllegalStateException("应用 HTTPS 入口已变化，请重新探测");
+            } else if (!ips.equals(member.get().getSourceIps())) {
+                ports.updateGpuSources(b.cluster(), b.id(), ips);
+            }
         });
     }
 
-    void release(Binding b) {
-        if (ports.releaseService(APP, b.cluster(), new Date()) != 1)
-            throw new IllegalStateException("GPU 回调端口归属已变化，释放失败");
+    void withLock(Binding b, Runnable action) {
+        withLockedMembers(b, () -> { action.run(); return null; });
+    }
+
+    <T> T withLockedMembers(Binding b, Supplier<T> action) {
+        return separate.execute(status -> {
+            ports.lockGpuMembers();
+            var members = active();
+            requireSameIngress(b, members);
+            if (members.stream().noneMatch(m -> b.cluster().equals(m.getTargetId())))
+                throw new IllegalStateException("GPU 准入成员已变化，请重试");
+            return action.get();
+        });
+    }
+
+    /** 集群短暂失联时仍可使用上一次快照，不在其他集群的回调中跨集群探测。 */
+    Set<String> allowed(Binding b, boolean excludingTarget) {
+        var members = active();
+        requireSameIngress(b, members);
+        var ips = new TreeSet<String>();
+        for (var m : members) {
+            if (excludingTarget && b.cluster().equals(m.getTargetId())) continue;
+            ips.addAll(List.of(m.getSourceIps().split(",", -1)));
+        }
+        return Set.copyOf(ips);
+    }
+
+    void forget(Binding b) {
+        if (ports.deleteGpuMember(b.cluster(), b.id()) != 1)
+            throw new IllegalStateException("共享入口成员已变化，请重试");
     }
 }

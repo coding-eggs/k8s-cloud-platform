@@ -129,6 +129,28 @@ class GpuQuotaWebhookRegistrationTest {
         service.install("west", "training", "uid-1");
         assertThat(service.verified("west", "training", "uid-1")).isTrue();
         assertThat(stored.get().getWebhooks().getFirst().getMatchConditions()).hasSize(1);
+        if (managed) {
+            var original = stored.get();
+            original.getMetadata().setResourceVersion("9");
+            var url = original.getWebhooks().getFirst().getClientConfig().getUrl();
+            var moved = new WebhookClientConfig();
+            moved.setUrl(url.replace(":20453/", ":20481/"));
+            GpuQuotaWebhookRegistration.moveEndpoint(client, original, moved);
+            var newHook = stored.get().getWebhooks().getFirst();
+            assertThat(newHook.getClientConfig().getUrl()).isEqualTo(moved.getUrl());
+            assertThat(newHook.getFailurePolicy()).isEqualTo("Fail");
+            assertThat(newHook.getRules()).isEqualTo(original.getWebhooks().getFirst().getRules());
+            assertThat(stored.get().getMetadata().getResourceVersion()).isEqualTo("9");
+            GpuQuotaWebhookRegistration.moveEndpoint(client, stored.get(), moved);
+            var foreign = new ValidatingWebhookConfigurationBuilder(stored.get())
+                    .editMetadata().withName("another-webhook").endMetadata().build();
+            assertThatThrownBy(() -> GpuQuotaWebhookRegistration.moveEndpoint(client, foreign, moved))
+                    .hasMessageContaining("归属");
+            when(ns.get()).thenReturn(new NamespaceBuilder().withNewMetadata().withName("training")
+                    .withUid("uid-recreated").endMetadata().build());
+            assertThatThrownBy(() -> GpuQuotaWebhookRegistration.moveEndpoint(client, stored.get(), moved))
+                    .hasMessageContaining("UID");
+        }
     }
 
     @Test void staleNamespaceUidCannotRegisterOrVerifyTheNewNamespace() {

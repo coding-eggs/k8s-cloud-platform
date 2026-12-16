@@ -189,12 +189,6 @@ public class ClusterComponentService {
      */
     public void refresh(String clusterId) {
         cache.setMany(Map.of(KEY_PREFIX + clusterId, probe(clusterId)), TTL);
-        // 即使没有组件状态缓存失效，控制面地址也可能已变更。只核对本集群相关的活动入口。
-        try {
-            client.refreshGpuAdmission(clusterId);
-        } catch (RuntimeException e) {
-            log.warn("集群 {} 的 GPU 入口同步延后到下一轮对账", clusterId);
-        }
     }
 
     // ---------- 派生 ----------

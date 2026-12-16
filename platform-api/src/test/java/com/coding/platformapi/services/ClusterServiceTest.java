@@ -375,11 +375,9 @@ class ClusterServiceTest {
     }
 
     private void activeGpuCallback() {
-        var port = new PlatformIngressPort();
-        port.setClusterId("management");
-        port.setServiceKey("business");
-        port.setOwnerKind("GPU_ADMISSION");
-        port.setStatus(PlatformIngressPort.ACTIVE);
+        var port = new com.coding.data.models.system.GpuAdmissionMember();
+        port.setManagementId("management");
+        port.setTargetId("business");
         when(ingressPortMapper.activeGpuAdmissions()).thenReturn(List.of(port));
     }
 

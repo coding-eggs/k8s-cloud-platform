@@ -144,6 +144,7 @@ class GpuQuotaWorkflowTest {
             var hard = Map.of("requests." + key,2L);
             quota.when(() -> GpuNativeQuota.effective(client,"ns","nsuid",hard)).thenReturn(true);
             service.retry();
+            verify(webhook).reconcileGateways();
             var live = service.read(new Query("c","ns"));
             assertThat(live.revision()).isEqualTo(1);
             assertThat(live.state()).isEqualTo("EFFECTIVE");

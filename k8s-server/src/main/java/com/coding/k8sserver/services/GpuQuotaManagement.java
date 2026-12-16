@@ -50,11 +50,6 @@ public class GpuQuotaManagement {
         return view(t);
     }
 
-    public void refreshAdmission(String clusterId) {
-        GpuAdmissionPorts.validateId(clusterId);
-        webhook.reconcileGateways(clusterId);
-    }
-
     public View disableAdmission(Change change) {
         var t = target(change.clusterId(), change.namespace());
         tx.executeWithoutResult(status -> {
@@ -190,7 +185,7 @@ public class GpuQuotaManagement {
     @Scheduled(fixedDelayString="${platform.gpu.quota.policy-retry-ms:60000}", initialDelayString="${platform.gpu.quota.initial-delay-ms:30000}")
     public void retry() {
         try {
-            webhook.reconcileGateways(null);
+            webhook.reconcileGateways();
         } catch (RuntimeException failure) {
             log.warn("GPU 准入入口对账失败，原因类型 {}", failure.getClass().getSimpleName());
         }

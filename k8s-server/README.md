@@ -279,7 +279,7 @@ GPU 准入默认使用管理集群的 Istio HTTPS 和 Calico 专用策略，另�
 
 ### 平台自动管理回调
 
-默认无需单独发布 k8s-server 的 HTTPS 应用端口。请先配置 Istio 应用端口池、平台证书和 Calico 自动主机端点。详见[部署、权限与启停验收](../docs/development/calico-gpu-admission.md)。每个集群共用一个 HTTPS 端口，API Server 按命名空间 UID 分别注册。平台自动下发 preDNAT 策略和独立路由，检查网关对端、专属路径与网关写入的独立标记。限制 Webhook 和 HTTPRoute 的读取权限，日志中不要保留完整回调路径和网关标记。
+先在管理集群配置 Istio 证书和 Calico 自动主机端点，再给 k8s-server 应用服务发布「网关 HTTPS」，建议路径前缀使用 `/admission/gpu`。所有目标集群共用此端口及一份 Calico 策略，启用后整个端口只允许白名单来源访问。平台按集群管理独立的随机回调路径和路由标记。原服务换端口后，GPU 配额维护任务自动同步共享策略、路由和各集群 Webhook，默认每轮结束后等待 60 秒。同步期间受管请求可能被拒绝。各集群停用后应用端口仍保留。详见[部署、权限与启停验收](../docs/development/calico-gpu-admission.md)。
 
 控制面有多张网卡时，平台合并就绪 API Server 端点及匹配控制面节点的 InternalIP、ExternalIP。未上报的专用网卡地址可通过 [Node 补充地址注解](../docs/development/calico-gpu-admission.md#控制面多网卡) 登记。
 

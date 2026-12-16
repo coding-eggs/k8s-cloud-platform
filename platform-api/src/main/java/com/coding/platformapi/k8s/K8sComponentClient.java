@@ -222,11 +222,6 @@ public class K8sComponentClient {
                 gateway.responseType(GpuNamespaceQuota.View.class));
     }
 
-    public void refreshGpuAdmission(String clusterId) {
-        gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/refresh-admission", null,
-                new GpuNamespaceQuota.Query(clusterId, null), gateway.responseType(Boolean.class));
-    }
-
     public GpuNamespaceQuota.View disableGpuQuotaAdmission(GpuNamespaceQuota.Change change) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/disable-admission", null, change,
                 gateway.responseType(GpuNamespaceQuota.View.class));
