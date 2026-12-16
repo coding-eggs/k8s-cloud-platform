@@ -275,85 +275,53 @@ mvn -pl k8s-server test
 
 ## GPU 分规格准入部署
 
-平台管理员可在「集群 → 证书管理」申请 TLS Secret。详见 [cert-manager 签发、租户授权与 GPU 准入接入](../docs/development/cert-manager.md)。
+GPU 准入默认使用管理集群的 Istio HTTPS 和 Calico 专用策略，另支持部署方显式指定的受限 HTTPS 入口。入口证书可通过 [cert-manager 证书管理](../docs/development/cert-manager.md) 申请，也可使用已有证书。
 
 初次接触准入控制时，可先阅读 [Kubernetes 准入 Webhook 实战](../docs/development/admission-webhooks/README.md)，通过离线示例理解补丁、拒绝响应与配额预占。
 
-受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、创建和更新 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
+受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、列举、创建、更新和删除 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
 
-### 单向 HTTPS 与回调来源
+### 平台自动管理回调
 
-平台为 GPU 准入提供一个独立的 HTTPS 监听，默认使用 8443，仅允许 `POST /admission/gpu/{clusterId}`。8080 继续提供原有业务 HTTP 接口。无需客户端证书、指纹或 kube-apiserver 启动参数。平台仍通过现有 Kubernetes API 权限注册命名空间的 ValidatingWebhookConfiguration。
+默认无需单独发布 k8s-server 的 HTTPS 应用端口。请先配置 Istio 应用端口池、平台证书和 Calico 自动主机端点。详见[部署、权限与启停验收](../docs/development/calico-gpu-admission.md)。每个集群共用一个 HTTPS 端口，API Server 按命名空间 UID 分别注册。平台自动下发 preDNAT 策略和独立路由，检查网关对端、专属路径与网关写入的独立标记。限制 Webhook 和 HTTPRoute 的读取权限，日志中不要保留完整回调路径和网关标记。
 
-#### 同集群接入
+控制面有多张网卡时，平台合并就绪 API Server 端点及匹配控制面节点的 InternalIP、ExternalIP。未上报的专用网卡地址可通过 [Node 补充地址注解](../docs/development/calico-gpu-admission.md#控制面多网卡) 登记。
 
-以 `platform` 命名空间中的 `k8s-server` Service 为例。下列名称和 ID 都是示例，按部署实际值替换。
+### 显式指定 HTTPS 入口与回调来源
 
-1. 签发服务端证书，DNS SAN 至少包含 `k8s-server.platform.svc`。已有 cert-manager 时可用现有 Issuer 签发。将服务端证书链 `tls.crt`、未加密 PEM 私钥 `tls.key` 以只读 Secret 卷挂载到所有 k8s-server 副本，确保容器进程可读。使用私有 CA 时一并挂载公开的 CA 证书 `ca.crt`。CA 私钥无需交给服务。
-2. 给 k8s-server 的 Deployment 增加下列环境变量和挂载。原有业务配置保持不变。如果证书中间链和根 CA 分别维护，可单独挂载 CA 文件。
+若指定了 `base-url`、当前集群的 `service-cluster-id` 或该集群的 `source-ips`，该集群沿用以下直连方式，平台不另建托管入口。API Server 通过 HTTPS 访问部署方维护的入口。入口终止 TLS，再把 `POST /admission/gpu/{clusterId}` 转发到 k8s-server 原有 HTTP 端口（默认 8080）。k8s-server 无需额外的 HTTPS 监听或服务端私钥。
 
-```yaml
-# Deployment 的 spec.template.spec 片段，合并到现有同名容器
-containers:
-  - name: k8s-server
-    env:
-      - name: GPU_ADMISSION_TLS_CERT_FILE
-        value: /run/gpu-admission/tls.crt
-      - name: GPU_ADMISSION_TLS_KEY_FILE
-        value: /run/gpu-admission/tls.key
-      - name: GPU_ADMISSION_CA_FILE
-        value: /run/gpu-admission/ca.crt
-      - name: GPU_ADMISSION_SERVICE_CLUSTER_ID
-        value: "<平台登记的管理集群 ID>"
-      - name: GPU_ADMISSION_SERVICE_NAMESPACE
-        value: platform
-    volumeMounts:
-      - name: gpu-admission-tls
-        mountPath: /run/gpu-admission
-        readOnly: true
-volumes:
-  - name: gpu-admission-tls
-    secret:
-      secretName: gpu-admission-tls
-```
+**先隔离回调路径。** 普通业务网关禁止对外开放 `/admission/gpu/*`。显式入口模式核对原始 TCP 对端 IP，忽略转发头。若代理改写源地址，须为每个集群提供独占且受限的出口。共享代理、共享 SNAT 或普通工作负载可以使用同一出口时，不能依赖此校验。
 
-3. 在原有内部 Service 的 `spec.ports` 列表中追加下列端口。多端口 Service 要给原端口也命名。避免将准入端口通过业务网关公开。
+| 配置项 | 对应的回调入口 |
+|---|---|
+| 管理集群 | `GPU_ADMISSION_SERVICE_CLUSTER_ID` 填平台登记的集群 ID。`GPU_ADMISSION_SERVICE_NAMESPACE`、`GPU_ADMISSION_SERVICE_NAME`、`GPU_ADMISSION_SERVICE_PORT` 指向终止 TLS 的 Service。名称默认 `k8s-server`，端口默认 443，请按实际入口修改。证书 DNS SAN 应包含 `<入口 Service 名>.<命名空间>.svc`。 |
+| 外部集群 | `GPU_ADMISSION_BASE_URL` 填 API Server 可达的 HTTPS 地址，仅含协议、主机和可选端口。平台追加回调路径和集群 ID。证书需覆盖实际访问的域名或 IP。 |
+| 入口 CA | 平台优先读取 `GPU_ADMISSION_CA_BUNDLE`（Base64 编码的 PEM），其次读取 `GPU_ADMISSION_CA_FILE` 指向的公开 CA 证书文件，仅用于写入 Webhook 的 `clientConfig.caBundle`。均未配置时，API Server 使用系统信任根。详见 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#contacting-the-webhook)。 |
 
-```yaml
-- name: gpu-admission
-  protocol: TCP
-  port: 443
-  targetPort: 8443
-```
-
-4. 管理集群的 `clientConfig.service` 引用上述 Service。未手动指定来源时，k8s-server 通过已有管理凭据读取 `default` 命名空间中带 `kubernetes.io/service-name=kubernetes` 的就绪 EndpointSlice 地址，缓存 15 秒。该查找需要 `list endpointslices.discovery.k8s.io`，且只能由可信管理员管理这些 EndpointSlice。若控制面实际出口不同，可在下方 `source-ips` 中按集群 ID 覆盖。
-
-两个 TLS 文件均未配置时不启动附加端口，原有业务仍可运行。仅提供其一或证书、私钥无法加载时修正配置后再启动。端口可用 `GPU_ADMISSION_HTTPS_PORT` 覆盖，Service 名和端口可用 `GPU_ADMISSION_SERVICE_NAME`、`GPU_ADMISSION_SERVICE_PORT` 覆盖。平台优先使用 `GPU_ADMISSION_CA_BUNDLE` 中的 Base64 PEM，其次读取 `GPU_ADMISSION_CA_FILE`，均为空时由 API Server 使用系统信任根。
-
-#### 外部集群接入
-
-外部集群使用统一的 HTTPS 地址。服务端证书还要覆盖回调域名或 IP，入口需保留原始源地址并将 TLS 流量透传到专用端口。配置示例可合并到所有副本共用的 Spring 配置中。
+未配置有效入口或无法核验来源时，回调会被拒绝。以下示例为各集群分别登记 k8s-server 实际看到的独占来源 IP，多地址用英文逗号分隔。请将示例值替换为实际配置，所有副本保持一致。
 
 ```yaml
 platform:
   gpu:
     admission:
-      base-url: https://gpu-admission.example.org:8443
+      service-cluster-id: cluster-local
+      service-namespace: platform
+      service-name: gpu-admission-ingress
+      service-port: 443
+      base-url: https://gpu-admission.example.org
       source-ips:
+        cluster-local: "192.0.2.5"
         cluster-west: "192.0.2.10,192.0.2.11"
         cluster-east: "192.0.2.12"
 ```
 
-`base-url` 也可用 `GPU_ADMISSION_BASE_URL` 指定，仅填写 HTTPS 协议、主机和可选端口，平台会追加回调路径和集群 ID。每个外部集群登记控制面独占的 TCP 出口 IP，包含每台 API Server。映射键使用平台登记的集群 ID。单集群只使用 Service 时，可省略整个外部配置段。
-
-多集群部署建议同时显式登记管理集群的独占来源。如果管理集群使用自动发现，外部回调也需要获取管理集群的控制面地址以排除地址冲突。15 秒缓存到期后若读取失败，受管回调会被拒绝。
-
-**单向 TLS 仅验证服务端身份。** 写配额前，平台校验专用连接器得到的真实 TCP 对端 IP，不信任代理头、路径或请求体自报的身份。该方案依赖可信且隔离的控制面网络，应限制准入端口仅允许这些控制面访问。来源地址不得在集群之间共用。共享 SNAT、共享反向代理、租户可以使用控制面 hostNetwork 或伪造控制面出口的环境都不适用。请先隔离网络，切勿将共享出口加入允许列表。
+只使用本地 Service 时可省略 `base-url` 和外部集群的来源。管理集群未配置 `source-ips` 时，平台读取 `default` 命名空间内带 `kubernetes.io/service-name=kubernetes` 的就绪 EndpointSlice 地址，缓存 15 秒。只有入口保留这些控制面源地址时，自动发现才适用。该查询需要 `list endpointslices.discovery.k8s.io` 权限，且 EndpointSlice 必须由可信管理员管理。外部集群的来源必须显式登记。若管理集群使用自动发现，外部回调也需查询管理集群的地址以排除冲突，查询失败时会拒绝回调。
 
 ### 生效核验与故障行为
 
 首次启用时，平台先注册仅匹配 dry-run 探针的临时规则。正常的 403 挑战应答必须包含目标 Webhook 名和随机探针名，随后才切换为正式策略并再次验证。首次探针失败时，修复 HTTPS、来源地址、权限或网络后重试。探针不会创建实际 Pod，也不会预占额度。已生效的规则在回调故障时仍按 Fail 策略执行。
 
-服务端证书和私钥在监听器启动时加载。cert-manager 续期并更新 Secret 后，请手动滚动重启 k8s-server，检查每个实例实际提供的证书。更换 CA 时先让新旧 CA 同时受信，更新受管命名空间的 webhook 配置后再轮换证书，最后移除旧 CA。高可用控制面应逐台验证，负载均衡后一次成功只说明命中的 API Server 可达。参考 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) 和 [Tomcat HTTPS 连接器](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)。
+已启用 `failurePolicy: Fail` 的集群，升级前应先准备好 HTTPS 入口、HTTP 转发路径和来源隔离。切换时核对各命名空间的 Webhook 配置，逐台 API Server 执行 dry-run 验证后再移除旧入口。入口证书续期后由入口维护方重载。更换 CA 时，先让各 Webhook 同时信任新旧 CA，切换并验证后再移除旧 CA。
 
 受管命名空间内，扩展资源或设备 claim 的 Pod 会在所有 mutation 完成后接受验证，覆盖直接创建、控制器创建及更新。API server 在回调失败时拒绝匹配的请求。普通 CPU/内存 Pod 在 API server 本地完成匹配，可继续创建并由默认调度器调度。平台信任经 API server 认证的 `system:kube-scheduler` 按最终硬约束绑定已获准的 Pod。其他身份提交的 Pod binding 由 webhook 检查。集群 RBAC 应将调度器的 impersonate 权限和 webhook 配置修改权限限定于受信控制平面。

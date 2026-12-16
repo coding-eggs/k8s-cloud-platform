@@ -16,9 +16,12 @@ public class IngressListenerSetStatusDTO {
         private String name;
         private Integer port;
         private String protocol;
+        /** 仅当实际监听引用指定的平台证书时，返回该 TLS Secret 的名称 */
+        private String tlsSecret;
+        private String hostname;
         private boolean programmed;
         private boolean conflicted;
-        /** 不生效时的原因（取第一个不为 True 的条件；冲突时取 Conflicted 的原因） */
+        /** 不生效时的原因（优先报告冲突、引用失败，再报告接收或下发失败） */
         private String reason;
         private String message;
     }

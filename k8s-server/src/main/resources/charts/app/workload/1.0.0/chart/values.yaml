@@ -68,6 +68,8 @@ workload:
     kind: http
     parentName: ""
     sectionName: ""
+    # 网关 HTTPS 在 ListenerSet 终止 TLS，此处仍为 HTTPRoute
+    pathPrefix: ""
     port: 8080
     # 入口灰度：stable / canary 加权 + 可选 header 直达（仅 HTTP）
     canary:

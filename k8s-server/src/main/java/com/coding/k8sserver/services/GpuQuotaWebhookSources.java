@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Network boundary for one-way TLS. Only use dedicated control-plane source IPs;
+ * After upstream TLS termination, only dedicated, per-cluster peers are trusted;
  * shared SNAT, proxies and tenant-controlled host networking break this boundary.
  */
 @Component
@@ -23,9 +23,21 @@ public class GpuQuotaWebhookSources {
     private final GpuQuotaWebhookProperties settings;
     private final KubernetesClientFactory clients;
     private volatile Snapshot local;
+    @org.springframework.beans.factory.annotation.Autowired
+    private GpuAdmissionGateway gateway;
+
+    /** 网关只能在专属路由上设置集群头。请求头本身不构成凭据。 */
+    public String verifiedCluster(String path, String peer, jakarta.servlet.http.HttpServletRequest request) {
+        if (!path.matches(GpuAdmissionRoute.KEY)) return allows(path, peer) ? path : null;
+        var values = request.getHeaders(GpuAdmissionRoute.HEADER);
+        if (values == null || !values.hasMoreElements()) return null;
+        String marker = values.nextElement();
+        return !values.hasMoreElements() && gateway.allows(marker, path, peer)
+                ? marker.substring(0, marker.indexOf('.')) : null;
+    }
 
     public boolean allows(String cluster, String peer) {
-        if (peer == null || !InetAddresses.isInetAddress(peer)) return false;
+        if (peer == null || !InetAddresses.isInetAddress(peer) || !settings.hasEndpoint(cluster)) return false;
         if (!settings.localService(cluster) && !settings.getSourceIps().containsKey(cluster)) return false;
         return addresses(cluster).contains(InetAddresses.forString(peer));
     }

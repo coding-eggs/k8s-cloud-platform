@@ -16,6 +16,9 @@ export interface GpuQuotaView {
   state: 'UNMANAGED' | 'PENDING' | 'EFFECTIVE' | 'ERROR'
   message: string | null
   admissionReady: boolean
+  admissionInstalled?: boolean
+  admissionGateway?: string | null
+  admissionPolicy?: string | null
   rows: GpuQuotaRow[]
   totalLimits: Record<string, number>
 }
@@ -29,4 +32,6 @@ export const gpuQuotaApi = {
     http.post<never, GpuQuotaView>('/cluster/gpu-quotas/apply', change),
   enable: (change: Versioned) =>
     http.post<never, GpuQuotaView>('/cluster/gpu-quotas/enable-admission', change),
+  disable: (change: Versioned) =>
+    http.post<never, GpuQuotaView>('/cluster/gpu-quotas/disable-admission', change),
 }

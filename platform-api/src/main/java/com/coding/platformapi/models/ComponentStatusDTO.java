@@ -1,5 +1,7 @@
 package com.coding.platformapi.models;
 
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import lombok.Data;
 
 import java.util.List;
@@ -78,6 +80,8 @@ public class ComponentStatusDTO {
     private ThanosInstallRequest thanosInstallCurrent;
     /** 安装时是否要填 Calico 的 Pod CIDR / 封装方式 */
     private boolean calicoNetwork;
+    /** 仅管理员视图实时读取，独立于组件探测缓存和历史安装快照。 */
+    private CalicoHostEndpointStatusDTO calicoHostEndpoint;
     /**
      * 镜像能否指向平台 Harbor（{@code false} = 固定走上游官方，安装表单里不给出该选项）。
      *
@@ -119,4 +123,7 @@ public class ComponentStatusDTO {
     private boolean harborRegistry;
     /** **当前生效**的 Harbor 参数（上次成功操作的 {@code __platform.harbor}）；无记录 → null */
     private HarborInstallRequest harborCurrent;
+
+    /** Istio 组件的应用 HTTPS 配置，仅回填域名与 Secret 名。 */
+    private AppGatewayHttps.Settings istioHttpsCurrent;
 }

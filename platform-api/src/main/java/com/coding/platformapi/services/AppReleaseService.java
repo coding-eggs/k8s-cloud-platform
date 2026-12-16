@@ -8,6 +8,7 @@ import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppStatusRequestDTO;
 import com.coding.common.models.app.AppStatusResultDTO;
+import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.common.models.page.PageResult;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
 import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
@@ -23,6 +24,7 @@ import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppObjectNames;
 import com.coding.platformapi.app.AppPending;
@@ -682,7 +684,7 @@ public class AppReleaseService {
         Map<String, List<String>> podIssues = new HashMap<>();
         Map<String, String> states = liveStates(app, nodePorts, podIssues);
         Map<String, String> newTags = newTags(live, byKey, tenantId);
-        Map<String, AppOverviewView.Ingress> ingress = ingressOf(app);
+        Map<String, AppOverviewView.Ingress> ingress = ingressOf(app, live);
 
         List<AppOverviewView.ServiceRow> serviceRows = new ArrayList<>();
         for (PlatformAppService row : rows) {
@@ -742,12 +744,12 @@ public class AppReleaseService {
      * 每个持有网关端口的服务 → 端口 + listener 状态。一个应用只查一次 ListenerSet（命名空间共用）；
      * 查不到（集群断开、CRD 缺失、还没下发）时状态为未知，端口照样显示。不让概览失败。
      */
-    private Map<String, AppOverviewView.Ingress> ingressOf(PlatformApplication app) {
-        List<com.coding.data.models.system.PlatformIngressPort> held = ingressPorts.activeOfApp(app.getId());
+    private Map<String, AppOverviewView.Ingress> ingressOf(PlatformApplication app, AppSnapshot live) {
+        List<PlatformIngressPort> held = ingressPorts.activeOfApp(app.getId());
         if (held == null || held.isEmpty()) {
             return Map.of();
         }
-        Map<String, com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO.Listener> byName = new HashMap<>();
+        Map<String, IngressListenerSetStatusDTO.Listener> byName = new HashMap<>();
         try {
             var status = client.ingressListenerSetStatus(app.getClusterId(), app.getNamespace(),
                     IngressListenerSync.LISTENER_SET);
@@ -759,13 +761,36 @@ public class AppReleaseService {
         }
         Map<String, AppOverviewView.Ingress> out = new HashMap<>();
         for (var p : held) {
-            var l = byName.get(IngressListenerSync.sectionName(p.getPort()));
-            out.put(p.getServiceKey(), l == null
-                    ? new AppOverviewView.Ingress(p.getPort(), p.getProtocol(), null, null, null, null)
-                    : new AppOverviewView.Ingress(p.getPort(), p.getProtocol(), l.isProgrammed(), l.isConflicted(),
-                            l.getReason(), l.getMessage()));
+            var l = byName.get(IngressListenerSync.sectionName(p.getPort(), p.getProtocol()));
+            var published = live.services().get(p.getServiceKey());
+            boolean https = "HTTPS".equals(p.getProtocol());
+            if (IngressPortService.HTTPS_RESERVED.equals(p.getProtocol())
+                    || (https && !"HTTPS".equals(AppServiceDesired.gatewayProtocol(published)))) {
+                out.put(p.getServiceKey(), new AppOverviewView.Ingress(p.getPort(), "HTTPS", false, false,
+                        "PendingRelease", "网关 HTTPS 端口已预留，待发布", null, null));
+                continue;
+            }
+            boolean matches = https && l != null && matchesPlatformHttps(p, l);
+            if (https && l != null && l.isProgrammed() && !matches) {
+                out.put(p.getServiceKey(), new AppOverviewView.Ingress(p.getPort(), p.getProtocol(), false, false,
+                        "ListenerMismatch", "HTTPS 监听与线上版本不一致，请检查发布进度和 ListenerSet", null, null));
+                continue;
+            }
+            String prefix = https ? (String) published.get("gatewayPathPrefix") : null;
+            out.put(p.getServiceKey(), new AppOverviewView.Ingress(p.getPort(), p.getProtocol(),
+                    l == null ? null : l.isProgrammed(), l == null ? null : l.isConflicted(),
+                    l == null ? null : l.getReason(), l == null ? null : l.getMessage(),
+                    matches ? l.getHostname() : null, prefix));
         }
         return out;
+    }
+
+    /** 只有命中平台证书和域名的已生效监听才能显示为可访问。 */
+    private static boolean matchesPlatformHttps(PlatformIngressPort port, IngressListenerSetStatusDTO.Listener listener) {
+        return "HTTPS".equals(listener.getProtocol()) && Objects.equals(listener.getPort(), port.getPort())
+                // k8s-server 仅在域名和证书引用都匹配当前 Istio 配置时返回 tlsSecret。
+                && listener.getHostname() != null && !listener.getHostname().isBlank()
+                && listener.getTlsSecret() != null && !listener.getTlsSecret().isBlank();
     }
 
     /**

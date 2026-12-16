@@ -1,4 +1,5 @@
 import http from './http'
+import { canImportIstioPem } from '@/utils/istioHttps'
 import type {
   AppCanaryMetrics,
   AppCanaryRequest,
@@ -38,6 +39,7 @@ import type {
   K8sComponentStatus,
   K8sOtelInstall,
   K8sHarborInstall,
+  K8sIstioHttpsInstall,
   K8sRegistryProject,
   K8sSeaweedInstall,
   K8sThanosInstall,
@@ -100,6 +102,7 @@ import type {
   K8sUdpRoute,
   K8sIpool,
   K8sIpReservation,
+  CalicoSecurityResource,
   PoolIpamSummary,
   IpamBlockStat,
   IpamIpDetail,
@@ -177,11 +180,13 @@ export const clusterApi = {
     clusterName: string; kubeconfig: string; description?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
+    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/create', payload),
   update: (payload: {
     clusterId: string; clusterName?: string; description?: string; kubeconfig?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
+    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/update', payload),
   toggleEnabled: (clusterId: string, enabled: number) =>
     http.post<never, K8sCluster>('/cluster/toggleEnabled', { clusterId, enabled }),
@@ -233,9 +238,20 @@ export const clusterApi = {
     seaweed?: K8sSeaweedInstall
     /** Harbor 安装参数（仅 harborRegistry 的组件：访问域名） */
     harbor?: K8sHarborInstall
+    istioHttps?: K8sIstioHttpsInstall
     /** 镜像来源：PLATFORM（默认，平台 Harbor）/ OFFICIAL（上游官方）；harbor 组件永远官方 */
     imageSource?: 'PLATFORM' | 'OFFICIAL'
-  }) => http.post<never, number>('/cluster/components/apply', payload),
+  }) => {
+    const url = '/cluster/components/apply'
+    if (payload.istioHttps && payload.componentCode !== 'istio') {
+      return Promise.reject(new Error('应用网关证书仅可通过 Istio 组件配置'))
+    }
+    if ((payload.istioHttps?.tlsCert || payload.istioHttps?.tlsKey)
+        && !canImportIstioPem(window.isSecureContext, window.location.href, http.getUri({ url }))) {
+      return Promise.reject(new Error('当前连接无法安全导入证书和私钥，请通过 HTTPS 打开管理端'))
+    }
+    return http.post<never, number>(url, payload)
+  },
   /** 内置 chart 的镜像清单（上游地址 + 平台 Harbor 地址） */
   componentImages: (payload: { clusterId: string }) =>
     http.post<never, ComponentImageItem[]>('/cluster/components/images', payload),
@@ -873,9 +889,29 @@ export const nodeApi = {
 
 // ==================== 网络 Calico（集群级，admin；/calico/**）====================
 
+function calicoSecurityApi(base: string) {
+  const path = (name: string) => `${base}/${encodeURIComponent(name)}`
+  return {
+    list: (ctx: { clusterId: string; labelSelector?: string }) =>
+      http.post<never, CalicoSecurityResource[]>(`${base}/list`, ctx),
+    get: (name: string, clusterId: string) =>
+      http.get<never, CalicoSecurityResource>(path(name), { params: { clusterId } }),
+    getYaml: (name: string, clusterId: string) =>
+      http.get<never, string>(`${path(name)}/yaml`, { params: { clusterId } }),
+    create: (clusterId: string, body: CalicoSecurityResource) =>
+      http.post<never, CalicoSecurityResource>(base, body, { params: { clusterId } }),
+    update: (name: string, clusterId: string, body: CalicoSecurityResource) =>
+      http.put<never, CalicoSecurityResource>(path(name), body, { params: { clusterId } }),
+    delete: (name: string, clusterId: string, resourceVersion: string) =>
+      http.delete<never, void>(path(name), { params: { clusterId, resourceVersion } }),
+  }
+}
+
 /** Calico IPPool /calico/ippool（list 走 body；get/yaml/create/update/delete 的 clusterId 走 query）。
  * 集群级 CRD：无租户/命名空间维度，只有集群选择。 */
 export const calicoApi = {
+  globalNetworkPolicy: calicoSecurityApi('/calico/globalnetworkpolicy'),
+  hostEndpoint: calicoSecurityApi('/calico/hostendpoint'),
   ippool: {
     list: (ctx: { clusterId: string; labelSelector?: string }) =>
       http.post<never, K8sIpool[]>('/calico/ippool/list', ctx),

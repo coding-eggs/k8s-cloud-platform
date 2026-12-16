@@ -121,6 +121,16 @@ export const pageCodes = {
       detail: 'platform:page:ops.bgppeer.detail',
       edit: 'platform:page:ops.bgppeer.edit',
     },
+    globalNetworkPolicy: {
+      list: 'platform:page:ops.globalnetworkpolicy',
+      detail: 'platform:page:ops.globalnetworkpolicy.detail',
+      edit: 'platform:page:ops.globalnetworkpolicy.edit',
+    },
+    hostEndpoint: {
+      list: 'platform:page:ops.hostendpoint',
+      detail: 'platform:page:ops.hostendpoint.detail',
+      edit: 'platform:page:ops.hostendpoint.edit',
+    },
     bgpFilter: {
       list: 'platform:page:ops.bgpfilter',
       detail: 'platform:page:ops.bgpfilter.detail',

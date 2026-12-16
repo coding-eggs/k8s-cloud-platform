@@ -6,6 +6,7 @@ import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.operations.core.GpuScheduling;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -21,6 +22,7 @@ public class WorkloadGpuService {
     private final KubernetesClientFactory clients;
     private final GpuQuotaManagement quotas;
     private final GpuValidationWorker validations;
+    private final TenantSchedulingGuard scheduling;
 
     private record Snapshot(String at, List<NodeDTO> nodes, GpuQuotaRules rules) {}
     private static Snapshot snapshot(KubernetesClient client) {
@@ -158,6 +160,7 @@ public class WorkloadGpuService {
         var observation = snapshot(client);
         var view = quotas.read(new GpuNamespaceQuota.Query(body.getClusterId(),body.getNamespace()),observation.rules);
         var pod = pod(body);
+        scheduling.enforce(body.getClusterId(), pod.getSpec());
         var row = selection(observation,view,pod);
         Map<String,Map<String,Long>> used = null;
         try {

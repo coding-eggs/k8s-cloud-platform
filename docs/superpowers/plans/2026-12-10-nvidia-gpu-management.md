@@ -115,7 +115,7 @@
 
 后台也会定期复核已生效的版本。节点规格映射变化或所需回调验证失败时，控制面可写的情况下会把平台专用 GPU 配额收紧至零；恢复验证后重新应用目标额度。对于 FPGA、网络设备等其他扩展资源，所有发布该键的节点都须有管理员维护的非 GPU 证据。例如 `network.example/rdma` 使用 `non-gpu.network.example.node-restriction.kubernetes.io/rdma=true`。集群应启用 NodeRestriction 并限制节点标签管理权限，才能信任此类标记。
 
-已有平台数据库依次应用 [额度账本迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_7__gpu_quota.sql) 和 [期望版本及管理员权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_8__gpu_quota_policy.sql)。首次部署时按 [GPU 分规格准入部署](../../../k8s-server/README.md#gpu-分规格准入部署) 配置单向 HTTPS 和可信来源。管理集群通过 Service 回调，外部集群通过统一 HTTPS 地址回调并登记各自控制面独占的出口 IP。链路需保留源地址并隔离非受信流量，不支持共享 NAT。无需修改 kube-apiserver 配置。对已获准但未写入 Kubernetes 的请求，自动回收需要运维核实整个控制面的最长创建时限，详见 [预占回收说明](gpu-quota-ledger-operations.md)。
+已有平台数据库依次应用 [额度账本迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_7__gpu_quota.sql) 和 [期望版本及管理员权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_8__gpu_quota_policy.sql)。首次部署时按 [GPU 分规格准入部署](../../../k8s-server/README.md#gpu-分规格准入部署) 配置由部署方维护的 HTTPS 入口和可信来源。管理集群通过入口 Service 回调，外部集群通过 HTTPS 地址回调。入口终止 TLS 后通过 HTTP 转发到 k8s-server，各集群须使用独占且受限的来源 IP。无需修改 kube-apiserver 配置。对已获准但未写入 Kubernetes 的请求，自动回收需要运维核实整个控制面的最长创建时限，详见 [预占回收说明](gpu-quota-ledger-operations.md)。
 
 **本地验收记录（2026-12-10）**　Maven 定向回归共 89 项通过，无失败和跳过。H2/MyBatis 使用两个账本服务实例争用同一额度，验证仅一个成功，并覆盖 dry-run、存量归集、使用中冻结与撤销、终态释放、失败创建及命名空间重建。Fabric8 模型和客户端替身验证了直接创建和控制器 Pod、独立资源键及原生配额回读、通用键降级、旧版本拒写及回调身份校验。前端类型检查与生产构建通过。4.4 的真实 API Server 现场记录待补。
 

@@ -1,0 +1,41 @@
+-- Calico 全局网络策略与主机端点，仅授予内置平台管理员。
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+  ('perm_calico_gnp_list', 'API', 'platform-api', '/calico/globalnetworkpolicy/list', 'POST', 'platform:cluster:manage', '列出全局网络策略'),
+  ('perm_calico_gnp_get', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'GET', 'platform:cluster:manage', '查看全局网络策略'),
+  ('perm_calico_gnp_yaml', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}/yaml', 'GET', 'platform:cluster:manage', '查看全局网络策略 YAML'),
+  ('perm_calico_gnp_create', 'API', 'platform-api', '/calico/globalnetworkpolicy', 'POST', 'platform:cluster:manage', '创建全局网络策略'),
+  ('perm_calico_gnp_update', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'PUT', 'platform:cluster:manage', '修改全局网络策略'),
+  ('perm_calico_gnp_delete', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'DELETE', 'platform:cluster:manage', '删除全局网络策略'),
+  ('perm_calico_hep_list', 'API', 'platform-api', '/calico/hostendpoint/list', 'POST', 'platform:cluster:manage', '列出主机端点'),
+  ('perm_calico_hep_get', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'GET', 'platform:cluster:manage', '查看主机端点'),
+  ('perm_calico_hep_yaml', 'API', 'platform-api', '/calico/hostendpoint/{name}/yaml', 'GET', 'platform:cluster:manage', '查看主机端点 YAML'),
+  ('perm_calico_hep_create', 'API', 'platform-api', '/calico/hostendpoint', 'POST', 'platform:cluster:manage', '创建主机端点'),
+  ('perm_calico_hep_update', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'PUT', 'platform:cluster:manage', '修改主机端点'),
+  ('perm_calico_hep_delete', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'DELETE', 'platform:cluster:manage', '删除主机端点'),
+  ('perm_page_ops_gnp', 'Page', 'platform-api', '/ops/globalnetworkpolicies', 'VIEW', 'platform:page:ops.globalnetworkpolicy', '页面·全局网络策略'),
+  ('perm_page_ops_gnp_detail', 'Page', 'platform-api', '/ops/globalnetworkpolicies/detail', 'VIEW', 'platform:page:ops.globalnetworkpolicy.detail', '页面·全局网络策略详情'),
+  ('perm_page_ops_gnp_edit', 'Page', 'platform-api', '/ops/globalnetworkpolicies/editor', 'VIEW', 'platform:page:ops.globalnetworkpolicy.edit', '页面·全局网络策略编辑'),
+  ('perm_page_ops_hep', 'Page', 'platform-api', '/ops/hostendpoints', 'VIEW', 'platform:page:ops.hostendpoint', '页面·主机端点'),
+  ('perm_page_ops_hep_detail', 'Page', 'platform-api', '/ops/hostendpoints/detail', 'VIEW', 'platform:page:ops.hostendpoint.detail', '页面·主机端点详情'),
+  ('perm_page_ops_hep_edit', 'Page', 'platform-api', '/ops/hostendpoints/editor', 'VIEW', 'platform:page:ops.hostendpoint.edit', '页面·主机端点编辑')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+  ('rp_calico_gnp_list', 'builtin_role_admin', 'perm_calico_gnp_list'),
+  ('rp_calico_gnp_get', 'builtin_role_admin', 'perm_calico_gnp_get'),
+  ('rp_calico_gnp_yaml', 'builtin_role_admin', 'perm_calico_gnp_yaml'),
+  ('rp_calico_gnp_create', 'builtin_role_admin', 'perm_calico_gnp_create'),
+  ('rp_calico_gnp_update', 'builtin_role_admin', 'perm_calico_gnp_update'),
+  ('rp_calico_gnp_delete', 'builtin_role_admin', 'perm_calico_gnp_delete'),
+  ('rp_page_ops_gnp', 'builtin_role_admin', 'perm_page_ops_gnp'),
+  ('rp_page_ops_gnp_detail', 'builtin_role_admin', 'perm_page_ops_gnp_detail'),
+  ('rp_page_ops_gnp_edit', 'builtin_role_admin', 'perm_page_ops_gnp_edit'),
+  ('rp_calico_hep_list', 'builtin_role_admin', 'perm_calico_hep_list'),
+  ('rp_calico_hep_get', 'builtin_role_admin', 'perm_calico_hep_get'),
+  ('rp_calico_hep_yaml', 'builtin_role_admin', 'perm_calico_hep_yaml'),
+  ('rp_calico_hep_create', 'builtin_role_admin', 'perm_calico_hep_create'),
+  ('rp_calico_hep_update', 'builtin_role_admin', 'perm_calico_hep_update'),
+  ('rp_calico_hep_delete', 'builtin_role_admin', 'perm_calico_hep_delete'),
+  ('rp_page_ops_hep', 'builtin_role_admin', 'perm_page_ops_hep'),
+  ('rp_page_ops_hep_detail', 'builtin_role_admin', 'perm_page_ops_hep_detail'),
+  ('rp_page_ops_hep_edit', 'builtin_role_admin', 'perm_page_ops_hep_edit');

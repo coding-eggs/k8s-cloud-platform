@@ -6,6 +6,7 @@ import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.services.IngressPortService.PortRange;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.time.Clock;
@@ -18,7 +19,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -52,6 +53,7 @@ class IngressPortServiceTest {
                 .thenReturn(List.of(80, 443, 20000, 20001, 20003, 20004, 20005));
         when(mapper.insert(any())).thenReturn(1);
         when(mapper.reactivate(any())).thenReturn(1);
+        when(mapper.updateProtocol(any())).thenReturn(1);
     }
 
     private static PlatformIngressPort row(long id, int port, String status, Instant releasedAt) {
@@ -69,11 +71,31 @@ class IngressPortServiceTest {
     }
 
     @Test
-    void reusesExistingPortForSameService() {
+    void resyncOnlyActiveHttpsNamespacesOncePerNamespace() {
+        var protocols = List.of("HTTPS", "HTTP", "HTTPS_R", "HTTPS", "HTTPS", "HTTPS");
+        var namespaces = List.of("shop", "plain", "draft", "billing", "shop", "old");
+        for (int i = 0; i < protocols.size(); i++) {
+            var port = row(i + 1, 20000 + i, i == 5 ? "RELEASED" : "ACTIVE", i == 5 ? NOW : null);
+            port.setNamespace(namespaces.get(i));
+            port.setProtocol(protocols.get(i));
+            rows.add(port);
+        }
+
+        assertThat(svc.httpsNamespaces(C)).containsExactly("billing", "shop");
+    }
+
+    private PlatformIngressPort holdApi() {
         PlatformIngressPort mine = row(9, 20003, "ACTIVE", null);
         mine.setAppId("app1");
+        mine.setNamespace("shop");
         mine.setServiceKey("api");
         when(mapper.selectActiveByService("app1", "api")).thenReturn(mine);
+        return mine;
+    }
+
+    @Test
+    void reusesExistingPortForSameService() {
+        holdApi();
         assertThat(svc.allocate(C, "shop", "app1", "api", "HTTP", POOL)).isEqualTo(20003);
         verify(mapper, never()).insert(any());
     }
@@ -88,9 +110,11 @@ class IngressPortServiceTest {
 
     @Test
     void reusesReleasedRowAfterCooldown() {
-        rows.add(row(1, 20000, "RELEASED", NOW.minusSeconds(11 * 60)));
+        PlatformIngressPort previous = row(1, 20000, "RELEASED", NOW.minusSeconds(11 * 60));
+        previous.setProtocol("HTTPS");
+        rows.add(previous);
         assertThat(svc.allocate(C, "shop", "app1", "web", "TCP", POOL)).isEqualTo(20000);
-        verify(mapper).reactivate(any());
+        verify(mapper).reactivate(argThat(row -> "TCP".equals(row.getProtocol())));
         verify(mapper, never()).insert(any());
     }
 
@@ -123,12 +147,97 @@ class IngressPortServiceTest {
 
     @Test
     void protocolSwitchKeepsPort() {
-        PlatformIngressPort mine = row(9, 20003, "ACTIVE", null);
-        mine.setAppId("app1");
-        mine.setServiceKey("api");
-        when(mapper.selectActiveByService("app1", "api")).thenReturn(mine);
+        holdApi();
         assertThat(svc.allocate(C, "shop", "app1", "api", "TCP", POOL)).isEqualTo(20003);
-        verify(mapper).updateProtocol(eq(9L), eq("TCP"), any());
+        verify(mapper).updateProtocol(argThat(row -> row.getId() == 9L && "TCP".equals(row.getProtocol())));
+    }
+
+    @Test
+    void httpsAllocationActivatesNewAndReclaimedPorts() {
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL)).isEqualTo(20000);
+        verify(mapper).insert(argThat(row -> "HTTPS".equals(row.getProtocol())));
+        PlatformIngressPort previous = row(4, 20004, "RELEASED", NOW.minusSeconds(60));
+        previous.setAppId("app1");
+        previous.setServiceKey("web");
+        rows.add(previous);
+        assertThat(svc.allocate(C, "shop", "app1", "web", "HTTPS", POOL)).isEqualTo(20004);
+        verify(mapper).reactivate(argThat(row -> "HTTPS".equals(row.getProtocol())));
+    }
+
+    @Test
+    void httpsDraftReservesOnlyThePortAndPrecheckActivatesIt() {
+        assertThat(svc.lock(C, "shop", "app1", "api", "HTTPS", POOL)).isTrue();
+        var cap = ArgumentCaptor.forClass(PlatformIngressPort.class);
+        verify(mapper).insert(cap.capture());
+        PlatformIngressPort draft = cap.getValue();
+        assertThat(draft.getProtocol()).isEqualTo("HTTPS_R");
+
+        when(mapper.selectActiveByService("app1", "api")).thenReturn(draft);
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL)).isEqualTo(20000);
+        assertThat(draft.getProtocol()).isEqualTo("HTTPS");
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL)).isEqualTo(20000);
+        verify(mapper).updateProtocol(draft);
+    }
+
+    @Test
+    void savingAnHttpsDraftOnAReclaimedPortStillReservesIt() {
+        PlatformIngressPort previous = row(4, 20004, "RELEASED", NOW.minusSeconds(60));
+        previous.setAppId("app1");
+        previous.setServiceKey("web");
+        previous.setProtocol("HTTPS");
+        rows.add(previous);
+        assertThat(svc.lock(C, "shop", "app1", "web", "HTTPS", POOL)).isTrue();
+        verify(mapper).reactivate(argThat(row -> IngressPortService.HTTPS_RESERVED.equals(row.getProtocol())));
+    }
+
+    @Test
+    void draftsPreserveLiveProtocolAndOnlyPrecheckChangesIt() {
+        PlatformIngressPort live = holdApi();
+        assertThat(svc.lock(C, "shop", "app1", "api", "HTTPS", POOL)).isFalse();
+        assertThat(live.getProtocol()).isEqualTo("HTTP");
+        verify(mapper, never()).updateProtocol(any());
+
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL)).isEqualTo(20003);
+        assertThat(live.getProtocol()).isEqualTo("HTTPS");
+        assertThat(svc.lock(C, "shop", "app1", "api", "HTTPS", POOL)).isFalse();
+        assertThat(svc.lock(C, "shop", "app1", "api", "HTTP", POOL)).isFalse();
+        assertThat(live.getProtocol()).isEqualTo("HTTPS");
+        verify(mapper).updateProtocol(any());
+
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTP", POOL)).isEqualTo(20003);
+        assertThat(live.getProtocol()).isEqualTo("HTTP");
+        verify(mapper, times(2)).updateProtocol(any());
+    }
+
+    @Test
+    void reservedProtocolCannotBeSubmittedAsAPublicProtocol() {
+        holdApi();
+        assertThatThrownBy(() -> svc.lock(C, "shop", "app1", "api", "HTTPS_R", POOL))
+                .hasMessageContaining("协议");
+        assertThatThrownBy(() -> svc.allocate(C, "shop", "app1", "api", "HTTPS_R", POOL))
+                .hasMessageContaining("协议");
+        verify(mapper, never()).updateProtocol(any());
+    }
+
+    @Test
+    void allocationFailsIfThePortBelongsToAnotherNamespaceOrWasReleasedMeanwhile() {
+        holdApi();
+        assertThatThrownBy(() -> svc.allocate(C, "other", "app1", "api", "HTTPS", POOL))
+                .hasMessageContaining("命名空间");
+        verify(mapper, never()).updateProtocol(any());
+        when(mapper.updateProtocol(any())).thenReturn(0);
+        assertThatThrownBy(() -> svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL))
+                .hasMessageContaining("归属");
+    }
+
+    @Test
+    void concurrentDraftDoesNotPreventPrecheckFromActivatingThePort() {
+        PlatformIngressPort draft = holdApi();
+        draft.setProtocol(IngressPortService.HTTPS_RESERVED);
+        when(mapper.selectActiveByService("app1", "api")).thenReturn(null, draft);
+        doThrow(new DuplicateKeyException("uk_ingress_active_service")).when(mapper).insert(any());
+        assertThat(svc.allocate(C, "shop", "app1", "api", "HTTPS", POOL)).isEqualTo(20003);
+        verify(mapper).updateProtocol(argThat(row -> "HTTPS".equals(row.getProtocol())));
     }
 
     @Test
@@ -153,7 +262,7 @@ class IngressPortServiceTest {
         assertThat(POOL.size()).isEqualTo(10);
         assertThat(POOL.contains(20009)).isTrue();
         assertThat(POOL.contains(20010)).isFalse();
-        verify(mapper, never()).updateProtocol(anyLong(), any(), any());
+        verify(mapper, never()).updateProtocol(any());
     }
 
     @Test
@@ -172,13 +281,10 @@ class IngressPortServiceTest {
     @Test
     void lockKeepsProtocolOfAnAlreadyHeldPort() {
         // 保存时不改协议：已上线的 HTTP 路由还挂着，协议在发布 PRECHECK 才按快照改（I1）
-        PlatformIngressPort mine = row(9, 20003, "ACTIVE", null);
-        mine.setAppId("app1");
-        mine.setServiceKey("api");
-        when(mapper.selectActiveByService("app1", "api")).thenReturn(mine);
+        holdApi();
 
         assertThat(svc.lock(C, "shop", "app1", "api", "TCP", POOL)).isFalse();
-        verify(mapper, never()).updateProtocol(anyLong(), any(), any());
+        verify(mapper, never()).updateProtocol(any());
     }
 
     @Test
@@ -192,6 +298,7 @@ class IngressPortServiceTest {
         // 同一服务两个请求并发：后到的撞 (app_id, service_key) ACTIVE 唯一键，拿赢家的端口，不另占一个（I2）
         PlatformIngressPort winner = row(5, 20004, "ACTIVE", null);
         winner.setAppId("app1");
+        winner.setNamespace("shop");
         winner.setServiceKey("api");
         when(mapper.selectActiveByService("app1", "api")).thenReturn(null, winner);
         doThrow(new DuplicateKeyException("uk_ingress_active_service")).when(mapper).insert(any());

@@ -91,6 +91,41 @@ class AppServiceDesiredTest {
     }
     // ---------------------------------------------------------------- 配置文件
 
+    @Test
+    void gatewayHttpsRequiresOnlyExposeAndKeepsHttpBehindTheGateway() {
+        var d = base();
+        d.put("expose", "gateway-https");
+        var spec = AppServiceDesired.normalize(d);
+        assertThat(spec).doesNotContainKeys("gatewayTlsSecret", "gatewayHostname", "gatewayPathPrefix");
+        assertThat(AppServiceDesired.gatewayProtocol(spec)).isEqualTo("HTTPS");
+        d.put("probeType", "tcp");
+        d.put("gatewayPathPrefix", "/api/hooks/");
+        var limited = AppServiceDesired.normalize(d);
+        assertThat(limited).containsEntry("gatewayPathPrefix", "/api/hooks");
+        assertThat(AppServiceDesired.normalize(limited)).isEqualTo(limited);
+        assertThat(AppServiceDesired.serviceProtocol(limited)).isEqualTo("HTTP");
+        d.put("gatewayPathPrefix", "/");
+        assertThat(AppServiceDesired.normalize(d)).doesNotContainKey("gatewayPathPrefix");
+    }
+
+    @Test
+    void gatewayHttpsRejectsOverridesAndInvalidRouteRestrictions() {
+        var d = base();
+        d.put("expose", "gateway-https");
+        for (var field : List.of("gatewayTlsSecret", "gatewayHostname", "gatewaySecretNamespace")) {
+            d.put(field, "other");
+            assertThatThrownBy(() -> AppServiceDesired.normalize(d)).hasMessageContaining(field);
+            d.remove(field);
+        }
+        for (String bad : List.of("api", "/a//b", "/../foo", "/a/.", "/a?b", "/x%2fy", "/" + "x".repeat(512))) {
+            d.put("gatewayPathPrefix", bad);
+            assertThatThrownBy(() -> AppServiceDesired.normalize(d)).hasMessageContaining("路径前缀");
+        }
+        d.put("gatewayPathPrefix", "/api");
+        d.put("expose", "gateway-http");
+        assertThatThrownBy(() -> AppServiceDesired.normalize(d)).hasMessageContaining("只有网关 HTTPS");
+    }
+
     private static Map<String, Object> base() {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("imageRepo", "harbor.local/demo/api");

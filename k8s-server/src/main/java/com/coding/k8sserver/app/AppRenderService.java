@@ -8,6 +8,7 @@ import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.chart.ClusterScopeIndex;
 import com.coding.k8sserver.chart.ManifestInspector;
 import com.coding.k8sserver.chart.Scope;
@@ -47,14 +48,17 @@ public class AppRenderService {
     private final KubernetesClientFactory clients;
     private final ClusterScopeIndex scopes;
     private final AppGpuRelease gpu;
+    private final TenantSchedulingGuard scheduling;
 
     public AppRenderService(HelmRunner helm, ChartBundle charts,
-                            KubernetesClientFactory clients, ClusterScopeIndex scopes, AppGpuRelease gpu) {
+                            KubernetesClientFactory clients, ClusterScopeIndex scopes, AppGpuRelease gpu,
+                            TenantSchedulingGuard scheduling) {
         this.helm = helm;
         this.charts = charts;
         this.clients = clients;
         this.scopes = scopes;
         this.gpu = gpu;
+        this.scheduling = scheduling;
     }
 
     public AppRenderResultDTO render(AppRenderRequestDTO req) {
@@ -68,6 +72,7 @@ public class AppRenderService {
             List<AppNodeDTO> nodes = req.getSpec() == null || req.getSpec().getNodes() == null
                     ? List.of() : req.getSpec().getNodes();
             View quota = null;
+            var schedule = scheduling.forApplication(req.getClusterId());
             for (AppNodeDTO node : nodes) {
                 if (!"SERVICE".equals(node.getKind()) && !"WORKER".equals(node.getKind())) {
                     problems.add(AppProblemDTO.error(node.getKey(), "不支持的节点类型：" + node.getKind()));
@@ -79,8 +84,12 @@ public class AppRenderService {
                 var selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
                 if (selection != null && quota == null) quota = gpu.quota(req.getClusterId(), req.getNamespace());
                 var row = selection == null ? null : AppGpuRelease.approved(quota, selection.specId());
-                values = writeValues(AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
-                        req.getRevision() == null ? 0 : req.getRevision(), node, inject, row));
+                var chartValues = AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
+                        req.getRevision() == null ? 0 : req.getRevision(), node, inject, row);
+                @SuppressWarnings("unchecked")
+                var workload = (Map<String, Object>) chartValues.get("workload");
+                schedule.accept(workload);
+                values = writeValues(chartValues);
                 HelmResult rendered;
                 try {
                     rendered = helm.render(kubeconfig, chartDir, values, req.getNamespace());

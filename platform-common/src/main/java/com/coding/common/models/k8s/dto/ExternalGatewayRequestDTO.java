@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import com.coding.common.models.app.AppGatewayHttps;
 import lombok.Data;
 
 import java.util.List;
@@ -20,6 +21,8 @@ public class ExternalGatewayRequestDTO {
     /** 承载它的 Service 名（同 namespace） */
     private String serviceName;
     private List<GatewayListenerDTO> listeners;
+    /** Istio 组件保存的应用入口设置，仅含域名与 Secret 名。 */
+    private AppGatewayHttps.Settings istioHttps;
 
     /**
      * true = 按名字**合并**进集群里已有的 Gateway（只增补/覆盖同名 listener，其余保留）；

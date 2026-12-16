@@ -13,6 +13,7 @@ import { podPhaseType } from '@/utils/format'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import AppCanaryStartDialog from './AppCanaryStartDialog.vue'
 import { serviceProtocol } from './releaseUtil'
+import { isGatewayExpose } from '@/utils/appGateway'
 import type { AppCanaryMetrics, AppCanaryMetricsGroup, AppDependencyRow, AppServiceDesired, AppServiceRow, K8sPod } from '@/types'
 
 const props = defineProps<{
@@ -46,7 +47,7 @@ const stable = computed<AppServiceDesired>(() => {
 })
 const protocol = computed<'HTTP' | 'TCP'>(() => serviceProtocol(stable.value))
 /** 有网关暴露：网关流量可参与灰度 */
-const exposed = computed(() => stable.value.expose === 'gateway-http' || stable.value.expose === 'gateway-tcp')
+const exposed = computed(() => isGatewayExpose(stable.value.expose))
 /** 「外部流量参与」开关：只在 L7 且有网关暴露时可调（非 L7 时网关流量是唯一分流的部分，固定参与） */
 const externalSwitchable = computed(() => props.l7 && exposed.value)
 /** 当前分流范围说明 */

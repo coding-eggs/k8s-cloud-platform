@@ -6,13 +6,18 @@ import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sAppClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,10 +30,13 @@ class IngressListenerSyncTest {
         locked.add(cluster + "/" + ns);
         body.run();
     };
-    private final IngressListenerSync sync = new IngressListenerSync(ports, client, lock);
+    private final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
+    private final IngressListenerSync sync = new IngressListenerSync(ports, client, lock, tx);
 
     private static PlatformIngressPort port(int p, String protocol) {
         PlatformIngressPort r = new PlatformIngressPort();
+        r.setClusterId("c1");
+        r.setNamespace("demo");
         r.setPort(p);
         r.setProtocol(protocol);
         r.setStatus(PlatformIngressPort.ACTIVE);
@@ -54,6 +62,88 @@ class IngressListenerSyncTest {
         assertThat(r.getListeners()).extracting(IngressListenerDTO::getName).containsExactly("p20001", "p20002");
         assertThat(r.getListeners()).extracting(IngressListenerDTO::getProtocol).containsExactly("HTTP", "TCP");
         assertThat(r.getListeners()).extracting(IngressListenerDTO::getPort).containsExactly(20001, 20002);
+    }
+
+    @Test
+    void publishedHttpsListenersAreRetainedButReservationsAreOmitted() {
+        PlatformIngressPort first = port(20001, "HTTPS");
+        first.setAppId("app1");
+        PlatformIngressPort second = port(20002, "HTTPS");
+        second.setAppId("app2");
+        PlatformIngressPort plain = port(20003, "HTTP");
+        PlatformIngressPort draft = port(20004, IngressPortService.HTTPS_RESERVED);
+        when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(first, second, plain, draft));
+        when(client.applyIngressListenerSet(any())).thenReturn(true);
+
+        sync.sync("c1", "demo");
+
+        var req = ArgumentCaptor.forClass(IngressListenerSetRequestDTO.class);
+        verify(client).applyIngressListenerSet(req.capture());
+        var rows = req.getValue().getListeners();
+        assertThat(rows).extracting(IngressListenerDTO::getName)
+                .containsExactly("p20001-https", "p20002-https", "p20003");
+        assertThat(rows).extracting(IngressListenerDTO::getProtocol).containsExactly("HTTPS", "HTTPS", "HTTP");
+        assertThat(rows).extracting(IngressListenerDTO::getPort).containsExactly(20001, 20002, 20003);
+    }
+
+    @Test
+    void foreignNamespaceCannotSupplyAnHttpsListener() {
+        PlatformIngressPort foreign = port(20001, "HTTPS");
+        foreign.setNamespace("other");
+        when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(foreign));
+
+        assertThatThrownBy(() -> sync.sync("c1", "demo")).hasMessageContaining("命名空间");
+        verify(client, never()).applyIngressListenerSet(any());
+    }
+
+    @Test
+    void allocationCommitsOnlyAfterApplyAndBeforeUnlock() {
+        Runnable reserve = mock(Runnable.class);
+        Runnable allocate = mock(Runnable.class);
+        Runnable unlock = mock(Runnable.class);
+        IngressNamespaceLock mutex = (cluster, ns, body) -> {
+            try {
+                body.run();
+            } finally {
+                unlock.run();
+            }
+        };
+        var status = mock(TransactionStatus.class);
+        when(tx.getTransaction(any())).thenReturn(status);
+        when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(port(20001, "HTTP")));
+        when(client.applyIngressListenerSet(any())).thenReturn(true);
+
+        new IngressListenerSync(ports, client, mutex, tx).syncAllocating("c1", "demo", reserve, allocate);
+
+        var order = inOrder(reserve, tx, allocate, ports, client, unlock);
+        order.verify(reserve).run();
+        order.verify(tx).getTransaction(any());
+        order.verify(allocate).run();
+        order.verify(ports).activeInNamespace("c1", "demo");
+        order.verify(client).applyIngressListenerSet(any());
+        order.verify(tx).commit(status);
+        order.verify(unlock).run();
+    }
+
+    @Test
+    void timeoutRollsBackListenerChangesWithoutReleasingReservedPorts() {
+        Runnable reserve = mock(Runnable.class);
+        Runnable allocate = mock(Runnable.class);
+        var status = mock(TransactionStatus.class);
+        when(tx.getTransaction(any())).thenReturn(status);
+        when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(port(20001, "HTTP")));
+        doThrow(new IllegalStateException("timeout")).when(client).applyIngressListenerSet(any());
+
+        assertThatThrownBy(() -> sync.syncAllocating("c1", "demo", reserve, allocate)).hasMessage("timeout");
+        assertThat(locked).containsExactly("c1/demo");
+        var order = inOrder(reserve, tx, allocate, client);
+        order.verify(reserve).run();
+        order.verify(tx).getTransaction(any());
+        order.verify(allocate).run();
+        order.verify(client).applyIngressListenerSet(any());
+        order.verify(tx).rollback(status);
+        verify(tx, never()).commit(any());
+        verify(ports, never()).release(any(), any());
     }
 
     @Test
@@ -88,6 +178,9 @@ class IngressListenerSyncTest {
     @Test
     void sectionNameIsPPlusPort() {
         assertThat(IngressListenerSync.sectionName(20003)).isEqualTo("p20003");
+        assertThat(IngressListenerSync.sectionName(20003, "HTTP")).isEqualTo("p20003");
+        assertThat(IngressListenerSync.sectionName(20003, "TCP")).isEqualTo("p20003");
+        assertThat(IngressListenerSync.sectionName(20003, "HTTPS")).isEqualTo("p20003-https");
     }
 
     // ------------------------------------------------------------ 终审修复

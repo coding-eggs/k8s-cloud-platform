@@ -125,6 +125,9 @@ public class K8sCluster {
      */
     private String clusterRole;
 
+    /** 租户控制面调度默认关闭。选择性更新时 null 保留原值。 */
+    private Boolean allowTenantControlPlaneScheduling;
+
 
     public enum IPStack {
         IPV4, IPV6 ,IPV4_AND_IPV6

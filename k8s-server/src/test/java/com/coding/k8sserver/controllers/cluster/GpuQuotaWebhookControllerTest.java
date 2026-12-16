@@ -1,6 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
-import com.coding.k8sserver.configs.GpuQuotaHttpsConfiguration;
+import com.coding.k8sserver.configs.GpuQuotaWebhookPeer;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
 import com.coding.k8sserver.services.GpuQuotaAdmissionService;
 import com.coding.k8sserver.services.GpuQuotaWebhookSources;
@@ -16,15 +16,15 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class GpuQuotaWebhookControllerTest {
-    private final GpuQuotaWebhookProperties tls = new GpuQuotaWebhookProperties();
+    private final GpuQuotaWebhookProperties settings = new GpuQuotaWebhookProperties();
     private final GpuQuotaAdmissionService admission = mock(GpuQuotaAdmissionService.class);
-    private final GpuQuotaWebhookController controller = new GpuQuotaWebhookController(new GpuQuotaWebhookSources(tls, null), admission);
+    private final GpuQuotaWebhookController controller = new GpuQuotaWebhookController(new GpuQuotaWebhookSources(settings, null), admission);
 
     private MockHttpServletRequest request(String name, boolean dryRun) throws Exception {
-        tls.setSourceIps(Map.of("west", "192.0.2.10, 192.0.2.11", "east", "192.0.2.12"));
+        settings.setSourceIps(Map.of("west", "192.0.2.10, 192.0.2.11", "east", "192.0.2.12"));
         var http = new MockHttpServletRequest();
-        http.setSecure(true);
-        http.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.10");
+        settings.setBaseUrl("https://gpu.example.org");
+        http.setAttribute(GpuQuotaWebhookPeer.PEER_ADDRESS, "192.0.2.10");
         http.setContent(("""
                 {"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{
                   "uid":"review-uid","kind":{"group":"","version":"v1","kind":"Pod"},
@@ -38,25 +38,23 @@ class GpuQuotaWebhookControllerTest {
         var wrong = request("worker", false);
         assertThat(controller.validate("east", wrong).getStatusCode().value()).isEqualTo(403);
         var spoofed = request("worker", false);
-        spoofed.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.99");
+        spoofed.setAttribute(GpuQuotaWebhookPeer.PEER_ADDRESS, "192.0.2.99");
         spoofed.addHeader("X-Forwarded-For", "192.0.2.10");
         spoofed.addHeader("X-Forwarded-Proto", "https");
         assertThat(controller.validate("west", spoofed).getStatusCode().value()).isEqualTo(403);
-        var insecure = request("worker", false);
-        insecure.setSecure(false);
-        assertThat(controller.validate("west", insecure).getStatusCode().value()).isEqualTo(403);
-        var wrongConnector = request("worker", false);
-        wrongConnector.removeAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS);
-        assertThat(controller.validate("west", wrongConnector).getStatusCode().value()).isEqualTo(403);
+        var missingPeer = request("worker", false);
+        missingPeer.removeAttribute(GpuQuotaWebhookPeer.PEER_ADDRESS);
+        missingPeer.setRemoteAddr("192.0.2.10");
+        assertThat(controller.validate("west", missingPeer).getStatusCode().value()).isEqualTo(403);
         verifyNoInteractions(admission);
     }
 
-    @Test void acceptsBothControlPlaneAddressesWithoutClientCertificates() throws Exception {
+    @Test void acceptsHttpFromBothTrustedAddressesAfterTlsTermination() throws Exception {
         var http = request("ordinary", false);
         when(admission.admit(eq("west"), any())).thenReturn(new AdmissionResponseBuilder().withAllowed(true).build());
         assertThat(controller.validate("west", http).getBody().getResponse().getAllowed()).isTrue();
         http = request("ordinary", false);
-        http.setAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS, "192.0.2.11");
+        http.setAttribute(GpuQuotaWebhookPeer.PEER_ADDRESS, "192.0.2.11");
         assertThat(controller.validate("west", http).getBody().getResponse().getAllowed()).isTrue();
     }
 

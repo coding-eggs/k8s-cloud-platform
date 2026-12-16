@@ -10,13 +10,17 @@ import com.coding.common.models.k8s.dto.*;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.core.GpuQuotaRules;
+import com.coding.k8score.operations.workload.WorkloadOperations;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.controllers.namespace.WorkloadController;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -28,7 +32,8 @@ class WorkloadGpuServiceTest {
     private final KubernetesClientFactory clients = mock();
     private final GpuQuotaManagement quotas = mock();
     private final GpuValidationWorker validations = mock();
-    private final WorkloadGpuService service = new WorkloadGpuService(clients,quotas,validations);
+    private final TenantSchedulingGuard scheduling = mock();
+    private final WorkloadGpuService service = new WorkloadGpuService(clients,quotas,validations,scheduling);
     private final GpuNamespaceQuota.Query query = new GpuNamespaceQuota.Query("cluster","space");
 
     private void observe(String state) {
@@ -97,7 +102,9 @@ class WorkloadGpuServiceTest {
         extra.put("dedicated","future-workload");
         spec.setNodeSelector(extra);
         service.validate(body,"cluster");
+        verifyNoInteractions(scheduling);
         var result = service.preview(body);
+        verify(scheduling).enforce(eq("cluster"), any(PodSpec.class));
         assertThat(result.candidates()).isZero();
         assertThat(result.notes()).anyMatch(n -> n.contains("剩余额度不足"));
         spec.setNodeSelector(Map.of());
@@ -156,7 +163,7 @@ class WorkloadGpuServiceTest {
         doThrow(invalid).when(gpu).validate(any(),eq("cluster"));
         doThrow(invalid).when(gpu).preview(any());
         var mvc = MockMvcBuilders.standaloneSetup(
-                new WorkloadController(mock(KubernetesOperationsFactory.class),access,gpu))
+                new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         for (var path : List.of("/workloads","/workloads/gpu-preview")) {
             mvc.perform(post(path)
@@ -167,10 +174,36 @@ class WorkloadGpuServiceTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void workloadPolicyUsesAuthorizedClusterEvenWhenBodySpecifiesAnotherCluster() {
+        var access = mock(ResourceAccessResolver.class);
+        when(access.resolveNamespacedAccess("tenant", "cluster", "space"))
+                .thenReturn(new ResourceAccessResolver.AccessContext("tenant", false));
+        var factory = mock(KubernetesOperationsFactory.class);
+        var ops = mock(WorkloadOperations.class);
+        when(factory.getWorkloadOperation("cluster", "tenant", false)).thenReturn(ops);
+        when(ops.withSchedulingGuards(any(), any())).thenReturn(ops);
+        var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling);
+        var body = workload(SKU, KEY, BigDecimal.ONE);
+        body.setClusterId("other-cluster");
+        when(ops.create(body)).thenReturn(body);
+        controller.create("tenant", "cluster", body);
+
+        ArgumentCaptor<Consumer<PodSpec>> write = ArgumentCaptor.forClass(Consumer.class);
+        ArgumentCaptor<Consumer<PodSpec>> scale = ArgumentCaptor.forClass(Consumer.class);
+        verify(ops).withSchedulingGuards(write.capture(), scale.capture());
+        var podSpec = new PodSpec();
+        write.getValue().accept(podSpec);
+        scale.getValue().accept(podSpec);
+        verify(scheduling).enforce("cluster", podSpec);
+        verify(scheduling).validateScale("cluster", podSpec);
+    }
+
     @Test void namespaceAccessIsResolvedBeforeClusterReads() {
         var access = mock(ResourceAccessResolver.class);
         var gpu = mock(WorkloadGpuService.class);
-        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class),access,gpu);
+        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class));
         doThrow(new IllegalArgumentException("denied")).when(access).resolveNamespacedAccess("tenant","cluster","space");
         var body = workload(SKU,KEY,BigDecimal.ONE);
         assertThatThrownBy(() -> controller.gpuPreview(body)).hasMessage("denied");

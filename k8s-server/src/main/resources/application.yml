@@ -112,17 +112,15 @@ platform:
     controller-service-account: ${CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT:cert-manager:cert-manager}
   gpu:
     admission:
-      # 两个 PEM 文件都配置时才启用独立的单向 HTTPS 监听，业务 HTTP 不变。
-      https-port: ${GPU_ADMISSION_HTTPS_PORT:8443}
-      tls-cert-file: ${GPU_ADMISSION_TLS_CERT_FILE:}
-      tls-key-file: ${GPU_ADMISSION_TLS_KEY_FILE:}
+      # HTTPS 由入口提供。仅将其公开 CA 写入 Webhook 的 caBundle，供 API Server 校验入口。
       ca-file: ${GPU_ADMISSION_CA_FILE:}
       ca-bundle: ${GPU_ADMISSION_CA_BUNDLE:}
       service-cluster-id: ${GPU_ADMISSION_SERVICE_CLUSTER_ID:}
       service-namespace: ${GPU_ADMISSION_SERVICE_NAMESPACE:}
       service-name: ${GPU_ADMISSION_SERVICE_NAME:k8s-server}
+      backend-port: ${GPU_ADMISSION_BACKEND_PORT:0}
       service-port: ${GPU_ADMISSION_SERVICE_PORT:443}
-      # 其他集群通过 HTTPS URL 回调，独占来源 IP 映射见 README。
+      # 留空时使用管理集群的 Istio HTTPS 专用端口与 Calico 策略。显式直连模式见 README。
       base-url: ${GPU_ADMISSION_BASE_URL:}
   components:
     # S3.6：内置 chart 的根目录（镜像里由 Dockerfile COPY 到 /app/charts）

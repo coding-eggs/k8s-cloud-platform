@@ -400,8 +400,24 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 **集群向导**　向导生成 Kubespray inventory 和操作说明，实际执行由运维端负责。导入后复核主机名、地址、SSH 参数、控制面、etcd 与 worker 角色，避免空角色主机或隐藏的旧角色。切换 etcd 模式后重新核对分组。对照拓扑检查压缩包中的 hosts.yaml、group_vars 和说明文件，避免覆盖已有集群的 inventory。改动生成器后在 platform-web 运行 `npm run test:install-plan`。
 
+### 6.1 租户控制面调度
+
+在「集群管理 → 接入或编辑集群 → 集群画像」设置「允许租户调度到控制面」。管理集群和业务集群默认均关闭。已有库先执行 [V2026_12_16_1](../../platform-data/src/main/resources/db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql)，再发布 `k8s-server`、`platform-api` 和 `platform-web`。只有具备集群管理权限的用户能更改开关。开启时须确认控制面资源占用和源 IP 共用风险，开启后仍由 Kubernetes 根据污点和调度规则选择节点。
+
+- 用纯租户账号验收。带平台权限的账号即使切到租户视图也保留平台身份。
+- 关闭时，提交控制面容忍、空键 `Exists` 通配容忍、控制面角色选择器或将工作负载固定到控制面节点，应收到拒绝提示。普通业务及 GPU 污点容忍仍可使用。
+- 普通租户提交工作负载、发布应用或运行应用初始化 Job 后，核对每个必选节点亲和性分支均要求 `node-role.kubernetes.io/control-plane` 和 `node-role.kubernetes.io/master` 不存在。即使控制面没有污点，只要具备标准角色标签，也会被排除。业务集群应核实所有控制面节点都带有相应角色标签。
+- 切换开关不会改写已有模板、驱逐 Pod 或设置节点污点。关闭后，旧工作负载扩容时若提示缺少排除条件，先重新保存。旧发布清单需要重新生成。开启后已有模板内的排除条件仍然有效。
+- 限制作用于平台的租户应用与工作负载入口。直接通过 Kubernetes API 写入、自建控制器和已有控制器自行补副本不经过此检查。若租户持有集群凭据，还应在集群内配置对应的准入策略。
+
 ## 7. 网络资源核对
 
 - Calico 地址池、保留地址和 BGP 配置属于集群资源。IPAM 使用情况从块及分配信息派生，核对地址池 CIDR、块归属、已分配地址和保留范围。派生视图只能作为查询依据，不能把瞬时空闲地址当成预留结果。
 - Gateway API 按资源种类检查已安装的 CRD 和[版本支持](../resource-version-handling.md)。某一类型缺失时仍应能浏览其他类型。编辑时保留多条父引用，区分省略 kind 的 Gateway、空 group 的 Service 和跨集群 ServiceImport。
 - `sectionName` 对 Gateway 表示监听器名，对 Service 表示端口名，`port` 单独记录。保存后回读 YAML，核对引用、匹配条件、后端及未建模的过滤器。用实际转发和未匹配请求分别验证，详情见[前端回归指南](frontend-regression.md)。
+
+### 7.1 验证 Istio 入口的来源 IP
+
+从两个已知地址向同一入口发送带不同标记的普通 GET 请求，客户端记录本地源地址，不预设转发头。对照网关访问日志与后端日志中的请求标记、对端地址和 `X-Forwarded-For`。若两个客户端均显示为同一个入口地址，该链路不能靠这个地址区分来源。还要用目标集群实际回调路径验证，控制面节点独占也不能证明请求由特定进程发出。
+
+检查入口 Service 的 `externalTrafficPolicy` 和网关 Pod 的分布。[Kubernetes NodePort](https://kubernetes.io/docs/tutorials/services/source-ip/#source-ip-for-services-with-type-nodeport) 使用 `Cluster` 时可能改写源地址。若需验证 `Local`，优先在单独的测试 Service 上验证。没有本地网关端点的节点无法通过该入口转发。涉及上游代理时，按 [Istio 入口来源地址说明](https://istio.io/latest/docs/tasks/security/authorization/authz-ingress/) 核对信任的代理链。

@@ -247,8 +247,9 @@ kubectl delete namespace admission-lab admission-lab-system --ignore-not-found
 
 | 场景 | 请求路径 | 适合条件 | 需要承担的依赖 |
 |---|---|---|---|
-| 管理集群，当前 GPU 实现 | 本地 API Server → k8s-server Service → 中心账本 | `service-cluster-id` 指定本集群，Service 转发到准入端口 | 依赖本地网络、平台和数据库 |
-| 外部集群，当前 GPU 实现 | 外部 API Server → 平台 HTTPS 回调 → 中心账本 | 各控制面能访问统一的 `base-url`，且可区分各集群的来源 IP | 还依赖跨集群回调链路 |
+| 管理集群，当前 GPU 实现 | 本地 API Server → HTTPS 入口 Service → k8s-server → 中心账本 | `service-cluster-id` 指定本集群，Service 指向 TLS 入口 | 依赖本地网络、平台和数据库 |
+| GPU 自动管理入口 | API Server → 管理集群 Calico 和 Istio → k8s-server | 每个集群独占网关端口，复用平台域名证书 | 要求入口收到可信控制面地址，且所有节点已覆盖自动主机端点 |
+| 外部集群，显式指定入口 | 外部 API Server → HTTPS 入口 → k8s-server → 中心账本 | 各控制面能访问统一的 `base-url`，且可区分各集群的来源 IP | 还依赖跨集群回调链路 |
 | 每集群一个转发组件，讨论方案 | 本地 Service → 平台配额服务 | 需要本地入口，但愿意保留中心账本 | 业务集群仍需实时访问平台 |
 | 每集群自治，讨论方案 | 本地 Service → 本地控制器及配额资源 | 跨集群链路不稳定，要求在平台离线时继续执行已有配额 | 需额外设计配额一致性、故障恢复、控制器升级和状态同步 |
 
@@ -270,7 +271,7 @@ clientConfig:
 ```yaml
 # 集中式示意，实际项目按平台登记的集群 ID 生成路径
 clientConfig:
-  url: https://gpu-admission.example.org:8443/admission/gpu/cluster-a
+  url: https://gpu-admission.example.org/admission/gpu/cluster-a
   # 使用私有 CA 时还要填写 caBundle
 ```
 
@@ -278,15 +279,19 @@ clientConfig:
 
 ### 项目怎样保护 GPU 配额回调
 
-`k8s-server` 的业务接口继续使用 8080。配置 `tls-cert-file` 和 `tls-key-file` 后，GPU 回调使用独立的 Tomcat HTTPS 端口，默认 8443。API Server 校验服务端证书，无需客户端证书，也无需修改 kube-apiserver 配置。以下属性都位于 `platform.gpu.admission` 下。
+使用默认的[自动管理入口](../calico-gpu-admission.md)时，平台会在启用准入时分配专用端口、创建 Calico preDNAT 策略和 Istio 路由。入口按端口区分集群，后端同时检查网关就绪端点、随机回调路径及独立的网关标记。回调标识不应出现在截图和日志中。
+
+#### 显式指定入口时的配置
+
+部署方维护 HTTPS 入口，限制访问来源，只将 `POST /admission/gpu/{clusterId}` 转发到 `k8s-server` 的 HTTP 端口（默认 8080）。普通业务网关应禁止对外开放该路径。API Server 校验入口的服务端证书。以下属性位于 `platform.gpu.admission` 下。
 
 | 检查项 | 配置与行为 |
 |---|---|
-| 服务端证书 | [Kubernetes 对 Service 回调的要求](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)是 SAN 包含 `<service>.<namespace>.svc`。使用 URL 时证书还须覆盖对应的域名或 IP。私有 CA 可通过 `ca-bundle` 或 `ca-file` 提供，平台注册时写入 `caBundle` |
-| 管理集群的请求来源 | 优先按集群 ID 配置 `source-ips`。未显式指定时，读取 `default` 命名空间下 `kubernetes` Service 的 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)，使用就绪的控制面地址 |
-| 外部集群的请求来源 | 在 `source-ips.<集群ID>` 登记该集群控制面独占的出口 IP，多地址用英文逗号分隔，覆盖所有 API Server。平台按请求对应的集群核对实际 TCP 对端，不采信转发头 |
+| 入口证书 | [Kubernetes 对 Service 回调的要求](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)是 SAN 包含 `<service>.<namespace>.svc`。使用 URL 时证书还须覆盖对应的域名或 IP。私有 CA 可通过 `ca-bundle` 或 `ca-file` 提供，平台注册时写入 `caBundle` |
+| 管理集群的请求来源 | 优先按集群 ID 配置 `source-ips`。未显式指定时，读取 `default` 命名空间下 `kubernetes` Service 的 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)，使用就绪的控制面地址。仅在入口保留这些源地址时适用 |
+| 外部集群的请求来源 | 在 `source-ips.<集群ID>` 登记后端实际看到的该集群独占出口 IP，多地址用英文逗号分隔，覆盖所有 API Server。平台按请求对应的集群核对实际 TCP 对端，不采信转发头 |
 
-**来源 IP 校验依赖可信网络隔离，无法像客户端证书一样提供密码学身份证明。** 链路须保留可信源地址。共享 NAT、共享代理或能让普通工作负载使用同一出口的网络都不适用。不要把共享出口加入允许列表。路径中的集群 ID 和请求里的 `userInfo` 也不能证明请求来源。
+**来源 IP 校验依赖可信网络隔离，无法像客户端证书一样提供密码学身份证明。** 入口若改写源地址，须为每个集群提供独占且受限的出口。共享 NAT、共享代理或能让普通工作负载使用同一出口的网络都不适用。不要把共享出口加入允许列表。路径中的集群 ID 和请求里的 `userInfo` 也不能证明请求来源。
 
 ## 5. 沿源码走一遍平台的 GPU 准入
 
@@ -323,7 +328,7 @@ kubectl config current-context
 NS=your-namespace
 kubectl get validatingwebhookconfigurations -l app.kubernetes.io/managed-by=platform-gpu-quota
 NS_UID=$(kubectl get namespace "$NS" -o jsonpath='{.metadata.uid}')
-kubectl get validatingwebhookconfiguration "platform-gpu-quota.$NS_UID" -o yaml
+kubectl get validatingwebhookconfiguration "platform-gpu-quota.$NS_UID" -o custom-columns='NAME:.metadata.name,FAILURE:.webhooks[0].failurePolicy'
 kubectl -n "$NS" get events --field-selector reason=FailedCreate
 kubectl -n "$NS" get events --field-selector reason=FailedScheduling
 ```
@@ -345,14 +350,14 @@ kubectl -n "$NS" get events --field-selector reason=FailedScheduling
 
 ### 检查 GPU 回调链路
 
-1. 对照 [项目部署说明](../../../k8s-server/README.md#gpu-分规格准入部署)，确认 `clientConfig` 指向正确集群的 HTTPS 入口，Service 的目标端口为准入端口。业务端口不提供回调。
+1. 对照 [项目部署说明](../../../k8s-server/README.md#gpu-分规格准入部署)，确认 `clientConfig` 指向实际终止 TLS 的入口，核对其到 k8s-server 的 HTTP 回调路径和端口。
 2. 管理集群自动发现来源时，可用下列只读命令查看候选地址，核对就绪条件、实际对端和网络隔离。限制非受信用户修改 `default` 下的 EndpointSlice。外部集群则核对 `platform.gpu.admission.source-ips.<集群ID>`。不要用 `X-Forwarded-For` 补齐被代理改写的地址。
 
    ```bash
    kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o yaml
    ```
 
-3. 轮换服务端证书后滚动重启回调副本。若签发 CA 也变化，先让各受管命名空间的 Webhook 信任新旧 CA，再切换证书。逐台控制面验证第 5 节的 dry-run 挑战，通过后再撤下旧 CA。
+3. 轮换入口证书后确认入口已加载新证书。若签发 CA 也变化，先让各受管命名空间的 Webhook 信任新旧 CA，再切换证书。逐台控制面验证第 5 节的 dry-run 挑战，通过后再撤下旧 CA。
 
 ### 上线前自查
 

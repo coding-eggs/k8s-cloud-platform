@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.image.ImageMirroring;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
@@ -85,13 +86,21 @@ public class ClusterComponentService {
         return cache.get(KEY_PREFIX + clusterId, TTL, LIST_TYPE, () -> probe(clusterId));
     }
 
-    /** Only the platform component panel reads cluster-wide GPU node and Helm ownership evidence. */
+    /** 仅管理员组件页需要的实时配置和归属信息，不能改动共享探测缓存。 */
     public List<ComponentStatusDTO> adminStatus(String clusterId) {
         var rows = new ArrayList<>(status(clusterId));
         for (int i = 0; i < rows.size(); i++) {
-            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(rows.get(i).getCode())) continue;
+            var row = rows.get(i);
+            if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
+                var calico = new ComponentStatusDTO();
+                org.springframework.beans.BeanUtils.copyProperties(row, calico);
+                calico.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
+                rows.set(i, calico);
+                continue;
+            }
+            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) continue;
             var gpu = new ComponentStatusDTO();
-            org.springframework.beans.BeanUtils.copyProperties(rows.get(i), gpu);
+            org.springframework.beans.BeanUtils.copyProperties(row, gpu);
             try {
                 GpuComponent.project(gpu, client.gpuPreflight(clusterId));
             } catch (RuntimeException unavailable) {
@@ -101,6 +110,16 @@ public class ClusterComponentService {
             rows.set(i, gpu);
         }
         return rows;
+    }
+
+    private CalicoHostEndpointStatusDTO readCalicoHostEndpoint(String clusterId) {
+        try {
+            var live = client.calicoHostEndpoint(clusterId);
+            if (live != null) return live;
+        } catch (RuntimeException unavailable) {
+            log.warn("无法读取 Calico HostEndpoint，集群 {}: {}", clusterId, unavailable.getMessage());
+        }
+        return new CalicoHostEndpointStatusDTO(null, false, "无法读取 HostEndpoint 当前配置，请重新探测后再修改", null);
     }
 
     /**
@@ -170,6 +189,12 @@ public class ClusterComponentService {
      */
     public void refresh(String clusterId) {
         cache.setMany(Map.of(KEY_PREFIX + clusterId, probe(clusterId)), TTL);
+        // 即使没有组件状态缓存失效，控制面地址也可能已变更。只核对本集群相关的活动入口。
+        try {
+            client.refreshGpuAdmission(clusterId);
+        } catch (RuntimeException e) {
+            log.warn("集群 {} 的 GPU 入口同步延后到下一轮对账", clusterId);
+        }
     }
 
     // ---------- 派生 ----------
@@ -296,6 +321,9 @@ public class ClusterComponentService {
         }
         if (s.isSeaweedStorage()) {
             s.setSeaweedCurrent(seaweedOf(platform));
+        }
+        if ("istio".equals(s.getCode())) {
+            s.setIstioHttpsCurrent(ComponentInstallService.istioHttpsOf(platform));
         }
         if (s.isHarborRegistry()) {
             s.setHarborCurrent(harborOf(platform));

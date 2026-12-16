@@ -85,6 +85,7 @@ const FIELD_LABEL: Record<string, string> = {
   persistenceEnabled: '持久化', storageSize: '存储大小', storageClass: '存储类', mountPath: '挂载路径',
   autoscalingEnabled: '自动扩缩', minReplicas: '最小副本', maxReplicas: '最大副本', targetCpu: '目标 CPU',
   probeEnabled: '健康探针', probePath: '探针路径', metricsEnabled: '指标采集', metricsPath: '指标路径', expose: '对外暴露', nodePort: 'NodePort 端口',
+  gatewayPathPrefix: '网关路径前缀',
   targetMemory: '目标内存', otel: '可观测',
   // 调度与挂载（2026-11-09）
   nodeSelector: '节点选择', tolerations: '容忍', affinity: '亲和性', volumes: '卷', volumeMounts: '挂载点',
@@ -182,8 +183,9 @@ export function diffDependencies(live: AppRelease['snapshot'], target: AppReleas
   return out
 }
 
-/** 服务协议（同后端 AppServiceDesired.serviceProtocol）：网关 TCP 暴露 → TCP；否则 TCP 探针 → TCP；否则 HTTP */
+/** 服务协议（同后端 AppServiceDesired.serviceProtocol）：网关 HTTPS 解密后使用 HTTP，网关 TCP 或其他方式的 TCP 探针使用 TCP */
 export function serviceProtocol(d?: { expose?: unknown; probeType?: unknown } | null): 'HTTP' | 'TCP' {
+  if (d?.expose === 'gateway-https') return 'HTTP'
   if (d?.expose === 'gateway-tcp') return 'TCP'
   return d?.probeType === 'tcp' ? 'TCP' : 'HTTP'
 }

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
@@ -29,6 +30,7 @@ import com.coding.platformapi.models.CalicoInstallRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EsConfig;
 import com.coding.platformapi.models.HarborInstallRequest;
+import com.coding.platformapi.models.IstioHttpsInstallRequest;
 import com.coding.platformapi.models.OtelInstallRequest;
 import com.coding.platformapi.models.SecretRef;
 import com.coding.platformapi.models.SeaweedInstallRequest;
@@ -142,6 +144,7 @@ public class ComponentInstallService {
     private final K8sClient k8s;
     /** 应用端口池：缩小池子前查「新范围之外还在用的端口」 */
     private final IngressPortService ingressPorts;
+    private final IngressListenerSync ingressListeners;
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -183,6 +186,8 @@ public class ComponentInstallService {
         // 告警回调地址 / Thanos Receive：表单值 > 上次提交里记的值 > 平台配置。
         // platformAlerting / thanosRemoteWrite 的组件没有地址就直接拒（别装完才失败）
         Map<String, Object> previousPlatform = platformInputsOf(baseline);
+        // 失败记录只用于预填。未提交时仅继承已生效的 HTTPS 设置，不能意外激活失败的证书配置。
+        IstioHttps istioHttps = resolveIstioHttps(req, last == null ? null : istioHttpsOf(previousPlatform));
         String alertWebhookUrl = resolveAlertWebhookUrl(
                 req.getAlertWebhookUrl(), asString(previousPlatform.get("alertWebhookUrl")));
         if (recipe.platformAlerting() && (alertWebhookUrl == null || alertWebhookUrl.isBlank())) {
@@ -264,6 +269,10 @@ public class ComponentInstallService {
                     "该组件不是平台安装的，平台不接管（只升级平台自己装的 release）");
         }
 
+        if (calico != null && calico.getHostEndpointAutoCreate() != null) {
+            validateCalicoHostEndpoint(req.getClusterId(), action, calico);
+        }
+
         // spec §3.3：升级复用上次成功操作里的 values（本次显式传入的字段覆盖它）
         Map<String, Object> editable = gpu ? GpuComponent.inputs(preflight, req.getEditableValues(), baseline != null)
                 : req.getEditableValues();
@@ -330,7 +339,7 @@ public class ComponentInstallService {
         op.setReleaseNames(JSON.writeValueAsString(
                 effective.stream().map(ReleaseSpec::releaseName).distinct().toList()));
         var snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
-                        tektonProfile, otel, seaweed, harbor, imageSource);
+                        tektonProfile, otel, seaweed, harbor, istioHttps.settings(), imageSource);
         if (gpu) snapshot.put("__gpuPreflight", preflight);
         op.setValuesSnapshot(JSON.writeValueAsString(snapshot));
         op.setStatus(PENDING);
@@ -349,8 +358,8 @@ public class ComponentInstallService {
         String authorization = K8sServerGateway.currentAuthorization();
         executor.submit(() -> K8sServerGateway.runAs(authorization,
                 () -> run(id, req.getClusterId(), req.getComponentCode(), op.getAction(),
-                        List.copyOf(releasesToApply), recipe.platformAlerting(), alertWebhookUrl, thanos, otel,
-                        seaweed, harbor,
+                        List.copyOf(releasesToApply), recipe.platformAlerting(), alertWebhookUrl, thanos, calico, otel,
+                        seaweed, harbor, istioHttps,
                         resolvedOtel == null ? null : resolvedOtel.tempoPlatform(),
                         imageRegistryOfThisInstall)));
         return id;
@@ -763,6 +772,7 @@ public class ComponentInstallService {
                                                                   OtelInstallRequest otel,
                                                                   SeaweedInstallRequest seaweed,
                                                                   HarborInstallRequest harbor,
+                                                                  AppGatewayHttps.Settings istioHttps,
                                                                   com.coding.platformapi.images.ImageSource imageSource) {
         Map<String, Object> snapshot = snapshotOf(releases);
         Map<String, Object> platform = new LinkedHashMap<>();
@@ -834,6 +844,9 @@ public class ComponentInstallService {
             h.put("noProxy", harbor.getNoProxy());
             platform.put("harbor", h);
         }
+        if (istioHttps != null) {
+            platform.put("istioHttps", Map.of("hostname", istioHttps.hostname(), "secretName", istioHttps.secretName()));
+        }
         // 镜像来源每次都记：切回官方时表单要回填，排障时也要知道这次装的是哪边
         platform.put("imageSource", imageSource.name());
         if (!platform.isEmpty()) {
@@ -852,6 +865,59 @@ public class ComponentInstallService {
 
     private static String asString(Object value) {
         return value instanceof String s ? s : null;
+    }
+
+    /** 只读取非敏感的两个字段，旧快照没有该配置时保持原有 HTTP / TCP 安装路径。 */
+    static AppGatewayHttps.Settings istioHttpsOf(Map<String, Object> platform) {
+        if (!(platform.get("istioHttps") instanceof Map<?, ?> m)) {
+            return null;
+        }
+        try {
+            return new AppGatewayHttps.Settings(asString(m.get("hostname")), asString(m.get("secretName")));
+        } catch (IllegalArgumentException invalidSnapshot) {
+            return null;
+        }
+    }
+
+    /** requested 仅供异步安装下发证书，快照与 Helm 都不得接收它。 */
+    private record IstioHttps(AppGatewayHttps.Settings settings, IstioHttpsInstallRequest requested, boolean changed) {}
+
+    private IstioHttps resolveIstioHttps(ComponentApplyRequest req, AppGatewayHttps.Settings previous) {
+        IstioHttpsInstallRequest input = req.getIstioHttps();
+        if (!"istio".equals(req.getComponentCode())) {
+            if (input != null) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "只有 Istio 组件可以配置应用网关 HTTPS");
+            }
+            return new IstioHttps(null, null, false);
+        }
+        if (input == null) {
+            return new IstioHttps(previous, null, false);
+        }
+        AppGatewayHttps.Settings fallback = previous == null ? AppGatewayHttps.DEFAULTS : previous;
+        AppGatewayHttps.Settings settings;
+        try {
+            settings = new AppGatewayHttps.Settings(
+                    input.getHostname() == null ? fallback.hostname() : input.getHostname(),
+                    input.getSecretName() == null ? fallback.secretName() : input.getSecretName());
+        } catch (IllegalArgumentException invalidName) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, invalidName.getMessage());
+        }
+        if (!settings.hostname().equals(fallback.hostname()) && clusterService.hostsGpuAdmission(req.getClusterId())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "GPU 准入回调正在使用当前 Istio HTTPS 域名，请先停用相关命名空间的 GPU 准入。原域名可直接续签证书");
+        }
+        boolean upload = !isBlank(input.getTlsCert());
+        boolean hasKey = !isBlank(input.getTlsKey());
+        if (upload != hasKey) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "网关 HTTPS 证书和私钥必须同时提供或同时留空");
+        }
+        if (upload && !AppGatewayHttps.DEFAULTS.secretName().equals(settings.secretName())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "只允许导入到专用 Secret " + AppGatewayHttps.DEFAULTS.secretName() + "，其他 Secret 请直接引用");
+        }
+        var requested = new IstioHttpsInstallRequest(settings.hostname(), settings.secretName(),
+                upload ? input.getTlsCert() : null, upload ? input.getTlsKey() : null);
+        return new IstioHttps(settings, requested, !settings.equals(previous));
     }
 
     // ==================== OTel 参数解析 / 快照（批次一） ====================
@@ -1273,6 +1339,11 @@ public class ComponentInstallService {
     private CalicoInstallRequest resolveCalicoInstall(CalicoInstallRequest requested, Object previous) {
         Map<String, Object> prev = previous instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
         CalicoInstallRequest out = new CalicoInstallRequest();
+        // 开关只取本次提交。网络参数可沿用上次安装值，不能从快照重放控制器配置。
+        if (requested != null && requested.getHostEndpointAutoCreate() != null) {
+            out.setHostEndpointAutoCreate(requested.getHostEndpointAutoCreate());
+            out.setHostEndpointResourceVersion(requested.getHostEndpointResourceVersion());
+        }
         out.setPodCidr(firstNonBlank(
                 requested == null ? null : requested.getPodCidr(), asString(prev.get("podCidr"))));
         out.setEncapsulation(firstNonBlank(
@@ -1289,6 +1360,31 @@ public class ComponentInstallService {
                             + "（可选 IPIP / VXLAN / IPIPCrossSubnet / VXLANCrossSubnet / None）");
         }
         return out;
+    }
+
+    /** 在启动异步升级前提示过期或只读配置，实际写入仍由 k8s-server 校验资源版本。 */
+    private void validateCalicoHostEndpoint(String clusterId, String action, CalicoInstallRequest calico) {
+        if (Boolean.FALSE.equals(calico.getHostEndpointAutoCreate()) && clusterService.hostsGpuAdmission(clusterId)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "GPU 准入回调依赖 Calico 自动创建的 HostEndpoint，请先停用相关命名空间的 GPU 准入，再关闭自动创建");
+        }
+        if ("INSTALL".equals(action)) {
+            calico.setHostEndpointResourceVersion(null);
+            return;
+        }
+        if (!"UPGRADE".equals(action) || isBlank(calico.getHostEndpointResourceVersion())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "修改 HostEndpoint 需要当前配置版本，请重新探测 Calico 后再提交");
+        }
+        var live = client.calicoHostEndpoint(clusterId);
+        if (live == null || !live.editable() || live.enabled() == null) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    live != null && !isBlank(live.reason()) ? live.reason() : "无法确认 HostEndpoint 配置可修改，请重新探测 Calico");
+        }
+        if (!calico.getHostEndpointResourceVersion().equals(live.resourceVersion())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "HostEndpoint 配置已变化，请重新探测 Calico 后再提交");
+        }
     }
 
     private static boolean isBlank(String value) {
@@ -2048,8 +2144,8 @@ public class ComponentInstallService {
 
     private void run(Long id, String clusterId, String componentCode, String action,
                      List<ReleaseSpec> releases, boolean platformAlerting, String alertWebhookUrl,
-                     ThanosInstallRequest thanos, OtelInstallRequest otel,
-                     SeaweedInstallRequest seaweed, HarborInstallRequest harbor,
+                     ThanosInstallRequest thanos, CalicoInstallRequest calico, OtelInstallRequest otel,
+                     SeaweedInstallRequest seaweed, HarborInstallRequest harbor, IstioHttps istioHttps,
                      TempoPlatformStorage tempoPlatform,
                      com.coding.platformapi.images.ImageRegistry registry) {
         com.coding.platformapi.images.ImageRegistry registryForRun = registry;
@@ -2119,7 +2215,7 @@ public class ComponentInstallService {
                 }
             }
             ComponentInstallResultDTO result =
-                    client.applyComponent(clusterId, componentCode, action, toDtos(releases, registryForRun));
+                    client.applyComponent(clusterId, componentCode, action, toDtos(releases, registryForRun, calico));
             // 告警联动在写 SUCCESS 之前做：失败则整条操作记 FAILED（消息里说明组件本身已装好）
             if (result.isSuccess() && platformAlerting) {
                 try {
@@ -2142,19 +2238,7 @@ public class ComponentInstallService {
             // 对外入口 Gateway：组件负责建 CR 并把 addresses 绑到承载它的 Service。
             // 必须排在 Telemetry 之前 —— Telemetry 的 targetRefs 指向这个 Gateway。
             if (result.isSuccess() && "istio".equals(componentCode)) {
-                try {
-                    List<GatewayListenerDTO> listeners = externalGatewayListeners(releases);
-                    if (listeners.isEmpty()
-                            || !client.ensureExternalGateway(clusterId, "istio-system",
-                                    "external-gateway", "external-gateway", listeners,
-                                    allowedListenerLabels(releases))) {
-                        log.info("集群 {} 的 Gateway API CRD 未就绪或端口表没有可监听的端口，跳过 external-gateway CR",
-                                clusterId);
-                    }
-                } catch (Exception e) {
-                    log.warn("组件 {} 安装成功但 external-gateway CR 下发失败（不影响操作结果）: {}",
-                            id, e.getMessage());
-                }
+                applyIstioGateway(clusterId, releases, istioHttps);
             }
             // 网格 tracing：ingress 的 Telemetry。谁后装谁补建；Gateway/CRD 缺失时服务端返回 false
             if (result.isSuccess() && ("otel-operator".equals(componentCode) || "istio".equals(componentCode))) {
@@ -2270,6 +2354,51 @@ public class ComponentInstallService {
         }
     }
 
+    private void applyIstioGateway(String clusterId, List<ReleaseSpec> releases, IstioHttps https) {
+        if (https.requested() != null) {
+            try {
+                client.applyIstioHttps(clusterId, https.settings(),
+                        https.requested().getTlsCert(), https.requested().getTlsKey());
+            } catch (RuntimeException failure) {
+                // 错误响应可能夹带证书内容。异步操作只记录固定提示，不保留原始异常链。
+                throw new IllegalStateException("Istio 已安装，但网关 HTTPS 证书检查或导入失败，请核对域名、Secret 与证书和私钥");
+            }
+        }
+        try {
+            List<GatewayListenerDTO> listeners = externalGatewayListeners(releases);
+            boolean applied = !listeners.isEmpty() && (https.settings() == null
+                    ? client.ensureExternalGateway(clusterId, "istio-system", "external-gateway", "external-gateway",
+                            listeners, allowedListenerLabels(releases))
+                    : client.ensureExternalGateway(clusterId, "istio-system", "external-gateway", "external-gateway",
+                            listeners, allowedListenerLabels(releases), https.settings()));
+            if (!applied) {
+                throw new IllegalStateException("Gateway API CRD 未就绪或端口表没有可监听的端口");
+            }
+        } catch (RuntimeException failure) {
+            if (https.settings() != null) {
+                throw new IllegalStateException("Istio 已安装，但 external-gateway HTTPS 配置下发失败，请核对 Gateway API 和端口表");
+            }
+            log.warn("集群 {} 的 Istio 已安装，但 external-gateway CR 下发失败（不影响操作结果）: {}",
+                    clusterId, failure.getMessage());
+        }
+        if (https.changed()) {
+            int failed = 0;
+            for (String ns : ingressPorts.httpsNamespaces(clusterId)) {
+                try {
+                    ingressListeners.sync(clusterId, ns);
+                } catch (RuntimeException failure) {
+                    // 某个命名空间失败不应阻塞其他命名空间换证，也不把上游错误正文写入操作记录。
+                    failed++;
+                    log.warn("集群 {} 命名空间 {} 更新 HTTPS ListenerSet 失败", clusterId, ns);
+                }
+            }
+            if (failed > 0) {
+                throw new IllegalStateException("网关 HTTPS 配置已写入，但有 " + failed
+                        + " 个命名空间的 ListenerSet 同步失败，请重试本次 Istio 操作");
+            }
+        }
+    }
+
     /**
      * 下发平台告警联动（Secret + AlertmanagerConfig）。
      *
@@ -2333,7 +2462,7 @@ public class ComponentInstallService {
     }
 
     private static List<ReleaseInstallSpecDTO> toDtos(
-            List<ReleaseSpec> releases, com.coding.platformapi.images.ImageRegistry registry) {
+            List<ReleaseSpec> releases, com.coding.platformapi.images.ImageRegistry registry, CalicoInstallRequest calico) {
         List<ReleaseInstallSpecDTO> out = new ArrayList<>();
         for (ReleaseSpec r : releases) {
             ReleaseInstallSpecDTO dto = new ReleaseInstallSpecDTO();
@@ -2343,6 +2472,10 @@ public class ComponentInstallService {
             dto.setChartVersion(r.chartVersion());
             // null = 普通 Helm release；SERVER_SIDE_APPLY = 渲染后直接落盘（超大 chart，见 ReleaseSpec）
             dto.setApplyMode(r.applyMode());
+            if ("tigera-operator".equals(r.chartCode()) && calico != null && calico.getHostEndpointAutoCreate() != null) {
+                dto.setCalicoHostEndpointAutoCreate(calico.getHostEndpointAutoCreate());
+                dto.setCalicoHostEndpointResourceVersion(calico.getHostEndpointResourceVersion());
+            }
             // 端口表里的 listener/tlsSecret 是平台生成 Gateway CR 用的，不能进 Helm 的 Service values
             // 应用端口池先展开成 Service 端口（并删掉只给平台用的 platform 键），再裁 listener 字段
             dto.setValues("istio-gateway".equals(r.chartCode())

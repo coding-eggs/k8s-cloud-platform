@@ -19,6 +19,11 @@ spec:
         - headers:
             - name: {{ $c.headerName | quote }}
               value: {{ $c.headerValue | quote }}
+          {{- with .Values.workload.route.pathPrefix }}
+          path:
+            type: PathPrefix
+            value: {{ . | quote }}
+          {{- end }}
       backendRefs:
         - name: {{ $c.service | quote }}
           port: {{ .Values.workload.route.port }}
@@ -32,4 +37,10 @@ spec:
           port: {{ .Values.workload.route.port }}
           weight: {{ $c.weight }}
           {{- end }}
+      {{- with .Values.workload.route.pathPrefix }}
+      matches:
+        - path:
+            type: PathPrefix
+            value: {{ . | quote }}
+      {{- end }}
 {{- end }}

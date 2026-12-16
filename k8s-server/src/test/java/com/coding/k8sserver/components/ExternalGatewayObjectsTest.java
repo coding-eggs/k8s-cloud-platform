@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
@@ -116,5 +117,21 @@ class ExternalGatewayObjectsTest {
         GenericKubernetesResource without = ExternalGatewayObjects.buildWithSpecs("istio-system",
                 "external-gateway", "external-gateway", List.of(), null);
         assertThat(specOf(without)).doesNotContainKey("allowedListeners");
+    }
+
+    @Test
+    void applicationHttpsUsesGatewayMetadataAndRejectsIncompleteSettings() {
+        var gateway = ExternalGatewayObjects.build("istio-system", "external-gateway", "external-gateway",
+                List.of(listener("http", 80, "HTTP", null)));
+        assertThat(ExternalGatewayObjects.applicationHttps(gateway)).isEqualTo(AppGatewayHttps.DEFAULTS);
+        var custom = new AppGatewayHttps.Settings("API.demo.test", "demo-tls");
+        ExternalGatewayObjects.setApplicationHttps(gateway, custom);
+        assertThat(gateway.getMetadata().getAnnotations())
+                .containsEntry("platform.coding/ingress-https-hostname", "api.demo.test")
+                .containsEntry("platform.coding/ingress-https-secret", "demo-tls");
+        assertThat(ExternalGatewayObjects.applicationHttps(gateway)).isEqualTo(custom);
+        gateway.getMetadata().getAnnotations().remove("platform.coding/ingress-https-secret");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ExternalGatewayObjects.applicationHttps(gateway))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

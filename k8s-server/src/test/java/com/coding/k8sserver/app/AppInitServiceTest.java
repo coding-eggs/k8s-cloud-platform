@@ -2,6 +2,8 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import com.sun.net.httpserver.HttpServer;
@@ -30,7 +32,8 @@ import static org.mockito.Mockito.*;
 class AppInitServiceTest {
     private final ManifestApplier manifests = mock();
     private final KubernetesClientFactory clients = mock();
-    private final AppInitService service = new AppInitService(manifests, clients);
+    private final AppInitService service = new AppInitService(manifests, clients,
+            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients));
     private final AppInitRequestDTO req = new AppInitRequestDTO();
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;
@@ -97,6 +100,12 @@ class AppInitServiceTest {
         assertThat(result.getLogTail()).isEqualTo("result");
         assertThat(calls).startsWith("POST jobs", "POST configmaps", "PATCH jobs/demo-init");
         assertThat(job.getSpec().getSuspend()).isTrue();
+        var required = job.getSpec().getTemplate().getSpec().getAffinity().getNodeAffinity()
+                .getRequiredDuringSchedulingIgnoredDuringExecution();
+        assertThat(required.getNodeSelectorTerms()).singleElement().satisfies(term ->
+                assertThat(term.getMatchExpressions()).filteredOn(r -> "DoesNotExist".equals(r.getOperator()))
+                        .extracting(r -> r.getKey()).contains("node-role.kubernetes.io/control-plane",
+                                "node-role.kubernetes.io/master"));
         assertThat(activation).contains("/metadata/uid", "job-uid", "/spec/suspend", "false");
         assertThat(config.getMetadata().getOwnerReferences()).singleElement().satisfies(owner -> {
             assertThat(owner.getUid()).isEqualTo("job-uid");

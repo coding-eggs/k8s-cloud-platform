@@ -555,6 +555,14 @@ public final class AuditAction {
     public static final String PROMETHEUSRULE_DELETE = "prometheusrule:delete";
 
 
+    // ---- Calico 主机安全 ----
+    public static final String GLOBAL_NETWORK_POLICY_CREATE = "globalnetworkpolicy:create";
+    public static final String GLOBAL_NETWORK_POLICY_UPDATE = "globalnetworkpolicy:update";
+    public static final String GLOBAL_NETWORK_POLICY_DELETE = "globalnetworkpolicy:delete";
+    public static final String HOST_ENDPOINT_CREATE = "hostendpoint:create";
+    public static final String HOST_ENDPOINT_UPDATE = "hostendpoint:update";
+    public static final String HOST_ENDPOINT_DELETE = "hostendpoint:delete";
+
     // ---- Calico IPPool ----
     public static final String IPPOOL_CREATE = "ippool:create";
 

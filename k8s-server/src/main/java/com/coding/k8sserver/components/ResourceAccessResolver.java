@@ -60,6 +60,12 @@ public class ResourceAccessResolver {
     public record AccessContext(String tenantId, boolean adminMode) {
     }
 
+    /** 权限由签名身份和目标集群配置决定，不采用前端传来的租户字段作为豁免依据。 */
+    public boolean allowsControlPlaneScheduling(String clusterId) {
+        return isPlatformSide(SecurityContextHolder.getContext().getAuthentication())
+                || Boolean.TRUE.equals(k8sClusterMapper.selectAllowTenantControlPlaneScheduling(clusterId));
+    }
+
     /**
      * 命名空间域访问解析（REST）：身份取自当前 SecurityContext + 分配表边界校验，返回生效上下文
      */

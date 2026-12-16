@@ -2,11 +2,16 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IngressListenerDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sAppClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,15 +36,38 @@ public class IngressListenerSync {
     private final IngressPortService ports;
     private final K8sAppClient client;
     private final IngressNamespaceLock lock;
+    private final TransactionTemplate tx;
 
-    public IngressListenerSync(IngressPortService ports, K8sAppClient client, IngressNamespaceLock lock) {
+    public IngressListenerSync(IngressPortService ports, K8sAppClient client, IngressNamespaceLock lock,
+                               PlatformTransactionManager transactionManager) {
         this.ports = ports;
         this.client = client;
         this.lock = lock;
+        this.tx = new TransactionTemplate(transactionManager);
     }
 
     public static String sectionName(int port) {
         return "p" + port;
+    }
+
+    /** HTTPS 单独使用一个 section，避免切协议时旧 HTTPRoute 自动附着到明文监听。 */
+    public static String sectionName(int port, String protocol) {
+        return "HTTPS".equals(protocol) ? AppGatewayHttps.sectionName(port) : sectionName(port);
+    }
+
+    /**
+     * 发布 PRECHECK：先独立预留端口，超时且无法判断集群是否已应用时也不能让其他服务复用。
+     * 协议更新在锁内另起事务，整份下发成功后才提交，失败时保留上次成功的监听配置。
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void syncAllocating(String clusterId, String namespace, Runnable reserve, Runnable allocate) {
+        lock.run(clusterId, namespace, () -> {
+            reserve.run();
+            tx.executeWithoutResult(status -> {
+                allocate.run();
+                apply(clusterId, namespace, p -> false);
+            });
+        });
     }
 
     public void sync(String clusterId, String namespace) {
@@ -62,11 +90,14 @@ public class IngressListenerSync {
     private void apply(String clusterId, String namespace, Predicate<PlatformIngressPort> leaving) {
         List<IngressListenerDTO> listeners = new ArrayList<>();
         for (PlatformIngressPort p : ports.activeInNamespace(clusterId, namespace)) {
-            if (leaving.test(p)) {
+            if (!clusterId.equals(p.getClusterId()) || !namespace.equals(p.getNamespace())) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "网关端口不属于当前集群或命名空间，已停止同步");
+            }
+            if (leaving.test(p) || IngressPortService.HTTPS_RESERVED.equals(p.getProtocol())) {
                 continue;
             }
             IngressListenerDTO l = new IngressListenerDTO();
-            l.setName(sectionName(p.getPort()));
+            l.setName(sectionName(p.getPort(), p.getProtocol()));
             l.setPort(p.getPort());
             l.setProtocol(p.getProtocol());
             listeners.add(l);

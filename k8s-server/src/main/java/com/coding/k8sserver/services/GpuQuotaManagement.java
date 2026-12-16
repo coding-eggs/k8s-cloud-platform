@@ -50,6 +50,30 @@ public class GpuQuotaManagement {
         return view(t);
     }
 
+    public void refreshAdmission(String clusterId) {
+        GpuAdmissionPorts.validateId(clusterId);
+        webhook.reconcileGateways(clusterId);
+    }
+
+    public View disableAdmission(Change change) {
+        var t = target(change.clusterId(), change.namespace());
+        tx.executeWithoutResult(status -> {
+            var policy = lockForChange(t, change);
+            if (policy.getRevision() > 0) {
+                var plan = stored(policy);
+                if (plan.rows().stream().anyMatch(row -> "ADMISSION".equals(row.mode()))
+                        || !plan.nativeGuard() && !plan.rows().isEmpty()) {
+                    throw invalid("请先撤销依赖 GPU 准入的分规格额度，再停用回调");
+                }
+                if (!"READY".equals(policy.getStatus()))
+                    throw invalid("请先等待额度变更生效，再停用 GPU 准入");
+                if (!plan.nativeGuard()) policies.retire(t.cluster, t.ns, t.uid, policy.getRevision());
+            }
+            webhook.uninstall(t.cluster, t.ns, t.uid);
+        });
+        return view(t);
+    }
+
     public View apply(Change change) {
         var t = target(change.clusterId(),change.namespace());
         tx.executeWithoutResult(status -> {
@@ -165,6 +189,11 @@ public class GpuQuotaManagement {
 
     @Scheduled(fixedDelayString="${platform.gpu.quota.policy-retry-ms:60000}", initialDelayString="${platform.gpu.quota.initial-delay-ms:30000}")
     public void retry() {
+        try {
+            webhook.reconcileGateways(null);
+        } catch (RuntimeException failure) {
+            log.warn("GPU 准入入口对账失败，原因类型 {}", failure.getClass().getSimpleName());
+        }
         for (var policy : policies.managed()) {
             try {
                 String cluster = policy.getClusterId();
@@ -268,7 +297,9 @@ public class GpuQuotaManagement {
         long currentRevision = latest != null && t.uid.equals(latest.getNamespaceUid()) ? latest.getRevision() : 0;
         if (currentRevision != revision || !t.uid.equals(target(t.cluster,t.ns).uid))
             throw invalid("读取期间命名空间或额度版本已变更，请刷新");
-        return new View(t.uid,revision,state,message,online,rows,totals);
+        var entry = webhook.state(t.cluster,t.ns,t.uid);
+        return new View(t.uid,revision,state,message,online,rows,totals,online || entry != null && entry.installed(),
+                entry == null ? null : entry.endpoint(), entry == null ? null : entry.policy());
     }
 
     private static String reason(RuntimeException e) {

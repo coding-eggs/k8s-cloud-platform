@@ -77,7 +77,8 @@ public class AppMonitoringService {
         if (live != null) {
             AppSnapshot.parse(live.getSnapshotJson()).services().forEach((key, spec) -> {
                 boolean http = "SERVICE".equals(AppServiceDesired.kindOf(spec)) && "HTTP".equals(AppServiceDesired.serviceProtocol(spec));
-                boolean ingress = AppServiceDesired.EXPOSE_GATEWAY_HTTP.equals(spec.get("expose"));
+                boolean ingress = AppServiceDesired.EXPOSE_GATEWAY_HTTP.equals(spec.get("expose"))
+                        || AppServiceDesired.EXPOSE_GATEWAY_HTTPS.equals(spec.get("expose"));
                 workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), key), false, http, ingress));
                 if (AppCanary.of(spec) != null) workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)), true, http, ingress));
             });

@@ -31,7 +31,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
             var reply = responses == paths && !"GET".equals(exchange.getRequestMethod()) ? new Reply(405,"{}")
                     : responses.getOrDefault(exchange.getRequestURI().getPath(),new Reply(404,"{}"));
             String method = exchange.getRequestMethod();
-            if ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method)) {
+            if ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method) || "PATCH".equals(method)) {
                 var path = exchange.getRequestURI().getPath();
                 boolean dry = exchange.getRequestURI().getQuery() != null &&
                         exchange.getRequestURI().getQuery().contains("dryRun=All");

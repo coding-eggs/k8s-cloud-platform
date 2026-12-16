@@ -88,7 +88,7 @@ public class ClusterController {
     }
 
     @PostMapping("/update")
-    @Operation(summary = "更新集群", description = "仅名称/描述")
+    @Operation(summary = "更新集群", description = "更新集群信息及租户控制面调度开关，未传开关时保留原值")
     @Auditable(action = AuditAction.CLUSTER_UPDATE, target = "#request.clusterId")
     public ResponseData<K8sCluster> update(@RequestBody ClusterUpdateRequest request) {
         return new ResponseData<>(clusterService.update(request));

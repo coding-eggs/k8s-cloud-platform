@@ -305,6 +305,17 @@ class AppWorkloadValuesTest {
     }
 
     @Test
+    void invalidPrefixMustNotSilentlyRenderACatchAllRoute() {
+        for (var bad : List.of("/private/../public", "/api?x=1", "relative", 123)) {
+            var route = Map.of("kind", "http", "parentName", "platform-ingress", "sectionName", "p20003-https",
+                    "pathPrefix", bad);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    values(Map.of("image", "nginx", "port", 8080, "route", route)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void noRouteForWorker() {
         AppNodeDTO n = node(Map.of("image", "busybox", "route",
                 Map.of("kind", "http", "parentName", "platform-ingress", "sectionName", "p20000")));

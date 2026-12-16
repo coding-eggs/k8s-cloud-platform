@@ -4,7 +4,9 @@
 
 | 功能 | 使用入口或实现位置 | 验证记录 |
 |---|---|---|
-| [证书管理](cert-manager.md) | 平台「集群 → 证书管理」和租户「资源 → 证书」 | 本地回环 API 测试覆盖签发、权限、续期与冲突。Chrome 模拟数据检查 GPU 模板及租户入口。cert-manager 自动续证，服务由使用方重载或滚动重启。真实签发和准入需发布后联调。 |
+| [Istio 应用网关证书](cert-manager.md#应用网关-https-的平台证书) | 集群组件 → Istio → 安装或编辑 → 对外入口下方的「应用网关 HTTPS 证书」 | 统一域名默认 `ackcp.cloud`。可引用 `istio-system` 中的 TLS Secret，或在安全连接下导入、更新组件专用的 `ackcp-cloud-tls`。配置仅保存域名和 Secret 名称。更改任一项后按命名空间同步已发布 HTTPS 应用的 ListenerSet，发布后需复核 DNS 和实际证书。 |
+| [应用网关 HTTPS](application-release.md) | 应用服务 → 配置 → 基本 → 对外暴露 → 网关 HTTPS | 复用现有 Istio 端口池和[平台证书](cert-manager.md)，每个服务独占一个端口。监听限制域名，HTTPRoute 按监听名和路径匹配。无需新增 SQL。已验证本地 Helm 渲染与 Chrome 模拟接口，实际网关握手和访问限制需在发布后验证。 |
+| [证书管理](cert-manager.md) | 平台「集群 → 证书管理」和租户「资源 → 证书」 | 本地回环 API 测试覆盖签发、权限、续期与冲突。Chrome 模拟数据检查证书快速填写及租户入口。cert-manager 自动续证，服务由使用方重载或滚动重启。真实签发和准入需发布后联调。 |
 | 全新安装 | [安装 SQL](../../platform-data/src/main/resources/db/install.sql) 和[安装步骤](../../README.md#42-全新安装数据库) | 在独立 MySQL 8.0.22 空库、独立 Redis 验证过管理员登录、OAuth PKCE 授权、经网关查询空集群列表。权限、内置角色和 Web 客户端是安装种子。 |
 | 故障时间线 | 应用详情 → 发布记录 → 故障时间线 | Chrome 使用合成数据验证了发布日志、Kubernetes 事件、告警筛选和带时间范围的事发日志跳转。过期集群事件无法在平台回看。 |
 | 多集群对比 | 集群管理 → 版本与配置对比 | 可选 2–4 个集群。登记值、组件探测结果和最近安装的规格快照分别标出来源；Chrome 用合成集群验证了差异和未知值筛选。 |

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
@@ -10,10 +11,13 @@ import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.models.CalicoInstallRequest;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EsConfig;
 import com.coding.platformapi.models.HarborInstallRequest;
+import com.coding.platformapi.models.IstioHttpsInstallRequest;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.platformapi.models.OtelInstallRequest;
 import com.coding.platformapi.models.SecretRef;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
@@ -63,6 +67,7 @@ class ComponentInstallServiceTest {
     private final com.coding.platformapi.k8s.K8sClient k8s =
             mock(com.coding.platformapi.k8s.K8sClient.class);
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
+    private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
 
     @BeforeEach
     void insertReturnsAnId() {
@@ -88,7 +93,7 @@ class ComponentInstallServiceTest {
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
         return new ComponentInstallService(mapper, client, catalog, clusterService, components,
-                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts);
+                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners);
     }
 
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
@@ -468,6 +473,188 @@ class ComponentInstallServiceTest {
                 .containsExactly("HTTP", "TLS");
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getTlsMode)
                 .containsExactly(null, "Passthrough");
+    }
+
+    private ComponentApplyRequest istioRequest(IstioHttpsInstallRequest input) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var req = new ComponentApplyRequest("c1", "istio", "EDIT", null, Map.of());
+        req.setIstioHttps(input);
+        return req;
+    }
+
+    private void previousIstioHttps() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"previous.example.com","secretName":"previous-tls"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
+    }
+
+    @Test
+    void activeGpuCallbacksProtectGatewayHostnameAndAutomaticHostEndpoints() {
+        previousIstioHttps();
+        existingCalicoInstallation();
+        when(clusterService.hostsGpuAdmission("c1")).thenReturn(true);
+        var svc = service();
+        var change = istioRequest(new IstioHttpsInstallRequest("other.example.com", "previous-tls", null, null));
+        assertThatThrownBy(() -> svc.apply(change, "admin")).hasMessageContaining("GPU 准入", "Istio HTTPS 域名");
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
+                .hasMessageContaining("GPU 准入", "HostEndpoint");
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void activeGpuCallbacksAllowCertificateRenewalOnTheSameHostname() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
+        when(clusterService.hostsGpuAdmission("c1")).thenReturn(true);
+        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(AppGatewayHttps.DEFAULTS)))
+                .thenReturn(true);
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                completed -> "SUCCESS".equals(completed.getStatus())));
+        verify(client).applyIstioHttps("c1", AppGatewayHttps.DEFAULTS, CRT_PEM, KEY_PEM);
+    }
+
+    @Test
+    void istioUploadsAfterHelmThenUpdatesGatewayAndAllExistingHttpsNamespaces() {
+        previousIstioHttps();
+        var settings = AppGatewayHttps.DEFAULTS;
+        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
+        when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("orders", "accounts"));
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        var order = org.mockito.Mockito.inOrder(client, ingressListeners);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
+        order.verify(client).applyComponent(eq("c1"), eq("istio"), eq("EDIT"), specs.capture());
+        order.verify(client).applyIstioHttps("c1", settings, CRT_PEM, KEY_PEM);
+        order.verify(client).ensureExternalGateway(eq("c1"), eq("istio-system"), eq("external-gateway"),
+                eq("external-gateway"), any(), any(), eq(settings));
+        order.verify(ingressListeners).sync("c1", "orders");
+        order.verify(ingressListeners).sync("c1", "accounts");
+
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        String snapshot = saved.getValue().getValuesSnapshot();
+        var current = json.readTree(snapshot).path("__platform").path("istioHttps");
+        assertThat(current.size()).isEqualTo(2);
+        assertThat(current.path("hostname").asString()).isEqualTo("ackcp.cloud");
+        assertThat(current.path("secretName").asString()).isEqualTo("ackcp-cloud-tls");
+        assertThat(json.writeValueAsString(specs.getValue())).doesNotContain("istioHttps", "ackcp-cloud-tls", "BEGIN");
+        assertThat(snapshot).doesNotContain("BEGIN", "tlsKey", "tlsCert");
+        assertThat(req.toString()).doesNotContain("BEGIN", "MIIB", "MIIE");
+        assertThat(req.getIstioHttps().toString()).doesNotContain("MIIB", "MIIE");
+        assertThat(json.writeValueAsString(req)).doesNotContain("MIIB", "MIIE");
+    }
+
+    @Test
+    void istioOmittedInputInheritsOnlyNonSensitiveSettingsWithoutUploadingOrResyncing() {
+        previousIstioHttps();
+        var req = istioRequest(null);
+        var saved = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(saved))).thenReturn(true);
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        verify(mapper).insert(org.mockito.ArgumentMatchers.argThat(op ->
+                op.getValuesSnapshot().contains("previous-tls") && op.getValuesSnapshot().contains("previous.example.com")));
+        verify(client, never()).applyIstioHttps(any(), any(), any(), any());
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioExplicitExistingSecretIsCheckedWithoutUploadingPem() {
+        previousIstioHttps();
+        var req = istioRequest(new IstioHttpsInstallRequest(null, "previous-tls", " ", null));
+        var settings = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        verify(client).applyIstioHttps("c1", settings, null, null);
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioRejectsIncompleteOrUnsafeHttpsInputBeforeWritingAnOperation() {
+        for (var input : List.of(
+                new IstioHttpsInstallRequest(null, null, CRT_PEM, null),
+                new IstioHttpsInstallRequest(null, null, "", KEY_PEM),
+                new IstioHttpsInstallRequest(null, "other", CRT_PEM, KEY_PEM),
+                new IstioHttpsInstallRequest("https://bad.host", null, null, null),
+                new IstioHttpsInstallRequest(null, "other-ns/tls", null, null))) {
+            var req = istioRequest(input);
+            assertThatThrownBy(() -> service().apply(req, "admin"))
+                    .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                    .hasMessageNotContaining("BEGIN");
+        }
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    @Test
+    void istioFailureDoesNotPersistSensitiveErrorsOrApplyGateway() {
+        var req = istioRequest(new IstioHttpsInstallRequest(null, null, CRT_PEM, KEY_PEM));
+        doThrow(new IllegalStateException(KEY_PEM)).when(client).applyIstioHttps(any(), any(), any(), any());
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("证书")
+                        && !op.getMessage().contains("MIIE") && op.getLogTail() == null));
+        verify(client, never()).ensureExternalGateway(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void istioGatewayFailureWithInheritedSettingsFailsOperation() {
+        previousIstioHttps();
+        var req = istioRequest(null);
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("external-gateway")));
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioRecordsFailedSyncAfterTryingEveryHttpsNamespace() {
+        previousIstioHttps();
+        var req = istioRequest(new IstioHttpsInstallRequest("new.example.org", "new-tls", null, null));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+        when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("first", "second"));
+        doThrow(new IllegalArgumentException(KEY_PEM)).when(ingressListeners).sync("c1", "first");
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("ListenerSet")
+                        && !op.getMessage().contains("MIIE")));
+        verify(ingressListeners).sync("c1", "second");
+    }
+
+    @Test
+    void istioPemIsAcceptedFromJsonButNeverSerializedBack() {
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var request = json.readValue("""
+                {"componentCode":"istio","istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls",
+                "tlsCert":"example-cert","tlsKey":"example-private-key"}}
+                """, ComponentApplyRequest.class);
+        assertThat(request.getIstioHttps().getTlsKey()).isEqualTo("example-private-key");
+        assertThat(request.getIstioHttps().getTlsCert()).isEqualTo("example-cert");
+        assertThat(json.writeValueAsString(request)).doesNotContain("example-private-key", "example-cert");
+        assertThat(request.toString()).doesNotContain("example-private-key", "example-cert");
     }
 
     @Test
@@ -1420,6 +1607,69 @@ class ComponentInstallServiceTest {
         assertThat(captor.getValue().get(0).getValues().toString())
                 .contains("172.16.0.0/16").contains("IPIP")
                 .doesNotContain("10.0.0.0/16");
+    }
+
+    private ComponentApplyRequest calicoRequest(String action, Boolean enabled, String resourceVersion) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
+        var req = new ComponentApplyRequest("c1", "calico", action, null, Map.of());
+        var config = "INSTALL".equals(action)
+                ? new CalicoInstallRequest("172.16.0.0/16", "IPIP") : new CalicoInstallRequest();
+        config.setHostEndpointAutoCreate(enabled);
+        config.setHostEndpointResourceVersion(resourceVersion);
+        req.setCalicoInstall(config);
+        return req;
+    }
+
+    private void existingCalicoInstallation() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"calicoInstall":{"podCidr":"172.16.0.0/16","encapsulation":"IPIP",
+                    "hostEndpointAutoCreate":true,"hostEndpointResourceVersion":"old"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "calico")).thenReturn(op);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INSTALL,,", "INSTALL,false,", "INSTALL,true,", "UPGRADE,,", "UPGRADE,false,31", "UPGRADE,true,31"})
+    void onlyExplicitHostEndpointChangesReachTheOperator(String action, Boolean enabled, String resourceVersion) {
+        if ("UPGRADE".equals(action)) existingCalicoInstallation();
+        if (resourceVersion != null) {
+            when(client.calicoHostEndpoint("c1")).thenReturn(
+                    new CalicoHostEndpointStatusDTO(!enabled, true, null, resourceVersion));
+        }
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(calicoRequest(action, enabled, resourceVersion), "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("calico"), eq(action), releases.capture());
+        var specs = releases.getValue();
+        assertThat(specs).extracting(ReleaseInstallSpecDTO::getChartCode)
+                .containsExactly("projectcalico-crds", "tigera-operator");
+        assertThat(specs.getFirst().getCalicoHostEndpointAutoCreate()).isNull();
+        assertThat(specs.getFirst().getCalicoHostEndpointResourceVersion()).isNull();
+        var operator = specs.getLast();
+        assertThat(operator.getCalicoHostEndpointAutoCreate()).isEqualTo(enabled);
+        assertThat(operator.getCalicoHostEndpointResourceVersion()).isEqualTo(resourceVersion);
+        assertThat(operator.getValues().toString()).contains("172.16.0.0/16", "IPIP").doesNotContain("hostEndpoint");
+        if (resourceVersion == null) verify(client, never()).calicoHostEndpoint(anyString());
+    }
+
+    @Test
+    void hostEndpointEditRequiresCurrentEditableConfigurationAndAResourceVersion() {
+        existingCalicoInstallation();
+        var svc = service();
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, null), "admin"))
+                .hasMessageContaining("当前配置版本");
+        when(client.calicoHostEndpoint("c1"))
+                .thenReturn(new CalicoHostEndpointStatusDTO(true, true, null, "32"))
+                .thenReturn(new CalicoHostEndpointStatusDTO(true, false, "外部安装，只读", "31"));
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
+                .hasMessageContaining("配置已变化");
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
+                .hasMessageContaining("外部安装");
+        verify(mapper, never()).insert(any());
     }
 
     @Test

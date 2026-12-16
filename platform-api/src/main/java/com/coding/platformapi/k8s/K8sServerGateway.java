@@ -146,6 +146,10 @@ public class K8sServerGateway {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
+            if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
+                // 序列化或上游异常可能包含 PEM，禁止将异常详情转给日志和操作记录。
+                throw new CloudPlatformException(EnumResponseType.ERROR, "调用 Istio HTTPS 证书接口失败");
+            }
             log.error("调用 k8s-server {} {} 失败", method, path, e);
             throw new CloudPlatformException(EnumResponseType.ERROR, "调用 k8s-server 失败: " + e.getMessage());
         }
@@ -193,13 +197,17 @@ public class K8sServerGateway {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "k8s-server 返回空响应 (HTTP " + status + ")");
             }
+            if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Istio HTTPS 证书接口响应解析失败");
+            }
             log.error("解析 k8s-server {} 响应失败（HTTP {}，共 {} 字节，前 8KB：{}）",
                     path, status, in.totalBytes(), in.previewText(), e);
             throw new CloudPlatformException(EnumResponseType.ERROR, "k8s-server 响应解析失败");
         }
         if (resp == null || resp.getCode() == null || !resp.getCode().equals(EnumResponseType.SUCCESS.getCode())) {
             Integer code = resp != null && resp.getCode() != null ? resp.getCode() : EnumResponseType.ERROR.getCode();
-            String msg = resp != null && resp.getMsg() != null ? resp.getMsg() : "k8s-server 调用失败";
+            String msg = K8sComponentClient.ISTIO_HTTPS_PATH.equals(path) ? "Istio HTTPS 证书检查或导入失败"
+                    : resp != null && resp.getMsg() != null ? resp.getMsg() : "k8s-server 调用失败";
             if (status == 401) {
                 throw new K8sServerUnauthorizedException(code, msg);
             }

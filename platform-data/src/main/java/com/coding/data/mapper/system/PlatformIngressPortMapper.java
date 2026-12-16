@@ -11,6 +11,11 @@ import java.util.List;
 @Repository
 public interface PlatformIngressPortMapper {
 
+    /** GPU 回调端口独占预留，维护任务只扫描这类分配。 */
+    List<PlatformIngressPort> activeGpuAdmissions();
+
+    PlatformIngressPort lockGpuAdmission(@Param("cluster") String cluster);
+
     /** 某集群的全部行（含 RELEASED，冷却期判定要用） */
     List<PlatformIngressPort> selectByCluster(@Param("clusterId") String clusterId);
 
@@ -30,7 +35,8 @@ public interface PlatformIngressPortMapper {
      */
     int reactivate(PlatformIngressPort record);
 
-    int updateProtocol(@Param("id") Long id, @Param("protocol") String protocol, @Param("now") Date now);
+    /** 发布时更新协议，仅更新仍由该服务持有的端口。 */
+    int updateProtocol(PlatformIngressPort record);
 
     int releaseService(@Param("appId") String appId, @Param("serviceKey") String serviceKey, @Param("now") Date now);
 

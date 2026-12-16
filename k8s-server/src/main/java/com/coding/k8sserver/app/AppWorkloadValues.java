@@ -2,6 +2,7 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
@@ -114,7 +115,7 @@ public final class AppWorkloadValues {
     }
 
     /**
-     * 网关端口池暴露：{@code params.route = {kind: http|tcp, parentName, sectionName}}（platform-api 分配端口后生成）。
+     * 网关端口池暴露：{@code params.route = {kind: http|tcp, parentName, sectionName, pathPrefix?}}（platform-api 分配端口后生成）。
      * 路由挂到命名空间 ListenerSet 的某个 listener 上，后端是本服务的 ClusterIP Service；
      * 后台进程没有 Service，不生成。
      */
@@ -128,9 +129,20 @@ public final class AppWorkloadValues {
         if (!("http".equals(kind) || "tcp".equals(kind)) || parentName.isBlank() || sectionName.isBlank()) {
             return Map.of("enabled", false);
         }
-        return Map.of("enabled", true, "kind", kind, "parentName", parentName,
+        var route = new LinkedHashMap<String, Object>(Map.of("enabled", true, "kind", kind, "parentName", parentName,
                 "sectionName", sectionName, "port", num(params.get("port"), 8080),
-                "canary", canary(r.get("canary"), "tcp".equals(kind)));
+                "canary", canary(r.get("canary"), "tcp".equals(kind))));
+        // 域名由 Istio 组件管理的 HTTPS 监听限制，切换域名时无需重新发布应用。
+        if (r.get("pathPrefix") != null) {
+            if (!"http".equals(kind) || !(r.get("pathPrefix") instanceof String raw)) {
+                throw new IllegalArgumentException("路径前缀仅适用于 HTTPRoute，且必须为字符串");
+            }
+            String prefix = AppGatewayHttps.pathPrefix(raw);
+            if (prefix != null) {
+                route.put("pathPrefix", prefix);
+            }
+        }
+        return route;
     }
 
     /**

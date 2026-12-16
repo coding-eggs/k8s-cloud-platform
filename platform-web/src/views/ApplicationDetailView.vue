@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi } from '@/api'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { gatewayAddress, gatewayStatus } from '@/utils/appGateway'
 import { useTenantApplicationId } from '@/router/tenantSwitch'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
@@ -207,6 +208,7 @@ function canaryStartBlocked(row: AppServiceRow): string {
   if (publishing.value) return '有进行中的执行，结束后再操作'
   if (row.state === 'NOT_RELEASED') return '服务尚未上线'
   if (row.desired?.port == null) return '后台进程没有端口，不能灰度'
+  if (!l7.value && row.ingress?.reason === 'PendingRelease') return '请先发布网关 HTTPS，再开启入口灰度'
   if (!l7.value && !row.ingress) return '应用未开启 L7 网格（在应用设置里开启并选择 waypoint），且服务没有网关暴露'
   if (row.desired?.persistenceEnabled) return '有状态服务（开启了持久化）不能灰度'
   return ''
@@ -318,17 +320,22 @@ async function removeService(row: AppServiceRow): Promise<void> {
 }
 
 /** 网关端口的 listener 状态：已生效时列表里不再多挂一个标签，只在异常 / 未知时提示 */
-function ingressState(row: AppServiceRow): { text: string; type: 'success' | 'danger' | 'info' } {
-  const ing = row.ingress
-  if (!ing || ing.programmed == null) return { text: '状态未知', type: 'info' }
-  if (ing.conflicted) return { text: '端口冲突', type: 'danger' }
-  return ing.programmed ? { text: '已生效', type: 'success' } : { text: '未生效', type: 'danger' }
+function ingressState(row: AppServiceRow) {
+  return gatewayStatus(row.ingress)
+}
+
+function httpsAddress(row: AppServiceRow): string {
+  if (row.ingress?.protocol !== 'HTTPS' || row.state === 'NOT_RELEASED' || ingressState(row).type !== 'success') return ''
+  return gatewayAddress(row.ingress)
 }
 
 function exposeTip(row: AppServiceRow): string {
   const ing = row.ingress
   if (!ing) return ''
-  const base = `集群外用「任一节点 IP:${ing.port}」访问（${ing.protocol}）`
+  if (ing.reason === 'PendingRelease') return ing.message || ingressState(row).text
+  const base = ing.protocol === 'HTTPS'
+    ? (gatewayAddress(ing) || '等待平台返回访问域名') + ' · ' + ingressState(row).text
+    : `集群外用「任一节点 IP:${ing.port}」访问（${ing.protocol}）`
   const why = `${ing.reason ?? ''} ${ing.message ?? ''}`.trim()
   return ingressState(row).type === 'danger' && why ? `${base}；${why}` : base
 }
@@ -529,13 +536,14 @@ watch(appId, () => {
                     <el-tag v-if="ingressState(row).type !== 'success'" size="small" :type="ingressState(row).type" effect="light">{{ ingressState(row).text }}</el-tag>
                   </span>
                 </el-tooltip>
+                <a v-if="httpsAddress(row)" :href="httpsAddress(row)" target="_blank" rel="noopener noreferrer"
+                   class="app-detail__https" :title="httpsAddress(row)" @click.stop>{{ httpsAddress(row) }}</a>
               </template>
-              <span v-else-if="row.nodePort" class="app-detail__expose">
+              <span v-if="row.nodePort && (!row.ingress || row.ingress.reason === 'PendingRelease')" class="app-detail__expose">
                 <el-tag size="small" effect="plain">NodePort</el-tag>
                 <code>{{ row.nodePort }}</code>
               </span>
-              <span v-else-if="row.kind === 'SERVICE' && row.state !== 'NOT_RELEASED'" class="muted">仅集群内</span>
-              <span v-else class="muted">—</span>
+              <span v-else-if="!row.ingress" class="muted">{{ row.kind === 'SERVICE' && row.state !== 'NOT_RELEASED' ? '仅集群内' : '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" min-width="220">
@@ -771,7 +779,8 @@ watch(appId, () => {
 .app-detail__sec-head h3 { margin: 0; font-size: 15px; }
 .app-detail__kind { margin-left: 8px; }
 .app-detail__newtag { margin-left: 8px; }
-.app-detail__expose { display: inline-flex; align-items: center; gap: 6px; }
+.app-detail__expose { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.app-detail__https { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--el-color-primary); }
 .app-detail__tabs { margin: 0 4px; }
 </style>
 

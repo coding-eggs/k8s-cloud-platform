@@ -1,5 +1,7 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
 import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
@@ -7,6 +9,7 @@ import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -42,6 +45,8 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class K8sComponentClient {
+
+    static final String ISTIO_HTTPS_PATH = "/components/istio-https";
 
     private final K8sServerGateway gateway;
 
@@ -88,7 +93,7 @@ public class K8sComponentClient {
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,
                                          boolean merge) {
-        return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, merge, null);
+        return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, merge, null, null);
     }
 
     /**
@@ -98,14 +103,32 @@ public class K8sComponentClient {
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,
                                          Map<String, String> allowedListenerLabels) {
+        return ensureExternalGateway(clusterId, namespace, name, serviceName, listeners, allowedListenerLabels, null);
+    }
+
+    /** Istio 整份下发 Gateway 时同步应用 HTTPS 配置，其他组件合并监听时不覆盖。 */
+    public boolean ensureExternalGateway(String clusterId, String namespace, String name,
+                                         String serviceName, List<GatewayListenerDTO> listeners,
+                                         Map<String, String> allowedListenerLabels, AppGatewayHttps.Settings settings) {
         return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, false,
-                allowedListenerLabels);
+                allowedListenerLabels, settings);
+    }
+
+    /** 校验已存在的 Secret，或为 Istio 导入专用的网关证书。 */
+    public void applyIstioHttps(String clusterId, AppGatewayHttps.Settings settings, String tlsCert, String tlsKey) {
+        IstioHttpsRequestDTO body = new IstioHttpsRequestDTO();
+        body.setClusterId(clusterId);
+        body.setSettings(settings);
+        body.setTlsCert(tlsCert);
+        body.setTlsKey(tlsKey);
+        gateway.exchange(HttpMethod.POST, ISTIO_HTTPS_PATH, null, body, gateway.responseType(Void.class));
     }
 
     private boolean sendExternalGateway(String clusterId, String namespace, String name, String serviceName,
                                         List<GatewayListenerDTO> listeners, boolean merge,
-                                        Map<String, String> allowedListenerLabels) {
+                                        Map<String, String> allowedListenerLabels, AppGatewayHttps.Settings settings) {
         ExternalGatewayRequestDTO body = new ExternalGatewayRequestDTO();
+        body.setIstioHttps(settings);
         body.setAllowedListenerLabels(allowedListenerLabels);
         body.setClusterId(clusterId);
         body.setNamespace(namespace);
@@ -116,6 +139,11 @@ public class K8sComponentClient {
         Boolean ok = gateway.exchange(HttpMethod.POST, "/components/external-gateway", null, body,
                 gateway.responseType(Boolean.class));
         return Boolean.TRUE.equals(ok);
+    }
+
+    public CalicoHostEndpointStatusDTO calicoHostEndpoint(String clusterId) {
+        return gateway.exchange(HttpMethod.GET, "/components/calico-host-endpoint", Map.of("clusterId", clusterId),
+                null, gateway.responseType(CalicoHostEndpointStatusDTO.class));
     }
 
     public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
@@ -191,6 +219,16 @@ public class K8sComponentClient {
 
     public GpuNamespaceQuota.View applyGpuQuotas(GpuNamespaceQuota.Change change) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/apply", null, change,
+                gateway.responseType(GpuNamespaceQuota.View.class));
+    }
+
+    public void refreshGpuAdmission(String clusterId) {
+        gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/refresh-admission", null,
+                new GpuNamespaceQuota.Query(clusterId, null), gateway.responseType(Boolean.class));
+    }
+
+    public GpuNamespaceQuota.View disableGpuQuotaAdmission(GpuNamespaceQuota.Change change) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/disable-admission", null, change,
                 gateway.responseType(GpuNamespaceQuota.View.class));
     }
 

@@ -46,7 +46,8 @@ import java.util.stream.Collectors;
 public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRenderer {
 
     private static final Set<String> NODE_EXCLUDED = Set.of("imageRepo", "imageTag", "env", "configFiles", "otel", "mesh",
-            "affinity", "volumes", "volumeMounts", "buildSource", AppCanary.KEY);
+            "affinity", "volumes", "volumeMounts", "buildSource", AppCanary.KEY,
+            "gatewayTlsSecret", "gatewayHostname", "gatewayPathPrefix");
 
     private final PlatformApplicationMapper apps;
     private final PlatformAppReleaseMapper releases;
@@ -54,10 +55,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     private final PlatformAppServiceMapper services;
     private final IngressPortService ports;
     private final IngressListenerSync listeners;
+    private final AppControlPlaneGuard controlPlane;
 
     public AppReleasePipeline(PlatformApplicationMapper apps, PlatformAppReleaseMapper releases,
                               AppDependencyService dependencies, PlatformAppServiceMapper services,
-                              IngressPortService ports, IngressListenerSync listeners) {
+                              IngressPortService ports, IngressListenerSync listeners, AppControlPlaneGuard controlPlane) {
+        this.controlPlane = controlPlane;
         this.apps = apps;
         this.releases = releases;
         this.dependencies = dependencies;
@@ -79,7 +82,8 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         if (!notReady.isEmpty()) {
             throw error(String.join("；", notReady));
         }
-        List<String> problems = problems(app, snapshot);
+        // 后台线程没有提交人的 SecurityContext。调度权限在提交时检查，下发前由 k8s-server 按实际凭据复核。
+        List<String> problems = referenceProblems(app, snapshot);
         if (!problems.isEmpty()) {
             throw error(String.join("；", problems));
         }
@@ -109,11 +113,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 throw error("集群未启用应用端口池（Istio 组件编辑里配置），不能用网关方式暴露："
                         + String.join("、", wanted.keySet()));
             }
-            wanted.forEach((key, protocol) ->
-                    ports.allocate(app.getClusterId(), app.getNamespace(), app.getId(), key, protocol, pool));
-        }
-        if (!wanted.isEmpty()) {
-            listeners.sync(app.getClusterId(), app.getNamespace());
+            // 先独立预留端口，再按本次发布（含回滚）的快照更新监听。校验失败时保留原监听配置。
+            String cluster = app.getClusterId();
+            String ns = app.getNamespace();
+            listeners.syncAllocating(cluster, ns,
+                    () -> wanted.forEach((key, protocol) -> ports.lock(cluster, ns, app.getId(), key, protocol, pool)),
+                    () -> wanted.forEach((key, protocol) -> ports.allocate(cluster, ns, app.getId(), key, protocol, pool)));
         }
     }
 
@@ -210,9 +215,13 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 params.put("expose", "none");
                 params.remove("nodePort");
                 Map<String, Object> route = new LinkedHashMap<>();
-                route.put("kind", gateway.toLowerCase(java.util.Locale.ROOT));
+                // HTTPS 由 Istio 终止 TLS，路由到原有 HTTP 服务。证书只在 ListenerSet 引用。
+                route.put("kind", "TCP".equals(gateway) ? "tcp" : "http");
+                if ("HTTPS".equals(gateway) && desired.get("gatewayPathPrefix") != null) {
+                    route.put("pathPrefix", desired.get("gatewayPathPrefix"));
+                }
                 route.put("parentName", IngressListenerSync.LISTENER_SET);
-                route.put("sectionName", sectionName(app, key, preview));
+                route.put("sectionName", sectionName(app, key, gateway, preview));
                 if (canary != null && canary.external()) {
                     // external=false：网关进来的固定进 stable，网关路由与没灰度时相同（内部灰度设计 §4.3）
                     route.put("canary", canaryBackend(app, key, canary));
@@ -331,10 +340,10 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         return out;
     }
 
-    private String sectionName(PlatformApplication app, String key, boolean preview) {
+    private String sectionName(PlatformApplication app, String key, String protocol, boolean preview) {
         Integer port = ports.portOf(app.getId(), key);
         if (port != null) {
-            return IngressListenerSync.sectionName(port);
+            return IngressListenerSync.sectionName(port, protocol);
         }
         if (preview) {
             return "p-unallocated";
@@ -342,8 +351,18 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         throw error("服务 " + key + " 的网关端口尚未分配（发布前校验会分配，请重试发布）");
     }
 
-    /** 快照里所有引用能否解析；每条问题带服务名。连接信息取不到时只报这一条。 */
+    /** 发布、回滚、复制晋级和灰度共用此入口，按最终快照复核所有可能重建的 Pod 模板。 */
     public List<String> problems(PlatformApplication app, AppSnapshot snapshot) {
+        try {
+            controlPlane.assertAllowed(app.getClusterId(), snapshot.services());
+        } catch (CloudPlatformException denied) {
+            return List.of(denied.getMessage());
+        }
+        return referenceProblems(app, snapshot);
+    }
+
+    /** 快照里所有引用能否解析，每条问题带服务名。 */
+    private List<String> referenceProblems(PlatformApplication app, AppSnapshot snapshot) {
         Context ctx;
         try {
             ctx = context(app, snapshot);

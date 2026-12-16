@@ -21,6 +21,17 @@
     id, cluster_id, port, namespace, app_id, service_key, owner_kind, protocol, status, released_at, created_at, updated_at
   </sql>
 
+  <select id="activeGpuAdmissions" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List"/> from platform_ingress_port
+    where owner_kind = 'GPU_ADMISSION' and app_id = 'gpu-admission' and status = 'ACTIVE'
+  </select>
+
+  <select id="lockGpuAdmission" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List"/> from platform_ingress_port
+    where owner_kind = 'GPU_ADMISSION' and app_id = 'gpu-admission' and service_key = #{cluster}
+      and status = 'ACTIVE' for update
+  </select>
+
   <select id="selectByCluster" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_ingress_port
@@ -76,10 +87,13 @@
       and released_at &lt; #{cooldownCutoff,jdbcType=TIMESTAMP}
   </update>
 
-  <update id="updateProtocol">
+  <update id="updateProtocol" parameterType="com.coding.data.models.system.PlatformIngressPort">
     update platform_ingress_port
-    set protocol = #{protocol,jdbcType=VARCHAR}, updated_at = #{now,jdbcType=TIMESTAMP}
-    where id = #{id,jdbcType=BIGINT}
+    set protocol = #{protocol,jdbcType=VARCHAR},
+        updated_at = #{updatedAt,jdbcType=TIMESTAMP}
+    where id = #{id,jdbcType=BIGINT} and status = 'ACTIVE'
+      and cluster_id = #{clusterId,jdbcType=VARCHAR} and namespace = #{namespace,jdbcType=VARCHAR}
+      and app_id = #{appId,jdbcType=VARCHAR} and service_key = #{serviceKey,jdbcType=VARCHAR}
   </update>
 
   <update id="releaseService">

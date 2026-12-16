@@ -1,6 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
-import com.coding.k8sserver.configs.GpuQuotaHttpsConfiguration;
+import com.coding.k8sserver.configs.GpuQuotaWebhookPeer;
 import com.coding.k8sserver.services.GpuQuotaWebhookSources;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
@@ -25,7 +25,7 @@ import java.io.IOException;
 @RequiredArgsConstructor
 @Slf4j
 public class GpuQuotaWebhookController implements AccessBoundaryAware {
-    // Fallback for any route other than the dedicated HTTPS callback.
+    // Fallback for routes other than the source-checked webhook.
     @Override public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
@@ -35,15 +35,13 @@ public class GpuQuotaWebhookController implements AccessBoundaryAware {
 
     @PostMapping(value = "/admission/gpu/{cluster}", consumes = "application/json", produces = "application/json")
     public ResponseEntity<AdmissionReview> validate(@PathVariable String cluster, HttpServletRequest http) throws IOException {
-        Object peer = http.getAttribute(GpuQuotaHttpsConfiguration.PEER_ADDRESS);
-        if (!http.isSecure() || !(peer instanceof String address)) return ResponseEntity.status(403).build();
+        Object peer = http.getAttribute(GpuQuotaWebhookPeer.PEER_ADDRESS);
+        if (!(peer instanceof String address)) return ResponseEntity.status(403).build();
         try {
-            if (!sources.allows(cluster, address)) {
-                log.warn("GPU admission rejected source {} for cluster {}", address, cluster);
-                return ResponseEntity.status(403).build();
-            }
+            cluster = sources.verifiedCluster(cluster, address, http);
+            if (cluster == null) return ResponseEntity.status(403).build();
         } catch (RuntimeException e) {
-            log.warn("GPU admission source verification failed for cluster {}", cluster, e);
+            log.warn("GPU admission source verification failed ({})", e.getClass().getSimpleName());
             return ResponseEntity.status(403).build();
         }
 

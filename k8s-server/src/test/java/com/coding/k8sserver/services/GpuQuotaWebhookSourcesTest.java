@@ -21,7 +21,22 @@ class GpuQuotaWebhookSourcesTest {
     private final GpuQuotaWebhookProperties settings = new GpuQuotaWebhookProperties();
     private final GpuQuotaWebhookSources sources = new GpuQuotaWebhookSources(settings, clients);
 
+    @Test void rejectsRequestsUntilAnEndpointAndDedicatedSourceAreConfigured() {
+        assertThat(sources.allows("west", "192.0.2.1")).isFalse();
+        settings.setSourceIps(Map.of("west", "192.0.2.1"));
+        assertThat(sources.allows("west", "192.0.2.1")).isFalse();
+        settings.setBaseUrl("http://admission.example.org");
+        assertThat(sources.allows("west", "192.0.2.1")).isFalse();
+        settings.setBaseUrl("https://admission.example.org");
+        assertThat(sources.allows("west", "192.0.2.1")).isTrue();
+        assertThat(sources.allows("unknown", "192.0.2.1")).isFalse();
+        settings.setServiceClusterId("west");
+        assertThat(sources.allows("west", "192.0.2.1")).isFalse();
+        verifyNoInteractions(clients);
+    }
+
     private void localCluster() {
+        settings.setServiceNamespace("ingress");
         settings.setServiceClusterId("local");
         var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
         when(clients.getAdminClient("local")).thenReturn(client);
@@ -58,6 +73,7 @@ class GpuQuotaWebhookSourcesTest {
 
     @Test void explicitOverridesRequireLiteralAddressesAndNeverReadTheCluster() {
         settings.setServiceClusterId("local");
+        settings.setServiceNamespace("ingress");
         settings.setSourceIps(Map.of("local", "192.0.2.10, 2001:db8::2"));
         assertThat(sources.allows("local", "2001:db8:0:0::2")).isTrue();
         assertThat(sources.allows("local", "192.0.2.1")).isFalse();

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.AbnormalPodDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -14,14 +15,20 @@ import com.coding.common.models.k8s.dto.QuotaState;
 import com.coding.common.models.k8s.dto.ResourceCapacityDTO;
 import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.mapper.system.PlatformIngressPortMapper;
+import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.models.ClusterCreateRequest;
+import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -34,8 +41,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -57,6 +66,7 @@ import static org.mockito.Mockito.when;
 class ClusterServiceTest {
 
     private final K8sClusterMapper clusterMapper = mock(K8sClusterMapper.class);
+    private final PlatformIngressPortMapper ingressPortMapper = mock(PlatformIngressPortMapper.class);
     private final K8sLifecycleClient adminClient = mock(K8sLifecycleClient.class);
     /** ns 切片的读写入口（T5）——概览/明细的 per-ns 与合计都由它现算。 */
     private final NamespaceStatService statService = mock(NamespaceStatService.class);
@@ -66,7 +76,7 @@ class ClusterServiceTest {
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
     private final ClusterService svc = new ClusterService(clusterMapper, adminClient,
             JsonMapper.builder().build(), inMemoryCache(cacheStore),
-            capabilityService, statService);
+            capabilityService, statService, ingressPortMapper);
 
     private static RedisJsonCache inMemoryCache(Map<String, String> store) {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -303,6 +313,141 @@ class ClusterServiceTest {
         ArgumentCaptor<K8sCluster> captor = ArgumentCaptor.forClass(K8sCluster.class);
         verify(clusterMapper).insert(captor.capture());
         assertThat(captor.getValue().getClusterRole()).isEqualTo("BUSINESS");
+        assertThat(captor.getValue().getAllowTenantControlPlaneScheduling()).isFalse();
+    }
+
+    @Test
+    void tenantCannotEnableControlPlaneSchedulingOnEitherWritePath() {
+        var create = new ClusterCreateRequest();
+        create.setClusterName("demo");
+        create.setKubeconfig("dummy");
+        create.setAllowTenantControlPlaneScheduling(true);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setAllowTenantControlPlaneScheduling(true);
+        stubCluster(null);
+        withPermission("tenant:workload:manage", () -> {
+            assertThatThrownBy(() -> svc.create(create)).hasMessageContaining("需要集群管理权限");
+            assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("需要集群管理权限");
+        });
+        verify(adminClient, never()).probe(any());
+        verify(clusterMapper, never()).insert(any());
+        verify(clusterMapper, never()).updateByPrimaryKeySelective(any());
+    }
+
+    @Test
+    void clusterManagerCanEnableAndDisableControlPlaneScheduling() {
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
+        when(clusterMapper.selectByPrimaryKey(anyString())).thenReturn(new K8sCluster());
+        var create = new ClusterCreateRequest();
+        create.setClusterName("demo");
+        create.setKubeconfig("dummy");
+        create.setClusterRole("MANAGEMENT");
+        create.setAllowTenantControlPlaneScheduling(true);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setAllowTenantControlPlaneScheduling(false);
+        withPermission("platform:cluster:manage", () -> {
+            svc.create(create);
+            svc.update(update);
+        });
+        var inserted = ArgumentCaptor.forClass(K8sCluster.class);
+        verify(clusterMapper).insert(inserted.capture());
+        assertThat(inserted.getValue().getAllowTenantControlPlaneScheduling()).isTrue();
+        // 创建流程还会刷新集群能力，只核对本次显式修改的调度开关。
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(patch ->
+                "c1".equals(patch.getClusterId()) && Boolean.FALSE.equals(patch.getAllowTenantControlPlaneScheduling())));
+    }
+
+    @Test
+    void olderClientCanUpdateAnUnrelatedFieldWithoutRewritingSchedulingPolicy() {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("c1");
+        cluster.setAllowTenantControlPlaneScheduling(true);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setDescription("updated");
+        assertThat(svc.update(update).getAllowTenantControlPlaneScheduling()).isTrue();
+        var patch = ArgumentCaptor.forClass(K8sCluster.class);
+        verify(clusterMapper).updateByPrimaryKeySelective(patch.capture());
+        assertThat(patch.getValue().getAllowTenantControlPlaneScheduling()).isNull();
+    }
+
+    private void activeGpuCallback() {
+        var port = new PlatformIngressPort();
+        port.setClusterId("management");
+        port.setServiceKey("business");
+        port.setOwnerKind("GPU_ADMISSION");
+        port.setStatus(PlatformIngressPort.ACTIVE);
+        when(ingressPortMapper.activeGpuAdmissions()).thenReturn(List.of(port));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"management,MANAGEMENT,BUSINESS", "business,BUSINESS,MANAGEMENT"})
+    void gpuCallbackProtectsBothClustersFromDeletionRoleChangesAndTenantScheduling(
+            String clusterId, String currentRole, String nextRole) {
+        activeGpuCallback();
+        var cluster = new K8sCluster();
+        cluster.setClusterId(clusterId);
+        cluster.setClusterRole(currentRole);
+        cluster.setAllowTenantControlPlaneScheduling(false);
+        when(clusterMapper.selectByPrimaryKey(clusterId)).thenReturn(cluster);
+        var key = new ClusterKeyRequest();
+        key.setClusterId(clusterId);
+        assertThatThrownBy(() -> svc.delete(key)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("先停用相关命名空间的 GPU 准入");
+        var update = new ClusterUpdateRequest();
+        update.setClusterId(clusterId);
+        update.setClusterRole(nextRole);
+        assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("GPU 准入");
+        update.setClusterRole(currentRole);
+        update.setAllowTenantControlPlaneScheduling(true);
+        withPermission("platform:cluster:manage", () ->
+                assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("GPU 准入"));
+        verify(clusterMapper, never()).updateByPrimaryKeySelective(any());
+    }
+
+    @Test
+    void gpuCallbackDoesNotBlockUnrelatedClustersOrSavingTheSameRole() {
+        activeGpuCallback();
+        assertThat(svc.hostsGpuAdmission("management")).isTrue();
+        assertThat(svc.hostsGpuAdmission("business")).isFalse();
+        var unrelated = new K8sCluster();
+        unrelated.setClusterId("other");
+        when(clusterMapper.selectByPrimaryKey("other")).thenReturn(unrelated);
+        var key = new ClusterKeyRequest();
+        key.setClusterId("other");
+        svc.delete(key);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(change ->
+                "other".equals(change.getClusterId()) && change.getDeletedAt() != null));
+
+        var target = new K8sCluster();
+        target.setClusterId("business");
+        target.setClusterRole("BUSINESS");
+        when(clusterMapper.selectByPrimaryKey("business")).thenReturn(target);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("business");
+        update.setClusterRole("business");
+        update.setDescription("new description");
+        svc.update(update);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(change ->
+                "business".equals(change.getClusterId()) && "new description".equals(change.getDescription())));
+    }
+
+    private static void withPermission(String permission, Runnable exercise) {
+        var context = SecurityContextHolder.createEmptyContext();
+        var roles = permission.startsWith("platform:") ? List.of("cluster-operator") : List.<String>of();
+        var jwt = Jwt.withTokenValue("test").header("alg", "RS256").subject("user")
+                .claim("data", Map.of("username", "user", "platformRoles", roles)).build();
+        var converter = new PlatformJwtAuthenticationConverter("data", (user, tenant) -> List.of(permission));
+        context.setAuthentication(converter.convert(jwt));
+        SecurityContextHolder.setContext(context);
+        try {
+            exercise.run();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test

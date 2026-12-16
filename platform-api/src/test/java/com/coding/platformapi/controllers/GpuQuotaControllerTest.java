@@ -20,6 +20,7 @@ class GpuQuotaControllerTest {
         verify(client).gpuQuotas(q);
         assertThatThrownBy(() -> controller.apply(change)).hasMessageContaining("受保护");
         assertThatThrownBy(() -> controller.enable(change)).hasMessageContaining("受保护");
+        assertThatThrownBy(() -> controller.disable(change)).hasMessageContaining("受保护");
         verifyNoMoreInteractions(client);
     }
 }

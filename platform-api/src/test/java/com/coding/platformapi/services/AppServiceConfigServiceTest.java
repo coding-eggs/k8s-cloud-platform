@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.models.system.PlatformAppExecution;
@@ -49,6 +51,8 @@ class AppServiceConfigServiceTest {
     private IngressListenerSync listeners;
     private AppNodePortAllocator nodePorts;
     private AppHostPathGuard guard;
+    private final AuthContext auth = mock(AuthContext.class);
+    private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
     private AppCopyBindings bindings;
     private static final IngressPortService.PortRange POOL = new IngressPortService.PortRange(20000, 20999);
 
@@ -68,7 +72,7 @@ class AppServiceConfigServiceTest {
         guard = mock(AppHostPathGuard.class);
         bindings = mock(AppCopyBindings.class);
         service = new AppServiceConfigService(apps, services, deps, releases, executions, harbor, gate,
-                ports, listeners, nodePorts, guard, bindings);
+                ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth, clusters));
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -140,6 +144,44 @@ class AppServiceConfigServiceTest {
         service.update(request, "t1");
         verify(nodePorts).assign(eq(app), eq("api"), any());
         verify(bindings).savedService("app1", "api", true);
+    }
+
+    @Test
+    void createAndUpdateCheckTenantTolerationsBeforeAllocatingPortsOrWriting() {
+        var desired = web("1");
+        desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "node-role.kubernetes.io/control-plane")));
+        assertThatThrownBy(() -> service.create(req("api", desired), "t1")).hasMessageContaining("控制面");
+        when(services.selectByKey("app1", "api")).thenReturn(row("api", web("0"), 3));
+        var edit = req("api", desired);
+        edit.setVersion(3);
+        assertThatThrownBy(() -> service.update(edit, "t1")).hasMessageContaining("控制面");
+        verifyNoInteractions(nodePorts, ports);
+        verify(services, never()).insert(any());
+        verify(services, never()).updateWithVersion(any());
+        when(clusters.selectAllowTenantControlPlaneScheduling("c1")).thenReturn(true);
+        when(services.updateWithVersion(any())).thenReturn(1);
+        assertThat(service.update(edit, "t1").desired()).containsKey("tolerations");
+    }
+
+    @Test
+    void defaultPolicyKeepsOrdinaryWorkerTolerationsAndSkipsPolicyReadsForUnscheduledServices() {
+        service.create(req("cpu", web("1")), "t1");
+        verifyNoInteractions(clusters);
+        var desired = web("2");
+        desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "nvidia.com/gpu")));
+        assertThat(service.create(req("cuda", desired), "t1").desired()).containsKey("tolerations");
+        verify(clusters).selectAllowTenantControlPlaneScheduling("c1");
+    }
+
+    @Test
+    void compactAffinityIsInspectedWhilePlatformOperatorsRemainExempt() {
+        var desired = web("1");
+        desired.put("affinity", Map.of("nodeAffinity", Map.of("required", Map.of("nodeSelectorTerms",
+                List.of(Map.of("matchExpressions", List.of(Map.of("operator", "Exists",
+                        "key", "node-role.kubernetes.io/control-plane"))))))));
+        assertThatThrownBy(() -> service.create(req("api", desired), "t1")).hasMessageContaining("控制面");
+        when(auth.isPlatformSide()).thenReturn(true);
+        assertThat(service.create(req("api", desired), "t1").desired()).containsKey("affinity");
     }
 
     @Test
@@ -544,6 +586,15 @@ class AppServiceConfigServiceTest {
     }
 
     // ------------------------------------------------------------------ 网关端口池
+
+    @Test
+    void savingHttpsReservesThePortWithoutPublishingTheCertificate() {
+        when(ports.currentPool("c1")).thenReturn(POOL);
+        var d = web("1");
+        d.put("expose", "gateway-https");
+        service.create(req("api", d), "t1");
+        verify(ports).lock("c1", "demo", "app1", "api", "HTTPS", POOL);
+    }
 
     @Test
     void savingGatewayExposeAllocatesPort() {

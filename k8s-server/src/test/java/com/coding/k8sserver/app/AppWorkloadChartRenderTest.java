@@ -1,6 +1,10 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppNodeDTO;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import org.junit.jupiter.api.Test;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
@@ -13,7 +17,9 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * 真 helm 渲染应用工作负载 chart（本机没有 helm 时跳过）：配置文件挂载在 Deployment 与 StatefulSet 两种形态下
@@ -35,15 +41,23 @@ class AppWorkloadChartRenderTest {
     private static String renderRaw(Map<String, Object> params, String kind) throws Exception {
         AppNodeDTO n = node(params);
         n.setKind(kind);
-        Map<String, Object> values = AppWorkloadValues.build("app_1", "shop", 1, n);
+        return renderYaml(AppWorkloadValues.build("app_1", "shop", 1, n));
+    }
+
+    private static String renderYaml(Map<String,Object> values) throws Exception {
         Path file = Files.createTempFile("app-values", ".yaml");
-        Files.writeString(file, YAML.writeValueAsString(values));
-        Process p = new ProcessBuilder("helm", "template", "t", CHART.toAbsolutePath().toString(),
-                "--namespace", "demo", "-f", file.toAbsolutePath().toString()).start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
-        return out.replace("\r\n", "\n");
+        try {
+            Files.writeString(file, YAML.writeValueAsString(values));
+            Process p = new ProcessBuilder("helm", "template", "t", CHART.toAbsolutePath().toString(),
+                    "--namespace", "demo", "-f", file.toAbsolutePath().toString()).start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
+            assertThat(p.exitValue()).as(err).isZero();
+            return out.replace("\r\n", "\n");
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     private static List<Map<String, Object>> render(Map<String, Object> params) throws Exception {
@@ -51,14 +65,7 @@ class AppWorkloadChartRenderTest {
     }
 
     private static List<Map<String, Object>> renderValues(Map<String,Object> values) throws Exception {
-        Path file = Files.createTempFile("app-values", ".yaml");
-        Files.writeString(file, YAML.writeValueAsString(values));
-        Process p = new ProcessBuilder("helm", "template", "t", CHART.toAbsolutePath().toString(),
-                "--namespace", "demo", "-f", file.toAbsolutePath().toString()).start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as(err).isZero();
+        String out = renderYaml(values);
         List<Map<String, Object>> docs = new ArrayList<>();
         for (String doc : out.split("(?m)^---\\s*$")) {
             if (doc.isBlank()) {
@@ -128,6 +135,27 @@ class AppWorkloadChartRenderTest {
                     assertThat(m).containsEntry("name","tls-web").containsEntry("readOnly",true)
                             .containsEntry("mountPath","/etc/tls").doesNotContainKeys("subPath","subPathExpr"));
             assertThat(find(docs, "Secret", "web-tls")).isNull();
+        }
+    }
+
+    @Test
+    void tenantGpuTemplatesRequireControlPlaneExclusionsInEveryPoolAfterHelmRender() throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        var guard = new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
+        var row = AppWorkloadValuesTest.approved("nvidia.com/gpu");
+        for (boolean stateful : List.of(false, true)) {
+            var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
+                    "gpuCards", 1, "gpuSpecId", row.specId(),
+                    "tolerations", List.of(Map.of("key", "nvidia.com/gpu", "operator", "Exists"))));
+            var values = AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row);
+            String old = renderYaml(values);
+            assertThatThrownBy(() -> guard.validateManifest("c1", old))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("控制面排除条件");
+            guard.forApplication("c1").accept(at(values, "workload"));
+            String guarded = renderYaml(values);
+            assertThat(guarded).contains("key: nvidia.com/gpu", "node-role.kubernetes.io/master",
+                    "node-role.kubernetes.io/control-plane", "DoesNotExist");
+            guard.validateManifest("c1", guarded);
         }
     }
 
@@ -450,6 +478,32 @@ class AppWorkloadChartRenderTest {
     }
 
     // ---------- 入口灰度（2026-11-09） ----------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void httpsListenerRoutesPlainHttpAndLimitsBothCanaryAndStableRules() throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        var params = new java.util.LinkedHashMap<>(canaryRoute("http"));
+        params.put("sectionName", "p20000-https");
+        params.put("pathPrefix", "/hooks");
+        var docs = render(Map.of("image", "nginx", "port", 8080, "route", params));
+        var spec = at(find(docs, "HTTPRoute", "shop-api"), "spec");
+        assertThat(spec).doesNotContainKey("hostnames");
+        assertThat(((List<Map<String, Object>>) spec.get("parentRefs")).get(0))
+                .containsEntry("sectionName", "p20000-https").containsEntry("kind", "ListenerSet");
+        var rules = (List<Map<String, Object>>) spec.get("rules");
+        assertThat(rules).hasSize(2);
+        for (var rule : rules) {
+            var matches = (List<Map<String, Object>>) rule.get("matches");
+            assertThat(matches).hasSize(1);
+            assertThat(matches.get(0).get("path")).isEqualTo(Map.of("type", "PathPrefix", "value", "/hooks"));
+            assertThat((List<Map<String, Object>>) rule.get("backendRefs"))
+                    .allSatisfy(ref -> assertThat(ref).containsEntry("port", 8080));
+        }
+        assertThat(((List<Map<String, Object>>) rules.get(0).get("matches")).get(0)).containsKey("headers");
+        assertThat(at(find(docs, "Service", "shop-api"), "spec")).containsEntry("type", "ClusterIP");
+        assertThat(find(docs, "TCPRoute", "shop-api")).isNull();
+    }
 
     private static Map<String, Object> canaryRoute(String kind) {
         Map<String, Object> canary = new java.util.LinkedHashMap<>();

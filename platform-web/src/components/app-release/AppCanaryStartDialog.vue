@@ -11,6 +11,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { appCanaryApi } from '@/api'
+import { cleanExposure } from '@/utils/appGateway'
 import AppTagInput from './AppTagInput.vue'
 import AppEnvEditor from './AppEnvEditor.vue'
 import AppConfigFilesEditor from './AppConfigFilesEditor.vue'
@@ -105,7 +106,11 @@ const volumesInvalid = computed(() => volumeProblems(form.value, !!perm.isAdmin)
 const { setNamespace } = useResourceContext()
 watch(tab, (v) => { if (v === 'volumes') setNamespace(props.ctx.namespace) })
 const probeOff = computed(() => form.value.probeEnabled === false)
-const exposeText = computed(() => (!props.exposed ? `不对外（${props.protocol}）` : props.protocol === 'HTTP' ? '网关 HTTP' : '网关 TCP'))
+const exposeText = computed(() => {
+  if (!props.exposed) return `不对外（${props.protocol}）`
+  if (props.stable.expose === 'gateway-https') return '网关 HTTPS → HTTP'
+  return props.protocol === 'HTTP' ? '网关 HTTP' : '网关 TCP'
+})
 /** 分流范围说明 */
 const scopeText = computed(() => {
   if (!props.l7) return '应用未开启 L7 网格：只分网关进来的流量，集群内其他服务调用的仍是线上版本。'
@@ -120,6 +125,7 @@ function buildDesired(): AppServiceDesired {
   d.imageRepo = (d.imageRepo ?? '').trim()
   d.imageTag = (d.imageTag ?? '').trim()
   cleanCommandLists(d, base)
+  cleanExposure(d)
   // 调度 / 挂载：空行不提交，否则灰度版本会带上半填的配置（后端同样拒绝）
   cleanScheduling(d)
   for (const k of Object.keys(d)) {
@@ -208,6 +214,9 @@ async function submit(): Promise<void> {
           <el-form-item label="端口 / 暴露">
             <span><code>{{ form.port }}</code> · {{ exposeText }}</span>
             <span class="app-cny-dlg__tip">与线上一致，不可改</span>
+          </el-form-item>
+          <el-form-item v-if="stable.expose === 'gateway-https'" label="网关 HTTPS">
+            <span>沿用平台统一证书和线上路径前缀 {{ stable.gatewayPathPrefix || '/' }}</span>
           </el-form-item>
           <template v-if="mode === 'start'">
             <el-form-item label="灰度副本数">

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -13,6 +14,7 @@ import com.coding.common.models.k8s.dto.NodeSummaryDTO;
 import com.coding.common.utils.AESUtils;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.mapper.system.PlatformIngressPortMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
@@ -23,6 +25,8 @@ import com.coding.platformapi.models.ClusterUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
@@ -50,6 +54,7 @@ public class ClusterService {
     private final ClusterCapabilityService capabilityService;
     /** ns 切片（{@code ns:<clusterId>:<namespace>}）的唯一读写入口 —— 集群这次聚合的切片经它落地，明细/合计经它读回。 */
     private final NamespaceStatService statService;
+    private final PlatformIngressPortMapper ingressPortMapper;
 
     /** 集群资源聚合快照的 TTL：概览首屏 / 资源明细 / Top-N 共享同一次聚合，短缓存吸收刷新与切 tab 的连带调用。
      *  45s 同 B7 CalicoService（那里的注释也写着「同 B4」）。<b>刻意不挂手工失效点</b>：
@@ -65,7 +70,19 @@ public class ClusterService {
     @Value("${k8s.cloud.kubeconfig.aes-key:daXs1znnIStfQCVFyC8cvuS9OQZRTgeBJLLrrvu/hUM=}")
     private String AES_KEY;
 
+    /** 复用集群管理权限，避免直连 platform-api 时仅凭已登录身份放开控制面调度。 */
+    private static void requireClusterManagement() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !AuthorityUtils.authorityListToSet(auth.getAuthorities())
+                .contains(PermissionAuthorityNames.perm("platform:cluster:manage"))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "修改租户控制面调度开关需要集群管理权限");
+        }
+    }
+
     public K8sCluster create(ClusterCreateRequest req) {
+        if (Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling())) {
+            requireClusterManagement();
+        }
         if (!StringUtils.hasText(req.getClusterName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "集群名称不能为空");
         }
@@ -100,6 +117,7 @@ public class ClusterService {
         cluster.setStatus(K8sCluster.ClusterStatus.CONNECTED);
         cluster.setEnabled(1);
         cluster.setClusterRole(role);
+        cluster.setAllowTenantControlPlaneScheduling(Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling()));
         cluster.setCreatedAt(now);
         cluster.setUpdatedAt(now);
         try {
@@ -163,12 +181,20 @@ public class ClusterService {
     }
 
     public K8sCluster update(ClusterUpdateRequest req) {
+        if (req.getAllowTenantControlPlaneScheduling() != null) {
+            requireClusterManagement();
+        }
         K8sCluster old = require(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
 
-        if (StringUtils.hasText(req.getClusterRole())) {
-            String role = normalizeRole(req.getClusterRole());
+        boolean enableScheduling = Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling())
+                && !Boolean.TRUE.equals(old.getAllowTenantControlPlaneScheduling());
+        String role = StringUtils.hasText(req.getClusterRole()) ? normalizeRole(req.getClusterRole()) : null;
+        if (enableScheduling || (role != null && !role.equals(normalizeRole(old.getClusterRole())))) {
+            requireNoGpuAdmission(req.getClusterId());
+        }
+        if (role != null) {
             // 已经是 MANAGEMENT 的集群再保存不算"第二个"
             if ("MANAGEMENT".equals(role) && !"MANAGEMENT".equals(normalizeRole(old.getClusterRole()))
                     && clusterMapper.countByRole("MANAGEMENT") > 0) {
@@ -190,6 +216,7 @@ public class ClusterService {
             }
         }
 
+        upd.setAllowTenantControlPlaneScheduling(req.getAllowTenantControlPlaneScheduling());
         upd.setClusterName(req.getClusterName());
         upd.setDescription(req.getDescription());
         upd.setVersion(req.getVersion());
@@ -242,6 +269,7 @@ public class ClusterService {
      */
     public void delete(ClusterKeyRequest req) {
         require(req.getClusterId());
+        requireNoGpuAdmission(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
         upd.setDeletedAt(new Date(System.currentTimeMillis()));
@@ -481,6 +509,21 @@ public class ClusterService {
                 .map(K8sCluster::getClusterId)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /** 组件防护只针对回调入口所在集群，不限制业务集群自身的网关配置。 */
+    boolean hostsGpuAdmission(String clusterId) {
+        return ingressPortMapper.activeGpuAdmissions().stream().anyMatch(port -> clusterId.equals(port.getClusterId()));
+    }
+
+    /** 一条回调分配同时依赖管理集群和目标集群。仅检查 ACTIVE 的 GPU_ADMISSION 端口。 */
+    private void requireNoGpuAdmission(String clusterId) {
+        boolean inUse = ingressPortMapper.activeGpuAdmissions().stream()
+                .anyMatch(port -> clusterId.equals(port.getClusterId()) || clusterId.equals(port.getServiceKey()));
+        if (inUse) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
+                    "该集群仍在使用 GPU 准入回调，请先停用相关命名空间的 GPU 准入，再删除集群、变更集群角色或开启租户控制面调度");
+        }
     }
 
     private K8sCluster require(String clusterId) {

@@ -150,9 +150,27 @@ class GpuQuotaWorkflowTest {
             assertThat(live.rows().getFirst().remaining()).isEqualTo(1);
             guard.verifyNoInteractions();
             assertThatThrownBy(() -> service.apply(change(Map.of(id,3L),List.of()))).hasMessageContaining("版本");
+            var disable = new Change("c","ns","nsuid",1L,null,null);
+            assertThatThrownBy(() -> service.disableAdmission(disable)).hasMessageContaining("先撤销");
+            verify(webhook,never()).uninstall(anyString(),anyString(),anyString());
             var stale = new Change("c","ns","other-uid",1L,Map.of(id,java.math.BigDecimal.valueOf(3)),List.of());
             assertThatThrownBy(() -> service.apply(stale)).hasMessageContaining("身份");
         }
+    }
+
+    @Test void disablingAnUnusedAdmissionRequiresTheCurrentNamespaceIdentity() {
+        var policy = new GpuQuotaPolicy();
+        policy.setNamespaceUid("nsuid");
+        when(policies.lock("c","ns")).thenReturn(policy);
+        when(namespaceQuotas.list()).thenReturn(new ResourceQuotaListBuilder().build());
+        var service = new GpuQuotaManagement(clients,ledger,policies,webhook,
+                new TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
+        assertThatThrownBy(() -> service.disableAdmission(new Change("c","ns","old",0L,null,null)))
+                .hasMessageContaining("身份");
+        verify(webhook,never()).uninstall(anyString(),anyString(),anyString());
+        var view = service.disableAdmission(new Change("c","ns","nsuid",0L,null,null));
+        assertThat(view.admissionInstalled()).isFalse();
+        verify(webhook).uninstall("c","ns","nsuid");
     }
 
     private Change change(Map<String,Long> limits,List<String> revoke) {

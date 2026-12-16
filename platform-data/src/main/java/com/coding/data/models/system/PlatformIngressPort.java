@@ -29,7 +29,7 @@ public class PlatformIngressPort {
     /** APP / MIDDLEWARE；只用于展示归属，唯一性不靠它（应用 id 前缀 app_、实例 id 前缀 mwi_） */
     private String ownerKind;
 
-    /** HTTP / TCP */
+    /** HTTP / HTTPS / TCP。HTTPS_R 表示仅预留端口的 HTTPS 草稿。 */
     private String protocol;
 
     /** ACTIVE / RELEASED */

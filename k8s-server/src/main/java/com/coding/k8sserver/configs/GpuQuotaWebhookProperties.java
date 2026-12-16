@@ -19,9 +19,7 @@ import java.util.Map;
 @Getter
 @Setter
 public class GpuQuotaWebhookProperties {
-    private int httpsPort = 8443;
-    private String tlsCertFile = "";
-    private String tlsKeyFile = "";
+    /** Public CA for the API server to verify the HTTPS endpoint. */
     private String caBundle = "";
     private String caFile = "";
     private String baseUrl = "";
@@ -30,38 +28,56 @@ public class GpuQuotaWebhookProperties {
     private String serviceNamespace = "";
     private String serviceName = "k8s-server";
     private int servicePort = 443;
+    /** 网关的 HTTP 后端。0 根据现有 Service 的 HTTP 端口自动选择。 */
+    private int backendPort;
+    public String backendNamespace() { return serviceNamespace.isBlank() ? "platform-system" : serviceNamespace; }
+
+    /** 显式配置了旧直连入口时继续使用原有来源校验，不能因参数错误退回其他模式。 */
+    public boolean useGateway(String cluster) {
+        return !localService(cluster) && baseUrl.isBlank() && !sourceIps.containsKey(cluster);
+    }
+
+    public WebhookClientConfig gatewayConfig(String hostname, int port, String binding) {
+        return new WebhookClientConfigBuilder().withCaBundle(serverCa())
+                .withUrl("https://" + hostname + ":" + port + "/admission/gpu/" + binding).build();
+    }
     /** Exact cluster ID -> comma-separated, dedicated source addresses as seen by Tomcat. */
     private Map<String, String> sourceIps = Map.of();
-
-    public boolean hasTlsFiles() {
-        if (tlsCertFile.isBlank() != tlsKeyFile.isBlank())
-            throw new IllegalStateException("GPU 准入服务端证书和私钥必须同时配置");
-        return !tlsCertFile.isBlank();
-    }
 
     public boolean localService(String cluster) {
         return !serviceClusterId.isBlank() && serviceClusterId.equals(cluster);
     }
 
+    /** Validate the endpoint used by the API server without reading the CA on each callback. */
+    public boolean hasEndpoint(String cluster) {
+        if (cluster == null || !cluster.matches("[A-Za-z0-9_-]{1,128}")) return false;
+        if (localService(cluster)) {
+            return !serviceName.isBlank() && !serviceNamespace.isBlank() && servicePort >= 1 && servicePort <= 65535;
+        }
+        if (baseUrl.isBlank()) return false;
+        try {
+            URI base = URI.create(baseUrl);
+            return "https".equalsIgnoreCase(base.getScheme()) && base.getHost() != null && base.getUserInfo() == null
+                    && base.getQuery() == null && base.getFragment() == null && base.getPort() != 0 && base.getPort() <= 65535
+                    && (base.getRawPath().isEmpty() || "/".equals(base.getRawPath()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     public WebhookClientConfig clientConfig(String cluster) {
-        if (cluster == null || !cluster.matches("[A-Za-z0-9_-]{1,128}"))
-            throw new IllegalStateException("GPU 准入集群 ID 无效");
-        if (!hasTlsFiles()) throw new IllegalStateException("请在 k8s-server 配置 GPU 准入 HTTPS 服务端证书和私钥");
+        if (!hasEndpoint(cluster)) {
+            throw new IllegalStateException(localService(cluster)
+                    ? "请核对 GPU 准入 HTTPS 入口的 Service 名称、命名空间和端口"
+                    : "请核对 GPU 准入集群 ID 和 HTTPS 入口地址，例如 https://gpu.example.org");
+        }
         String path = "/admission/gpu/" + cluster;
         var builder = new WebhookClientConfigBuilder().withCaBundle(serverCa());
         if (localService(cluster)) {
-            if (serviceName.isBlank() || serviceNamespace.isBlank() || servicePort < 1 || servicePort > 65535)
-                throw new IllegalStateException("请核对 GPU 准入 Service 名称、命名空间和端口");
             return builder.withNewService().withName(serviceName).withNamespace(serviceNamespace)
                     .withPort(servicePort).withPath(path).endService().build();
         }
-        URI base = URI.create(baseUrl);
-        if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getUserInfo() != null
-                || base.getQuery() != null || base.getFragment() != null || base.getPort() == 0 || base.getPort() > 65535
-                || !(base.getPath().isEmpty() || "/".equals(base.getPath()))) {
-            throw new IllegalStateException("GPU 准入地址须为 HTTPS，示例 https://gpu.example.org:8443");
-        }
-        return builder.withUrl("https://" + base.getRawAuthority() + path).build();
+        return builder.withUrl("https://" + URI.create(baseUrl).getRawAuthority() + path).build();
     }
 
     private String serverCa() {

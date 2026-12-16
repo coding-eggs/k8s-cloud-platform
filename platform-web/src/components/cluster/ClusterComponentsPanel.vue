@@ -12,7 +12,7 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
@@ -20,7 +20,7 @@ import type {
   ComponentImageItem,
   K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
   K8sEsConfig, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall, K8sTempoStorage,
-  K8sThanosInstall, SecretRefOption,
+  K8sThanosInstall, SecretRefOption, K8sIstioHttps, K8sIstioHttpsInstall,
 } from '@/types'
 import { clusterApi } from '@/api'
 import { usePermission } from '@/stores/permission'
@@ -29,6 +29,9 @@ import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
 import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
+import IstioHttpsFields from './IstioHttpsFields.vue'
+import { takeIstioHttpsOnce } from '@/utils/istioHttps'
+import { calicoForm, calicoRequest, DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
 } from '@/utils/hboneWindows'
@@ -77,6 +80,7 @@ const emit = defineEmits<{
     imageSource?: 'PLATFORM' | 'OFFICIAL'
     /** Harbor 安装参数（仅 harborRegistry 的组件：访问域名） */
     harbor?: K8sHarborInstall
+    takeIstioHttps?: () => K8sIstioHttpsInstall | undefined
   }): void
   /** 中止一条进行中的操作（由页面调接口并刷新操作列表） */
   (e: 'abandon', id: number): void
@@ -184,14 +188,12 @@ interface ApplyDialog {
   secretOptions: SecretRefOption[]
   /** Istio 对外入口 Gateway 的证书候选（istio-system） */
   gatewaySecretOptions: SecretRefOption[]
+  istioHttpsCurrent?: K8sIstioHttps
   /** OTel·Tempo 的 MinIO 凭证 Secret 候选（只查 monitor 命名空间） */
   otelMinioSecretOptions: SecretRefOption[]
   /** OTel·日志的 ES 凭证 Secret 候选（按表单里填的 ES 命名空间现查） */
   esSecretOptions: SecretRefOption[]
-  /** 该组件是否要填 Calico 网络参数（CIDR / 封装方式） */
-  showCalico: boolean
-  calico: K8sCalicoInstall
-  initialCalico: string
+  calico: ReturnType<typeof calicoForm>
   /** 该组件是否要选 Tekton profile */
   showTektonProfile: boolean
   tektonProfile: string
@@ -278,9 +280,6 @@ const ENCAPSULATIONS: EncapsulationOption[] = [
 function encapsulationHint(value: string): string {
   return ENCAPSULATIONS.find((e) => e.value === value)?.hint ?? ''
 }
-
-/** 默认封装方式（后端下发的 platform.calico.* 为空时兜底） */
-const DEFAULT_ENCAPSULATION = 'IPIP'
 
 const ACTION_LABEL: Record<ApplyDialog['action'], string> = {
   INSTALL: '安装', UPGRADE: '升级', EDIT: '编辑',
@@ -610,8 +609,7 @@ const applyDialog = ref<ApplyDialog>({
   initialThanosInstall: JSON.stringify(EMPTY_THANOS),
   storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
   otelMinioSecretOptions: [], esSecretOptions: [],
-  showCalico: false, calico: { podCidr: '', encapsulation: DEFAULT_ENCAPSULATION },
-  initialCalico: '',
+  calico: undefined,
   showTektonProfile: false, tektonProfile: 'all', initialTektonProfile: 'all',
   showOtel: false, showTempoInstall: false, otel: emptyOtel(), initialOtel: JSON.stringify(emptyOtel()),
   showSeaweed: false, seaweed: { ...EMPTY_SEAWEED }, initialSeaweed: JSON.stringify(EMPTY_SEAWEED),
@@ -620,6 +618,10 @@ const applyDialog = ref<ApplyDialog>({
   imageMirroring: true,
 })
 
+const istioHttpsFields = ref<InstanceType<typeof IstioHttpsFields>[]>([])
+watch(() => props.clusterId, () => {
+  if (applyDialog.value.code === 'istio' || applyDialog.value.calico) applyDialog.value.visible = false
+})
 const gpuDetailsOpen = ref(false)
 const gpuBaselineConfirmed = ref(false)
 const gpuValidationOpen = ref(false)
@@ -799,10 +801,6 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   const thanos: K8sThanosInstall = editing && row.thanosInstallCurrent
     ? { ...EMPTY_THANOS, ...row.thanosInstallCurrent, namespace: THANOS_NAMESPACE }
     : { ...EMPTY_THANOS }
-  const calico: K8sCalicoInstall = {
-    podCidr: row.defaultPodCidr ?? '',
-    encapsulation: row.defaultEncapsulation || DEFAULT_ENCAPSULATION,
-  }
   // 编辑时用当前生效的 profile；安装时用后端下发的默认值（all）
   const tektonProfile = editing
     ? (row.tektonProfileCurrent ?? row.defaultTektonProfile ?? 'all')
@@ -885,21 +883,21 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     visible: true, code: row.code, name: row.name, action,
     version: versions[0] ?? '', versions, chartVersion: installedChartVersion(row) ?? '',
     fields, values, jsonText, portRows, initial,
+    istioHttpsCurrent: row.code === 'istio' && row.istioHttpsCurrent
+      ? { hostname: row.istioHttpsCurrent.hostname, secretName: row.istioHttpsCurrent.secretName } : undefined,
     showWebhook: !!row.platformAlerting,
     webhookUrl: webhookInitial,
     initialWebhook: webhookInitial.trim(),
     showThanos: !!row.thanosRemoteWrite,
     thanosUrl: thanosInitial,
     initialThanos: thanosInitial.trim(),
-    // 编辑也能改 Thanos 的凭证/MinIO 参数；Calico 网络参数是安装期决定，编辑时不显示
+    // 编辑也能改 Thanos 的凭证/MinIO 参数
     showThanosInstall: !!row.thanosInstall,
     thanos,
     initialThanosInstall: JSON.stringify(thanos),
     storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
     otelMinioSecretOptions: [], esSecretOptions: [],
-    showCalico: !!row.calicoNetwork && !editing,
-    calico,
-    initialCalico: JSON.stringify(calico),
+    calico: calicoForm(row, action),
     showTektonProfile: !!row.tektonProfile,
     tektonProfile,
     initialTektonProfile: tektonProfile,
@@ -923,7 +921,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   if (row.seaweedStorage || fields.some((f) => f.type === 'storageClass')) {
     void loadStorageClassOptions()
   }
-  if (fields.some((f) => f.key === 'service.ports')) {
+  if (row.code === 'istio' || fields.some((f) => f.key === 'service.ports')) {
     void loadGatewayOptions()
   }
   if (row.otelInstrumentation) {
@@ -943,7 +941,7 @@ const ISTIO_NAMESPACE = 'istio-system'
 /** 端口表的证书候选：istio-system 下的 Secret；失败留空（下拉可手输） */
 async function loadGatewayOptions(): Promise<void> {
   const d = applyDialog.value
-  if (!d.fields.some((f) => f.key === 'service.ports')) return
+  if (d.code !== 'istio' && !d.fields.some((f) => f.key === 'service.ports')) return
   try {
     d.gatewaySecretOptions = (await props.loadSecretOptions?.(ISTIO_NAMESPACE)) ?? []
   } catch {
@@ -1225,9 +1223,15 @@ function confirmApply(): void {
       }
     }
   }
+  const https = d.code === 'istio' ? istioHttpsFields.value[0]?.request() : undefined
+  if (typeof https === 'string') {
+    ElMessage.error(https)
+    return
+  }
   d.visible = false
   emit('apply', {
     code: d.code,
+    takeIstioHttps: https ? takeIstioHttpsOnce(https) : undefined,
     // EDIT 复用 UPGRADE：按**平台内置版本**重放（幂等），只是不带版本选择。
     // ⚠️ 不要回传「已装版本」：存量操作记录可能记着历史/错误的版本（Istio 曾把 Gateway API 的
     //    1.6.2 记成组件版本），回传它会被后端的「目标版本必须是主 release」校验拒掉
@@ -1243,8 +1247,7 @@ function confirmApply(): void {
     // Thanos 安装参数：整组没改动就不发，后端沿用上次成功操作里记的
     thanosInstall: d.showThanosInstall && JSON.stringify(d.thanos) !== d.initialThanosInstall
       ? { ...d.thanos } : undefined,
-    calicoInstall: d.showCalico && JSON.stringify(d.calico) !== d.initialCalico
-      ? { ...d.calico } : undefined,
+    calicoInstall: calicoRequest(d.calico),
     tektonProfile: d.showTektonProfile && d.tektonProfile !== d.initialTektonProfile
       ? d.tektonProfile : undefined,
     // OTel：安装时整组下发（表单就是默认值的来源）；编辑时只发改动过的，没改的沿用上次快照
@@ -1535,6 +1538,10 @@ function copyImage(text: string): void {
             <div class="cc-guide">发现 {{ row.gpuPreflight?.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ row.gpuPreflight?.reportedGpuNodes ?? '未知' }} 个已上报</div>
             <div v-if="gpuHelmBlock(row)" class="cc-guide">{{ gpuHelmBlock(row) }}</div>
           </template>
+          <div v-else-if="row.code === 'calico' && row.calicoHostEndpoint" class="cc-guide"
+               :title="row.calicoHostEndpoint.reason || undefined">
+            HostEndpoint 自动创建 · {{ row.calicoHostEndpoint.enabled == null ? '状态未知' : row.calicoHostEndpoint.enabled ? '已开启' : '已关闭' }}
+          </div>
           <div v-else-if="row.state === 'NOT_INSTALLED' && row.features.length" class="cc-guide">
             缺它 → {{ row.features.map(featureLabel).join(' / ') }} 不可用（安装需 cluster-admin）
           </div>
@@ -1592,7 +1599,10 @@ function copyImage(text: string): void {
 
     <el-dialog v-model="applyDialog.visible" width="1280px" append-to-body
                :title="`${ACTION_LABEL[applyDialog.action]} ${applyDialog.name}`">
-      <div v-if="applyDialog.action === 'EDIT' && !editingGpu" class="cc-upgrade-tip">
+      <div v-if="applyDialog.action === 'EDIT' && applyDialog.calico" class="cc-upgrade-tip">
+        保存时会重新应用 Calico 组件配置。Pod CIDR 和封装方式保持不变。
+      </div>
+      <div v-else-if="applyDialog.action === 'EDIT' && !editingGpu" class="cc-upgrade-tip">
         保存后会按当前 chart 版本重放一次 helm（幂等），并重新下发告警联动；没改的项沿用上次成功操作的值。
       </div>
       <div v-if="applyDialog.action === 'UPGRADE'" class="cc-form-row">
@@ -1697,8 +1707,8 @@ function copyImage(text: string): void {
                 端口数超过 {{ PORT_POOL_WARN }}：上线前核对 kube-proxy 规则同步耗时
               </div>
               <div class="cc-form-hint">
-                应用「对外暴露」从这里分配端口：每个端口都声明在网关 Service 上（nodePort = 端口），
-                访问地址 = 任一节点 IP:端口。不能与上面的端口表重叠；最多 {{ PORT_POOL_MAX }} 个；都留空 = 停用
+                应用「对外暴露」从池中分配端口，网关 Service 的 nodePort 与端口一致。HTTPS 使用统一域名，HTTP 和 TCP 使用节点 IP。
+                端口不能与上表重叠，最多 {{ PORT_POOL_MAX }} 个。留空停用端口池。
               </div>
             </div>
             <el-select v-else-if="f.type === 'select'" v-model="applyDialog.values[f.key]"
@@ -1742,6 +1752,8 @@ function copyImage(text: string): void {
             <div v-else-if="f.type === 'size'" class="cc-form-hint">容量带单位：50Gi / 500Mi / 1Ti</div>
           </div>
         </div>
+        <IstioHttpsFields v-if="applyDialog.visible && applyDialog.code === 'istio' && fieldsOf(g).some(f => f.type === 'portRange')"
+                          ref="istioHttpsFields" :current="applyDialog.istioHttpsCurrent" :options="applyDialog.gatewaySecretOptions" />
       </template>
       <div v-if="editingGpu" class="cc-form-row">
         <span class="cc-form-label">安装条件确认</span>
@@ -1753,26 +1765,40 @@ function copyImage(text: string): void {
           </div>
         </div>
       </div>
-      <div v-if="applyDialog.showCalico" class="cc-section-title">网络（Calico）</div>
-      <div v-if="applyDialog.showCalico" class="cc-form-row">
+      <div v-if="applyDialog.calico" class="cc-section-title">网络（Calico）</div>
+      <div v-if="applyDialog.calico?.network" class="cc-form-row">
         <span class="cc-form-label">Pod CIDR</span>
         <div class="cc-form-control">
-          <el-input v-model="applyDialog.calico.podCidr"
+          <el-input v-model="applyDialog.calico.network.podCidr"
                     placeholder="192.168.0.0/16" spellcheck="false" />
           <div class="cc-form-hint">必须与集群现有 Pod CIDR 一致；写错会立即中断集群网络</div>
         </div>
       </div>
-      <div v-if="applyDialog.showCalico" class="cc-form-row">
+      <div v-if="applyDialog.calico?.network" class="cc-form-row">
         <span class="cc-form-label">封装方式</span>
         <div class="cc-form-control">
-          <el-select v-model="applyDialog.calico.encapsulation" style="width: 100%">
+          <el-select v-model="applyDialog.calico.network.encapsulation" style="width: 100%">
             <el-option v-for="e in ENCAPSULATIONS" :key="e.value" :label="e.label" :value="e.value" />
           </el-select>
-          <div v-if="encapsulationHint(applyDialog.calico.encapsulation)" class="cc-form-hint">
-            {{ encapsulationHint(applyDialog.calico.encapsulation) }}
+          <div v-if="encapsulationHint(applyDialog.calico.network.encapsulation)" class="cc-form-hint">
+            {{ encapsulationHint(applyDialog.calico.network.encapsulation) }}
           </div>
           <div class="cc-form-hint">
             决定跨节点 Pod 流量怎么走：选错 = 跨节点 Pod 不通，甚至整集群断网；只能在安装前定
+          </div>
+        </div>
+      </div>
+      <div v-if="applyDialog.calico" class="cc-form-row">
+        <span class="cc-form-label">自动创建 HostEndpoint</span>
+        <div class="cc-form-control">
+          <el-switch v-if="applyDialog.calico.enabled !== null" v-model="applyDialog.calico.enabled"
+                     aria-label="自动创建 HostEndpoint" :disabled="!!applyDialog.calico.readOnlyReason" />
+          <el-tag v-else type="info">状态未知</el-tag>
+          <div v-if="applyDialog.calico.readOnlyReason" class="cc-form-hint">{{ applyDialog.calico.readOnlyReason }}</div>
+          <div v-else-if="applyDialog.action !== 'INSTALL' && applyDialog.calico.initialEnabled && !applyDialog.calico.enabled"
+               class="cc-form-hint cc-form-warning">{{ DISABLE_HOST_ENDPOINT_WARNING }}</div>
+          <div v-else class="cc-form-hint">
+            为现有和新增节点自动创建 HostEndpoint，供主机网络策略限制 NodePort 等入口的访问。开启前请核对已有主机策略。
           </div>
         </div>
       </div>
@@ -2520,7 +2546,7 @@ function copyImage(text: string): void {
         </div>
       </template>
       <div v-if="!applyDialog.fields.length && !applyDialog.showWebhook && !applyDialog.showThanos
-                && !applyDialog.showThanosInstall && !applyDialog.showCalico
+                && !applyDialog.showThanosInstall && !applyDialog.calico
                 && !applyDialog.showTektonProfile && !applyDialog.showOtel && !applyDialog.showSeaweed
                 && applyDialog.action === 'INSTALL'"
            class="cc-upgrade-tip">
@@ -2657,7 +2683,7 @@ function copyImage(text: string): void {
 .cc-port-range-inputs .el-input-number { width: 140px; }
 .cc-port-range-sep { color: var(--el-text-color-secondary); }
 .cc-port-range-count { color: var(--el-text-color-regular); font-size: 13px; }
-.cc-port-range-warn { color: var(--el-color-warning); }
+.cc-port-range-warn, .cc-form-warning { color: var(--el-color-warning); }
 .cc-port-row {
   display: grid;
   grid-template-columns: minmax(110px, 1fr) 70px 90px 90px 90px 110px 110px 140px auto;

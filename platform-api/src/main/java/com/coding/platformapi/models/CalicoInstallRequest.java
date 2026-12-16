@@ -18,4 +18,12 @@ public class CalicoInstallRequest {
     private String podCidr;
     /** 封装方式：IPIP / VXLAN / IPIPCrossSubnet / VXLANCrossSubnet / None */
     private String encapsulation;
+    /** 本次明确选择的 HostEndpoint 自动创建开关。未传时新安装采用组件默认值，升级保留实况。 */
+    private Boolean hostEndpointAutoCreate;
+    /** 编辑或升级时从集群读取的 KubeControllersConfiguration/default 版本。 */
+    private String hostEndpointResourceVersion;
+
+    public CalicoInstallRequest(String podCidr, String encapsulation) {
+        this(podCidr, encapsulation, null, null);
+    }
 }

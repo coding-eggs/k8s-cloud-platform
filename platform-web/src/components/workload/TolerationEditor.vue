@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Toleration } from '@/types/workload'
+import { mayTolerateControlPlane } from '@/utils/controlPlaneScheduling'
 import { ensureModelList } from './modelList'
 
 const model = defineModel<Toleration[]>()
@@ -60,6 +61,9 @@ function secondsIgnored(t: Toleration): boolean {
       />
       <el-button link type="danger" @click="remove(i)">删除</el-button>
     </div>
+    <div v-if="model?.some(mayTolerateControlPlane)" class="control-plane-hint">
+      这些容忍可能匹配控制面污点，租户默认不可使用。请指定业务节点的污点键，或联系平台管理员。
+    </div>
     <el-button class="add-row-btn" plain @click="add">+ 添加容忍</el-button>
   </div>
 </template>
@@ -68,5 +72,5 @@ function secondsIgnored(t: Toleration): boolean {
 .kv-editor { width: 100% }
 .kv-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap }
 .add-row-btn { width: 100% }
-.b7-hint { font-size: 12px; color: var(--el-text-color-secondary) }
+.control-plane-hint { margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--el-color-warning) }
 </style>

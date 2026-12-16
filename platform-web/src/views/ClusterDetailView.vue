@@ -26,6 +26,7 @@ import ClusterMetricsPanel from '@/components/cluster/ClusterMetricsPanel.vue'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
+import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
 import { clusterConnectionStatus, fmtAge, fmtDate, podPhaseType } from '@/utils/format'
 import { formatMetricValue, humanizeBytes } from '@/utils/metrics'
@@ -97,33 +98,53 @@ async function onApply(p: {
   otel?: import('@/types').K8sOtelInstall
   seaweed?: import('@/types').K8sSeaweedInstall
   harbor?: import('@/types').K8sHarborInstall
+  takeIstioHttps?: () => import('@/types').K8sIstioHttpsInstall | undefined
   imageSource?: 'PLATFORM' | 'OFFICIAL'
 }): Promise<void> {
   const target = components.statusOf(p.code)
+  const targetCluster = clusterId.value
+  const editingCalico = p.code === 'calico' && p.action === 'UPGRADE' && !p.targetVersion
+  const istioHttps = p.code === 'istio' ? p.takeIstioHttps?.() : undefined
+  const clearIstioPem = () => {
+    if (!istioHttps) return
+    delete istioHttps.tlsCert
+    delete istioHttps.tlsKey
+  }
   try {
     await ElMessageBox.confirm(
       p.action === 'REUSE'
         ? '将记录当前外部 GPU 能力的来源与复用决定。外部组件继续由原维护方管理。'
-        : `将${p.action === 'INSTALL' ? '安装' : '升级'} ${target?.name ?? p.code}。
+        : `将${p.action === 'INSTALL' ? '安装' : editingCalico ? '重新应用' : '升级'} ${target?.name ?? p.code}。
 `
       + `release 与命名空间由平台固定，chart 版本 ${p.targetVersion ?? '平台默认版本'}。
 `
       // 网络组件是最高风险档：CIDR/封装写错会直接断网
-      + (p.code === 'calico'
-        ? '⚠️ 这是网络组件：CIDR / 封装方式与集群现状不一致会立即中断集群网络。\n'
+      + (p.code === 'calico' && (p.action === 'INSTALL' || p.calicoInstall?.podCidr != null)
+        ? '⚠️ CIDR 或封装方式与集群现状不一致会立即中断集群网络。\n'
         : '')
+      + (p.action === 'UPGRADE' && p.calicoInstall?.hostEndpointAutoCreate != null
+        ? (p.calicoInstall.hostEndpointAutoCreate
+          ? '将为现有和新增节点自动创建 HostEndpoint，请核对已有主机策略。'
+          : DISABLE_HOST_ENDPOINT_WARNING) + '\n' : '')
+      + (istioHttps?.tlsKey ? '将创建或更新 istio-system/ackcp-cloud-tls，影响使用该证书的网关入口。\n' : '')
       + '过程会向集群写入对象，请确认。',
       '确认操作',
       { type: p.code === 'calico' ? 'error' : 'warning' },
     )
   } catch {
+    clearIstioPem()
+    return
+  }
+  if ((istioHttps || p.code === 'calico') && targetCluster !== clusterId.value) {
+    clearIstioPem()
+    ElMessage.warning('已切换集群，请在目标集群重新确认组件配置')
     return
   }
   applying.value = p.code
   try {
     const id = await operations.apply(p.code, p.action, p.targetVersion, p.editableValues,
       p.alertWebhookUrl, p.thanosReceiveUrl, p.thanosInstall, p.calicoInstall, p.tektonProfile, p.otel,
-      p.seaweed, p.harbor, p.imageSource)
+      p.seaweed, p.harbor, p.imageSource, istioHttps).finally(clearIstioPem)
     const op = await operations.wait(id)
     if (op.status === 'SUCCESS') {
       ElMessage.success('操作完成，正在刷新探测…')

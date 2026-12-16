@@ -73,7 +73,9 @@ class AppRenderServiceTest {
                 name: app-workload
                 version: 1.0.0
                 """);
-        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, null);
+        var guard = org.mockito.Mockito.mock(com.coding.k8sserver.components.TenantSchedulingGuard.class);
+        org.mockito.Mockito.when(guard.forApplication(org.mockito.ArgumentMatchers.any())).thenReturn(fields -> {});
+        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, null, guard);
     }
 
     @Test

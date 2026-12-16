@@ -248,6 +248,9 @@ const CANARY_TYPE: Record<string, string> = {
                 <template v-if="d.port">端口 {{ d.port }} · </template>副本 {{ d.replicas ?? '—' }}
               </span>
             </div>
+            <div v-if="d.expose === 'gateway-https'" class="app-rel-drawer__muted">
+              网关 HTTPS · 平台统一证书 · 路径前缀 {{ d.gatewayPathPrefix || '/' }}
+            </div>
             <ul v-if="d.env?.length" class="app-rel-drawer__env">
               <li v-for="e in d.env" :key="e.name">{{ envText(e) }}</li>
             </ul>

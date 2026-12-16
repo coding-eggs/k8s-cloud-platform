@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
@@ -12,6 +14,9 @@ import com.coding.platformapi.models.AppCopyRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
@@ -22,7 +27,9 @@ class AppCopyServiceTest {
     private final PlatformAppServiceMapper services = mock(PlatformAppServiceMapper.class);
     private final PlatformAppCopyMapper copies = mock(PlatformAppCopyMapper.class);
     private final AppCopyBindings bindings = mock(AppCopyBindings.class);
-    private final AppCopyService copy = new AppCopyService(apps, releases, services, copies, bindings);
+    private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
+    private final AppCopyService copy = new AppCopyService(apps, releases, services, copies, bindings,
+            new AppControlPlaneGuard(mock(AuthContext.class), clusters));
     private final AppCopyRequest request = new AppCopyRequest("test", "tenant", 2, "cluster-b", "production", "store", "retry-123");
     private final PlatformApplication source = new PlatformApplication();
     private final PlatformAppRelease release = new PlatformAppRelease();
@@ -39,6 +46,19 @@ class AppCopyServiceTest {
         release.setType("NORMAL");
         release.setSnapshotJson("{\"services\":{\"api\":{\"imageTag\":\"v2\"}}}");
         when(releases.selectByNo("test", 2)).thenReturn(release);
+    }
+
+    @Test
+    void copyChecksTheTargetClustersCurrentPolicyBeforeCreatingTheDraft() {
+        source.setClusterId("cluster-a");
+        when(clusters.selectAllowTenantControlPlaneScheduling("cluster-a")).thenReturn(true);
+        when(bindings.prepare(any())).thenReturn(new AppCopyBindings.Prepared(
+                Map.of("api", Map.of("tolerations", List.of(Map.of("operator", "Exists")))), Map.of(), "{}"));
+        assertThatThrownBy(() -> copy.create(request, "tenant", "alice"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("api");
+        verify(clusters).selectAllowTenantControlPlaneScheduling("cluster-b");
+        verify(apps, never()).insert(any());
+        verifyNoInteractions(services);
     }
 
     @Test

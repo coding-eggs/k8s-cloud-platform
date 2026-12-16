@@ -25,6 +25,12 @@ public class GpuQuotaController {
         return new ResponseData<>(client.applyGpuQuotas(change));
     }
 
+    @PostMapping("/disable-admission")
+    public ResponseData<View> disable(@RequestBody Change change) {
+        checkWritable(change);
+        return new ResponseData<>(client.disableGpuQuotaAdmission(change));
+    }
+
     @PostMapping("/enable-admission")
     public ResponseData<View> enable(@RequestBody Change change) {
         checkWritable(change);

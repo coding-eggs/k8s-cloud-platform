@@ -9,6 +9,7 @@ import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import tools.jackson.databind.json.JsonMapper;
@@ -70,6 +71,21 @@ class ResourceAccessResolverTest {
                 ? new JwtAuthenticationToken(jwt, List.of(
                         new SimpleGrantedAuthority(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY)))
                 : new JwtAuthenticationToken(jwt, List.of());
+    }
+
+    @Test
+    void tenantNeedsAnExplicitClusterOptInWhilePlatformIdentityRetainsAccess() {
+        when(clusters.selectAllowTenantControlPlaneScheduling("enabled")).thenReturn(true);
+        try {
+            SecurityContextHolder.getContext().setAuthentication(tenantToken("t1"));
+            assertThat(resolver.allowsControlPlaneScheduling("default")).isFalse();
+            assertThat(resolver.allowsControlPlaneScheduling("enabled")).isTrue();
+            SecurityContextHolder.getContext().setAuthentication(platformToken("t1"));
+            assertThat(resolver.allowsControlPlaneScheduling("admin")).isTrue();
+            verify(clusters, never()).selectAllowTenantControlPlaneScheduling("admin");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     // ---------- ① 平台身份优先 ----------

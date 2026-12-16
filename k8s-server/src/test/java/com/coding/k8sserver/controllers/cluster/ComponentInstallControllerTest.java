@@ -1,5 +1,16 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
+import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.k8sserver.KubernetesApiFixture;
+import com.coding.k8sserver.components.ExternalGatewayObjects;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.V1ApiextensionAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.ApiextensionsAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
@@ -84,6 +95,204 @@ class ComponentInstallControllerTest {
         assertThat(r.getMessage()).contains("预检");
         org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
                 .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+    }
+
+    private static final String CALICO_CONFIG = "/apis/projectcalico.org/v3/kubecontrollersconfigurations/default";
+    private static final String CALICO_INSTALLATION = "/apis/operator.tigera.io/v1/installations/default";
+
+    private static Map<String, Object> calicoConfig(String mode) {
+        return Map.of("apiVersion", "projectcalico.org/v3", "kind", "KubeControllersConfiguration",
+                "metadata", Map.of("name", "default", "resourceVersion", "37"),
+                "spec", Map.of("controllers", Map.of("namespace", Map.of(), "node", Map.of(
+                        "syncLabels", "Enabled", "hostEndpoint", Map.of("autoCreate", mode,
+                                "createDefaultHostEndpoint", "Enabled")))));
+    }
+
+    private static ComponentInstallRequestDTO calicoRequest(String action) {
+        var request = request(null, "platform-tigera-operator");
+        request.setAction(action);
+        request.setComponentCode("calico");
+        var spec = request.getReleases().getFirst();
+        spec.setNamespace("tigera-operator");
+        spec.setChartCode("tigera-operator");
+        spec.setChartVersion("v3.33.0");
+        spec.setValues(Map.of("installation", Map.of("enabled", true)));
+        return request;
+    }
+
+    private static HelmRunner calicoHelm(Runnable onApply, boolean success) {
+        var helm = mock(HelmRunner.class);
+        var ok = new HelmResult(true, 0, "ok");
+        when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+            onApply.run();
+            return success ? ok : new HelmResult(false, 1, "Helm failed");
+        });
+        return helm;
+    }
+
+    private static void platformCalico(KubernetesApiFixture api) {
+        api.get(CALICO_INSTALLATION, Map.of("apiVersion", "operator.tigera.io/v1", "kind", "Installation",
+                "metadata", Map.of("name", "default", "annotations", Map.of(
+                        "meta.helm.sh/release-name", "platform-tigera-operator",
+                        "meta.helm.sh/release-namespace", "tigera-operator"))));
+    }
+
+    @Test
+    void optingOutOnInstallPreservesTheCalicoDefault() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            var helm = calicoHelm(() -> api.get(CALICO_CONFIG, calicoConfig("Disabled")), true);
+            var request = calicoRequest("INSTALL");
+            request.getReleases().getFirst().setCalicoHostEndpointAutoCreate(false);
+            var result = controller(helm, api.client).apply(request).getData();
+            assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
+            assertThat(api.written("PATCH", CALICO_CONFIG)).isNull();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void calicoEditReadsLiveModeAndPatchesOnlyTheExplicitSwitch(boolean enable) throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            platformCalico(api);
+            var controller = controller(calicoHelm(() -> {}, true), api.client);
+            String desired = enable ? "Enabled" : "Disabled";
+            api.get(CALICO_CONFIG, calicoConfig(enable ? "Disabled" : "Enabled"));
+            var live = controller.calicoHostEndpoint("c1").getData();
+            assertThat(live.enabled()).isEqualTo(!enable);
+            assertThat(live.editable()).isTrue();
+            assertThat(live.resourceVersion()).isEqualTo("37");
+            api.write("PATCH", CALICO_CONFIG, 200, calicoConfig(desired));
+            var request = calicoRequest("UPGRADE");
+            var spec = request.getReleases().getFirst();
+            spec.setCalicoHostEndpointAutoCreate(enable);
+            spec.setCalicoHostEndpointResourceVersion(live.resourceVersion());
+            var result = controller.apply(request).getData();
+            assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
+            var patch = tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
+            assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
+                    "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of("autoCreate", desired))))));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"stale", "missing-version", "external", "legacy",
+            "missing-config", "custom-template", "no-default"})
+    void calicoRejectsUnsafeEditsBeforeApplyingTheOperator(String scenario) throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            if (!"external".equals(scenario)) platformCalico(api);
+            var helm = calicoHelm(() -> {}, true);
+            var controller = controller(helm, api.client);
+            boolean legacy = "legacy".equals(scenario);
+            var config = calicoConfig("Enabled");
+            if ("custom-template".equals(scenario) || "no-default".equals(scenario)) {
+                var mode = "custom-template".equals(scenario)
+                        ? Map.of("autoCreate", "Enabled", "templates", List.of(Map.of("nodeSelector", "all()")))
+                        : Map.of("autoCreate", "Enabled", "createDefaultHostEndpoint", "Disabled");
+                config = Map.of("apiVersion", "projectcalico.org/v3", "kind", "KubeControllersConfiguration",
+                        "metadata", config.get("metadata"),
+                        "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", mode))));
+            }
+            if (!"missing-config".equals(scenario)) {
+                api.get(legacy ? CALICO_CONFIG.replace("projectcalico.org/v3", "crd.projectcalico.org/v1")
+                        : CALICO_CONFIG, config);
+            }
+            var live = controller.calicoHostEndpoint("c1").getData();
+            if ("missing-config".equals(scenario)) assertThat(live.enabled()).isNull();
+            else assertThat(live.enabled()).isTrue();
+            assertThat(live.editable()).isEqualTo("stale".equals(scenario) || "missing-version".equals(scenario));
+            var request = calicoRequest("UPGRADE");
+            var spec = request.getReleases().getFirst();
+            spec.setCalicoHostEndpointAutoCreate(false);
+            if (!"missing-version".equals(scenario)) {
+                spec.setCalicoHostEndpointResourceVersion("stale".equals(scenario) ? "36" : "37");
+            }
+            var result = controller.apply(request).getData();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains(live.editable() ? "刷新" : live.reason());
+            assertThat(api.written("PATCH", CALICO_CONFIG)).isNull();
+            org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
+                    .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+        }
+    }
+
+    @Test
+    void aMissingHostEndpointSectionDefaultsToOffOnAnExistingNodeController() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            platformCalico(api);
+            var config = new java.util.HashMap<>(calicoConfig("Enabled"));
+            config.put("spec", Map.of("controllers", Map.of("node", Map.of("syncLabels", "Enabled"))));
+            api.get(CALICO_CONFIG, config);
+            var live = controller(mock(HelmRunner.class), api.client).calicoHostEndpoint("c1").getData();
+            assertThat(live.enabled()).isFalse();
+            assertThat(live.editable()).isTrue();
+        }
+    }
+
+    @Test
+    void aFreshCalicoInstallPatchesOnlyHostEndpointDefaultsAfterHelm() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            var helm = calicoHelm(() -> api.get(CALICO_CONFIG, calicoConfig("Disabled")), true);
+            api.write("PATCH", CALICO_CONFIG, 200, calicoConfig("Enabled"));
+            var result = controller(helm, api.client).apply(calicoRequest("INSTALL")).getData();
+            assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
+            var patch = tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
+            assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
+                    "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of(
+                            "autoCreate", "Enabled", "createDefaultHostEndpoint", "Enabled"))))));
+            assertThat(api.posted("/apis/projectcalico.org/v3/kubecontrollersconfigurations")).isNull();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "upgrade", "existing-config", "existing-installation", "already-enabled", "helm-failure"})
+    void calicoDoesNotOverrideExistingSettingsOrWriteAfterHelmFailure(String scenario) throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            if ("existing-config".equals(scenario)) api.get(CALICO_CONFIG, calicoConfig("Disabled"));
+            if ("existing-installation".equals(scenario)) api.get(CALICO_INSTALLATION, Map.of(
+                    "kind", "Installation", "apiVersion", "operator.tigera.io/v1", "metadata", Map.of("name", "default")));
+            boolean success = !"helm-failure".equals(scenario);
+            var helm = calicoHelm(() -> api.get(CALICO_CONFIG,
+                    calicoConfig("already-enabled".equals(scenario) ? "Enabled" : "Disabled")), success);
+            var request = calicoRequest("upgrade".equals(scenario) ? "UPGRADE" : "INSTALL");
+            var result = controller(helm, api.client).apply(request).getData();
+            assertThat(result.isSuccess()).as(result.getMessage()).isEqualTo(success);
+            assertThat(api.written("PATCH", CALICO_CONFIG)).isNull();
+        }
+    }
+
+    @Test
+    void calicoReportsAConflictWithoutOverwritingConcurrentChanges() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            var helm = calicoHelm(() -> api.get(CALICO_CONFIG, calicoConfig("Disabled")), true);
+            api.write("PATCH", CALICO_CONFIG, 409, Map.of("kind", "Status", "apiVersion", "v1",
+                    "code", 409, "reason", "Conflict", "message", "configuration changed"));
+            var result = controller(helm, api.client).apply(calicoRequest("INSTALL")).getData();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains("Calico 已安装", "HostEndpoint", "configuration changed");
+        }
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void calicoTimesOutWithoutSeedingAnIncompleteControllersConfiguration() {
+        var kube = mock(KubernetesClient.class);
+        var resources = mock(io.fabric8.kubernetes.client.dsl.MixedOperation.class);
+        var config = mock(Resource.class);
+        when(kube.genericKubernetesResources(any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)))
+                .thenReturn(resources);
+        when(resources.withName("default")).thenReturn(config);
+        when(config.waitUntilCondition(any(), org.mockito.ArgumentMatchers.eq(3L),
+                org.mockito.ArgumentMatchers.eq(java.util.concurrent.TimeUnit.MINUTES)))
+                .thenThrow(mock(io.fabric8.kubernetes.client.KubernetesClientTimeoutException.class));
+        var result = controller(calicoHelm(() -> {}, true), kube).apply(calicoRequest("INSTALL")).getData();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getMessage()).contains("Calico 已安装", "HostEndpoint 初始化超时", "calico-kube-controllers");
+        org.mockito.Mockito.verify(config, org.mockito.Mockito.never()).create();
     }
 
     @Test
@@ -263,8 +472,79 @@ class ComponentInstallControllerTest {
         when(factory.getAdminClient("c1")).thenReturn(kube);
         ChartBundle bundle = mock(ChartBundle.class);
         when(bundle.chartDir(anyString(), anyString())).thenReturn(Path.of("/tmp/chart"));
+        when(bundle.chartDir("tigera-operator", "v3.33.0"))
+                .thenReturn(Path.of("src/main/resources/charts/components/tigera-operator/v3.33.0/chart"));
         return new ComponentInstallController(helm, manifests, bundle, factory,
                 mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class));
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void istioAndHarborPreserveEachOthersListenersAndCertificateSettings() {
+        var kube = mock(KubernetesClient.class);
+        var ext = mock(ApiextensionsAPIGroupDSL.class);
+        var v1 = mock(V1ApiextensionAPIGroupDSL.class);
+        var crds = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var crd = mock(Resource.class);
+        when(kube.apiextensions()).thenReturn(ext);
+        when(ext.v1()).thenReturn(v1);
+        when(v1.customResourceDefinitions()).thenReturn(crds);
+        when(crds.withName(ExternalGatewayObjects.CRD_NAME)).thenReturn(crd);
+        when(crd.get()).thenReturn(new CustomResourceDefinition());
+        var ns = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var gateways = mock(io.fabric8.kubernetes.client.dsl.MixedOperation.class);
+        when(kube.genericKubernetesResources(ExternalGatewayObjects.CRD)).thenReturn(gateways);
+        when(gateways.inNamespace("istio-system")).thenReturn(ns);
+        var resource = mock(io.fabric8.kubernetes.client.dsl.Resource.class, org.mockito.Mockito.RETURNS_SELF);
+        when(ns.withName("external-gateway")).thenReturn(resource);
+        when(ns.resource(any(GenericKubernetesResource.class))).thenReturn(resource);
+        var controller = controller(mock(HelmRunner.class), kube);
+        var http = new GatewayListenerDTO();
+        http.setName("http");
+        http.setProtocol("HTTP");
+        http.setPort(80);
+        var labels = Map.of("ingress.platform.coding/ports", "true");
+        var gateway = ExternalGatewayObjects.buildWithSpecs("istio-system", "external-gateway", "external-gateway",
+                ExternalGatewayObjects.listenerSpecs(List.of(http)), labels);
+        var settings = new AppGatewayHttps.Settings("old.example.org", "old-tls");
+        ExternalGatewayObjects.setApplicationHttps(gateway, settings);
+        when(resource.get()).thenReturn(gateway);
+
+        var request = new ExternalGatewayRequestDTO();
+        request.setClusterId("c1");
+        request.setNamespace("istio-system");
+        request.setName("external-gateway");
+        request.setServiceName("external-gateway");
+        var harbor = new GatewayListenerDTO();
+        harbor.setName("harbor-https");
+        harbor.setHostname("harbor.example.org");
+        harbor.setTlsSecret("harbor-tls");
+        harbor.setProtocol("HTTPS");
+        harbor.setPort(443);
+        request.setListeners(List.of(harbor));
+        request.setMerge(true);
+        assertThat(controller.externalGateway(request).getData()).isTrue();
+        var captor = org.mockito.ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        org.mockito.Mockito.verify(ns).resource(captor.capture());
+        var merged = captor.getValue();
+        assertThat(ExternalGatewayObjects.configuredHttps(merged)).isEqualTo(settings);
+        assertThat(ExternalGatewayObjects.allowedListenerLabelsOf(merged)).isEqualTo(labels);
+        assertThat(merged.getAdditionalProperties().get("spec").toString()).contains("http", "harbor-https");
+
+        when(resource.get()).thenReturn(merged);
+        request.setIstioHttps(new AppGatewayHttps.Settings("new.example.org", "new-tls"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.externalGateway(request))
+                .hasMessageContaining("只有 Istio 组件");
+        request.setMerge(false);
+        request.setAllowedListenerLabels(labels);
+        http.setName("replacement");
+        request.setListeners(List.of(http));
+        assertThat(controller.externalGateway(request).getData()).isTrue();
+        org.mockito.Mockito.verify(ns, org.mockito.Mockito.times(2)).resource(captor.capture());
+        var reapplied = captor.getValue();
+        assertThat(ExternalGatewayObjects.configuredHttps(reapplied)).isEqualTo(request.getIstioHttps());
+        var spec = (Map<?, ?>) reapplied.getAdditionalProperties().get("spec");
+        assertThat(spec.get("listeners")).isEqualTo(ExternalGatewayObjects.listenerSpecs(List.of(harbor, http)));
     }
 
     private static ComponentInstallRequestDTO request() {

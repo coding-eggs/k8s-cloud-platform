@@ -29,6 +29,7 @@ CREATE TABLE `k8s_cluster` (
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
   `capability` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '集群 API 能力（JSON：group→versions）',
   `cluster_role` varchar(16) NOT NULL DEFAULT 'BUSINESS' COMMENT '集群画像：MANAGEMENT=平台自身所在集群（多装 Thanos 等底座）；BUSINESS=业务集群',
+  `allow_tenant_control_plane_scheduling` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否允许租户配置控制面调度，默认关闭',
   `management_lock` varchar(16) GENERATED ALWAYS AS (if(((`cluster_role` = _utf8mb4'MANAGEMENT') and (`deleted_at` is null)),_utf8mb4'M',NULL)) STORED,
   `object_storage_url` varchar(255) DEFAULT NULL COMMENT '平台访问该集群对象存储(S3)的地址；空 = 按组件安装位置推导集群内地址',
   `image_registry_host` varchar(255) DEFAULT NULL COMMENT '镜像仓库地址 host[:port]（空=平台默认）',
@@ -929,6 +930,18 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_calico_bgp_cfg_list', 'API', 'platform-api', '/calico/bgpconfiguration/list', 'POST', 'platform:cluster:manage', '列出 Calico BGPConfiguration'),
   ('perm_calico_bgp_cfg_update', 'API', 'platform-api', '/calico/bgpconfiguration/{name}', 'PUT', 'platform:bgp:config:manage', '更新 BGPConfiguration（仅平台管理员）'),
   ('perm_calico_bgp_cfg_yaml', 'API', 'platform-api', '/calico/bgpconfiguration/{name}/yaml', 'GET', 'platform:cluster:manage', '查看 BGPConfiguration YAML'),
+  ('perm_calico_gnp_list', 'API', 'platform-api', '/calico/globalnetworkpolicy/list', 'POST', 'platform:cluster:manage', '列出全局网络策略'),
+  ('perm_calico_gnp_get', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'GET', 'platform:cluster:manage', '查看全局网络策略'),
+  ('perm_calico_gnp_yaml', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}/yaml', 'GET', 'platform:cluster:manage', '查看全局网络策略 YAML'),
+  ('perm_calico_gnp_create', 'API', 'platform-api', '/calico/globalnetworkpolicy', 'POST', 'platform:cluster:manage', '创建全局网络策略'),
+  ('perm_calico_gnp_update', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'PUT', 'platform:cluster:manage', '修改全局网络策略'),
+  ('perm_calico_gnp_delete', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'DELETE', 'platform:cluster:manage', '删除全局网络策略'),
+  ('perm_calico_hep_list', 'API', 'platform-api', '/calico/hostendpoint/list', 'POST', 'platform:cluster:manage', '列出主机端点'),
+  ('perm_calico_hep_get', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'GET', 'platform:cluster:manage', '查看主机端点'),
+  ('perm_calico_hep_yaml', 'API', 'platform-api', '/calico/hostendpoint/{name}/yaml', 'GET', 'platform:cluster:manage', '查看主机端点 YAML'),
+  ('perm_calico_hep_create', 'API', 'platform-api', '/calico/hostendpoint', 'POST', 'platform:cluster:manage', '创建主机端点'),
+  ('perm_calico_hep_update', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'PUT', 'platform:cluster:manage', '修改主机端点'),
+  ('perm_calico_hep_delete', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'DELETE', 'platform:cluster:manage', '删除主机端点'),
   ('perm_calico_bgp_filter_create', 'API', 'platform-api', '/calico/bgpfilter', 'POST', 'platform:cluster:manage', '创建 BGPFilter'),
   ('perm_calico_bgp_filter_delete', 'API', 'platform-api', '/calico/bgpfilter/{name}', 'DELETE', 'platform:cluster:manage', '删除 BGPFilter'),
   ('perm_calico_bgp_filter_get', 'API', 'platform-api', '/calico/bgpfilter/{name}', 'GET', 'platform:cluster:manage', '查看 BGPFilter 详情'),
@@ -1143,6 +1156,12 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_page_ops_bgpconf', 'Page', 'platform-api', '/ops/bgpconfigurations', 'VIEW', 'platform:page:ops.bgpconfiguration', '页面·BGP 配置'),
   ('perm_page_ops_bgpconf_detail', 'Page', 'platform-api', '/ops/bgpconfigurations/detail', 'VIEW', 'platform:page:ops.bgpconfiguration.detail', '页面·BGP 配置详情'),
   ('perm_page_ops_bgpconf_edit', 'Page', 'platform-api', '/ops/bgpconfigurations/editor', 'VIEW', 'platform:page:ops.bgpconfiguration.edit', '页面·BGP 配置编辑（需 bgp:config:manage）'),
+  ('perm_page_ops_gnp', 'Page', 'platform-api', '/ops/globalnetworkpolicies', 'VIEW', 'platform:page:ops.globalnetworkpolicy', '页面·全局网络策略'),
+  ('perm_page_ops_gnp_detail', 'Page', 'platform-api', '/ops/globalnetworkpolicies/detail', 'VIEW', 'platform:page:ops.globalnetworkpolicy.detail', '页面·全局网络策略详情'),
+  ('perm_page_ops_gnp_edit', 'Page', 'platform-api', '/ops/globalnetworkpolicies/editor', 'VIEW', 'platform:page:ops.globalnetworkpolicy.edit', '页面·全局网络策略编辑'),
+  ('perm_page_ops_hep', 'Page', 'platform-api', '/ops/hostendpoints', 'VIEW', 'platform:page:ops.hostendpoint', '页面·主机端点'),
+  ('perm_page_ops_hep_detail', 'Page', 'platform-api', '/ops/hostendpoints/detail', 'VIEW', 'platform:page:ops.hostendpoint.detail', '页面·主机端点详情'),
+  ('perm_page_ops_hep_edit', 'Page', 'platform-api', '/ops/hostendpoints/editor', 'VIEW', 'platform:page:ops.hostendpoint.edit', '页面·主机端点编辑'),
   ('perm_page_ops_bgpfilter', 'Page', 'platform-api', '/ops/bgpfilters', 'VIEW', 'platform:page:ops.bgpfilter', '页面·BGP 过滤器'),
   ('perm_page_ops_bgpfilter_detail', 'Page', 'platform-api', '/ops/bgpfilters/detail', 'VIEW', 'platform:page:ops.bgpfilter.detail', '页面·BGP 过滤器详情'),
   ('perm_page_ops_bgpfilter_edit', 'Page', 'platform-api', '/ops/bgpfilters/editor', 'VIEW', 'platform:page:ops.bgpfilter.edit', '页面·BGP 过滤器编辑'),
@@ -1448,6 +1467,24 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('13abf3dbcfcf37c6', 'builtin_role_admin', 'perm_route_udp_yaml'),
   ('13af7fdacff9d5e9', 'builtin_role_admin', 'perm_res_wl_list'),
   ('13b5f7f6c2f7e6da', 'builtin_role_admin', 'perm_calico_bgp_peer_list'),
+  ('rp_calico_gnp_list', 'builtin_role_admin', 'perm_calico_gnp_list'),
+  ('rp_calico_gnp_get', 'builtin_role_admin', 'perm_calico_gnp_get'),
+  ('rp_calico_gnp_yaml', 'builtin_role_admin', 'perm_calico_gnp_yaml'),
+  ('rp_calico_gnp_create', 'builtin_role_admin', 'perm_calico_gnp_create'),
+  ('rp_calico_gnp_update', 'builtin_role_admin', 'perm_calico_gnp_update'),
+  ('rp_calico_gnp_delete', 'builtin_role_admin', 'perm_calico_gnp_delete'),
+  ('rp_page_ops_gnp', 'builtin_role_admin', 'perm_page_ops_gnp'),
+  ('rp_page_ops_gnp_detail', 'builtin_role_admin', 'perm_page_ops_gnp_detail'),
+  ('rp_page_ops_gnp_edit', 'builtin_role_admin', 'perm_page_ops_gnp_edit'),
+  ('rp_calico_hep_list', 'builtin_role_admin', 'perm_calico_hep_list'),
+  ('rp_calico_hep_get', 'builtin_role_admin', 'perm_calico_hep_get'),
+  ('rp_calico_hep_yaml', 'builtin_role_admin', 'perm_calico_hep_yaml'),
+  ('rp_calico_hep_create', 'builtin_role_admin', 'perm_calico_hep_create'),
+  ('rp_calico_hep_update', 'builtin_role_admin', 'perm_calico_hep_update'),
+  ('rp_calico_hep_delete', 'builtin_role_admin', 'perm_calico_hep_delete'),
+  ('rp_page_ops_hep', 'builtin_role_admin', 'perm_page_ops_hep'),
+  ('rp_page_ops_hep_detail', 'builtin_role_admin', 'perm_page_ops_hep_detail'),
+  ('rp_page_ops_hep_edit', 'builtin_role_admin', 'perm_page_ops_hep_edit'),
   ('13e773f0d3fa1bee', 'builtin_role_admin', 'perm_page_ops_bgpfilter'),
   ('15a977d2d7dffe35', 'builtin_role_admin', 'perm_mw_catalog'),
   ('15f1fbfcf26f1442', 'builtin_role_admin', 'perm_calico_bgp_cfg_list'),
@@ -2604,6 +2641,14 @@ INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
  ('builtin_gpu_quota_list','builtin_role_admin','perm_gpu_quota_list'),
  ('builtin_gpu_quota_apply','builtin_role_admin','perm_gpu_quota_apply'),
  ('builtin_gpu_quota_enable','builtin_role_admin','perm_gpu_quota_enable');
+
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_gpu_quota_disable','API','platform-api','/cluster/gpu-quotas/disable-admission','POST','platform:cluster:manage','停用命名空间 GPU 准入')
+ON DUPLICATE KEY UPDATE code=VALUES(code);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('builtin_gpu_quota_disable','builtin_role_admin','perm_gpu_quota_disable');
+
 
 INSERT INTO platform_permission(id,domain,service,resource,action,code,description)
 VALUES ('perm_ns_req_gpu','API','platform-api','/namespace-requests/gpu-options','POST','tenant:namespace:request','查看可申请的 GPU 规格及本空间额度'),

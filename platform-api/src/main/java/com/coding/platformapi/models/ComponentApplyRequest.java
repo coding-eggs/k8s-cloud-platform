@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 import java.util.Map;
 
@@ -112,10 +113,22 @@ public class ComponentApplyRequest {
      */
     private String imageSource;
 
-    /**
-     * 13 参构造（与 {@code @AllArgsConstructor} 相比只少 {@code imageSource}）：老调用方不必改，
-     * 镜像来源默认 {@code null} = PLATFORM。
-     */
+    /** Istio 应用端口池的 HTTPS 配置，仅在主动设置或更换证书时提交。 */
+    @ToString.Exclude
+    private IstioHttpsInstallRequest istioHttps;
+
+    /** 兼容已有的镜像来源参数。 */
+    public ComponentApplyRequest(String clusterId, String componentCode, String action,
+                                 String targetVersion, Map<String, Object> editableValues,
+                                 String alertWebhookUrl, String thanosReceiveUrl,
+                                 ThanosInstallRequest thanosInstall, CalicoInstallRequest calicoInstall,
+                                 String tektonProfile, OtelInstallRequest otel,
+                                 SeaweedInstallRequest seaweed, HarborInstallRequest harbor, String imageSource) {
+        this(clusterId, componentCode, action, targetVersion, editableValues, alertWebhookUrl,
+                thanosReceiveUrl, thanosInstall, calicoInstall, tektonProfile, otel, seaweed, harbor, imageSource, null);
+    }
+
+    /** 老调用省略镜像来源，默认使用 PLATFORM。 */
     public ComponentApplyRequest(String clusterId, String componentCode, String action,
                                  String targetVersion, Map<String, Object> editableValues,
                                  String alertWebhookUrl, String thanosReceiveUrl,

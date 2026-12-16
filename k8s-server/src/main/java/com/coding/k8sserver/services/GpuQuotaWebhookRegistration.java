@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.admissionregistration.v1.ValidatingWebhookConfiguration;
+import io.fabric8.kubernetes.api.model.admissionregistration.v1.WebhookClientConfig;
 import io.fabric8.kubernetes.api.model.admissionregistration.v1.ValidatingWebhookConfigurationBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -29,6 +30,8 @@ public class GpuQuotaWebhookRegistration {
     private final KubernetesClientFactory clients;
     private final GpuQuotaWebhookProperties settings;
     private final GpuQuotaWebhookSources sources;
+    @org.springframework.beans.factory.annotation.Autowired
+    private GpuAdmissionGateway gateway;
 
     // Unknown administrator-bound device keys may use any domain. Inspect old and new objects so
     // resource removal also follows admission. The default scheduler is trusted to enforce selectors.
@@ -54,8 +57,26 @@ public class GpuQuotaWebhookRegistration {
 
     public void install(String cluster, String namespace, String expectedUid) {
         var client = clients.getAdminClient(cluster);
-        var expected = owned(client, cluster, namespace, expectedUid);
-        sources.addresses(cluster);
+        if (settings.useGateway(cluster)) {
+            checkNamespace(client, namespace, expectedUid);
+            try {
+                gateway.install(cluster, endpoint -> {
+                    checkNamespace(client, namespace, expectedUid);
+                    register(client, namespace, desired(namespace, expectedUid, endpoint), true);
+                });
+            } catch (KubernetesClientException e) {
+                // Kubernetes 错误可能含完整请求 URL，不能写入用户提示或操作日志。
+                throw new IllegalStateException("GPU 网关准入注册失败，请检查 Calico、Istio 及 API Server 回调连通性，状态码 " + e.getCode());
+            }
+        } else {
+            var expected = owned(client, cluster, namespace, expectedUid);
+            sources.addresses(cluster);
+            register(client, namespace, expected, false);
+        }
+    }
+
+    private static void register(KubernetesClient client, String namespace, ValidatingWebhookConfiguration expected,
+                                 boolean managedGateway) {
         var existing = client.resource(expected).get();
         var staged = probeOnly(expected);
         if (existing == null) {
@@ -75,7 +96,7 @@ public class GpuQuotaWebhookRegistration {
             if (isProbeOnly(existing)) {
                 if (!matches(staged, existing)) existing = replace(client, staged, existing);
                 if (!matches(staged, existing)) throw new IllegalStateException("集群未保存 GPU 准入探针规则");
-                probe(client, namespace, staged.getWebhooks().getFirst().getName());
+                probe(client, namespace, staged.getWebhooks().getFirst().getName(), managedGateway);
             }
             replace(client, expected, existing);
         }
@@ -108,8 +129,10 @@ public class GpuQuotaWebhookRegistration {
     /** Preflight registration permissions and API support. Only install() verifies the real target callback. */
     public boolean canRegister(String cluster) {
         try {
-            var expected = desired(cluster,"gpu-quota-preflight",UUID.randomUUID().toString());
-            sources.addresses(cluster);
+            boolean managed = settings.useGateway(cluster);
+            if (!managed) sources.addresses(cluster);
+            var expected = desired("gpu-quota-preflight", UUID.randomUUID().toString(),
+                    managed ? gateway.preview(cluster) : settings.clientConfig(cluster));
             var result = clients.getAdminClient(cluster).resource(expected).dryRun().create();
             return matches(expected,result);
         } catch (RuntimeException e) {
@@ -125,20 +148,29 @@ public class GpuQuotaWebhookRegistration {
             probe(client, namespace, expected.getWebhooks().getFirst().getName());
             return true;
         } catch (RuntimeException e) {
-            log.debug("GPU quota webhook verification failed in {}/{}: {}", cluster, namespace, e.getMessage());
+            log.debug("GPU quota webhook verification failed in {}/{}: {}", cluster, namespace, e.getClass().getSimpleName());
             return false;
         }
     }
 
     private ValidatingWebhookConfiguration owned(KubernetesClient client, String cluster, String namespace, String expectedUid) {
+        checkNamespace(client, namespace, expectedUid);
+        return desired(cluster, namespace, expectedUid);
+    }
+
+    private static void checkNamespace(KubernetesClient client, String namespace, String expectedUid) {
         var ns = client.namespaces().withName(namespace).get();
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null || ns.getMetadata().getUid() == null)
             throw new IllegalStateException("目标命名空间不存在或正在删除");
         if (!ns.getMetadata().getUid().equals(expectedUid)) throw new IllegalStateException("命名空间 UID 已变更，请刷新后重试");
-        return desired(cluster, namespace, expectedUid);
     }
 
     ValidatingWebhookConfiguration desired(String cluster, String namespace, String uid) {
+        var endpoint = settings.useGateway(cluster) ? gateway.current(cluster) : settings.clientConfig(cluster);
+        return desired(namespace, uid, endpoint);
+    }
+
+    private static ValidatingWebhookConfiguration desired(String namespace, String uid, WebhookClientConfig endpoint) {
         if (namespace == null || namespace.length() > 63 || !namespace.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?"))
             throw new IllegalArgumentException("无效的命名空间名称");
         return new ValidatingWebhookConfigurationBuilder()
@@ -150,13 +182,61 @@ public class GpuQuotaWebhookRegistration {
                 .withSideEffects("NoneOnDryRun").withTimeoutSeconds(10)
                 .withObjectSelector(new LabelSelectorBuilder().build())
                 .withNamespaceSelector(new LabelSelectorBuilder().addToMatchLabels("kubernetes.io/metadata.name", namespace).build())
-                .withClientConfig(settings.clientConfig(cluster))
+                .withClientConfig(endpoint)
                 .addNewRule().withApiGroups("").withApiVersions("v1").withScope("Namespaced")
                 .withOperations("CREATE", "UPDATE")
                 .withResources("pods", "pods/resize", "pods/ephemeralcontainers", "pods/binding", "bindings").endRule()
                 .addNewMatchCondition().withName("device-or-binding").withExpression(MATCH).endMatchCondition()
                 .endWebhook().build();
     }
+
+    private ValidatingWebhookConfiguration installed(String cluster, String namespace, String uid) {
+        var client = clients.getAdminClient(cluster);
+        var actual = client.admissionRegistration().v1().validatingWebhookConfigurations()
+                .withName(MANAGER + "." + uid).get();
+        if (actual != null && !sameOwner(desired(namespace, uid, new WebhookClientConfig()), actual))
+            throw new IllegalStateException("同名 GPU 准入配置归属异常，禁止操作");
+        return actual;
+    }
+
+    record State(boolean installed, String endpoint, String policy) {}
+
+    State state(String cluster, String namespace, String uid) {
+        try {
+            var actual = installed(cluster, namespace, uid);
+            if (actual == null) return new State(false, null, null);
+            for (var hook : actual.getWebhooks()) {
+                String url = hook.getClientConfig().getUrl();
+                if (url == null) continue;
+                var uri = java.net.URI.create(url);
+                if ("https".equals(uri.getScheme()) && uri.getHost() != null && uri.getPort() > 0
+                        && uri.getPath().startsWith(GpuAdmissionRoute.PATH + "gw-")) {
+                    return new State(true, "https://" + uri.getHost() + ":" + uri.getPort(), gateway.policy(cluster));
+                }
+            }
+            return new State(true, null, null);
+        } catch (RuntimeException e) {
+            return new State(false, null, null);
+        }
+    }
+
+    public void uninstall(String cluster, String namespace, String uid) {
+        var client = clients.getAdminClient(cluster);
+        checkNamespace(client,namespace,uid);
+        var actual = installed(cluster, namespace, uid);
+        if (actual != null) {
+            client.resource(actual).lockResourceVersion().delete();
+            if (client.resource(actual).get() != null) throw new IllegalStateException("等待集群删除 GPU 准入规则");
+        }
+        try {
+            gateway.cleanupIfUnused(cluster);
+        } catch (RuntimeException e) {
+            // 集群侧删除已成功，不能回滚额度状态。保留端口占用，交给后续对账安全重试。
+            log.warn("GPU 专用入口等待下次清理，集群 {}，原因类型 {}", cluster, e.getClass().getSimpleName());
+        }
+    }
+
+    void reconcileGateways(String cluster) { gateway.reconcile(cluster); }
 
     static boolean matches(ValidatingWebhookConfiguration desired, ValidatingWebhookConfiguration actual) {
         return sameOwner(desired, actual) && Objects.equals(desired.getWebhooks(), actual.getWebhooks());
@@ -175,6 +255,10 @@ public class GpuQuotaWebhookRegistration {
     }
 
     private static void probe(KubernetesClient client, String namespace, String hookName) {
+        probe(client, namespace, hookName, false);
+    }
+
+    private static void probe(KubernetesClient client, String namespace, String hookName, boolean publishingGateway) {
         String name = PROBE_PREFIX + UUID.randomUUID();
         var pod = new PodBuilder().withNewMetadata().withNamespace(namespace).withName(name).endMetadata()
                 .withNewSpec().withNewSecurityContext().withRunAsNonRoot(true)
@@ -185,11 +269,12 @@ public class GpuQuotaWebhookRegistration {
                 .withNewResources().addToLimits("nvidia.com/gpu", new Quantity("1"))
                 .addToLimits("cpu", new Quantity("10m")).addToLimits("memory", new Quantity("8Mi"))
                 .endResources().endContainer().endSpec().build();
-        // Only retry stale registration observations. Auth, RBAC and TLS failures are definitive.
-        for (int attempt = 0; attempt < 4; attempt++) {
+        // 首次下发允许短暂的网关传播延迟。正式回调的授权错误直接返回。
+        int attempts = publishingGateway ? 7 : 4;
+        for (int attempt = 0; attempt < attempts; attempt++) {
             if (attempt > 0) {
                 try {
-                    Thread.sleep(150L * attempt);
+                    Thread.sleep((publishingGateway ? 350L : 150L) * attempt);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("GPU 准入核验被中断", e);
@@ -199,8 +284,13 @@ public class GpuQuotaWebhookRegistration {
                 client.resource(pod).dryRun().create();
             } catch (KubernetesClientException e) {
                 if (confirmsProbe(e, hookName, name)) return;
-                if (!confirmsProbe(e, "probe." + hookName, name))
-                    throw new IllegalStateException("GPU 准入探针未收到目标 webhook 的挑战应答：" + e.getMessage(), e);
+                if (!confirmsProbe(e, "probe." + hookName, name)) {
+                    // Istio 首次发布可能稍晚于 Webhook 注册。正式策略只在探针已验证后启用。
+                    if (publishingGateway && attempt + 1 < attempts && e.getCode() >= 500) continue;
+                    String detail = e.getMessage() != null && e.getMessage().contains("/admission/gpu/gw-")
+                            ? "请检查入口 DNS、证书、控制面来源和 Istio 路由" : e.getMessage();
+                    throw new IllegalStateException("GPU 准入探针未收到目标 webhook 的挑战应答：" + detail);
+                }
             }
         }
         throw new IllegalStateException("GPU 准入规则尚未生效，请检查注册是否已传播");

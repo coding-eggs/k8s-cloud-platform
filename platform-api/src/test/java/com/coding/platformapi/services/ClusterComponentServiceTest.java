@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
@@ -110,6 +111,34 @@ class ClusterComponentServiceTest {
         var gpu = find(svc.status("c1"), "gpu-operator");
         assertThat(gpu.isImageMirroring()).isTrue();
         assertThat(gpu.getImageSourceCurrent()).isEqualTo("OFFICIAL");
+    }
+
+    @Test
+    void calicoHostEndpointIsLiveAndAdminOnlyEvenForAnUnhealthyController() {
+        var client = mock(K8sComponentClient.class);
+        var node = probe("calico-system", true, 1, 2, "v3.33.0");
+        node.setKind("daemonset");
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(node)));
+        var live = new CalicoHostEndpointStatusDTO(false, true, null, "31");
+        when(client.calicoHostEndpoint("c1")).thenReturn(live).thenThrow(new IllegalStateException("unreachable"));
+        var service = svcWith(client, DEFAULT_GROUPS);
+
+        assertThat(find(service.adminStatus("c1"), "calico").getCalicoHostEndpoint()).isEqualTo(live);
+        assertThat(find(service.status("c1"), "calico").getCalicoHostEndpoint()).isNull();
+        var unavailable = find(service.adminStatus("c1"), "calico").getCalicoHostEndpoint();
+        assertThat(unavailable.enabled()).isNull();
+        assertThat(unavailable.editable()).isFalse();
+        assertThat(unavailable.reason()).contains("无法读取");
+        verify(client, times(2)).calicoHostEndpoint("c1");
+    }
+
+    @Test
+    void noControllerReadWhenCalicoIsAbsent() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var rows = svcWith(client, DEFAULT_GROUPS).adminStatus("c1");
+        assertThat(find(rows, "calico").getCalicoHostEndpoint()).isNull();
+        verify(client, org.mockito.Mockito.never()).calicoHostEndpoint(anyString());
     }
 
     @Test
@@ -442,6 +471,30 @@ class ClusterComponentServiceTest {
 
         assertThat(istio.getInstalledChartVersion()).isEqualTo("1.30.6");
         assertThat(istio.getAvailableVersions()).containsExactly("1.31.3");
+    }
+
+    @Test
+    void istioStatusOnlyRestoresHostnameAndSecretName() {
+        var installed = new PlatformComponentOperation();
+        installed.setComponentCode("istio");
+        installed.setStatus("SUCCESS");
+        installed.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"app.example.org","secretName":"app-tls",
+                  "tlsCert":"must-not-return","tlsKey":"must-not-return"}}}
+                """);
+        var ops = mock(PlatformComponentOperationMapper.class);
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(installed));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+
+        var result = find(service.status("c1"), "istio");
+
+        assertThat(result.getIstioHttpsCurrent()).isEqualTo(
+                new com.coding.common.models.app.AppGatewayHttps.Settings("app.example.org", "app-tls"));
+        assertThat(result.toString()).doesNotContain("must-not-return");
     }
 
     @Test

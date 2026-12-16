@@ -61,6 +61,7 @@ public class AppServiceConfigService {
     private final AppNodePortAllocator nodePorts;
     private final AppHostPathGuard hostPathGuard;
     private final AppCopyBindings copyBindings;
+    private final AppControlPlaneGuard controlPlane;
 
     public AppServiceConfigService(PlatformApplicationMapper apps, PlatformAppServiceMapper services,
                                    PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
@@ -68,7 +69,9 @@ public class AppServiceConfigService {
                                    HarborInstallLocator harbor, AppFeatureGate featureGate,
                                    IngressPortService ports, IngressListenerSync listeners,
                                    AppNodePortAllocator nodePorts,
-                                   AppHostPathGuard hostPathGuard, AppCopyBindings copyBindings) {
+                                   AppHostPathGuard hostPathGuard, AppCopyBindings copyBindings,
+                                   AppControlPlaneGuard controlPlane) {
+        this.controlPlane = controlPlane;
         this.copyBindings = copyBindings;
         this.nodePorts = nodePorts;
         this.ports = ports;
@@ -112,6 +115,7 @@ public class AppServiceConfigService {
         String key = req.getServiceKey();
         assertValidKey(key);
         Map<String, Object> desired = withPlatformPullSecret(AppServiceDesired.normalize(req.getDesired()));
+        controlPlane.assertAllowed(app.getClusterId(), Map.of(key, desired));
         checkFeatures(app, null, desired);
         hostPathGuard.assertAllowed(desired);
         if (dependencies.selectByKey(app.getId(), key) != null || copyBindings.reservedDependency(app.getId(), key)) {
@@ -167,6 +171,7 @@ public class AppServiceConfigService {
         if (!AppCopyBindings.hasUnboundPullSecret(desired)) {
             desired = withPlatformPullSecret(desired);
         }
+        controlPlane.assertAllowed(app.getClusterId(), Map.of(row.getServiceKey(), desired));
         checkFeatures(app, before, desired);
         hostPathGuard.assertAllowed(desired);
         boolean deferPort = !Boolean.TRUE.equals(req.getConfirmEntryPort())

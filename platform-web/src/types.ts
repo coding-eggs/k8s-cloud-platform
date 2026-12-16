@@ -51,6 +51,8 @@ export interface K8sCluster {
   capability?: string | null
   /** 集群画像（S3.6）：MANAGEMENT=平台自身所在集群；BUSINESS=业务集群 */
   clusterRole?: 'MANAGEMENT' | 'BUSINESS' | null
+  /** 由平台配置，未设置时禁止租户调度到控制面。 */
+  allowTenantControlPlaneScheduling?: boolean | null
 }
 
 /**
@@ -1183,6 +1185,13 @@ export interface K8sComponentStatus {
   thanosInstallCurrent?: K8sThanosInstall | null
   /** 安装时是否要填 Calico 的 Pod CIDR / 封装方式 */
   calicoNetwork?: boolean
+  /** 当前集群的 HostEndpoint 自动创建设置。缺少实况时，已安装组件不推断开关值。 */
+  calicoHostEndpoint?: {
+    enabled?: boolean | null
+    editable: boolean
+    reason?: string | null
+    resourceVersion?: string | null
+  } | null
   /** Calico 表单预填默认值 */
   defaultPodCidr?: string | null
   defaultEncapsulation?: string | null
@@ -1219,6 +1228,18 @@ export interface K8sComponentStatus {
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
   harborCurrent?: K8sHarborInstall | null
+  /** Istio 组件当前的应用网关域名和 Secret 名，不回填 PEM。 */
+  istioHttpsCurrent?: K8sIstioHttps | null
+}
+
+export interface K8sIstioHttps {
+  hostname: string
+  secretName: string
+}
+
+export interface K8sIstioHttpsInstall extends K8sIstioHttps {
+  tlsCert?: string
+  tlsKey?: string
 }
 
 // ===== 对象存储（S3 桶 / 凭据 / 对象浏览） =====
@@ -1377,10 +1398,12 @@ export interface K8sSeaweedInstall {
   s3Endpoint?: string
 }
 
-/** Calico 网络参数（安装表单） */
+/** Calico 网络参数和 HostEndpoint 设置可独立提交。 */
 export interface K8sCalicoInstall {
-  podCidr: string
-  encapsulation: string
+  podCidr?: string
+  encapsulation?: string
+  hostEndpointAutoCreate?: boolean
+  hostEndpointResourceVersion?: string
 }
 
 /** Thanos 安装参数（凭证在 Secret 里，不进表单） */
@@ -1847,6 +1870,54 @@ export interface K8sIpool {
   /** 只读：status.conditions */
   conditions?: K8sCondition[] | null
   creationTime?: string | null
+}
+
+export type CalicoSecurityKind = 'globalNetworkPolicy' | 'hostEndpoint'
+
+export interface CalicoMatch {
+  nets?: string[]
+  selector?: string
+  ports?: (number | string)[]
+  [key: string]: unknown
+}
+export interface CalicoPolicyRule {
+  action: string
+  protocol?: string | number
+  source?: CalicoMatch
+  destination?: CalicoMatch
+  [key: string]: unknown
+}
+export interface CalicoSecuritySpec {
+  namespaceSelector?: string
+  serviceAccountSelector?: string
+  tier?: string
+  order?: number
+  selector?: string
+  types?: ('Ingress' | 'Egress')[]
+  preDNAT?: boolean
+  applyOnForward?: boolean
+  doNotTrack?: boolean
+  ingress?: CalicoPolicyRule[]
+  egress?: CalicoPolicyRule[]
+  node?: string
+  interfaceName?: string
+  expectedIPs?: string[]
+  profiles?: string[]
+  ports?: { name: string; protocol: string; port: number }[]
+  [key: string]: unknown
+}
+export interface CalicoSecurityResource {
+  clusterId: string
+  name: string
+  kind?: string
+  apiVersion?: string
+  resourceVersion?: string
+  creationTime?: string
+  managed?: boolean
+  readOnlyReason?: string
+  labels?: Record<string, string>
+  annotations?: Record<string, string>
+  spec: CalicoSecuritySpec
 }
 
 /** IPPool IPAM 派生汇总（非 CRD，后端算）。计数为 number（后端 long；IPv6 饱和值展示时按量级格式化） */
@@ -3430,8 +3501,10 @@ export interface AppServiceDesired {
   probeType?: 'tcp'
   metricsEnabled?: boolean
   metricsPath?: string
-  /** 对外暴露：'nodeport' / 'gateway-http' / 'gateway-tcp'；不暴露 = 没有这个键（网关端口由平台分配，不在这里） */
+  /** 对外暴露：'nodeport' / 'gateway-http' / 'gateway-https' / 'gateway-tcp'；不暴露 = 没有这个键（网关端口由平台分配，不在这里） */
   expose?: string
+  /** 网关 HTTPS 可选路径前缀，默认 /。域名和证书由平台统一管理。 */
+  gatewayPathPrefix?: string
   /** 固定 NodePort（30000-32767）；不填由集群分配 */
   nodePort?: number
   [k: string]: unknown
@@ -3511,7 +3584,9 @@ export interface AppCanaryMetrics {
 /** programmed / conflicted 为 null = 状态未知（集群读不到或 listener 尚未下发） */
 export interface AppServiceIngress {
   port: number
-  protocol: 'HTTP' | 'TCP' | string
+  protocol: 'HTTP' | 'HTTPS' | 'TCP' | string
+  hostname?: string | null
+  pathPrefix?: string | null
   programmed?: boolean | null
   conflicted?: boolean | null
   reason?: string | null

@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.app.AppRenderResultDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
@@ -65,7 +67,8 @@ class AppCanaryServiceTest {
         ClusterComponentService componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
-                mock(IngressPortService.class), mock(IngressListenerSync.class));
+                mock(IngressPortService.class), mock(IngressListenerSync.class),
+                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)));
         AppReleaseService releaseService = new AppReleaseService(apps, services, depRows, releases, executions,
                 dependencies, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),
@@ -158,6 +161,28 @@ class AppCanaryServiceTest {
     private Map<String, Object> inCanary(Map<String, Object> stable, Map<String, Object> canaryDesired) {
         return AppCanary.with(stable, new AppCanary.Spec(canaryDesired, 1, 10,
                 new AppCanary.Header("x-canary", "true")));
+    }
+
+    @Test
+    void canaryChecksItsOwnTolerationsBeforeLaunching() {
+        live(Map.of("api", svc("1", "gateway-http")));
+        row("api", svc("1", "gateway-http"));
+        var request = start("2");
+        request.getDesired().put("tolerations", List.of(Map.of("key", "node-role.kubernetes.io/master",
+                "operator", "Exists", "effect", "NoSchedule")));
+        assertThatThrownBy(() -> canary.start(request, "bob", "t1")).hasMessageContaining("api（灰度）");
+        verify(releases, never()).insert(any());
+    }
+
+    @Test
+    void canaryCannotWidenThePublishedHttpsRoute() {
+        var stable = svc("1", "gateway-https");
+        stable.put("gatewayPathPrefix", "/hooks");
+        live(Map.of("api", stable));
+        row("api", stable);
+        var request = start("2");
+        request.getDesired().put("expose", "gateway-https");
+        assertThatThrownBy(() -> canary.start(request, "bob", "t1")).hasMessageContaining("路径前缀");
     }
 
     @Test

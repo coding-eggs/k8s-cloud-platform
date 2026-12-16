@@ -1,10 +1,10 @@
-# cert-manager 证书管理与 GPU 准入接入
+# cert-manager 证书管理
 
 ## 发布
 
 1. 已有库执行 [V2026_12_15_1__managed_tls_certificates.sql](../../platform-data/src/main/resources/db/migration/V2026_12_15_1__managed_tls_certificates.sql)。新库使用 [install.sql](../../platform-data/src/main/resources/db/install.sql)。增量只增加页面、接口权限和角色绑定，不保存证书、私钥或租户策略。
 2. 同一版本依次发布 `k8s-server`、`platform-api`、`platform-web`。前两者应使用本次构建的公共模块。请重新登录或刷新权限缓存。
-3. 目标集群需要安装 cert-manager 并提供 `cert-manager.io/v1`。平台可以复用外部安装。集群组件页负责探测，实际申请时按所选集群读取资源。无需为已启用 GPU 的每个业务集群都安装一份证书管理服务。
+3. 目标集群需要安装 cert-manager 并提供 `cert-manager.io/v1`。平台可以复用外部安装。集群组件页负责探测，实际申请时按所选集群读取资源。
 4. 管理凭据需要读取 Namespace、Issuer、ClusterIssuer、Certificate、Secret，创建签发者和证书，更新或删除 Certificate 及更新 `certificates/status`。启用租户授权还需要 Kubernetes 1.30+ 的原生准入策略，以及 get、create、update 策略和绑定的能力。租户 SA 无需写 cert-manager 资源。
 
 ### k8s-server 配置
@@ -18,7 +18,7 @@
 
 ## 平台部署在 default 租户时
 
-平台管理员可以代管已分配的命名空间。部署 k8s-server 的空间决定服务端 TLS Secret 存放位置。集群签发者的 CA 私钥保存在 cert-manager 控制器的集群资源命名空间，两者可分别归属同一个平台自用租户，无需迁移应用或取消分配。平台按实际分配和管理权限判断，租户名 `default` 没有特殊权限。
+平台管理员可以代管已分配的命名空间。TLS Secret 存放在申请证书的命名空间。集群签发者的 CA 私钥保存在 cert-manager 控制器的集群资源命名空间，两者可分别归属同一个平台自用租户，无需迁移应用或取消分配。平台按实际分配和管理权限判断，租户名 `default` 没有特殊权限。
 
 | 签发方式和 CA 所在空间 | 平台行为 |
 |---|---|
@@ -31,6 +31,12 @@
 平台在 ClusterIssuer 和初始化的辅助资源注解 `platform.coding/ca-binding` 中记录管理员确认的集群、空间、UID、租户 ID 与分配 ID。每次列出、创建、授权、申请、更新和手动续期时重新检查。分配记录缺少历史 UID 时使用当前 Namespace UID。若已分配的空间中有未经确认的外部 CA 签发者，可核对已有 CA Secret 后使用新名称创建 ClusterIssuer。旧对象不会被平台改写。
 
 **成员检查不能替代集群 RBAC。** 该租户的服务账号可能已获得读取 Secret 和部署 Pod 的权限。确认只有可信的维护人员和控制器能使用这些权限，持有租户凭据的其他程序也要纳入检查。加入业务成员、向外提供凭据或重新分配空间前，应先将 CA 隔离并按需更换根密钥。平台复查失败会阻止经平台发起的新签发和手动续期，不会移除已有 RoleBinding、销毁密钥或停止 cert-manager 自主续期。
+
+## 选择或创建签发者
+
+1. 在平台视图打开 **集群 → 证书管理**，选择目标集群和命名空间。管理员也可以选择未分配租户的命名空间。
+2. 在 **签发者** 中选择适用且已就绪的签发者。只有在集群资源空间中确实存在包含 CA 证书和对应私钥的 Secret 时，才选择「集群 → 使用已有 CA Secret」。多租户业务签发应使用独立的业务信任链。
+3. 若需初始化内部根 CA，可在 **新建签发者 → 集群 → 初始化内部根 CA** 填入 `platform`。若 `cert-manager` 归属平台自用的 `default` 租户，核对权限并勾选确认。平台创建辅助 Issuer `platform-selfsigned`、根 Certificate `platform-root` 和 ClusterIssuer `platform`。cert-manager 生成根 Secret `platform-root`。刷新到签发者就绪后再申请证书。同一次分配下部分创建失败可以用相同名称重试。
 
 ## 从应用、工作负载或 Service 快速填写证书
 
@@ -49,18 +55,7 @@
 
 编辑证书时，证书和 Secret 名称固定。使用 **DNS 名称** 下方的入口选取服务，再点击 **添加所选 DNS**。Service 改名后请重新核对域名。没有列表权限、尚未发布服务或尚未创建 Service 时仍可手填。ExternalName 指向外部服务，请按实际访问域名手填。提交时手填内容同样经过授权检查。
 
-## 先给 GPU Webhook 签发证书
-
-本功能延续现有 GPU 方案。GPU Operator 负责设备组件，分规格配额由 k8s-server 的准入 Webhook 校验。[GPU Operator 安装策略](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md)保留集群级驱动与 Toolkit 自动部署。[WSL 节点扩容](cluster-prerequisites.md#工作节点扩容中的-wsl-识别)仍在首次注册时单独跳过这两项，复用宿主机驱动和节点维护的 Toolkit。签发证书不会触发节点变更或重新验收。
-
-1. 在平台视图打开 **集群 → 证书管理**。选择部署 k8s-server 的集群和实际命名空间。管理员可以选择未分配租户的命名空间。
-2. 在 **签发者** 中优先选择已就绪的内部 CA。只有在集群资源空间中确实存在包含 CA 证书和对应私钥的 Secret 时，才选择「集群 → 使用已有 CA Secret」。该字段填已有的 Secret 名称。多租户业务签发应使用独立的业务信任链。
-3. 首次搭建时，在 **新建签发者 → 集群 → 初始化内部根 CA** 填入 `platform`。若 `cert-manager` 归属平台自用的 `default` 租户，核对权限并勾选确认。平台创建辅助 Issuer `platform-selfsigned`、根 Certificate `platform-root` 和 ClusterIssuer `platform`。cert-manager 生成根 Secret `platform-root`。刷新到签发者就绪后再申请服务端证书。同一次分配下部分创建失败可以用相同名称重试。
-4. 打开 **证书列表 → 申请证书 → 快速填写 → 从 Service 填写**，选择实际承接准入回调的 Service。以 `platform-system` 空间内的 `k8s-server` 为例，勾选 `k8s-server.platform-system.svc` 并点击 **填入表单**，证书和 Secret 名称默认均为 `k8s-server-tls`。若沿用 [GPU 准入部署示例](../../k8s-server/README.md#gpu-分规格准入部署)中的 `gpu-admission-tls`，可在快速填写前将证书名称设为该值，留空 Secret 名称。跨集群时补充回调地址实际使用的 DNS 名或 IP。选择刚才的 CA 签发者后提交申请。
-5. 提交后刷新，确认 Certificate 已就绪、同命名空间的 TLS Secret 已有证书和私钥。将 **服务端 Secret** 挂载到 k8s-server。CA 私钥只保留在签发端。私有 CA 的公开信任链应经独立可信途径核对，缺少 `ca.crt` 时单独提供 CA 文件。
-6. 按 [GPU 准入部署说明](../../k8s-server/README.md#gpu-分规格准入部署) 配置挂载、环境变量、Service 端口和回调来源。默认业务 HTTP 仍为 8080，准入 HTTPS 使用 8443，同集群 Service 以 443 转发。无需客户端证书或修改 kube-apiserver 启动参数。发布后再启用准入并检查 dry-run 探针。
-
-签发操作不会修改 Deployment、Service 或 GPU 配额。k8s-server 当前在启动时加载证书。续期后请手动滚动重启 k8s-server，逐个检查副本提供的证书及各集群的回调。根 CA 更换须单独安排新旧信任链交叠和各集群的 caBundle 切换。
+提交后刷新，确认 Certificate 已就绪。cert-manager 在证书所在命名空间生成 TLS Secret。使用方自行决定是否挂载以及如何加载证书。申请操作不会修改 Deployment、Service 或网关配置。
 
 ## 租户自助申请
 
@@ -90,7 +85,49 @@
 
 快捷挂载沿用 `tenant:secret:list` 权限。候选仅来自同一集群、同一命名空间的 cert-manager 叶子证书。只有证书已就绪且在有效期内、关联的 TLS Secret 包含证书和私钥时才可选择。手动导入的 TLS Secret 仍可通过普通 Secret 卷挂载。挂载不会复制私钥到应用参数，也不会替应用开启 HTTPS。
 
-挂载路径默认 `/etc/tls`。表单自动生成只读目录挂载，已有同名 Secret 的完整卷可以复用。卷内的 `tls.crt` 和 `tls.key` 分别对应证书链和私钥。是否包含 `ca.crt` 取决于签发方式。挂载前检查目录中是否有需要保留的镜像文件。应用需要显式配置证书路径。本文的 GPU 部署示例采用 `/run/gpu-admission`，请将挂载目录改为该值，或将环境变量同步指向实际目录。
+挂载路径默认 `/etc/tls`。表单自动生成只读目录挂载，已有同名 Secret 的完整卷可以复用。卷内的 `tls.crt` 和 `tls.key` 分别对应证书链和私钥。是否包含 `ca.crt` 取决于签发方式。挂载前检查目录中是否有需要保留的镜像文件。应用需要显式配置证书路径。
+
+### 应用网关 HTTPS 的平台证书
+
+管理员在每个集群的 **集群组件 → Istio → 安装或编辑** 表单中，找到「对外入口（external-gateway）」下方的「应用网关 HTTPS 证书」。集群内选择「网关 HTTPS」的应用共用这里的域名与证书，每个服务独占一个端口。应用仍提供 HTTP 服务，无需申请或挂载网关证书。服务自用的证书申请和挂载仍然独立可用。
+
+确认目标集群的 `istio-system/external-gateway` 已启用应用端口池，Gateway API 支持 ListenerSet 和 ReferenceGrant。将「统一访问域名」解析到目标网关的可达地址，放行应用端口。默认域名为 `ackcp.cloud`，可改为其他具体域名。这里的设置与静态端口表中 Harbor 等独立监听的证书分开维护。
+
+| 证书来源 | 适用场景和操作 |
+|---|---|
+| 暂不配置 | 首次安装时还没有证书，可先使用网关 HTTP 和 TCP，之后编辑 Istio 补充配置。 |
+| 引用已有 Secret | 在 `istio-system` 选择或输入 TLS Secret 名称，默认 `ackcp-cloud-tls`。已有证书由原维护方更新，cert-manager 管理的 Certificate 继续由 cert-manager 续期。 |
+| 导入 / 更新证书 | 分别选择文件或粘贴「证书链 PEM」和「私钥 PEM」。平台只创建或更新由本组件导入的专用 Secret `istio-system/ackcp-cloud-tls`。已存在同名外部 Secret 时请选「引用已有 Secret」。 |
+
+**通过非本机的 HTTP 地址访问管理端时，请选「引用已有 Secret」。** 导入私钥要求浏览器安全上下文，管理端页面和提交接口须同源，使用 HTTPS 或浏览器认可的本机回环地址。组件配置只保留域名和 Secret 名称，证书链与私钥不会写进 Helm values、组件快照或应用快照。请勿将私钥提交到仓库。
+
+`kubernetes.io/tls` Secret 需包含非空的 `tls.crt` 和 `tls.key`。证书链从服务端叶子证书开始，随后是所需的中间证书。平台检查有效期、服务端用途和 DNS SAN 是否覆盖统一访问域名，拒绝 CA 证书。复用时不解码已有私钥。导入时还会校验未加密的 PEM 私钥是否与叶子证书匹配，支持 PKCS#1 RSA、PKCS#8 和 SEC1 EC。手动导入的证书须由管理员在到期前更新。
+
+#### 从项目主目录手动创建 Secret
+
+如果证书文件已经放在主仓库的 `cert/` 目录，可从主仓库根目录执行以下命令。先确认当前上下文、目标 Secret 和证书信息。下例使用默认域名和名称。
+
+```sh
+kubectl config current-context
+kubectl -n istio-system get secret ackcp-cloud-tls
+openssl x509 -in cert/ackcp.cloud.pem -noout -dates -ext subjectAltName
+```
+
+仅在确认目标 Secret 不存在时创建，随后在 Istio 表单中选「引用已有 Secret」。通过 kubectl 创建的 Secret 由管理员自行维护。
+
+```sh
+kubectl -n istio-system create secret tls ackcp-cloud-tls --cert=cert/ackcp.cloud.pem --key=cert/ackcp.cloud.key
+```
+
+#### 生效范围与验证
+
+管理员配置成功后，平台在父 Gateway 的注解 `platform.coding/ingress-https-hostname` 和 `platform.coding/ingress-https-secret` 中记录统一域名和 Secret 名称。应用发布时从父 Gateway 读取这两项。旧网关同时缺少两项注解时沿用默认值，只缺一项时须先在 Istio 表单补全配置。
+
+发布时，k8s-server 在 `istio-system` 自动维护名为 `platform-ingress-tls.<业务命名空间>` 的 [ReferenceGrant](https://gateway-api.sigs.k8s.io/reference/api-types/referencegrant/)。授权允许指定命名空间的 ListenerSet 引用选定的 Secret，不授予读取 Secret 的 RBAC 权限，也不会将私钥复制到业务空间。授权覆盖该空间内的 ListenerSet 类型，应限制原生 API 对 ListenerSet 的写权限及对 `istio-system` 的访问权限。移除该空间最后一个 HTTPS 监听时撤销授权，保留平台证书。
+
+更改域名或 Secret 名称后，平台会按命名空间自动重新同步已发布 HTTPS 应用的 ListenerSet 和引用授权。监听负责域名限制，HTTPRoute 按 `sectionName` 和路径匹配，应用侧无需逐个修改。更换域名还需更新 DNS 和调用方地址。若组件提示监听同步失败，请排查后重试本次 Istio 操作。
+
+例如发布后分配了 `20003` 端口，可从客户端用 `curl -v https://ackcp.cloud:20003/` 核实证书和路由。请替换为实际配置的域名、端口及路径前缀。更新证书后同样从实际入口复核。访问范围和同域名 Cookie 的注意事项见[应用发布](application-release.md)。
 
 ### 续期和加载
 
@@ -110,13 +147,13 @@ k8s-server 不为证书续期运行轮询任务或 Watch。证书列表和挂载
 | 普通成员加入、重新分配或重建 CA 所在空间 | 原确认无法继续用于平台签发，签发者列表提示原因。 |
 | 管理员切换租户视图 | 资源菜单显示证书入口，仅管理顶栏所选空间。普通租户仍按授权申请。 |
 | 同名 Secret 或另一张证书已引用目标 Secret | 拒绝创建，不覆盖原对象 |
-| 平台申请 GPU 服务端证书 | 探针使用实际 Service DNS 完成 HTTPS 校验，8080 的业务接口正常 |
+| 平台申请证书 | Certificate 就绪，同一命名空间生成对应 TLS Secret，业务服务配置保持不变。 |
 | 租户申请授权范围外的域名、IP 或超过最长有效期 | 前端提示，直接请求接口也被拒绝 |
 | 通过原生 API 在受管空间以非管理身份写 Certificate | 集群拒绝，合法的 cert-manager 状态更新和自动续期仍可执行 |
 | 变更策略、撤销、重建命名空间或重新分配 | 新请求遵守新策略，旧授权不再生效 |
 | 申请时从应用、工作负载或 Service 快速填写 | 仅展示当前集群和命名空间的候选。单个 Service 自动选中，多个时可选。证书和 Secret 名称按所选 Service 生成，未授权的域名不可选。 |
 | 自定义名称、追加服务及编辑证书 | 保留已填名称和 IP，DNS 追加并去重。编辑时通过选择器追加 DNS，证书和 Secret 名称保持不变。 |
 | 挂载 TLS 证书 | 仅目标容器有只读挂载，重复路径被拦截。应用发布后可从证书反查挂载。 |
-| 证书续期与手动重载 | 核对签发版本、到期时间与 Secret 更新，确认平台未自动修改 Pod 模板。热加载或手动滚动后，检查服务实际提供的证书及各控制面回调。 |
+| 证书续期与手动重载 | 核对签发版本、到期时间与 Secret 更新，确认平台未自动修改 Pod 模板。热加载或手动滚动后，检查服务实际提供的证书。 |
 
-本地回环测试覆盖 Kubernetes API 调用与拒绝分支，浏览器验证使用模拟数据。表中真实签发、准入策略执行和 GPU 回调联调须在发布后验证。另见 [cert-manager 证书生命周期](https://cert-manager.io/docs/usage/certificate/) 和 [Kubernetes 原生准入策略](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)。
+本地回环测试覆盖 Kubernetes API 调用与拒绝分支，浏览器验证使用模拟数据。表中真实签发和准入策略执行须在发布后验证。另见 [cert-manager 证书生命周期](https://cert-manager.io/docs/usage/certificate/) 和 [Kubernetes 原生准入策略](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)。
