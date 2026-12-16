@@ -1,6 +1,12 @@
 package com.coding.k8sserver.services;
 
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.sun.net.httpserver.HttpServer;
+import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import io.fabric8.kubernetes.client.RequestConfig;
 import com.coding.k8sserver.configs.GpuQuotaWebhookProperties;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
@@ -23,6 +29,7 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.*;
@@ -57,6 +64,37 @@ class GpuQuotaWebhookRegistrationTest {
                 .editFirstWebhook().withFailurePolicy("Ignore").endWebhook().build();
         assertThat(GpuQuotaWebhookRegistration.matches(manifest, drifted)).isFalse();
         assertThat(GpuQuotaWebhookRegistration.matches(manifest, manifest)).isTrue();
+    }
+
+    @Test void dryRunCanOutlastTheSharedClientTimeoutWithoutMutatingIt() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/namespaces/training/pods", exchange -> {
+            try (exchange) {
+                if (!"dryRun=All".equals(exchange.getRequestURI().getQuery())) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+                exchange.getRequestBody().readAllBytes();
+                java.util.concurrent.locks.LockSupport.parkNanos(300_000_000L);
+                var reply = "{\"kind\":\"Status\",\"code\":403,\"message\":\"probe\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(403, reply.length);
+                exchange.getResponseBody().write(reply);
+            }
+        });
+        server.start();
+        var config = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                .withRequestTimeout(100).build();
+        try (var client = new KubernetesClientBuilder().withConfig(config).build()) {
+            var scoped = GpuQuotaWebhookRegistration.probeClient(client);
+            var pod = new io.fabric8.kubernetes.api.model.PodBuilder().withNewMetadata()
+                    .withName("probe").withNamespace("training").endMetadata().build();
+            assertThatThrownBy(() -> scoped.resource(pod).dryRun().create())
+                    .isInstanceOfSatisfying(KubernetesClientException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+            assertThat(client.getConfiguration().getRequestTimeout()).isEqualTo(100);
+        } finally {
+            server.stop(0);
+        }
     }
 
     @ParameterizedTest
@@ -100,7 +138,10 @@ class GpuQuotaWebhookRegistrationTest {
             });
             return resource;
         });
+        when(client.newClient(any(RequestConfig.class))).thenReturn(client);
+        doReturn(client).when(client).adapt(KubernetesClient.class);
         var ready = new AtomicBoolean();
+        var timeouts = new AtomicInteger();
         when(client.resource(any(Pod.class))).thenAnswer(i -> {
             Pod pod = i.getArgument(0);
             NamespaceableResource<Pod> resource = mock();
@@ -108,6 +149,10 @@ class GpuQuotaWebhookRegistrationTest {
             when(resource.create()).thenAnswer(call -> {
                 if (!ready.get()) throw refused(500, managed
                         ? "TLS error at " + stored.get().getWebhooks().getFirst().getClientConfig().getUrl() : "TLS error");
+                if (timeouts.getAndUpdate(count -> Math.max(0, count - 1)) > 0) {
+                    assertThat(stored.get().getWebhooks().getFirst().getName()).startsWith("probe.");
+                    throw new KubernetesClientException("The timeout period of 10000ms has been exceeded while executing POST");
+                }
                 var hook = stored.get().getWebhooks().getFirst();
                 throw refused(403, "admission webhook \"" + hook.getName()
                         + "\" denied the request: gpu quota admission probe " + pod.getMetadata().getName());
@@ -126,6 +171,14 @@ class GpuQuotaWebhookRegistrationTest {
         assertThat(service.verified("west", "training", "uid-1")).isFalse();
 
         ready.set(true);
+        if (managed) {
+            timeouts.set(3);
+            assertThatThrownBy(() -> service.install("west", "training", "uid-1"))
+                    .hasMessageContaining("回调超时").hasMessageNotContaining("/admission/gpu/gw-");
+            assertThat(timeouts.get()).isOne();
+            assertThat(stored.get().getWebhooks().getFirst().getName()).startsWith("probe.");
+            // 剩余一次超时，随后必须收到匹配的挑战应答才能转为正式规则。
+        }
         service.install("west", "training", "uid-1");
         assertThat(service.verified("west", "training", "uid-1")).isTrue();
         assertThat(stored.get().getWebhooks().getFirst().getMatchConditions()).hasSize(1);

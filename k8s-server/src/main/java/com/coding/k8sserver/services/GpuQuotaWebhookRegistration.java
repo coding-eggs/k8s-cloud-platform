@@ -11,11 +11,14 @@ import io.fabric8.kubernetes.api.model.admissionregistration.v1.WebhookClientCon
 import io.fabric8.kubernetes.api.model.admissionregistration.v1.ValidatingWebhookConfigurationBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.RequestConfigBuilder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.net.SocketTimeoutException;
 import java.util.Objects;
+import java.util.concurrent.TimeoutException;
 import java.util.UUID;
 
 @Service
@@ -24,6 +27,7 @@ import java.util.UUID;
 public class GpuQuotaWebhookRegistration {
     public static final String PROBE_PREFIX = "gpu-quota-probe-";
     public static final String PROBE_MESSAGE = "gpu quota admission probe ";
+    private static final int WEBHOOK_TIMEOUT_SECONDS = 10;
     private static final String HOOK = "gpu-quota.platform.coding.com";
     private static final String OWNER = "app.kubernetes.io/managed-by";
     private static final String MANAGER = "platform-gpu-quota";
@@ -207,7 +211,7 @@ public class GpuQuotaWebhookRegistration {
                         .withName(namespace).withUid(uid).build()).endMetadata()
                 .addNewWebhook().withName(uid + "." + HOOK)
                 .withAdmissionReviewVersions("v1").withMatchPolicy("Equivalent").withFailurePolicy("Fail")
-                .withSideEffects("NoneOnDryRun").withTimeoutSeconds(10)
+                .withSideEffects("NoneOnDryRun").withTimeoutSeconds(WEBHOOK_TIMEOUT_SECONDS)
                 .withObjectSelector(new LabelSelectorBuilder().build())
                 .withNamespaceSelector(new LabelSelectorBuilder().addToMatchLabels("kubernetes.io/metadata.name", namespace).build())
                 .withClientConfig(endpoint)
@@ -282,6 +286,28 @@ public class GpuQuotaWebhookRegistration {
                 && refusal.getStatus().getMessage().contains(expected);
     }
 
+    // 给 API Server 留出返回 Webhook 超时详情的时间，避免客户端在同一秒取消 dry-run。
+    // Fabric8 的请求视图共享底层连接，不修改或关闭集群公共客户端。
+    static KubernetesClient probeClient(KubernetesClient client) {
+        var current = client.getConfiguration().getRequestConfig();
+        int minTimeout = (WEBHOOK_TIMEOUT_SECONDS + 5) * 1000;
+        if (current.getRequestTimeout() != null && current.getRequestTimeout() >= minTimeout) return client;
+        var scoped = new RequestConfigBuilder(current).withRequestTimeout(minTimeout).build();
+        return client.newClient(scoped).adapt(KubernetesClient.class);
+    }
+
+    private static boolean probeTimedOut(KubernetesClientException error) {
+        if (error.getCode() == 408 || error.getCode() == 504) return true;
+        if (error.getCode() > 0 && error.getCode() < 500) return false;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof TimeoutException || cause instanceof SocketTimeoutException) return true;
+            String message = cause.getMessage();
+            if (message != null && (message.contains("The timeout period of") || message.contains("context deadline exceeded")))
+                return true;
+        }
+        return false;
+    }
+
     private static void probe(KubernetesClient client, String namespace, String hookName) {
         probe(client, namespace, hookName, false);
     }
@@ -298,7 +324,9 @@ public class GpuQuotaWebhookRegistration {
                 .addToLimits("cpu", new Quantity("10m")).addToLimits("memory", new Quantity("8Mi"))
                 .endResources().endContainer().endSpec().build();
         // 首次下发允许短暂的网关传播延迟。正式回调的授权错误直接返回。
+        var probeClient = probeClient(client);
         int attempts = publishingGateway ? 7 : 4;
+        boolean retriedTimeout = false;
         for (int attempt = 0; attempt < attempts; attempt++) {
             if (attempt > 0) {
                 try {
@@ -309,11 +337,18 @@ public class GpuQuotaWebhookRegistration {
                 }
             }
             try {
-                client.resource(pod).dryRun().create();
+                probeClient.resource(pod).dryRun().create();
             } catch (KubernetesClientException e) {
                 if (confirmsProbe(e, hookName, name)) return;
                 if (!confirmsProbe(e, "probe." + hookName, name)) {
                     // Istio 首次发布可能稍晚于 Webhook 注册。正式策略只在探针已验证后启用。
+                    if (probeTimedOut(e)) {
+                        if (publishingGateway && !retriedTimeout && attempt + 1 < attempts) {
+                            retriedTimeout = true;
+                            continue;
+                        }
+                        throw new IllegalStateException("GPU 准入探针等待回调超时。请确认 API Server 能访问回调地址，待网关就绪后重试核验。");
+                    }
                     if (publishingGateway && attempt + 1 < attempts && e.getCode() >= 500) continue;
                     String detail = e.getMessage() != null && e.getMessage().contains("/admission/gpu/gw-")
                             ? "请检查入口 DNS、证书、控制面来源和 Istio 路由" : e.getMessage();
