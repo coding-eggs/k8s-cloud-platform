@@ -105,4 +105,13 @@ class ClusterComponentCatalogTest {
     void anUnknownFeatureCodeHasNoComponents() {
         assertThat(catalog.componentsOf("no-such-feature")).isEmpty();
     }
+
+    @Test
+    void extensionGroupsDoNotChangeTheInstalledComponentProbe() {
+        var tekton = catalog.byCode("tekton");
+        assertThat(tekton.extensionGroups())
+                .contains("tekton.dev", "operator.tekton.dev", "pipelinesascode.tekton.dev");
+        assertThat(tekton.apiGroup()).isEqualTo("tekton.dev");
+        assertThat(catalog.byCode("harbor").extensionGroups()).isEmpty();
+    }
 }

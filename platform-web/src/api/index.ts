@@ -48,6 +48,15 @@ import type {
   K8sLogEntry,
   K8sLogQuery,
   K8sCalicoInstall,
+  ClusterCrd,
+  CrdInstancePage,
+  WebhookChange,
+  WebhookPreview,
+  WebhookTarget,
+  NativeInventory,
+  NativeChange,
+  NativePreview,
+  AdmissionWebhook,
   K8sNamespaceStatEntry,
   K8sTenantOverview,
   K8sConfigMap,
@@ -277,6 +286,25 @@ export const clusterApi = {
   /** 概览计数卡：应用 / 中间件 / CI / 告警（无读权限的块为 null）+ 节点与命名空间分类 */
   summary: (clusterId: string) =>
     http.post<never, ScopeSummary>('/cluster/summary', { clusterId }),
+
+  crds: (clusterId: string) =>
+    http.post<never, ClusterCrd[]>('/cluster/crds', { clusterId }),
+  crdInstances: (clusterId: string, crdName: string, namespace?: string, continueToken?: string) =>
+    http.post<never, CrdInstancePage>('/cluster/crds/instances', { clusterId, crdName, namespace, continueToken }),
+  crdYaml: (clusterId: string, crdName: string, name?: string, namespace?: string) =>
+    http.post<never, string>('/cluster/crds/yaml', { clusterId, crdName, name, namespace }),
+  nativeAdmission: (clusterId: string) =>
+    http.post<never, NativeInventory>('/cluster/admission-policies', { clusterId }),
+  previewPolicy: (body: NativeChange) =>
+    http.post<never, NativePreview>('/cluster/admission-policies/preview', body),
+  changePolicy: (body: NativeChange) =>
+    http.post<never, void>('/cluster/admission-policies/change', body),
+  webhookPreview: (body: WebhookTarget) =>
+    http.post<never, WebhookPreview>('/cluster/admission-webhooks/preview', body),
+  changeWebhook: (body: WebhookChange) =>
+    http.post<never, void>('/cluster/admission-webhooks/change', body),
+  admissionWebhooks: (clusterId: string) =>
+    http.post<never, AdmissionWebhook[]>('/cluster/admission-webhooks', { clusterId }),
 
   /** 资源明细 per-namespace（「资源明细」tab 懒加载）；与 overview 同源同一份聚合快照。不可用返回 null。
    *  形状为命名空间切片（NamespaceStatEntry：clusterId + snapshot + quotaState），行数据在 snapshot.stat。 */

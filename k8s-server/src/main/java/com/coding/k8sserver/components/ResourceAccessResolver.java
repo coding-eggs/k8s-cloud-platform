@@ -129,6 +129,17 @@ public class ResourceAccessResolver {
                 && platformTenantMapper.hasNamespaceAccess(tenantId, clusterId, namespace);
     }
 
+    /** 高风险集群变更仅允许内置平台管理员执行。 */
+    public void assertClusterAdmin(String clusterId) {
+        assertClusterAccess(clusterId);
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertPlatformSide(auth);
+        if (auth.getAuthorities().stream().noneMatch(a ->
+                (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+        }
+    }
+
     /**集群域边界：clusterId 必须是平台已登记的集群 */
     public void assertClusterAccess(String clusterId) {
         if (!StringUtils.hasText(clusterId) || k8sClusterMapper.selectByPrimaryKey(clusterId) == null) {

@@ -3,6 +3,9 @@ package com.coding.platformapi.services;
 import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
 import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
@@ -410,6 +413,51 @@ public class ClusterService {
             }
         }
         return out;
+    }
+
+    public List<CrdDTO> crds(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crds(query);
+    }
+
+    public CrdDTO.Page crdInstances(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crdInstances(query);
+    }
+
+    public String crdYaml(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crdYaml(query);
+    }
+
+    public NativeAdmissionDTO nativeAdmission(String clusterId) {
+        require(clusterId);
+        return adminClient.nativeAdmission(clusterId);
+    }
+
+    public NativeAdmissionDTO.Preview previewPolicy(NativeAdmissionDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.previewPolicy(request);
+    }
+
+    public void changePolicy(NativeAdmissionDTO.Request request) {
+        require(request.clusterId());
+        adminClient.changePolicy(request);
+    }
+
+    public AdmissionWebhookDTO.Preview webhookPreview(AdmissionWebhookDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.webhookPreview(request);
+    }
+
+    public String changeWebhook(AdmissionWebhookDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.changeWebhook(request);
+    }
+
+    public List<AdmissionWebhookDTO> admissionWebhooks(String clusterId) {
+        require(clusterId);
+        return adminClient.admissionWebhooks(clusterId);
     }
 
     /**

@@ -8,7 +8,7 @@
  * 降级铁律：聚合段为 null 表示「读不到」（集群未连接/超时），**不是 0** —— 一律显示「—」。
  * 基本信息走 /cluster/get（只读 DB），集群断开也照常可见。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -23,6 +23,15 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import ClusterMetricsPanel from '@/components/cluster/ClusterMetricsPanel.vue'
+import ExtensionRelationsDrawer from '@/components/cluster/ExtensionRelationsDrawer.vue'
+import { useClusterExtensions } from '@/composables/useClusterExtensions'
+import type { Extension, ExtensionFocus } from '@/utils/extensionRelations'
+import { pageCodes } from '@/pageCodes'
+import CustomResourcesPanel from '@/components/cluster/CustomResourcesPanel.vue'
+import NativeAdmissionPanel from '@/components/cluster/NativeAdmissionPanel.vue'
+import AdmissionWebhooksPanel from '@/components/cluster/AdmissionWebhooksPanel.vue'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
@@ -38,6 +47,10 @@ import StatusPie from '@/components/overview/StatusPie.vue'
 import { middlewareNsCountsOf, nsCountsOf, podSegments, segmentsOf, workloadSegments, type Segment } from '@/components/overview/labels'
 import type { ScopeSummary } from '@/types/overview'
 
+const permission = usePermission()
+const crdRef = ref<InstanceType<typeof CustomResourcesPanel> | null>(null)
+const policyRef = ref<InstanceType<typeof NativeAdmissionPanel> | null>(null)
+const admissionRef = ref<InstanceType<typeof AdmissionWebhooksPanel> | null>(null)
 const route = useRoute()
 const router = useRouter()
 /** 资源上下文：只为 StorageClass 下拉带出 tenantId（集群级资源不按租户收口） */
@@ -45,6 +58,27 @@ const resourceCtx = useResourceContext()
 
 // ---- 上下文：clusterId 来自 query（从集群列表点名称/「查看」进来）----
 const clusterId = ref((route.query.clusterId as string) || '')
+const inventory = useClusterExtensions(() => clusterId.value)
+const extensionFocus = ref<ExtensionFocus>()
+function showComponentExtensions(code: string) {
+  activeTab.value = 'components'
+  extensionFocus.value = { type: 'component', code }
+}
+function showRelated(item: Extension) {
+  extensionFocus.value = { type: 'resource', item }
+}
+async function inspectExtension(item: Extension) {
+  const cluster = clusterId.value
+  extensionFocus.value = undefined
+  activeTab.value = 'type' in item ? 'admission' : 'crds'
+  await nextTick()
+  if (cluster !== clusterId.value) return
+  if ('type' in item) admissionRef.value?.openLinked(item)
+  else crdRef.value?.openLinked(item)
+}
+function openGpuQuota(name: string) {
+  void router.push({ name: 'namespace-detail', query: { clusterId: clusterId.value, name, tab: 'quota' } })
+}
 const cluster = ref<K8sCluster | null>(null)
 const connectionStatus = computed(() => clusterConnectionStatus(cluster.value?.enabled, cluster.value?.status))
 const overview = ref<K8sClusterOverview | null>(null)
@@ -148,6 +182,10 @@ async function onApply(p: {
     const op = await operations.wait(id)
     if (op.status === 'SUCCESS') {
       ElMessage.success('操作完成，正在刷新探测…')
+      if (targetCluster === clusterId.value) {
+        inventory.hooks.refreshIfUsed()
+        inventory.crds.refreshIfUsed()
+      }
       await components.refresh()
     } else {
       ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看详情）`)
@@ -241,6 +279,9 @@ async function refresh(): Promise<void> {
 
 async function refreshAll(): Promise<void> {
   await refresh()
+  if (activeTab.value === 'crds') void crdRef.value?.refresh()
+  if (activeTab.value === 'policies') void policyRef.value?.refresh()
+  if (activeTab.value === 'admission') void admissionRef.value?.refresh()
   metricsRef.value?.refresh()
 }
 
@@ -445,6 +486,7 @@ watch(activeTab, (tab) => {
   if (tab === 'breakdown' && !breakdownLoaded.value) void loadBreakdown()
 })
 watch(clusterId, () => {
+  extensionFocus.value = undefined
   breakdownLoaded.value = false
   breakdown.value = null
   if (clusterId.value) void refresh()
@@ -862,13 +904,32 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :applying="applying"
             :load-storage-classes="loadComponentStorageClasses"
             :load-secret-options="loadComponentSecrets"
+            @extensions="showComponentExtensions"
             @refresh="components.refresh()"
             @apply="onApply"
             @abandon="onAbandon"
           />
         </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="准入控制" name="admission" lazy>
+          <AdmissionWebhooksPanel ref="admissionRef" :cluster-id="clusterId"
+            :inventory="inventory" :components="components.statuses.value" @related="showRelated"
+            :can-view-namespace="permission.has(pageCodes.namespace.detail)" @namespace="openGpuQuota"
+            :can-manage="permission.isAdmin && permission.has(apiCodes.webhookManage)" />
+        </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="原生准入策略" name="policies" lazy>
+          <NativeAdmissionPanel ref="policyRef" :cluster-id="clusterId"
+            :can-manage="permission.isAdmin && permission.has(apiCodes.nativeAdmissionManage)" />
+        </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="自定义资源（CRD）" name="crds" lazy>
+          <CustomResourcesPanel ref="crdRef" :cluster-id="clusterId" :components="components.statuses.value"
+            :inventory="inventory" @related="showRelated" />
+        </el-tab-pane>
       </el-tabs>
     </div>
+
+    <ExtensionRelationsDrawer v-if="extensionFocus && permission.has(apiCodes.clusterManage)"
+      :focus="extensionFocus" :inventory="inventory" :components="components.statuses.value"
+      @component="showComponentExtensions" @inspect="inspectExtension" @close="extensionFocus = undefined" />
 
     <!-- 异常 Pod 明细弹窗 -->
     <el-dialog v-model="podDialogVisible" :title="`异常 Pod · ${podDialogReason}`" width="900px">

@@ -74,6 +74,24 @@ class ResourceAccessResolverTest {
     }
 
     @Test
+    void webhookWritesRequireTheAdminRoleInAdditionToPlatformScope() {
+        try {
+            var context = SecurityContextHolder.getContext();
+            context.setAuthentication(tenantToken("t1"));
+            assertThatThrownBy(() -> resolver.assertClusterAdmin("c1")).isInstanceOf(CloudPlatformException.class);
+            var platform = platformToken(null);
+            context.setAuthentication(platform);
+            assertThatThrownBy(() -> resolver.assertClusterAdmin("c1")).isInstanceOf(CloudPlatformException.class);
+            context.setAuthentication(new JwtAuthenticationToken(platform.getToken(), List.of(
+                    new SimpleGrantedAuthority(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY),
+                    new SimpleGrantedAuthority(PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin"))));
+            resolver.assertClusterAdmin("c1");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     void tenantNeedsAnExplicitClusterOptInWhilePlatformIdentityRetainsAccess() {
         when(clusters.selectAllowTenantControlPlaneScheduling("enabled")).thenReturn(true);
         try {

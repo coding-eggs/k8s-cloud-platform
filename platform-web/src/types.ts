@@ -216,6 +216,140 @@ export interface K8sNamespaceSnapshot {
   sampledAt: number
 }
 
+export interface ExtensionSource {
+  releaseName?: string
+  releaseNamespace?: string
+  managedBy?: string
+  component?: string
+  controller?: string
+  controllerGroup?: string
+}
+
+export interface ClusterCrd extends ExtensionSource {
+  serviceSource?: ExtensionSource
+  name: string
+  group: string
+  kind: string
+  scope: 'Namespaced' | 'Cluster'
+  servedVersions: string[]
+  storageVersion?: string
+  storedVersions: string[]
+  state: 'PENDING' | 'ESTABLISHED' | 'CONFLICT' | 'TERMINATING'
+  reason?: string
+  createdAt?: string
+  owner?: string
+  conversionTarget?: string
+  conversionStatus?: AdmissionWebhook['status']
+}
+
+export interface CrdInstance {
+  name: string
+  namespace?: string
+  createdAt?: string
+  owner?: string
+}
+
+export interface CrdInstancePage {
+  items: CrdInstance[]
+  continueToken?: string
+  remaining?: number
+}
+
+export type NativeKind = 'ValidatingAdmissionPolicy' | 'ValidatingAdmissionPolicyBinding'
+interface NativeMatch {
+  namespaceSelector?: { matchLabels?: Record<string, string> }
+  resourceRules?: {
+    resources?: string[]
+    operations?: string[]
+    apiGroups?: string[]
+    apiVersions?: string[]
+    scope?: string
+  }[]
+}
+export interface NativeSpec extends Record<string, unknown> {
+  policyName?: string
+  validationActions?: string[]
+  failurePolicy?: string
+  validations?: { expression: string; message?: string }[]
+  matchConstraints?: NativeMatch
+  matchResources?: NativeMatch
+}
+export interface NativeEntry {
+  kind: NativeKind
+  name: string
+  uid: string
+  resourceVersion: string
+  managedBy?: string
+  spec: NativeSpec
+  warnings: string[]
+  pending: boolean
+}
+export interface NativeInventory {
+  supported: boolean
+  policies: NativeEntry[]
+  bindings: NativeEntry[]
+}
+export interface NativeChange {
+  clusterId: string
+  kind: NativeKind
+  name: string
+  action: 'CREATE' | 'UPDATE' | 'DELETE'
+  uid?: string
+  resourceVersion?: string
+  spec?: NativeSpec
+  confirmation?: string
+  previewId?: string
+}
+export interface NativePreview {
+  yaml: string
+  bindings: string[]
+  deny: boolean
+  previewId: string
+}
+
+export type WebhookTarget = Pick<AdmissionWebhook, 'type' | 'configuration' | 'name' | 'uid' | 'resourceVersion'> & { clusterId: string }
+export interface WebhookChange extends WebhookTarget {
+  action: 'UPDATE' | 'PAUSE' | 'RESUME' | 'CLEANUP'
+  failurePolicy?: AdmissionWebhook['failurePolicy']
+  timeoutSeconds?: number
+  confirmation: string
+}
+export interface WebhookPreview {
+  yaml: string
+  namespaces?: string[] | null
+  clusterScope: boolean
+  hookCount: number
+}
+
+export interface AdmissionWebhook extends ExtensionSource {
+  serviceSource?: ExtensionSource
+  gpuNamespace?: string
+  uid: string
+  resourceVersion: string
+  paused: boolean
+  protectedHook: boolean
+  type: 'Validating' | 'Mutating'
+  configuration: string
+  name: string
+  createdAt?: string
+  owner?: string
+  target: string
+  status: 'READY_ENDPOINT' | 'MISSING_SERVICE' | 'MISSING_PORT' | 'NO_ENDPOINT' | 'UNKNOWN' | 'URL' | 'EXTERNAL_NAME'
+  failurePolicy: 'Fail' | 'Ignore'
+  timeoutSeconds: number
+  matchPolicy: string
+  namespaceSelector?: string
+  objectSelector?: string
+  conditions: string[]
+  rules: {
+    operations: string[]
+    apiGroups: string[]
+    apiVersions: string[]
+    resources: string[]
+    scope: string
+  }[]
+}
+
 /** 明细行（后端 NamespaceStatEntry）= 命名空间切片 + 所属集群 + 配额三档状态 */
 export interface K8sNamespaceStatEntry {
   clusterId: string
@@ -1143,6 +1277,7 @@ export interface GpuOperatorPreflight {
 }
 
 export interface K8sComponentStatus {
+  extensionGroups?: string[]
   gpuPreflight?: GpuOperatorPreflight | null
   gpuBlockReason?: string | null
   gpuToolkitMode?: 'AUTO' | 'CONTAINERD' | 'CRIO' | 'HOST' | null

@@ -4,6 +4,7 @@
 
 | 功能 | 使用入口或实现位置 | 验证记录 |
 |---|---|---|
+| [准入控制与自定义资源](cluster-extensions.md) | 集群详情 → 准入控制 / 原生准入策略 / 自定义资源（CRD） | 检查回调后端、资源归属和实例。第三阶段增加单条 Webhook 的策略修改、停用、恢复、残留清理与审计。第四阶段增加集群组件、Webhook 和 CRD 双向关联与风险提示。第五阶段增加原生 CEL 策略及绑定的查看、预检、变更和审计。已通过本地模拟 API 和页面交互测试，发布后需复验真实集群与权限。 |
 | [Istio 应用网关证书](cert-manager.md#应用网关-https-的平台证书) | 集群组件 → Istio → 安装或编辑 → 对外入口下方的「应用网关 HTTPS 证书」 | 统一域名默认 `ackcp.cloud`。可引用 `istio-system` 中的 TLS Secret，或在安全连接下导入、更新组件专用的 `ackcp-cloud-tls`。配置仅保存域名和 Secret 名称。更改任一项后按命名空间同步已发布 HTTPS 应用的 ListenerSet，发布后需复核 DNS 和实际证书。 |
 | [应用网关 HTTPS](application-release.md) | 应用服务 → 配置 → 基本 → 对外暴露 → 网关 HTTPS | 复用现有 Istio 端口池和[平台证书](cert-manager.md)，每个服务独占一个端口。监听限制域名，HTTPRoute 按监听名和路径匹配。无需新增 SQL。已验证本地 Helm 渲染与 Chrome 模拟接口，实际网关握手和访问限制需在发布后验证。 |
 | [证书管理](cert-manager.md) | 平台「集群 → 证书管理」和租户「资源 → 证书」 | 本地回环 API 测试覆盖签发、权限、续期与冲突。Chrome 模拟数据检查证书快速填写及租户入口。cert-manager 自动续证，服务由使用方重载或滚动重启。真实签发和准入需发布后联调。 |

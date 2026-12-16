@@ -1,5 +1,8 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
 import com.coding.common.models.k8s.dto.admin.AdminCleanupRequest;
 import com.coding.common.models.k8s.dto.admin.AdminClusterKeyRequest;
@@ -29,6 +32,55 @@ import java.util.Map;
 public class K8sLifecycleClient {
 
     private final K8sServerGateway gateway;
+
+    public List<CrdDTO> crds(CrdDTO.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/crds", null, query,
+                gateway.listResponseType(CrdDTO.class));
+    }
+
+    public CrdDTO.Page crdInstances(CrdDTO.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/crds/instances", null, query,
+                gateway.responseType(CrdDTO.Page.class));
+    }
+
+    public String crdYaml(CrdDTO.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/crds/yaml", null, query,
+                gateway.responseType(String.class));
+    }
+
+    public NativeAdmissionDTO nativeAdmission(String clusterId) {
+        var req = new AdminClusterKeyRequest();
+        req.setClusterId(clusterId);
+        return gateway.exchange(HttpMethod.POST, "/cluster/admission-policies", null, req,
+                gateway.responseType(NativeAdmissionDTO.class));
+    }
+
+    public NativeAdmissionDTO.Preview previewPolicy(NativeAdmissionDTO.Request request) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/admission-policies/preview", null, request,
+                gateway.responseType(NativeAdmissionDTO.Preview.class));
+    }
+
+    public void changePolicy(NativeAdmissionDTO.Request request) {
+        gateway.exchange(HttpMethod.POST, "/cluster/admission-policies/change", null, request,
+                gateway.responseType(Void.class));
+    }
+
+    public AdmissionWebhookDTO.Preview webhookPreview(AdmissionWebhookDTO.Request request) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/admission-webhooks/preview", null, request,
+                gateway.responseType(AdmissionWebhookDTO.Preview.class));
+    }
+
+    public String changeWebhook(AdmissionWebhookDTO.Request request) {
+        return gateway.exchange(HttpMethod.POST, "/cluster/admission-webhooks/change", null, request,
+                gateway.responseType(String.class));
+    }
+
+    public List<AdmissionWebhookDTO> admissionWebhooks(String clusterId) {
+        AdminClusterKeyRequest req = new AdminClusterKeyRequest();
+        req.setClusterId(clusterId);
+        return gateway.exchange(HttpMethod.POST, "/cluster/admission-webhooks", null, req,
+                gateway.listResponseType(AdmissionWebhookDTO.class));
+    }
 
     /**连通性探测（纳管前一次性，明文 kubeconfig）→ K8s 版本（gitVersion） */
     public String probe(String kubeconfig) {

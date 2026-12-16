@@ -714,6 +714,7 @@ public class ClusterComponentService {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode(def.code());
         s.setName(def.name());
+        s.setExtensionGroups(def.extensionGroups());
         s.setFeatures(def.features());
         ComponentRecipe recipe = recipes.recipeOf(def.code(), profile);
         s.setAvailableVersions(availableVersions(recipe));

@@ -15,6 +15,8 @@
 export const apiCodes = {
   // ---- 平台族 ----
   /** 集群管理面（/cluster/list、/cluster/capability/refresh、/nodes/**、存储类等） */
+  nativeAdmissionManage: 'platform:cluster:policy:manage',
+  webhookManage: 'platform:cluster:webhook:manage',
   clusterManage: 'platform:cluster:manage',
   /** 平台总览（/overview/platform） */
   overviewView: 'platform:overview:view',

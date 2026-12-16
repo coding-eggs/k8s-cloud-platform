@@ -98,9 +98,13 @@ public final class AuditAction {
 
     public static final String NODE_DRAIN = "node:drain";
 
-    // ---- 集群（5 个写端点）----
+    // ---- 集群 ----
 
     public static final String CLUSTER_CREATE = "cluster:create";
+
+    public static final String CLUSTER_POLICY_CHANGE = "cluster:policy:change";
+
+    public static final String CLUSTER_WEBHOOK_CHANGE = "cluster:webhook:change";
 
     public static final String CLUSTER_UPDATE = "cluster:update";
 

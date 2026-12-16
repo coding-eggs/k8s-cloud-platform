@@ -15,6 +15,8 @@ import java.util.List;
  */
 @Data
 public class ComponentStatusDTO {
+    /** 用于资源关联的 API 组，不参与安装健康度判断。 */
+    private List<String> extensionGroups;
     private String code;
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight;
     private String gpuBlockReason;

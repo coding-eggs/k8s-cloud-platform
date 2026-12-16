@@ -56,6 +56,7 @@ const props = defineProps<{
   loadSecretOptions?: (namespace: string) => Promise<SecretRefOption[]>
 }>()
 const emit = defineEmits<{
+  (e: 'extensions', code: string): void
   (e: 'refresh'): void
   (e: 'apply', payload: {
     code: string
@@ -1444,6 +1445,9 @@ function copyImage(text: string): void {
         <template #default="{ row }">
           <span class="cc-name">{{ row.name }}</span>
           <code class="cc-code">{{ row.code }}</code>
+          <div v-if="canRefresh">
+            <el-button link type="primary" @click="emit('extensions', row.code)">关联资源</el-button>
+          </div>
           <div v-if="row.code === 'gpu-operator'">
             <el-button link type="primary" @click="gpuDetailsOpen = true">集群预检与版本</el-button>
           </div>

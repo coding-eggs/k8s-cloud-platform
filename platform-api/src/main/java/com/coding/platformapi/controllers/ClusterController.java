@@ -1,11 +1,13 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.models.k8s.dto.*;
 import com.coding.platformapi.models.overview.ScopeSummaryView;
 import com.coding.platformapi.services.overview.ScopeSummaryService;
-import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
-import com.coding.common.models.k8s.dto.NamespaceStatEntry;
 import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.k8s.K8sCluster;
+import com.coding.common.audit.AuditTargetResolver;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.platformapi.metrics.MetricsService;
@@ -149,7 +151,7 @@ public class ClusterController {
 
     @PostMapping("/components/images")
     @Operation(summary = "内置 chart 的镜像清单", description = "上游地址 + 平台 Harbor 地址，供运维核对同步")
-    public ResponseData<List<com.coding.common.models.k8s.dto.ImageListItemDTO>> componentImages(
+    public ResponseData<List<ImageListItemDTO>> componentImages(
             @RequestBody ClusterKeyRequest request) {
         return new ResponseData<>(componentInstallService.imageList(request.getClusterId()));
     }
@@ -218,6 +220,84 @@ public class ClusterController {
                     + "聚合来源不可用时聚合派生段为 null（前端「—」），基本信息与能力摘要不受影响")
     public ResponseData<ClusterOverviewDTO> overview(@RequestBody ClusterKeyRequest request) {
         return new ResponseData<>(clusterService.overview(request.getClusterId()));
+    }
+
+    @PostMapping("/crds")
+    @Operation(summary = "列出集群 CRD 和转换 Webhook 状态")
+    public ResponseData<List<CrdDTO>> crds(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crds(query));
+    }
+
+    @PostMapping("/crds/instances")
+    @Operation(summary = "分页查看自定义资源实例")
+    public ResponseData<CrdDTO.Page> crdInstances(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crdInstances(query));
+    }
+
+    @PostMapping("/crds/yaml")
+    @Operation(summary = "查看 CRD 或实例的脱敏 YAML")
+    public ResponseData<String> crdYaml(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crdYaml(query));
+    }
+
+    @PostMapping("/admission-policies")
+    @Operation(summary = "查询原生准入策略和绑定")
+    public ResponseData<NativeAdmissionDTO> nativeAdmission(@RequestBody ClusterKeyRequest request) {
+        return new ResponseData<>(clusterService.nativeAdmission(request.getClusterId()));
+    }
+
+    @PostMapping("/admission-policies/preview")
+    @Operation(summary = "预检原生准入策略或绑定")
+    public ResponseData<NativeAdmissionDTO.Preview> previewPolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        requireAdmissionAdmin();
+        return new ResponseData<>(clusterService.previewPolicy(request));
+    }
+
+    @PostMapping("/admission-policies/change")
+    @Operation(summary = "提交原生准入策略或绑定变更")
+    @Auditable(action = AuditAction.CLUSTER_POLICY_CHANGE, target = "#request.name")
+    public ResponseData<Void> changePolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        requireAdmissionAdmin();
+        auditAdmission(request.action() + " " + request.kind() + "/" + request.name(),
+                new AuditTargetResolver.Scope(null, request.clusterId(), null));
+        clusterService.changePolicy(request);
+        return new ResponseData<>();
+    }
+
+    private void requireAdmissionAdmin() {
+        var user = auth.current();
+        if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+        }
+    }
+
+    @PostMapping("/admission-webhooks/preview")
+    @Operation(summary = "查看脱敏 Webhook 配置与可能匹配的命名空间")
+    public ResponseData<AdmissionWebhookDTO.Preview> webhookPreview(@RequestBody AdmissionWebhookDTO.Request request) {
+        return new ResponseData<>(clusterService.webhookPreview(request));
+    }
+
+    @PostMapping("/admission-webhooks/change")
+    @Operation(summary = "按资源版本维护单条准入 Webhook")
+    @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#request.configuration")
+    public ResponseData<Void> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
+        requireAdmissionAdmin();
+        var scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
+        String target = request.type() + "/" + request.configuration() + "/" + request.name();
+        auditAdmission(request.action() + " " + target, scope);
+        String change = clusterService.changeWebhook(request);
+        auditAdmission(change + " " + target, scope);
+        return new ResponseData<>();
+    }
+
+    private static void auditAdmission(String value, AuditTargetResolver.Scope scope) {
+        AuditTargetResolver.setResolvedTarget(value.substring(0, Math.min(253, value.length())), scope);
+    }
+
+    @PostMapping("/admission-webhooks")
+    @Operation(summary = "集群准入 Webhook 及后端诊断（只读）")
+    public ResponseData<List<AdmissionWebhookDTO>> admissionWebhooks(@RequestBody ClusterKeyRequest request) {
+        return new ResponseData<>(clusterService.admissionWebhooks(request.getClusterId()));
     }
 
     @PostMapping("/resource-breakdown")

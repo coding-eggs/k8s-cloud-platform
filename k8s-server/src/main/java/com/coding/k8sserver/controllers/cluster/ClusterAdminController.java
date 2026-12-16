@@ -1,5 +1,8 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
 import com.coding.common.models.k8s.dto.admin.AdminClusterKeyRequest;
 import com.coding.common.models.k8s.dto.admin.AdminProbeRequest;
@@ -49,6 +52,70 @@ public class ClusterAdminController implements AccessBoundaryAware {
         AdminProbeResult result = new AdminProbeResult();
         result.setVersion(provisioning.probeKubeconfig(req.getKubeconfig()));
         return new ResponseData<>(result);
+    }
+
+    @PostMapping("/crds")
+    @Operation(summary = "列出集群 CRD 和转换 Webhook 状态")
+    public ResponseData<List<CrdDTO>> crds(@RequestBody CrdDTO.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        return new ResponseData<>(operationsFactory.getCrdOperation(query.clusterId()).list());
+    }
+
+    @PostMapping("/crds/instances")
+    @Operation(summary = "分页查看自定义资源实例")
+    public ResponseData<CrdDTO.Page> crdInstances(@RequestBody CrdDTO.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        return new ResponseData<>(operationsFactory.getCrdOperation(query.clusterId()).instances(query));
+    }
+
+    @PostMapping("/crds/yaml")
+    @Operation(summary = "查看 CRD 或实例的脱敏 YAML")
+    public ResponseData<String> crdYaml(@RequestBody CrdDTO.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        return new ResponseData<>(operationsFactory.getCrdOperation(query.clusterId()).yaml(query));
+    }
+
+    @PostMapping("/admission-policies")
+    @Operation(summary = "查询原生准入策略和绑定")
+    public ResponseData<NativeAdmissionDTO> nativeAdmission(@RequestBody AdminClusterKeyRequest req) {
+        accessResolver.assertClusterAccess(req.getClusterId());
+        return new ResponseData<>(operationsFactory.getNativeAdmissionOperation(req.getClusterId()).list());
+    }
+
+    @PostMapping("/admission-policies/preview")
+    @Operation(summary = "预检原生准入策略或绑定")
+    public ResponseData<NativeAdmissionDTO.Preview> previewPolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        accessResolver.assertClusterAdmin(request.clusterId());
+        return new ResponseData<>(operationsFactory.getNativeAdmissionOperation(request.clusterId()).preview(request));
+    }
+
+    @PostMapping("/admission-policies/change")
+    @Operation(summary = "提交原生准入策略或绑定变更")
+    public ResponseData<Void> changePolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        accessResolver.assertClusterAdmin(request.clusterId());
+        operationsFactory.getNativeAdmissionOperation(request.clusterId()).change(request);
+        return new ResponseData<>();
+    }
+
+    @PostMapping("/admission-webhooks/preview")
+    @Operation(summary = "查看脱敏 Webhook 配置与可能匹配的命名空间")
+    public ResponseData<AdmissionWebhookDTO.Preview> webhookPreview(@RequestBody AdmissionWebhookDTO.Request request) {
+        accessResolver.assertClusterAccess(request.clusterId());
+        return new ResponseData<>(operationsFactory.getAdmissionWebhookOperation(request.clusterId()).preview(request));
+    }
+
+    @PostMapping("/admission-webhooks/change")
+    @Operation(summary = "按资源版本维护单条准入 Webhook")
+    public ResponseData<String> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
+        accessResolver.assertClusterAdmin(request.clusterId());
+        return new ResponseData<>(operationsFactory.getAdmissionWebhookOperation(request.clusterId()).change(request));
+    }
+
+    @PostMapping("/admission-webhooks")
+    @Operation(summary = "查看集群准入 Webhook 及其后端状态")
+    public ResponseData<List<AdmissionWebhookDTO>> admissionWebhooks(@RequestBody AdminClusterKeyRequest req) {
+        accessResolver.assertClusterAccess(req.getClusterId());
+        return new ResponseData<>(operationsFactory.getAdmissionWebhookOperation(req.getClusterId()).list());
     }
 
     @PostMapping("/resource-aggregate")
