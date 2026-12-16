@@ -100,15 +100,11 @@ platform-api ──HTTP（原样透传用户的 Authorization 头）──► k8
 
 ### 2.5 集群探活（`KubernetesClientFactory.probeAllClusters` + `ClusterAvailabilityProber`）
 
-探活只回答一件事：**这个集群现在连得上吗**。连得上 → `CONNECTED`，连不上 → `DISCONNECTED`，结果写回
-`k8s_cluster.status`；连得上时顺带补全该集群的 `platform-system` 命名空间（不存在才建）。
+Spring 调度器在应用上下文刷新时立即提交首轮后台探活。HTTP 服务启动和就绪不等待远端集群响应。首轮探活完成前，页面可能仍显示数据库中上次记录的连接状态。
 
-- **启动**：`@PostConstruct init()` 探一次（逐集群独立兜异常，一个集群连不上不影响其余集群和启动）。
-- **运行期**：`ClusterAvailabilityProber` 每 `platform.cluster.probe.interval`（默认 2 分钟）再探一轮，首轮延迟同样是一个周期。
-- 探活用**临时 client**，探完即关；启动不再预建 admin/tenant client（都由 `get*Client` 冷启动）。
-
-⚠️ 启动时每个连不上的集群会各占一次 connect 超时（fabric8 默认 10s），集群多且全不可达时启动会明显变慢——这是
-"启动先探一次"的固有代价。
+- 每轮完成后等待 `platform.cluster.probe.interval` 再执行下一轮，默认间隔为 2 分钟。同一副本不会重叠执行两轮探活。
+- 任务依次检查已启用的集群，将结果写入 `k8s_cluster.status`（`CONNECTED` 或 `DISCONNECTED`）。不可达集群的连接超时仍会延后本轮后续集群的状态更新。
+- 探活使用临时客户端，探完即关闭。连通后如缺少 `platform-system` 命名空间则创建。管理员和租户客户端仍由 `get*Client` 按需创建。
 
 ---
 
