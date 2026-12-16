@@ -17,7 +17,7 @@
 | Nacos | **Chart**（不是 Operator） | 1.2.0（appVersion 3.2.4） | 单节点 / 集群（内嵌 JRaft 存储） | chart 默认不鉴权 |
 | PostgreSQL | Operator（CloudNativePG） | 0.29.1（appVersion 1.30.1） | 单实例 / 主备（instances ≥3，自动 failover） | Operator 生成 → `<名称>-app` |
 | RabbitMQ | Operator（官方 Cluster Operator，Bitnami 打包） | 4.4.34（appVersion 2.16.1） | 单节点 / 集群（replicas ≥3） | Operator 生成 → `<名称>-default-user` |
-| Milvus | Operator（milvus-operator） | 1.3.12（Milvus 2.6.25） | 单节点 / 集群（woodpecker WAL） | 可选鉴权；对象存储 AK/SK → `<名称>-milvus-storage` |
+| Milvus | Operator（milvus-operator） | [1.3.15](../../k8s-server/src/main/resources/charts/middleware/milvus/1.3.15/README.md)（Milvus 2.6.25） | 单节点 / 集群（woodpecker WAL） | 可选鉴权；对象存储 AK/SK → `<名称>-milvus-storage` |
 
 > Nacos 3.x 集群模式使用内嵌 JRaft 存储，**不需要外置 MySQL**。
 

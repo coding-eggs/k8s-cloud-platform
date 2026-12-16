@@ -110,7 +110,7 @@ IMAGES = {
         'library/python:3.12-slim',
         'library/rabbitmq:4.1.3',
         'milvusdb/milvus:v2.6.25',   # 中间件默认版本；建别的版本时把 tag 加到这里
-        'milvusdb/milvus-operator:v1.3.12',
+        'milvusdb/milvus-operator:v1.3.15',
         'nacos/nacos-server:v3.2.4',
         'percona/percona-server:8.4',
         'percona/percona-server-mysql-operator:1.2.0',

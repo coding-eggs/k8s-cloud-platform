@@ -141,6 +141,51 @@ class ChartImageRenderGuardTest {
         if (host.isEmpty()) assertThat(output).doesNotContain(HOST);
     }
 
+    @ParameterizedTest
+    @CsvSource({"false, None", "true, Webhook"})
+    void milvusConversionMatchesWebhookService(boolean enabled, String strategy) throws Exception {
+        assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染检查");
+        var entry = new com.coding.k8sserver.middleware.MiddlewareOperatorCatalog().require("milvus");
+        var chart = CHARTS.resolve("middleware/milvus").resolve(entry.chartVersion()).resolve("chart");
+        var output = render(chart, Map.of("enableWebhook", enabled, "installCRDs", true), "--is-upgrade");
+        Map<String, JsonNode> crds = new LinkedHashMap<>();
+        List<String> services = new ArrayList<>();
+        for (String doc : output.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            var obj = YAML.readTree(doc);
+            String name = obj.at("/metadata/name").asString("");
+            switch (obj.path("kind").asString("")) {
+                case "CustomResourceDefinition" -> crds.put(name, obj);
+                case "Service" -> services.add(name);
+            }
+        }
+        assertThat(crds.keySet()).containsExactlyInAnyOrderElementsOf(entry.requiredCrds());
+        for (var crd : crds.values()) {
+            assertThat(crd.at("/metadata/annotations").has("cert-manager.io/inject-ca-from")).isEqualTo(enabled);
+        }
+        var milvus = crds.get("milvuses.milvus.io").path("spec");
+        List<String> served = new ArrayList<>();
+        List<String> stored = new ArrayList<>();
+        for (var version : milvus.path("versions")) {
+            if (version.path("served").asBoolean()) served.add(version.path("name").asString());
+            if (version.path("storage").asBoolean()) stored.add(version.path("name").asString());
+        }
+        assertThat(stored).containsExactly("v1beta1");
+        assertThat(served).containsExactlyInAnyOrderElementsOf(
+                enabled ? List.of("v1alpha1", "v1beta1") : List.of("v1beta1"));
+        var conversion = milvus.path("conversion");
+        assertThat(conversion.path("strategy").asString()).isEqualTo(strategy);
+        if (enabled) {
+            var service = conversion.at("/webhook/clientConfig/service");
+            assertThat(services).contains(service.path("name").asString());
+            assertThat(service.path("namespace").asString()).isEqualTo("t-check");
+            assertThat(service.path("path").asString()).isEqualTo("/convert");
+        } else {
+            assertThat(conversion.has("webhook")).isFalse();
+            assertThat(services).noneMatch(name -> name.endsWith("-webhook-service"));
+        }
+    }
+
     private record GpuRender(Map<String, String> images, JsonNode policy) {}
 
     /** ClusterPolicy 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */

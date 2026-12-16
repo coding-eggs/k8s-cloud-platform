@@ -4,7 +4,9 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
+    {{- if .Values.enableWebhook }}
     cert-manager.io/inject-ca-from: '{{.Release.Namespace}}/{{. | include "chart.fullname"}}-serving-cert'
+    {{- end }}
     controller-gen.kubebuilder.io/version: v0.17.2
   name: milvusclusters.milvus.io
 spec:
@@ -1056,6 +1058,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -1132,6 +1138,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -1148,6 +1158,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -1818,6 +1861,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -1894,6 +1941,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -1910,6 +1961,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -3198,6 +3282,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -3284,6 +3372,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -3300,6 +3392,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -4082,6 +4207,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -4158,6 +4287,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -4174,6 +4307,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -4840,6 +5006,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -4926,6 +5096,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -4942,6 +5116,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -5615,6 +5822,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -5691,6 +5902,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -5707,6 +5922,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -5813,6 +6061,11 @@ spec:
                     x-kubernetes-preserve-unknown-fields: true
                   proxy:
                     properties:
+                      additionalPort:
+                        format: int32
+                        maximum: 65535
+                        minimum: 0
+                        type: integer
                       affinity:
                         properties:
                           nodeAffinity:
@@ -7038,6 +7291,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -7118,6 +7375,12 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      serviceIPFamilyPolicy:
+                        enum:
+                        - SingleStack
+                        - PreferDualStack
+                        - RequireDualStack
+                        type: string
                       serviceLabels:
                         additionalProperties:
                           type: string
@@ -7137,6 +7400,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -7153,6 +7420,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -7819,6 +8119,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -7895,6 +8199,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -7911,6 +8219,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -9199,6 +9540,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -9285,6 +9630,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -9301,6 +9650,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -10016,6 +10398,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -10092,6 +10478,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -10108,6 +10498,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -10206,6 +10629,11 @@ spec:
                     type: string
                   standalone:
                     properties:
+                      additionalPort:
+                        format: int32
+                        maximum: 65535
+                        minimum: 0
+                        type: integer
                       affinity:
                         properties:
                           nodeAffinity:
@@ -10809,6 +11237,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -10889,6 +11321,12 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      serviceIPFamilyPolicy:
+                        enum:
+                        - SingleStack
+                        - PreferDualStack
+                        - RequireDualStack
+                        type: string
                       serviceLabels:
                         additionalProperties:
                           type: string
@@ -10908,6 +11346,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -10924,6 +11366,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -12215,6 +12690,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -12291,6 +12770,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -12307,6 +12790,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -12397,6 +12913,10 @@ spec:
                     - string
                     - integer
                     type: string
+                  terminationGracePeriodSeconds:
+                    format: int64
+                    minimum: 0
+                    type: integer
                   tolerations:
                     items:
                       properties:
@@ -12415,6 +12935,39 @@ spec:
                     type: array
                   toolImage:
                     type: string
+                  toolResources:
+                    properties:
+                      claims:
+                        items:
+                          properties:
+                            name:
+                              type: string
+                            request:
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      limits:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        type: object
+                      requests:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        type: object
+                    type: object
                   topologySpreadConstraints:
                     items:
                       properties:
@@ -12691,6 +13244,10 @@ spec:
                       ssl:
                         properties:
                           caCertificateRef:
+                            type: string
+                          caConfigMapKey:
+                            type: string
+                          caConfigMapRef:
                             type: string
                           enabled:
                             default: false
@@ -12995,11 +13552,14 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
+    {{- if .Values.enableWebhook }}
     cert-manager.io/inject-ca-from: '{{.Release.Namespace}}/{{. | include "chart.fullname"}}-serving-cert'
+    {{- end }}
     controller-gen.kubebuilder.io/version: v0.17.2
   name: milvuses.milvus.io
 spec:
   conversion:
+    {{- if .Values.enableWebhook }}
     strategy: Webhook
     webhook:
       clientConfig:
@@ -13009,6 +13569,9 @@ spec:
           path: /convert
       conversionReviewVersions:
       - v1
+    {{- else }}
+    strategy: None
+    {{- end }}
   group: milvus.io
   names:
     kind: Milvus
@@ -13019,6 +13582,7 @@ spec:
     singular: milvus
   scope: Namespaced
   versions:
+  {{- if .Values.enableWebhook }}
   - name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -13031,6 +13595,11 @@ spec:
             type: object
           spec:
             properties:
+              additionalPort:
+                format: int32
+                maximum: 65535
+                minimum: 0
+                type: integer
               affinity:
                 properties:
                   nodeAffinity:
@@ -13662,6 +14231,10 @@ spec:
                         properties:
                           caCertificateRef:
                             type: string
+                          caConfigMapKey:
+                            type: string
+                          caConfigMapRef:
+                            type: string
                           enabled:
                             default: false
                             type: boolean
@@ -13905,6 +14478,10 @@ spec:
                 additionalProperties:
                   type: string
                 type: object
+              podDisruptionBudget:
+                nullable: true
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               podLabels:
                 additionalProperties:
                   type: string
@@ -13979,6 +14556,12 @@ spec:
                 additionalProperties:
                   type: string
                 type: object
+              serviceIPFamilyPolicy:
+                enum:
+                - SingleStack
+                - PreferDualStack
+                - RequireDualStack
+                type: string
               serviceLabels:
                 additionalProperties:
                   type: string
@@ -13990,6 +14573,10 @@ spec:
                 - NodePort
                 - LoadBalancer
                 type: string
+              terminationGracePeriodSeconds:
+                format: int64
+                minimum: 0
+                type: integer
               tolerations:
                 items:
                   properties:
@@ -14006,6 +14593,39 @@ spec:
                       type: string
                   type: object
                 type: array
+              toolResources:
+                properties:
+                  claims:
+                    items:
+                      properties:
+                        name:
+                          type: string
+                        request:
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    type: object
+                type: object
               topologySpreadConstraints:
                 items:
                   properties:
@@ -14303,6 +14923,7 @@ spec:
     storage: false
     subresources:
       status: {}
+  {{- end }}
   - additionalPrinterColumns:
     - description: Milvus mode
       jsonPath: .spec.mode
@@ -15356,6 +15977,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -15432,6 +16057,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -15448,6 +16077,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -16118,6 +16780,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -16194,6 +16860,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -16210,6 +16880,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -17498,6 +18201,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -17584,6 +18291,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -17600,6 +18311,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -18382,6 +19126,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -18458,6 +19206,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -18474,6 +19226,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -19140,6 +19925,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -19226,6 +20015,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -19242,6 +20035,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -19915,6 +20741,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -19991,6 +20821,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -20007,6 +20841,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -20113,6 +20980,11 @@ spec:
                     x-kubernetes-preserve-unknown-fields: true
                   proxy:
                     properties:
+                      additionalPort:
+                        format: int32
+                        maximum: 65535
+                        minimum: 0
+                        type: integer
                       affinity:
                         properties:
                           nodeAffinity:
@@ -21338,6 +22210,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -21418,6 +22294,12 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      serviceIPFamilyPolicy:
+                        enum:
+                        - SingleStack
+                        - PreferDualStack
+                        - RequireDualStack
+                        type: string
                       serviceLabels:
                         additionalProperties:
                           type: string
@@ -21437,6 +22319,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -21453,6 +22339,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -22119,6 +23038,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -22195,6 +23118,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -22211,6 +23138,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -23499,6 +24459,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -23585,6 +24549,10 @@ spec:
                             type: array
                             x-kubernetes-preserve-unknown-fields: true
                         type: object
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -23601,6 +24569,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -24316,6 +25317,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -24392,6 +25397,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -24408,6 +25417,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -24506,6 +25548,11 @@ spec:
                     type: string
                   standalone:
                     properties:
+                      additionalPort:
+                        format: int32
+                        maximum: 65535
+                        minimum: 0
+                        type: integer
                       affinity:
                         properties:
                           nodeAffinity:
@@ -25109,6 +26156,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -25189,6 +26240,12 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      serviceIPFamilyPolicy:
+                        enum:
+                        - SingleStack
+                        - PreferDualStack
+                        - RequireDualStack
+                        type: string
                       serviceLabels:
                         additionalProperties:
                           type: string
@@ -25208,6 +26265,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -25224,6 +26285,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -26515,6 +27609,10 @@ spec:
                         additionalProperties:
                           type: string
                         type: object
+                      podDisruptionBudget:
+                        nullable: true
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
                       podLabels:
                         additionalProperties:
                           type: string
@@ -26591,6 +27689,10 @@ spec:
                           type: object
                         type: array
                         x-kubernetes-preserve-unknown-fields: true
+                      terminationGracePeriodSeconds:
+                        format: int64
+                        minimum: 0
+                        type: integer
                       tolerations:
                         items:
                           properties:
@@ -26607,6 +27709,39 @@ spec:
                               type: string
                           type: object
                         type: array
+                      toolResources:
+                        properties:
+                          claims:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                request:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            type: object
+                        type: object
                       topologySpreadConstraints:
                         items:
                           properties:
@@ -26697,6 +27832,10 @@ spec:
                     - string
                     - integer
                     type: string
+                  terminationGracePeriodSeconds:
+                    format: int64
+                    minimum: 0
+                    type: integer
                   tolerations:
                     items:
                       properties:
@@ -26715,6 +27854,39 @@ spec:
                     type: array
                   toolImage:
                     type: string
+                  toolResources:
+                    properties:
+                      claims:
+                        items:
+                          properties:
+                            name:
+                              type: string
+                            request:
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      limits:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        type: object
+                      requests:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        type: object
+                    type: object
                   topologySpreadConstraints:
                     items:
                       properties:
@@ -26991,6 +28163,10 @@ spec:
                       ssl:
                         properties:
                           caCertificateRef:
+                            type: string
+                          caConfigMapKey:
+                            type: string
+                          caConfigMapRef:
                             type: string
                           enabled:
                             default: false
@@ -27305,7 +28481,9 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
+    {{- if .Values.enableWebhook }}
     cert-manager.io/inject-ca-from: '{{.Release.Namespace}}/{{. | include "chart.fullname"}}-serving-cert'
+    {{- end }}
     controller-gen.kubebuilder.io/version: v0.17.2
   name: milvusupgrades.milvus.io
 spec:

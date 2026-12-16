@@ -201,6 +201,17 @@ class MiddlewareOperatorInstallerTest {
     // ---------- 镜像来源（2026-10-28） ----------
 
     @Test
+    void milvusOperatorUsesTheBundledVersionInHarbor() {
+        var entry = new MiddlewareOperatorCatalog().require("milvus");
+        Path chart = Path.of("src/main/resources/charts/middleware/milvus", entry.chartVersion(), "chart");
+        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        assertThat(yaml.at("/image/repository").asString()).isEqualTo("harbor.ackcp.cloud/docker.io/milvusdb/milvus-operator");
+        assertThat(yaml.at("/image/tag").asString()).isEqualTo("v" + entry.chartVersion());
+        assertThat(yaml.path("enableWebhook").asBoolean(true)).isFalse();
+    }
+
+    @Test
     void operatorValuesCarryTheMirroredWorkloadImage() throws Exception {
         Path chart = Files.createTempDirectory("chart");
         Files.writeString(chart.resolve("values.yaml"),

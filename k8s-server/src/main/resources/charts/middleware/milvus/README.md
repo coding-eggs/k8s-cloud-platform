@@ -1,7 +1,7 @@
 # Milvus（中间件 code: `milvus`）
 
 > **组件级 README（跨版本）**：平台怎么建实例、约定是什么、踩过哪些坑、加新版本要改哪里。
-> 具体 chart 版本的事实（来源/CRD 清单/镜像）在 `1.3.12/README.md`。
+> 具体 chart 版本的事实（来源/CRD 清单/镜像）在 `1.3.15/README.md`。
 > 设计文档：[中间件部署与验收](../../../../../../../docs/development/middleware-store.md)。
 
 ## 1. 概览
@@ -9,7 +9,7 @@
 | 项 | 值 |
 |---|---|
 | 部署方式 | Operator（`milvus-operator`，`milvus.io/v1beta1`） |
-| Operator chart | `1.3.12`，release `platform-middleware-milvus` → `platform-middleware-system` |
+| Operator chart | `1.3.15`，release `platform-middleware-milvus` → `platform-middleware-system` |
 | 实例形态 | `STANDALONE`（1 个 Milvus Pod）/ `CLUSTER`（proxy/mixcoord/datanode/querynode/streamingnode） |
 | 数据存储 | **外部对象存储**（平台 SeaweedFS 桶 / 用户自带 S3）；集群里不拉起 minio/silo |
 | etcd | Operator 在租户命名空间拉起，1–3 节点（表单选择，创建后不可改） |
@@ -91,7 +91,7 @@
 
 1. `helm pull`/下载新 chart 到 `charts/middleware/milvus/<新版本>/chart/`，新建 `<新版本>/README.md`；
 2. 改 `MiddlewareOperatorCatalog` 的 `chartVersion` 与 `helmValues.image.tag`；
-3. 核对新 Operator 的默认 Milvus 版本（上游 `pkg/config/config.go`），必要时同步 platform-api 的版本清单与 `MilvusMiddlewareAdapter.DEFAULT_VERSION`；
+3. 同步 `scripts/harbor-replication.py` 中的 Operator 镜像。核对上游默认值及平台显式指定的实例镜像，实例版本单独管理；
 4. 跑测试 → 真集群装一次 → 建单节点/集群各一个 → 看 9091 出数。
 
 **升级 Milvus 版本**：改平台版本清单 + 适配器默认值；大版本（2.x → 3.x）先按官方兼容表在测试集群验证 CRD 字段。
