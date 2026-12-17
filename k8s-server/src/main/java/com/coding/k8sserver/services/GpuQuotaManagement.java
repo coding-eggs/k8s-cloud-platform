@@ -154,8 +154,13 @@ public class GpuQuotaManagement {
                 var plan = stored(policy);
                 var rows = plan.rows();
                 boolean needsWebhook = !plan.nativeGuard() || rows.stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
+                if (needsWebhook && !webhook.verified(t.cluster,t.ns,t.uid)) {
+                    // 核验失败只影响同步状态。保留已生效的上限，不能把暂时不可用解释为撤销授权。
+                    policies.finish(t.cluster,t.ns,t.uid,policy.getRevision(),"PENDING",
+                            "GPU 准入核验未通过，保留当前配额并等待重试，请核对 Webhook 规则和回调地址");
+                    return;
+                }
                 try {
-                    if (needsWebhook && !webhook.verified(t.cluster,t.ns,t.uid)) throw invalid("配额准入探针未通过");
                     verifyMappings(rows,rules,true);
                 } catch (IllegalArgumentException lostCapability) {
                     // Keep running Pods; suspend new allocations until the desired mappings can be verified again.

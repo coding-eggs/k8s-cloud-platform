@@ -190,4 +190,29 @@ class GpuQuotaWorkflowTest {
         assertThatThrownBy(() -> GpuQuotaManagement.merge(zero,change(Map.of(id,1L),List.of(id)),rules,true))
                 .hasMessageContaining("撤销");
     }
+
+    @Test void preservesNativeQuotaWhenWebhookUnverified() {
+        var p = new GpuQuotaPolicy();
+        p.setClusterId("c");
+        p.setNamespaceName("ns");
+        p.setNamespaceUid("nsuid");
+        p.setRevision(1);
+        var row = new GpuQuotaLedger.Rule(id,key,GpuQuotaRules.observe(client).selectors(id),2,"ADMISSION");
+        p.setDesiredJson(tools.jackson.databind.json.JsonMapper.builder().build()
+                .writeValueAsString(Map.of("nativeGuard",true,"rows",List.of(row))));
+        when(policies.lock("c","ns")).thenReturn(p);
+        when(policies.managed()).thenReturn(List.of(p));
+        var service = new GpuQuotaManagement(clients,ledger,policies,webhook,
+                new TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
+        try (var quota = mockStatic(GpuNativeQuota.class); var guard = mockStatic(GpuNativeGuard.class)) {
+            service.retry();
+            service.retry();
+            verify(policies,times(2)).finish(eq("c"),eq("ns"),eq("nsuid"),eq(1L),eq("PENDING"),anyString());
+            quota.verifyNoInteractions();
+            guard.verifyNoInteractions();
+            when(webhook.verified("c","ns","nsuid")).thenReturn(true);
+            service.retry();
+            quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",Map.of("requests."+key,2L)));
+        }
+    }
 }
