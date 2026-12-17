@@ -258,7 +258,7 @@ public class GpuAdmissionGateway {
     private void applySources(Binding b, Map<String,Set<String>> discovered, boolean create) {
         // 发现操作在锁外完成。写入时以锁内仍有效的成员为准，不能复活已撤销的来源。
         var failure = new AtomicReference<RuntimeException>();
-        ports.withPolicyLock(b, () -> {
+        ports.withPolicyLock(b, create, () -> {
             var previous = new TreeSet<String>();
             var candidate = new TreeSet<String>();
             var changes = new HashMap<String,Set<String>>();

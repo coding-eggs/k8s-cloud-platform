@@ -34,6 +34,7 @@ async function load(): Promise<void> {
 const dialogVisible = ref(false)
 const saving = ref(false)
 const isEdit = ref(false)
+const disabledBusiness = ref(false)
 const initialControlPlaneScheduling = ref<boolean>()
 const controlPlaneWarning = '租户 Pod 可能占用控制面资源，也可能共用控制面出口 IP，导致仅凭 IP 难以识别 API Server 的回调。此开关不会自动为 Pod 添加容忍。'
 const IP_STACKS: K8sCluster['ipStack'][] = ['IPV4', 'IPV6', 'IPV4_AND_IPV6']
@@ -78,12 +79,14 @@ function resetForm(): void {
 
 function openCreate(): void {
   isEdit.value = false
+  disabledBusiness.value = false
   resetForm()
   dialogVisible.value = true
 }
 
 function openEdit(row: K8sCluster): void {
   isEdit.value = true
+  disabledBusiness.value = row.enabled !== 1 && row.clusterRole !== 'MANAGEMENT'
   resetForm()
   form.clusterId = row.clusterId
   form.clusterName = row.clusterName
@@ -293,7 +296,10 @@ usePaletteAction({
       </el-table-column>
       <el-table-column label="启用" width="90">
         <template #default="{ row }">
-          <el-switch :model-value="row.enabled === 1" @change="(v: boolean) => onToggle(row, v)" />
+          <el-tooltip v-if="row.clusterRole === 'MANAGEMENT' && row.enabled === 1" content="管理集群不可停用">
+            <span><el-switch :model-value="true" disabled aria-label="管理集群不可停用" /></span>
+          </el-tooltip>
+          <el-switch v-else :model-value="row.enabled === 1" @change="(v: boolean) => onToggle(row, v)" />
         </template>
       </el-table-column>
       <el-table-column prop="version" label="版本" width="120" />
@@ -388,7 +394,7 @@ usePaletteAction({
         <el-form-item label="集群角色">
           <el-select v-model="form.clusterRole" style="width: 240px">
             <el-option label="业务集群（默认）" value="BUSINESS" />
-            <el-option label="管理集群（平台自身所在）" value="MANAGEMENT" />
+            <el-option :label="disabledBusiness ? '管理集群（请先启用）' : '管理集群（平台自身所在）'" value="MANAGEMENT" :disabled="disabledBusiness" />
           </el-select>
         </el-form-item>
 

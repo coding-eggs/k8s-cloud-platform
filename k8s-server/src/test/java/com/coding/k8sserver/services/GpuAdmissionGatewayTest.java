@@ -81,7 +81,7 @@ class GpuAdmissionGatewayTest {
         }).when(ports).withLock(eq(b), any());
         when(ports.withLockedMembers(any(), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         when(ports.policyCurrent(eq(ID),anyLong(),anyInt())).thenReturn(true);
-        doAnswer(call -> { call.<Runnable>getArgument(1).run(); return null; }).when(ports).withPolicyLock(any(),any());
+        doAnswer(call -> { call.<Runnable>getArgument(2).run(); return null; }).when(ports).withPolicyLock(any(),anyBoolean(),any());
         var saved = new AtomicReference<>(Set.of(CONTROL));
         doAnswer(call -> { saved.set(call.getArgument(2)); return null; }).when(ports).saveSources(eq(b), anyString(), any(), anyBoolean());
         when(ports.allowed(b, false)).thenAnswer(call -> saved.get());
@@ -328,6 +328,7 @@ class GpuAdmissionGatewayTest {
             var b = setup(mgmt, east);
             when(clients.getAdminClient("mgmt")).thenReturn(mgmt.client);
             when(clients.getAdminClient("west")).thenReturn(west.client);
+            when(clusters.lockAdmissionClusters(eq("mgmt"),anyString())).thenReturn(List.of("mgmt",ID,"west"));
             when(clusters.activeManagementId()).thenReturn("mgmt");
             endpoints(west, "default", "192.0.2.44");
             nodes(west,List.of());

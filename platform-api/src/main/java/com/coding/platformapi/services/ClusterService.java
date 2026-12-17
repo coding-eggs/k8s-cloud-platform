@@ -59,6 +59,7 @@ public class ClusterService {
     /** ns 切片（{@code ns:<clusterId>:<namespace>}）的唯一读写入口 —— 集群这次聚合的切片经它落地，明细/合计经它读回。 */
     private final NamespaceStatService statService;
     private final PlatformIngressPortMapper ingressPortMapper;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
     /** 集群资源聚合快照的 TTL：概览首屏 / 资源明细 / Top-N 共享同一次聚合，短缓存吸收刷新与切 tab 的连带调用。
      *  45s 同 B7 CalicoService（那里的注释也写着「同 B4」）。<b>刻意不挂手工失效点</b>：
@@ -192,21 +193,7 @@ public class ClusterService {
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
 
-        boolean enableScheduling = Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling())
-                && !Boolean.TRUE.equals(old.getAllowTenantControlPlaneScheduling());
-        String role = StringUtils.hasText(req.getClusterRole()) ? normalizeRole(req.getClusterRole()) : null;
-        if (enableScheduling || (role != null && !role.equals(normalizeRole(old.getClusterRole())))) {
-            requireNoGpuAdmission(req.getClusterId());
-        }
-        if (role != null) {
-            // 已经是 MANAGEMENT 的集群再保存不算"第二个"
-            if ("MANAGEMENT".equals(role) && !"MANAGEMENT".equals(normalizeRole(old.getClusterRole()))
-                    && clusterMapper.countByRole("MANAGEMENT") > 0) {
-                throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
-                        "已经存在管理集群，全局只允许一个 MANAGEMENT");
-            }
-            upd.setClusterRole(role);
-        }
+        if (StringUtils.hasText(req.getClusterRole())) upd.setClusterRole(normalizeRole(req.getClusterRole()));
 
         // kubeconfig：留空 = 保留原值；填写 = 重新探测 + 重新加密
         boolean kubeconfigChanged = false;
@@ -238,7 +225,7 @@ public class ClusterService {
         upd.setImageRegistryProject(req.getImageRegistryProject() == null
                 ? null : req.getImageRegistryProject().trim());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         // kubeconfig 变化 → 旧连接作废，显式失效缓存（不依赖下面的能力探测是否成功）；能力可能变则附带重探
         if (kubeconfigChanged) {
             evictClientQuietly(req.getClusterId());
@@ -248,7 +235,6 @@ public class ClusterService {
     }
 
     public K8sCluster toggleEnabled(ClusterToggleRequest req) {
-        require(req.getClusterId());
         if (req.getEnabled() == null || (req.getEnabled() != 0 && req.getEnabled() != 1)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "enabled 只能为 0 或 1");
         }
@@ -256,7 +242,7 @@ public class ClusterService {
         upd.setClusterId(req.getClusterId());
         upd.setEnabled(req.getEnabled());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         log.info("集群 {} 启用状态变更为 {}", req.getClusterId(), req.getEnabled());
         if (req.getEnabled() == 1) {
             // 重新启用 → API 能力可能变，重新探测（best-effort；内部会 evict+重建 admin client）
@@ -272,13 +258,11 @@ public class ClusterService {
      * 软删除（K8s 侧对象保留，如需彻底清理后续由运维处理）
      */
     public void delete(ClusterKeyRequest req) {
-        require(req.getClusterId());
-        requireNoGpuAdmission(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
         upd.setDeletedAt(new Date(System.currentTimeMillis()));
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         // 提前释放连接；新请求的版本查询会过滤软删记录。
         evictClientQuietly(req.getClusterId());
     }
@@ -565,14 +549,42 @@ public class ClusterService {
         return ingressPortMapper.activeGpuAdmissions().stream().anyMatch(member -> clusterId.equals(member.getManagementId()));
     }
 
-    /** 共享入口和每个使用该入口的目标集群都受保护。 */
+    // 只在数据库写入阶段持锁。连接探测、客户端失效和能力刷新在事务外执行。
+    private void saveLifecycleChange(K8sCluster patch) {
+        tx.executeWithoutResult(status -> {
+            String id = patch.getClusterId();
+            clusterMapper.lockLifecycle(id);
+            var current = require(id);
+            String role = normalizeRole(current.getClusterRole());
+            boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
+            boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
+            boolean enableScheduling = Boolean.TRUE.equals(patch.getAllowTenantControlPlaneScheduling())
+                    && !Boolean.TRUE.equals(current.getAllowTenantControlPlaneScheduling());
+            if (disable && "MANAGEMENT".equals(role))
+                throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"管理集群不可停用");
+            if (disable || changeRole || enableScheduling || patch.getDeletedAt() != null) requireNoGpuAdmission(id);
+            if (changeRole && "MANAGEMENT".equals(patch.getClusterRole())) {
+                if (!Integer.valueOf(1).equals(current.getEnabled()))
+                    throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"请先启用业务集群，再设为管理集群");
+                if (clusterMapper.countByRole("MANAGEMENT") > 0)
+                    throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"已经存在管理集群，全局只允许一个 MANAGEMENT");
+            }
+            clusterMapper.updateByPrimaryKeySelective(patch);
+        });
+    }
+
     private void requireNoGpuAdmission(String clusterId) {
-        boolean inUse = ingressPortMapper.activeGpuAdmissions().stream()
-                .anyMatch(member -> clusterId.equals(member.getManagementId()) || clusterId.equals(member.getTargetId()));
-        if (inUse) {
-            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
-                    "该集群仍在使用 GPU 准入回调，请先停用相关命名空间的 GPU 准入，再删除集群、变更集群角色或开启租户控制面调度");
-        }
+        var affected = ingressPortMapper.activeGpuAdmissions().stream()
+                .filter(m -> clusterId.equals(m.getManagementId()) || clusterId.equals(m.getTargetId()))
+                .map(m -> m.getTargetId()).distinct().toList();
+        if (affected.isEmpty()) return;
+        var details = affected.stream().limit(5).map(id -> {
+            var names = ingressPortMapper.gpuAdmissionNamespaces(id);
+            return names.isEmpty() ? id : id + "（" + String.join("、",names) + "）";
+        }).toList();
+        throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
+                "请先停用相关命名空间的 GPU 准入。受影响集群 " + String.join("、",details)
+                        + "，完整清单见集群管理中的 GPU 准入");
     }
 
     private K8sCluster require(String clusterId) {

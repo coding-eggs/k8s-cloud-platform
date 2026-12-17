@@ -67,4 +67,12 @@ public interface PlatformIngressPortMapper {
     int revokeGpuMember(@Param("target") String target, @Param("id") long id);
     boolean gpuPolicyCurrent(@Param("target") String target, @Param("id") long id,
                              @Param("port") int port, @Param("seconds") int seconds);
+
+    @org.apache.ibatis.annotations.Select("""
+        select namespace_name from platform_gpu_quota_policy
+        where cluster_id=#{target} and revision>0
+          and json_search(desired_json,'one','ADMISSION',null,'$.rows[*].mode') is not null
+        order by namespace_name limit 10
+        """)
+    List<String> gpuAdmissionNamespaces(@Param("target") String target);
 }

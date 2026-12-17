@@ -150,8 +150,13 @@ class GpuAdmissionPorts {
     }
 
     // 在同一成员锁下核对入口、更新网络策略并保存确认结果。事务结束后才允许触发回调探针。
-    void withPolicyLock(Binding b, Runnable action) {
+    void withPolicyLock(Binding b, boolean registering, Runnable action) {
         separate.executeWithoutResult(status -> {
+            if (registering) {
+                var ids = clusters.lockAdmissionClusters(b.management(), b.cluster());
+                if (!ids.contains(b.management()) || !ids.contains(b.cluster()))
+                    throw new IllegalStateException("集群已停用或角色、控制面调度配置已变化，请刷新后重试");
+            }
             ports.lockGpuMembers();
             lock(b);
             var members = active();

@@ -136,11 +136,11 @@ class GpuAdmissionPortsTest {
     @Test void membershipChangesUseApplicationRowLockAndNeverReleaseOrMutateTheAppPort() {
         var b = published();
         when(rows.insertGpuMember(eq(CLUSTER), eq(b.id()), anyString())).thenReturn(1);
-        ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.15","192.0.2.14"), true));
+        ports.withPolicyLock(b, false, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.15","192.0.2.14"), true));
         verify(rows).insertGpuMember(CLUSTER, 20001L, "192.0.2.14,192.0.2.15");
         when(rows.activeGpuAdmissions()).thenReturn(List.of(member(CLUSTER, "192.0.2.14,192.0.2.15")));
         when(rows.updateGpuSources(eq(CLUSTER),eq(b.id()),anyString())).thenReturn(1);
-        ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.22"), false));
+        ports.withPolicyLock(b, false, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.22"), false));
         verify(rows).updateGpuSources(CLUSTER, 20001L, "192.0.2.22");
         when(rows.deleteGpuMember(CLUSTER, 20001L)).thenReturn(1);
         ports.withLock(b, () -> ports.forget(b));
@@ -166,7 +166,7 @@ class GpuAdmissionPortsTest {
 
     @Test void invalidSourceDoesNotPoisonTheSharedSnapshot() {
         var b = published();
-        assertThatThrownBy(() -> ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("127.0.0.1"), true)))
+        assertThatThrownBy(() -> ports.withPolicyLock(b, false, () -> ports.saveSources(b, CLUSTER, Set.of("127.0.0.1"), true)))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(rows, never()).insertGpuMember(any(), anyLong(), any());
         verify(rows, never()).updateGpuSources(any(), anyLong(), any());
@@ -194,7 +194,7 @@ class GpuAdmissionPortsTest {
             case "foreign" -> row.setOwnerKind("MIDDLEWARE");
         }
         when(rows.lockGpuIngress(b.id())).thenReturn(row);
-        assertThatThrownBy(() -> ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.31"), true))).hasMessageContaining("已变化");
+        assertThatThrownBy(() -> ports.withPolicyLock(b, false, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.31"), true))).hasMessageContaining("已变化");
         verify(rows, never()).insertGpuMember(any(),anyLong(),any());
     }
 
@@ -225,5 +225,12 @@ class GpuAdmissionPortsTest {
         route.setAdditionalProperty("spec",Map.of("parentRefs",List.of(parent),
                 "rules",List.of(Map.of("backendRefs",List.of(Map.of("name","other","port",8080))))));
         assertThatThrownBy(() -> GpuAdmissionRoute.publishedBackend(b,tls,listener,route)).hasMessageContaining("路由");
+    }
+
+    @Test void disableWinningBeforeFirstRegistrationStopsPolicyWrite() {
+        var b = published();
+        assertThatThrownBy(() -> ports.withPolicyLock(b,true, () -> org.junit.jupiter.api.Assertions.fail()))
+                .hasMessageContaining("集群已停用");
+        verify(rows,never()).insertGpuMember(any(),anyLong(),any());
     }
 }

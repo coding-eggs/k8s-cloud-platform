@@ -76,7 +76,8 @@ class ClusterServiceTest {
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
     private final ClusterService svc = new ClusterService(clusterMapper, adminClient,
             JsonMapper.builder().build(), inMemoryCache(cacheStore),
-            capabilityService, statService, ingressPortMapper);
+            capabilityService, statService, ingressPortMapper,
+            new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
 
     private static RedisJsonCache inMemoryCache(Map<String, String> store) {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -550,5 +551,59 @@ class ClusterServiceTest {
         s.setUnhealthyWorkloads(List.of());
         s.setSampledAt(2_000L);
         return s;
+    }
+
+    private void rejectDisable(String id, String role, String message) {
+        var c = new K8sCluster();
+        c.setClusterId(id);
+        c.setEnabled(1);
+        c.setClusterRole(role);
+        when(clusterMapper.selectByPrimaryKey(id)).thenReturn(c);
+        var request = new com.coding.platformapi.models.ClusterToggleRequest();
+        request.setClusterId(id);
+        request.setEnabled(0);
+        assertThatThrownBy(() -> svc.toggleEnabled(request)).hasMessageContaining(message);
+        verify(clusterMapper,never()).updateByPrimaryKeySelective(any());
+    }
+
+    @Test void rejectsManagementDisableWithoutGpuAdmission() {
+        rejectDisable("management","MANAGEMENT","管理集群不可停用");
+    }
+
+    @Test void blocksDisableWithActiveAdmissionDependencies() {
+        activeGpuCallback();
+        rejectDisable("business","BUSINESS","GPU 准入");
+    }
+
+    @Test void disabledBusinessCannotBecomeManagementAndLegacyManagementCanRecover() {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("c1");
+        cluster.setClusterRole("BUSINESS");
+        cluster.setEnabled(0);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setClusterRole("MANAGEMENT");
+        assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("先启用");
+        cluster.setClusterRole("MANAGEMENT");
+        var enable = new com.coding.platformapi.models.ClusterToggleRequest();
+        enable.setClusterId("c1");
+        enable.setEnabled(1);
+        svc.toggleEnabled(enable);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(row -> Integer.valueOf(1).equals(row.getEnabled())));
+    }
+
+    @Test void unrelatedBusinessClusterStillAllowsDisable() {
+        activeGpuCallback();
+        var cluster = new K8sCluster();
+        cluster.setClusterId("other");
+        cluster.setEnabled(1);
+        cluster.setClusterRole("BUSINESS");
+        when(clusterMapper.selectByPrimaryKey("other")).thenReturn(cluster);
+        var toggle = new com.coding.platformapi.models.ClusterToggleRequest();
+        toggle.setClusterId("other");
+        toggle.setEnabled(0);
+        svc.toggleEnabled(toggle);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(row -> Integer.valueOf(0).equals(row.getEnabled())));
     }
 }
