@@ -34,7 +34,7 @@
 
 **实施记录（2026-12-10）**　管理员通过节点管理查看目录，接口为 `POST /nodes/gpu-inventory?clusterId=…`，沿用 `platform:cluster:manage`。返回同次盘点的 `nodes` 和 `specs`。目录的可调度总量和预估剩余只汇总 Ready 且未封锁的 Linux/containerd 节点。任一参与汇总的节点缺少用量时，该规格剩余显示未知。通用资源键显示「仅支持总量配额」。
 
-外部设备插件可沿用 GFD 的型号、显存与共享策略标签。需要管理员补充基线时，使用 `platform.node-restriction.kubernetes.io/` 前缀下的 `gpu-pool`、`gpu-mode=whole`、`gpu-memory-gb`；独立资源键通过 `gpu-resource-domain` 与 `gpu-resource` 对应节点真正上报的域名和资源名称。NFD 安装在自定义命名空间时可用 `gpu-nfd-namespace` 指向其盘点来源。这些标签应由集群管理员维护。目录会核对整卡选择条件和资源键在全体节点的使用情况。
+外部设备插件可沿用 GFD 的型号、显存与共享策略标签。需要管理员补充基线时，使用 `platform.node-restriction.kubernetes.io/` 前缀下的 `gpu-mode=whole`、`gpu-memory-gb`。`gpu-pool` 可用于运维和 CUDA 验收分组，业务调度默认不绑定节点池。独立资源键通过 `gpu-resource-domain` 与 `gpu-resource` 对应节点真正上报的域名和资源名称。NFD 安装在自定义命名空间时可用 `gpu-nfd-namespace` 指向其盘点来源。这些标签应由集群管理员维护。目录会核对整卡选择条件和资源键在全体节点的使用情况。
 
 已通过节点与 Pod 快照回归、Vue 类型检查、生产构建和 Chrome 页面验证。浏览器用例覆盖整卡剩余量、规格目录、节点详情、设备 UUID 与工作负载关联，以及纯 CPU 节点。DCGM Exporter 已在测试节点运行，指标采样和设备映射仍需现场验证。平台独立 CUDA 验收见阶段 3。
 
