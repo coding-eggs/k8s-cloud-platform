@@ -101,6 +101,9 @@ class GpuAdmissionSharedIngressMapperTest {
             assertThat(mapper.releaseGpuSync("east","manual")).isZero();
             assertThat(mapper.releaseGpuSync("east","task")).isOne();
             assertThat(mapper.claimGpuSync("east","manual")).isOne();
+            assertThat(mapper.beginGpuRepair("east",1,20026,"expired-task")).isZero();
+            assertThat(mapper.beginGpuRepair("east",1,20026,"manual")).isOne();
+            assertThat(mapper.completeGpuMove("east",1,20026)).isOne();
             assertThat(mapper.gpuPolicyCurrent("east",1,20026,180)).isFalse();
             mapper.markGpuPolicy(1,true);
             assertThat(mapper.gpuPolicyCurrent("east",1,20026,180)).isTrue();

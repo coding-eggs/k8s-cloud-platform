@@ -75,4 +75,11 @@ public interface PlatformIngressPortMapper {
         order by namespace_name limit 10
         """)
     List<String> gpuAdmissionNamespaces(@Param("target") String target);
+
+    @org.apache.ibatis.annotations.Update("""
+        update platform_gpu_admission_member set sync_state='PENDING'
+        where target_id=#{target} and ingress_id=#{id} and node_port=#{port} and sync_owner=#{owner}
+          and revoking=0 and sync_state='ACTIVE' and sync_until > current_timestamp(3)
+        """)
+    int beginGpuRepair(@Param("target") String target, @Param("id") long id, @Param("port") int port, @Param("owner") String owner);
 }

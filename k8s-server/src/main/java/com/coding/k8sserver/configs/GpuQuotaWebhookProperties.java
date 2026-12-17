@@ -19,8 +19,9 @@ import java.util.Map;
 @Getter
 @Setter
 public class GpuQuotaWebhookProperties {
-    /** Public CA for the API server to verify the HTTPS endpoint. */
+    /** 共享策略核验最长有效期，超期后拒绝回调。 */
     private int policyMaxAgeSeconds = 180;
+    /** Public CA for the API server to verify the HTTPS endpoint. */
     private String caBundle = "";
     private String caFile = "";
     private String baseUrl = "";

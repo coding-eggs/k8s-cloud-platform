@@ -108,6 +108,11 @@ class GpuAdmissionPorts {
             throw new IllegalStateException("GPU 准入入口已变化，请重试");
     }
 
+    void beginRepair(Binding b, String owner) {
+        if (ports.beginGpuRepair(b.cluster(),b.id(),b.port(),owner) != 1)
+            throw new IllegalStateException("GPU 准入入口或同步任务已变化");
+    }
+
     void complete(Binding b) {
         ports.completeGpuMove(b.cluster(), b.id(), b.port());
     }

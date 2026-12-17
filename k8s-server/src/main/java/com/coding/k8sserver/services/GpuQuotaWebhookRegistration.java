@@ -268,6 +268,8 @@ public class GpuQuotaWebhookRegistration {
         }
     }
 
+    void policyCheckpoint() { gateway.policyCheckpoint(); }
+
     void reconcileGateways() { gateway.reconcile(); }
 
     static boolean matches(ValidatingWebhookConfiguration desired, ValidatingWebhookConfiguration actual) {

@@ -201,6 +201,7 @@ public class GpuQuotaManagement {
         }
         for (var policy : policies.managed()) {
             try {
+                webhook.policyCheckpoint();
                 String cluster = policy.getClusterId();
                 String ns = policy.getNamespaceName();
                 var client = clients.getAdminClient(cluster);

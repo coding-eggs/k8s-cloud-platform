@@ -117,6 +117,7 @@ class GpuAdmissionGatewayTest {
             row.setSyncState(call.getArgument(2));
             return null;
         }).when(ports).transition(any(), any(), any());
+        doAnswer(call -> { row.setSyncState("PENDING"); return null; }).when(ports).beginRepair(any(),anyString());
         doAnswer(call -> { row.setSyncState("ACTIVE"); return null; }).when(ports).complete(any());
         return row;
     }
@@ -505,6 +506,53 @@ class GpuAdmissionGatewayTest {
             verify(policy).verify(mgmt.client,"shared",PORT,Set.of(CONTROL));
             verify(ports).markPolicy(b,true);
             assertThat(ports.allowed(b,false)).containsExactly(CONTROL);
+        }
+    }
+
+    @Test void retriesProbeIfPortWasSavedBeforeTheFailure() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture();
+             var registration = mockStatic(GpuQuotaWebhookRegistration.class)) {
+            var b = setup(mgmt,business);
+            var row = member(b);
+            hooks(business,"https://ackcp.cloud:" + (PORT-1) + "/admission/gpu/" + PATH);
+            registration.when(() -> GpuQuotaWebhookRegistration.moveEndpoint(any(),any(),any()))
+                    .thenThrow(new IllegalStateException("probe failed")).thenAnswer(call -> null);
+            assertThat(gateway.sync(ID).failed()).hasSize(1);
+            assertThat(row.getSyncState()).isEqualTo("PENDING");
+            hooks(business,"https://ackcp.cloud:" + PORT + "/admission/gpu/" + PATH);
+            gateway.reconcile();
+            registration.verify(() -> GpuQuotaWebhookRegistration.moveEndpoint(any(),any(),any()),times(2));
+            assertThat(row.getSyncState()).isEqualTo("ACTIVE");
+        }
+    }
+
+    @Test void slowDiscoveryCannotRestoreRemovedAddress() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
+            var b = setup(mgmt,business);
+            var row = member(b);
+            hooks(business,"https://ackcp.cloud:" + PORT + "/admission/gpu/" + PATH);
+            doAnswer(call -> {
+                // 第二副本先完成更新，前一轮拿到的 IP 已经过期。
+                row.setSourceIps("192.0.2.99");
+                call.<Runnable>getArgument(2).run();
+                return null;
+            }).when(ports).withPolicyLock(any(),anyBoolean(),any());
+            gateway.reconcile();
+            verify(policy).ensure(mgmt.client, "shared", PORT, Set.of("192.0.2.99"));
+            verify(ports,never()).saveSources(any(),any(),any(),anyBoolean());
+        }
+    }
+
+    @Test void policyOnlyCheckpointDuringSlowSync() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
+            var b = setup(mgmt,business);
+            member(b);
+            ReflectionTestUtils.setField(gateway,"lastPolicyCheck",System.nanoTime()-java.util.concurrent.TimeUnit.MINUTES.toNanos(2));
+            gateway.policyCheckpoint();
+            gateway.policyCheckpoint();
+            verify(policy).verify(mgmt.client,"shared",PORT,Set.of(CONTROL));
+            verify(ports).markPolicy(b,true);
+            verifyNoInteractions(routes);
         }
     }
 }
