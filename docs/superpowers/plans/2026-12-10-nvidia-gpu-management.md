@@ -2,6 +2,8 @@
 
 依据[整卡管理设计](../specs/2026-12-10-nvidia-gpu-management-design.md)。按用户能够实际使用的功能拆成七个阶段；编号复选框可直接用于任务跟踪。范围为 Linux、containerd、NVIDIA 数据中心及 GeForce 消费级整卡。沿用 Java 21、Fabric8、Helm、Vue 3，以及现有集群授权、租户审批与应用发布流程。
 
+> **后续整改**　[五阶段整改与整体架构复审](2026-12-17-gpu-architecture-remediation.md) 收录分支审查发现的 24 项任务。下方保留首次实施记录，第七阶段的现场试点与整改任务 5.5 共同验收。
+
 ## 交付顺序
 
 | 阶段 | 主要使用者 | 可以验收的结果 | 依赖 |
