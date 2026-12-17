@@ -27,7 +27,11 @@ public class GpuQuotaManagement {
     private final TransactionTemplate tx;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    private record Plan(boolean nativeGuard, List<GpuQuotaLedger.Rule> rows) {}
+    private record Plan(boolean nativeGuard, List<GpuQuotaLedger.Rule> rows) {
+        boolean needsWebhook() {
+            return !nativeGuard || rows.stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
+        }
+    }
     private record Target(String cluster, String ns, String uid, KubernetesClient client) {}
     private Target target(String cluster,String ns) {
         if (cluster == null || cluster.isBlank() || ns == null || ns.length() > 63
@@ -110,20 +114,36 @@ public class GpuQuotaManagement {
             } catch (ArithmeticException e) {
                 throw invalid("额度必须为可表示的非负整数张数");
             }
+            var prior = desired.get(id);
+            if (prior != null && !rules.matchesGrant(id,prior.resourceKey(),prior.mode()))
+                throw invalid("GPU 资源键或执行方式已变化，请核对并撤销旧授权后重新申请：" + id);
             desired.put(id,new GpuQuotaLedger.Rule(id,rules.resourceKeys().get(id),rules.selectors(id),cards,mode));
         });
-        verifyMappings(desired.values(),rules,online);
-        return List.copyOf(desired.values());
+        var result = List.copyOf(desired.values());
+        execution(result,rules);
+        return result;
     }
 
-    private static void verifyMappings(Collection<GpuQuotaLedger.Rule> desired,GpuQuotaRules rules,boolean online) {
-        var modes = rules.modes(online);
-        for (var row : desired) {
-            if (!Objects.equals(modes.get(row.specId()),row.mode())
-                    || !Objects.equals(rules.resourceKeys().get(row.specId()),row.resourceKey())
-                    || !rules.matchesSelectors(row.specId(),row.selectors()))
-                throw invalid("节点映射或准入能力已变化，请重新确认规格：" + row.specId());
+    // 总额使用授权快照，准入只允许当前能可信识别且仍匹配原资源键的规格。
+    private record Execution(Map<String,Long> hard, Map<String,Long> eligible) {}
+
+    private static Execution execution(List<GpuQuotaLedger.Rule> rows, GpuQuotaRules rules) {
+        var limits = new TreeMap<String,Long>();
+        var keys = new TreeMap<String,String>();
+        var eligible = new TreeMap<String,Long>();
+        var dedicated = new HashSet<String>();
+        for (var row : rows) {
+            String id = row.specId(), key = row.resourceKey();
+            boolean shared = GpuQuotaRules.GENERIC.equals(key);
+            String expectedMode = shared ? "ADMISSION" : "NATIVE_KEY";
+            if (limits.putIfAbsent(id,row.hard()) != null || !expectedMode.equals(row.mode()))
+                throw invalid("GPU 授权重复或执行方式无效：" + id);
+            if (!shared && !dedicated.add(key))
+                throw invalid("独立 GPU 资源键已绑定其他规格，请先核对原授权：" + key);
+            keys.put(id,key);
+            if (rules.matchesGrant(id,key,row.mode())) eligible.put(id,row.hard());
         }
+        return new Execution(rules.hardLimits(limits,keys),eligible);
     }
 
     private GpuQuotaPolicy lockForChange(Target t,Change change) {
@@ -139,12 +159,6 @@ public class GpuQuotaManagement {
         return policy;
     }
 
-    private static Map<String,Long> approved(List<GpuQuotaLedger.Rule> rows) {
-        var limits = new TreeMap<String,Long>();
-        rows.forEach(r -> limits.put(r.specId(),r.hard()));
-        return limits;
-    }
-
     private void synchronize(Target t) {
         tx.executeWithoutResult(status -> {
             var policy = policies.lock(t.cluster,t.ns);
@@ -153,27 +167,18 @@ public class GpuQuotaManagement {
                 var rules = GpuQuotaRules.observe(t.client);
                 var plan = stored(policy);
                 var rows = plan.rows();
-                boolean needsWebhook = !plan.nativeGuard() || rows.stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
-                if (needsWebhook && !webhook.verified(t.cluster,t.ns,t.uid)) {
+                if (plan.needsWebhook() && !webhook.verified(t.cluster,t.ns,t.uid)) {
                     // 核验失败只影响同步状态。保留已生效的上限，不能把暂时不可用解释为撤销授权。
                     policies.finish(t.cluster,t.ns,t.uid,policy.getRevision(),"PENDING",
                             "GPU 准入核验未通过，保留当前配额并等待重试，请核对 Webhook 规则和回调地址");
                     return;
                 }
-                try {
-                    verifyMappings(rows,rules,true);
-                } catch (IllegalArgumentException lostCapability) {
-                    // Keep running Pods; suspend new allocations until the desired mappings can be verified again.
-                    GpuNativeQuota.apply(t.client,t.ns,t.uid,rules.hardLimits(Map.of()));
-                    if (plan.nativeGuard()) GpuNativeGuard.apply(t.client,t.ns,t.uid,rules,Map.of());
-                    throw lostCapability;
-                }
-                var approved = approved(rows);
-                var hard = rules.hardLimits(approved);
-                GpuNativeQuota.apply(t.client,t.ns,t.uid,hard);
-                if (plan.nativeGuard()) GpuNativeGuard.apply(t.client,t.ns,t.uid,rules,approved);
-                boolean ready = GpuNativeQuota.effective(t.client,t.ns,t.uid,hard)
-                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,approved));
+                var current = execution(rows,rules);
+                // 独立资源键先建立原生上限，再由准入规则允许使用该键。
+                GpuNativeQuota.apply(t.client,t.ns,t.uid,current.hard());
+                if (plan.nativeGuard()) GpuNativeGuard.apply(t.client,t.ns,t.uid,rules,current.eligible());
+                boolean ready = GpuNativeQuota.effective(t.client,t.ns,t.uid,current.hard())
+                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,current.eligible()));
                 policies.finish(t.cluster,t.ns,t.uid,policy.getRevision(),ready ? "READY" : "PENDING",
                         ready ? null : "等待 API Server 确认配额和准入策略生效");
             } catch (RuntimeException error) {
@@ -184,8 +189,7 @@ public class GpuQuotaManagement {
     }
 
     static boolean requiresAdmission(GpuQuotaPolicy policy) {
-        var plan = stored(policy);
-        return !plan.nativeGuard() || plan.rows().stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
+        return stored(policy).needsWebhook();
     }
 
     private static Plan stored(GpuQuotaPolicy policy) {
@@ -270,10 +274,9 @@ public class GpuQuotaManagement {
         if (managed) {
             try {
                 ledger.list(t.cluster,t.ns,t.uid).forEach(v -> usage.put(v.rule().specId(),v.used()));
-                verifyMappings(desired,rules,online);
-                var limits = approved(desired);
-                if ((plan.nativeGuard() || online) && GpuNativeQuota.effective(t.client,t.ns,t.uid,rules.hardLimits(limits))
-                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,limits))
+                var current = execution(desired,rules);
+                if ((!plan.needsWebhook() || online) && GpuNativeQuota.effective(t.client,t.ns,t.uid,current.hard())
+                        && (!plan.nativeGuard() || GpuNativeGuard.effective(t.client,t.ns,t.uid,rules,current.eligible()))
                         && desired.stream().allMatch(r -> usage.containsKey(r.specId()) && (r.hard() == 0 || usage.get(r.specId()) <= r.hard()))) {
                     state = "EFFECTIVE";
                     message = null;
@@ -293,11 +296,22 @@ public class GpuQuotaManagement {
         for (String id : ids) {
             var row = byId.get(id);
             var key = row == null ? rules.resourceKeys().get(id) : row.resourceKey();
-            var mode = modes.getOrDefault(id,"UNAVAILABLE");
+            boolean unavailable = row != null && !rules.matchesGrant(id,key,row.mode());
+            var mode = unavailable ? "UNAVAILABLE" : modes.getOrDefault(id,"UNAVAILABLE");
             Long hard = row == null ? null : row.hard();
             Long used = row == null ? usage.get(id) : "NATIVE_KEY".equals(row.mode()) ? GpuNativeQuota.used(nativeQuota,key) : usage.get(id);
             Long remaining = "EFFECTIVE".equals(state) && hard != null && used != null ? Math.max(0L,hard-used) : null;
-            rows.add(new Row(id,key,mode,hard,used,remaining,rules.selectors(id)));
+            rows.add(new Row(id,key,mode,hard,used,remaining,unavailable ? List.of() : rules.selectors(id)));
+        }
+        if ("EFFECTIVE".equals(state)) {
+            var notices = new ArrayList<String>();
+            for (var row : rows) {
+                if (!"UNAVAILABLE".equals(row.mode())) continue;
+                String reason = rules.resourceKeys().containsKey(row.specId())
+                        ? "资源键或执行方式变化，需复核" : "暂无可识别的整卡供给";
+                notices.add(row.specId() + " " + reason);
+            }
+            if (!notices.isEmpty()) message = "已保留原额度，暂停以下规格的新申请：" + String.join("，",notices);
         }
         var latest = policies.find(t.cluster,t.ns);
         long currentRevision = latest != null && t.uid.equals(latest.getNamespaceUid()) ? latest.getRevision() : 0;

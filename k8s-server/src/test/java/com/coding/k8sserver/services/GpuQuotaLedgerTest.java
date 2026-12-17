@@ -51,7 +51,7 @@ class GpuQuotaLedgerTest {
         policies = new SqlSessionTemplate(factory.getObject()).getMapper(GpuQuotaPolicyMapper.class);
         tx = new TransactionTemplate(new DataSourceTransactionManager(db));
         when(inventory.namespaceUid("c","ns")).thenReturn("ns-1");
-        when(inventory.snapshot("c","ns","ns-1")).thenAnswer(call -> Map.copyOf(live));
+        when(inventory.snapshot(eq("c"),eq("ns"),eq("ns-1"),anyMap())).thenAnswer(call -> Map.copyOf(live));
         first = replica(0);
         replace(1,2);
     }
@@ -166,11 +166,11 @@ class GpuQuotaLedgerTest {
         sql.update("UPDATE platform_gpu_pod_claim SET reserved_at = DATEADD('MINUTE',-5,CURRENT_TIMESTAMP)");
         first.reconcile("c","ns","ns-1");
         assertThat(used("rtx")).isEqualTo(1);
-        when(inventory.snapshot("c","ns","ns-1")).thenThrow(new IllegalStateException("list forbidden"));
+        when(inventory.snapshot(eq("c"),eq("ns"),eq("ns-1"),anyMap())).thenThrow(new IllegalStateException("list forbidden"));
         assertThatThrownBy(() -> bounded.reconcile("c","ns","ns-1")).hasMessageContaining("forbidden");
         assertThatThrownBy(() -> reserve(first,"another","another",Map.of("a100",1L),false)).hasMessageContaining("forbidden");
         assertThat(sql.queryForObject("SELECT COUNT(*) FROM platform_gpu_pod_claim",Integer.class)).isEqualTo(1);
-        doReturn(Map.of()).when(inventory).snapshot("c","ns","ns-1");
+        doReturn(Map.of()).when(inventory).snapshot(eq("c"),eq("ns"),eq("ns-1"),anyMap());
         bounded.reconcile("c","ns","ns-1");
         assertThat(used("rtx")).isZero();
     }
@@ -261,9 +261,44 @@ class GpuQuotaLedgerTest {
         assertThat(mapper.scopes()).hasSize(1);
         when(inventory.namespaceUid("c","ns")).thenReturn("ns-2");
         when(inventory.snapshot("c","ns","ns-2")).thenAnswer(call -> Map.copyOf(live));
+        when(inventory.snapshot(eq("c"),eq("ns"),eq("ns-2"),anyMap())).thenAnswer(call -> Map.copyOf(live));
         assertThatThrownBy(() -> first.replace("c","ns","ns-2",List.of(rule("rtx",1)))).hasMessageContaining("未确认完成");
         live.put("late-uid",new LivePod("late-uid","same-name",false,Map.of("rtx",1L)));
         first.replace("c","ns","ns-2",List.of(rule("rtx",1)));
         assertThat(first.list("c","ns","ns-2").getFirst().used()).isEqualTo(1);
+    }
+
+    @Test void recordedPodSurvivesHardwareRemovalWithoutTrustingNewOrChangedPods() {
+        reserve(first,"req","old-uid",Map.of("rtx",1L),false);
+        var clients = mock(KubernetesClientFactory.class);
+        var client = mock(KubernetesClient.class,RETURNS_DEEP_STUBS);
+        when(clients.getAdminClient("c")).thenReturn(client);
+        var ns = new NamespaceBuilder().withNewMetadata().withName("ns").withUid("ns-1").endMetadata().build();
+        io.fabric8.kubernetes.client.dsl.Resource<Namespace> resource = mock();
+        when(client.namespaces().withName("ns")).thenReturn(resource);
+        when(resource.get()).thenReturn(ns);
+        when(client.nodes().list()).thenReturn(new NodeListBuilder().build());
+        io.fabric8.kubernetes.client.dsl.NonNamespaceOperation<Pod,PodList,io.fabric8.kubernetes.client.dsl.PodResource> pods = mock();
+        when(client.pods().inNamespace("ns")).thenReturn(pods);
+        var job = new PodBuilder().withNewMetadata().withNamespace("ns").withName("same-name").withUid("old-uid")
+                .addToLabels(GpuQuotaRules.SPEC_LABEL,"rtx").endMetadata()
+                .withNewSpec().withNodeName("removed").addNewContainer().withName("train").withNewResources()
+                .addToLimits("nvidia.com/gpu",new Quantity("1")).endResources().endContainer().endSpec().build();
+        var page = new PodListBuilder().withNewMetadata().withResourceVersion("123").endMetadata().withItems(job).build();
+        when(pods.list()).thenReturn(page);
+        var ledger = new GpuQuotaLedger(mapper,new GpuQuotaPodInventory(clients),tx,0);
+        assertThat(ledger.list("c","ns","ns-1")).anyMatch(v -> "rtx".equals(v.rule().specId()) && v.used()==1);
+        reserve(ledger,"another","other-uid",Map.of("a100",1L),true);
+        assertThatThrownBy(() -> reserve(ledger,"too-many","excess-uid",Map.of("a100",3L),true))
+                .hasMessageContaining("额度不足").hasMessageContaining("上限 2 张");
+        page.getItems().getFirst().getSpec().getContainers().getFirst().getResources().getLimits().put("nvidia.com/gpu",new Quantity("2"));
+        assertThatThrownBy(() -> ledger.list("c","ns","ns-1")).hasMessageContaining("预占");
+        var existing = page.getItems().getFirst();
+        existing.getSpec().getContainers().getFirst().getResources().getLimits().put("nvidia.com/gpu",new Quantity("1"));
+        existing.getMetadata().getLabels().put(GpuQuotaRules.SPEC_LABEL,"a100");
+        assertThatThrownBy(() -> ledger.list("c","ns","ns-1")).hasMessageContaining("预占");
+        existing.getMetadata().getLabels().put(GpuQuotaRules.SPEC_LABEL,"rtx");
+        existing.getMetadata().setUid("unknown-uid");
+        assertThatThrownBy(() -> ledger.list("c","ns","ns-1")).hasMessageContaining("无法核对存量");
     }
 }

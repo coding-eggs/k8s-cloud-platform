@@ -115,7 +115,7 @@
 
 独立资源键使用专有 ResourceQuota 和本地 ValidatingAdmissionPolicy 及 Binding，需要目标集群提供 `admissionregistration.k8s.io/v1` 对应资源和管理权限。仅使用通用键时，通过实际 dry-run 验证的外部 webhook 执行分项限额，原生 ResourceQuota 执行总量。两种路径均保留现有 `default` 和第三方配额。读取原生额度需核对 `status.hard` 与 `status.used`；回调路径另行核对准入账本。刚提交或集群暂未确认的版本显示「等待生效」，后台按 `platform.gpu.quota.policy-retry-ms` 重试，默认 60 秒。无法归集既有 GPU Pod 时先处理其规格与节点证据。
 
-后台也会定期复核已生效的版本。节点规格映射变化或所需回调验证失败时，控制面可写的情况下会把平台专用 GPU 配额收紧至零；恢复验证后重新应用目标额度。对于 FPGA、网络设备等其他扩展资源，所有发布该键的节点都须有管理员维护的非 GPU 证据。例如 `network.example/rdma` 使用 `non-gpu.network.example.node-restriction.kubernetes.io/rdma=true`。集群应启用 NodeRestriction 并限制节点标签管理权限，才能信任此类标记。
+后台定期复核已生效的版本。按[后续整改](2026-12-17-gpu-architecture-remediation.md#phase2)，节点供给变化和回调验证失败时均保留已批准额度。节点变化只重新计算可使用的规格与调度条件，回调核验失败时暂缓同步并重试。对于 FPGA、网络设备等其他扩展资源，所有发布该键的节点都须有管理员维护的非 GPU 证据。例如 `network.example/rdma` 使用 `non-gpu.network.example.node-restriction.kubernetes.io/rdma=true`。集群应启用 NodeRestriction 并限制节点标签管理权限，才能信任此类标记。
 
 已有平台数据库依次应用 [额度账本迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_7__gpu_quota.sql) 和 [期望版本及管理员权限迁移](../../../platform-data/src/main/resources/db/migration/V2026_12_10_8__gpu_quota_policy.sql)。首次部署时按 [GPU 分规格准入部署](../../../k8s-server/README.md#gpu-分规格准入部署) 配置由部署方维护的 HTTPS 入口和可信来源。管理集群通过入口 Service 回调，外部集群通过 HTTPS 地址回调。入口终止 TLS 后通过 HTTP 转发到 k8s-server，各集群须使用独占且受限的来源 IP。无需修改 kube-apiserver 配置。对已获准但未写入 Kubernetes 的请求，自动回收需要运维核实整个控制面的最长创建时限，详见 [预占回收说明](gpu-quota-ledger-operations.md)。
 

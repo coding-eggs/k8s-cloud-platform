@@ -101,12 +101,10 @@ public final class GpuQuotaRules {
         return hardware;
     }
 
-    /** 兼容历史授权里按池展开的重复分支，其他调度约束仍须一致。 */
-    public boolean matchesSelectors(String specId, List<Map<String,String>> saved) {
-        if (saved == null || saved.isEmpty() || !supplies.containsKey(specId)) return false;
-        var normalized = new HashSet<Map<String,String>>();
-        for (var selector : saved) normalized.add(hardwareSelector(selector));
-        return normalized.equals(Set.copyOf(selectors(specId)));
+    /** 已批规格只能使用原资源键和执行方式。Pod 调度条件另按当前节点逐分支验证。 */
+    public boolean matchesGrant(String specId, String resourceKey, String mode) {
+        return resourceKey != null && resourceKey.equals(keys.get(specId))
+                && (GENERIC.equals(resourceKey) ? "ADMISSION" : "NATIVE_KEY").equals(mode);
     }
 
     private static boolean consistentMemory(NodeGpuDTO gpu) {
@@ -141,14 +139,29 @@ public final class GpuQuotaRules {
     Set<String> otherResourceKeys() { return Set.copyOf(otherKeys); }
 
     public Map<String,Long> hardLimits(Map<String,Long> approved) {
+        return hardLimits(approved,keys);
+    }
+
+    // 额度按批准时的资源键计算。节点暂时缺席时，仍须保留原有上限。
+    public Map<String,Long> hardLimits(Map<String,Long> approved, Map<String,String> grantedKeys) {
         var hard = new TreeMap<String,Long>();
         gpuKeys.forEach(k -> hard.put("requests." + k,0L));
         approved.forEach((id,limit) -> {
-            if (!keys.containsKey(id) || limit == null || limit < 0)
+            if (grantedKeys.get(id) == null || !grantedKeys.get(id).contains("/") || limit == null || limit < 0)
                 throw new IllegalArgumentException("额度缺少有效的整卡规格或非负整数上限：" + id);
-            hard.merge("requests." + keys.get(id),limit,Math::addExact);
+            hard.merge("requests." + grantedKeys.get(id),limit,Math::addExact);
         });
         return hard;
+    }
+
+    /** 仅供已有 UID 预占对账。核对实际设备请求和原规格，不能用于新 Pod 或绑定授权。 */
+    public Map<String,Long> recordedUsage(Pod pod, String specId, String resourceKey) {
+        var request = deviceRequest(pod,resourceKey);
+        var label = pod.getMetadata().getLabels().get(SPEC_LABEL);
+        if (request == null || !resourceKey.equals(request.key())
+                || (GENERIC.equals(resourceKey) || label != null) && !specId.equals(label))
+            throw new IllegalArgumentException("Pod 规格或设备键与 GPU 预占不一致");
+        return Map.of(specId,request.count());
     }
 
     public Map<String,Long> classify(Pod pod) { return classify(pod,false,null); }
@@ -170,7 +183,10 @@ public final class GpuQuotaRules {
         }
     }
 
-    private Map<String,Long> classifyRequests(Pod pod, boolean existing, String bindingTarget) {
+    private record DeviceRequest(String key, long count) {}
+
+    // 预占核对和新 Pod 共用设备计量及容器校验。只有预占允许设备键已从节点目录中消失。
+    private DeviceRequest deviceRequest(Pod pod, String recordedKey) {
         if (pod == null || pod.getSpec() == null) throw new IllegalArgumentException("缺少 PodSpec");
         var spec = pod.getSpec();
         if (!spec.getResourceClaims().isEmpty() || unsupported(spec.getResources())
@@ -179,14 +195,14 @@ public final class GpuQuotaRules {
                 || spec.getInitContainers().stream().anyMatch(c -> hasClaims(c.getResources())))
             throw new IllegalArgumentException("受管 GPU 命名空间无法按整卡资源键计量 DRA、Pod 级或临时容器的设备请求");
         var quantities = GpuPodInventory.requests(pod);
-        quantities.keySet().removeAll(otherKeys);
-        if (quantities.isEmpty()) return Map.of();
+        quantities.keySet().removeIf(key -> !key.equals(recordedKey) && otherKeys.contains(key));
+        if (quantities.isEmpty()) return null;
         if (quantities.size() != 1) throw new IllegalArgumentException("单个 Pod 不能用多个设备键混合申请整卡");
         var entry = quantities.entrySet().iterator().next();
         String key = entry.getKey();
         long count = entry.getValue();
         if (count <= 0 || count > Integer.MAX_VALUE) throw new IllegalArgumentException("GPU 请求必须是正整数张数");
-        if (!gpuKeys.contains(key)) throw new IllegalArgumentException("未登记的扩展资源键：" + key);
+        if (!key.equals(recordedKey) && !gpuKeys.contains(key)) throw new IllegalArgumentException("未登记的扩展资源键：" + key);
         var all = new ArrayList<>(spec.getContainers());
         all.addAll(spec.getInitContainers());
         for (var c : all) {
@@ -199,6 +215,15 @@ public final class GpuQuotaRules {
                     throw new IllegalArgumentException("容器 " + c.getName() + " 的 GPU limit 必须为正整数，显式 request 必须与之相等");
             }
         }
+        return new DeviceRequest(key,count);
+    }
+
+    private Map<String,Long> classifyRequests(Pod pod, boolean existing, String bindingTarget) {
+        var request = deviceRequest(pod,null);
+        if (request == null) return Map.of();
+        String key = request.key();
+        long count = request.count();
+        var spec = pod.getSpec();
         if (!existing && spec.getNodeName() != null && !spec.getNodeName().isBlank())
             throw new IllegalArgumentException("禁止通过 nodeName 直接绑定 GPU Pod");
         if (spec.getSchedulerName() != null && !spec.getSchedulerName().isBlank()

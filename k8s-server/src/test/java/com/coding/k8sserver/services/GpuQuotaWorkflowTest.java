@@ -249,12 +249,174 @@ class GpuQuotaWorkflowTest {
             assertThat(resolve.apply(List.of(old))).containsExactlyEntriesOf(Map.of(id,1L));
             var incompatible = new HashMap<>(snapshot);
             incompatible.put("nvidia.com/gpu.sharing-strategy","time-slicing");
-            assertThatThrownBy(() -> resolve.apply(List.of(new GpuQuotaLedger.Rule(id,key,List.of(incompatible),1,"ADMISSION"))))
+            // 历史选择器只用于审计，实际 Pod 已按当前整卡条件检查。
+            assertThat(resolve.apply(List.of(new GpuQuotaLedger.Rule(id,key,List.of(incompatible),1,"ADMISSION"))))
+                    .containsEntry(id,1L);
+            assertThatThrownBy(() -> resolve.apply(List.of(new GpuQuotaLedger.Rule(id,"other.io/key",List.of(selector),1,"NATIVE_KEY"))))
+                    .hasMessageContaining("映射已变化");
+            assertThatThrownBy(() -> resolve.apply(List.of(new GpuQuotaLedger.Rule(id,key,List.of(selector),1,"NATIVE_KEY"))))
                     .hasMessageContaining("映射已变化");
             return null;
         }).when(ledger).reserve(eq("c"),eq("ns"),eq("nsuid"),eq("review-uid"),eq("worker-ab123"),eq("pod-uid"),anyBoolean(),any());
         var admission = new GpuQuotaAdmissionService(clients,ledger);
         assertThat(admission.admit("c",review(pod().build(),"CREATE")).getAllowed()).isTrue();
         verify(ledger).reserve(eq("c"),eq("ns"),eq("nsuid"),eq("review-uid"),eq("worker-ab123"),eq("pod-uid"),eq(false),any());
+    }
+
+    private static final String OTHER = "nvidia-geforce-rtx-5090-32gb";
+    private static final String SINGLE = "platform.node-restriction.kubernetes.io/gpu-single-spec";
+
+    private Node hardware(String name, String product, int count) {
+        var node = new NodeBuilder().withNewMetadata().withName(name)
+                .addToLabels("nvidia.com/gpu.product","NVIDIA-GeForce-RTX-" + product)
+                .addToLabels("nvidia.com/gpu.sharing-strategy","none")
+                .addToLabels("kubernetes.io/os","linux").endMetadata()
+                .withNewStatus().withNewNodeInfo().withContainerRuntimeVersion("containerd://2.0").endNodeInfo()
+                .addToCapacity(key,new Quantity(Integer.toString(count)))
+                .addToAllocatable(key,new Quantity(Integer.toString(count))).endStatus().build();
+        if (count > 1) node.getMetadata().getLabels().put(SINGLE,"true");
+        return node;
+    }
+
+    private void nodes(Node... items) {
+        when(client.nodes().list()).thenReturn(new NodeListBuilder().withItems(items).build());
+    }
+
+    private List<GpuQuotaLedger.Rule> grants() {
+        nodes(hardware("n1","4090",1),hardware("n2","5090",1));
+        return GpuQuotaManagement.merge(List.of(),change(Map.of(id,3L,OTHER,1L),List.of()),GpuQuotaRules.observe(client),true);
+    }
+
+    private GpuQuotaManagement managed(List<GpuQuotaLedger.Rule> approved, boolean guard) {
+        var p = new GpuQuotaPolicy();
+        p.setClusterId("c");
+        p.setNamespaceName("ns");
+        p.setNamespaceUid("nsuid");
+        p.setRevision(1);
+        p.setStatus("READY");
+        p.setDesiredJson(tools.jackson.databind.json.JsonMapper.builder().build()
+                .writeValueAsString(Map.of("nativeGuard",guard,"rows",approved)));
+        when(policies.lock("c","ns")).thenReturn(p);
+        when(policies.find("c","ns")).thenReturn(p);
+        when(policies.managed()).thenReturn(List.of(p));
+        when(webhook.verified("c","ns","nsuid")).thenReturn(true);
+        when(namespaceQuotas.list()).thenReturn(new ResourceQuotaListBuilder().build());
+        when(ledger.list("c","ns","nsuid")).thenReturn(approved.stream()
+                .map(row -> new GpuQuotaLedger.View(row,id.equals(row.specId()) ? 1 : 0)).toList());
+        return new GpuQuotaManagement(clients,ledger,policies,webhook,
+                new TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
+    }
+
+    private View syncAndRead(GpuQuotaManagement service) {
+        var hard = Map.of("requests."+key,4L);
+        try (var quota = mockStatic(GpuNativeQuota.class)) {
+            quota.when(() -> GpuNativeQuota.effective(client,"ns","nsuid",hard)).thenReturn(true);
+            service.retry();
+            quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",hard));
+            quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",Map.of("requests."+key,0L)),never());
+            var view = service.read(new Query("c","ns"));
+            assertThat(view.state()).isEqualTo("EFFECTIVE");
+            return view;
+        }
+    }
+
+    @Test void addingEquivalentPoolPreservesExistingQuota() {
+        var approved = grants();
+        var service = managed(approved,false);
+        nodes(hardware("n1","4090",1),hardware("n2","5090",1),hardware("n3","4090",4));
+        var view = syncAndRead(service);
+        var active = view.rows().stream().filter(row -> id.equals(row.specId())).findFirst().orElseThrow();
+        assertThat(active.selectors()).hasSize(2);
+        assertThat(active.remaining()).isEqualTo(2);
+        doAnswer(invocation -> {
+            Function<List<GpuQuotaLedger.Rule>,Map<String,Long>> resolve = invocation.getArgument(7);
+            assertThat(resolve.apply(approved)).containsEntry(id,1L);
+            return null;
+        }).when(ledger).reserve(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyBoolean(),any());
+        var admission = new GpuQuotaAdmissionService(clients,ledger);
+        assertThat(admission.admit("c",review(pod().build(),"CREATE")).getAllowed()).isTrue();
+        var multi = pod().editSpec().addToNodeSelector(SINGLE,"true").endSpec().build();
+        assertThat(admission.admit("c",review(multi,"CREATE")).getAllowed()).isTrue();
+        verify(ledger,times(2)).reserve(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyBoolean(),any());
+    }
+
+    @Test void removalAndReplacementKeepTheOtherSkuUsableAndNeverTransferApprovals() {
+        var approved = grants();
+        var service = managed(approved,false);
+        var other = hardware("n2","5090",1);
+        doAnswer(invocation -> {
+            Function<List<GpuQuotaLedger.Rule>,Map<String,Long>> resolve = invocation.getArgument(7);
+            assertThat(resolve.apply(approved)).containsExactlyEntriesOf(Map.of(OTHER,1L));
+            assertThatThrownBy(() -> resolve.apply(approved.stream().filter(r -> id.equals(r.specId())).toList()))
+                    .hasMessageContaining("未获批");
+            return null;
+        }).when(ledger).reserve(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyBoolean(),any());
+        var otherPod = pod().editMetadata().addToLabels(GpuQuotaRules.SPEC_LABEL,OTHER).endMetadata()
+                .editSpec().addToNodeSelector("nvidia.com/gpu.product","NVIDIA-GeForce-RTX-5090").endSpec().build();
+        var admission = new GpuQuotaAdmissionService(clients,ledger);
+        for (var current : List.of(List.of(other),List.of(other,hardware("n1","5090",1)))) {
+            nodes(current.toArray(Node[]::new));
+            var view = syncAndRead(service);
+            var absent = view.rows().stream().filter(r -> id.equals(r.specId())).findFirst().orElseThrow();
+            assertThat(absent.mode()).isEqualTo("UNAVAILABLE");
+            assertThat(absent.hard()).isEqualTo(3);
+            assertThat(absent.used()).isEqualTo(1);
+            assertThat(absent.selectors()).isEmpty();
+            var available = view.rows().stream().filter(r -> OTHER.equals(r.specId())).findFirst().orElseThrow();
+            assertThat(available.mode()).isEqualTo("ADMISSION");
+            assertThat(available.hard()).isEqualTo(1);
+            assertThat(available.remaining()).isEqualTo(1);
+            var changed = GpuQuotaManagement.merge(approved,change(Map.of(OTHER,2L),List.of()),GpuQuotaRules.observe(client),true);
+            assertThat(changed).extracting(GpuQuotaLedger.Rule::hard).containsExactlyInAnyOrder(2L,3L);
+            assertThat(admission.admit("c",review(pod().build(),"CREATE")).getAllowed()).isFalse();
+            assertThat(admission.admit("c",review(otherPod,"CREATE")).getAllowed()).isTrue();
+        }
+        verify(ledger,times(2)).reserve(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyBoolean(),any());
+        nodes();
+        assertThat(syncAndRead(service).rows()).allMatch(r -> "UNAVAILABLE".equals(r.mode()));
+        nodes(other,hardware("returned","4090",1));
+        assertThat(syncAndRead(service).rows()).allMatch(r -> "ADMISSION".equals(r.mode()));
+    }
+
+    @Test void changedResourceKeyCannotInheritAnExistingGrant() {
+        var old = new GpuQuotaLedger.Rule(id,"devices.example/old",List.of(selector),3,"NATIVE_KEY");
+        var service = managed(List.of(old),true);
+        var expected = Map.of("requests.devices.example/old",3L,"requests."+key,0L);
+        try (var quota = mockStatic(GpuNativeQuota.class); var guard = mockStatic(GpuNativeGuard.class)) {
+            quota.when(() -> GpuNativeQuota.effective(client,"ns","nsuid",expected)).thenReturn(true);
+            guard.when(() -> GpuNativeGuard.effective(eq(client),eq("ns"),eq("nsuid"),any(),eq(Map.of()))).thenReturn(true);
+            service.retry();
+            quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",expected));
+            var row = service.read(new Query("c","ns")).rows().getFirst();
+            assertThat(row.mode()).isEqualTo("UNAVAILABLE");
+            assertThat(row.selectors()).isEmpty();
+            assertThat(row.resourceKey()).isEqualTo(old.resourceKey());
+        }
+    }
+
+    @Test void changingCardCountOrSharingModePreservesTotalsAndOnlyOffersTrustedHardware() {
+        var service = managed(grants(),false);
+        var multi = hardware("n1","4090",4);
+        var other = hardware("n2","5090",1);
+        nodes(multi,other);
+        assertThat(syncAndRead(service).rows()).anyMatch(row -> id.equals(row.specId())
+                && row.selectors().size()==1 && "true".equals(row.selectors().getFirst().get(SINGLE)));
+        multi.getMetadata().getLabels().put("nvidia.com/gpu.sharing-strategy","time-slicing");
+        nodes(multi,other);
+        var rows = syncAndRead(service).rows();
+        assertThat(rows).anyMatch(row -> id.equals(row.specId()) && "UNAVAILABLE".equals(row.mode()) && row.hard()==3);
+        assertThat(rows).anyMatch(row -> OTHER.equals(row.specId()) && "ADMISSION".equals(row.mode()) && row.hard()==1);
+    }
+
+    @Test void explicitZeroAndRevocationStillReduceTheNativeQuota() {
+        var approved = grants();
+        var rules = GpuQuotaRules.observe(client);
+        for (var change : List.of(change(Map.of(id,0L),List.of()),change(Map.of(),List.of(id)))) {
+            var service = managed(GpuQuotaManagement.merge(approved,change,rules,true),false);
+            try (var quota = mockStatic(GpuNativeQuota.class)) {
+                service.retry();
+                quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",Map.of("requests."+key,1L)));
+            }
+        }
     }
 }

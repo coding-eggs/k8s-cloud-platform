@@ -68,8 +68,7 @@ public class GpuQuotaAdmissionService {
                 pod.getMetadata().getUid(), Boolean.TRUE.equals(req.getDryRun()), approved -> {
                     for (var id : amounts.keySet()) {
                         if (approved.stream().noneMatch(row -> id.equals(row.specId())
-                                && Objects.equals(row.resourceKey(),rules.resourceKeys().get(id))
-                                && rules.matchesSelectors(id,row.selectors())))
+                                && rules.matchesGrant(id,row.resourceKey(),row.mode())))
                             throw denied("规格未获批或节点映射已变化：" + id);
                     }
                     return amounts;

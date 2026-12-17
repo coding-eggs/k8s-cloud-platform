@@ -11,7 +11,7 @@ const editing = ref('')
 const limit = ref<number>()
 const validLimit = computed(() => Number.isSafeInteger(limit.value) && limit.value! >= 0)
 const states = { UNMANAGED: '尚未管理', PENDING: '等待生效', EFFECTIVE: '已生效', ERROR: '执行异常' }
-const modes = { NATIVE_KEY: '独立资源键', ADMISSION: '通用键分规格准入', TOTAL_ONLY: '仅支持总量配额', UNAVAILABLE: '节点映射待核对' }
+const modes = { NATIVE_KEY: '独立资源键', ADMISSION: '通用键分规格准入', TOTAL_ONLY: '仅支持总量配额', UNAVAILABLE: '当前无匹配供给' }
 const registered = computed(() => !!(view.value?.admissionInstalled || view.value?.admissionReady))
 // 即使服务端意外传入完整 URL，也只展示 HTTPS 源，避免暴露回调路径。
 const gateway = computed(() => {

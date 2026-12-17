@@ -28,6 +28,11 @@ class GpuQuotaPodInventory {
     }
 
     Map<String, LivePod> snapshot(String cluster, String namespace, String expectedUid) {
+        return snapshot(cluster,namespace,expectedUid,Map.of());
+    }
+
+    Map<String, LivePod> snapshot(String cluster, String namespace, String expectedUid,
+                                  Map<String,GpuQuotaLedger.Rule> recorded) {
         var client = clients.getAdminClient(cluster);
         if (!expectedUid.equals(namespaceUid(client, namespace))) throw new IllegalStateException("命名空间身份已变更");
         // An unset resourceVersion requests a consistent list. Do not use an informer or resourceVersion=0.
@@ -47,7 +52,9 @@ class GpuQuotaPodInventory {
             if (!terminal) {
                 if (classifier == null) classifier = GpuQuotaRules.observe(client);
                 try {
-                    amounts = classifier.classifyExisting(pod);
+                    var rule = recorded.get(meta.getUid());
+                    amounts = rule == null ? classifier.classifyExisting(pod)
+                            : classifier.recordedUsage(pod,rule.specId(),rule.resourceKey());
                 } catch (IllegalArgumentException e) {
                     throw new IllegalStateException("无法核对存量 Pod " + meta.getName() + " 的 GPU 规格：" + e.getMessage(), e);
                 }

@@ -27,7 +27,7 @@ export interface GpuSnapshot extends GpuDraft {
 }
 export const gpuMode: Record<string,string> = {
   NATIVE_KEY: '独立资源键', ADMISSION: '分规格准入', VERIFY_ON_APPROVAL: '审批时启用并核验准入',
-  TOTAL_ONLY: '仅总量', UNAVAILABLE: '规格待核对',
+  TOTAL_ONLY: '仅总量', UNAVAILABLE: '当前无匹配供给',
 }
 export const gpuState: Record<string,string> = {
   NEW: '待开通', UNMANAGED: '尚未授予额度', EFFECTIVE: '已生效', PENDING: '等待生效', ERROR: '执行异常',

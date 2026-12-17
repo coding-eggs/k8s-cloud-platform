@@ -156,10 +156,21 @@ public class GpuQuotaLedger {
     private Usage sync(GpuQuotaScope scope, boolean write) {
         // Sample the shared DB clock BEFORE the consistent LIST, never after a slow network call.
         long cutoff = mapper.databaseTime().getTime() - maxCreateLifetimeMs;
-        var live = inventory.snapshot(scope.getClusterId(),scope.getNamespaceName(),scope.getNamespaceUid());
+        // 先按同一命名空间 UID 下的预占关联原规格。节点移除或换卡不能改变已有 Pod 的扣额。
+        var claims = mapper.claims(scope);
+        var bySpec = new HashMap<String,Rule>();
+        for (var rule : rules(scope)) bySpec.put(rule.specId(),rule);
+        var recorded = new HashMap<String,Rule>();
+        for (var claim : claims) {
+            var amounts = readAmounts(claim);
+            if (amounts.size() != 1) continue;
+            var rule = bySpec.get(amounts.keySet().iterator().next());
+            if (rule != null) recorded.put(claim.getPodUid(),rule);
+        }
+        var live = inventory.snapshot(scope.getClusterId(),scope.getNamespaceName(),scope.getNamespaceUid(),recorded);
         Map<String,Long> totals = new HashMap<>();
         Map<String,GpuPodClaim> active = new HashMap<>();
-        for (var claim : mapper.claims(scope)) {
+        for (var claim : claims) {
             var pod = live.get(claim.getPodUid());
             if (pod == null) {
                 if (claim.isObserved() || expired(claim,cutoff)) {
