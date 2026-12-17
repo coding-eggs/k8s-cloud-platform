@@ -1,5 +1,10 @@
 import type { AdmissionWebhook } from '@/types'
 
+export const webhookTypeLabels = {
+  Validating: '校验型 Webhook',
+  Mutating: '变更型 Webhook',
+} as const satisfies Record<AdmissionWebhook['type'], string>
+
 export const webhookStatuses = {
   MISSING_SERVICE: ['Service 缺失', '检查组件是否已卸载，或 Webhook 引用的命名空间、Service 名称是否正确。'],
   MISSING_PORT: ['端口不匹配', 'Service 未开放回调所需的 TCP 端口，请核对 Service 的 port。'],

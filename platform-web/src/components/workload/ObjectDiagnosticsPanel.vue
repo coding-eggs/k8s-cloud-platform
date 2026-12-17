@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { ref, watch } from 'vue'
 import http from '@/api/http'
 import { fmtDate } from '@/utils/format'
@@ -59,6 +60,7 @@ watch(() => [props.object, props.scope], load, { immediate: true })
           <strong>{{ eventStage(e.stage) }}</strong> · {{ e.reason }}
           <span>{{ e.objectKind }}/{{ e.objectName }} · {{ fmtDate(e.lastTimestamp) }}</span>
           <div>{{ e.message }}</div>
+          <AdmissionFailure :message="e.message" :scope="scope" :context="[e.objectKind, e.objectName, e.reason].filter(Boolean).join(' · ')" />
         </li>
       </ol>
     </template>

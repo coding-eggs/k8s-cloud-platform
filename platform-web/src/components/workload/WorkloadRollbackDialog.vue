@@ -10,6 +10,8 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
+import { admissionError } from '@/utils/admissionDiagnosis'
 import { workloadApi } from '@/api'
 import type { WorkloadRevision } from '@/types/workload'
 import { fmtAge, fmtDate } from '@/utils/format'
@@ -21,6 +23,7 @@ const props = defineProps<{
   row: { name: string } | null
   ctx: { tenantId: string; clusterId: string; namespace: string }
 }>()
+const rejection = ref('')
 const emit = defineEmits<{ 'update:modelValue': [boolean]; done: [] }>()
 
 const visible = computed({
@@ -39,6 +42,7 @@ const hasTarget = computed(() => selected.value != null)
 async function load(): Promise<void> {
   const name = props.row?.name
   if (!name) return
+  rejection.value = ''
   loading.value = true
   revisions.value = []
   selected.value = null
@@ -54,21 +58,24 @@ async function load(): Promise<void> {
 }
 
 watch(
-  () => [props.modelValue, props.row?.name] as const,
+  () => [props.modelValue, props.row?.name, props.ctx.clusterId, props.ctx.namespace, props.ctx.tenantId] as const,
   ([open]) => { if (open) void load() },
 )
 
 async function submit(): Promise<void> {
   const name = props.row?.name
   if (!name || selected.value == null) return
+  rejection.value = ''
+  const { clusterId, namespace, tenantId } = props.ctx
   submitting.value = true
   try {
     await workloadApi.rollback(name, { ...props.ctx, revision: selected.value })
     ElMessage.success(`已回滚到版本 ${selected.value}，工作负载将滚动更新`)
     visible.value = false
     emit('done')
-  } catch {
-    /* 拦截器已提示 */
+  } catch (e) {
+    if (visible.value && props.row?.name === name && props.ctx.clusterId === clusterId
+        && props.ctx.namespace === namespace && props.ctx.tenantId === tenantId) rejection.value = admissionError(e)
   } finally {
     submitting.value = false
   }
@@ -121,6 +128,7 @@ async function submit(): Promise<void> {
         </el-table>
       </template>
     </div>
+    <AdmissionFailure v-if="rejection" :scope="ctx" :message="rejection" :context="'回滚 · ' + row?.name" />
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="!hasTarget" @click="submit">

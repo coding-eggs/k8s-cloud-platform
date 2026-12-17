@@ -3293,7 +3293,15 @@ export interface MiddlewareMode {
 }
 
 /** 商店卡片：固定清单的一项 + 本集群 Operator 状态与实例数 */
+export interface MiddlewareOperatorResources {
+  releaseNamespace: string
+  releaseName: string
+  requiredCrds: string[]
+  releaseState: 'PRESENT' | 'MISSING' | 'UNKNOWN'
+}
+
 export interface MiddlewareCatalogItem {
+  operatorResources?: MiddlewareOperatorResources
   code: string
   name: string
   description?: string | null

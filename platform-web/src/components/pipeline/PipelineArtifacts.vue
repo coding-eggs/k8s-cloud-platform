@@ -62,7 +62,7 @@ async function loadApp(id: string) {
       </el-form>
       <template #footer><el-button type="primary" :disabled="!service" @click="choosing = false; preview = true">预览发布</el-button></template>
     </el-dialog>
-    <AppReleaseDialog v-if="artifact && overview" v-model="preview" :app-id="appId" :tenant-id="run.tenantId ?? undefined"
+    <AppReleaseDialog v-if="artifact && overview" :scope="apps.find(a => a.id === appId)" v-model="preview" :app-id="appId" :tenant-id="run.tenantId ?? undefined"
       :services="overview.services" :pending-keys="overview.pendingKeys"
       :artifact="{ runName: run.runName, nodeName: artifact.nodeName, serviceKey: service, imageRef: artifact.image + '@' + artifact.digest }"
       @published="router.push({ name: 'application-detail', params: { id: appId } })" />

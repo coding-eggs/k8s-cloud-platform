@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 发布对话框（设计 §8）：勾选服务 → 看差异 → 填说明 → 确认。
  *
@@ -18,7 +19,10 @@ import type { AppReleasePreview, AppServiceRow } from '@/types'
 import { errMsg, imageTag, releaseCommits, tagLabel } from './releaseUtil'
 import { APP_SETTINGS_KEY } from './appFeatures'
 
+import type { AdmissionScope } from '@/utils/admissionDiagnosis'
+
 const props = defineProps<{
+  scope?: AdmissionScope | null
   modelValue: boolean
   appId: string
   tenantId?: string
@@ -253,7 +257,10 @@ async function submit(): Promise<void> {
       >
         <el-button size="small" @click="addRequired">一并勾选</el-button>
       </el-alert>
-      <el-alert v-for="(p, i) in problems" :key="'p' + i" type="error" :closable="false" show-icon :title="p" />
+      <template v-for="(p, i) in problems" :key="'p' + i">
+        <el-alert type="error" :closable="false" show-icon :title="p" />
+        <AdmissionFailure :scope="scope" :message="p" context="发布预检" />
+      </template>
       <el-alert
         v-for="(w, i) in warnings"
         :key="'w' + i"
@@ -306,6 +313,7 @@ async function submit(): Promise<void> {
       </el-form-item>
     </el-form>
 
+    <AdmissionFailure v-if="error" :scope="scope" :message="error" context="提交发布" />
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
 
     <template #footer>

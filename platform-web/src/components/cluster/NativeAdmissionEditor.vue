@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { clusterApi } from '@/api'
 import type { NativeChange, NativeEntry, NativeKind, NativePreview, NativeSpec } from '@/types'
 import { formSpec, validateSpec, type NativeForm } from '@/utils/nativeAdmission'
+import NativeAdmissionGuide from './NativeAdmissionGuide.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
 
 const props = defineProps<{
@@ -132,7 +133,7 @@ async function submit() {
         </el-form-item>
         <el-form-item label="CEL 表达式" required>
           <el-input v-model="form.expression" type="textarea" :rows="3" placeholder="例如 has(object.metadata.labels) && 'app' in object.metadata.labels" />
-          <div class="hint">表达式返回 true 时通过校验。</div>
+          <div class="hint">表达式返回 true 时通过校验。 <NativeAdmissionGuide /></div>
         </el-form-item>
         <el-form-item label="失败提示"><el-input v-model="form.message" placeholder="例如 请填写 app 标签" /></el-form-item>
         <el-form-item label="执行出错时">

@@ -6,9 +6,14 @@
  * 卡片点「创建实例」→ 手写表单（字段来自 middlewareForms.ts）→ 提交 → 轮询操作记录。
  * **已建实例的列表在独立页面 `/apps/instances`**（原先是本页的一个 tab）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { apiCodes } from '@/apiCodes'
+import { pageCodes } from '@/pageCodes'
+import ExtensionRelationsDrawer from '@/components/cluster/ExtensionRelationsDrawer.vue'
+import { useClusterExtensions } from '@/composables/useClusterExtensions'
+import { operatorStatus, type Extension } from '@/utils/extensionRelations'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { middlewareApi } from '@/api'
 import { usePermission } from '@/stores/permission'
@@ -21,13 +26,23 @@ import type { MiddlewareField } from '@/components/middleware/middlewareForms'
 import type { K8sCluster, MiddlewareCatalogItem } from '@/types'
 
 const perm = usePermission()
+const route = useRoute()
 const router = useRouter()
 // 租户/集群作用域直接取顶栏（资源上下文）：平台桶的归属、实例计数、按哪个集群查都跟着它
 const { tenantId, clusterId: ctxClusterId, ensure: ensureTenant } = useMiddlewareTenant()
 
 const tab = ref<'store' | 'operator'>('store')
 const clusters = ref<K8sCluster[]>([])
-const clusterId = ref('')
+const storeCluster = ref('')
+const linkedCluster = ref('')
+const canInspect = computed(() => perm.isAdmin && !perm.currentTenant
+  && perm.has(apiCodes.clusterManage) && perm.has(pageCodes.cluster))
+// 从集群详情跳转仅定位 Operator 页，商店创建实例仍跟随顶栏。
+const clusterId = computed(() => tab.value === 'operator' && canInspect.value && linkedCluster.value
+  ? linkedCluster.value : storeCluster.value)
+const clusterName = computed(() => clusters.value.find(c => c.clusterId === clusterId.value)?.clusterName || clusterId.value)
+const inventory = useClusterExtensions(() => clusterId.value)
+const operatorCode = ref('')
 const catalog = ref<MiddlewareCatalogItem[]>([])
 const loading = ref(false)
 const operating = ref('')
@@ -90,6 +105,14 @@ function showConnection(instanceId: string): void {
 // Operator 页只列真正需要装 Operator 的条目（Nacos 走 chart，没有 Operator 可装）
 const operatorCatalog = computed(() => catalog.value.filter((i) => !i.chartBacked))
 
+const selectedOperator = computed(() => operatorCatalog.value.find(row => row.code === operatorCode.value))
+function inspectExtension(item: Extension) {
+  if (!canInspect.value || !selectedOperator.value) return
+  const target = 'type' in item ? { extension: item.type, configuration: item.configuration, uid: item.uid }
+    : { extension: 'crd' }
+  void router.push({ name: 'cluster-detail', query: { clusterId: clusterId.value, resource: item.name, ...target } })
+}
+
 const pollTimer = ref<number | null>(null)
 
 async function loadClusters(): Promise<void> {
@@ -97,27 +120,27 @@ async function loadClusters(): Promise<void> {
   // 顶栏已经选了集群就用它（中间件的「当前集群」跟顶栏是同一个值）
   const preferred = ctxClusterId.value
   if (preferred && clusters.value.some((c) => c.clusterId === preferred)) {
-    clusterId.value = preferred
+    storeCluster.value = preferred
     return
   }
   const firstEnabled = clusters.value.find((c) => c.enabled === 1)
-  clusterId.value = firstEnabled?.clusterId ?? clusters.value[0]?.clusterId ?? ''
+  storeCluster.value = firstEnabled?.clusterId ?? clusters.value[0]?.clusterId ?? ''
 }
 
-async function loadCatalog(): Promise<void> {
-  if (!clusterId.value) {
+let catalogSequence = 0
+async function refresh(): Promise<void> {
+  const seq = ++catalogSequence
+  const target = clusterId.value
+  loading.value = !!target
+  if (!target) {
     catalog.value = []
     return
   }
-  catalog.value = (await middlewareApi.catalog(clusterId.value, tenantId.value)) ?? []
-}
-
-async function refresh(): Promise<void> {
-  loading.value = true
   try {
-    await loadCatalog()
+    const items = await middlewareApi.catalog(target, tenantId.value)
+    if (seq === catalogSequence && clusterId.value === target) catalog.value = items ?? []
   } finally {
-    loading.value = false
+    if (seq === catalogSequence) loading.value = false
   }
 }
 
@@ -302,15 +325,23 @@ async function submitCreate(): Promise<void> {
 
 // ---------------- Operator ----------------
 async function installOperator(item: MiddlewareCatalogItem): Promise<void> {
-  if (!clusterId.value) return
+  const target = clusterId.value
+  if (!target) return
   await ElMessageBox.confirm(
-    `在集群上安装 ${item.name} Operator？\n只有管理员可操作；安装后租户才能创建对应实例。`,
+    `在集群「${clusterName.value}」安装 ${item.name} Operator？\n只有管理员可操作；安装后租户才能创建对应实例。`,
     '安装 Operator',
     { type: 'warning', confirmButtonText: '安装', cancelButtonText: '取消' },
   )
+  if (target !== clusterId.value) {
+    ElMessage.warning('已切换集群，请重新确认安装目标')
+    return
+  }
   operating.value = item.code
   try {
-    const status = await middlewareApi.operatorInstall(clusterId.value, item.code)
+    const status = await middlewareApi.operatorInstall(target, item.code)
+    if (target !== clusterId.value) return
+    inventory.hooks.refreshIfUsed()
+    inventory.crds.refreshIfUsed()
     ElMessage.success(status.ready ? 'Operator 已就绪' : (status.message ?? '安装已提交'))
     await refresh()
   } catch (e) {
@@ -359,16 +390,37 @@ onMounted(async () => {
   // 先等顶栏的租户上下文（ensureDefaults 会落到第一个可用租户），再按它查目录
   await ensureTenant()
   await loadClusters()
-  await refresh()
+  const { operator, clusterId: target } = route.query
+  if (canInspect.value && typeof operator === 'string' && operator) {
+    if (typeof target === 'string' && clusters.value.some(c => c.clusterId === target)) {
+      linkedCluster.value = target
+      tab.value = 'operator'
+      operatorCode.value = operator
+    } else {
+      ElMessage.warning('无法访问关联集群，请检查权限或集群状态')
+    }
+  }
+  await nextTick()
   ready.value = true
+  await refresh()
+  if (operatorCode.value && !selectedOperator.value?.operatorResources) {
+    operatorCode.value = ''
+    ElMessage.warning('当前目录中没有对应的 Operator 关联信息')
+  }
 })
 
-// 顶栏切租户或集群：目录计数、表单可选项都要跟着换（ready 之前由 onMounted 负责首轮）
-watch([tenantId, ctxClusterId], async ([, cid]) => {
+// 切换上下文或离开 Operator 页后，清除来自集群详情的临时定位。
+watch([tenantId, ctxClusterId], ([, cid]) => {
   if (!ready.value) return
-  if (cid && clusters.value.some((c) => c.clusterId === cid)) {
-    clusterId.value = cid
-  }
+  operatorCode.value = linkedCluster.value = ''
+  storeCluster.value = cid && clusters.value.some(c => c.clusterId === cid) ? cid : ''
+})
+watch(tab, () => {
+  if (ready.value) operatorCode.value = linkedCluster.value = ''
+})
+watch([clusterId, tenantId], async () => {
+  if (!ready.value) return
+  catalog.value = []
   await refresh()
   if (createVisible.value) void loadFormOptions()
 })
@@ -410,6 +462,7 @@ usePaletteAction({
                 <div class="mw-card-sub">{{ item.code }}</div>
               </div>
               <el-tag v-if="item.chartBacked" size="small" type="info" effect="plain">无需 Operator</el-tag>
+              <el-tag v-else-if="item.operatorResources?.releaseState === 'UNKNOWN'" size="small" type="warning">发布状态未知</el-tag>
               <el-tag v-else-if="item.operatorReady" size="small" type="success" effect="plain">可用</el-tag>
               <el-tag v-else-if="item.operatorInstalled" size="small" type="warning" effect="plain">Operator 异常</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">未装 Operator</el-tag>
@@ -450,13 +503,14 @@ usePaletteAction({
       <!-- ============ Operator（管理员） ============ -->
       <el-tab-pane v-if="perm.isAdmin" label="Operator" name="operator">
         <!-- chart 安装的条目（Nacos）没有 Operator：留在表里会出现一个点了必然失败的「安装」按钮 -->
+        <p class="mw-hint">Operator 目标集群 · {{ clusterName || '未选择' }}</p>
         <el-table :data="operatorCatalog" class="panel" empty-text="没有可安装的 Operator">
           <el-table-column prop="name" label="中间件" width="160" />
           <el-table-column prop="code" label="code" width="140" />
           <el-table-column label="状态" width="140">
             <template #default="{ row }">
               <el-tag size="small" :type="row.operatorReady ? 'success' : row.operatorInstalled ? 'warning' : 'info'">
-                {{ row.operatorReady ? '就绪' : row.operatorInstalled ? '异常' : '未安装' }}
+                {{ operatorStatus(row) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -469,8 +523,10 @@ usePaletteAction({
             </template>
           </el-table-column>
           <el-table-column prop="operatorMessage" label="说明" min-width="200" />
-          <el-table-column label="操作" width="120" fixed="right">
+          <el-table-column label="操作" width="175" fixed="right">
             <template #default="{ row }">
+              <el-button v-if="canInspect" link type="primary" :disabled="!row.operatorResources"
+                @click="operatorCode = row.code">关联资源</el-button>
               <el-button
                 v-if="row.modes.length"
                 link
@@ -484,6 +540,10 @@ usePaletteAction({
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <ExtensionRelationsDrawer v-if="canInspect && selectedOperator?.operatorResources"
+      :focus="{ type: 'operator', operator: selectedOperator, clusterName }" :inventory="inventory" :components="[]"
+      @inspect="inspectExtension" @refresh-operator="refresh" @close="operatorCode = ''" />
 
     <!-- ============ 创建实例 ============ -->
     <el-dialog

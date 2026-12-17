@@ -83,8 +83,11 @@ public class MiddlewareController {
     @PostMapping("/catalog")
     @Operation(summary = "商店清单（含本集群 Operator 状态与实例数）")
     public ResponseData<List<MiddlewareCatalogItemDTO>> catalog(@RequestBody MiddlewareQueryRequest request) {
+        var user = auth.current();
+        boolean admin = user != null && user.getTenantInfo() == null && user.getPlatformRoles() != null
+                && user.getPlatformRoles().contains("admin");
         return new ResponseData<>(service.catalog(request.getClusterId(),
-                auth.effectiveTenantId(request.getTenantId())));
+                auth.effectiveTenantId(request.getTenantId()), admin));
     }
 
     @PostMapping("/form-options")

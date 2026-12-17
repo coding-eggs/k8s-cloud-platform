@@ -60,11 +60,17 @@ const resourceCtx = useResourceContext()
 const clusterId = ref((route.query.clusterId as string) || '')
 const inventory = useClusterExtensions(() => clusterId.value)
 const extensionFocus = ref<ExtensionFocus>()
+const canReadOperators = computed(() => permission.isAdmin && !permission.currentTenant
+  && permission.has(apiCodes.clusterManage) && permission.has(pageCodes.app) && permission.has(apiCodes.middlewareRead))
+function showOperator(code: string) {
+  if (canReadOperators.value) void router.push({ name: 'apps', query: { clusterId: clusterId.value, operator: code } })
+}
 function showComponentExtensions(code: string) {
   activeTab.value = 'components'
   extensionFocus.value = { type: 'component', code }
 }
 function showRelated(item: Extension) {
+  if (canReadOperators.value) void inventory.operators.load()
   extensionFocus.value = { type: 'resource', item }
 }
 async function inspectExtension(item: Extension) {
@@ -483,6 +489,7 @@ function goNamespace(ns: string): void {
 
 // 懒加载：进「资源明细」tab 才拉（大集群上这是最重的一段）
 watch(activeTab, (tab) => {
+  if ((tab === 'admission' || tab === 'crds') && canReadOperators.value) void inventory.operators.load()
   if (tab === 'breakdown' && !breakdownLoaded.value) void loadBreakdown()
 })
 watch(clusterId, () => {
@@ -492,6 +499,31 @@ watch(clusterId, () => {
   if (clusterId.value) void refresh()
 })
 
+// 只传资源标识，目标集群重读清单，避免打开另一份配置里的同名 Webhook。
+async function inspectLinkedResource() {
+  const { extension, resource, configuration, uid, admissionPolicy } = route.query
+  const cluster = clusterId.value
+  if (!cluster || !permission.has(apiCodes.clusterManage) || permission.currentTenant) return
+  if (typeof admissionPolicy === 'string' && admissionPolicy) {
+    activeTab.value = 'policies'
+    return
+  }
+  if (typeof resource !== 'string' || !['crd', 'Validating', 'Mutating'].includes(String(extension))) return
+  const isCrd = extension === 'crd'
+  const list = isCrd ? inventory.crds : inventory.hooks
+  const tab = isCrd ? 'crds' : 'admission'
+  activeTab.value = tab
+  await list.load()
+  if (cluster !== clusterId.value || activeTab.value !== tab || list.failed.value) return
+  const row = isCrd ? inventory.crds.items.value.find(r => r.name === resource)
+    : inventory.hooks.items.value.find(r => r.name === resource && r.type === extension
+      && r.configuration === configuration && r.uid === uid)
+  if (!row) ElMessage.warning('关联资源已删除或已被替换，请核对当前清单')
+  else if (route.query.related === '1') showRelated(row)
+  else await inspectExtension(row)
+}
+// 详情标签页仅在基本信息加载成功后挂载。
+watch(cluster, () => { void inspectLinkedResource() }, { once: true })
 onMounted(() => {
   if (clusterId.value) void refresh()
 })
@@ -918,6 +950,8 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
         </el-tab-pane>
         <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="原生准入策略" name="policies" lazy>
           <NativeAdmissionPanel ref="policyRef" :cluster-id="clusterId"
+            :initial-policy="typeof route.query.admissionPolicy === 'string' ? route.query.admissionPolicy : undefined"
+            :initial-binding="typeof route.query.binding === 'string' ? route.query.binding : undefined"
             :can-manage="permission.isAdmin && permission.has(apiCodes.nativeAdmissionManage)" />
         </el-tab-pane>
         <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="自定义资源（CRD）" name="crds" lazy>
@@ -929,7 +963,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
 
     <ExtensionRelationsDrawer v-if="extensionFocus && permission.has(apiCodes.clusterManage)"
       :focus="extensionFocus" :inventory="inventory" :components="components.statuses.value"
-      @component="showComponentExtensions" @inspect="inspectExtension" @close="extensionFocus = undefined" />
+      @component="showComponentExtensions" @operator="showOperator" @inspect="inspectExtension" @close="extensionFocus = undefined" />
 
     <!-- 异常 Pod 明细弹窗 -->
     <el-dialog v-model="podDialogVisible" :title="`异常 Pod · ${podDialogReason}`" width="900px">

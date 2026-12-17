@@ -41,6 +41,23 @@ class GlobalExceptionHandlerTest {
                 .contains("servicemonitors");
     }
 
+    @Test
+    void admissionRejectionsPreserveTheCauseWithoutSuggestingRbacChanges() {
+        for (String detail : new String[]{
+                "pods \"api\" is forbidden: exceeded quota: team, requested: pods=1",
+                "pods \"api\" is forbidden: violates PodSecurity \"restricted:latest\"",
+                "admission webhook \"policy.example.com\" denied the request: untrusted image",
+                "ValidatingAdmissionPolicy 'check' with binding 'prod' denied request: missing label"
+        }) {
+            var status = new StatusBuilder().withMessage(detail).build();
+            var response = handler.handleKubernetesClientException(
+                    new KubernetesClientException("Failure executing: POST", 403, status));
+
+            assertThat(response.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+            assertThat(response.getMsg()).contains(detail).doesNotContain("RBAC", "Failure executing");
+        }
+    }
+
     /**
      * 非 403 也要把集群的原话交回去。
      *

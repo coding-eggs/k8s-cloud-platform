@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { extensionComponents, relatedReasons, controllerHint, extensionIssue } from '../extensionRelations.ts'
+import { extensionComponents, extensionOperators, operatorStatus, relatedReasons, controllerHint, extensionIssue } from '../extensionRelations.ts'
 
 const component = {
   code: 'sample', name: 'Sample', extensionGroups: ['demo.io', 'operator.demo.io'],
@@ -47,4 +47,53 @@ test('never correlate redacted URL origins or label paused hooks healthy', () =>
   assert.equal(relatedReasons({ ...hook, rules: [], target: crd.conversionTarget }, crd).length, 1)
   assert.equal(extensionIssue({ ...hook, paused: true }), true)
   assert.equal(extensionIssue({ ...crd, conversionStatus: 'MISSING_SERVICE' }), true)
+})
+
+const operator = {
+  code: 'demo', name: 'Demo', chartBacked: false, operatorInstalled: false, operatorReady: false,
+  operatorResources: { ...release, requiredCrds: [crd.name], releaseState: 'MISSING' },
+}
+
+test('middleware exact release matches both CRDs and hooks, with missing release warnings', () => {
+  for (const row of [crd, hook]) {
+    const [match] = extensionOperators({ ...row, ...release }, [operator])
+    assert.equal(match.owner, true)
+    assert.match(match.warning, /卸载残留/)
+    const [foreign] = extensionOperators({ ...row, ...release, releaseNamespace: 'other' }, [operator])
+    assert.equal(foreign.owner, false)
+    assert.equal(foreign.warning, '')
+    const [duplicate] = extensionOperators({ ...row, ...release }, [operator, operator])
+    assert.equal(duplicate.owner, false)
+  }
+})
+
+test('unannotated required CRDs are possible external installs, sibling CRDs are only related', () => {
+  const [match] = extensionOperators(crd, [operator])
+  assert.equal(match.owner, false)
+  assert.equal(match.required, true)
+  assert.match(match.warning, /外部安装/)
+  assert.equal(extensionOperators({ ...crd, managedBy: 'another' }, [operator])[0].warning, '')
+  assert.equal(extensionOperators({ ...crd, name: 'others.demo.io' }, [operator])[0].warning, '')
+  assert.equal(extensionOperators(crd, [{ ...operator, chartBacked: true }]).length, 0)
+  assert.equal(extensionOperators(crd, [{ ...operator, operatorResources: undefined }]).length, 0)
+})
+
+test('callback ownership and rule group never assign Webhook ownership', () => {
+  const [match] = extensionOperators({ ...hook, rules: [], serviceSource: release }, [operator])
+  assert.equal(match.owner, false)
+  assert.match(match.warning, /回调 Service/)
+  const [ruleOnly] = extensionOperators(hook, [operator])
+  assert.equal(ruleOnly.owner, false)
+  assert.equal(ruleOnly.warning, '')
+  assert.equal(extensionOperators({ ...hook, rules: [{ ...rule, apiGroups: ['*'] }] }, [operator]).length, 0)
+})
+
+test('unknown status and an unhealthy existing release are not evidence of removal', () => {
+  for (const releaseState of ['UNKNOWN', 'PRESENT']) {
+    const op = { ...operator, operatorInstalled: releaseState === 'PRESENT',
+      operatorResources: { ...operator.operatorResources, releaseState } }
+    assert.equal(operatorStatus(op), op.operatorInstalled ? '异常' : '发布状态未知')
+    assert.equal(extensionOperators({ ...hook, ...release }, [op])[0].warning, '')
+    assert.equal(extensionOperators(crd, [op])[0].warning, '')
+  }
 })

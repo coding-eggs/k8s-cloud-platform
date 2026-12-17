@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useClusterExtensions, type ClusterExtensions } from '@/composables/useClusterExtensions'
-import { extensionComponents, releaseKey, controllerHint } from '@/utils/extensionRelations'
+import { extensionComponents, extensionOperators, releaseKey, controllerHint } from '@/utils/extensionRelations'
 import { clusterApi } from '@/api'
 import type { ClusterCrd, CrdInstance, CrdInstancePage, K8sComponentStatus } from '@/types'
 import { fmtDate } from '@/utils/format'
@@ -27,15 +27,18 @@ const pageSize = 20
 function describe(item: ClusterCrd) {
   const release = releaseKey(item)
   const component = extensionComponents(item, props.components).find(link => link.owner)?.component
-  const source = component?.name || item.component || item.releaseName || item.managedBy || item.owner || '未标注'
+  const links = extensionOperators(item, inventory.operators.items.value)
+  const owner = links.find(link => link.owner)?.operator
+  const hint = links.filter(link => !link.owner).map(link => link.operator.name + ' Operator').join('、')
+  const source = component?.name || (owner && owner.name + ' Operator') || item.component || item.releaseName || item.managedBy || item.owner || '未标注'
   const status = item.conversionStatus
   const conversion = status ? webhookStatuses[status] : undefined
   const category = status && webhookCategory({ status })
-  const warnings = []
+  const warnings = links.map(link => link.warning).filter(Boolean)
   if (item.state !== 'ESTABLISHED') warnings.push(states[item.state])
   if (category === 'issue') warnings.push('转换 Webhook ' + conversion?.[0])
   if (component?.state === 'NOT_INSTALLED') warnings.push('对应组件未探测到，请核实是否为卸载残留')
-  return { ...item, release, source, conversion, category, warning: warnings.join('。') }
+  return { ...item, release, source, hint, conversion, category, warning: warnings.join('。') }
 }
 type Row = ReturnType<typeof describe>
 const rows = computed(() => definitions.value.map(describe).sort((a, b) =>
@@ -45,7 +48,7 @@ const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return rows.value.filter(row => (!scope.value || row.scope === scope.value)
     && (!issuesOnly.value || row.warning)
-    && (!q || [row.name, row.group, row.kind, row.source, row.release, row.owner, row.conversionTarget]
+    && (!q || [row.name, row.group, row.kind, row.source, row.hint, row.release, row.owner, row.conversionTarget]
       .join(' ').toLowerCase().includes(q)))
 })
 const visible = computed(() => filtered.value.slice((current.value - 1) * pageSize, current.value * pageSize))
@@ -80,6 +83,7 @@ function close() {
 function refresh() {
   close()
   current.value = 1
+  inventory.operators.refreshIfUsed()
   return inventory.crds.load(true)
 }
 function openLinked(item: ClusterCrd) {
@@ -112,6 +116,9 @@ async function loadPage(direction: 'first' | 'next' | 'prev' = 'first') {
     if (id === pageSeq) instanceLoading.value = false
   }
 }
+watch(() => inventory.operators.items.value, () => {
+  if (selected.value) selected.value = describe(selected.value)
+})
 function open(row: Row) {
   close()
   selected.value = row
@@ -176,6 +183,7 @@ defineExpose({ refresh, openLinked })
         <el-table-column label="组件 / 来源" min-width="155">
           <template #default="{ row }">
             <div>{{ row.source }}</div>
+            <div v-if="row.hint" class="hint">关联 · {{ row.hint }}</div>
             <el-button link type="primary" @click="related(row)">关联资源</el-button>
           </template>
         </el-table-column>

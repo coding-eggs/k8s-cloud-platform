@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { clusterApi } from '@/api'
 import type { AdmissionWebhook, WebhookChange, WebhookPreview } from '@/types'
+import { webhookTypeLabels } from '@/utils/webhookStatus'
 import YamlBlock from '@/components/YamlBlock.vue'
 
 const props = defineProps<{ clusterId: string; row: AdmissionWebhook; canManage: boolean }>()
@@ -113,7 +114,7 @@ async function submit() {
           <template v-else>回调异常时，Fail 会拒绝请求，Ignore 会跳过此条目。超时过长可能拖慢资源操作。</template>
         </template>
       </el-alert>
-      <p>配置 {{ row.configuration }} · {{ row.target }}</p>
+      <p>{{ webhookTypeLabels[row.type] }} · {{ row.configuration }} · {{ row.target }}</p>
       <p class="scope">{{ impact }}<br />{{ scope }}</p>
       <p class="hint">组件或 Operator 可能自动覆盖手工修改。当前策略为 {{ row.failurePolicy }}，超时 {{ row.timeoutSeconds }} 秒。</p>
       <div v-if="action === 'UPDATE'" class="settings">

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { clusterApi } from '@/api'
 import type { NativeEntry, NativeInventory, NativeKind } from '@/types'
+import NativeAdmissionGuide from './NativeAdmissionGuide.vue'
 import NativeAdmissionEditor from './NativeAdmissionEditor.vue'
 
-const props = defineProps<{ clusterId: string; canManage: boolean }>()
+const props = defineProps<{ clusterId: string; canManage: boolean; initialPolicy?: string; initialBinding?: string }>()
 const inventory = ref<NativeInventory>()
 const loading = ref(false)
 const failed = ref(false)
@@ -44,6 +46,16 @@ function showBindings(row: NativeEntry) {
   query.value = ''
   policyFilter.value = row.name
 }
+let followLink = true
+function openLinkedPolicy(data: NativeInventory) {
+  if (!followLink || !props.initialPolicy || !data.supported) return
+  followLink = false
+  bindingTab.value = !!props.initialBinding
+  selected.value = props.initialBinding
+    ? data.bindings.find(b => b.name === props.initialBinding && b.spec.policyName === props.initialPolicy)
+    : data.policies.find(p => p.name === props.initialPolicy)
+  if (!selected.value) ElMessage.warning('当前未找到与报错信息一致的策略或绑定，请核对清单')
+}
 let sequence = 0
 async function refresh() {
   const id = ++sequence
@@ -55,7 +67,10 @@ async function refresh() {
   if (!props.clusterId) return
   try {
     const result = await clusterApi.nativeAdmission(props.clusterId)
-    if (id === sequence) inventory.value = result
+    if (id === sequence) {
+      inventory.value = result
+      openLinkedPolicy(result)
+    }
   } catch {
     if (id === sequence) failed.value = true
   } finally {
@@ -88,7 +103,10 @@ defineExpose({ refresh })
     <el-alert v-if="failed" type="error" :closable="false" title="读取失败，请检查集群连接及 RBAC 权限后刷新" />
     <el-empty v-else-if="inventory && !inventory.supported" description="集群未提供原生准入策略和绑定的 v1 API" />
     <template v-else-if="inventory">
-      <p>API Server 在集群内执行 CEL 规则。绑定决定适用范围和校验失败时的动作，建议先用 Warn 和 Audit 观察。</p>
+      <div class="policy-intro">
+        <p>API Server 在集群内执行 CEL 规则。绑定决定适用范围和校验失败时的动作，建议先用 Warn 和 Audit 观察。</p>
+        <NativeAdmissionGuide />
+      </div>
       <el-table :key="String(bindingTab)" :data="rows" row-key="uid" :empty-text="query ? '没有匹配的资源' : bindingTab ? '暂无绑定' : '暂无原生准入策略'">
         <el-table-column :label="bindingTab ? '绑定名称' : '策略名称'" min-width="210">
           <template #default="{ row }">
@@ -157,6 +175,8 @@ defineExpose({ refresh })
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .toolbar .el-input { width: min(100%, 300px); }
 .toolbar .el-button { margin: 0; }
+.policy-intro { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 16px 0 12px; }
+.policy-intro p { margin: 0; line-height: 1.6; }
 .hint, p { color: var(--el-text-color-secondary); font-size: 13px; }
 .hint { margin-top: 4px; }
 .el-tag + .el-tag { margin-left: 5px; }

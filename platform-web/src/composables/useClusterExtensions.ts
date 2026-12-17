@@ -1,6 +1,6 @@
 import { ref, shallowRef, watch } from 'vue'
-import { clusterApi } from '@/api'
-import type { AdmissionWebhook, ClusterCrd } from '@/types'
+import { clusterApi, middlewareApi } from '@/api'
+import type { AdmissionWebhook, ClusterCrd, MiddlewareCatalogItem } from '@/types'
 import { webhookCategory } from '@/utils/webhookStatus'
 
 // 集群详情页面内复用清单。打开关联视图才加载缺少的清单，切集群丢弃旧请求。
@@ -50,7 +50,11 @@ export function useClusterExtensions(clusterId: () => string) {
       || a.configuration.localeCompare(b.configuration) || a.name.localeCompare(b.name))
   })
   const crds = inventory<ClusterCrd>(clusterId, id => clusterApi.crds(id))
-  return { hooks, crds }
+  const operators = inventory<MiddlewareCatalogItem>(clusterId, async id => {
+    const rows = await middlewareApi.catalog(id)
+    return rows.filter(row => !row.chartBacked)
+  })
+  return { hooks, crds, operators }
 }
 
 export type ClusterExtensions = ReturnType<typeof useClusterExtensions>

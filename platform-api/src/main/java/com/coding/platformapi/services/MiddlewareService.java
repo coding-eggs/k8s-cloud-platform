@@ -136,6 +136,10 @@ public class MiddlewareService {
     // ==================== 目录 ====================
 
     public List<MiddlewareCatalogItemDTO> catalog(String clusterId, String tenantId) {
+        return catalog(clusterId, tenantId, false);
+    }
+
+    public List<MiddlewareCatalogItemDTO> catalog(String clusterId, String tenantId, boolean includeResources) {
         requireCluster(clusterId);
         // Operator 状态要逐个 Operator 查 helm release + CRD + 工作负载，列表/商店卡片都会打到它：
         // 用 Redis 缓存一个短 TTL（安装完成后最多旧 30s，比每次进页面查 6 遍值）
@@ -158,6 +162,7 @@ public class MiddlewareService {
                     .toList());
             dto.setVersions(item.versions());
             stats.stream().filter(s -> item.code().equals(s.getCode())).findFirst().ifPresent(s -> {
+                if (includeResources && !dto.isChartBacked()) dto.setOperatorResources(s.getOperatorResources());
                 dto.setOperatorInstalled(s.isInstalled());
                 dto.setOperatorReady(s.isReady());
                 dto.setChartVersion(s.getChartVersion());

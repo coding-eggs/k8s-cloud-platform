@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, toRaw, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useClusterExtensions, type ClusterExtensions } from '@/composables/useClusterExtensions'
-import { extensionComponents, controllerHint, releaseKey } from '@/utils/extensionRelations'
+import { extensionComponents, extensionOperators, controllerHint, releaseKey } from '@/utils/extensionRelations'
 import type { AdmissionWebhook, K8sComponentStatus } from '@/types'
-import { webhookStatuses as statuses, webhookCategory as category } from '@/utils/webhookStatus'
+import { webhookStatuses as statuses, webhookCategory as category, webhookTypeLabels } from '@/utils/webhookStatus'
 import { fmtDate } from '@/utils/format'
 import WebhookMaintenance from './WebhookMaintenance.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -19,16 +19,24 @@ const props = defineProps<{
 const emit = defineEmits<{ related: [row: AdmissionWebhook]; namespace: [name: string] }>()
 const inventory = props.inventory ?? useClusterExtensions(() => props.clusterId)
 const { items: hooks, loading: pending, failed } = inventory.hooks
+const operatorLinks = computed(() => new Map(hooks.value.map(row => [toRaw(row),
+  extensionOperators(row, inventory.operators.items.value)])))
+function operatorHint(row: AdmissionWebhook) {
+  return operatorLinks.value.get(toRaw(row))?.filter(link => !link.owner).map(link => link.operator.name + ' Operator').join('、')
+}
+function operatorWarning(row: AdmissionWebhook) {
+  return operatorLinks.value.get(toRaw(row))?.find(link => link.warning)?.warning
+}
 function origin(row: AdmissionWebhook) {
   if (row.protectedHook) return '平台 GPU 准入'
   const linked = extensionComponents(row, props.components ?? []).find(m => m.owner)
-  return linked?.component.name || row.component || row.releaseName || row.managedBy || '未标注'
+  const owner = operatorLinks.value.get(toRaw(row))?.find(link => link.owner)?.operator
+  return linked?.component.name || (owner && owner.name + ' Operator') || row.component || row.releaseName || row.managedBy || '未标注'
 }
 const selected = ref<AdmissionWebhook>()
 const search = ref('')
 const kind = ref('')
 const state = ref('')
-const types = { Validating: '校验', Mutating: '变更' }
 function resources(row: AdmissionWebhook) {
   return [...new Set(row.rules.flatMap(rule => rule.resources))].join('、') || '无匹配规则'
 }
@@ -38,13 +46,14 @@ const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return hooks.value.filter(row => (!kind.value || kind.value === row.type)
     && (!state.value || (state.value === 'paused' ? row.paused : state.value === category(row)))
-    && (!q || [row.name, row.configuration, row.target, row.managedBy, row.owner, row.gpuNamespace, origin(row), row.releaseName,
+    && (!q || [row.name, webhookTypeLabels[row.type], row.configuration, row.target, row.managedBy, row.owner, row.gpuNamespace, origin(row), operatorHint(row), operatorWarning(row), row.releaseName,
       ...row.rules.flatMap(rule => [...rule.resources, ...rule.apiGroups, ...rule.operations])]
       .join(' ').toLowerCase().includes(q)))
 })
 
 function refresh() {
   selected.value = undefined
+  inventory.operators.refreshIfUsed()
   return inventory.hooks.load(true)
 }
 function openLinked(row: AdmissionWebhook) {
@@ -66,9 +75,9 @@ defineExpose({ refresh, openLinked })
   <section v-loading="pending" class="admission">
     <div class="toolbar">
       <h3>准入 Webhook <span v-if="!failed">共 {{ hooks.length }} 条</span></h3>
-      <el-select v-model="kind" aria-label="准入类型" style="width: 126px">
+      <el-select v-model="kind" aria-label="准入类型" style="width: 178px">
         <el-option label="全部类型" value="" />
-        <el-option v-for="(text, key) in types" :key="key" :label="text" :value="key" />
+        <el-option v-for="(text, key) in webhookTypeLabels" :key="key" :label="text" :value="key" />
       </el-select>
       <el-select v-model="state" aria-label="后端状态" style="width: 144px">
         <el-option label="全部状态" value="" />
@@ -98,12 +107,14 @@ defineExpose({ refresh, openLinked })
             <div v-if="row.configuration !== row.name" class="secondary">{{ row.configuration }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="类型" width="76">
-          <template #default="{ row }: { row: AdmissionWebhook }">{{ types[row.type] }}</template>
+        <el-table-column label="类型" width="152">
+          <template #default="{ row }: { row: AdmissionWebhook }">{{ webhookTypeLabels[row.type] }}</template>
         </el-table-column>
         <el-table-column label="组件 / 来源" min-width="156">
           <template #default="{ row }">
             <div>{{ origin(row) }}</div>
+            <div v-if="operatorHint(row)" class="secondary">关联 · {{ operatorHint(row) }}</div>
+            <div v-if="operatorWarning(row)" class="operator-warning">{{ operatorWarning(row) }}</div>
             <el-button link type="primary" @click="related(row)">关联资源</el-button>
           </template>
         </el-table-column>
@@ -136,7 +147,7 @@ defineExpose({ refresh, openLinked })
           :type="category(selected) === 'issue' ? 'warning' : 'info'" show-icon :closable="false" />
         <dl>
           <dt>配置名称</dt><dd>{{ selected.configuration }}</dd>
-          <dt>类型</dt><dd>{{ types[selected.type] }} · {{ selected.type }}WebhookConfiguration</dd>
+          <dt>类型</dt><dd>{{ webhookTypeLabels[selected.type] }} · {{ selected.type }}WebhookConfiguration</dd>
           <dt>创建时间</dt><dd>{{ fmtDate(selected.createdAt) }}</dd>
           <dt>组件 / 来源</dt>
           <dd>{{ origin(selected) }} <el-button link type="primary" @click="related(selected)">关联资源</el-button></dd>
@@ -176,6 +187,7 @@ defineExpose({ refresh, openLinked })
 </template>
 
 <style scoped>
+.operator-warning { color: var(--warning); font-size: 13px; }
 .admission { min-height: 200px; }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 h3 { margin: 0 0 12px; font-size: 15px; }

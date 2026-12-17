@@ -265,7 +265,7 @@ const CANARY_TYPE: Record<string, string> = {
           </div>
 
           <h4>过程日志</h4>
-          <AppExecutionLog :app-id="appId" :release-no="detail.releaseNo" :tenant-id="tenantId" :offline="detail.type === 'OFFLINE'" />
+          <AppExecutionLog :scope="sourceApp" :app-id="appId" :release-no="detail.releaseNo" :tenant-id="tenantId" :offline="detail.type === 'OFFLINE'" />
 
           <h4>集群对象</h4>
           <div v-if="!detail.objects?.length" class="app-rel-drawer__muted">无。</div>

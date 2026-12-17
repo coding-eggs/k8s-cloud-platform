@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 应用页（设计 §8）：服务与依赖一览，待发布改动，发布入口。
  *
@@ -487,7 +488,7 @@ watch(appId, () => {
       <el-alert v-if="copyStatusFailed" title="复制来源与待办加载失败，请刷新重试" type="warning" :closable="false" />
       <AppCopyChecklist v-if="copyStatus?.sourceAppId" :key="app.id" :status="copyStatus" :app="app" :tenant-id="tenantId"
                         :editable="editable" @edit="editCopyField" @dependency="openDependencyForm" @saved="load(true)" />
-      <AppExecutionPanel
+      <AppExecutionPanel :scope="app"
         v-if="panelExecution"
         :app-id="appId"
         :tenant-id="tenantId"
@@ -560,6 +561,7 @@ watch(appId, () => {
               >
                 <span class="app-detail__issue" @click="openServiceEvents(row.key)">{{ row.podIssues[0] }}</span>
               </el-tooltip>
+              <AdmissionFailure compact v-for="(issue, i) in row.podIssues" :key="i" :scope="app" :message="issue" :context="row.key" />
             </template>
           </el-table-column>
           <el-table-column label="待发布" min-width="140">
@@ -655,7 +657,7 @@ watch(appId, () => {
           />
         </el-tab-pane>
         <el-tab-pane label="事件" name="events" lazy>
-          <AppEventsPanel
+          <AppEventsPanel :scope="app"
             v-model:service-key="eventsServiceKey"
             :app-id="appId"
             :tenant-id="tenantId"
@@ -669,7 +671,7 @@ watch(appId, () => {
         :application="app" :release-no="timelineNo" :tenant-id="tenantId" @close="timelineNo = null" />
     </template>
 
-    <AppReleaseDialog
+    <AppReleaseDialog :scope="app"
       v-model="releaseVisible"
       :app-id="appId"
       :tenant-id="tenantId"

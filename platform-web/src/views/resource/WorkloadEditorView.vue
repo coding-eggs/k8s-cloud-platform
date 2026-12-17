@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { admissionError } from '@/utils/admissionDiagnosis'
 import { workloadApi, calicoApi, namespaceApi, clusterApi, gatewayApi, secretApi } from '@/api'
 import type {
   Affinity,
@@ -751,11 +753,14 @@ const formVisible = computed(() => !editing.value || detailState.value === 'load
 // ---------- 提交：本地校验 → 归一化 → 组装 body ----------
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 
+const submitFailure = ref('')
+watch(() => [state.clusterId, state.tenantId, state.namespace, form.name, form.kind], () => { submitFailure.value = '' })
 const saving = ref(false)
 
 async function submit(): Promise<void> {
   if (!ready.value || saving.value) return
 
+  submitFailure.value = ''
   // 1) name RFC1123
   const name = form.name.trim()
   if (!name || !RFC1123_RE.test(name)) {
@@ -842,8 +847,8 @@ async function submit(): Promise<void> {
   }, staticIpAllowed.value)
 
   saving.value = true
+  const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
   try {
-    const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
     if (editing.value) {
       await workloadApi.update(editing.value, ctx2, body)
       ElMessage.success('保存成功')
@@ -852,8 +857,9 @@ async function submit(): Promise<void> {
       ElMessage.success('创建成功')
     }
     router.push('/resources/workloads')
-  } catch {
-    /* 拦截器已提示 */
+  } catch (e) {
+    if (ctx2.clusterId === state.clusterId && ctx2.tenantId === state.tenantId && body.namespace === state.namespace
+        && name === form.name.trim()) submitFailure.value = admissionError(e)
   } finally {
     saving.value = false
   }
@@ -1220,6 +1226,7 @@ const contextDesc = computed(() => {
             </el-card>
           </div>
 
+          <AdmissionFailure :scope="state" :message="submitFailure" :context="'提交工作负载 · ' + form.name" />
           <!-- 操作 -->
           <div class="form-actions">
             <el-button @click="goBack">取消 / 返回</el-button>

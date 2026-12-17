@@ -86,6 +86,11 @@ class MiddlewareOperatorInstallerTest {
 
         assertThat(status.isInstalled()).isTrue();
         assertThat(status.isReady()).isTrue();
+        var resources = status.getOperatorResources();
+        assertThat(resources.releaseName()).isEqualTo("platform-middleware-kafka");
+        assertThat(resources.releaseNamespace()).isEqualTo(MiddlewareOperatorCatalog.NAMESPACE);
+        assertThat(resources.requiredCrds()).contains("kafkas.kafka.strimzi.io");
+        assertThat(resources.releaseState().name()).isEqualTo("PRESENT");
     }
 
     @Test
@@ -98,6 +103,15 @@ class MiddlewareOperatorInstallerTest {
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();
         assertThat(status.getMessage()).contains("尚未安装");
+    }
+
+    @Test
+    void failedHelmProbeIsNotEvidenceOfUninstall() {
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "context deadline exceeded"));
+        var status = installer.status("c1", "redis");
+        assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("UNKNOWN");
+        assertThat(status.getMessage()).doesNotContain("尚未安装");
     }
 
     @Test
@@ -116,6 +130,7 @@ class MiddlewareOperatorInstallerTest {
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "release: not found"));
 
         var status = installer.status("c1", "elasticsearch");
+        assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("MISSING");
 
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();

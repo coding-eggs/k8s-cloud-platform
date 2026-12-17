@@ -55,7 +55,7 @@ const tabLoading = ref(false)
 const statLoading = ref(false)
 const loadError = ref(false)
 
-const activeTab = ref(route.query.tab === 'quota' ? 'quota' : 'overview')
+const activeTab = ref(route.query.tab === 'quota' || route.query.tab === 'limitrange' ? route.query.tab : 'overview')
 const quotaLoaded = ref(false)
 const statLoaded = ref(false)
 const statError = ref(false)

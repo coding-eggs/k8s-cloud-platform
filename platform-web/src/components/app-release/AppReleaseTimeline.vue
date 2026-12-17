@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { computed, ref, watch } from 'vue'
 import { alertApi, applicationApi, appReleaseApi } from '@/api'
 import { canListAlerts } from '@/apiCodes'
@@ -125,6 +126,8 @@ function logTarget(object?: Entry['object']) {
           <small><time>{{ apiDate(r.at) }}</time> · {{ r.source }}</small>
           <strong>{{ r.title }}</strong>
           <span v-if="r.message" :class="{ 'release-note': r.source === '发布' }">{{ r.message }}</span>
+          <AdmissionFailure v-if="r.incident && (r.source === '执行日志' || r.source === '集群事件')"
+            :scope="application" :message="r.message" :context="r.title" />
           <router-link v-if="logTarget(r.object)" :to="logTarget(r.object)!">查看事发日志</router-link>
         </li>
       </ol>

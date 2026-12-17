@@ -8,7 +8,9 @@ public class MiddlewareOperatorStatusDTO {
 
     private String code;
 
-    /** CRD 或 release 任一侧存在即视为已装过 */
+    private MiddlewareOperatorResources operatorResources;
+
+    /** 仅平台对应的 Helm 发布存在时视为已安装 */
     private boolean installed;
 
     /** CRD 齐全且 Operator Deployment 就绪 */

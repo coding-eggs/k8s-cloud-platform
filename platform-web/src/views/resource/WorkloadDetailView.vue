@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { isManaged, managedReason } from '@/utils/managedResource'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -442,6 +443,7 @@ const contextDesc = computed(() => {
       <aside class="col col-side">
         <section class="panel info-card">
           <h3 class="info-title">基本信息</h3>
+          <AdmissionFailure :scope="ctxParams" :message="detail.statusReason" :context="detail.name" />
           <div class="info-name">{{ detail.name }} </div>
           <div class="info-rows">
             <div class="info-row">

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
@@ -159,6 +160,18 @@ class MiddlewareServiceTest {
         assertThat(saved.getValue().getStatus()).isEqualTo("FAILED");
         // 失败即软删：否则失败后重试会在列表里多出一条幽灵实例
         assertThat(saved.getValue().getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    void onlyAdminCatalogIncludesOperatorReferences() {
+        var redis = status("redis", true, true);
+        redis.setOperatorResources(new MiddlewareOperatorResources("ops", "redis-op", List.of("redis.example.com"),
+                MiddlewareOperatorResources.ReleaseState.PRESENT));
+        when(client.operatorStatus(any())).thenReturn(List.of(redis));
+        when(instances.selectByCluster("c1", null)).thenReturn(List.of());
+        assertThat(service.catalog("c1", null, true)).anyMatch(i -> i.getCode().equals("redis")
+                && redis.getOperatorResources().equals(i.getOperatorResources()));
+        assertThat(service.catalog("c1", "tenant")).allMatch(i -> i.getOperatorResources() == null);
     }
 
     @Test

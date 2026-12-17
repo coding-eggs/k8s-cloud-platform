@@ -81,6 +81,7 @@ export const apiCodes = {
   applicationWrite: 'tenant:application:write',
   applicationRead: 'tenant:application:read',
   /** 中间件写（删除实例 / 账号增删改 / 删除 ES 索引；V2026_11_06_3）—— 成员只读，不持有 */
+  middlewareRead: 'tenant:middleware:read',
   middlewareWrite: 'tenant:middleware:write',
   /** 工作负载写（编辑/伸缩/暂停/ambient 开关共享该动词码）—— ambient 开关与 pause 同挂此码 */
   workloadUpdate: 'tenant:workload:update',
