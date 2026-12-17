@@ -134,7 +134,7 @@ public class WorkloadGpuService {
         // scheduling preferences never become admission requirements.
         if (!hasText(id)) throw new IllegalArgumentException("请选择本命名空间已获批的整卡规格；整卡池须具备独立标签");
         var row = view.rows().stream().filter(r -> id.equals(r.specId()) && approved(view,r)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("规格未获批、生效状态未知或整卡节点池缺少可区分的标签：" + id));
+                .orElseThrow(() -> new IllegalArgumentException("规格未获批、生效状态未知或节点标签无法区分整卡规格：" + id));
         for (var c : containers(pod)) {
             var resources = c.getResources();
             if (resources == null) continue;

@@ -69,7 +69,7 @@ public class GpuQuotaAdmissionService {
                     for (var id : amounts.keySet()) {
                         if (approved.stream().noneMatch(row -> id.equals(row.specId())
                                 && Objects.equals(row.resourceKey(),rules.resourceKeys().get(id))
-                                && Set.copyOf(row.selectors()).equals(Set.copyOf(rules.selectors(id)))))
+                                && rules.matchesSelectors(id,row.selectors())))
                             throw denied("规格未获批或节点映射已变化：" + id);
                     }
                     return amounts;

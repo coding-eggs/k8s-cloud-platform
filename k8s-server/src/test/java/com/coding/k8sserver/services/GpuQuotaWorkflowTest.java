@@ -215,4 +215,46 @@ class GpuQuotaWorkflowTest {
             quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",Map.of("requests."+key,2L)));
         }
     }
+
+    @Test void namedPoolsDoNotConstrainNewGrantsOrInvalidateEarlierSnapshots() {
+        String pool = "platform.node-restriction.kubernetes.io/gpu-pool";
+        var node = client.nodes().list().getItems().getFirst();
+        node.getMetadata().getLabels().put(pool,"east");
+        var other = new NodeBuilder(node).editMetadata().withName("n2").addToLabels(pool,"west").endMetadata().build();
+        when(client.nodes().list()).thenReturn(new NodeListBuilder().withItems(node,other).build());
+        var rules = GpuQuotaRules.observe(client);
+        var merged = GpuQuotaManagement.merge(List.of(),change(Map.of(id,1L),List.of()),rules,true);
+        assertThat(merged.getFirst().selectors()).containsExactly(selector);
+        var snapshot = new HashMap<>(selector);
+        snapshot.put(pool,"previous");
+        var old = new GpuQuotaLedger.Rule(id,key,List.of(snapshot),1,"ADMISSION");
+        var policy = new GpuQuotaPolicy();
+        policy.setClusterId("c");
+        policy.setNamespaceName("ns");
+        policy.setNamespaceUid("nsuid");
+        policy.setRevision(1);
+        policy.setDesiredJson(tools.jackson.databind.json.JsonMapper.builder().build()
+                .writeValueAsString(Map.of("nativeGuard",false,"rows",List.of(old))));
+        when(policies.lock("c","ns")).thenReturn(policy);
+        when(policies.managed()).thenReturn(List.of(policy));
+        when(webhook.verified("c","ns","nsuid")).thenReturn(true);
+        var management = new GpuQuotaManagement(clients,ledger,policies,webhook,
+                new TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
+        try (var quota = mockStatic(GpuNativeQuota.class)) {
+            management.retry();
+            quota.verify(() -> GpuNativeQuota.apply(client,"ns","nsuid",Map.of("requests."+key,1L)));
+        }
+        doAnswer(invocation -> {
+            Function<List<GpuQuotaLedger.Rule>,Map<String,Long>> resolve = invocation.getArgument(7);
+            assertThat(resolve.apply(List.of(old))).containsExactlyEntriesOf(Map.of(id,1L));
+            var incompatible = new HashMap<>(snapshot);
+            incompatible.put("nvidia.com/gpu.sharing-strategy","time-slicing");
+            assertThatThrownBy(() -> resolve.apply(List.of(new GpuQuotaLedger.Rule(id,key,List.of(incompatible),1,"ADMISSION"))))
+                    .hasMessageContaining("映射已变化");
+            return null;
+        }).when(ledger).reserve(eq("c"),eq("ns"),eq("nsuid"),eq("review-uid"),eq("worker-ab123"),eq("pod-uid"),anyBoolean(),any());
+        var admission = new GpuQuotaAdmissionService(clients,ledger);
+        assertThat(admission.admit("c",review(pod().build(),"CREATE")).getAllowed()).isTrue();
+        verify(ledger).reserve(eq("c"),eq("ns"),eq("nsuid"),eq("review-uid"),eq("worker-ab123"),eq("pod-uid"),eq(false),any());
+    }
 }

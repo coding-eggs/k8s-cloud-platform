@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 public final class GpuQuotaRules {
     public static final String SPEC_LABEL = "platform.io/gpu-spec";
     public static final String GENERIC = "nvidia.com/gpu";
+    private static final String POOL = "platform.node-restriction.kubernetes.io/gpu-pool";
     private static final String SINGLE = "platform.node-restriction.kubernetes.io/gpu-single-spec";
     private static final Pattern PRODUCT_MEMORY = Pattern.compile("(?:^|[-_ ])([0-9]{1,3})GB(?=$|[-_ ])",Pattern.CASE_INSENSITIVE);
     private record Supply(NodeDTO node, String id, String key, Map<String,String> selector) {}
@@ -85,12 +86,27 @@ public final class GpuQuotaRules {
         var resource = entry.getValue();
         if (resource.getCapacity() == null || resource.getCapacity() < 1 || resource.getAllocatable() == null
                 || resource.getAllocatable() > resource.getCapacity()) return null;
-        var selector = new TreeMap<>(gpu.getSelector());
+        var selector = hardwareSelector(gpu.getSelector());
         if (resource.getCapacity() > 1) {
             if (!"true".equals(node.getLabels().get(SINGLE))) return null;
             selector.put(SINGLE,"true");
         }
         return new Supply(node, gpu.getSpecId(),entry.getKey(),Map.copyOf(selector));
+    }
+
+    // 仅处理平台生成的规格选择器。用户提交的 nodeSelector 和亲和条件仍须原样匹配。
+    private static Map<String,String> hardwareSelector(Map<String,String> selector) {
+        var hardware = new TreeMap<>(selector);
+        hardware.remove(POOL);
+        return hardware;
+    }
+
+    /** 兼容历史授权里按池展开的重复分支，其他调度约束仍须一致。 */
+    public boolean matchesSelectors(String specId, List<Map<String,String>> saved) {
+        if (saved == null || saved.isEmpty() || !supplies.containsKey(specId)) return false;
+        var normalized = new HashSet<Map<String,String>>();
+        for (var selector : saved) normalized.add(hardwareSelector(selector));
+        return normalized.equals(Set.copyOf(selectors(specId)));
     }
 
     private static boolean consistentMemory(NodeGpuDTO gpu) {

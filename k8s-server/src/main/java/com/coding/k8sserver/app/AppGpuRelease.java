@@ -160,6 +160,6 @@ public class AppGpuRelease {
     }
 
     private static IllegalArgumentException changed(Row row) {
-        return new IllegalArgumentException("当前整卡池标签与已渲染的 GPU 节点约束冲突，请重新发布：" + row.specId());
+        return new IllegalArgumentException("当前整卡规格标签与已渲染的 GPU 节点约束冲突，请重新发布：" + row.specId());
     }
 }

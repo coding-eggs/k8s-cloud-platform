@@ -35,7 +35,7 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs) {
             boolean overlaps = nodes.stream().anyMatch(other -> other.getLabels() != null
                     && other.getLabels().entrySet().containsAll(g.getSelector().entrySet())
                     && (!supportedRuntime(other) || other.getGpu() == null || !g.getSpecId().equals(other.getGpu().getSpecId())));
-            if (overlaps) g.getReasons().add("规格选择器同时命中其他模式或规格，请配置可区分的整卡池标签");
+            if (overlaps) g.getReasons().add("规格选择器同时命中其他模式或规格，请核对整卡模式和显存标签");
             else groups.computeIfAbsent(g.getSpecId(), unused -> new ArrayList<>()).add(n);
         }
         List<Spec> specs = new ArrayList<>();

@@ -41,6 +41,23 @@ test('selecting an exhausted SKU preserves its identity and intersects every poo
   assert.deepEqual(roundTrip.annotations, { description: 'owned' })
 })
 
+test('reopening a managed template removes old automatic pool terms while preserving explicit placement', () => {
+  const p = template()
+  const pool = 'platform.node-restriction.kubernetes.io/gpu-pool'
+  const hardware = { 'nvidia.com/gpu.product': 'NVIDIA-GeForce-RTX-4090', 'nvidia.com/gpu.sharing-strategy': 'none' }
+  p.spec.nodeSelector = { [pool]: 'east' }
+  applyGpuPlacement(p, { ...base, selectors: [{ ...hardware, [pool]: 'east' }] })
+  assert.equal(openGpuPlacement(p), key)
+  applyGpuPlacement(p, { ...base, selectors: [hardware] })
+  assert.deepEqual(p.spec.nodeSelector, { [pool]: 'east' })
+  const branches = p.spec.affinity!.nodeAffinity!.required!.nodeSelectorTerms
+  assert.equal(branches.length, terms.length)
+  for (const branch of branches) {
+    assert.equal(branch.matchExpressions?.some(e => e.key === pool), false)
+    assert.equal(branch.matchExpressions?.some(e => e.key === 'nvidia.com/gpu.product'), true)
+  }
+})
+
 test('independent key switch and clear preserve CPU, custom resources and explicit request equality', () => {
   const p = template()
   changeGpuKey(p, key, 'vendor.io/a100')

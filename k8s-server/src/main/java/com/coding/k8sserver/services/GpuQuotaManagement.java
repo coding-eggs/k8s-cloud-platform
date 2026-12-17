@@ -121,7 +121,7 @@ public class GpuQuotaManagement {
         for (var row : desired) {
             if (!Objects.equals(modes.get(row.specId()),row.mode())
                     || !Objects.equals(rules.resourceKeys().get(row.specId()),row.resourceKey())
-                    || !Set.copyOf(row.selectors()).equals(Set.copyOf(rules.selectors(row.specId()))))
+                    || !rules.matchesSelectors(row.specId(),row.selectors()))
                 throw invalid("节点映射或准入能力已变化，请重新确认规格：" + row.specId());
         }
     }

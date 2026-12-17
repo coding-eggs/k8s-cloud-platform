@@ -20,7 +20,7 @@ function permits(expression: NodeSelectorRequirement, value: string): boolean {
 
 function intersectTerms(template: PodTemplate, selectors: Record<string, string>[]): NodeSelectorTerm[] {
   if (!selectors?.length || selectors.some(selector => !Object.keys(selector).length))
-    throw new Error('无法唯一限定整卡节点池，请补齐整卡模式和规格标签')
+    throw new Error('无法唯一确定整卡规格，请补齐整卡模式和规格标签')
   const fixed = template.spec.nodeSelector ?? {}
   const affinity = template.spec.affinity?.nodeAffinity?.required
   const original = affinity?.nodeSelectorTerms ?? []
@@ -39,7 +39,7 @@ function intersectTerms(template: PodTemplate, selectors: Record<string, string>
         ...extra.map(([key, value]) => ({ key, operator: 'In', values: [value] }))] })
     }
   }
-  if (!terms.length) throw new Error('已有节点选择器或必需节点亲和性与整卡池标签冲突，请调整调度条件')
+  if (!terms.length) throw new Error('已有节点选择器或必需节点亲和性与整卡规格标签冲突，请调整调度条件')
   return terms
 }
 

@@ -36,7 +36,7 @@ class GpuQuotaRulesTest {
                 .withNewResources().addToLimits(key, new Quantity("1")).endResources().endContainer().endSpec().build();
     }
 
-    @Test void twoPoolsOfTheSameSkuShareOneBalanceAndMemoryVariantsRemainSeparate() {
+    @Test void keepsSpecIdentityAcrossPools() {
         var first = node("a","RTX-4090",KEY,1);
         var second = node("b","RTX-4090",KEY,1);
         var small = node("c","A100-40GB",KEY,1);
@@ -50,7 +50,15 @@ class GpuQuotaRulesTest {
         }
         var rules = GpuQuotaRules.from(List.of(first,second,small,large));
         assertThat(rules.classify(pod(first,KEY))).isEqualTo(rules.classify(pod(second,KEY)));
-        assertThat(rules.selectors("RTX-4090")).hasSize(2);
+        var hardware = Map.of(PRODUCT, "RTX-4090", "nvidia.com/gpu.sharing-strategy", "none");
+        assertThat(rules.selectors("RTX-4090")).containsExactly(hardware);
+        var job = pod(first,KEY);
+        job.getSpec().setNodeSelector(hardware);
+        rules.checkBinding(job, "a", "system:kube-scheduler");
+        rules.checkBinding(job, "b", "system:kube-scheduler");
+        // Explicit placement remains a restriction even when the hardware is interchangeable.
+        assertThatThrownBy(() -> rules.checkBinding(pod(first,KEY), "b", "system:kube-scheduler"))
+                .hasMessageContaining("目标节点");
         assertThat(rules.classify(pod(small,KEY))).containsOnlyKeys("A100-40GB");
         assertThat(rules.classify(pod(large,KEY))).containsOnlyKeys("A100-80GB");
     }
@@ -148,5 +156,18 @@ class GpuQuotaRulesTest {
         assertThat(rules.classify(pod)).containsEntry("4090",1L);
         pod.getSpec().getContainers().getFirst().getResources().getLimits().put("devices.example/new",new Quantity("1"));
         assertThatThrownBy(() -> rules.classify(pod)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void poolAloneCannotProveWholeCardIsolation() {
+        var whole = node("a","RTX-4090",KEY,1);
+        var unknown = node("b","RTX-4090",KEY,1);
+        for (var n : List.of(whole,unknown)) {
+            var labels = new HashMap<>(n.getLabels());
+            labels.put("platform.node-restriction.kubernetes.io/gpu-pool",n.getName());
+            n.setLabels(labels);
+            n.getGpu().setSelector(labels);
+        }
+        unknown.getGpu().setMode("UNKNOWN");
+        assertThat(GpuQuotaRules.from(List.of(whole,unknown)).selectors("RTX-4090")).isEmpty();
     }
 }

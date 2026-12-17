@@ -73,7 +73,7 @@ final class NodeGpuInventory {
                     && !product.toLowerCase(Locale.ROOT).contains("mixed")) {
                 gpu.setSpecId(slug.endsWith("-" + gb + "gb") ? slug : slug + "-" + gb + "gb");
                 gpu.getSelector().put(GPU + ".product", product);
-                for (String key : new String[]{GPU + ".sharing-strategy", BASE + "mode", BASE + "memory-gb", BASE + "pool"}) {
+                for (String key : new String[]{GPU + ".sharing-strategy", BASE + "mode", BASE + "memory-gb"}) {
                     if (labels.containsKey(key)) gpu.getSelector().put(key, labels.get(key));
                 }
             }

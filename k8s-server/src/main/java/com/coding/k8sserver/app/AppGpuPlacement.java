@@ -4,7 +4,7 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import java.util.*;
 
-/** Intersect user placement with all the approved pools. Each generated term proves the complete pool selector. */
+/** 保留用户调度条件，每个必选分支都要能确定获批的整卡规格。 */
 final class AppGpuPlacement {
     private AppGpuPlacement() {}
     static final String REQUIRED = "requiredDuringSchedulingIgnoredDuringExecution";
@@ -20,19 +20,19 @@ final class AppGpuPlacement {
         var required = map(node.get(REQUIRED));
         List<?> terms = required.isEmpty() ? List.of(Map.of()) : list(required.get("nodeSelectorTerms"));
         List<Map<String,Object>> merged = new ArrayList<>();
-        var pools = row.selectors().stream().map(TreeMap::new).distinct()
+        var selectors = row.selectors().stream().map(TreeMap::new).distinct()
                 .sorted(Comparator.comparing(Map::toString)).toList();
         for (var term : terms) {
             var user = map(term);
             if (!required.isEmpty() && list(user.get("matchExpressions")).isEmpty()
                     && list(user.get("matchFields")).isEmpty()) continue;
-            for (var pool : pools) {
-                if (pool.isEmpty() || pool.entrySet().stream().anyMatch(e -> selector.containsKey(e.getKey())
+            for (var hardware : selectors) {
+                if (hardware.isEmpty() || hardware.entrySet().stream().anyMatch(e -> selector.containsKey(e.getKey())
                         && !e.getValue().equals(selector.get(e.getKey())))) continue;
                 var expressions = new ArrayList<>(list(user.get("matchExpressions")));
-                if (expressions.stream().anyMatch(e -> conflicts(map(e), pool))) continue;
+                if (expressions.stream().anyMatch(e -> conflicts(map(e), hardware))) continue;
                 List<Object> combined = new ArrayList<>(expressions);
-                pool.forEach((key, value) -> {
+                hardware.forEach((key, value) -> {
                     var requirement = Map.of("key", key, "operator", "In", "values", List.of(value));
                     if (!combined.contains(requirement)) combined.add(requirement);
                 });
@@ -47,8 +47,8 @@ final class AppGpuPlacement {
         workload.put("affinity", affinity);
     }
 
-    private static boolean conflicts(Map<String,Object> exp, Map<String,String> pool) {
-        String value = pool.get(exp.get("key"));
+    private static boolean conflicts(Map<String,Object> exp, Map<String,String> hardware) {
+        String value = hardware.get(exp.get("key"));
         if (value == null) return false;
         var values = list(exp.get("values"));
         return switch (String.valueOf(exp.get("operator"))) {
