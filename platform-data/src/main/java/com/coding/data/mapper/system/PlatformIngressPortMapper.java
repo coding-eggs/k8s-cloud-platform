@@ -59,4 +59,7 @@ public interface PlatformIngressPortMapper {
     int releaseService(@Param("appId") String appId, @Param("serviceKey") String serviceKey, @Param("now") Date now);
 
     int releaseApp(@Param("appId") String appId, @Param("now") Date now);
+
+    int claimGpuSync(@Param("target") String target, @Param("owner") String owner);
+    int releaseGpuSync(@Param("target") String target, @Param("owner") String owner);
 }

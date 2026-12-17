@@ -202,4 +202,14 @@ class GpuAdmissionPorts {
         if (ports.deleteGpuMember(b.cluster(), b.id()) != 1)
             throw new IllegalStateException("共享入口成员已变化，请重试");
     }
+
+    // 远端 dry-run 可能长时间阻塞。仅在获取、续约和释放时更新成员行。
+    void claimSync(String cluster, String owner) {
+        if (ports.claimGpuSync(cluster, owner) != 1)
+            throw new IllegalStateException("该集群正在同步或登记已变化，请稍后刷新");
+    }
+
+    void releaseSync(String cluster, String owner) {
+        ports.releaseGpuSync(cluster, owner);
+    }
 }

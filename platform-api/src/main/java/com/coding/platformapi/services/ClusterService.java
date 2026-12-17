@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.GpuAdmissionDTO;
 import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -623,5 +624,19 @@ public class ClusterService {
     private K8sCluster sanitize(K8sCluster cluster) {
         cluster.setKubeconfig(null);
         return cluster;
+    }
+
+    public GpuAdmissionDTO.Entry gpuEntry() {
+        return adminClient.gpuEntry();
+    }
+
+    public GpuAdmissionDTO.Inspection gpuInspection(GpuAdmissionDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.gpuInspection(query);
+    }
+
+    public GpuAdmissionDTO.Sync syncGpuAdmission(GpuAdmissionDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.syncGpuAdmission(query);
     }
 }

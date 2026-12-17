@@ -425,4 +425,57 @@ class GpuAdmissionGatewayTest {
             assertThatThrownBy(() -> real.verify(b,target,GpuAdmissionRoute.newBinding())).hasMessageContaining("已变化");
         }
     }
+
+    @Test void syncsLatestPortAfterReconnect() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture();
+             var registration = mockStatic(GpuQuotaWebhookRegistration.class)) {
+            var b = setup(mgmt, business);
+            member(b);
+            // Another replica finished moving the shared listener, but this webhook still has the original port.
+            hooks(business,"https://ackcp.cloud:" + (PORT - 2) + "/admission/gpu/" + PATH);
+            gateway.reconcile();
+            registration.verify(() -> GpuQuotaWebhookRegistration.moveEndpoint(eq(business.client), any(),
+                    argThat(cfg -> cfg.getUrl().equals("https://ackcp.cloud:" + PORT + "/admission/gpu/" + PATH))));
+        }
+    }
+
+    @Test void reportsAllClustersAgainstPublishedIngress() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
+            var b = setup(mgmt,business);
+            var row = member(b);
+            var service = new GpuAdmissionOverview(ports,routes,gateway,mock(),clients,settings);
+            assertThat(service.entry().port()).isEqualTo(PORT);
+            assertThat(service.inspect(ID).hooks()).singleElement().satisfies(h -> assertThat(h.state()).isEqualTo("MISSING"));
+            var config = settings.gatewayConfig("ackcp.cloud", PORT - 2, PATH);
+            var hook = GpuQuotaWebhookRegistration.desired("movie","uid1",config);
+            hook.getMetadata().setUid("config-uid");
+            var actual = GpuAdmissionOverview.describe(hook,true,true);
+            assertThat(actual.namespace()).isEqualTo("movie");
+            assertThat(actual.uid()).isEqualTo("config-uid");
+            assertThat(actual.port()).isEqualTo(PORT - 2);
+            assertThat(actual.toString()).doesNotContain(PATH);
+            hook.getWebhooks().getFirst().setFailurePolicy("Ignore");
+            assertThat(GpuAdmissionOverview.describe(hook,true,true).state()).isEqualTo("INVALID");
+            business.forbid(WEBHOOKS);
+            assertThat(service.inspect(ID).error()).isNotBlank();
+            when(ports.published(b)).thenReturn(null);
+            assertThat(service.entry().port()).isNull();
+            verify(ports,never()).remember(any(),any(),anyBoolean());
+        }
+    }
+
+    @Test void manualSyncReleasesLeaseOnFailureAndReadsLatestPort() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture();
+             var registration = mockStatic(GpuQuotaWebhookRegistration.class)) {
+            var b = setup(mgmt,business);
+            member(b);
+            business.forbid(WEBHOOKS);
+            assertThatThrownBy(() -> gateway.sync(ID)).isInstanceOf(RuntimeException.class);
+            verify(ports).releaseSync(eq(ID),anyString());
+            hooks(business,"https://ackcp.cloud:" + (PORT-1) + "/admission/gpu/" + PATH);
+            assertThat(gateway.sync(ID).verified()).hasSize(1);
+            registration.verify(() -> GpuQuotaWebhookRegistration.moveEndpoint(eq(business.client),any(),any()));
+            verify(ports,times(2)).releaseSync(eq(ID),anyString());
+        }
+    }
 }

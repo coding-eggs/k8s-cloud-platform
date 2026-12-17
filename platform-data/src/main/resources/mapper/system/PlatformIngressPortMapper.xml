@@ -37,6 +37,14 @@
   <select id="lockGpuMembers" resultType="string" flushCache="true">
     select target_id from platform_gpu_admission_member order by target_id for update
   </select>
+  <update id="claimGpuSync">
+    update platform_gpu_admission_member set sync_owner=#{owner}, sync_until=timestampadd(second,120,current_timestamp(3))
+    where target_id=#{target} and (sync_until is null or sync_until &lt;= now() or sync_owner=#{owner})
+  </update>
+  <update id="releaseGpuSync">
+    update platform_gpu_admission_member set sync_owner=null, sync_until=null
+    where target_id=#{target} and sync_owner=#{owner}
+  </update>
   <update id="moveGpuIngress">
     update platform_gpu_admission_member set ingress_id = #{newId}, node_port = #{port}, sync_state = #{state}
     where ingress_id = #{oldId}

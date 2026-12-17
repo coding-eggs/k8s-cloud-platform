@@ -46,4 +46,7 @@ public interface GpuQuotaPolicyMapper {
 
     @Select("SELECT * FROM platform_gpu_quota_policy WHERE revision>0 ORDER BY cluster_id,namespace_name")
     List<GpuQuotaPolicy> managed();
+
+    @Select("SELECT * FROM platform_gpu_quota_policy WHERE cluster_id=#{cluster} AND revision>0 ORDER BY namespace_name")
+    List<GpuQuotaPolicy> forCluster(@Param("cluster") String cluster);
 }

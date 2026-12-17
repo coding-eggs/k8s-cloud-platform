@@ -202,7 +202,7 @@ public class GpuQuotaWebhookRegistration {
         return desired(namespace, uid, endpoint);
     }
 
-    private static ValidatingWebhookConfiguration desired(String namespace, String uid, WebhookClientConfig endpoint) {
+    static ValidatingWebhookConfiguration desired(String namespace, String uid, WebhookClientConfig endpoint) {
         if (namespace == null || namespace.length() > 63 || !namespace.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?"))
             throw new IllegalArgumentException("无效的命名空间名称");
         return new ValidatingWebhookConfigurationBuilder()

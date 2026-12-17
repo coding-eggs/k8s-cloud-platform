@@ -12,7 +12,7 @@ class GpuQuotaAccessTest {
     @Test void unregisteredClusterCannotReadApplyOrEnable() {
         var access = mock(ResourceAccessResolver.class);
         var management = mock(GpuQuotaManagement.class);
-        var controller = new GpuQuotaController(access,management);
+        var controller = new GpuQuotaController(access,management,mock());
         var change = new Change("other","ns","uid",0L,null,null);
         doThrow(new IllegalStateException("denied")).when(access).assertClusterAccess("other");
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);

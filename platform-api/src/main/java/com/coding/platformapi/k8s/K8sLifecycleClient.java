@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.GpuAdmissionDTO;
 import com.coding.common.models.k8s.dto.CrdDTO;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
@@ -188,5 +189,20 @@ public class K8sLifecycleClient {
     /**租户 K8s 侧批量清理（k8s-server 内部 best-effort + 清租户 client 缓存） */
     public void cleanupTenant(AdminCleanupRequest req) {
         gateway.exchange(HttpMethod.POST, "/tenant/cleanup", null, req, gateway.responseType(Void.class));
+    }
+
+    public GpuAdmissionDTO.Entry gpuEntry() {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/entry", null, null,
+                gateway.responseType(GpuAdmissionDTO.Entry.class));
+    }
+
+    public GpuAdmissionDTO.Inspection gpuInspection(GpuAdmissionDTO.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/inspect", null, query,
+                gateway.responseType(GpuAdmissionDTO.Inspection.class));
+    }
+
+    public GpuAdmissionDTO.Sync syncGpuAdmission(GpuAdmissionDTO.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/sync", null, query,
+                gateway.responseType(GpuAdmissionDTO.Sync.class));
     }
 }

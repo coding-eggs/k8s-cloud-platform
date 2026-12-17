@@ -178,6 +178,11 @@ public class GpuQuotaManagement {
         });
     }
 
+    static boolean requiresAdmission(GpuQuotaPolicy policy) {
+        var plan = stored(policy);
+        return !plan.nativeGuard() || plan.rows().stream().anyMatch(row -> "ADMISSION".equals(row.mode()));
+    }
+
     private static Plan stored(GpuQuotaPolicy policy) {
         return JSON.readValue(policy.getDesiredJson(),Plan.class);
     }

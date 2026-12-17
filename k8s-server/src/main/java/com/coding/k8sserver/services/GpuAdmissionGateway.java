@@ -1,5 +1,8 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.GpuAdmissionDTO.Sync;
+import java.util.ArrayList;
+import java.util.UUID;
 import com.coding.common.security.ControlPlaneScheduling;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.system.GpuAdmissionMember;
@@ -124,7 +127,8 @@ public class GpuAdmissionGateway {
         cache.remove(b.cluster());
         GpuAdmissionPorts.verify(b);
         var target = routes.target(b);
-        String binding = recoverBinding(hooks, moving ? 0 : b.port());
+        String binding = moving ? routes.currentBinding(b) : null;
+        if (binding == null) binding = recoverBinding(hooks, moving ? 0 : b.port());
         if (binding == null) binding = routes.currentBinding(b);
         if (binding == null) binding = newBinding();
         var desired = settings.gatewayConfig(target.tls().hostname(), b.port(), binding);
@@ -227,34 +231,69 @@ public class GpuAdmissionGateway {
         var previous = ports.binding(members.getFirst(), members.getFirst().getTargetId());
         if (refreshIngress(previous, members)) members = ports.active();
         for (var row : members) {
-            String cluster = row.getTargetId();
             try {
-                var b = ports.binding(row, cluster);
-                boolean moving = "PENDING".equals(row.getSyncState());
-                // 业务集群离线时也要把管理集群的旧路由从已释放的监听上移走。
-                if (moving && settings.useGateway(cluster)) {
-                    ports.withLock(b, () -> {
-                        String path = routes.currentBinding(b);
-                        if (path != null && !ports.missing(b) && b.samePort(ports.published(b))) {
-                            network.ensure(b.client(), SHARED_POLICY, b.port(), ports.allowed(b, false));
-                            routes.ensure(b, routes.target(b), path);
-                        }
-                    });
-                }
-                var hooks = hooks(cluster);
-                if (hooks.isEmpty()) {
-                    cleanupIfUnused(cluster);
-                } else if (settings.useGateway(cluster) && !"MISSING".equals(row.getSyncState())) {
-                    ports.remember(b, sources(cluster), false);
-                    var config = ports.withLockedMembers(b, () -> ensure(b, hooks, moving));
-                    // 远端 dry-run 可能多次重试，不占用共享成员锁。写入由资源版本和端口条件保护。
-                    if (moving) moveWebhooks(b, hooks, config);
-                }
+                syncTarget(row, false);
             } catch (RuntimeException e) {
-                cache.remove(cluster);
-                log.warn("GPU 回调入口未同步，集群 {}，请核对控制面、Calico 和 Istio，原因类型 {}", cluster, e.getClass().getSimpleName());
+                cache.remove(row.getTargetId());
+                log.warn("GPU 回调入口未同步，集群 {}，原因类型 {}", row.getTargetId(), e.getClass().getSimpleName());
             }
         }
+    }
+
+    Sync sync(String cluster) {
+        var members = ports.active();
+        var row = member(members, cluster);
+        if (!settings.useGateway(cluster)) throw new IllegalStateException("直连模式不支持网关同步");
+        if (refreshIngress(ports.binding(row, cluster), members)) row = member(ports.active(), cluster);
+        return syncTarget(row, true);
+    }
+
+    private static GpuAdmissionMember member(List<GpuAdmissionMember> rows, String cluster) {
+        return rows.stream().filter(m -> cluster.equals(m.getTargetId())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("未登记 GPU 准入"));
+    }
+
+    private Sync syncTarget(GpuAdmissionMember row, boolean manual) {
+        String cluster = row.getTargetId();
+        String owner = UUID.randomUUID().toString();
+        ports.claimSync(cluster, owner);
+        try {
+            row = member(ports.active(), cluster);
+            var b = ports.binding(row, cluster);
+            boolean moving = "PENDING".equals(row.getSyncState());
+            if (moving && settings.useGateway(cluster)) {
+                // 目标集群离线时也要将共享入口上的路由迁往新监听。
+                ports.withLock(b, () -> {
+                    String path = routes.currentBinding(b);
+                    if (path != null && !ports.missing(b) && b.samePort(ports.published(b))) {
+                        network.ensure(b.client(), SHARED_POLICY, b.port(), ports.allowed(b, false));
+                        routes.ensure(b, routes.target(b), path);
+                    }
+                });
+            }
+            var hooks = hooks(cluster);
+            if (hooks.isEmpty()) {
+                if (!manual) cleanupIfUnused(cluster);
+                else throw new IllegalStateException("找不到托管的 GPU 准入规则");
+            } else if (settings.useGateway(cluster) && !"MISSING".equals(row.getSyncState())) {
+                if (!b.samePort(ports.published(b))) throw new IllegalStateException("入口已变化");
+                boolean stale = hooks.stream().anyMatch(h -> wrongPort(h, b.port()));
+                ports.remember(b, sources(cluster), false);
+                var config = ports.withLockedMembers(b, () -> ensure(b, hooks, moving || stale));
+                if (moving || stale || manual) return moveWebhooks(b, hooks, config, owner, moving);
+            } else if (manual) throw new IllegalStateException("当前无法确认入口");
+            return new Sync(List.of(), List.of());
+        } finally {
+            ports.releaseSync(cluster, owner);
+        }
+    }
+
+    private static boolean wrongPort(ValidatingWebhookConfiguration hook, int port) {
+        if (hook.getWebhooks().size() != 1 || hook.getWebhooks().getFirst().getClientConfig() == null) return false;
+        String url = hook.getWebhooks().getFirst().getClientConfig().getUrl();
+        if (url == null || !url.contains(PATH + "gw-")) return false;
+        try { return URI.create(url).getPort() != port; }
+        catch (IllegalArgumentException invalid) { return true; }
     }
 
     private boolean refreshIngress(Binding previous, List<GpuAdmissionMember> members) {
@@ -297,23 +336,30 @@ public class GpuAdmissionGateway {
         log.warn("GPU 准入入口不可用，已撤销旧端口 {} 的来源策略及回调路由，等待原应用恢复 HTTPS", previous.port());
     }
 
-    private void moveWebhooks(Binding b, List<ValidatingWebhookConfiguration> hooks, WebhookClientConfig next) {
+    private Sync moveWebhooks(Binding b, List<ValidatingWebhookConfiguration> hooks, WebhookClientConfig next,
+                              String owner, boolean moving) {
         var client = clients.getAdminClient(b.cluster());
-        int failures = 0;
-        boolean managed = false;
+        var ok = new ArrayList<String>();
+        var failed = new ArrayList<String>();
         for (var hook : hooks) {
-            String url = hook.getWebhooks().getFirst().getClientConfig().getUrl();
-            if (url == null || !url.contains(PATH + "gw-")) continue;
+            if (!moving && !wrongPort(hook,b.port())) continue;
+            ports.claimSync(b.cluster(), owner);
+            if (!b.samePort(ports.published(b))) throw new IllegalStateException("入口已变化，请重试");
+            var meta = hook.getMetadata();
+            String namespace = meta != null && meta.getOwnerReferences().size() == 1
+                    ? meta.getOwnerReferences().getFirst().getName() : "未知命名空间";
             try {
                 GpuQuotaWebhookRegistration.moveEndpoint(client, hook, next);
-                managed = true;
+                ok.add(namespace);
             } catch (RuntimeException e) {
-                // 不打印含回调随机路径的 API Server 错误。单个命名空间失败不阻断其他命名空间。
-                failures++;
+                failed.add(namespace + "（规则归属、地址或回调核验失败）");
             }
         }
-        if (!managed || failures != 0) throw new IllegalStateException("仍有 GPU 准入地址未通过迁移核验");
-        ports.complete(b);
+        if (!b.samePort(ports.published(b))) throw new IllegalStateException("入口已变化，请重试");
+        ports.claimSync(b.cluster(), owner);
+        if (failed.isEmpty() && !ok.isEmpty() && moving) ports.complete(b);
+        if (!failed.isEmpty()) log.warn("GPU 回调核验失败，集群 {}，命名空间 {}", b.cluster(), failed);
+        return new Sync(ok, failed);
     }
 
     String policy() { return network.name(SHARED_POLICY); }
