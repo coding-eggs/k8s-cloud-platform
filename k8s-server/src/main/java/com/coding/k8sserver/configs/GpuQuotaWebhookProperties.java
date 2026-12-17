@@ -20,6 +20,7 @@ import java.util.Map;
 @Setter
 public class GpuQuotaWebhookProperties {
     /** Public CA for the API server to verify the HTTPS endpoint. */
+    private int policyMaxAgeSeconds = 180;
     private String caBundle = "";
     private String caFile = "";
     private String baseUrl = "";

@@ -27,7 +27,7 @@
   </sql>
 
   <select id="activeGpuAdmissions" resultType="com.coding.data.models.system.GpuAdmissionMember">
-    select target_id as targetId, source_ips as sourceIps, ingress_id as ingressId,
+    select target_id as targetId, revoking, source_ips as sourceIps, ingress_id as ingressId,
            management_id as managementId, node_port as port, namespace, app_id as appId,
            service_key as serviceKey, backend_service as backendService, sync_state as syncState
     from platform_gpu_admission_member order by target_id
@@ -36,6 +36,20 @@
   <!-- 串行化的是 GPU 入口维护，应用不需要持有此锁。 -->
   <select id="lockGpuMembers" resultType="string" flushCache="true">
     select target_id from platform_gpu_admission_member order by target_id for update
+  </select>
+  <update id="markGpuPolicy">
+    update platform_gpu_admission_member
+    set policy_checked_at=case when #{valid} and revoking=0 and sync_state!='MISSING'
+        then current_timestamp(3) else null end where ingress_id=#{id}
+  </update>
+  <update id="revokeGpuMember">
+    update platform_gpu_admission_member set revoking=1, policy_checked_at=null
+    where target_id=#{target} and ingress_id=#{id}
+  </update>
+  <select id="gpuPolicyCurrent" resultType="boolean" useCache="false" flushCache="true">
+    select count(*) from platform_gpu_admission_member
+    where target_id=#{target} and ingress_id=#{id} and node_port=#{port} and revoking=0
+      and sync_state!='MISSING' and policy_checked_at &gt; timestampadd(second,0-#{seconds},current_timestamp(3))
   </select>
   <update id="claimGpuSync">
     update platform_gpu_admission_member set sync_owner=#{owner}, sync_until=timestampadd(second,120,current_timestamp(3))
@@ -46,7 +60,7 @@
     where target_id=#{target} and sync_owner=#{owner}
   </update>
   <update id="moveGpuIngress">
-    update platform_gpu_admission_member set ingress_id = #{newId}, node_port = #{port}, sync_state = #{state}
+    update platform_gpu_admission_member set ingress_id = #{newId}, node_port = #{port}, sync_state = #{state}, policy_checked_at = null
     where ingress_id = #{oldId}
   </update>
   <update id="completeGpuMove">

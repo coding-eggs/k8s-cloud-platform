@@ -136,10 +136,11 @@ class GpuAdmissionPortsTest {
     @Test void membershipChangesUseApplicationRowLockAndNeverReleaseOrMutateTheAppPort() {
         var b = published();
         when(rows.insertGpuMember(eq(CLUSTER), eq(b.id()), anyString())).thenReturn(1);
-        ports.remember(b, Set.of("192.0.2.15","192.0.2.14"), true);
+        ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.15","192.0.2.14"), true));
         verify(rows).insertGpuMember(CLUSTER, 20001L, "192.0.2.14,192.0.2.15");
         when(rows.activeGpuAdmissions()).thenReturn(List.of(member(CLUSTER, "192.0.2.14,192.0.2.15")));
-        ports.remember(b, Set.of("192.0.2.22"), false);
+        when(rows.updateGpuSources(eq(CLUSTER),eq(b.id()),anyString())).thenReturn(1);
+        ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.22"), false));
         verify(rows).updateGpuSources(CLUSTER, 20001L, "192.0.2.22");
         when(rows.deleteGpuMember(CLUSTER, 20001L)).thenReturn(1);
         ports.withLock(b, () -> ports.forget(b));
@@ -165,7 +166,7 @@ class GpuAdmissionPortsTest {
 
     @Test void invalidSourceDoesNotPoisonTheSharedSnapshot() {
         var b = published();
-        assertThatThrownBy(() -> ports.remember(b, Set.of("127.0.0.1"), true))
+        assertThatThrownBy(() -> ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("127.0.0.1"), true)))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(rows, never()).insertGpuMember(any(), anyLong(), any());
         verify(rows, never()).updateGpuSources(any(), anyLong(), any());
@@ -193,7 +194,7 @@ class GpuAdmissionPortsTest {
             case "foreign" -> row.setOwnerKind("MIDDLEWARE");
         }
         when(rows.lockGpuIngress(b.id())).thenReturn(row);
-        assertThatThrownBy(() -> ports.remember(b, Set.of("192.0.2.31"), true)).hasMessageContaining("已变化");
+        assertThatThrownBy(() -> ports.withPolicyLock(b, () -> ports.saveSources(b, CLUSTER, Set.of("192.0.2.31"), true))).hasMessageContaining("已变化");
         verify(rows, never()).insertGpuMember(any(),anyLong(),any());
     }
 

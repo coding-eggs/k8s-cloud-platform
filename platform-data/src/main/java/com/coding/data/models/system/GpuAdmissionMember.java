@@ -15,4 +15,5 @@ public class GpuAdmissionMember {
     private String serviceKey;
     private String backendService;
     private String syncState;
+    private boolean revoking;
 }

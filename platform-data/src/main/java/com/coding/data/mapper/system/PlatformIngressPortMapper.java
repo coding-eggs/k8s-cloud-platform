@@ -62,4 +62,9 @@ public interface PlatformIngressPortMapper {
 
     int claimGpuSync(@Param("target") String target, @Param("owner") String owner);
     int releaseGpuSync(@Param("target") String target, @Param("owner") String owner);
+
+    int markGpuPolicy(@Param("id") long id, @Param("valid") boolean valid);
+    int revokeGpuMember(@Param("target") String target, @Param("id") long id);
+    boolean gpuPolicyCurrent(@Param("target") String target, @Param("id") long id,
+                             @Param("port") int port, @Param("seconds") int seconds);
 }

@@ -80,8 +80,10 @@ class GpuAdmissionGatewayTest {
             return null;
         }).when(ports).withLock(eq(b), any());
         when(ports.withLockedMembers(any(), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
+        when(ports.policyCurrent(eq(ID),anyLong(),anyInt())).thenReturn(true);
+        doAnswer(call -> { call.<Runnable>getArgument(1).run(); return null; }).when(ports).withPolicyLock(any(),any());
         var saved = new AtomicReference<>(Set.of(CONTROL));
-        doAnswer(call -> { saved.set(call.getArgument(1)); return null; }).when(ports).remember(eq(b), any(), anyBoolean());
+        doAnswer(call -> { saved.set(call.getArgument(2)); return null; }).when(ports).saveSources(eq(b), anyString(), any(), anyBoolean());
         when(ports.allowed(b, false)).thenAnswer(call -> saved.get());
         when(ports.allowed(b, true)).thenReturn(Set.of());
         when(routes.currentBinding(b)).thenReturn(PATH);
@@ -105,6 +107,7 @@ class GpuAdmissionGatewayTest {
         var row = new GpuAdmissionMember();
         row.setManagementId(initial.management());
         row.setTargetId(ID);
+        row.setSourceIps(CONTROL);
         row.setSyncState("ACTIVE");
         when(ports.active()).thenReturn(List.of(row));
         var current = new AtomicReference<>(initial);
@@ -236,7 +239,7 @@ class GpuAdmissionGatewayTest {
             gateway.install(ID, cfg -> {});
             verify(policy).ensure(mgmt.client, "shared", PORT, allowed);
             assertThat(gateway.allows(MARKER, PATH, PEER)).isTrue();
-            verify(policy).verify(mgmt.client, "shared", PORT, allowed);
+            verify(policy,never()).verify(any(),any(),anyInt(),any());
             nodes(business, List.of(node("master", CONTROL, CONTROL, "198.51.100.8")));
             gateway.install(ID, cfg -> {});
             verify(policy).ensure(mgmt.client, "shared", PORT, Set.of(CONTROL, "198.51.100.8"));
@@ -262,6 +265,7 @@ class GpuAdmissionGatewayTest {
             var row = new GpuAdmissionMember();
             row.setManagementId(b.management());
             row.setTargetId(ID);
+            row.setSourceIps(CONTROL);
             when(ports.active()).thenReturn(List.of(row));
             hooks(business,"https://ackcp.cloud:" + PORT + "/admission/gpu/" + PATH);
             endpoints(business, "default", "192.0.2.15");
@@ -302,7 +306,7 @@ class GpuAdmissionGatewayTest {
             assertThat(gateway.allows(MARKER, GpuAdmissionRoute.newBinding(), PEER)).isFalse();
             http.addHeader(GpuAdmissionRoute.HEADER, MARKER);
             assertThat(sources.verifiedCluster(PATH, PEER, http)).isNull();
-            verify(policy).verify(mgmt.client, "shared", PORT, Set.of(CONTROL));
+            verify(ports).policyCurrent(ID,8L,PORT);
             verify(policy,never()).ensure(any(),any(),anyInt(),any());
         }
     }
@@ -310,8 +314,9 @@ class GpuAdmissionGatewayTest {
     @Test void existingEntryWithDriftedPolicyOrAnotherClusterIdentityIsRejected() throws Exception {
         try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
             setup(mgmt,business);
-            doThrow(new IllegalStateException("策略已变化")).when(policy).verify(any(),any(),anyInt(),any());
-            assertThatThrownBy(() -> gateway.allows(MARKER, PATH, PEER)).hasMessageContaining("策略已变化");
+            assertThat(gateway.allows(MARKER, PATH, PEER)).isTrue();
+            when(ports.policyCurrent(eq(ID),anyLong(),anyInt())).thenReturn(false);
+            assertThat(gateway.allows(MARKER, PATH, PEER)).isFalse();
             assertThat(gateway.allows("other." + PATH, PATH, PEER)).isFalse();
             verify(routes,never()).ensure(any(),any(),any());
         }
@@ -362,6 +367,8 @@ class GpuAdmissionGatewayTest {
                     members.remove(call.<String>getArgument(0)) == null ? 0 : 1);
             var tx = mock(PlatformTransactionManager.class);
             when(tx.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
+            when(mapper.claimGpuSync(anyString(),anyString())).thenReturn(1);
+            when(mapper.gpuPolicyCurrent(anyString(),anyLong(),anyInt(),anyInt())).thenReturn(true);
             var shared = new GpuAdmissionPorts(clusters, mapper, clients, settings, tx);
             when(routes.target(any())).thenReturn(target);
             var system = new GpuAdmissionGateway(clients,clusters,shared,routes,policy,settings);
@@ -460,7 +467,7 @@ class GpuAdmissionGatewayTest {
             assertThat(service.inspect(ID).error()).isNotBlank();
             when(ports.published(b)).thenReturn(null);
             assertThat(service.entry().port()).isNull();
-            verify(ports,never()).remember(any(),any(),anyBoolean());
+            verify(ports,never()).saveSources(any(),anyString(),any(),anyBoolean());
         }
     }
 
@@ -476,6 +483,27 @@ class GpuAdmissionGatewayTest {
             assertThat(gateway.sync(ID).verified()).hasSize(1);
             registration.verify(() -> GpuQuotaWebhookRegistration.moveEndpoint(eq(business.client),any(),any()));
             verify(ports,times(2)).releaseSync(eq(ID),anyString());
+        }
+    }
+    @Test void callbackUsesFreshPolicyCheckWithoutCalicoReads() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
+            setup(mgmt, business);
+            assertThat(gateway.allows(MARKER, PATH, PEER)).isTrue();
+            verifyNoInteractions(policy);
+            verify(ports, never()).allowed(any(),anyBoolean());
+        }
+    }
+    @Test void failedAdditionPreservesConfirmedMembers() throws Exception {
+        try (var mgmt = new KubernetesApiFixture(); var business = new KubernetesApiFixture()) {
+            var b = setup(mgmt,business);
+            member(b);
+            hooks(business,"https://ackcp.cloud:" + PORT + "/admission/gpu/" + PATH);
+            nodes(business,List.of(node("master",CONTROL,"192.0.2.15","")));
+            doThrow(new IllegalStateException("Calico unavailable")).when(policy).ensure(any(),any(),anyInt(),any());
+            gateway.reconcile();
+            verify(policy).verify(mgmt.client,"shared",PORT,Set.of(CONTROL));
+            verify(ports).markPolicy(b,true);
+            assertThat(ports.allowed(b,false)).containsExactly(CONTROL);
         }
     }
 }

@@ -149,11 +149,8 @@ class GpuAdmissionPorts {
             throw new IllegalStateException("应用 HTTPS 端口已变化，请检查 k8s-server 发布状态");
     }
 
-    /** 探针会从另一线程或副本回调，注册前必须提交成员和地址快照。 */
-    void remember(Binding b, Set<String> sources, boolean create) {
-        // 入库前使用与 Calico 相同的地址校验，避免某个集群的异常 IP 破坏其他集群的策略。
-        GpuAdmissionNetworkPolicy.spec(b.port(), sources);
-        String ips = String.join(",", new TreeSet<>(sources));
+    // 在同一成员锁下核对入口、更新网络策略并保存确认结果。事务结束后才允许触发回调探针。
+    void withPolicyLock(Binding b, Runnable action) {
         separate.executeWithoutResult(status -> {
             ports.lockGpuMembers();
             lock(b);
@@ -161,14 +158,28 @@ class GpuAdmissionPorts {
             requireSameIngress(b, members);
             if (members.stream().anyMatch(m -> "MISSING".equals(m.getSyncState())))
                 throw new IllegalStateException("原应用 HTTPS 入口正在恢复，请等待后台同步后重试");
-            var member = members.stream().filter(m -> b.cluster().equals(m.getTargetId())).findFirst();
-            if (member.isEmpty()) {
-                if (create && ports.insertGpuMember(b.cluster(), b.id(), ips) != 1)
-                    throw new IllegalStateException("应用 HTTPS 入口已变化，请重新探测");
-            } else if (!ips.equals(member.get().getSourceIps())) {
-                ports.updateGpuSources(b.cluster(), b.id(), ips);
-            }
+            action.run();
         });
+    }
+
+    void saveSources(Binding b, String target, Set<String> sources, boolean create) {
+        GpuAdmissionNetworkPolicy.spec(b.port(), sources);
+        String ips = String.join(",", new TreeSet<>(sources));
+        int changed = create ? ports.insertGpuMember(target, b.id(), ips) : ports.updateGpuSources(target,b.id(),ips);
+        if (changed != 1) throw new IllegalStateException("GPU 准入成员已变化，请重新核验");
+    }
+
+    void markPolicy(Binding b, boolean valid) {
+        ports.markGpuPolicy(b.id(),valid);
+    }
+
+    void revoke(Binding b) {
+        ports.revokeGpuMember(b.cluster(),b.id());
+        markPolicy(b,false);
+    }
+
+    boolean policyCurrent(String cluster, long id, int port) {
+        return ports.gpuPolicyCurrent(cluster,id,port,settings.getPolicyMaxAgeSeconds());
     }
 
     void withLock(Binding b, Runnable action) {
@@ -192,7 +203,7 @@ class GpuAdmissionPorts {
         requireSameIngress(b, members);
         var ips = new TreeSet<String>();
         for (var m : members) {
-            if (excludingTarget && b.cluster().equals(m.getTargetId())) continue;
+            if (m.isRevoking() || excludingTarget && b.cluster().equals(m.getTargetId())) continue;
             ips.addAll(List.of(m.getSourceIps().split(",", -1)));
         }
         return Set.copyOf(ips);

@@ -434,6 +434,8 @@ CREATE TABLE `platform_gpu_admission_member` (
   `service_key` varchar(64) NOT NULL,
   `backend_service` varchar(128) NOT NULL,
   `node_port` int NOT NULL COMMENT '最近一次关联的应用 HTTPS 端口',
+  `policy_checked_at` datetime(3) DEFAULT NULL COMMENT '当前入口共享策略最近核验时间',
+  `revoking` tinyint(1) NOT NULL DEFAULT 0 COMMENT '来源撤销中，禁止重新加入共享白名单',
   `sync_owner` varchar(36) DEFAULT NULL,
   `sync_until` datetime(3) DEFAULT NULL,
   `sync_state` varchar(16) NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE / MISSING / PENDING',

@@ -44,6 +44,12 @@ class GpuAdmissionSharedIngressMapperTest {
                     if (col.startsWith("`sync_")) sql.execute("alter table platform_gpu_admission_member add column " + col.trim().replaceAll(",$", ""));
                 }
             }
+            try (var file = Resources.getResourceAsStream("db/migration/V2026_12_17_3__gpu_policy_verification.sql")) {
+                String ddl = new String(file.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                for (var col : ddl.split("ADD COLUMN ")) {
+                    if (col.startsWith("`")) sql.execute("alter table platform_gpu_admission_member add column " + col.trim().replaceAll(",$", ""));
+                }
+            }
             sql.execute("insert into platform_application values ('app1','cloud','mgmt','platform-system',null,0)");
             sql.execute("""
                     insert into platform_ingress_port values (1,'mgmt',20026,'platform-system','app1',
@@ -95,6 +101,13 @@ class GpuAdmissionSharedIngressMapperTest {
             assertThat(mapper.releaseGpuSync("east","manual")).isZero();
             assertThat(mapper.releaseGpuSync("east","task")).isOne();
             assertThat(mapper.claimGpuSync("east","manual")).isOne();
+            assertThat(mapper.gpuPolicyCurrent("east",1,20026,180)).isFalse();
+            mapper.markGpuPolicy(1,true);
+            assertThat(mapper.gpuPolicyCurrent("east",1,20026,180)).isTrue();
+            assertThat(mapper.gpuPolicyCurrent("east",1,20026,0)).isFalse();
+            mapper.revokeGpuMember("west",1);
+            mapper.markGpuPolicy(1,true);
+            assertThat(mapper.gpuPolicyCurrent("west",1,20026,180)).isFalse();
             assertThat(mapper.moveGpuIngress(1,2,20075,"PENDING")).isEqualTo(2);
             assertThat(mapper.completeGpuMove("east",1,20026)).isZero();
             assertThat(mapper.completeGpuMove("east",2,20075)).isOne();

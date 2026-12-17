@@ -2,6 +2,10 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuAdmissionDTO.Sync;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.UUID;
 import com.coding.common.security.ControlPlaneScheduling;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -44,7 +48,7 @@ public class GpuAdmissionGateway {
     private final GpuAdmissionNetworkPolicy network;
     private final GpuQuotaWebhookProperties settings;
 
-    private record Trust(String binding, String marker, Set<InetAddress> peers, long issued) {}
+    private record Trust(String binding, String marker, Set<InetAddress> peers, long ingress, int port, long issued) {}
     private final ConcurrentHashMap<String, Trust> cache = new ConcurrentHashMap<>();
 
     static Set<InetAddress> endpoints(KubernetesClient client, String namespace, String service) {
@@ -105,13 +109,13 @@ public class GpuAdmissionGateway {
         return settings.gatewayConfig(routes.target(b).tls().hostname(), b.port(), binding);
     }
 
-    /** 先登记地址，再在准入成员锁内同步共享策略和本集群路由。 */
+    /** 共享策略回读后提交成员，再同步路由和注册探针。 */
     void install(String cluster, Consumer<WebhookClientConfig> register) {
         var b = ports.preview(cluster);
         var addresses = sources(cluster);
         network.preflight(b.client());
         routes.target(b);
-        ports.remember(b, addresses, true);
+        applySources(b, Map.of(cluster, addresses), true);
         ports.withLock(b, () -> {
             var config = ensure(b, hooks(cluster), false);
             try {
@@ -137,7 +141,6 @@ public class GpuAdmissionGateway {
             if (!moving && url != null && url.contains(PATH + "gw-") && !desired.getUrl().equals(url))
                 throw new IllegalStateException("网关入口已变化，请等待后台完成准入同步后重试");
         }
-        network.ensure(b.client(), SHARED_POLICY, b.port(), ports.allowed(b, false));
         routes.ensure(b, target, binding);
         routes.verify(b, target, binding);
         return desired;
@@ -179,12 +182,12 @@ public class GpuAdmissionGateway {
             String actual = routes.currentBinding(b);
             if (!sameBinding(actual, binding)) return false;
             GpuAdmissionPorts.verify(b);
-            network.verify(b.client(), SHARED_POLICY, b.port(), ports.allowed(b, false));
             String expected = routes.verify(b, routes.target(b), actual);
-            trust = new Trust(actual, expected, peers, System.nanoTime());
+            trust = new Trust(actual, expected, peers, b.id(), b.port(), System.nanoTime());
             cache.put(cluster, trust);
         }
-        return trust.peers().contains(addr) && sameBinding(trust.binding(), binding) && sameBinding(trust.marker(), marker);
+        return trust.peers().contains(addr) && sameBinding(trust.binding(), binding) && sameBinding(trust.marker(), marker)
+                && ports.policyCurrent(cluster, trust.ingress(), trust.port());
     }
 
     static boolean sameBinding(String a, String b) {
@@ -199,12 +202,15 @@ public class GpuAdmissionGateway {
 
     void cleanupIfUnused(String cluster) {
         var b = ports.find(cluster);
-        if (b != null) ports.withLock(b, () -> {
-            if (hooks(cluster).isEmpty()) cleanup(b);
+        if (b == null) return;
+        var failure = new AtomicReference<RuntimeException>();
+        ports.withLock(b, () -> {
+            if (hooks(cluster).isEmpty()) cleanup(b, failure);
         });
+        if (failure.get() != null) throw failure.get();
     }
 
-    private void cleanup(Binding b) {
+    private void cleanup(Binding b, AtomicReference<RuntimeException> failure) {
         // 即使有人移除了 managed-by 标签，也不能删除 API Server 仍在引用的回调路由。
         var all = clients.getAdminClient(b.cluster()).admissionRegistration().v1()
                 .validatingWebhookConfigurations().list().getItems();
@@ -215,13 +221,87 @@ public class GpuAdmissionGateway {
                 throw new IllegalStateException("仍有 Webhook 引用 GPU 回调，暂不能撤销来源");
         }
         cache.remove(b.cluster());
-        routes.remove(b);
-        if (!ports.missing(b)) {
-            var remaining = ports.allowed(b, true);
-            if (remaining.isEmpty() || !b.samePort(ports.published(b))) network.remove(b.client(), SHARED_POLICY, b.port());
-            else network.ensure(b.client(), SHARED_POLICY, b.port(), remaining);
+        ports.revoke(b);
+        try {
+            routes.remove(b);
+            if (!ports.missing(b)) {
+                var remaining = ports.allowed(b, true);
+                if (remaining.isEmpty() || !b.samePort(ports.published(b))) network.remove(b.client(), SHARED_POLICY, b.port());
+                else {
+                    network.ensure(b.client(), SHARED_POLICY, b.port(), remaining);
+                    ports.markPolicy(b,true);
+                }
+            }
+        } catch (RuntimeException error) {
+            // 保留撤销标记，让其他副本及下一轮同步也排除该成员。
+            failure.set(error);
+            return;
         }
         ports.forget(b);
+    }
+
+    private void refreshSources(Binding b, List<GpuAdmissionMember> members) {
+        var updates = new HashMap<String,Set<String>>();
+        for (var row : members) {
+            if (row.isRevoking()) continue;
+            try {
+                var ips = sources(row.getTargetId());
+                GpuAdmissionNetworkPolicy.spec(b.port(),ips);
+                updates.put(row.getTargetId(),ips);
+            } catch (RuntimeException failure) {
+                log.warn("GPU 控制面来源未更新，集群 {}，原因类型 {}",row.getTargetId(),failure.getClass().getSimpleName());
+            }
+        }
+        applySources(b,updates,false);
+    }
+
+    private void applySources(Binding b, Map<String,Set<String>> discovered, boolean create) {
+        // 发现操作在锁外完成。写入时以锁内仍有效的成员为准，不能复活已撤销的来源。
+        var failure = new AtomicReference<RuntimeException>();
+        ports.withPolicyLock(b, () -> {
+            var previous = new TreeSet<String>();
+            var candidate = new TreeSet<String>();
+            var changes = new HashMap<String,Set<String>>();
+            boolean adding = create;
+            for (var member : ports.active()) {
+                String id = member.getTargetId();
+                if (id.equals(b.cluster())) {
+                    adding = false;
+                    if (create && member.isRevoking()) throw new IllegalStateException("GPU 准入正在撤销");
+                }
+                if (member.isRevoking()) continue;
+                var old = Set.of(member.getSourceIps().split(","));
+                previous.addAll(old);
+                var next = discovered.getOrDefault(id,old);
+                candidate.addAll(next);
+                if (!old.equals(next)) changes.put(id,next);
+            }
+            if (adding) candidate.addAll(discovered.get(b.cluster()));
+            if (candidate.isEmpty()) {
+                ports.markPolicy(b,false);
+                return;
+            }
+            GpuAdmissionNetworkPolicy.spec(b.port(),candidate);
+            try {
+                network.ensure(b.client(),SHARED_POLICY,b.port(),candidate);
+            } catch (RuntimeException error) {
+                boolean preserved = false;
+                if (!previous.isEmpty() && candidate.containsAll(previous) && !candidate.equals(previous)) {
+                    // 只有纯新增且原策略仍逐项匹配时，才允许原成员继续工作。
+                    try {
+                        network.verify(b.client(),SHARED_POLICY,b.port(),previous);
+                        preserved = true;
+                    } catch (RuntimeException ignored) { /* 无法确认原策略 */ }
+                }
+                ports.markPolicy(b,preserved);
+                failure.set(error);
+                return;
+            }
+            if (adding) ports.saveSources(b,b.cluster(),discovered.get(b.cluster()),true);
+            changes.forEach((id,ips) -> ports.saveSources(b,id,ips,false));
+            ports.markPolicy(b,true);
+        });
+        if (failure.get() != null) throw failure.get();
     }
 
     /** 一轮只发现一次应用入口。先在管理集群切换策略，再逐集群迁移 Webhook。 */
@@ -229,7 +309,15 @@ public class GpuAdmissionGateway {
         var members = ports.active();
         if (members.isEmpty()) return;
         var previous = ports.binding(members.getFirst(), members.getFirst().getTargetId());
-        if (refreshIngress(previous, members)) members = ports.active();
+        boolean moved = refreshIngress(previous, members);
+        if (moved) members = ports.active();
+        if (!moved && !"MISSING".equals(members.getFirst().getSyncState())) {
+            try {
+                refreshSources(previous, members);
+            } catch (RuntimeException failure) {
+                log.warn("GPU 共享来源核验未完成，原因类型 {}", failure.getClass().getSimpleName());
+            }
+        }
         for (var row : members) {
             try {
                 syncTarget(row, false);
@@ -260,13 +348,16 @@ public class GpuAdmissionGateway {
         try {
             row = member(ports.active(), cluster);
             var b = ports.binding(row, cluster);
+            if (row.isRevoking()) {
+                cleanupIfUnused(cluster);
+                return new Sync(List.of(),List.of());
+            }
             boolean moving = "PENDING".equals(row.getSyncState());
             if (moving && settings.useGateway(cluster)) {
                 // 目标集群离线时也要将共享入口上的路由迁往新监听。
                 ports.withLock(b, () -> {
                     String path = routes.currentBinding(b);
                     if (path != null && !ports.missing(b) && b.samePort(ports.published(b))) {
-                        network.ensure(b.client(), SHARED_POLICY, b.port(), ports.allowed(b, false));
                         routes.ensure(b, routes.target(b), path);
                     }
                 });
@@ -278,7 +369,8 @@ public class GpuAdmissionGateway {
             } else if (settings.useGateway(cluster) && !"MISSING".equals(row.getSyncState())) {
                 if (!b.samePort(ports.published(b))) throw new IllegalStateException("入口已变化");
                 boolean stale = hooks.stream().anyMatch(h -> wrongPort(h, b.port()));
-                ports.remember(b, sources(cluster), false);
+                if (manual) applySources(b,Map.of(cluster,sources(cluster)),false);
+                if (!ports.policyCurrent(cluster,b.id(),b.port())) throw new IllegalStateException("共享策略尚未验证");
                 var config = ports.withLockedMembers(b, () -> ensure(b, hooks, moving || stale));
                 if (moving || stale || manual) return moveWebhooks(b, hooks, config, owner, moving);
             } else if (manual) throw new IllegalStateException("当前无法确认入口");
@@ -318,6 +410,7 @@ public class GpuAdmissionGateway {
             if (!next.samePort(ports.published(previous))) throw new IllegalStateException("HTTPS 入口在同步期间再次变化");
             network.move(next.client(), SHARED_POLICY, previous.port(), next.port(), ports.allowed(previous, false));
             ports.transition(previous, next, "PENDING");
+            ports.markPolicy(next,true);
         });
         cache.clear();
         log.info("GPU 共享入口已更新，管理集群 {}，端口 {} -> {}，等待核验各集群 Webhook",

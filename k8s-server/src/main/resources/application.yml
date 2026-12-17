@@ -112,6 +112,7 @@ platform:
     controller-service-account: ${CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT:cert-manager:cert-manager}
   gpu:
     admission:
+      policy-max-age-seconds: ${GPU_ADMISSION_POLICY_MAX_AGE_SECONDS:180}
       # HTTPS 由入口提供。仅将其公开 CA 写入 Webhook 的 caBundle，供 API Server 校验入口。
       ca-file: ${GPU_ADMISSION_CA_FILE:}
       ca-bundle: ${GPU_ADMISSION_CA_BUNDLE:}
