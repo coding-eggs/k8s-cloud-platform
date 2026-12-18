@@ -323,11 +323,9 @@ export interface WebhookPreview {
 
 export interface AdmissionWebhook extends ExtensionSource {
   serviceSource?: ExtensionSource
-  gpuNamespace?: string
   uid: string
   resourceVersion: string
   paused: boolean
-  protectedHook: boolean
   type: 'Validating' | 'Mutating'
   configuration: string
   name: string
@@ -1237,6 +1235,9 @@ export interface K8sComponentRelease {
 export type GpuComponentOwnership = 'ABSENT' | 'PLATFORM' | 'EXTERNAL' | 'UNKNOWN'
 
 export interface GpuOperatorPreflight {
+  draAvailable: boolean
+  allocationConflict: boolean
+  kubernetesVersion?: string
   operatorOwnership: GpuComponentOwnership
   releaseOwnership: GpuComponentOwnership
   nfdOwnership: GpuComponentOwnership
@@ -1266,7 +1267,6 @@ export interface GpuOperatorPreflight {
     resourceKeys: string[]
     driver?: GpuOwner | null
     toolkit?: GpuOwner | null
-    skipToolkit?: boolean | null
     skipDriver?: boolean | null
     wslGpuHint?: boolean | null
   }[]
@@ -1280,7 +1280,6 @@ export interface K8sComponentStatus {
   extensionGroups?: string[]
   gpuPreflight?: GpuOperatorPreflight | null
   gpuBlockReason?: string | null
-  gpuToolkitMode?: 'AUTO' | 'CONTAINERD' | 'CRIO' | 'HOST' | null
   code: string
   name: string
   state: K8sComponentState
@@ -1845,6 +1844,10 @@ export interface GpuOwner {
   version?: string
 }
 export interface GpuResource {
+  product?: string
+  nominalGb?: number
+  memoryMiB?: number
+  driver?: string
   capacity?: number | null
   allocatable?: number | null
   requested?: number | null
@@ -1873,7 +1876,7 @@ export interface GpuSpec {
   allocatable?: number
   remaining?: number
   quotaMode: string
-  supply: { node: string; selector: Record<string, string>; resourceKey: string; measuredMiB?: number }[]
+  supply: { node: string; resourceKey: string; measuredMiB?: number }[]
 }
 export type GpuValidationStatus = 'PENDING' | 'WAITING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'BLOCKED'
 export interface GpuValidation {

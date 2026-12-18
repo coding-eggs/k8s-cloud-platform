@@ -52,9 +52,8 @@ class ChartImageCatalogServiceTest {
         assertThat(gpu.stream().map(item -> item.getUpstream())).containsExactlyInAnyOrder(
                 "nvcr.io/nvidia/gpu-operator:v26.7.3",
                 "registry.k8s.io/nfd/node-feature-discovery:v0.20.1",
-                "nvcr.io/nvidia/k8s-device-plugin:v0.20.2",
+                "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1",
                 "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless",
-                "nvcr.io/nvidia/k8s/container-toolkit:v1.20.2",
                 "nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1",
                 "nvcr.io/nvidia/driver:595.91.07-ubuntu22.04",
                 "nvcr.io/nvidia/driver:595.91.07-ubuntu24.04",

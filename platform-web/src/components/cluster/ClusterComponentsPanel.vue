@@ -27,7 +27,7 @@ import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
 import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
-import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels, showGpuField } from '@/utils/gpuOperator'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
 import IstioHttpsFields from './IstioHttpsFields.vue'
 import { takeIstioHttpsOnce } from '@/utils/istioHttps'
@@ -628,19 +628,14 @@ const gpuBaselineConfirmed = ref(false)
 const gpuValidationOpen = ref(false)
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
-const gpuHostToolkit = computed(() => editingGpu.value && gpuRow.value?.gpuToolkitMode === 'HOST')
 const gpuApplyBlock = computed(() => {
   if (!editingGpu.value) return null
   if (!gpuRow.value) return '尚未取得 GPU 预检结果'
   const values = applyDialog.value.values
-  const wslBlock = gpuWslBlock(gpuRow.value.gpuPreflight?.nodes ?? [], values['driver.enabled'], values['toolkit.enabled'])
+  const wslBlock = gpuWslBlock(gpuRow.value.gpuPreflight?.nodes ?? [], values['driver.enabled'])
   if (wslBlock) return wslBlock
-  if (gpuHostToolkit.value && values['toolkit.enabled']) return '请先关闭 Toolkit 自动配置'
   return gpuHelmBlock(gpuRow.value) || (!gpuBaselineConfirmed.value ? '请先核对节点镜像基线和特权运行条件' : null)
 })
-function gpuFieldVisible(key: string) {
-  return !editingGpu.value || showGpuField(key, gpuRow.value?.gpuToolkitMode, applyDialog.value.values['toolkit.enabled'])
-}
 
 const initialHarbor = computed<K8sHarborInstall>(() => JSON.parse(applyDialog.value.initialHarbor))
 const canSwitchHarborSource = computed(() =>
@@ -708,7 +703,7 @@ function sizeBytes(value: string): number | null {
 
 function fieldsOf(group: string): K8sEditableField[] {
   return applyDialog.value.fields.filter(
-    (f) => (f.group || '其他配置') === group && !isHarborCustomField(f.key) && gpuFieldVisible(f.key)
+    (f) => (f.group || '其他配置') === group && !isHarborCustomField(f.key)
       && f.type !== 'resources')
 }
 
@@ -1071,7 +1066,7 @@ function confirmApply(): void {
   }
   const editable: Record<string, unknown> = {}
   for (const f of d.fields) {
-    if (isFieldIrrelevant(f.key) || !gpuFieldVisible(f.key)) continue
+    if (isFieldIrrelevant(f.key)) continue
     if (f.type === 'resources') {
       const form: ResourceFormValues = {
         requestsCpu: String(d.values[`${f.key}.requestsCpu`] ?? ''),
@@ -1197,8 +1192,6 @@ function confirmApply(): void {
       editable[f.key] = value
     }
   }
-  // 即使和页面预填相同也显式提交，防止重新探测改变默认策略后意外接管 Toolkit。
-  if (editingGpu.value && d.values['toolkit.enabled'] === false) editable['toolkit.enabled'] = false
   // 网格缓冲窗口的字段间约束（后端还会再拒一次，这里是即时反馈）
   const hboneValues: Record<string, unknown> = {}
   for (const f of d.fields) {
@@ -1626,8 +1619,7 @@ function copyImage(text: string): void {
       <template v-if="editingGpu && gpuRow">
         <div class="cc-section-title">集群预检</div>
         <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
-                                   :driver-enabled="applyDialog.values['driver.enabled']"
-                                   :toolkit-enabled="applyDialog.values['toolkit.enabled']" />
+                                   :driver-enabled="applyDialog.values['driver.enabled']" />
       </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->
       <template v-for="g in genericGroups" :key="g">
@@ -1720,8 +1712,7 @@ function copyImage(text: string): void {
               <el-option v-for="o in f.options ?? []" :key="o" :label="o" :value="o" />
             </el-select>
             <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]"
-                       :disabled="(editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL')
-                         || (gpuHostToolkit && f.key === 'toolkit.enabled' && !applyDialog.values[f.key])" />
+                       :disabled="(editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL')" />
             <el-input-number v-else-if="f.type === 'number'" v-model="applyDialog.values[f.key]" :min="0" />
             <div v-else-if="f.type === 'windowMiB'" class="cc-inline-unit">
               <el-input-number v-model="applyDialog.values[f.key]" :min="1" :max="2047" :step="1"
@@ -1745,10 +1736,7 @@ function copyImage(text: string): void {
             <el-input v-else-if="f.type === 'duration'" v-model="applyDialog.values[f.key]"
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
-            <div v-if="gpuHostToolkit && f.key === 'toolkit.enabled'" class="cc-form-hint">
-              {{ applyDialog.values[f.key] ? '请确认各目标节点已预装 NVIDIA Container Toolkit，再关闭此开关。' : '接入 GPU 节点前，请确认已安装 NVIDIA Container Toolkit 并配置好容器运行时。' }}
-            </div>
-            <div v-else-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
+            <div v-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
                  class="cc-form-hint">
               存储类与容量不能在这里改：StatefulSet 的 volumeClaimTemplates 不可变；扩容需 StorageClass 支持并在集群侧操作 PVC
@@ -1762,10 +1750,9 @@ function copyImage(text: string): void {
       <div v-if="editingGpu" class="cc-form-row">
         <span class="cc-form-label">安装条件确认</span>
         <div class="cc-form-control">
-          <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对目标节点池的镜像基线、驱动及 Toolkit 维护方</el-checkbox>
+          <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对DRAExtendedResource、驱动和 CDI 配置</el-checkbox>
           <div class="cc-form-hint">
             请确认命名空间允许特权组件，并核对各节点池的运行时配置。
-            <span v-if="applyDialog.values['toolkit.enabled']">启用 Toolkit 自动配置可能触发运行时重载。</span>
           </div>
         </div>
       </div>

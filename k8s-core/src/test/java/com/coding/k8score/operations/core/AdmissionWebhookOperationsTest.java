@@ -71,9 +71,6 @@ class AdmissionWebhookOperationsTest {
         when(scoped.list()).thenReturn(new ServiceListBuilder().build());
         var result = new AdmissionWebhookOperations(client).list();
         assertThat(result).hasSize(2);
-        assertThat(result.getFirst().gpuNamespace()).isEqualTo("movie");
-        assertThat(result.getFirst().protectedHook()).isTrue();
-        assertThat(result.getLast().gpuNamespace()).isNull();
         assertThat(result.getFirst().target()).isEqualTo("https://example.org:20030");
         assertThat(result.getFirst().status()).isEqualTo("URL");
         assertThat(result.getFirst().failurePolicy()).isEqualTo("Fail");

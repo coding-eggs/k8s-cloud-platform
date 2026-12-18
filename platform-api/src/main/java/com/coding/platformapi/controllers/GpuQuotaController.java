@@ -25,18 +25,6 @@ public class GpuQuotaController {
         return new ResponseData<>(client.applyGpuQuotas(change));
     }
 
-    @PostMapping("/disable-admission")
-    public ResponseData<View> disable(@RequestBody Change change) {
-        checkWritable(change);
-        return new ResponseData<>(client.disableGpuQuotaAdmission(change));
-    }
-
-    @PostMapping("/enable-admission")
-    public ResponseData<View> enable(@RequestBody Change change) {
-        checkWritable(change);
-        return new ResponseData<>(client.enableGpuQuotaAdmission(change));
-    }
-
     private void checkWritable(Change change) {
         if (protection.isProtected(change.namespace())) throw new com.coding.common.exception.CloudPlatformException(
                 com.coding.common.exception.EnumResponseType.ERROR,"受保护的系统命名空间不可配置 GPU 配额");

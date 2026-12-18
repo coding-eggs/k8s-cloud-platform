@@ -64,7 +64,6 @@ final class GpuPodInventory {
         for (var c : p.getStatus().getContainerStatuses()) {
             if (!Boolean.TRUE.equals(c.getReady())) continue;
             if ("nvidia-driver-ctr".equals(c.getName())) return "driver";
-            if ("nvidia-container-toolkit-ctr".equals(c.getName())) return "toolkit";
         }
         return null;
     }
@@ -84,11 +83,9 @@ final class GpuPodInventory {
         for (var ds : daemonSets) {
             var m = ds.getMetadata();
             if (m.getUid() != null && m.getOwnerReferences().stream().anyMatch(o -> o.getApiVersion() != null
-                    && o.getApiVersion().startsWith("nvidia.com/") && ("ClusterPolicy".equals(o.getKind())
-                    || "NVIDIADriver".equals(o.getKind())))) controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
+                    && o.getApiVersion().startsWith("nvidia.com/") && "NVIDIADriver".equals(o.getKind()))) controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
         }
         Map<String, NodePodStatDTO> byNode = new HashMap<>();
-        Map<String, Set<String>> toolkitVersions = new HashMap<>();
         stats.forEach(stat -> byNode.put(stat.getNodeName(), stat));
         for (var pod : pods) {
             if (component(pod) == null) continue;
@@ -101,20 +98,7 @@ final class GpuPodInventory {
                 if (stat.getGpuOperands() == null) stat.setGpuOperands(new HashMap<>());
                 String operand = component(pod);
                 stat.getGpuOperands().put(operand, ds + " → " + pod.getMetadata().getName());
-                if ("toolkit".equals(operand)) {
-                    String tag = pod.getStatus().getContainerStatuses().stream().filter(c -> Boolean.TRUE.equals(c.getReady())
-                            && "nvidia-container-toolkit-ctr".equals(c.getName()) && c.getImage() != null)
-                            .map(c -> c.getImage().split("@", 2)[0])
-                            .filter(image -> image.matches(".*/container-toolkit:v?[0-9][^@]*"))
-                            .map(image -> image.substring(image.lastIndexOf(':') + 1)).findFirst().orElse("");
-                    toolkitVersions.computeIfAbsent(stat.getNodeName(), unused -> new HashSet<>()).add(tag);
-                }
             }
         }
-        toolkitVersions.forEach((name, versions) -> {
-            var operands = byNode.get(name).getGpuOperands();
-            if (versions.size() > 1) operands.put("toolkitVersionConflict", "true");
-            else if (!versions.contains("")) operands.put("toolkitVersion", versions.iterator().next());
-        });
     }
 }

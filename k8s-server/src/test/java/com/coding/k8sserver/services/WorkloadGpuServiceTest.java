@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class WorkloadGpuServiceTest {
-    private static final String SKU = "nvidia-geforce-rtx-4090-24gb", KEY = "nvidia.com/gpu";
+    private static final String SKU = "nvidia-geforce-rtx-4090-24gb", KEY = "deviceclass.resource.kubernetes.io/"+SKU;
     private static final Map<String,String> SELECTOR = Map.of("nvidia.com/gpu.product","NVIDIA-GeForce-RTX-4090",
             "nvidia.com/gpu.sharing-strategy","none");
     private final KubernetesClient client = mock(RETURNS_DEEP_STUBS);
@@ -41,14 +41,23 @@ class WorkloadGpuServiceTest {
                 .addToLabels("kubernetes.io/os","linux").endMetadata().withNewStatus().withNewNodeInfo()
                 .withContainerRuntimeVersion("containerd://2.0").endNodeInfo()
                 .addNewCondition().withType("Ready").withStatus("True").endCondition()
-                .addToCapacity(KEY,new Quantity("1")).addToAllocatable(KEY,new Quantity("1")).endStatus().build();
+                .endStatus().build();
         when(clients.getAdminClient("cluster")).thenReturn(client);
         when(client.nodes().list()).thenReturn(new NodeListBuilder().withNewMetadata().withResourceVersion("11")
                 .endMetadata().withItems(node).build());
-        var approved = new GpuNamespaceQuota.Row(SKU,KEY,"ADMISSION",2L,2L,0L,List.of(SELECTOR));
-        var unapproved = new GpuNamespaceQuota.Row("A100",KEY,"ADMISSION",null,null,null,List.of(Map.of()));
-        when(quotas.read(eq(query),any())).thenReturn(new GpuNamespaceQuota.View("uid",5L,state,null,true,
-                List.of(approved,unapproved),Map.of()));
+        var slice = new GenericKubernetesResourceBuilder().withNewMetadata().withName("worker").endMetadata().build();
+        slice.setAdditionalProperty("spec", Map.of("nodeName","worker","driver","gpu.nvidia.com",
+                "pool", Map.of("name","worker","generation",1,"resourceSliceCount",1),
+                "devices",List.of(Map.of("name","gpu-0","attributes", Map.of(
+                        "productName",Map.of("string","NVIDIA-GeForce-RTX-4090"), "type",Map.of("string","gpu")),
+                        "capacity",Map.of("memory",Map.of("value","24Gi"))))));
+        var slices = new GenericKubernetesResourceList();
+        slices.setItems(List.of(slice));
+        when(client.genericKubernetesResources(any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)).list()).thenReturn(slices);
+        var approved = new GpuNamespaceQuota.Row(SKU,KEY,"DRA",2L,2L,0L);
+        var unapproved = new GpuNamespaceQuota.Row("A100","deviceclass.resource.kubernetes.io/a100","DRA",null,null,null);
+        when(quotas.read(eq(query),any())).thenReturn(new GpuNamespaceQuota.View("uid",5L,state,null,
+                List.of(approved,unapproved)));
     }
 
     private WorkloadDTO workload(String id,String key, BigDecimal amount) {
@@ -81,7 +90,7 @@ class WorkloadGpuServiceTest {
         assertThat(options.rows()).singleElement().satisfies(r -> {
             assertThat(r.specId()).isEqualTo(SKU);
             assertThat(r.remaining()).isZero();
-            assertThat(r.selectors()).containsExactly(SELECTOR);
+            assertThat(r.resourceKey()).isEqualTo(KEY);
             assertThat(r.validationStatuses()).containsExactly("PENDING");
             assertThat(r.officialStatuses()).containsExactly("NOT_LISTED");
         });
@@ -108,7 +117,7 @@ class WorkloadGpuServiceTest {
         assertThat(result.candidates()).isZero();
         assertThat(result.notes()).anyMatch(n -> n.contains("剩余额度不足"));
         spec.setNodeSelector(Map.of());
-        assertThatThrownBy(() -> service.validate(body,"cluster")).hasMessageContaining("nodeSelector");
+        service.validate(body,"cluster");
         spec.setNodeSelector(SELECTOR);
         spec.setNodeName("missing");
         assertThatThrownBy(() -> service.validate(body,"cluster")).hasMessageContaining("调度器");
@@ -117,43 +126,11 @@ class WorkloadGpuServiceTest {
         assertThatThrownBy(() -> service.validate(workload(SKU,KEY,new BigDecimal("1.5")),"cluster")).hasMessageContaining("train");
     }
 
-    @Test void cpuOnlyHasNoClusterDirectoryDependencyAndSharedKeysRemainNative() {
+    @Test void cpuOnlyHasNoClusterDirectoryDependencyAndGpuNeedsApproval() {
         service.validate(workload(null,"cpu",BigDecimal.ONE),"cluster");
         verifyNoInteractions(clients,quotas,validations);
         observe("EFFECTIVE");
-        service.validate(workload(null,"nvidia.com/gpu.shared",BigDecimal.ONE),"cluster");
-        verifyNoInteractions(quotas);
         assertThatThrownBy(() -> service.validate(workload(null,KEY,BigDecimal.ONE),"cluster")).hasMessageContaining("获批");
-    }
-
-    @Test void directRawGpuChecksOnlyTheSpecifiedNodeInAMixedPool() {
-        observe("EFFECTIVE");
-        var whole = client.nodes().list().getItems().getFirst();
-        var shared = new NodeBuilder(whole).editMetadata().withName("shared")
-                .addToLabels("nvidia.com/gpu.sharing-strategy","time-slicing").endMetadata().build();
-        var unknown = new NodeBuilder(whole).editMetadata().withName("unknown")
-                .addToLabels("nvidia.com/gpu.sharing-strategy","unverified").endMetadata().build();
-        var cpu = new NodeBuilder().withNewMetadata().withName("cpu")
-                .addToLabels("nvidia.com/gpu.present","false").endMetadata().build();
-        when(client.nodes().list()).thenReturn(new NodeListBuilder().withNewMetadata().withResourceVersion("13")
-                .endMetadata().withItems(whole,shared,unknown,cpu).build());
-        var body = workload(null,KEY,BigDecimal.ONE);
-        var spec = body.getPodTemplate().getSpec();
-        spec.setNodeSelector(Map.of());
-        spec.setNodeName("shared");
-        service.validate(body,"cluster");
-        verifyNoInteractions(quotas);
-
-        for (var name : List.of("worker","unknown")) {
-            spec.setNodeName(name);
-            assertThatThrownBy(() -> service.validate(body,"cluster")).hasMessageContaining("获批");
-        }
-        for (var name : List.of("cpu","missing")) {
-            spec.setNodeName(name);
-            assertThatThrownBy(() -> service.validate(body,"cluster")).hasMessageContaining("调度器");
-        }
-        spec.setNodeName(null);
-        assertThatThrownBy(() -> service.validate(body,"cluster")).hasMessageContaining("获批");
     }
 
     @Test void createAndPreviewReturnTheValidationReasonInTheHttpResponse() throws Exception {

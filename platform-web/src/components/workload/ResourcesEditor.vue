@@ -135,7 +135,7 @@ defineExpose({ isValid: () => !bad.value && !gpuError.value })
           <div v-if="cellInvalid(row.limit)" class="error-hint">数量需为非负数</div>
         </div>
       </div>
-      <div v-if="gpuError && (row.name === props.gpuKey || row.name === 'nvidia.com/gpu')" class="b4-hint">{{ gpuError }}</div>
+      <div v-if="gpuError && row.name === props.gpuKey" class="b4-hint">{{ gpuError }}</div>
       <div v-if="rowB4(row)" class="b4-hint">requests 不能大于 limits</div>
     </div>
   </div>

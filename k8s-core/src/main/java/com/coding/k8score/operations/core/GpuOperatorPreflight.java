@@ -46,7 +46,7 @@ public class GpuOperatorPreflight {
     /** Reuse a node observation and one all-namespace Pod list for the background validation worker. */
     public GpuOperatorPreflightDTO inspect(String clusterId, List<NodeDTO> validationNodes) {
         var result = new GpuOperatorPreflightDTO();
-        if (validationNodes != null) {
+        {
             var serverVersion = read(result, "get /version", client::getKubernetesVersion);
             if (serverVersion != null) result.setKubernetesVersion(serverVersion.getGitVersion());
         }
@@ -78,6 +78,23 @@ public class GpuOperatorPreflight {
             return label == null ? "UNLABELED" : label.toUpperCase(Locale.ROOT);
         }));
         if (result.getNamespacePolicy() == null) result.setNamespacePolicy("UNKNOWN");
+        var policy = read(result, "list clusterpolicies.nvidia.com", () -> {
+            try {
+                var context = new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
+                        .withGroup("nvidia.com").withVersion("v1").withPlural("clusterpolicies")
+                        .withKind("ClusterPolicy").withScope("Cluster").build();
+                return !client.genericKubernetesResources(context).list().getItems().isEmpty();
+            } catch (KubernetesClientException e) {
+                if (e.getCode()==404) return false;
+                throw e;
+            }
+        });
+        result.setAllocationConflict(Boolean.TRUE.equals(policy) || result.isAllocationConflict());
+        var api = read(result,"resource.k8s.io/v1",() -> client.getApiResources("resource.k8s.io/v1"));
+        var version = java.util.regex.Pattern.compile("^v?1[.](\\d+)").matcher(java.util.Objects.toString(result.getKubernetesVersion(),""));
+        result.setDraAvailable(version.find() && Integer.parseInt(version.group(1))>=36 && api!=null
+                && api.getResources().stream().map(r -> r.getName()).collect(java.util.stream.Collectors.toSet())
+                .containsAll(List.of("deviceclasses","resourceslices","resourceclaims")));
         checkPermissions(result);
         return result;
     }
@@ -154,7 +171,7 @@ public class GpuOperatorPreflight {
                 if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
                 nfd = ownership(nfd, owner);
             }
-            if (isPlugin(containers, md)) result.getStandalonePlugins().add("Deployment " + key(md));
+            if (isDraDriver(containers) && !managedDra(md,release)) result.getStandalonePlugins().add("Deployment " + key(md));
         }
         result.setOperatorOwnership(operator);
         Set<String> knownPluginControllers = new HashSet<>();
@@ -167,22 +184,20 @@ public class GpuOperatorPreflight {
                 if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
                 nfd = ownership(nfd, owner);
             }
-            if (isPlugin(containers, md)) {
+            if (containers.stream().anyMatch(c -> imageIs(c,"k8s-device-plugin") || imageIs(c,"k8s-device-plugin-ubi9")))
+                result.setAllocationConflict(true);
+            if (isDraDriver(containers)) {
                 if (md.getUid() != null) knownPluginControllers.add(key(md) + "/" + md.getUid());
-                var policyOwner = md.getOwnerReferences().stream().anyMatch(ref ->
-                        "ClusterPolicy".equals(ref.getKind()) && ref.getApiVersion() != null
-                                && ref.getApiVersion().startsWith("nvidia.com/") && Boolean.TRUE.equals(ref.getController()));
-                boolean sameOperator = result.getControllers().stream().anyMatch(op -> op.getNamespace().equals(md.getNamespace()))
-                        || ("PLATFORM".equals(release) && NS.equals(md.getNamespace()));
-                if (!(policyOwner && sameOperator)) result.getStandalonePlugins().add("DaemonSet " + key(md));
+                if (!managedDra(md,release)) result.getStandalonePlugins().add("DaemonSet " + key(md));
             }
         }
         for (var pod : orEmpty(pods)) {
             var md = pod.getMetadata();
-            if (pod.getSpec() == null || !isPlugin(pod.getSpec().getContainers(), md)) continue;
+            if (pod.getSpec() == null || !isDraDriver(pod.getSpec().getContainers())) continue;
             if (pod.getStatus() != null && ("Failed".equals(pod.getStatus().getPhase())
                     || "Succeeded".equals(pod.getStatus().getPhase()))) continue;
-            if (md.getOwnerReferences().stream().noneMatch(ref -> "DaemonSet".equals(ref.getKind())
+            if (md.getOwnerReferences().stream().noneMatch(ref -> "ReplicaSet".equals(ref.getKind()) && Boolean.TRUE.equals(ref.getController()))
+                    && md.getOwnerReferences().stream().noneMatch(ref -> "DaemonSet".equals(ref.getKind())
                     && Boolean.TRUE.equals(ref.getController()) && knownPluginControllers.contains(
                             md.getNamespace() + "/" + ref.getName() + "/" + ref.getUid()))) {
                 result.getStandalonePlugins().add("Pod " + key(md));
@@ -239,11 +254,15 @@ public class GpuOperatorPreflight {
                 || imageIs(c, "node-feature-discovery-minimal"));
     }
 
-    private static boolean isPlugin(List<Container> containers, ObjectMeta md) {
-        return "nvidia-device-plugin-daemonset".equals(md.getLabels().get("app"))
-                || "nvidia-device-plugin".equals(md.getLabels().get("app.kubernetes.io/name"))
-                || containers.stream().anyMatch(c -> imageIs(c, "k8s-device-plugin") || imageIs(c, "k8s-device-plugin-ubi9")
-                || "nvidia-device-plugin-ctr".equals(c.getName()) || "nvidia-device-plugin".equals(c.getName()));
+    private static boolean managedDra(ObjectMeta md, String release) {
+        return "PLATFORM".equals(release) && NS.equals(md.getNamespace())
+                && md.getOwnerReferences().stream().anyMatch(ref -> "GPUCluster".equals(ref.getKind())
+                    && ref.getApiVersion()!=null && ref.getApiVersion().startsWith("nvidia.com/")
+                    && Boolean.TRUE.equals(ref.getController()));
+    }
+
+    private static boolean isDraDriver(List<Container> containers) {
+        return containers.stream().anyMatch(c -> imageIs(c,"dra-driver-nvidia-gpu"));
     }
 
     private static void collectNodes(GpuOperatorPreflightDTO result, List<NodeDTO> nodes, List<Pod> pods,
@@ -267,21 +286,12 @@ public class GpuOperatorPreflight {
             var operands = stats.get(node.getName()).getGpuOperands();
             if (gpu != null && operands != null) {
                 observe(gpu.getDriver(), operands.get("driver"));
-                observe(gpu.getToolkit(), operands.get("toolkit"));
-                if ("true".equals(operands.get("toolkitVersionConflict"))) {
-                    gpu.getToolkit().setVersion(null);
-                    gpu.getToolkit().setObserved("CONFLICT");
-                    gpu.getToolkit().setEvidence("同一节点上的就绪 Toolkit Pod 报告不同版本");
-                } else if (operands.get("toolkitVersion") != null) {
-                    gpu.getToolkit().setVersion(operands.get("toolkitVersion"));
-                }
             }
             var plugin = plugins.get(node.getName());
             result.getNodes().add(new NodeEvidence(node.getName(), node.getOs(), node.getOsImage(), node.getKernelVersion(),
                     node.getContainerRuntimeVersion(), discovery, gpu == null ? null : gpu.getProduct(),
                     gpu == null ? List.of() : List.copyOf(gpu.getResources().keySet()), gpu == null ? null : gpu.getDriver(),
                     gpu == null ? null : gpu.getToolkit(), node.getLabels() != null
-                    && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.container-toolkit")), node.getLabels() != null
                     && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.driver")),
                     plugin == null ? null : plugin.version(), plugin == null ? null : plugin.imageId(),
                     NfdGpuDiscovery.wslGpuHint(node)));
@@ -293,14 +303,14 @@ public class GpuOperatorPreflight {
     private record Plugin(String version, String imageId) {}
 
     private static final java.util.regex.Pattern PLUGIN_TAG = java.util.regex.Pattern.compile(
-            "(?:^|/)(?:k8s-device-plugin(?:-ubi9)?):(v?[0-9][^@/]*)(?:@.*)?$");
+            "(?:^|/)dra-driver-nvidia-gpu:(v?[0-9][^@/]*)(?:@.*)?$");
 
     private static Map<String, Plugin> runningPlugins(List<Pod> pods, List<DaemonSet> sets) {
         Set<String> known = new HashSet<>();
         for (var set : sets) {
             var md = set.getMetadata();
             if (md.getUid() != null && set.getSpec() != null
-                    && isPlugin(containers(set.getSpec().getTemplate()), md)) known.add(key(md) + "/" + md.getUid());
+                    && isDraDriver(containers(set.getSpec().getTemplate()))) known.add(key(md) + "/" + md.getUid());
         }
         Map<String, Plugin> result = new HashMap<>();
         for (var pod : pods) {
@@ -341,7 +351,7 @@ public class GpuOperatorPreflight {
     private void checkPermissions(GpuOperatorPreflightDTO result) {
         // Authorization reviews are evaluated by the API server and never persisted.
         var required = new ArrayList<>(List.of(new Permission("", "secrets", true),
-                new Permission("apps", "deployments", true), new Permission("apiextensions.k8s.io", "customresourcedefinitions", false),
+                new Permission("resource.k8s.io","deviceclasses",false), new Permission("apps", "deployments", true), new Permission("apiextensions.k8s.io", "customresourcedefinitions", false),
                 new Permission("rbac.authorization.k8s.io", "clusterroles", false),
                 new Permission("rbac.authorization.k8s.io", "clusterrolebindings", false)));
         if ("ABSENT".equals(result.getNamespacePolicy())) required.add(new Permission("", "namespaces", false));

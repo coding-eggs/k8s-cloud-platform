@@ -746,10 +746,11 @@ public class ComponentRecipeCatalog {
 
     private static final List<ReleaseSpec> GPU_RELEASES = List.of(new ReleaseSpec(
             "platform-gpu-operator", "gpu-operator", "gpu-operator", "v26.7.3",
-            Map.of("devicePlugin", Map.of("enabled", true), "mig", Map.of("strategy", "none"),
-                    "migManager", Map.of("enabled", false), "operator", Map.of("upgradeCRD", true)),
-            Map.of("driver.enabled", true, "toolkit.enabled", true, "nfd.enabled", true,
-                    "containerdConfig", "/etc/containerd/config.toml", "containerdSocket", "/run/containerd/containerd.sock"))
+            Map.of("clusterPolicy", Map.of("deployCR", false), "gpuCluster", Map.of("deployCR", true),
+                    "draDriver", Map.of("computeDomains", Map.of("enabled", false)),
+                    "driver", Map.of("nvidiaDriverCRD", Map.of("enabled", true, "deployDefaultCR", true)),
+                    "operator", Map.of("upgradeCRD", true)),
+            Map.of("driver.enabled", true, "nfd.enabled", true))
             .withAppVersion("v26.7.3").asPrimary());
 
     private static final Map<String, Map<String, ComponentRecipe>> RECIPES = Map.ofEntries(
@@ -822,10 +823,7 @@ public class ComponentRecipeCatalog {
     /** 可编辑字段的展示文案（key 是路径形式）；没有登记的 key 原样显示 */
     private static final Map<String, String> EDITABLE_LABELS = Map.ofEntries(
             Map.entry("driver.enabled", "由 Operator 部署驱动"),
-            Map.entry("toolkit.enabled", "由 Operator 配置 Toolkit"),
             Map.entry("nfd.enabled", "安装节点特征发现（NFD）"),
-            Map.entry("containerdConfig", "containerd 配置文件"),
-            Map.entry("containerdSocket", "containerd socket"),
             Map.entry("prometheus.prometheusSpec.retention", "指标保留时长（如 15d）"),
             Map.entry("prometheus.prometheusSpec.replicas", "Prometheus 副本数"),
             Map.entry("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.storageClassName",

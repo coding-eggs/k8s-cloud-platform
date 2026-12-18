@@ -63,6 +63,8 @@ class GpuOperatorPreflightTest {
     }
 
     private void workloads(List<Deployment> deployments, List<DaemonSet> daemonSets, List<Secret> revisions) {
+        when(client.genericKubernetesResources(org.mockito.ArgumentMatchers.any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)).list())
+                .thenReturn(new io.fabric8.kubernetes.api.model.GenericKubernetesResourceList());
         when(client.apps().deployments().inAnyNamespace().list()).thenReturn(new DeploymentListBuilder().withItems(deployments).build());
         when(client.apps().daemonSets().inAnyNamespace().list()).thenReturn(new DaemonSetListBuilder().withItems(daemonSets).build());
         when(client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list())
@@ -83,7 +85,7 @@ class GpuOperatorPreflightTest {
     @Test void customNamespaceControllerAndStandalonePluginProtectExistingStack() {
         var plugin = new DaemonSetBuilder().withMetadata(metadata("external", "devices").build())
                 .withNewSpec().withNewTemplate().withNewSpec().addNewContainer()
-                .withName("device-plugin").withImage("registry.local/k8s-device-plugin:v0.17.0")
+                .withName("device-plugin").withImage("registry.local/dra-driver-nvidia-gpu:v0.4.0")
                 .endContainer().endSpec().endTemplate().endSpec().build();
         workloads(List.of(controller("external")), List.of(plugin), List.of());
         var result = new GpuOperatorPreflight(client, nodes).inspect("target");
@@ -95,7 +97,7 @@ class GpuOperatorPreflightTest {
     @Test void distinguishesBundledAndExternalNfdAndHandlesCpuOnly() {
         var nfd = new DaemonSetBuilder().withMetadata(metadata(NS, "nfd-worker").build())
                 .withNewSpec().withNewTemplate().withNewSpec().addNewContainer()
-                .withName("worker").withImage("registry.k8s.io/nfd/node-feature-discovery:v0.17.0")
+                .withName("worker").withImage("registry.k8s.io/nfd/node-feature-discovery:v0.4.0")
                 .endContainer().endSpec().endTemplate().endSpec().build();
         workloads(List.of(controller(NS)), List.of(nfd), List.of(revision(1, "target")));
         var probe = new GpuOperatorPreflight(client, nodes);
@@ -141,15 +143,15 @@ class GpuOperatorPreflightTest {
 
     @Test void failedPlatformRolloutDoesNotConfuseOwnedPluginWithStandalonePlugin() {
         var controller = new DeploymentBuilder(controller(NS)).editStatus().withReadyReplicas(0).endStatus().build();
-        var plugin = new DaemonSetBuilder().withMetadata(metadata(NS, "nvidia-device-plugin-daemonset")
-                .withUid("device-plugin-uid").addNewOwnerReference().withKind("ClusterPolicy")
-                .withName("cluster-policy").withUid("policy-uid").withApiVersion("nvidia.com/v1")
+        var plugin = new DaemonSetBuilder().withMetadata(metadata(NS, "nvidia-dra-driver-daemonset")
+                .withUid("dra-uid").addNewOwnerReference().withKind("GPUCluster")
+                .withName("gpu-cluster").withUid("policy-uid").withApiVersion("nvidia.com/v1")
                 .withController(true).endOwnerReference().build()).withNewSpec().withNewTemplate().withNewSpec()
-                .addNewContainer().withName("nvidia-device-plugin-ctr").withImage("nvcr.io/nvidia/k8s-device-plugin:v0.20.2")
+                .addNewContainer().withName("nvidia-dra-driver-ctr").withImage("nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1")
                 .endContainer().endSpec().endTemplate().endSpec().build();
         var pod = new PodBuilder().withNewMetadata().withName("plugin-1").withNamespace(NS)
-                .addNewOwnerReference().withKind("DaemonSet").withUid("device-plugin-uid")
-                .withName("nvidia-device-plugin-daemonset").withController(true).endOwnerReference().endMetadata()
+                .addNewOwnerReference().withKind("DaemonSet").withUid("dra-uid")
+                .withName("nvidia-dra-driver-daemonset").withController(true).endOwnerReference().endMetadata()
                 .withSpec(plugin.getSpec().getTemplate().getSpec()).build();
         workloads(List.of(controller), List.of(plugin), List.of(revision(1, "target")));
         when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().withItems(pod).build());
@@ -189,54 +191,39 @@ class GpuOperatorPreflightTest {
         when(nodes.list(null, null)).thenReturn(List.of(rtx, a100));
         var result = new GpuOperatorPreflight(client, nodes).inspect("target");
         assertThat(result.getDiscoveredGpuNodes()).isEqualTo(2);
-        assertThat(result.getReportedGpuNodes()).isEqualTo(1);
+        assertThat(result.getReportedGpuNodes()).isZero();
         assertThat(result.getNodes().getFirst().getDriver().getObserved()).isEqualTo("EXTERNAL");
         assertThat(result.getNodes().getFirst().getRuntime()).isEqualTo("containerd://2.2.1");
         assertThat(result.getNodes().getLast().getDriver().getObserved()).isEqualTo("UNKNOWN");
     }
 
-    @Test void simultaneousReadyToolkitVersionsStayConflictedRegardlessOfPodOrder() {
-        var ds = new DaemonSetBuilder().withNewMetadata().withName("toolkit").withNamespace(NS).withUid("uid-tk")
-                .addNewOwnerReference().withApiVersion("nvidia.com/v1").withKind("ClusterPolicy")
-                .withName("policy").withUid("policy-uid").withController(true).endOwnerReference().endMetadata().build();
+    @Test void detectsConflictingAllocationBeforeInstallation() {
+        var ds = new DaemonSetBuilder().withNewMetadata().withName("conflict").withNamespace(NS).endMetadata()
+                .withNewSpec().withNewTemplate().withNewSpec().addNewContainer().withName("conflict")
+                .withImage("nvcr.io/nvidia/k8s-device-plugin:v0.20.2").endContainer()
+                .endSpec().endTemplate().endSpec().build();
         workloads(List.of(), List.of(ds), List.of());
-        var pods = List.of("v1.19.0", "v1.20.2").stream().map(v -> new PodBuilder().withNewMetadata()
-                .withName("toolkit-" + v).withNamespace(NS)
-                .addNewOwnerReference().withKind("DaemonSet").withUid("uid-tk").withName("toolkit").withController(true)
-                .endOwnerReference().endMetadata().withNewSpec().withNodeName("a").endSpec()
-                .withNewStatus().withPhase("Running").addNewContainerStatus().withName("nvidia-container-toolkit-ctr")
-                .withReady(true).withImage("nvcr.io/nvidia/k8s/container-toolkit:" + v).endContainerStatus()
-                .endStatus().build()).toList();
-        for (var order : List.of(pods, pods.reversed())) {
-            var node = new NodeDTO();
-            node.setName("a");
-            node.setGpu(new com.coding.common.models.k8s.dto.NodeGpuDTO());
-            when(nodes.list(null,null)).thenReturn(List.of(node));
-            when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().withItems(order).build());
-            var toolkit = new GpuOperatorPreflight(client,nodes).inspect("c").getNodes().getFirst().getToolkit();
-            assertThat(toolkit.getObserved()).isEqualTo("CONFLICT");
-            assertThat(toolkit.getVersion()).isNull();
-        }
+        assertThat(new GpuOperatorPreflight(client,nodes).inspect("c").isAllocationConflict()).isTrue();
     }
 
     @Test void pluginVersionComesFromReadyNodePodEvenDuringDaemonSetUpgrade() {
         var ds = new DaemonSetBuilder().withNewMetadata().withNamespace("drivers").withName("devices")
                 .withUid("plugin-set").endMetadata().withNewSpec().withNewTemplate().withNewSpec()
-                .addNewContainer().withName("plugin").withImage("nvcr.io/nvidia/k8s-device-plugin:v0.20.2")
+                .addNewContainer().withName("plugin").withImage("nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1")
                 .endContainer().endSpec().endTemplate().endSpec().build();
         workloads(List.of(), List.of(ds), List.of());
         var pod = new PodBuilder().withNewMetadata().withName("devices-a").withNamespace("drivers")
                 .addNewOwnerReference().withKind("DaemonSet").withName("devices").withUid("plugin-set")
                 .withController(true).endOwnerReference().endMetadata()
                 .withNewSpec().withNodeName("a").addNewContainer().withName("plugin")
-                .withImage("nvcr.io/nvidia/k8s-device-plugin:v0.19.0").endContainer().endSpec()
+                .withImage("nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.0").endContainer().endSpec()
                 .withNewStatus().withPhase("Running").addNewContainerStatus().withName("plugin").withReady(true)
-                .withImage("nvcr.io/nvidia/k8s-device-plugin:v0.19.0").endContainerStatus().endStatus().build();
+                .withImage("nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.0").endContainerStatus().endStatus().build();
         when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().withItems(pod).build());
         var node = new NodeDTO();
         node.setName("a");
         when(nodes.list(null,null)).thenReturn(List.of(node));
         assertThat(new GpuOperatorPreflight(client,nodes).inspect("c").getNodes().getFirst().getPluginVersion())
-                .isEqualTo("v0.19.0");
+                .isEqualTo("v0.5.0");
     }
 }

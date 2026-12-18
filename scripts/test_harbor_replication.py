@@ -193,18 +193,18 @@ class GpuOperatorTest(unittest.TestCase):
                 patch('subprocess.run', side_effect=AssertionError('subprocess')):
             rows = [line.split() for line in self.run_cli('--dry-run').splitlines()]
             self.assertCountEqual([r[0] for r in rows], [
-                'nvcr.io/nvidia/gpu-operator:v26.7.3', 'nvcr.io/nvidia/k8s-device-plugin:v0.20.2',
+                'nvcr.io/nvidia/gpu-operator:v26.7.3', 'nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1',
                 'nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless',
                 'registry.k8s.io/nfd/node-feature-discovery:v0.20.1'])
             for src, target, digest in rows:
                 self.assertEqual(target, 'harbor.example:8443/' + src)
                 self.assertRegex(digest, r'^sha256:[0-9a-f]{64}$')
-            extra = self.run_cli('--dry-run', '--gpu-toolkit', '--gpu-external-nfd',
+            extra = self.run_cli('--dry-run', '--gpu-external-nfd',
                                  '--gpu-driver-os', 'ubuntu24.04', '--gpu-driver-os', 'ubuntu22.04',
                                  '--gpu-driver-os', 'ubuntu24.04')
-            self.assertEqual(len(extra.splitlines()), 7)
+            self.assertEqual(len(extra.splitlines()), 6)
             self.assertNotIn('/nfd/', extra)
-            self.assertIn('k8s/container-toolkit:v1.20.2', extra)
+            self.assertNotIn('container-toolkit', extra)
             self.assertIn('cloud-native/k8s-driver-manager:v0.12.1', extra)
             self.assertIn('driver:595.91.07-ubuntu24.04', extra)
             self.assertNotIn('*', extra)
@@ -213,7 +213,7 @@ class GpuOperatorTest(unittest.TestCase):
     def test_full_plan_matches_manifest_with_optional_external_nfd(self):
         groups = json.loads(sync.GPU_MANIFEST.read_text(encoding='utf-8'))
         expected = {ref: digest for group in groups.values() for ref, digest in group.items()}
-        self.assertEqual(9, len(expected))
+        self.assertEqual(8, len(expected))
         with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
                 patch('subprocess.run', side_effect=AssertionError('subprocess')):
             rows = [line.split() for line in self.run_cli('--gpu-full', '--dry-run').splitlines()]
@@ -227,7 +227,7 @@ class GpuOperatorTest(unittest.TestCase):
     def test_full_scope_requires_each_image_group_before_contacting_harbor(self):
         groups = json.loads(sync.GPU_MANIFEST.read_text(encoding='utf-8'))
         with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')):
-            for name in ('drivers', 'driverManager', 'toolkit', 'base', 'nfd'):
+            for name in ('drivers', 'driverManager', 'base', 'nfd'):
                 with self.subTest(group=name), patch('json.load', return_value={**groups, name: {}}), \
                         self.assertRaisesRegex(SystemExit, name):
                     self.run_cli('--gpu-full', '--trigger', password='test')
@@ -238,12 +238,12 @@ class GpuOperatorTest(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             for opt in (('--all',), ('--calico',), ('--only', 'nvcr.io'), ('--verify', '--trigger'),
                         ('--trigger', '--copy-from', 'x.local'), ('--gpu-driver-os', '*'),
-                        ('--gpu-full', '--gpu-toolkit'), ('--gpu-full', '--gpu-driver-os', 'ubuntu24.04'),
+                        ('--gpu-full', '--gpu-driver-os', 'ubuntu24.04'),
                         ('--gpu-full', '--all'), ('--gpu-full', '--calico'),
                         ('--delete-policy', 'x'), ('--skopeo',), ('--gpu-project', 'invalid/path')):
                 with self.subTest(opt=opt), self.assertRaises(SystemExit):
                     self.run_cli(*opt, password='test')
-            for option in ('--gpu-toolkit', '--gpu-full'):
+            for option in ('--gpu-full',):
                 with patch.object(sys, 'argv', ['sync', option]), self.assertRaises(SystemExit):
                     sync.main()
 
@@ -253,7 +253,7 @@ class GpuOperatorTest(unittest.TestCase):
         basic = {r.split()[0] for r in self.run_cli('--dry-run').splitlines()}
         initial = [{'digest': d} if src in basic else None for src, _, d in rows]
         missing = [(src, target, d) for src, target, d in rows if src not in basic]
-        self.assertEqual(5, len(missing))
+        self.assertEqual(4, len(missing))
         replies = initial + [{'project_id': 3}] + [{'digest': d} for _, _, d in missing]
         with patch.object(sync.Harbor, 'call', side_effect=replies) as api, patch('subprocess.run') as copy:
             self.run_cli('--trigger', '--skopeo', *options)

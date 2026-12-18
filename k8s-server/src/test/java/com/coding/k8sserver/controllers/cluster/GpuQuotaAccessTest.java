@@ -9,17 +9,15 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class GpuQuotaAccessTest {
-    @Test void unregisteredClusterCannotReadApplyOrEnable() {
+    @Test void unregisteredClusterCannotReadOrApply() {
         var access = mock(ResourceAccessResolver.class);
         var management = mock(GpuQuotaManagement.class);
-        var controller = new GpuQuotaController(access,management,mock());
+        var controller = new GpuQuotaController(access,management);
         var change = new Change("other","ns","uid",0L,null,null);
         doThrow(new IllegalStateException("denied")).when(access).assertClusterAccess("other");
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThatThrownBy(() -> controller.read(new Query("other","ns"))).hasMessage("denied");
         assertThatThrownBy(() -> controller.apply(change)).hasMessage("denied");
-        assertThatThrownBy(() -> controller.enable(change)).hasMessage("denied");
-        assertThatThrownBy(() -> controller.disable(change)).hasMessage("denied");
         verifyNoInteractions(management);
     }
 }

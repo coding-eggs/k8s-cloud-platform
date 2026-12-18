@@ -10,12 +10,10 @@ import { fmtDate } from '@/utils/format'
 import { controlPlaneSchedulingChange } from '@/utils/controlPlaneScheduling'
 import ClusterComparisonDialog from '@/components/cluster/ClusterComparisonDialog.vue'
 
-import GpuAdmissionOverview from '@/components/cluster/GpuAdmissionOverview.vue'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 
 const permission = usePermission()
-const gpuOverview = ref(false)
 const router = useRouter()
 const loading = ref(false)
 const list = ref<K8sCluster[]>([])
@@ -277,8 +275,6 @@ usePaletteAction({
     <div class="toolbar">
       <el-button type="primary" @click="openCreate">接入集群</el-button>
       <el-button type="primary" plain @click="router.push('/clusters/new')">新建集群</el-button>
-      <el-button v-if="permission.isAdmin && !permission.currentTenant && permission.has(apiCodes.clusterManage)"
-        @click="gpuOverview = true">GPU 准入</el-button>
       <el-button :disabled="list.length < 2" @click="comparing = true">版本与配置对比</el-button>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -342,8 +338,6 @@ usePaletteAction({
       </el-table-column>
     </el-table>
 
-    <GpuAdmissionOverview v-if="gpuOverview && permission.isAdmin && !permission.currentTenant"
-      v-model="gpuOverview" :clusters="list" :can-sync="permission.has(apiCodes.webhookManage)" />
     <ClusterComparisonDialog v-model="comparing" :clusters="list" />
     <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑集群' : '接入集群'" width="680px">
       <el-form label-width="100px">

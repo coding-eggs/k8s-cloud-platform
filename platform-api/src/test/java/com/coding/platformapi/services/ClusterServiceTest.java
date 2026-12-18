@@ -15,7 +15,6 @@ import com.coding.common.models.k8s.dto.QuotaState;
 import com.coding.common.models.k8s.dto.ResourceCapacityDTO;
 import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
-import com.coding.data.mapper.system.PlatformIngressPortMapper;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.data.models.k8s.K8sCluster;
@@ -66,7 +65,6 @@ import static org.mockito.Mockito.when;
 class ClusterServiceTest {
 
     private final K8sClusterMapper clusterMapper = mock(K8sClusterMapper.class);
-    private final PlatformIngressPortMapper ingressPortMapper = mock(PlatformIngressPortMapper.class);
     private final K8sLifecycleClient adminClient = mock(K8sLifecycleClient.class);
     /** ns 切片的读写入口（T5）——概览/明细的 per-ns 与合计都由它现算。 */
     private final NamespaceStatService statService = mock(NamespaceStatService.class);
@@ -76,7 +74,7 @@ class ClusterServiceTest {
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
     private final ClusterService svc = new ClusterService(clusterMapper, adminClient,
             JsonMapper.builder().build(), inMemoryCache(cacheStore),
-            capabilityService, statService, ingressPortMapper,
+            capabilityService, statService,
             new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
 
     private static RedisJsonCache inMemoryCache(Map<String, String> store) {
@@ -375,43 +373,8 @@ class ClusterServiceTest {
         assertThat(patch.getValue().getAllowTenantControlPlaneScheduling()).isNull();
     }
 
-    private void activeGpuCallback() {
-        var port = new com.coding.data.models.system.GpuAdmissionMember();
-        port.setManagementId("management");
-        port.setTargetId("business");
-        when(ingressPortMapper.activeGpuAdmissions()).thenReturn(List.of(port));
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"management,MANAGEMENT,BUSINESS", "business,BUSINESS,MANAGEMENT"})
-    void gpuCallbackProtectsBothClustersFromDeletionRoleChangesAndTenantScheduling(
-            String clusterId, String currentRole, String nextRole) {
-        activeGpuCallback();
-        var cluster = new K8sCluster();
-        cluster.setClusterId(clusterId);
-        cluster.setClusterRole(currentRole);
-        cluster.setAllowTenantControlPlaneScheduling(false);
-        when(clusterMapper.selectByPrimaryKey(clusterId)).thenReturn(cluster);
-        var key = new ClusterKeyRequest();
-        key.setClusterId(clusterId);
-        assertThatThrownBy(() -> svc.delete(key)).isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("先停用相关命名空间的 GPU 准入");
-        var update = new ClusterUpdateRequest();
-        update.setClusterId(clusterId);
-        update.setClusterRole(nextRole);
-        assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("GPU 准入");
-        update.setClusterRole(currentRole);
-        update.setAllowTenantControlPlaneScheduling(true);
-        withPermission("platform:cluster:manage", () ->
-                assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("GPU 准入"));
-        verify(clusterMapper, never()).updateByPrimaryKeySelective(any());
-    }
-
     @Test
-    void gpuCallbackDoesNotBlockUnrelatedClustersOrSavingTheSameRole() {
-        activeGpuCallback();
-        assertThat(svc.hostsGpuAdmission("management")).isTrue();
-        assertThat(svc.hostsGpuAdmission("business")).isFalse();
+    void deleteUnrelatedClusterAndSaveTheSameRole() {
         var unrelated = new K8sCluster();
         unrelated.setClusterId("other");
         when(clusterMapper.selectByPrimaryKey("other")).thenReturn(unrelated);
@@ -566,13 +529,8 @@ class ClusterServiceTest {
         verify(clusterMapper,never()).updateByPrimaryKeySelective(any());
     }
 
-    @Test void rejectsManagementDisableWithoutGpuAdmission() {
+    @Test void rejectsManagementDisable() {
         rejectDisable("management","MANAGEMENT","管理集群不可停用");
-    }
-
-    @Test void blocksDisableWithActiveAdmissionDependencies() {
-        activeGpuCallback();
-        rejectDisable("business","BUSINESS","GPU 准入");
     }
 
     @Test void disabledBusinessCannotBecomeManagementAndLegacyManagementCanRecover() {
@@ -594,7 +552,6 @@ class ClusterServiceTest {
     }
 
     @Test void unrelatedBusinessClusterStillAllowsDisable() {
-        activeGpuCallback();
         var cluster = new K8sCluster();
         cluster.setClusterId("other");
         cluster.setEnabled(1);

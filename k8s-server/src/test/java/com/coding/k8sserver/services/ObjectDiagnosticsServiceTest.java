@@ -35,13 +35,13 @@ class ObjectDiagnosticsServiceTest {
                 .addNewOwnerReference().withUid("rs").withController(true).endOwnerReference().endMetadata().build();
         api.get(core + "pods",new PodListBuilder().withItems(pod).build());
         var events = new EventListBuilder().withItems(
-                event("rs","ReplicaSet","FailedCreate","exceeded quota"),event("pod","Pod","FailedScheduling","Insufficient nvidia.com/gpu"),
+                event("rs","ReplicaSet","FailedCreate","exceeded quota"),event("pod","Pod","FailedScheduling","Insufficient deviceclass.resource.kubernetes.io/rtx-4090-24gb"),
                 event("pod","Pod","BackOff","image pull"),event("previous-rs","ReplicaSet","FailedCreate","old generation"),
                 event("unrelated","Pod","FailedScheduling","other workload")).build();
         api.get(core + "events",events);
         var result = service.read(api.client,deployment);
         assertThat(result.events()).extracting("stage").containsExactlyInAnyOrder("CREATE","SCHEDULING","RUNTIME");
-        assertThat(result.events()).extracting("message").containsExactlyInAnyOrder("exceeded quota","Insufficient nvidia.com/gpu","image pull");
+        assertThat(result.events()).extracting("message").containsExactlyInAnyOrder("exceeded quota","Insufficient deviceclass.resource.kubernetes.io/rtx-4090-24gb","image pull");
         assertThat(result.notices()).isEmpty();
     }
 

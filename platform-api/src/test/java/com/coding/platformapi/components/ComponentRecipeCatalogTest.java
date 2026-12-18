@@ -42,7 +42,7 @@ class ComponentRecipeCatalogTest {
         assertThat(r.namespace()).isEqualTo("gpu-operator");
         assertThat(r.chartVersion()).isEqualTo("v26.7.3");
         assertThat(r.appVersion()).isEqualTo(r.chartVersion());
-        assertThat(r.editableValues()).containsEntry("driver.enabled", true).containsEntry("toolkit.enabled", true)
+        assertThat(r.editableValues()).containsEntry("driver.enabled", true).hasSize(2)
                 .containsEntry("nfd.enabled", true);
     }
 

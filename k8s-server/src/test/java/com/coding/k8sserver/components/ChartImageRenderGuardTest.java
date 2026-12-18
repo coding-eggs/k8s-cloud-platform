@@ -56,6 +56,8 @@ class ChartImageRenderGuardTest {
         for (Path chartDir : charts) {
             String name = CHARTS.relativize(chartDir).toString().replace('\\', '/');
             Map<String, Object> overlay = ChartImageOverlay.of(chartDir, HOST, "");
+            if (name.startsWith("components/gpu-operator/"))
+                overlay = ChartImageOverlay.merge(overlay, draValues(true,true));
             String stdout = render(chartDir, overlay);
             var images = name.startsWith("components/gpu-operator/")
                     ? gpuRender(stdout).images().values()
@@ -93,43 +95,45 @@ class ChartImageRenderGuardTest {
                 .isGreaterThan(30);
     }
 
+    private static Map<String,Object> draValues(boolean driver, boolean nfd) {
+        return Map.of("gpuCluster", Map.of("deployCR", true), "clusterPolicy", Map.of("deployCR", false),
+                "driver", Map.of("enabled",driver,"nvidiaDriverCRD",Map.of("enabled",true)),
+                "nfd", Map.of("enabled",nfd),"draDriver",Map.of("computeDomains",Map.of("enabled",false)));
+    }
+
     @ParameterizedTest
     @CsvSource({
-            "PLATFORM, true, true, true",
-            "PLATFORM, false, false, true",
-            "PLATFORM, true, false, false",
-            "OFFICIAL, false, true, true"
+            "PLATFORM, true, true",
+            "PLATFORM, false, true",
+            "PLATFORM, true, false",
+            "OFFICIAL, false, true"
     })
-    void gpuOperatorImagesFollowTheSelectedSource(String source, boolean driver, boolean toolkit, boolean nfd)
+    void gpuOperatorImagesFollowTheSelectedSource(String source, boolean driver, boolean nfd)
             throws Exception {
         assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染护栏");
         Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
         String host = "PLATFORM".equals(source) ? HOST : "";
         String prefix = host.isEmpty() ? "" : host + "/";
-        Map<String, Object> values = ChartImageOverlay.merge(ChartImageOverlay.of(chart, host, ""), Map.of(
-                "driver", Map.of("enabled", driver), "toolkit", Map.of("enabled", toolkit),
-                "nfd", Map.of("enabled", nfd), "devicePlugin", Map.of("enabled", true),
-                "mig", Map.of("strategy", "none"), "migManager", Map.of("enabled", false),
-                "operator", Map.of("cleanupCRD", true)));
+        Map<String, Object> values = ChartImageOverlay.merge(ChartImageOverlay.of(chart, host, ""), ChartImageOverlay.merge(
+                draValues(driver,nfd),Map.of("operator", Map.of("cleanupCRD", true))));
         String output = render(chart, values, "--is-upgrade");
         GpuRender result = gpuRender(output);
-        assertThat(result.policy().at("/driver/enabled").asBoolean()).isEqualTo(driver);
-        assertThat(result.policy().at("/toolkit/enabled").asBoolean()).isEqualTo(toolkit);
         Map<String, String> refs = result.images();
 
         String operator = prefix + "nvcr.io/nvidia/gpu-operator:v26.7.3";
         String manager = prefix + "nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1";
-        String plugin = prefix + "nvcr.io/nvidia/k8s-device-plugin:v0.20.2";
+        String plugin = prefix + "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1";
         assertThat(refs).containsEntry("gpu-operator/gpu-operator", operator)
                 .containsEntry("gpu-operator-upgrade-crd/upgrade-crd", operator)
                 .containsEntry("gpu-operator-cleanup-crd/cleanup-crd", operator)
                 .containsEntry("gpu-operator-cleanup-gpucluster/cleanup-gpucluster", operator)
                 .containsEntry("VALIDATOR_IMAGE", operator).containsEntry("DRIVER_MANAGER_IMAGE", manager)
-                .containsEntry("policy.validator", operator).containsEntry("policy.driver.manager", manager)
-                .containsEntry("policy.driver", prefix + "nvcr.io/nvidia/driver:595.91.07")
-                .containsEntry("policy.toolkit", prefix + "nvcr.io/nvidia/k8s/container-toolkit:v1.20.2")
-                .containsEntry("policy.devicePlugin", plugin).containsEntry("policy.gfd", plugin)
+                .containsEntry("policy.draDriver", plugin)
                 .containsEntry("policy.dcgmExporter", prefix + "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless");
+        assertThat(output).doesNotContain("kind: ClusterPolicy");
+        assertThat(refs.containsKey("driver")).isEqualTo(driver);
+        if (driver) assertThat(refs).containsEntry("driver", prefix+"nvcr.io/nvidia/driver:595.91.07")
+                .containsEntry("driver.manager",manager);
         for (String suffix : List.of("worker/worker", "master/master", "gc/gc", "prune/nfd-master")) {
             String name = "t-node-feature-discovery-" + suffix;
             if (nfd) {
@@ -188,18 +192,20 @@ class ChartImageRenderGuardTest {
 
     private record GpuRender(Map<String, String> images, JsonNode policy) {}
 
-    /** ClusterPolicy 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */
+    /** GPUCluster 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */
     private static GpuRender gpuRender(String output) {
         JsonNode policy = null;
         Map<String, String> refs = new LinkedHashMap<>();
         for (String doc : output.split("(?m)^---[ \t]*$")) {
             if (doc.isBlank()) continue;
             JsonNode resource = YAML.readTree(doc);
-            if ("ClusterPolicy".equals(resource.path("kind").asString(""))) {
+            if ("GPUCluster".equals(resource.path("kind").asString(""))) {
                 policy = resource.path("spec");
                 collectPolicyImages(policy, "policy", refs);
                 continue;
             }
+            if ("NVIDIADriver".equals(resource.path("kind").asString("")))
+                collectPolicyImages(resource.path("spec"), "driver", refs);
             String name = resource.path("metadata").path("name").asString("");
             JsonNode pod = resource.path("spec").path("template").path("spec");
             for (String section : List.of("initContainers", "containers")) {
@@ -212,12 +218,12 @@ class ChartImageRenderGuardTest {
                 }
             }
         }
-        assertThat(policy).as("ClusterPolicy.spec").isNotNull();
+        assertThat(policy).as("GPUCluster.spec").isNotNull();
         return new GpuRender(refs, policy);
     }
 
     private static void collectPolicyImages(JsonNode node, String path, Map<String, String> refs) {
-        if (node.has("image") && (node.has("repository") || node.path("enabled").asBoolean(true))) {
+        if (node.has("image") && node.path("enabled").asBoolean(true)) {
             refs.put(path, node.path("repository").asString("") + "/" + node.path("image").asString()
                     + ":" + node.path("version").asString(""));
         }
@@ -231,6 +237,8 @@ class ChartImageRenderGuardTest {
     private static String render(Path chartDir, Map<String, Object> values, String... options) throws Exception {
         List<String> command = new ArrayList<>(List.of("helm", "template", "t",
                 chartDir.toAbsolutePath().toString(), "--namespace", "t-check"));
+        if (chartDir.toString().contains("gpu-operator"))
+            command.addAll(List.of("--api-versions","resource.k8s.io/v1/DeviceClass"));
         if (!values.isEmpty()) command.addAll(List.of("-f", "-"));
         command.addAll(List.of(options));
         Process process = new ProcessBuilder(command).start();

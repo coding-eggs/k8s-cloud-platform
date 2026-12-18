@@ -20,7 +20,7 @@ class GpuSchedulingTest {
         cpu.setLabels(Map.of("role","cpu"));
     }
     private static NodeDTO ready(String name) {
-        var n = node(name,"RTX-4090",KEY,1);
+        var n = node(name,"rtx-4090",KEY,1);
         var labels = new HashMap<>(n.getLabels());
         labels.put("zone",name);
         n.setLabels(labels);
@@ -29,11 +29,10 @@ class GpuSchedulingTest {
     }
 
     private GpuSchedulingPreview inspect(Map<String,Map<String,Long>> used) {
-        return GpuScheduling.preview("timestamp",nodes,used,rules,desired,"RTX-4090",KEY);
+        return GpuScheduling.preview("timestamp",nodes,used,rules,desired,"rtx-4090",KEY);
     }
 
     @Test void replicasFitIndividuallyAndUsageNeverPoolsDevicesAcrossNodes() {
-        desired.getSpec().setNodeSelector(one.getGpu().getSelector());
         assertThat(inspect(Map.of()).candidates()).isEqualTo(2);
         desired.getSpec().getContainers().getFirst().getResources().setLimits(Map.of(KEY,new Quantity("2")));
         var result = inspect(Map.of());
@@ -56,7 +55,6 @@ class GpuSchedulingTest {
                 .addNewPreferredDuringSchedulingIgnoredDuringExecution().withWeight(1).withNewPreference()
                     .addNewMatchExpression().withKey("role").withOperator("In").withValues("cpu")
                     .endMatchExpression().endPreference().endPreferredDuringSchedulingIgnoredDuringExecution().build();
-        desired.getSpec().setNodeSelector(one.getGpu().getSelector());
         desired.getSpec().setAffinity(new AffinityBuilder().withNodeAffinity(affinity).build());
         var result = inspect(Map.of());
         assertThat(result.candidates()).isOne();
@@ -66,19 +64,7 @@ class GpuSchedulingTest {
         assertThat(inspect(Map.of()).candidates()).isZero();
     }
 
-    @Test void independentKeyDistinguishesConflictingSkuFromFutureUserPlacement() {
-        String key = "devices.example/rtx";
-        var node = node("n","RTX-4090",key,1);
-        var nativeRules = GpuQuotaRules.from(List.of(node));
-        var pod = pod(node,key);
-        pod.getSpec().setNodeSelector(Map.of("team","future-pool"));
-        assertThat(nativeRules.classify(pod)).containsEntry("RTX-4090",1L);
-        pod.getSpec().setNodeSelector(Map.of(PRODUCT,"NVIDIA-A100"));
-        assertThatThrownBy(() -> nativeRules.classify(pod)).hasMessageContaining("冲突");
-    }
-
     @Test void hardTaintsReadinessCordonAndDirectBinding() {
-        desired.getSpec().setNodeSelector(one.getGpu().getSelector());
         var taint = new NodeTaintDTO();
         taint.setKey("dedicated"); taint.setValue("gpu"); taint.setEffect("NoSchedule");
         one.setTaints(List.of(taint));
@@ -102,7 +88,6 @@ class GpuSchedulingTest {
         var finished = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
         var used = GpuScheduling.allocated(List.of(active,finished,desired));
         assertThat(used).containsExactlyEntriesOf(Map.of("one",Map.of(KEY,1L)));
-        desired.getSpec().setNodeSelector(one.getGpu().getSelector());
         assertThat(inspect(used).candidates()).isOne();
     }
 }

@@ -114,21 +114,19 @@ class CalicoPolicyControllerTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"platform-gpu-admission-foo", "default.platform-gpu-admission-foo",
-            "tier1.platform-gpu-admission-foo", "masked"})
-    void reservedPolicyProtectionAppliesToCreateUpdateAndDelete(String name) throws Exception {
+    @Test void controllerOwnedPolicyIsReadOnly() throws Exception {
+        String name = "test-policy";
         try (var api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.V3);
-            var labels = name.equals("masked") ? Map.of("platform.coding/managed-by", "gpu-admission") : Map.<String, String>of();
+            var labels = Map.of("platform.coding/managed-by", "fleet");
             api.get(POLICIES + "/" + name, live(CalicoPolicyApi.V3, "GlobalNetworkPolicy", name, labels, POLICY));
             var ops = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
             var dto = ops.get(name);
             assertThat(dto.isManaged()).isTrue();
-            assertThatThrownBy(() -> ops.create(dto)).hasMessageContaining("GPU");
+            assertThatThrownBy(() -> ops.create(dto)).hasMessageContaining("仅供查看");
             dto.setLabels(Map.of());
-            assertThatThrownBy(() -> ops.update(name, dto)).hasMessageContaining("GPU");
-            assertThatThrownBy(() -> ops.delete(name, "31")).hasMessageContaining("GPU");
+            assertThatThrownBy(() -> ops.update(name, dto)).hasMessageContaining("仅供查看");
+            assertThatThrownBy(() -> ops.delete(name, "31")).hasMessageContaining("仅供查看");
         }
     }
 

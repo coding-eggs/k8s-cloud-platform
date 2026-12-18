@@ -99,11 +99,9 @@ const gpuSpecId = ref('')
 const gpuKey = ref<string>()
 const resolvedGpu = ref<ApprovedGpuSpec | null>(null)
 const directBindingError = ref('')
-const nativeGpu = ref(false)
 
 function resolveGpu(option: ApprovedGpuSpec | null): void {
   resolvedGpu.value = option
-  if (nativeGpu.value && option?.specId === gpuSpecId.value && option) gpuKey.value = option.resourceKey
 }
 
 function chooseGpu(option: ApprovedGpuSpec | null): void {
@@ -111,8 +109,6 @@ function chooseGpu(option: ApprovedGpuSpec | null): void {
   // Work on a copy so a conflict cannot partially clear the previous selection.
   const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
   try {
-    if (nativeGpu.value && !gpuKey.value)
-      throw new Error('无法核验原生 GPU 资源键，请先核对原规格的资源映射')
     if (gpuSpecId.value && template.labels?.[GPU_SPEC_LABEL] === gpuSpecId.value)
       delete template.labels[GPU_SPEC_LABEL]
     if (option) {
@@ -135,7 +131,6 @@ function chooseGpu(option: ApprovedGpuSpec | null): void {
     return
   }
   form.podTemplate = template
-  nativeGpu.value = false
   gpuSpecId.value = option?.specId ?? ''
   gpuKey.value = option?.resourceKey
   resolvedGpu.value = option
@@ -146,7 +141,6 @@ const gpuPayload = computed<{ template: PodTemplate | null; error: string }>(() 
   const option = resolvedGpu.value
   if (!option || option.specId !== gpuSpecId.value || gpuKey.value !== option.resourceKey || !form.podTemplate)
     return { template: null, error: '当前命名空间无法核验原 GPU 规格，请重新选择或移除规格' }
-  if (nativeGpu.value) return { template: form.podTemplate, error: '' }
   try {
     const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
     applyGpuPlacement(template, option)
@@ -695,9 +689,8 @@ function normalizeEmpty(v: unknown): unknown {
 
 function applyDetail(d: WorkloadDetail): void {
   Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
-  const draft = form.podTemplate ? readGpuDraft(form.podTemplate) : { id: '', key: undefined, native: false }
+  const draft = form.podTemplate ? readGpuDraft(form.podTemplate) : { id: '', key: undefined }
   gpuKey.value = draft.key
-  nativeGpu.value = draft.native
   gpuSpecId.value = draft.id
   if (editing.value) {
     originalMesh.dataplane = form.labels?.[LABEL_DATAPLANE_MODE] ?? ''

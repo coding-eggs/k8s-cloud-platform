@@ -7,8 +7,6 @@ import io.fabric8.kubernetes.api.model.batch.v1.*;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -24,13 +22,14 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class GpuValidationJobsTest {
+    static final String KEY = "deviceclass.resource.kubernetes.io/nvidia-geforce-rtx-4090-24gb";
     final GpuValidationJobs jobs = new GpuValidationJobs();
 
     static GpuValidationJobDTO request() {
         var r = new GpuValidationJobDTO();
         r.setClusterId("c1"); r.setAttemptKey("attempt-11"); r.setNodeName("worker-2");
         r.setExpectedProduct("NVIDIA-GeForce-RTX-4090"); r.setExpectedMemoryGb(24L);
-        r.setResourceKey("nvidia.com/gpu"); r.setNodeSelector(Map.of("trusted-pool","p1"));
+        r.setResourceKey(KEY); r.setNodeSelector(Map.of("trusted-pool","p1"));
         return r;
     }
 
@@ -51,8 +50,8 @@ class GpuValidationJobsTest {
         assertThat(spec.getSecurityContext().getFsGroup()).isEqualTo(65532L);
         assertThat(c.getSecurityContext().getRunAsUser()).isEqualTo(spec.getSecurityContext().getRunAsUser());
         assertThat(c.getSecurityContext().getAllowPrivilegeEscalation()).isFalse();
-        assertThat(c.getResources().getRequests().get("nvidia.com/gpu").getAmount()).isEqualTo("1");
-        assertThat(c.getResources().getLimits().get("nvidia.com/gpu").getAmount()).isEqualTo("1");
+        assertThat(c.getResources().getRequests().get(KEY).getAmount()).isEqualTo("1");
+        assertThat(c.getResources().getLimits().get(KEY).getAmount()).isEqualTo("1");
         assertThat(c.getImage()).matches(".*@sha256:[a-f0-9]{64}");
         assertThat(c.getImage()).isNotEqualTo(jobs.build(r, "arm64").getSpec().getTemplate().getSpec().getContainers().getFirst().getImage());
         assertThat(job.getSpec().getTtlSecondsAfterFinished()).isNull();
@@ -84,16 +83,9 @@ class GpuValidationJobsTest {
         var evidence = "GPU-PROBE-V1\tGPU-9df84b01-0000-4111-9000-222222222222\tNVIDIA GeForce RTX 4090\t24000\t12040\t98176\t570.11";
         terminated.setMessage(evidence);
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
-        var legacyJob = new JobBuilder(job).build();
-        legacyJob.getSpec().getTemplate().getSpec().getSecurityContext().setRunAsUser(null);
-        var legacyPod = new PodBuilder(p).build();
-        legacyPod.getSpec().getSecurityContext().setRunAsUser(null);
-        var legacy = jobs.evaluate(r, legacyJob, legacyPod, null);
-        assertThat(legacy.getStatus()).isEqualTo("BLOCKED");
-        assertThat(legacy.getJobUid()).isEqualTo("uid-a");
-        assertThat(legacy.getPodName()).isEqualTo("pod-a");
-        assertThat(legacy.getComputation()).isNull();
-        assertThat(jobs.evaluate(r, job, legacyPod, null).getStatus()).isEqualTo("BLOCKED");
+        var modifiedPod = new PodBuilder(p).build();
+        modifiedPod.getSpec().getSecurityContext().setRunAsUser(null);
+        assertThat(jobs.evaluate(r, job, modifiedPod, null).getStatus()).isEqualTo("BLOCKED");
         var cs = p.getStatus().getContainerStatuses().getFirst();
         cs.setImageID("docker://sha256:0131784115794405cb36a8068a82d7aea0937196d1d6e844b9dd021252ccf7e4");
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
@@ -198,7 +190,7 @@ class GpuValidationJobsTest {
                 .addNewOwnerReference().withApiVersion("batch/v1").withName(job.getMetadata().getName())
                 .withKind("Job").withUid("uid-a").withController(true).endOwnerReference().endMetadata()
                 .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().addNewCondition().withType("PodScheduled")
-                .withStatus("False").withReason("Unschedulable").withMessage("1 Insufficient nvidia.com/gpu").endCondition().endStatus().build();
+                .withStatus("False").withReason("Unschedulable").withMessage("1 Insufficient " + KEY).endCondition().endStatus().build();
         var result = jobs.evaluate(r,job,pod,null);
         assertThat(result.getJobUid()).isEqualTo("uid-a");
         assertThat(result.getStatus()).isEqualTo("WAITING_GPU");
@@ -238,9 +230,8 @@ class GpuValidationJobsTest {
         assertThat(jobs.evaluate(req,job,pod,runtime).getStatus()).isEqualTo("BLOCKED");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion(boolean legacy) throws Exception {
+    @Test
+    void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion() throws Exception {
         var req = request();
         var objects = new ConcurrentHashMap<String,HasMetadata>();
         var requests = new CopyOnWriteArrayList<String>();
@@ -250,7 +241,6 @@ class GpuValidationJobsTest {
                 "kubernetes.io/os","linux","trusted-pool","p1","nvidia.com/gpu.sharing-strategy","none",
                 "nvidia.com/gpu.product","NVIDIA-GeForce-RTX-4090")).endMetadata().withNewSpec().endSpec()
                 .withNewStatus().withNewNodeInfo().withArchitecture("amd64").endNodeInfo()
-                .addToAllocatable("nvidia.com/gpu",new Quantity("1")).addToCapacity("nvidia.com/gpu",new Quantity("1"))
                 .addNewCondition().withType("Ready").withStatus("True").endCondition().endStatus().build();
         objects.put("/api/v1/nodes/worker-2", node);
         server.createContext("/", exchange -> {
@@ -269,6 +259,14 @@ class GpuValidationJobsTest {
                     deletion.set(Serialization.unmarshal(exchange.getRequestBody(), DeleteOptions.class));
                     objects.remove(path);
                     response = new StatusBuilder().withStatus("Success").withCode(200).build();
+                } else if (path.equals("/apis/resource.k8s.io/v1/resourceslices")) {
+                    response = Map.of("apiVersion","resource.k8s.io/v1","kind","ResourceSliceList",
+                            "items",List.of(Map.of("metadata",Map.of("name","worker-2"),
+                            "spec",Map.of("nodeName","worker-2","driver","gpu.nvidia.com",
+                                    "pool",Map.of("name","worker-2","generation",1,"resourceSliceCount",1),
+                                    "devices",List.of(Map.of("name","card","attributes",Map.of(
+                                            "productName",Map.of("string","NVIDIA-GeForce-RTX-4090"),"type",Map.of("string","gpu")),
+                                            "capacity",Map.of("memory",Map.of("value","24Gi"))))))));
                 } else if (path.endsWith("/pods")) {
                     response = new PodListBuilder().withItems(List.of()).build();
                 } else {
@@ -304,9 +302,9 @@ class GpuValidationJobsTest {
             assertThat(jobs.observe(client,req).getJobUid()).isNull();
             assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("BLOCKED");
             assertThat(deletion.get()).isNull();
-            security.setRunAsUser(legacy ? null : 65532L);
+            security.setRunAsUser(65532L);
             var observed = jobs.observe(client, req);
-            assertThat(observed.getStatus()).isEqualTo(legacy ? "BLOCKED" : "PENDING");
+            assertThat(observed.getStatus()).isEqualTo("PENDING");
             assertThat(observed.getJobUid()).isEqualTo("uid-Job");
             ownedJob.getMetadata().getAnnotations().put("platform.coding.com/cuda-target","another-node");
             assertThat(jobs.observe(client,req).getJobUid()).isNull();

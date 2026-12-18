@@ -1,6 +1,5 @@
 package com.coding.platformapi.controllers;
 
-import com.coding.common.models.k8s.dto.GpuAdmissionDTO;
 import com.coding.common.models.k8s.dto.*;
 import com.coding.platformapi.models.overview.ScopeSummaryView;
 import com.coding.platformapi.services.overview.ScopeSummaryService;
@@ -347,23 +346,4 @@ public class ClusterController {
         return new ResponseData<>(metricsService.clusterDisk(request));
     }
 
-    @PostMapping("/gpu-admission/entry")
-    public ResponseData<GpuAdmissionDTO.Entry> gpuEntry() {
-        requireAdmissionAdmin();
-        return new ResponseData<>(clusterService.gpuEntry());
-    }
-
-    @PostMapping("/gpu-admission/inspect")
-    public ResponseData<GpuAdmissionDTO.Inspection> gpuInspection(@RequestBody GpuAdmissionDTO.Query query) {
-        requireAdmissionAdmin();
-        return new ResponseData<>(clusterService.gpuInspection(query));
-    }
-
-    @PostMapping("/gpu-admission/sync")
-    @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#query.clusterId")
-    public ResponseData<GpuAdmissionDTO.Sync> syncGpuAdmission(@RequestBody GpuAdmissionDTO.Query query) {
-        requireAdmissionAdmin();
-        auditAdmission("同步 GPU 准入端口", new AuditTargetResolver.Scope(null, query.clusterId(), null));
-        return new ResponseData<>(clusterService.syncGpuAdmission(query));
-    }
 }

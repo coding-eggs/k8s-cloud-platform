@@ -92,9 +92,7 @@ test('existing custom conditions, metadata and concurrency guard survive an edit
 test('automatic host endpoints and platform admission policies remain read-only on direct editor navigation', () => {
   for (const row of [
     { ...resource(), managed: true },
-    { ...resource(), name: 'default.platform-gpu-admission-prod' },
     { ...resource(), labels: { 'projectcalico.org/created-by': 'calico-kube-controllers' } },
-    { ...resource(), labels: { 'platform.coding/managed-by': 'gpu-admission' } },
     { ...resource(), resourceVersion: '' },
   ]) {
     assert.ok(readOnlyReason(row))

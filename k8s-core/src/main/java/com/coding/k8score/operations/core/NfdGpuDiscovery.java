@@ -53,7 +53,7 @@ final class NfdGpuDiscovery {
                     var gpu = node.getGpu();
                     gpu.setDiscovery("DISCOVERED");
                     gpu.getReasons().clear();
-                    gpu.getReasons().add("NFD PCI 盘点发现 NVIDIA GPU，等待设备插件上报");
+                    gpu.getReasons().add("NFD PCI 盘点发现 NVIDIA GPU，等待 DRA 驱动发布 ResourceSlice");
                 } else if (Boolean.FALSE.equals(present) && !GpuOperatorPolicy.isWslKernel(node.getKernelVersion())
                         && !wslGpuHint(node)) {
                     // WSL exposes the Windows GPU through /dev/dxg, which may not appear in PCI inventory.

@@ -14,9 +14,9 @@ test('identifies service lookup failure without forwarding callback credentials 
 })
 
 test('handles API errors, escaped log fragments and webhook denial before nested reasons', () => {
-  const message = 'admission webhook "gpu.quota.test" denied the request: exceeded quota: gpu'
+  const message = 'admission webhook "team.quota.test" denied the request: exceeded quota: pods'
   assert.equal(diagnoseAdmission(message)?.title, 'Webhook 拒绝请求')
-  assert.equal(diagnoseAdmission(JSON.stringify(message))?.name, 'gpu.quota.test')
+  assert.equal(diagnoseAdmission(JSON.stringify(message))?.name, 'team.quota.test')
   assert.equal(admissionError({ response: { data: { msg: message } } }), message)
   assert.equal(admissionError(new Error(message)), message)
   assert.equal(admissionError(null), '')

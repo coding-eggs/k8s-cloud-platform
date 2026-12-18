@@ -47,7 +47,7 @@ export function makeWorkerPlan(clusterId: string, clusterUid: string, workers: W
     '- `nvidia.com/gpu.deploy.driver=false`',
     '- `nvidia.com/gpu.deploy.container-toolkit=false`',
     '', '脚本不会声明节点有 GPU，也不会安装 Toolkit。若要在 WSL 中使用 GPU，请先核对 Windows 驱动及 WSL 内的 Toolkit 和容器运行时配置。绕过扩容包直接执行 `kubeadm join` 不会自动添加这些标签。',
-    '', '复用宿主机 Toolkit 时，请核对设备插件 CDI 配置引用的 nvidia-cdi-hook 是否可执行。扩容脚本只读检查常见路径，缺少插件配置时可能提示后续核对。脚本不会修改主机文件，也不会因该提示中断入群。',
+    '', '请为 GPU 节点配置宿主机 Toolkit 和 CDI。WSL 扩容会识别 /dev/dxg 并提示核对宿主机配置，不修改主机文件。',
     '', '## 原控制机上的执行步骤', '',
     '1. 准备原 Linux 控制机、Kubespray checkout（含 facts.yml 和 scale.yml）、原 Ansible/PyYAML 环境及 SSH 密钥。确认新主机操作系统受该版本支持，具备 sudo、集群网络和镜像/软件源访问。保留原离线资源、SSH 跳板及 Vault 配置。',
     '2. 脚本支持静态 INI inventory 和 YAML inventory（all.hosts 与 all.children.kube_node.hosts，或顶层 kube_node.hosts）。使用独立目录解压此包，切换到原 checkout。使用原文件的实际路径执行以下预览命令。',

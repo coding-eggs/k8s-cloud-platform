@@ -5,9 +5,9 @@ import java.util.List;
 /** 每行对应配置中的一条 Webhook。只展示回调地址摘要，不透传原始 URL、路径、CA 或注解。 */
 public record AdmissionWebhookDTO(
         String type, String configuration, String name, String uid, String resourceVersion,
-        boolean paused, boolean protectedHook, String createdAt, String managedBy, String owner,
+        boolean paused, String createdAt, String managedBy, String owner,
         String releaseName, String releaseNamespace, String component, String controller, String controllerGroup,
-        ExtensionSourceDTO serviceSource, String gpuNamespace,
+        ExtensionSourceDTO serviceSource,
         String target, String status, String failurePolicy, int timeoutSeconds, String matchPolicy,
         String namespaceSelector, String objectSelector, List<String> conditions, List<Rule> rules) {
     public enum Action { UPDATE, PAUSE, RESUME, CLEANUP }

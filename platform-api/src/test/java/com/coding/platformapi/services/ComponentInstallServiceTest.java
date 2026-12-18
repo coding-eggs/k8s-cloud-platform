@@ -99,6 +99,7 @@ class ComponentInstallServiceTest {
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
         var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
         p.setOperatorOwnership("ABSENT");
+        p.setDraAvailable(true);
         p.setReleaseOwnership("ABSENT");
         p.setNfdOwnership("ABSENT");
         p.setPluginState("ABSENT");
@@ -121,131 +122,14 @@ class ComponentInstallServiceTest {
     }
 
     @Test
-    void pendingDockerAndUnknownNodesCannotReceiveContainerdConfiguration() {
+    void onlyDraWithExclusiveAllocationCanInstall() {
         var p = gpuPreflight();
-        var node = gpuNode("node1", "docker://29.8.1", "PENDING");
-        p.setNodes(List.of(node));
-        var status = new ComponentStatusDTO();
-        GpuComponent.project(status, p);
-        assertThat(status.getGpuToolkitMode()).isEqualTo(GpuOperatorPolicy.ToolkitMode.HOST);
-        assertThat(status.getGpuBlockReason()).isNull();
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).containsEntry("toolkit.enabled", false);
-        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of("toolkit.enabled", true));
-        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("Toolkit");
-        node.setDiscovery("DISCOVERED");
-        assertThat(GpuOperatorPolicy.helmBlock(p)).contains("node1", "Docker");
-        node.setDiscovery("PENDING");
-        node.setRuntime(null);
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).containsEntry("toolkit.enabled", false);
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void mixedRuntimesRequireHostToolkitButConfirmedCpuNodesDoNotAffectGpuNodes() {
-        var p = gpuPreflight();
-        var crio = gpuNode("worker", "cri-o://1.35.0", "DISCOVERED");
-        p.setNodes(List.of(crio, gpuNode("compute", "containerd://2.1.0", "DISCOVERED")));
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).containsEntry("toolkit.enabled", false);
-        assertThat(GpuOperatorPolicy.helmBlock(p)).isNull();
-        crio.setDiscovery("ABSENT");
-        crio.setRuntime("docker://29.8.1");
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).doesNotContainKey("toolkit.enabled");
-        assertThat(GpuOperatorPolicy.helmBlock(p)).isNull();
-    }
-
-    private static GpuOperatorPreflightDTO.NodeEvidence skippedWslNode() {
-        var node = gpuNode("gpu-node1", "containerd://2.2.1", "DISCOVERED");
-        node.setKernelVersion("6.18.58.1-microsoft-standard-WSL2");
-        node.setSkipDriver(true);
-        node.setSkipToolkit(true);
-        var owner = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
-        owner.setObserved("EXTERNAL");
-        node.setToolkit(owner);
-        node.setDriver(owner);
-        return node;
-    }
-
-    @Test
-    void skippedWslAndUnrelatedDockerNodesKeepBothGlobalSwitchesOnForNewGpus() {
-        var p = gpuPreflight();
-        var wsl = skippedWslNode();
-        var control = gpuNode("control", "docker://29.8.1", "PENDING");
-        var cpu = gpuNode("cpu", "docker://29.8.1", "ABSENT");
-        p.setNodes(List.of(cpu));
-        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.AUTO);
-        p.setNodes(List.of(control, cpu, wsl));
-        p.setDiscoveredGpuNodes(1);
-        var status = new ComponentStatusDTO();
-        GpuComponent.project(status, p);
-        assertThat(status.getGpuToolkitMode()).isEqualTo(GpuOperatorPolicy.ToolkitMode.AUTO);
-        assertThat(status.getGpuBlockReason()).isNull();
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).doesNotContainKey("toolkit.enabled");
-        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of()), "admin");
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
-        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
-        var values = releases.getValue().getFirst().getValues();
-        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", true));
-        assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", true));
-        assertThat(values).doesNotContainKeys("containerdSocket", "containerdConfig");
-
-        var worker = gpuNode("worker", "containerd://2.2.1", "DISCOVERED");
-        p.setNodes(List.of(control, cpu, wsl, worker));
-        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.CONTAINERD);
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
-        worker.setRuntime("cri-o://1.35.0");
-        assertThat(GpuOperatorPolicy.toolkitMode(p)).isEqualTo(GpuOperatorPolicy.ToolkitMode.HOST);
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("Toolkit");
-    }
-
-    @Test
-    void wslRequiresRealSkipLabelsForEachEnabledOperand() {
-        var p = gpuPreflight();
-        var node = skippedWslNode();
-        p.setNodes(List.of(node));
-        var values = new java.util.LinkedHashMap<String, Object>();
-        values.put("driver", Map.of("enabled", true));
-        values.put("toolkit", Map.of("enabled", true));
-        values.put("nfd", Map.of("enabled", true));
-        values.put("devicePlugin", Map.of("enabled", true));
-        values.put("migManager", Map.of("enabled", false));
-        values.put("mig", Map.of("strategy", "none"));
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
-        node.setSkipDriver(null);
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.driver=false");
-        node.setDriver(null);
-        node.setToolkit(null);
-        node.setDiscovery("PENDING");
-        node.setWslGpuHint(true);
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.driver=false");
-        values.put("driver", Map.of("enabled", false));
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
-        node.setSkipToolkit(false);
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("gpu-node1", "nvidia.com/gpu.deploy.container-toolkit=false");
-        values.put("toolkit", Map.of("enabled", false));
-        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
-    }
-
-    @Test
-    void crioInstallUsesChartDefaultsWithoutInjectingContainerdPaths() {
-        var p = gpuPreflight();
-        p.setNodes(List.of(gpuNode("worker", "cri-o://1.35.0", "DISCOVERED")));
-        p.setDiscoveredGpuNodes(1);
-        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of()), "admin");
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
-        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
-        var values = releases.getValue().getFirst().getValues();
-        assertThat(values).doesNotContainKeys("containerdSocket", "containerdConfig");
-        assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", true));
-        assertThatThrownBy(() -> GpuComponent.inputs(p, Map.of("containerdSocket", "/stale.sock"), true))
-                .hasMessageContaining("containerd");
-        var stale = new java.util.LinkedHashMap<>(values);
-        stale.put("toolkit", Map.of("enabled", true, "env",
-                List.of(Map.of("name", "CONTAINERD_SOCKET", "value", "/run/containerd.sock"))));
-        assertThat(GpuOperatorPolicy.valuesBlock(p, stale)).contains("containerd");
+        p.setDraAvailable(false);
+        assertThat(GpuOperatorPolicy.helmBlock(p)).contains("DRA");
+        p.setDraAvailable(true);
+        p.setAllocationConflict(true);
+        assertThat(GpuOperatorPolicy.helmBlock(p)).contains("GPUCluster");
+        assertThat(GpuOperatorPolicy.reusable(p)).isFalse();
     }
 
     @Test
@@ -303,16 +187,15 @@ class ComponentInstallServiceTest {
         p.setDiscoveredGpuNodes(2);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null,
-                Map.of("containerdConfig", "/opt/runtime/config.toml", "containerdSocket", "/opt/runtime/cri.sock")), "admin");
+                Map.of()), "admin");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), actual.capture());
         var values = actual.getValue().getFirst().getValues();
-        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", true));
+        assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(true);
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
         assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
         assertThat(values).doesNotContainKeys("containerdConfig", "containerdSocket");
-        assertThat(values.get("toolkit").toString()).contains("CONTAINERD_CONFIG", "/opt/runtime/config.toml",
-                "CONTAINERD_SOCKET", "/opt/runtime/cri.sock");
     }
 
     @Test
@@ -336,44 +219,11 @@ class ComponentInstallServiceTest {
         target.setOsImage("Ubuntu 22.04");
         p.setNodes(List.of(target, skipped));
 
-        var values = Map.<String, Object>of("driver", Map.of("enabled", true), "nfd", Map.of("enabled", true),
-                "toolkit", Map.of("enabled", true), "devicePlugin", Map.of("enabled", true),
-                "migManager", Map.of("enabled", false), "mig", Map.of("strategy", "none"));
+        var values = Map.<String, Object>of("driver", Map.of("enabled", true,"nvidiaDriverCRD", Map.of("enabled",true)),
+                "nfd", Map.of("enabled", true), "gpuCluster", Map.of("deployCR",true), "clusterPolicy", Map.of("deployCR",false));
         assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).isNull();
         skipped.setSkipDriver(false);
         assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
-    }
-
-    @Test
-    void preinstalledToolkitDefaultsToReuseAndMixedPoolNeedsExplicitNodeExclusion() {
-        var p = gpuPreflight();
-        var node = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
-        node.setName("preinstalled");
-        node.setDiscovery("DISCOVERED");
-        node.setOs("linux");
-        node.setRuntime("containerd://2.1.0");
-        var owner = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
-        owner.setObserved("EXTERNAL");
-        node.setToolkit(owner);
-        p.setNodes(List.of(node));
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).containsEntry("toolkit.enabled", false);
-        assertThat(GpuComponent.inputs(p, Map.of(), true)).doesNotContainKey("toolkit.enabled");
-        var newNode = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
-        newNode.setName("new");
-        newNode.setDiscovery("PENDING");
-        newNode.setOs("linux");
-        newNode.setRuntime("containerd://2.1.0");
-        p.setNodes(List.of(node, newNode));
-        assertThat(GpuComponent.inputs(p, Map.of(), false)).doesNotContainKey("toolkit.enabled");
-        newNode.setDiscovery("DISCOVERED");
-        p.setNodes(List.of(node, newNode));
-        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
-        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("gpu.deploy.container-toolkit=false");
-        verify(mapper, never()).insert(any());
-        node.setSkipToolkit(true);
-        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        service().apply(req, "admin");
-        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), any());
     }
 
     @Test
@@ -385,8 +235,7 @@ class ComponentInstallServiceTest {
         when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
         var last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
-                {"platform-gpu-operator":{"driver":{"enabled":false},"toolkit":{"enabled":false},"nfd":{"enabled":false},
-                  "containerdConfig":"/site/config.toml","containerdSocket":"/site/containerd.sock"}}
+                {"platform-gpu-operator":{"driver":{"enabled":false},"nfd":{"enabled":false}}}
                 """);
         when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last, (PlatformComponentOperation) null);
         when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(last);
@@ -401,8 +250,8 @@ class ComponentInstallServiceTest {
             // 旧版 GPU 快照没有镜像来源，升级和失败后重试都保留官方源。
             assertThat(releases.getValue().getFirst().getImageRegistryHost()).isNull();
             var values = releases.getValue().getFirst().getValues();
-            assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false));
-            assertThat(values.get("toolkit")).isEqualTo(Map.of("enabled", false));
+            assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(false);
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
             assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
         }
     }
@@ -492,27 +341,12 @@ class ComponentInstallServiceTest {
     }
 
     @Test
-    void activeGpuCallbacksProtectGatewayHostnameAndAutomaticHostEndpoints() {
-        previousIstioHttps();
-        existingCalicoInstallation();
-        when(clusterService.hostsGpuAdmission("c1")).thenReturn(true);
-        var svc = service();
-        var change = istioRequest(new IstioHttpsInstallRequest("other.example.com", "previous-tls", null, null));
-        assertThatThrownBy(() -> svc.apply(change, "admin")).hasMessageContaining("GPU 准入", "Istio HTTPS 域名");
-        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
-                .hasMessageContaining("GPU 准入", "HostEndpoint");
-        verify(mapper, never()).insert(any());
-        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
-    }
-
-    @Test
-    void activeGpuCallbacksAllowCertificateRenewalOnTheSameHostname() {
+    void allowsCertificateRenewalOnTheSameHostname() {
         var op = new PlatformComponentOperation();
         op.setValuesSnapshot("""
                 {"__platform":{"istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls"}}}
                 """);
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
-        when(clusterService.hostsGpuAdmission("c1")).thenReturn(true);
         var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(AppGatewayHttps.DEFAULTS)))
                 .thenReturn(true);
@@ -2498,7 +2332,7 @@ class ComponentInstallServiceTest {
         p.setOperatorOwnership("PLATFORM");
         var last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
-                {"platform-gpu-operator":{"driver":{"enabled":false},"toolkit":{"enabled":false}},
+                {"platform-gpu-operator":{"driver":{"enabled":false},"gpuCluster":{"deployCR":true}},
                  "__platform":{"imageSource":"%s"}}
                 """.formatted(previous));
         when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last);

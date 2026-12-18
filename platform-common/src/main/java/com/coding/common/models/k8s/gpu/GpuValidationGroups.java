@@ -14,7 +14,6 @@ import java.util.*;
 /** Builds cluster-local validation scopes from observed nodes and running operands. */
 public final class GpuValidationGroups {
     private static final String ADMIN = "platform.node-restriction.kubernetes.io/gpu-";
-    private static final String PRODUCT = "nvidia.com/gpu.product";
     private static final String MATRIX = "https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/";
     private static final Set<String> REQUIRED = Set.of("pool", "specId", "product", "nominalGb", "architecture",
             "gpuArchitecture", "resourceKey", "driverVersion", "toolkitVersion", "pluginVersion", "operatorVersion",
@@ -42,21 +41,26 @@ public final class GpuValidationGroups {
             var gpu = node.getGpu();
             if (node.getName() == null || gpu == null || !"REPORTED".equals(gpu.getDiscovery())
                     || !"WHOLE".equals(gpu.getMode()) || gpu.getResources().isEmpty()) continue;
-            var candidate = candidate(clusterId, node, evidence.get(node.getName()), preflight);
-            groups.computeIfAbsent(fingerprint(candidate.baseline()), unused -> new ArrayList<>()).add(candidate);
+            for (var key : gpu.getResources().keySet()) {
+                if (!key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) continue;
+                var candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);
+                groups.computeIfAbsent(fingerprint(candidate.baseline()), unused -> new ArrayList<>()).add(candidate);
+            }
         }
         return groups.entrySet().stream().map(e -> finish(e.getKey(), e.getValue())).toList();
     }
 
-    private static Candidate candidate(String cluster, NodeDTO node, NodeEvidence evidence, GpuOperatorPreflightDTO preflight) {
+    private static Candidate candidate(String cluster, NodeDTO node, NodeEvidence evidence, GpuOperatorPreflightDTO preflight, String resourceKey) {
         var gpu = node.getGpu();
         var labels = node.getLabels() == null ? Map.<String,String>of() : node.getLabels();
         var values = new TreeMap<String, String>();
         values.put("clusterId", cluster);
         put(values, "pool", labels.get(ADMIN + "pool"));
-        put(values, "specId", gpu.getSpecId());
-        put(values, "product", gpu.getProduct());
-        if (gpu.getNominalGb() != null) values.put("nominalGb", gpu.getNominalGb().toString());
+        var resource = gpu.getResources().get(resourceKey);
+        put(values,"resourceKey",resourceKey);
+        put(values,"specId",resourceKey.substring(resourceKey.indexOf('/')+1));
+        put(values,"product",resource.getProduct());
+        if (resource.getNominalGb()!=null) put(values,"nominalGb",resource.getNominalGb().toString());
         put(values, "architecture", node.getArch());
         put(values, "gpuArchitecture", labels.get("nvidia.com/gpu.family"));
         put(values, "computeMajor", labels.get("nvidia.com/gpu.compute.major"));
@@ -68,7 +72,6 @@ public final class GpuValidationGroups {
         put(values, "runtime", node.getContainerRuntimeVersion());
         put(values, "runtimeBaseline", labels.get(ADMIN + "runtime-baseline"));
         put(values, "runtimeClassName", labels.get(ADMIN + "runtime-class"));
-        put(values, "devicePluginConfig", labels.get("nvidia.com/device-plugin.config"));
         put(values, "operatorVersion", operatorVersion(preflight));
         put(values, "kubernetesVersion", preflight == null ? null : preflight.getKubernetesVersion());
         // Preflight and inventory are independent reads. Do not apply observations for a different product.
@@ -88,22 +91,13 @@ public final class GpuValidationGroups {
             put(values, "pluginVersion", evidence.getPluginVersion());
             put(values, "pluginImageId", evidence.getPluginImageId());
         }
-        var selector = new TreeMap<>(gpu.getSelector());
-        for (String key : List.of(ADMIN + "pool", ADMIN + "runtime-baseline", ADMIN + "runtime-class", ADMIN + "single-spec",
+        var selector = new TreeMap<String,String>();
+        for (String key : List.of(ADMIN + "pool", ADMIN + "runtime-baseline", ADMIN + "runtime-class",
                 "nvidia.com/gpu.family", "kubernetes.io/arch")) {
             if (labels.containsKey(key)) selector.put(key, labels.get(key));
         }
-        String resourceKey = gpu.getResources().size() == 1 ? gpu.getResources().keySet().iterator().next() : null;
-        put(values, "resourceKey", resourceKey);
-        var resource = resourceKey == null ? null : gpu.getResources().get(resourceKey);
-        boolean identifiable = resourceKey != null && gpu.getSpecId() != null && gpu.getProduct() != null
-                && !gpu.getProduct().toLowerCase(Locale.ROOT).contains("mixed")
-                && gpu.getProduct().equals(selector.get(PRODUCT)) && labels.entrySet().containsAll(selector.entrySet());
-        // GFD's node-wide product cannot identify every device in a heterogeneous multi-card host.
-        boolean singleDevice = resource != null && Long.valueOf(1).equals(resource.getCapacity())
-                && (resource.getAllocatable() == null || resource.getAllocatable() <= 1);
-        boolean singleSpec = singleDevice || "true".equals(labels.get(ADMIN + "single-spec"));
-        boolean pool = identifiable && singleSpec && values.keySet().containsAll(REQUIRED);
+        boolean identifiable = resource.getProduct()!=null && resource.getNominalGb()!=null;
+        boolean pool = identifiable && values.keySet().containsAll(REQUIRED);
         if (!pool) {
             values.put("node", node.getName());
             put(values, "nodeCreatedAt", node.getCreationTime());
@@ -114,16 +108,16 @@ public final class GpuValidationGroups {
     }
 
     private static String blocked(NodeDTO node, boolean identifiable, NodeGpuDTO.Resource resource) {
-        if (!identifiable) return "无法用节点标签和资源键唯一确定目标整卡规格";
+        if (!identifiable) return "DRA 未提供完整的型号与显存属性";
         if (!"linux".equals(node.getOs()) || node.getContainerRuntimeVersion() == null
-                || !node.getContainerRuntimeVersion().startsWith("containerd://")) return "缺少已支持的 Linux/containerd 运行时";
+                || !node.getContainerRuntimeVersion().matches("(containerd|cri-o|crio)://.+")) return "需要 Linux 上支持 CDI 的 containerd 或 CRI-O";
         if (!"amd64".equals(node.getArch()) && !"arm64".equals(node.getArch())) return "节点架构缺少对应的验收镜像";
         if (!"True".equals(node.getStatus()) || Boolean.TRUE.equals(node.getUnschedulable())) return "节点尚未 Ready 或已禁止调度";
         if (node.getTaints() != null && node.getTaints().stream().anyMatch(t ->
                 ("NoSchedule".equals(t.getEffect()) || "NoExecute".equals(t.getEffect()))
                         && !"nvidia.com/gpu".equals(t.getKey()))) return "节点存在验收任务无法容忍的污点";
         if (resource == null || resource.getAllocatable() == null || resource.getRemaining() == null) return "缺少整卡可分配量或使用量";
-        if (resource.getAllocatable() <= 0) return "设备插件尚未提供可分配的目标整卡";
+        if (resource.getAllocatable() <= 0) return "DRA 驱动尚未提供可分配的目标整卡";
         return null;
     }
 
@@ -154,12 +148,12 @@ public final class GpuValidationGroups {
                 && b.getOrDefault("operatorVersion", "").matches("v?26\\.7\\.3")
                 && b.getOrDefault("osImage", "").matches("Ubuntu 22\\.04(?:\\.\\d+)? LTS")
                 && b.getOrDefault("kernel", "").matches("5\\.15\\..*-generic")
-                && b.getOrDefault("kubernetesVersion", "").matches("v?1\\.3[3-7]\\.\\d+")
-                && b.getOrDefault("kubelet", "").matches("v?1\\.3[3-7]\\.\\d+")
+                && b.getOrDefault("kubernetesVersion", "").matches("v?1\\.3[6-7]\\.\\d+")
+                && b.getOrDefault("kubelet", "").matches("v?1\\.3[6-7]\\.\\d+")
                 && b.getOrDefault("runtime", "").matches("containerd://2\\.[0-4]\\.\\d+")
                 && "595.91.07".equals(b.get("driverVersion"))
                 && b.getOrDefault("toolkitVersion", "").matches("v?1\\.20\\.2")
-                && b.getOrDefault("pluginVersion", "").matches("v?0\\.20\\.2");
+                && b.getOrDefault("pluginVersion", "").matches("v?0\\.5\\.1");
         return supported ? "SUPPORTED" : "UNKNOWN";
     }
 

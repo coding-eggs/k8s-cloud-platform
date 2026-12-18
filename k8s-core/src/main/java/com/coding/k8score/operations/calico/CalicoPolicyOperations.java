@@ -25,7 +25,6 @@ public final class CalicoPolicyOperations {
     private static final String TIER_LABEL = "projectcalico.org/tier";
     private static final String MANAGED_LABEL = "platform.coding/managed-by";
     private static final String AUTO_LABEL = "projectcalico.org/created-by";
-    private static final String GPU_PREFIX = "platform-gpu-admission-";
     private static final Set<String> SYSTEM_TIERS = Set.of("kube-admin", "kube-baseline", "calico-system",
             "adminnetworkpolicy", "baselineadminnetworkpolicy");
     private static final Set<String> ACTIONS = Set.of("Allow", "Deny", "Log", "Pass");
@@ -121,8 +120,6 @@ public final class CalicoPolicyOperations {
         String name = meta.getName();
         var labels = meta.getLabels() == null ? Map.<String, String>of() : meta.getLabels();
         var annotations = meta.getAnnotations() == null ? Map.<String, String>of() : meta.getAnnotations();
-        if (name.startsWith(GPU_PREFIX) || name.contains("." + GPU_PREFIX)
-                || "gpu-admission".equals(labels.get(MANAGED_LABEL))) return "GPU 准入策略由平台维护，仅供查看";
         if (labels.containsKey(AUTO_LABEL)) return "Calico 自动管理的资源仅供查看";
         if (labels.containsKey(MANAGED_LABEL) || annotations.containsKey(MANAGED_LABEL)
                 || annotations.containsKey("meta.helm.sh/release-name")

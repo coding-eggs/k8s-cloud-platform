@@ -12,7 +12,6 @@ export interface ApprovedGpuSpec {
   hard: number
   used: number | null
   remaining: number | null
-  selectors: Record<string, string>[]
   validationStatuses: string[]
   officialStatuses: string[]
 }

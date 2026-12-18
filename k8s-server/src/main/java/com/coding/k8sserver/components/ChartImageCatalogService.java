@@ -40,7 +40,7 @@ public class ChartImageCatalogService {
 
     private static Set<String> upstreamImages(Path file, String chart) throws IOException {
         if (chart.startsWith("components/gpu-operator/")) {
-            // ClusterPolicy 的 repository 是前缀，driver.version 还会在运行时追加 OS。
+            // GPUCluster 的 repository 是前缀，driver.version 还会在运行时追加 OS。
             // 整卡清单已包含随附 NFD 的完整版本，避免对子 chart 再列一次无标签仓库。
             if (!chart.endsWith("/chart/values.yaml")) return Set.of();
             Path manifest = file.getParent().resolveSibling("harbor-images.json");

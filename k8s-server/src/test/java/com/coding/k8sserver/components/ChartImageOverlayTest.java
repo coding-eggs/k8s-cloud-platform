@@ -65,10 +65,10 @@ class ChartImageOverlayTest {
         String prefix = "harbor.example:8443/platform/";
         Map<String, Object> overlay = ChartImageOverlay.of(chart, "harbor.example:8443", "platform");
 
-        for (String key : List.of("operator", "validator", "devicePlugin", "gfd")) {
+        for (String key : List.of("operator", "validator", "draDriver")) {
             assertThat(overlay.get(key)).as(key).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia"));
         }
-        for (String key : List.of("toolkit", "dcgmExporter")) {
+        for (String key : List.of("dcgmExporter")) {
             assertThat(overlay.get(key)).as(key).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia/k8s"));
         }
         assertThat(overlay.get("driver")).isEqualTo(Map.of("repository", prefix + "nvcr.io/nvidia",

@@ -105,7 +105,7 @@ const quotaShort = computed(() => {
       </el-select>
     </div>
     <div v-if="loadError" role="status">{{ loadError }} <el-button link @click="retry++">重试</el-button></div>
-    <div v-else-if="scope && !loading && !options.length">当前命名空间暂无可用的获批整卡规格。请核对额度、整卡模式和规格标签。</div>
+    <div v-else-if="scope && !loading && !options.length">当前命名空间暂无可用的获批整卡规格。请核对命名空间额度及 DRA 设备上报情况。</div>
     <div v-if="modelValue && !selected && !loading" role="alert">原规格 {{ modelValue }} 当前无法核验。</div>
     <template v-if="selected">
       <div>{{ selected.specId }} · 配额剩余 {{ selected.remaining ?? '未知' }} / {{ selected.hard }} 张</div>

@@ -49,12 +49,14 @@ public class GpuValidationJobs {
             return status(existing, "WAITING_GPU", "代表节点当前不可调度");
         if (!"linux".equals(node.getOs()) || node.getArch() == null || !DIGEST.containsKey(node.getArch()))
             return status(existing, "BLOCKED", "当前节点操作系统或架构缺少已核验的 CUDA 镜像");
+        com.coding.k8score.operations.core.DraInventory.populate(client,List.of(node));
         var gpu = node.getGpu();
         if (gpu == null || !"WHOLE".equals(gpu.getMode()) || !gpu.getResources().containsKey(req.getResourceKey())
-                || !canonical(req.getExpectedProduct()).equals(canonical(gpu.getProduct()))
+                || !canonical(req.getExpectedProduct()).equals(canonical(gpu.getResources().get(req.getResourceKey()).getProduct()))
                 || !node.getLabels().entrySet().containsAll(selectors(req).entrySet()))
             return status(existing, "BLOCKED", "代表节点的整卡资源、型号或硬选择条件已改变");
         try {
+            com.coding.k8score.operations.core.DraInventory.ensureClass(client,req.getResourceKey(),gpu.getResources().get(req.getResourceKey()));
             String conflict = ensureInfrastructure(client);
             if (conflict != null) return status(existing, "BLOCKED", conflict);
             var desired = build(req, node.getArch());
@@ -205,9 +207,6 @@ public class GpuValidationJobs {
                 || !present(req.getNodeName()) || !req.getNodeName().equals(job.getMetadata().getAnnotations().get(TARGET)))
             return null;
         var desired = build(req,arch).getSpec();
-        // 旧 Job 仅容器设置了 UID。重建其精确模板以便归档和清理，其余字段仍须完全匹配。
-        if (templateSpec.getSecurityContext() != null && templateSpec.getSecurityContext().getRunAsUser() == null)
-            desired.getTemplate().getSpec().getSecurityContext().setRunAsUser(null);
         if (!Objects.equals(desired.getActiveDeadlineSeconds(),job.getSpec().getActiveDeadlineSeconds())
                 || !Objects.equals(0,job.getSpec().getBackoffLimit()) || !Objects.equals(1,job.getSpec().getParallelism())
                 || !Objects.equals(1,job.getSpec().getCompletions()) || Boolean.TRUE.equals(job.getSpec().getSuspend())
@@ -243,8 +242,6 @@ public class GpuValidationJobs {
             if (present(r.getNodeName()) && !r.getNodeName().equals(req.getNodeName()))
                 return status(r, "BLOCKED", "实际调度节点与代表节点不符");
         }
-        if (desired.getSecurityContext().getRunAsUser() == null)
-            return status(r, "BLOCKED", "旧版验收 Job 缺少 Pod 级 runAsUser，请在清理完成后重新验收");
         var c = pod == null ? null : containerStatus(pod);
         var state = c == null ? null : c.getState();
         var terminated = state == null ? null : state.getTerminated();

@@ -32,6 +32,7 @@ public class WorkloadGpuService {
                 || hasText(list.getMetadata().getContinue()))
             throw new IllegalStateException("节点快照不完整，请刷新");
         var nodes = list.getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
+        com.coding.k8score.operations.core.DraInventory.populate(client,nodes);
         return new Snapshot(at,nodes,GpuQuotaRules.from(nodes));
     }
     private static boolean hasText(String s) { return s != null && !s.isBlank(); }
@@ -57,14 +58,14 @@ public class WorkloadGpuService {
             var official = groups.stream().map(GpuValidationView::getOfficialStatus).filter(Objects::nonNull).distinct().sorted().toList();
             rows.add(new GpuWorkloadOptions.Row(row.specId(),observation.rules().product(row.specId()),
                     observation.rules().nominalGb(row.specId()),row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining(),
-                    row.selectors(),statuses.isEmpty() ? List.of("UNKNOWN") : statuses,official.isEmpty() ? List.of("UNKNOWN") : official));
+                    statuses.isEmpty() ? List.of("UNKNOWN") : statuses,official.isEmpty() ? List.of("UNKNOWN") : official));
         }
         return new GpuWorkloadOptions(view.state(),rows);
     }
 
     private static boolean approved(GpuNamespaceQuota.View view,GpuNamespaceQuota.Row row) {
         return "EFFECTIVE".equals(view.state()) && row.hard() != null && row.hard() > 0
-                && Set.of("ADMISSION","NATIVE_KEY").contains(row.mode()) && !row.selectors().isEmpty();
+                && "DRA".equals(row.mode());
     }
 
     private static Pod pod(WorkloadDTO body) {
@@ -81,7 +82,7 @@ public class WorkloadGpuService {
         for (var c : containers(pod)) {
             if (c.getResources() == null) continue;
             Stream.concat(c.getResources().getRequests().entrySet().stream(),c.getResources().getLimits().entrySet().stream())
-                    .filter(e -> e.getKey().contains("/") && e.getValue().getNumericalAmount().signum() != 0)
+                    .filter(e -> gpuKey(e.getKey()))
                     .forEach(e -> keys.add(e.getKey()));
         }
         return keys;
@@ -94,47 +95,24 @@ public class WorkloadGpuService {
         var devices = deviceKeys(pod);
         if (id == null && devices.isEmpty()) return;
         var observation = snapshot(clients.getAdminClient(cluster));
-        if (id == null && !requiresSelection(devices,observation,pod)) return;
+
         var view = quotas.read(new GpuNamespaceQuota.Query(cluster,body.getNamespace()),observation.rules);
-        var selection = selection(observation,view,pod);
+        var selection = selection(view,pod);
         String binding = GpuScheduling.directBindingError(observation.nodes,observation.rules,selection.specId(),pod.getSpec().getNodeName());
         if (binding != null) throw new IllegalArgumentException(binding);
         long amount = GpuScheduling.requests(pod).get(selection.resourceKey());
         if (amount > selection.hard()) throw new IllegalArgumentException("所选 GPU 规格的每副本申请超过获批上限：" + selection.specId());
     }
 
-    private static boolean requiresSelection(Set<String> devices,Snapshot observation,Pod pod) {
-        var spec = pod.getSpec();
-        var keys = new HashSet<String>();
-        observation.nodes.stream().map(NodeDTO::getGpu).filter(Objects::nonNull)
-                .forEach(gpu -> keys.addAll(gpu.getResources().keySet()));
-        var gpuKeys = devices.stream().filter(k -> keys.contains(k) || k.startsWith("nvidia.com/")).toList();
-        if (gpuKeys.isEmpty()) return false;
-        var placementNodes = observation.nodes;
-        if (hasText(spec.getNodeName())) {
-            var target = observation.nodes.stream().filter(n -> n.getName().equals(spec.getNodeName())).findFirst().orElse(null);
-            if (target == null || target.getGpu() == null || !target.getGpu().getResources().keySet().containsAll(gpuKeys)
-                    || !GpuScheduling.matchesPlacement(target,spec))
-                throw new IllegalArgumentException("无法核实指定节点的 GPU 和硬约束，请清除 nodeName 并使用调度器");
-            placementNodes = List.of(target);
-        }
-        for (var key : gpuKeys) {
-            if (key.equals("nvidia.com/gpu.shared") || key.startsWith("nvidia.com/mig-")) continue;
-            var reachable = placementNodes.stream().filter(n -> n.getGpu() != null && n.getGpu().getResources().containsKey(key)
-                    && GpuScheduling.matchesPlacement(n,spec)).toList();
-            if (reachable.isEmpty() || reachable.stream().anyMatch(n -> !Set.of("MIG","VGPU","TIME_SLICING","MPS","SHARED")
-                    .contains(n.getGpu().getMode()))) return true;
-        }
-        return false;
+    private static boolean gpuKey(String key) {
+        return key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX) || key.startsWith("nvidia.com/");
     }
 
-    private static GpuNamespaceQuota.Row selection(Snapshot observation,GpuNamespaceQuota.View view,Pod pod) {
+    private static GpuNamespaceQuota.Row selection(GpuNamespaceQuota.View view,Pod pod) {
         String id = pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
-        // Validate immutable SKU/key and all OR branches. Current free capacity and custom
-        // scheduling preferences never become admission requirements.
-        if (!hasText(id)) throw new IllegalArgumentException("请选择本命名空间已获批的整卡规格；整卡池须具备独立标签");
+        if (!hasText(id)) throw new IllegalArgumentException("请选择本命名空间已获批的整卡规格");
         var row = view.rows().stream().filter(r -> id.equals(r.specId()) && approved(view,r)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("规格未获批、生效状态未知或节点标签无法区分整卡规格：" + id));
+                .orElseThrow(() -> new IllegalArgumentException("规格未获批、生效状态未知或DRA 设备不可用：" + id));
         for (var c : containers(pod)) {
             var resources = c.getResources();
             if (resources == null) continue;
@@ -150,8 +128,8 @@ public class WorkloadGpuService {
                 throw new IllegalArgumentException("容器 " + c.getName() + " 的 " + key + " 需要正整数 limit，显式 request 须与其相等");
             }
         }
-        var unbound = new PodBuilder(pod).editSpec().withNodeName(null).endSpec().build();
-        if (!observation.rules.classify(unbound).containsKey(id)) throw new IllegalArgumentException("所选规格缺少 GPU 请求：" + id);
+        if (!deviceKeys(pod).equals(Set.of(row.resourceKey())))
+            throw new IllegalArgumentException("容器 GPU 请求与已批准的 DRA 规格不一致 " + id);
         return row;
     }
 
@@ -161,7 +139,7 @@ public class WorkloadGpuService {
         var view = quotas.read(new GpuNamespaceQuota.Query(body.getClusterId(),body.getNamespace()),observation.rules);
         var pod = pod(body);
         scheduling.enforce(body.getClusterId(), pod.getSpec());
-        var row = selection(observation,view,pod);
+        var row = selection(view,pod);
         Map<String,Map<String,Long>> used = null;
         try {
             var all = client.pods().inAnyNamespace().list();

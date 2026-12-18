@@ -1,6 +1,5 @@
 package com.coding.platformapi.services;
 
-import com.coding.common.models.k8s.dto.GpuAdmissionDTO;
 import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -18,7 +17,6 @@ import com.coding.common.models.k8s.dto.NodeSummaryDTO;
 import com.coding.common.utils.AESUtils;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
-import com.coding.data.mapper.system.PlatformIngressPortMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
@@ -58,7 +56,6 @@ public class ClusterService {
     private final ClusterCapabilityService capabilityService;
     /** ns 切片（{@code ns:<clusterId>:<namespace>}）的唯一读写入口 —— 集群这次聚合的切片经它落地，明细/合计经它读回。 */
     private final NamespaceStatService statService;
-    private final PlatformIngressPortMapper ingressPortMapper;
     private final org.springframework.transaction.support.TransactionTemplate tx;
 
     /** 集群资源聚合快照的 TTL：概览首屏 / 资源明细 / Top-N 共享同一次聚合，短缓存吸收刷新与切 tab 的连带调用。
@@ -545,10 +542,6 @@ public class ClusterService {
     }
 
     /** 组件防护只针对回调入口所在集群，不限制业务集群自身的网关配置。 */
-    boolean hostsGpuAdmission(String clusterId) {
-        return ingressPortMapper.activeGpuAdmissions().stream().anyMatch(member -> clusterId.equals(member.getManagementId()));
-    }
-
     // 只在数据库写入阶段持锁。连接探测、客户端失效和能力刷新在事务外执行。
     private void saveLifecycleChange(K8sCluster patch) {
         tx.executeWithoutResult(status -> {
@@ -558,11 +551,8 @@ public class ClusterService {
             String role = normalizeRole(current.getClusterRole());
             boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
             boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
-            boolean enableScheduling = Boolean.TRUE.equals(patch.getAllowTenantControlPlaneScheduling())
-                    && !Boolean.TRUE.equals(current.getAllowTenantControlPlaneScheduling());
             if (disable && "MANAGEMENT".equals(role))
                 throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"管理集群不可停用");
-            if (disable || changeRole || enableScheduling || patch.getDeletedAt() != null) requireNoGpuAdmission(id);
             if (changeRole && "MANAGEMENT".equals(patch.getClusterRole())) {
                 if (!Integer.valueOf(1).equals(current.getEnabled()))
                     throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"请先启用业务集群，再设为管理集群");
@@ -571,20 +561,6 @@ public class ClusterService {
             }
             clusterMapper.updateByPrimaryKeySelective(patch);
         });
-    }
-
-    private void requireNoGpuAdmission(String clusterId) {
-        var affected = ingressPortMapper.activeGpuAdmissions().stream()
-                .filter(m -> clusterId.equals(m.getManagementId()) || clusterId.equals(m.getTargetId()))
-                .map(m -> m.getTargetId()).distinct().toList();
-        if (affected.isEmpty()) return;
-        var details = affected.stream().limit(5).map(id -> {
-            var names = ingressPortMapper.gpuAdmissionNamespaces(id);
-            return names.isEmpty() ? id : id + "（" + String.join("、",names) + "）";
-        }).toList();
-        throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
-                "请先停用相关命名空间的 GPU 准入。受影响集群 " + String.join("、",details)
-                        + "，完整清单见集群管理中的 GPU 准入");
     }
 
     private K8sCluster require(String clusterId) {
@@ -638,17 +614,4 @@ public class ClusterService {
         return cluster;
     }
 
-    public GpuAdmissionDTO.Entry gpuEntry() {
-        return adminClient.gpuEntry();
-    }
-
-    public GpuAdmissionDTO.Inspection gpuInspection(GpuAdmissionDTO.Query query) {
-        require(query.clusterId());
-        return adminClient.gpuInspection(query);
-    }
-
-    public GpuAdmissionDTO.Sync syncGpuAdmission(GpuAdmissionDTO.Query query) {
-        require(query.clusterId());
-        return adminClient.syncGpuAdmission(query);
-    }
 }

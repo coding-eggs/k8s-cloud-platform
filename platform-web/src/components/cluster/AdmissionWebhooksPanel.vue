@@ -28,7 +28,6 @@ function operatorWarning(row: AdmissionWebhook) {
   return operatorLinks.value.get(toRaw(row))?.find(link => link.warning)?.warning
 }
 function origin(row: AdmissionWebhook) {
-  if (row.protectedHook) return '平台 GPU 准入'
   const linked = extensionComponents(row, props.components ?? []).find(m => m.owner)
   const owner = operatorLinks.value.get(toRaw(row))?.find(link => link.owner)?.operator
   return linked?.component.name || (owner && owner.name + ' Operator') || row.component || row.releaseName || row.managedBy || '未标注'
@@ -46,7 +45,7 @@ const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return hooks.value.filter(row => (!kind.value || kind.value === row.type)
     && (!state.value || (state.value === 'paused' ? row.paused : state.value === category(row)))
-    && (!q || [row.name, webhookTypeLabels[row.type], row.configuration, row.target, row.managedBy, row.owner, row.gpuNamespace, origin(row), operatorHint(row), operatorWarning(row), row.releaseName,
+    && (!q || [row.name, webhookTypeLabels[row.type], row.configuration, row.target, row.managedBy, row.owner, origin(row), operatorHint(row), operatorWarning(row), row.releaseName,
       ...row.rules.flatMap(rule => [...rule.resources, ...rule.apiGroups, ...rule.operations])]
       .join(' ').toLowerCase().includes(q)))
 })
@@ -102,7 +101,6 @@ defineExpose({ refresh, openLinked })
         <el-table-column label="Webhook / 配置名称" min-width="260">
           <template #default="{ row }">
             <el-tag v-if="row.paused" type="warning" size="small">已停用</el-tag>
-            <el-tag v-if="row.protectedHook" type="info" size="small">平台托管</el-tag>
             <el-button link type="primary" class="hook" @click="selected = row">{{ row.name }}</el-button>
             <div v-if="row.configuration !== row.name" class="secondary">{{ row.configuration }}</div>
           </template>
@@ -152,17 +150,11 @@ defineExpose({ refresh, openLinked })
           <dt>组件 / 来源</dt>
           <dd>{{ origin(selected) }} <el-button link type="primary" @click="related(selected)">关联资源</el-button></dd>
           <dt>Helm 发布</dt><dd>{{ releaseKey(selected) || selected.releaseName || '未标注' }}</dd>
-          <template v-if="selected.gpuNamespace">
-            <dt>GPU 配额</dt>
-            <dd><el-button v-if="canViewNamespace" link type="primary" @click="emit('namespace', selected.gpuNamespace)">
-              {{ selected.gpuNamespace }} · 查看命名空间配额
-            </el-button><span v-else>{{ selected.gpuNamespace }}</span></dd>
-          </template>
           <dt>所属资源</dt><dd>{{ selected.owner || '无 ownerReferences' }}</dd>
           <dt>回调目标</dt><dd>{{ selected.target }}</dd>
           <dt>失败策略</dt><dd>{{ selected.failurePolicy }} · 超时 {{ selected.timeoutSeconds }} 秒，回调出错时{{ selected.failurePolicy === 'Fail' ? '拒绝匹配的请求' : '跳过此 Webhook' }}</dd>
         </dl>
-        <el-alert v-if="controllerHint(selected) && !selected.protectedHook" type="warning" :closable="false"
+        <el-alert v-if="controllerHint(selected)" type="warning" :closable="false"
           :title="controllerHint(selected) + '。手动变更可能被控制器覆盖，请优先核对管理方配置。'" />
         <WebhookMaintenance :key="[clusterId, selected.uid, selected.resourceVersion, selected.name].join('/')"
           :cluster-id="clusterId" :row="selected" :can-manage="!!canManage" @changed="refresh" />

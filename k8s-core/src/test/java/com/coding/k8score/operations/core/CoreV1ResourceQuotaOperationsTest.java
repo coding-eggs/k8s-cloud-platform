@@ -34,7 +34,7 @@ class CoreV1ResourceQuotaOperationsTest {
         Mockito.when(ns.withName("default")).thenReturn(handle);
         var live = new ResourceQuotaBuilder().withNewMetadata().withName("default")
                 .withNamespace("ns").withResourceVersion("7").endMetadata().withNewSpec()
-                .addToHard("requests.nvidia.com/gpu",new Quantity("4")).endSpec().build();
+                .addToHard("requests.deviceclass.resource.kubernetes.io/rtx-4090-24gb",new Quantity("4")).endSpec().build();
         Mockito.when(handle.get()).thenReturn(live);
         var dto = new ResourceQuotaDTO();
         dto.setNamespace("ns"); dto.setName("default"); dto.setResourceVersion("7"); dto.setRequestsCpu(BigDecimal.ONE);
@@ -43,7 +43,7 @@ class CoreV1ResourceQuotaOperationsTest {
         Mockito.when(handle.fieldManager(ServerSideApply.FIELD_MANAGER)
                 .forceConflicts().serverSideApply()).thenReturn(live);
         new CoreV1ResourceQuotaOperations(kube,new CoreV1ResourceQuotaConverter()).update(dto);
-        assertThat(captor.getValue().getSpec().getHard()).containsKeys("requests.nvidia.com/gpu","requests.cpu");
+        assertThat(captor.getValue().getSpec().getHard()).containsKeys("requests.deviceclass.resource.kubernetes.io/rtx-4090-24gb","requests.cpu");
         assertThat(captor.getValue().getMetadata().getResourceVersion()).isEqualTo("7");
     }
 

@@ -411,7 +411,6 @@ async function enter(row: NamespaceAllocation) {
     <el-alert v-if="balanceError" :title="balanceError" type="error" :closable="false"/>
     <template v-else-if="balances">
       <p>{{ gpuState[balances.state] ?? balances.state }}</p>
-      <p v-for="(total,name) in balances.totalLimits" :key="name">通用键总上限 · {{ name }} · {{ total }} 张</p>
       <el-table :data="balances.rows.filter(r => r.hard != null || r.used != null)" empty-text="尚无分规格额度">
         <el-table-column label="型号 / 单卡显存"><template #default="{row}">{{ row.product ?? row.specId }} · {{ row.nominalGb ?? '—' }} GB</template></el-table-column>
         <el-table-column label="来源"><template #default="{row}">{{ gpuMode[row.mode] }}</template></el-table-column>
@@ -535,7 +534,6 @@ async function enter(row: NamespaceAllocation) {
           {{ item.baseline ?? 0 }} → {{ item.targetValue }} 张 · {{ gpuMode[item.mode] }}
           <span v-if="liveReview?.namespaceUid"> · 当前上限 {{ liveReview.rows.find(r => r.specId === item.specId)?.hard ?? '未授权' }} · 已用 {{ liveReview.rows.find(r => r.specId === item.specId)?.used ?? '—' }} 张</span>
         </p>
-        <p v-if="active.gpuItems.some(i => i.mode === 'VERIFY_ON_APPROVAL')">批准后将在目标空间启用 GPU 准入。未获批规格的新 GPU Pod 将被拒绝。</p>
         <p v-if="reviewGpuError" role="status">{{ reviewGpuError }}</p>
       </fieldset>
       <fieldset v-if="itemsOf(active).length" class="quota-section review-quotas">

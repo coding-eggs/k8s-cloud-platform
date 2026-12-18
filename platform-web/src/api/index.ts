@@ -1,4 +1,3 @@
-import type { GpuEntry, GpuInspection, GpuSync } from '@/utils/gpuAdmissionOverview'
 import http from './http'
 import { canImportIstioPem } from '@/utils/istioHttps'
 import type {
@@ -304,10 +303,6 @@ export const clusterApi = {
     http.post<never, WebhookPreview>('/cluster/admission-webhooks/preview', body),
   changeWebhook: (body: WebhookChange) =>
     http.post<never, void>('/cluster/admission-webhooks/change', body),
-  gpuEntry: () => http.post<never, GpuEntry>('/cluster/gpu-admission/entry', {}, { timeout: 15000, silent403: true }),
-  gpuInspection: (clusterId: string) => http.post<never, GpuInspection>(
-    '/cluster/gpu-admission/inspect', { clusterId }, { timeout: 15000, silent403: true }),
-  syncGpuAdmission: (clusterId: string) => http.post<never, GpuSync>('/cluster/gpu-admission/sync', { clusterId }),
   admissionWebhooks: (clusterId: string) =>
     http.post<never, AdmissionWebhook[]>('/cluster/admission-webhooks', { clusterId }),
 

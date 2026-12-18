@@ -97,7 +97,7 @@ final class WebhookBackends {
         }
     }
 
-    // GPU 回调路径含集群身份信息。任何 URL 都只展示协议、主机和端口。
+    // 任何 URL 都只展示协议、主机和端口。
     static String origin(String url) {
         if (url == null) return "—";
         try {

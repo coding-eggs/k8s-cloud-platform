@@ -11,7 +11,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 class WorkloadValidatorGpuTest {
-    private static final String GPU = "nvidia.com/gpu";
+    private static final String GPU = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
 
     @Test
     void identifiesInvalidMainAndInitContainers() {

@@ -169,8 +169,6 @@ public class NodeService {
             }
             if (stat != null && stat.getGpuOperands() != null) {
                 observeOwner(gpu.getDriver(), stat.getGpuOperands().get("driver"));
-                observeOwner(gpu.getToolkit(), stat.getGpuOperands().get("toolkit"));
-                gpu.getToolkit().setVersion(stat.getGpuOperands().get("toolkitVersion"));
             }
         }
         if (stat == null) {

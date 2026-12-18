@@ -15,8 +15,6 @@ export const protocols = [...transportProtocols, 'ICMP', 'ICMPv6', 'UDPLite']
 export function readOnlyReason(row: CalicoSecurityResource): string {
   if (row.readOnlyReason) return row.readOnlyReason
   if (row.labels?.['projectcalico.org/created-by'] === 'calico-kube-controllers') return 'Calico 自动创建的主机端点'
-  if (row.labels?.['platform.coding/managed-by'] === 'gpu-admission'
-      || /^(default\.)?platform-gpu-admission-/.test(row.name)) return 'GPU 准入自动维护'
   if (row.managed) return '控制器管理的资源'
   if (!row.resourceVersion) return '缺少资源版本，请刷新后重试'
   return ''
@@ -162,8 +160,7 @@ export function securityRequest(kind: CalicoSecurityKind, clusterId: string, dra
   if (!name || name.length > 253 || !/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(name)) {
     throw new Error('名称需以小写字母或数字开头和结尾，可用连字符和英文句点')
   }
-  if (/(^|\.)platform-gpu-admission-/.test(name)
-      || 'platform.coding/managed-by' in draft.labels || 'projectcalico.org/created-by' in draft.labels) {
+  if ('platform.coding/managed-by' in draft.labels || 'projectcalico.org/created-by' in draft.labels) {
     throw new Error('请勿使用控制器保留名称或标签')
   }
   if (kind === 'globalNetworkPolicy' && !current && draft.tier.trim() === 'default' && name.startsWith('default.')) {

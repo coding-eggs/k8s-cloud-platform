@@ -158,13 +158,13 @@ platform-api **不依赖 fabric8**，也不直接连集群。
 
 - **节点管理 → Drain** 先按命名空间、工作负载查看可能受影响的就绪副本、emptyDir 临时数据与 Pod 中断预算。预览有效期为一分钟，提交时集群会再次判断能否驱逐。
 - **节点管理 → 添加工作节点** 登记工作节点名称、IPv4 和 SSH 用户、端口，下载扩容包。在原 Kubespray 环境按包内说明校验 inventory 与集群身份后执行。平台持续跟踪节点注册与 Ready 状态。SSH 私钥留在运维端。
-- **集群组件 → NVIDIA GPU Operator** 按整卡模式接入 GPU。新增兼容 Linux GPU 节点可沿用集群部署策略，新版扩容包为 WSL 单独跳过驱动和 Toolkit。见[各类节点处理方式](k8s-server/src/main/resources/charts/components/gpu-operator/README.md#选择安装策略)和[测试集群记录](k8s-server/src/main/resources/charts/components/gpu-operator/v26.7.3/README.md#测试集群现场记录)。
+- **集群组件 → NVIDIA GPU Operator** 仅支持 DRA 整卡分配。请先核对[组件安装条件](k8s-server/src/main/resources/charts/components/gpu-operator/README.md)和 [WSL 验证范围](tools/wsl-dra/README.md)。
 - **租户扩容申请 / 管理员审批 → 扩容用量对照** 展示当前 requests、配额、七天用量均值与观测峰值。CPU 和内存分别列出配对样本差距最大的五个工作负载。历史指标来自 Thanos，每 30 分钟采样，缺样时标注覆盖范围。
 - **卷快照 → 定时快照与恢复验证** 为已绑定的 PVC 设置每日执行时间、时区、保留份数与失败通知。恢复验证会从快照创建临时文件系统卷，挂载后读取目录，记录结果并清理。需要支持快照的 CSI 驱动和集群可拉取的验证镜像；离线集群可在 k8s-server 配置 `platform.snapshot.verification-image`。
 
 ### 3.1 集群与租户管理
 
-[Kubernetes 准入 Webhook 实战](docs/development/admission-webhooks/README.md) 从 Pod 标签练习入手，演示变更、验证和 GPU 分规格准入排错。
+[Kubernetes 准入 Webhook 实战](docs/development/admission-webhooks/README.md) 从 Pod 标签练习入手，演示变更、验证和准入排错。
 
 在 **集群管理 → 版本与配置对比** 中选择 2～4 个集群，核对 Kubernetes、Istio、Calico 版本和组件配置。页面区分集群登记值、组件探测结果和最近安装的规格快照。下图选择了「有差异」，可见两个集群的 Kubernetes 版本、容器运行时和角色不同。选择「含未知」可查看因集群停用或探测失败而缺失的信息。
 
@@ -563,7 +563,7 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 | [分布式锁](docs/development/distributed-lock.md) | 公共 Redisson 组件、业务键、事务边界与并发验证 |
 | [2026 年 12 月平台功能与验收记录](docs/development/2026-12-platform-changes.md) | 本次开发的功能入口、安装与多副本验证记录 |
 | [docs/development/image-registry.md](docs/development/image-registry.md) | 常规复制规则、[GPU Operator 定向同步](docs/development/image-registry.md#同步-nvidia-gpu-operator)、[Calico 扩容预拉](docs/development/image-registry.md#扩容前同步-calico-v3303)与证书轮换 |
-| [GPU 节点接入](k8s-server/src/main/resources/charts/components/gpu-operator/README.md) | [WSL 扩容](docs/development/cluster-prerequisites.md#wsl-worker-registration)、[分规格配额账本](docs/superpowers/plans/gpu-quota-ledger-operations.md)和[准入 Webhook 实战](docs/development/admission-webhooks/README.md) |
+| [GPU 节点接入](k8s-server/src/main/resources/charts/components/gpu-operator/README.md) | [WSL 扩容](docs/development/cluster-prerequisites.md#wsl-worker-registration)、[DRA 分规格配额](docs/superpowers/specs/2026-12-10-nvidia-gpu-management-design.md)和[准入 Webhook 实战](docs/development/admission-webhooks/README.md) |
 | [docs/development/resource-protection.md](docs/development/resource-protection.md) | 受管资源保护（组件/中间件实例不可误删） |
 | [k8s-server/README.md](k8s-server/README.md) | 执行面设计原则、端点边界、模块协作 |
 | [platform-api/README.md](platform-api/README.md) | 管理面服务、接口授权边界和启动检查 |

@@ -80,16 +80,15 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 
 | 场景 | 参数 | 同步内容 |
 |---|---|---|
-| 允许 Operator 接管今后加入的 Linux GPU 节点，WSL 单独跳过驱动和 Toolkit | `--gpu-operator --gpu-full` | 9 个已锁定的整卡镜像。已同步基础 4 个时只需补齐 Toolkit、Driver Manager 和 3 个 Ubuntu 驱动 |
-| 仅需基础组件，例如所有节点都由宿主机维护驱动和 Toolkit | `--gpu-operator` | Operator、Device Plugin、DCGM Exporter、NFD 共 4 个镜像。Validator 和 Helm 钩子复用 Operator，GFD 复用 Device Plugin |
+| 基础镜像和所有已锁定的驱动系统 | `--gpu-operator --gpu-full` | 8 个镜像，含 Driver Manager 和 3 个 Ubuntu 驱动 |
+| 已预装宿主驱动 | `--gpu-operator` | Operator、NVIDIA DRA Driver、DCGM Exporter、NFD 共 4 个镜像 |
 | 集群已有外部 NFD | 追加 `--gpu-external-nfd` | 跳过随附 NFD。若 NFD 由当前 Operator release 安装，仍需保留其镜像 |
-| 由 Operator 安装 Toolkit | 追加 `--gpu-toolkit` | 增加 Container Toolkit |
 | 由 Operator 部署 Linux 驱动 | 追加 `--gpu-driver-os ubuntu24.04` | 增加 Driver Manager 和该系统的驱动。当前锁定 `ubuntu22.04`、`ubuntu24.04`、`ubuntu26.04`，混合节点池可重复传入 |
 | 集群设置了额外的项目路径 | 追加 `--gpu-project platform` | 仅当平台项目配置为 `platform` 时使用。默认保留按上游分项目的约定 |
 
 **准备后续扩容**。先按下方示例核验并补齐镜像，再开启集群级自动部署。脚本不修改节点标签或集群配置。WSL 使用宿主机驱动和 Toolkit 时，请确认该节点的 `nvidia.com/gpu.deploy.driver` 和 `nvidia.com/gpu.deploy.container-toolkit` 都为 `false`。若由 Operator 安装容器驱动，请核对新节点的操作系统在驱动清单内，并确认容器运行时通过平台预检。
 
-`--gpu-full` 与 `--gpu-toolkit`、`--gpu-driver-os` 互斥。只需准备某个系统的驱动和 Toolkit 时，把示例中的 `--gpu-full` 替换为 `--gpu-toolkit --gpu-driver-os ubuntu24.04`。核验与同步须使用相同的镜像选择参数。`--gpu-project` 只接受单个项目名。例如配置 `--gpu-project platform` 后，Operator 的目标为 `harbor.ackcp.cloud/platform/nvcr.io/nvidia/gpu-operator:v26.7.3`。仅为 WSL 跳过驱动和 Toolkit 时仍需为同集群的 Linux 节点准备相应镜像，见[新增工作节点](cluster-prerequisites.md#wsl-worker-registration)。
+`--gpu-full` 与 `--gpu-driver-os` 互斥。只需准备某个系统的驱动 时，把示例中的 `--gpu-full` 替换为 `--gpu-driver-os ubuntu24.04`。核验与同步须使用相同的镜像选择参数。`--gpu-project` 只接受单个项目名。例如配置 `--gpu-project platform` 后，Operator 的目标为 `harbor.ackcp.cloud/platform/nvcr.io/nvidia/gpu-operator:v26.7.3`。仅为 WSL 跳过驱动和 Toolkit 时仍需为同集群的 Linux 节点准备相应镜像，见[新增工作节点](cluster-prerequisites.md#wsl-worker-registration)。
 
 在仓库根目录用 Bash 执行。脚本从环境变量读取 `HARBOR_ADMIN_USER`（默认 `admin`）和 `HARBOR_ADMIN_PASSWORD`。只读检查需要目标项目的读取权限。原生复制需要配置项目、上游和复制规则的权限。
 

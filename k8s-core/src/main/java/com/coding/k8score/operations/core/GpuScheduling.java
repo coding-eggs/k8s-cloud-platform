@@ -34,7 +34,7 @@ public final class GpuScheduling {
             return "无法核验指定节点的 GPU 规格，请清除 nodeName 并使用调度器";
         if (node.getGpu() == null) return "指定节点没有 GPU，请清除 nodeName 并使用调度器";
         if (!rules.supplies(specId,node)) return "指定节点无法核实为获批整卡规格，请清除 nodeName 并使用调度器";
-        return "受管 GPU 准入要求调度器绑定节点，请清除 nodeName";
+        return "DRA 需要由调度器分配设备，请清除 nodeName";
     }
 
     public static GpuSchedulingPreview preview(String observedAt, List<NodeDTO> nodes,

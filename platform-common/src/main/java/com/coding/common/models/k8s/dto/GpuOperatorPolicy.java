@@ -13,7 +13,7 @@ public final class GpuOperatorPolicy {
     private GpuOperatorPolicy() {}
 
     public static boolean reusable(GpuOperatorPreflightDTO p) {
-        if (!complete(p)) return false;
+        if (!complete(p) || p.isAllocationConflict() || !p.isDraAvailable()) return false;
         return p.getControllers().stream().anyMatch(controller -> "EXTERNAL".equals(controller.getOwnership()))
                 || "EXTERNAL".equals(p.getPluginState())
                 || ("ABSENT".equals(p.getOperatorOwnership()) && "ABSENT".equals(p.getReleaseOwnership())
@@ -35,8 +35,10 @@ public final class GpuOperatorPolicy {
         if (p != null && Boolean.TRUE.equals(p.getBundledNfdPresent()) && "EXTERNAL".equals(p.getNfdOwnership()))
             return "平台和外部 NFD 共存，请完成 NFD 迁移后再升级";
         if (!complete(p)) return "集群探测不完整，请检查跨命名空间读取权限和预检结果";
+        if (p.isAllocationConflict()) return "检测到 ClusterPolicy 或已有设备分配入口。GPUCluster 不支持原地转换，请在新集群中安装。";
+        if (!p.isDraAvailable()) return "需要 Kubernetes 1.36+、resource.k8s.io/v1 和 DRAExtendedResource，请先核对集群能力";
         if (reusable(p) || "EXTERNAL".equals(p.getOperatorOwnership()) || "EXTERNAL".equals(p.getReleaseOwnership())) {
-            return "已有外部 Operator、设备插件或 GPU 资源，请复用现有能力，或迁移后再安装";
+            return "已有外部 Operator、DRA 驱动或 GPU 资源，请复用现有能力，或迁移后再安装";
         }
         if (!"ALLOWED".equals(p.getPrerequisitesAccess())) return "安装权限未通过预检，请核对缺失权限";
         String policy = p.getNamespacePolicy();
@@ -48,7 +50,8 @@ public final class GpuOperatorPolicy {
             if (conflicting(node.getDriver()) || conflicting(node.getToolkit())) {
                 return "GPU 节点 " + node.getName() + " 同时存在宿主机与 Operator 维护证据，请先核对节点归属";
             }
-            if (runtime(node) == ToolkitMode.HOST) {
+            if (!"linux".equalsIgnoreCase(node.getOs()) || node.getRuntime()==null
+                    || !node.getRuntime().matches("(containerd|cri-o|crio)://.+")) {
                 String runtime = Objects.toString(node.getRuntime(), "未知");
                 if (runtime.startsWith("docker://")) return "GPU 节点 " + node.getName()
                         + " 使用 Docker，未列入当前 Operator 运行时验证矩阵。请先迁移到适配的 containerd 或 CRI-O，或复用外部 GPU 能力";
@@ -59,43 +62,9 @@ public final class GpuOperatorPolicy {
         return null;
     }
 
-    /** AUTO keeps the Operator defaults for future GPUs without pinning any runtime paths. */
-    public enum ToolkitMode { AUTO, CONTAINERD, CRIO, HOST }
 
     public static boolean isWslKernel(String kernelVersion) {
         return kernelVersion != null && kernelVersion.toLowerCase(Locale.ROOT).contains("wsl");
-    }
-
-    public static ToolkitMode toolkitMode(GpuOperatorPreflightDTO p) {
-        if (p == null || p.getNodes() == null || p.getNodes().isEmpty()) return ToolkitMode.HOST;
-        // Before discovery finishes, stay conservative. Once a GPU is known, unrelated
-        // pending nodes (e.g. a Docker control plane) do not select the GPU runtime.
-        boolean gpuKnown = p.getNodes().stream().anyMatch(GpuOperatorPolicy::target);
-        ToolkitMode mode = null;
-        for (var node : p.getNodes()) {
-            if ("ABSENT".equals(node.getDiscovery()) || Boolean.TRUE.equals(node.getSkipToolkit())
-                    || (gpuKnown && !target(node))) continue;
-            ToolkitMode runtime = runtime(node);
-            if (runtime == ToolkitMode.HOST || (mode != null && mode != runtime)) return ToolkitMode.HOST;
-            mode = runtime;
-        }
-        // GPU Operator v26.7.3 prefers containerd across all GPU nodes, even when
-        // its Toolkit DaemonSet is excluded on the containerd node.
-        if (mode == ToolkitMode.CRIO && p.getNodes().stream().anyMatch(n -> target(n)
-                && Boolean.TRUE.equals(n.getSkipToolkit()) && runtime(n) == ToolkitMode.CONTAINERD))
-            return ToolkitMode.HOST;
-        return mode == null ? ToolkitMode.AUTO : mode;
-    }
-
-    private static ToolkitMode runtime(GpuOperatorPreflightDTO.NodeEvidence node) {
-        if (!"linux".equalsIgnoreCase(node.getOs()) || node.getRuntime() == null) return ToolkitMode.HOST;
-        String[] parts = node.getRuntime().split("://", 2);
-        if (parts.length != 2 || parts[1].isBlank()) return ToolkitMode.HOST;
-        return switch (parts[0]) {
-            case "containerd" -> ToolkitMode.CONTAINERD;
-            case "cri-o", "crio" -> ToolkitMode.CRIO;
-            default -> ToolkitMode.HOST;
-        };
     }
 
     private static boolean target(GpuOperatorPreflightDTO.NodeEvidence node) {
@@ -103,12 +72,6 @@ public final class GpuOperatorPolicy {
                 || "DISCOVERED".equals(node.getDiscovery())
                 || ("PENDING".equals(node.getDiscovery()) && (external(node.getDriver()) || external(node.getToolkit())
                 || conflicting(node.getDriver()) || conflicting(node.getToolkit())));
-    }
-
-    public static boolean hostToolkitAcrossPool(GpuOperatorPreflightDTO p) {
-        var candidates = p.getNodes().stream().filter(n -> !Boolean.TRUE.equals(n.getSkipToolkit()))
-                .filter(n -> target(n) || "PENDING".equals(n.getDiscovery())).toList();
-        return !candidates.isEmpty() && candidates.stream().allMatch(n -> external(n.getToolkit()));
     }
 
     private static boolean conflicting(NodeGpuDTO.Owner owner) {
@@ -124,37 +87,25 @@ public final class GpuOperatorPolicy {
         String reason = helmBlock(p);
         if (reason != null) return reason;
         if (values == null) return "缺少 GPU Operator 安装选项";
-        for (String key : List.of("nfd", "driver", "toolkit")) {
+        for (String key : List.of("nfd", "driver")) {
             if (!(values.get(key) instanceof Map<?, ?> group) || !(group.get("enabled") instanceof Boolean))
                 return "安装选项必须使用布尔值：" + key + ".enabled";
         }
-        if (!(values.get("devicePlugin") instanceof Map<?, ?> plugin) || !Boolean.TRUE.equals(plugin.get("enabled"))
-                || !(values.get("mig") instanceof Map<?, ?> mig) || !"none".equals(mig.get("strategy"))
-                || !(values.get("migManager") instanceof Map<?, ?> manager) || !Boolean.FALSE.equals(manager.get("enabled"))) {
-            return "整卡方案要求启用 Device Plugin、使用 none MIG 策略并关闭 MIG Manager";
-        }
+        if (!(values.get("gpuCluster") instanceof Map<?,?> cluster) || !Boolean.TRUE.equals(cluster.get("deployCR"))
+                || !(values.get("clusterPolicy") instanceof Map<?,?> policy) || !Boolean.FALSE.equals(policy.get("deployCR"))
+                || !(values.get("driver") instanceof Map<?,?> driver)
+                || !(driver.get("nvidiaDriverCRD") instanceof Map<?,?> cr) || !Boolean.TRUE.equals(cr.get("enabled"))
+                || values.containsKey("toolkit") || values.containsKey("devicePlugin"))
+            return "仅支持 GPUCluster DRA 整卡模式";
         var targets = p.getNodes().stream().filter(GpuOperatorPolicy::target).toList();
         for (var node : targets) {
             if (!isWslKernel(node.getKernelVersion()) && !Boolean.TRUE.equals(node.getWslGpuHint())) continue;
             if (enabled(values, "driver") && !Boolean.TRUE.equals(node.getSkipDriver()))
                 return "WSL 节点 " + node.getName() + " 使用 Windows 驱动，请先设置 nvidia.com/gpu.deploy.driver=false";
-            if (enabled(values, "toolkit") && !Boolean.TRUE.equals(node.getSkipToolkit()))
-                return "WSL 节点 " + node.getName() + " 请先配置本机 Toolkit 并设置 nvidia.com/gpu.deploy.container-toolkit=false";
         }
-        ToolkitMode mode = toolkitMode(p);
-        if (enabled(values, "toolkit") && mode == ToolkitMode.HOST)
-            return "运行时混用、尚未确认或缺少适配节点，请关闭 Toolkit 自动配置并核对宿主机环境";
-        var env = ((Map<?, ?>) values.get("toolkit")).get("env");
-        if (mode != ToolkitMode.CONTAINERD && env instanceof List<?> vars && vars.stream().anyMatch(
-                v -> v instanceof Map<?, ?> item && item.get("name") instanceof String key && key.startsWith("CONTAINERD_")))
-            return "当前节点运行时已变化，不能下发 containerd 路径，请重新探测";
         if (enabled(values, "nfd") && "EXTERNAL".equals(p.getNfdOwnership())) return "已有外部 NFD，请复用并关闭 nfd.enabled";
         if (!enabled(values, "nfd") && "PLATFORM".equals(p.getNfdOwnership()))
             return "当前 NFD 随本 release 安装，请先迁移 NFD，避免升级删除正在使用的发现组件";
-        if (enabled(values, "toolkit") && targets.stream().anyMatch(n -> external(n.getToolkit())
-                && !Boolean.TRUE.equals(n.getSkipToolkit()))) {
-            return "目标节点已有宿主机 Toolkit。全池预装可关闭 Toolkit，混合池请先为预装节点设置 nvidia.com/gpu.deploy.container-toolkit=false";
-        }
         if (enabled(values, "driver") && targets.stream().filter(n -> !external(n.getDriver())
                 && !Boolean.TRUE.equals(n.getSkipDriver()))
                 .map(GpuOperatorPreflightDTO.NodeEvidence::getOsImage).filter(Objects::nonNull).distinct().limit(2).count() > 1) {

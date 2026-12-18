@@ -425,24 +425,6 @@ CREATE TABLE `platform_ingress_port` (
   KEY `idx_ingress_port_ns` (`cluster_id`,`namespace`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='应用网关端口池分配';
 
-CREATE TABLE `platform_gpu_admission_member` (
-  `target_id` varchar(64) NOT NULL COMMENT '启用托管准入的目标集群',
-  `ingress_id` bigint NOT NULL COMMENT '管理集群 k8s-server 的应用 HTTPS 端口行',
-  `management_id` varchar(64) NOT NULL,
-  `namespace` varchar(63) NOT NULL,
-  `app_id` varchar(64) NOT NULL,
-  `service_key` varchar(64) NOT NULL,
-  `backend_service` varchar(128) NOT NULL,
-  `node_port` int NOT NULL COMMENT '最近一次关联的应用 HTTPS 端口',
-  `policy_checked_at` datetime(3) DEFAULT NULL COMMENT '当前入口共享策略最近核验时间',
-  `revoking` tinyint(1) NOT NULL DEFAULT 0 COMMENT '来源撤销中，禁止重新加入共享白名单',
-  `sync_owner` varchar(36) DEFAULT NULL,
-  `sync_until` datetime(3) DEFAULT NULL,
-  `sync_state` varchar(16) NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE / MISSING / PENDING',
-  `source_ips` text NOT NULL COMMENT '最近一次成功发现的控制面 IP，逗号分隔',
-  PRIMARY KEY (`target_id`),
-  KEY `idx_gpu_admission_ingress` (`ingress_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='GPU 准入共享应用 HTTPS 入口成员';
 
 CREATE TABLE `platform_middleware_expose` (
   `id` bigint NOT NULL AUTO_INCREMENT,
@@ -1014,9 +996,6 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_cluster_policy_list', 'API', 'platform-api', '/cluster/admission-policies', 'POST', 'platform:cluster:manage', '查看原生准入策略和绑定'),
   ('perm_cluster_policy_preview', 'API', 'platform-api', '/cluster/admission-policies/preview', 'POST', 'platform:cluster:policy:manage', '预检原生准入策略和绑定'),
   ('perm_cluster_policy_change', 'API', 'platform-api', '/cluster/admission-policies/change', 'POST', 'platform:cluster:policy:manage', '维护原生准入策略和绑定'),
-  ('perm_gpu_hook_entry', 'API', 'platform-api', '/cluster/gpu-admission/entry', 'POST', 'platform:cluster:manage', '读取 GPU 准入入口'),
-  ('perm_gpu_hook_inspect', 'API', 'platform-api', '/cluster/gpu-admission/inspect', 'POST', 'platform:cluster:manage', '查询 GPU 准入 Webhook'),
-  ('perm_gpu_hook_sync', 'API', 'platform-api', '/cluster/gpu-admission/sync', 'POST', 'platform:cluster:webhook:manage', '同步 GPU 准入地址'),
   ('perm_cluster_hook_preview', 'API', 'platform-api', '/cluster/admission-webhooks/preview', 'POST', 'platform:cluster:manage', '查看准入 Webhook 配置与影响范围'),
   ('perm_cluster_hook_change', 'API', 'platform-api', '/cluster/admission-webhooks/change', 'POST', 'platform:cluster:webhook:manage', '维护准入 Webhook'),
   ('perm_cluster_admission_hooks', 'API', 'platform-api', '/cluster/admission-webhooks', 'POST', 'platform:cluster:manage', '查看集群准入 Webhook 及后端诊断'),
@@ -1697,9 +1676,6 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('rp_cluster_policy_preview', 'builtin_role_admin', 'perm_cluster_policy_preview'),
   ('rp_cluster_policy_change', 'builtin_role_admin', 'perm_cluster_policy_change'),
   ('rp_cluster_hook_preview', 'builtin_role_admin', 'perm_cluster_hook_preview'),
-  ('rp_gpu_hook_entry', 'builtin_role_admin', 'perm_gpu_hook_entry'),
-  ('rp_gpu_hook_inspect', 'builtin_role_admin', 'perm_gpu_hook_inspect'),
-  ('rp_gpu_hook_sync', 'builtin_role_admin', 'perm_gpu_hook_sync'),
   ('rp_cluster_hook_change', 'builtin_role_admin', 'perm_cluster_hook_change'),
   ('rp_cluster_admission_hooks', 'builtin_role_admin', 'perm_cluster_admission_hooks'),
   ('71e9f3f1f2fbeff4', 'builtin_role_admin', 'perm_cluster_res_breakdown'),
@@ -2639,59 +2615,14 @@ SELECT 'admin' AS username, @install_password AS initial_password;
 
 SET @install_password = NULL;
 
-CREATE TABLE IF NOT EXISTS platform_gpu_quota_scope (
-  cluster_id varchar(64) NOT NULL,
-  namespace_name varchar(63) NOT NULL,
-  namespace_uid varchar(64) NOT NULL,
-  rules_json mediumtext NOT NULL,
-  PRIMARY KEY (cluster_id,namespace_name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS platform_gpu_pod_claim (
-  cluster_id varchar(64) NOT NULL,
-  namespace_name varchar(63) NOT NULL,
-  pod_uid varchar(64) NOT NULL,
-  request_uid varchar(64),
-  pod_name varchar(253) NOT NULL,
-  amounts_json mediumtext NOT NULL,
-  reserved_at timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  observed boolean NOT NULL DEFAULT false,
-  PRIMARY KEY (cluster_id,namespace_name,pod_uid),
-  UNIQUE KEY uk_gpu_quota_request (cluster_id,namespace_name,request_uid),
-  CONSTRAINT fk_gpu_quota_scope FOREIGN KEY (cluster_id,namespace_name)
-    REFERENCES platform_gpu_quota_scope (cluster_id,namespace_name) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS platform_gpu_quota_policy (
-  cluster_id varchar(64) NOT NULL,
-  namespace_name varchar(63) NOT NULL,
-  namespace_uid varchar(64) NOT NULL,
-  revision bigint NOT NULL DEFAULT 0,
-  desired_json mediumtext NOT NULL,
-  status varchar(16) NOT NULL,
-  message text,
-  PRIMARY KEY (cluster_id,namespace_name),
-  KEY idx_gpu_quota_pending (status,cluster_id,namespace_name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
  ('perm_gpu_quota_list','API','platform-api','/cluster/gpu-quotas','POST','platform:cluster:manage','查看命名空间 GPU 分规格额度'),
- ('perm_gpu_quota_apply','API','platform-api','/cluster/gpu-quotas/apply','POST','platform:cluster:manage','配置命名空间 GPU 分规格额度'),
- ('perm_gpu_quota_enable','API','platform-api','/cluster/gpu-quotas/enable-admission','POST','platform:cluster:manage','启用集群 GPU 配额准入')
+ ('perm_gpu_quota_apply','API','platform-api','/cluster/gpu-quotas/apply','POST','platform:cluster:manage','配置命名空间 GPU 分规格额度')
 ON DUPLICATE KEY UPDATE code=VALUES(code);
 
 INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
  ('builtin_gpu_quota_list','builtin_role_admin','perm_gpu_quota_list'),
- ('builtin_gpu_quota_apply','builtin_role_admin','perm_gpu_quota_apply'),
- ('builtin_gpu_quota_enable','builtin_role_admin','perm_gpu_quota_enable');
-
-INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
- ('perm_gpu_quota_disable','API','platform-api','/cluster/gpu-quotas/disable-admission','POST','platform:cluster:manage','停用命名空间 GPU 准入')
-ON DUPLICATE KEY UPDATE code=VALUES(code);
-
-INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
- ('builtin_gpu_quota_disable','builtin_role_admin','perm_gpu_quota_disable');
-
+ ('builtin_gpu_quota_apply','builtin_role_admin','perm_gpu_quota_apply');
 
 INSERT INTO platform_permission(id,domain,service,resource,action,code,description)
 VALUES ('perm_ns_req_gpu','API','platform-api','/namespace-requests/gpu-options','POST','tenant:namespace:request','查看可申请的 GPU 规格及本空间额度'),

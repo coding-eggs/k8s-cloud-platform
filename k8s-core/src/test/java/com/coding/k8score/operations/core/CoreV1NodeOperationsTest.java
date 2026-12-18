@@ -24,7 +24,7 @@ class CoreV1NodeOperationsTest {
 
     @Test
     void effectiveGpuRequestsIncludeRestartableInitAndTerminatingBoundPods() {
-        String key = "nvidia.com/gpu";
+        String key = "deviceclass.resource.kubernetes.io/rtx";
         var one = new ContainerBuilder().withName("app").withNewResources()
                 .addToLimits(key, new Quantity("1")).endResources().build();
         var sidecar = new ContainerBuilder(one).withName("logger").withRestartPolicy("Always").build();

@@ -15,7 +15,6 @@ public class NodeGpuDTO {
     private Long nominalGb;
     private Long memoryMiB;
     private String specId;
-    private Map<String, String> selector = new LinkedHashMap<>();
     private Map<String, Resource> resources = new LinkedHashMap<>();
     private String observedAt;
     private String cuda = "NOT_RUN";
@@ -39,6 +38,10 @@ public class NodeGpuDTO {
 
     @Data
     public static class Resource {
+        private String product;
+        private Long nominalGb;
+        private Long memoryMiB;
+        private String driver;
         private Long capacity;
         private Long allocatable;
         private Long requested;

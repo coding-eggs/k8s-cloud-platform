@@ -61,7 +61,7 @@ public class CoreV1NodeOperations {
         }
         var nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
         NfdGpuDiscovery.complete(client, nodes);
-        applyGpuPolicy(nodes);
+        DraInventory.populate(client, nodes);
         return nodes;
     }
 
@@ -70,7 +70,7 @@ public class CoreV1NodeOperations {
         var node = converter.revert(client.nodes().withName(name).get());
         if (node != null) {
             NfdGpuDiscovery.complete(client, List.of(node));
-            applyGpuPolicy(List.of(node));
+            DraInventory.populate(client, List.of(node));
         }
         return node;
     }
@@ -119,34 +119,6 @@ public class CoreV1NodeOperations {
             out.add(dto);
         }
         return out;
-    }
-
-    private static final io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext CLUSTER_POLICY =
-            new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
-                    .withGroup("nvidia.com").withVersion("v1").withKind("ClusterPolicy")
-                    .withPlural("clusterpolicies").withScope("Cluster").build();
-
-    private void applyGpuPolicy(List<NodeDTO> nodes) {
-        if (nodes.stream().noneMatch(n -> n.getGpu() != null && !"PENDING".equals(n.getGpu().getDiscovery()))) return;
-        try {
-            var policies = client.genericKubernetesResources(CLUSTER_POLICY).list().getItems();
-            if (policies.size() != 1 || !(policies.getFirst().getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)) return;
-            for (var node : nodes) {
-                var gpu = node.getGpu();
-                if (gpu == null || "PENDING".equals(gpu.getDiscovery())) continue;
-                applyExpected(gpu.getDriver(), spec.get("driver"));
-                applyExpected(gpu.getToolkit(), spec.get("toolkit"));
-            }
-        } catch (KubernetesClientException ignored) {
-            // Optional CRD or read permission unavailable. Node observations remain valid.
-        }
-    }
-
-    private static void applyExpected(com.coding.common.models.k8s.dto.NodeGpuDTO.Owner owner, Object component) {
-        if ("UNKNOWN".equals(owner.getExpected()) && component instanceof Map<?, ?> config
-                && config.get("enabled") instanceof Boolean enabled) {
-            owner.setExpected(enabled ? "OPERATOR" : "NOT_DEPLOYED");
-        }
     }
 
     public String yaml(String name) {

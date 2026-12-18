@@ -9,7 +9,7 @@ defineProps<{ row: GpuValidation }>()
     <dt>适用节点</dt><dd>{{ row.nodes?.join('、') || '—' }}</dd>
     <dt>规格 ID</dt><dd>{{ row.specId || '—' }}</dd>
     <dt>驱动 / Toolkit</dt><dd>{{ row.driverVersion || '未知' }} / {{ row.toolkitVersion || '未知' }}</dd>
-    <dt>Device Plugin / Operator</dt><dd>{{ row.pluginVersion || '未知' }} / {{ row.operatorVersion || '未知' }}</dd>
+    <dt>DRA 驱动 / Operator</dt><dd>{{ row.pluginVersion || '未知' }} / {{ row.operatorVersion || '未知' }}</dd>
     <dt>实际 GPU</dt><dd>{{ row.actualProduct || '—' }}</dd>
     <dt>设备 UUID</dt><dd><code>{{ row.deviceUuid || '—' }}</code></dd>
     <dt>验收镜像</dt><dd><code>{{ row.image || '—' }}</code></dd>

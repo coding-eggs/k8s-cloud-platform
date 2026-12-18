@@ -222,16 +222,6 @@ public class K8sComponentClient {
                 gateway.responseType(GpuNamespaceQuota.View.class));
     }
 
-    public GpuNamespaceQuota.View disableGpuQuotaAdmission(GpuNamespaceQuota.Change change) {
-        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/disable-admission", null, change,
-                gateway.responseType(GpuNamespaceQuota.View.class));
-    }
-
-    public GpuNamespaceQuota.View enableGpuQuotaAdmission(GpuNamespaceQuota.Change change) {
-        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/enable-admission", null, change,
-                gateway.responseType(GpuNamespaceQuota.View.class));
-    }
-
     public List<GpuValidationView> gpuValidations(GpuValidationView.Query query) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-validations", null, query,
                 gateway.listResponseType(GpuValidationView.class));

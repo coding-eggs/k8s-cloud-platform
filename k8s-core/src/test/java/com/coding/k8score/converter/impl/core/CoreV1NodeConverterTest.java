@@ -70,17 +70,13 @@ class CoreV1NodeConverterTest {
     }
 
     @Test
-    void gpuRequiresPositiveModeEvidenceAndSeparatesMeasuredMemory() {
+    void nodeHintsAndCapacityCannotCreateDraSupply() {
         var n = new NodeBuilder().withNewMetadata().withName("g1")
                 .addToLabels("nvidia.com/gpu.product", "NVIDIA-GeForce-RTX-4090")
                 .addToLabels("nvidia.com/gpu.memory", "24564")
                 .endMetadata().withNewStatus().addToAllocatable("nvidia.com/gpu", new Quantity("2"))
                 .addToCapacity("nvidia.com/gpu", new Quantity("2")).endStatus().build();
         assertThat(c.revert(n).getGpu().getMode()).isEqualTo("UNKNOWN");
-        n.getMetadata().getLabels().put("nvidia.com/gpu.sharing-strategy", "none");
-        assertThat(c.revert(n).getGpu().getSpecId()).isEqualTo("nvidia-geforce-rtx-4090-24gb");
-        assertThat(c.revert(n).getGpu().getMemoryMiB()).isEqualTo(24564L);
-        n.getMetadata().getLabels().put("nvidia.com/gpu.replicas", "4");
         assertThat(c.revert(n).getGpu().getSpecId()).isNull();
         n.getMetadata().getLabels().clear();
         n.getStatus().getCapacity().clear();

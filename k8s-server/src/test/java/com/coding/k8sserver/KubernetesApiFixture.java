@@ -58,6 +58,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
     public String posted(String path) { return written("POST", path); }
     public void get(String path, Object body) { paths.put(path,new Reply(200,json.asJson(body))); }
     public void dryRunApply(String path, Object body) { dryRuns.put(path, new Reply(200,json.asJson(body))); }
+    public void absent(String path) { paths.remove(path); }
     public void forbid(String path) { paths.put(path,new Reply(403,"{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"code\":403,\"reason\":\"Forbidden\"}")); }
     @Override public void close() { client.close(); server.stop(0); }
 }

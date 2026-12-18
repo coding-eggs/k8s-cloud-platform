@@ -52,7 +52,7 @@ class GpuValidationWorkerTest {
     private GpuValidationWorker replica() { return new GpuValidationWorker(mapper,clients,inventory,jobs,tx); }
 
     private Group group(String key, String selected) {
-        return new Group(key,"pool","rtx-4090-24gb","GeForce-RTX-4090","amd64","nvidia.com/gpu",
+        return new Group(key,"pool","rtx-4090-24gb","GeForce-RTX-4090","amd64","deviceclass.resource.kubernetes.io/rtx-4090-24gb",
                 "NOT_LISTED",null,List.of("node-a"),selected,Map.of("product","rtx"),Map.of("nominalGb","24","driverVersion","590.12"),"POOL",null);
     }
 

@@ -32,7 +32,7 @@ const scope = computed(() => {
   return data.clusterScope ? '可能匹配集群级资源。' + ns : ns
 })
 const impact = computed(() => row.rules.map(r => r.operations.join('、') + ' ' + r.resources.join('、')).join(' · ') || '无匹配规则')
-const valid = computed(() => props.canManage && !row.protectedHook && !!preview.value && !!row.uid
+const valid = computed(() => props.canManage && !!preview.value && !!row.uid
   && !!row.resourceVersion && confirmation.value === row.name
   && (action.value !== 'UPDATE' || (Number.isInteger(timeout.value) && timeout.value >= 1 && timeout.value <= 30
     && (failure.value !== row.failurePolicy || timeout.value !== row.timeoutSeconds))))
@@ -86,8 +86,7 @@ async function submit() {
     <template v-if="preview">
       <p class="scope">{{ scope }}</p>
       <p class="hint">依据规则作用域和命名空间选择器估算。具体请求还受资源类型、对象选择器及附加条件限制。</p>
-      <p v-if="row.protectedHook" class="hint">由平台 GPU 准入流程维护，请在对应命名空间管理。</p>
-      <div v-else-if="canManage" class="actions">
+      <div v-if="canManage" class="actions">
         <el-button @click="open('UPDATE')">修改策略</el-button>
         <el-button v-if="row.paused" type="primary" plain @click="open('RESUME')">恢复</el-button>
         <el-button v-else type="warning" plain @click="open('PAUSE')">临时停用</el-button>

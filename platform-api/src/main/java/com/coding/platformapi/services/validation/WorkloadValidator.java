@@ -139,10 +139,14 @@ public class WorkloadValidator {
 
     private void checkResources(String ctx, ResourcesDTO r) {
         if (r == null) return;
-        String key = "nvidia.com/gpu";
-        boolean hasRequest = r.getRequests() != null && r.getRequests().containsKey(key);
-        boolean hasLimit = r.getLimits() != null && r.getLimits().containsKey(key);
-        if (hasRequest || hasLimit) {
+        Set<String> keys = new HashSet<>();
+        if (r.getRequests() != null) keys.addAll(r.getRequests().keySet());
+        if (r.getLimits() != null) keys.addAll(r.getLimits().keySet());
+        for (String key : keys) {
+            if (key.startsWith("nvidia.com/")) throw err(ctx + " 请选择已获批的 DRA 整卡规格");
+            if (!key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) continue;
+            boolean hasRequest = r.getRequests() != null && r.getRequests().containsKey(key);
+            boolean hasLimit = r.getLimits() != null && r.getLimits().containsKey(key);
             BigDecimal limit = hasLimit ? r.getLimits().get(key) : null;
             BigDecimal request = hasRequest ? r.getRequests().get(key) : null;
             if (limit == null || limit.signum() <= 0 || limit.stripTrailingZeros().scale() > 0

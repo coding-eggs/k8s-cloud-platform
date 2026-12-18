@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WorkloadGpuRoundTripTest {
     @Test
     void restartableInitContributesToApplicationPhaseAfterEditing() {
-        String gpu = "nvidia.com/gpu";
+        String gpu = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
         var worker = new ContainerBuilder().withName("worker").withNewResources()
                 .addToLimits(gpu, new Quantity("2")).endResources().build();
         var sidecar = new ContainerBuilder().withName("stream").withRestartPolicy("Always")
@@ -31,11 +31,10 @@ class WorkloadGpuRoundTripTest {
     }
 
     @Test
-    void legacyNoGpuAndNativeSharedResourcesSurviveOtherEdits() {
+    void draAndOtherResourcesSurviveEdits() {
         var c = new ContainerBuilder().withName("worker").withImage("example/app:1")
-                .withNewResources().addToLimits("nvidia.com/gpu",new Quantity("0"))
-                .addToRequests("nvidia.com/gpu",new Quantity("0"))
-                .addToLimits("nvidia.com/gpu.shared",new Quantity("3"))
+                .withNewResources().addToLimits("deviceclass.resource.kubernetes.io/rtx-4090-24gb",new Quantity("1"))
+                .addToLimits("example.com/codec",new Quantity("3"))
                 .addToRequests("example.com/fpga",new Quantity("2")).endResources().build();
         var deployment = new DeploymentBuilder().withNewMetadata().withName("web").endMetadata()
                 .withNewSpec().withNewTemplate().withNewSpec().withContainers(c)
@@ -43,13 +42,12 @@ class WorkloadGpuRoundTripTest {
         var converter = new WorkloadConverter();
         var dto = converter.revert(deployment);
         var resources = dto.getPodTemplate().getSpec().getContainers().getFirst().getResources();
-        assertThat(resources.getLimits()).doesNotContainKey("nvidia.com/gpu");
-        assertThat(resources.getRequests()).doesNotContainKey("nvidia.com/gpu");
+        assertThat(resources.getLimits()).containsEntry("deviceclass.resource.kubernetes.io/rtx-4090-24gb",BigDecimal.ONE);
         resources.getLimits().put("cpu",new BigDecimal("0.5"));
         var nativeValues = converter.convertDeployment(dto).getSpec().getTemplate().getSpec()
                 .getContainers().getFirst().getResources();
         assertThat(nativeValues.getLimits().get("cpu").getNumericalAmount()).isEqualByComparingTo("0.5");
-        assertThat(nativeValues.getLimits().get("nvidia.com/gpu.shared").getNumericalAmount()).isEqualByComparingTo("3");
+        assertThat(nativeValues.getLimits().get("example.com/codec").getNumericalAmount()).isEqualByComparingTo("3");
         assertThat(nativeValues.getRequests().get("example.com/fpga").getNumericalAmount()).isEqualByComparingTo("2");
     }
 }

@@ -110,19 +110,6 @@ platform:
   certificates:
     cluster-resource-namespace: ${CERT_MANAGER_CLUSTER_RESOURCE_NAMESPACE:cert-manager}
     controller-service-account: ${CERT_MANAGER_CONTROLLER_SERVICE_ACCOUNT:cert-manager:cert-manager}
-  gpu:
-    admission:
-      policy-max-age-seconds: ${GPU_ADMISSION_POLICY_MAX_AGE_SECONDS:180}
-      # HTTPS 由入口提供。仅将其公开 CA 写入 Webhook 的 caBundle，供 API Server 校验入口。
-      ca-file: ${GPU_ADMISSION_CA_FILE:}
-      ca-bundle: ${GPU_ADMISSION_CA_BUNDLE:}
-      service-cluster-id: ${GPU_ADMISSION_SERVICE_CLUSTER_ID:}
-      service-namespace: ${GPU_ADMISSION_SERVICE_NAMESPACE:}
-      service-name: ${GPU_ADMISSION_SERVICE_NAME:k8s-server}
-      backend-port: ${GPU_ADMISSION_BACKEND_PORT:0}
-      service-port: ${GPU_ADMISSION_SERVICE_PORT:443}
-      # 留空时使用管理集群中 k8s-server 应用已发布的 HTTPS 端口与共享 Calico 策略。显式直连模式见 README。
-      base-url: ${GPU_ADMISSION_BASE_URL:}
   components:
     # S3.6：内置 chart 的根目录（镜像里由 Dockerfile COPY 到 /app/charts）
     charts-dir: ${COMPONENT_CHARTS_DIR:charts}

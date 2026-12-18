@@ -13,6 +13,8 @@ public class GpuOperatorPreflightDTO {
     /** Ownership values are ABSENT, PLATFORM, EXTERNAL or UNKNOWN. */
     private String operatorOwnership = "UNKNOWN";
     private String kubernetesVersion;
+    private boolean draAvailable;
+    private boolean allocationConflict;
     private String releaseOwnership = "UNKNOWN";
     private List<Controller> controllers = new ArrayList<>();
     private String nfdOwnership = "UNKNOWN";
@@ -54,12 +56,11 @@ public class GpuOperatorPreflightDTO {
         private List<String> resourceKeys;
         private NodeGpuDTO.Owner driver;
         private NodeGpuDTO.Owner toolkit;
-        private Boolean skipToolkit;
         private Boolean skipDriver;
-        /** Version of the ready device plugin running on this node. */
+        /** Version of the ready DRA driver running on this node. */
         private String pluginVersion;
         private String pluginImageId;
-        /** WSL discovery label can attract Operator operands before the device plugin reports a GPU. */
+        /** WSL discovery label can attract Operator operands before the DRA driver reports a GPU. */
         private Boolean wslGpuHint;
     }
 }

@@ -42,7 +42,7 @@ test('main and init containers keep only filled ports and the snapshot preserves
   const template = form.podTemplate!
   template.labels = { 'platform.io/gpu-spec': 'rtx-4090-24gb' }
   template.spec.nodeSelector = { pool: 'compute' }
-  template.spec.containers[0]!.resources = { limits: { 'nvidia.com/gpu': 1 } }
+  template.spec.containers[0]!.resources = { limits: { 'deviceclass.resource.kubernetes.io/rtx-4090-24gb': 1 } }
   template.spec.initContainers = [{ name: 'prepare', ports: [dns, blank()] }, { name: 'prefetch', ports: [blank()] }]
   const snapshot = workloadForSubmit(form, false).podTemplate!
   assert.equal(template.spec.containers[0]!.ports!.length, 3)
@@ -53,5 +53,5 @@ test('main and init containers keep only filled ports and the snapshot preserves
   assert.deepEqual(snapshot.spec.initContainers?.map(c => c.ports), [[dns], null])
   assert.deepEqual(snapshot.labels, { 'platform.io/gpu-spec': 'rtx-4090-24gb' })
   assert.deepEqual(snapshot.spec.nodeSelector, { pool: 'compute' })
-  assert.deepEqual(snapshot.spec.containers[0]!.resources?.limits, { 'nvidia.com/gpu': 1 })
+  assert.deepEqual(snapshot.spec.containers[0]!.resources?.limits, { 'deviceclass.resource.kubernetes.io/rtx-4090-24gb': 1 })
 })

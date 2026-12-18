@@ -32,7 +32,7 @@ const incomplete = ref(false)
 const live = computed(() => hooks.value.map(hook => {
   const component = extensionComponents(hook, components.value).find(link => link.owner)
   const operator = extensionOperators(hook, operators.value).find(link => link.owner)
-  const owner = hook.protectedHook ? '平台 GPU 准入' : component?.component.name
+  const owner = component?.component.name
     || (operator && operator.operator.name + ' Operator')
   return { hook, owner, warning: operator?.warning, query: {
     clusterId, extension: hook.type, configuration: hook.configuration, uid: hook.uid, resource: hook.name,

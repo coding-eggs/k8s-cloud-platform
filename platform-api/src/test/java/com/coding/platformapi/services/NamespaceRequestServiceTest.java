@@ -31,8 +31,8 @@ class NamespaceRequestServiceTest {
 
     @Test void gpuRequestRetainsServerSnapshotAndUsesAbsoluteTargets() {
         var view = new GpuRequestOptions("uid", 2, "EFFECTIVE", List.of(
-                new GpuRequestOptions.Option("4090-24","RTX 4090",24L,"nvidia.com/gpu","ADMISSION",2L,1L,1L),
-                new GpuRequestOptions.Option("a100-80","A100",80L,"nvidia.com/gpu","ADMISSION",null,null,null)),Map.of());
+                new GpuRequestOptions.Option("4090-24","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090-24","DRA",2L,1L,1L),
+                new GpuRequestOptions.Option("a100-80","A100",80L,"deviceclass.resource.kubernetes.io/a100-80","DRA",null,null,null)));
         var input = List.of(new NamespaceRequest.GpuItem("4090-24",BigDecimal.valueOf(4),2L,null,null,null,null,null,null,0L),
                 new NamespaceRequest.GpuItem("a100-80",BigDecimal.valueOf(2),null,null,null,null,null,null,null,0L));
         var rows = NamespaceGpuRequests.snapshot(input,view);
@@ -43,23 +43,22 @@ class NamespaceRequestServiceTest {
         assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(List.of(fractional),view)).hasMessageContaining("整数");
     }
 
-    @Test void approvedFirstGpuRequestVerifiesAdmissionBeforeWritingLimits() {
+    @Test void approvedFirstGpuRequestWritesNativeLimits() {
         var client = mock(K8sComponentClient.class);
         var gpu = new NamespaceGpuRequests(client);
         var request = new NamespaceRequest(); request.setClusterId("c"); request.setNamespace("ns"); request.setKind("OPEN");
         var spec = new GpuRequestOptions.Option("rtx","RTX 4090",24L,
-                "nvidia.com/gpu","VERIFY_ON_APPROVAL",null,null,null);
-        var initial = new GpuRequestOptions(null,0,"NEW",List.of(spec),Map.of());
+                "deviceclass.resource.kubernetes.io/rtx","DRA",null,null,null);
+        var initial = new GpuRequestOptions(null,0,"NEW",List.of(spec));
         request.setGpuItems(NamespaceGpuRequests.snapshot(List.of(new NamespaceRequest.GpuItem("rtx",
                 BigDecimal.TWO,null,null,null,null,null,null,null,null)), initial));
         when(client.gpuOptions(any())).thenReturn(new GpuRequestOptions(
-                "new-uid",0,"UNMANAGED",List.of(spec),Map.of()));
+                "new-uid",0,"UNMANAGED",List.of(spec)));
         when(client.applyGpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
-                "new-uid",1,"EFFECTIVE",null,true,List.of(new GpuNamespaceQuota.Row(
-                        "rtx","nvidia.com/gpu","ADMISSION",2L,0L,2L,List.of())),Map.of()));
+                "new-uid",1,"EFFECTIVE",null,List.of(new GpuNamespaceQuota.Row(
+                        "rtx","deviceclass.resource.kubernetes.io/rtx","DRA",2L,0L,2L))));
         gpu.apply(request,"new-uid");
         var calls = inOrder(client);
-        calls.verify(client).enableGpuQuotaAdmission(argThat(change -> change.namespaceUid().equals("new-uid")));
         calls.verify(client).applyGpuQuotas(argThat(change -> change.limits().get("rtx").equals(BigDecimal.TWO)));
     }
 

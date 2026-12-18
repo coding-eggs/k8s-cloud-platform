@@ -75,6 +75,7 @@ class ClusterComponentServiceTest {
         p.setReleaseOwnership("ABSENT");
         p.setNfdOwnership("ABSENT");
         p.setPluginState("ABSENT");
+        p.setDraAvailable(true);
         p.setDiscoveredGpuNodes(0);
         p.setReportedGpuNodes(0);
         p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(

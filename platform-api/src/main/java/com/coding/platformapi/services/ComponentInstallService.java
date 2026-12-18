@@ -274,7 +274,7 @@ public class ComponentInstallService {
         }
 
         // spec §3.3：升级复用上次成功操作里的 values（本次显式传入的字段覆盖它）
-        Map<String, Object> editable = gpu ? GpuComponent.inputs(preflight, req.getEditableValues(), baseline != null)
+        Map<String, Object> editable = gpu ? GpuComponent.inputs(preflight, req.getEditableValues())
                 : req.getEditableValues();
         var previousValues = parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot());
         if (gpu && "PLATFORM".equals(preflight.getReleaseOwnership())
@@ -902,10 +902,6 @@ public class ComponentInstallService {
         } catch (IllegalArgumentException invalidName) {
             throw new CloudPlatformException(EnumResponseType.ERROR, invalidName.getMessage());
         }
-        if (!settings.hostname().equals(fallback.hostname()) && clusterService.hostsGpuAdmission(req.getClusterId())) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "GPU 准入回调正在使用当前 Istio HTTPS 域名，请先停用相关命名空间的 GPU 准入。原域名可直接续签证书");
-        }
         boolean upload = !isBlank(input.getTlsCert());
         boolean hasKey = !isBlank(input.getTlsKey());
         if (upload != hasKey) {
@@ -1364,10 +1360,6 @@ public class ComponentInstallService {
 
     /** 在启动异步升级前提示过期或只读配置，实际写入仍由 k8s-server 校验资源版本。 */
     private void validateCalicoHostEndpoint(String clusterId, String action, CalicoInstallRequest calico) {
-        if (Boolean.FALSE.equals(calico.getHostEndpointAutoCreate()) && clusterService.hostsGpuAdmission(clusterId)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "GPU 准入回调依赖 Calico 自动创建的 HostEndpoint，请先停用相关命名空间的 GPU 准入，再关闭自动创建");
-        }
         if ("INSTALL".equals(action)) {
             calico.setHostEndpointResourceVersion(null);
             return;

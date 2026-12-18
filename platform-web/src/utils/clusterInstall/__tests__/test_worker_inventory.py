@@ -98,13 +98,10 @@ class WorkerInventoryTest(unittest.TestCase):
             self.assertEqual(inventory.read_kernel_probe("wsl", wsl), wsl)
             self.assertEqual(inventory.read_kernel_probe("native", native + "\nCDI_DXG_CHECK"), native)
             report.assert_not_called()
-            signals = "\r\nCDI_PLUGIN_HOOK_MISSING\r\nCDI_HOST_HOOK_FOUND"
-            self.assertEqual(inventory.read_kernel_probe("worker", native + signals), native)
-            hint = report.call_args.args[-1]
-            self.assertIn("/usr/local/nvidia/toolkit/nvidia-cdi-hook", hint)
-            self.assertIn("/usr/bin/nvidia-cdi-hook", hint)
             self.assertEqual(inventory.read_kernel_probe("wsl", wsl + "\nCDI_DXG_CHECK"), wsl)
-            self.assertIn("尚无设备插件", report.call_args.args[-1])
+            self.assertIn("未在 PATH", report.call_args.args[-1])
+            inventory.read_kernel_probe("wsl", wsl + "\nCDI_DXG_CHECK\nCDI_HOST_HOOK_FOUND")
+            self.assertIn("已发现 nvidia-cdi-hook", report.call_args.args[-1])
             with self.assertRaises(ValueError):
                 inventory.read_kernel_probe("wsl", wsl + "\nunexpected")
 

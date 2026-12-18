@@ -27,7 +27,7 @@ class CoreV1ResourceQuotaConverterTest {
 
     @Test void onlyOwnedGpuObjectsWithoutOtherHardKeysAreIndependentOfTheScalarQuota() {
         var gpu = com.coding.k8score.operations.core.GpuNativeQuota.NAME;
-        var key = "requests.nvidia.com/gpu";
+        var key = "requests.deviceclass.resource.kubernetes.io/rtx";
         var quota = new ResourceQuotaBuilder(withHard(Map.of(key,new Quantity("2"))))
                 .editMetadata().withName(gpu).addToAnnotations("platform.coding.com/gpu-quota-namespace-uid","uid")
                 .addToAnnotations("platform.coding.com/gpu-quota-keys",key)

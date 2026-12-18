@@ -92,11 +92,6 @@ class WebhookMaintenanceTest {
                 new Request("c1", "Validating", "demo", NAME, "u1", "18", Action.PAUSE, null, null, "wrong"))) {
             assertThatThrownBy(() -> operations.change(bad)).isInstanceOf(CloudPlatformException.class);
         }
-        var managed = new java.util.HashMap<>(config("Validating", false, false));
-        managed.put("metadata", Map.of("name", "demo", "uid", "u1", "resourceVersion", "18",
-                "labels", Map.of("app.kubernetes.io/managed-by", "platform-gpu-quota")));
-        api.get(VALID, managed);
-        assertThatThrownBy(() -> operations.change(request("Validating", Action.PAUSE))).isInstanceOf(CloudPlatformException.class);
         assertThat(api.written("PATCH", VALID)).isNull();
     }
 

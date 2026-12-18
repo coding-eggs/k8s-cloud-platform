@@ -4,11 +4,12 @@ import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.*;
 
-/** A dedicated, namespace-owned quota. The legacy/default quota still applies independently. */
+/** A dedicated, namespace-owned quota. */
 public final class GpuNativeQuota {
     public static final String NAME = "platform-gpu-spec-quota";
     static final String OWNER = "platform.coding.com/gpu-quota-namespace-uid";
     private static final String MANAGED_KEYS = "platform.coding.com/gpu-quota-keys";
+    public static final String REVISION = "platform.coding.com/gpu-quota-revision";
     private GpuNativeQuota() {}
 
     static void checkNamespace(KubernetesClient client, String ns, String uid) {
@@ -37,7 +38,7 @@ public final class GpuNativeQuota {
         if (uid == null || managed == null || managed.isBlank()) return false;
         var keys = new HashSet<>(Arrays.asList(managed.split(",")));
         return keys.equals(rq.getSpec().getHard().keySet())
-                && keys.stream().allMatch(k -> k.startsWith("requests.") && k.contains("/"))
+                && keys.stream().allMatch(k -> k.startsWith("requests." + DraInventory.PREFIX))
                 && meta.getOwnerReferences().stream().anyMatch(o -> "v1".equals(o.getApiVersion())
                     && "Namespace".equals(o.getKind()) && uid.equals(o.getUid()) && Objects.equals(meta.getNamespace(),o.getName()));
     }
@@ -48,8 +49,16 @@ public final class GpuNativeQuota {
 
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
-        var live = read(client,ns);
+        return apply(client,ns,uid,hard,read(client,ns));
+    }
+
+    public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard, ResourceQuota live) {
+        checkNamespace(client,ns,uid);
         var next = desired(live,ns,uid,hard);
+        if (!next.equals(live)) {
+            long before = live == null ? 0L : Long.parseLong(live.getMetadata().getAnnotations().getOrDefault(REVISION,"0"));
+            next.getMetadata().getAnnotations().put(REVISION,Long.toString(Math.incrementExact(before)));
+        }
         var api = client.resourceQuotas().inNamespace(ns);
         if (live == null) return api.resource(next).create();
         if (next.equals(live)) return live;
@@ -71,9 +80,9 @@ public final class GpuNativeQuota {
         String previous = next.getMetadata().getAnnotations().get(MANAGED_KEYS);
         if (previous != null && !previous.isBlank()) managed.addAll(Arrays.asList(previous.split(",")));
         managed.addAll(hard.keySet());
-        for (String key : managed) {
-            Long limit = hard.getOrDefault(key,0L);
-            if (!key.startsWith("requests.") || !key.contains("/") || limit == null || limit < 0)
+        for (String key : hard.keySet()) {
+            Long limit = hard.get(key);
+            if (!key.startsWith("requests." + DraInventory.PREFIX) || limit == null || limit < 0)
                 throw new IllegalArgumentException("无效的 GPU ResourceQuota 键或上限：" + key);
             values.put(key,new Quantity(limit.toString()));
         }
@@ -87,7 +96,7 @@ public final class GpuNativeQuota {
         return effective(read(client,ns),ns,uid,hard);
     }
 
-    static boolean effective(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
+    public static boolean effective(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
         if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) return false;
         var expected = desired(live,ns,uid,hard);
         String keys = expected.getMetadata().getAnnotations().get(MANAGED_KEYS);

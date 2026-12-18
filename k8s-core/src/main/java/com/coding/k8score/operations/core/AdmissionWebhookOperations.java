@@ -76,15 +76,11 @@ public class AdmissionWebhookOperations {
         String owner = m.getOwnerReferences().stream().map(o -> o.getKind() + "/" + o.getName())
                 .collect(Collectors.joining(", "));
         var source = WebhookBackends.source(m);
-        String gpuNamespace = WebhookMaintenance.protectedHook(h) ? m.getOwnerReferences().stream()
-                .filter(o -> "Namespace".equals(o.getKind()) && "v1".equals(o.getApiVersion())
-                        && ("platform-gpu-quota." + o.getUid()).equals(m.getName()))
-                .map(o -> o.getName()).findFirst().orElse(null) : null;
         return new AdmissionWebhookDTO(h.type(), m.getName(), h.name(), m.getUid(), m.getResourceVersion(),
-                WebhookMaintenance.paused(h), WebhookMaintenance.protectedHook(h),
+                WebhookMaintenance.paused(h),
                 m.getCreationTimestamp(), source.managedBy(), owner,
                 source.releaseName(), source.releaseNamespace(), source.component(), source.controller(),
-                source.controllerGroup(), target.serviceSource(), gpuNamespace,
+                source.controllerGroup(), target.serviceSource(),
                 target.address(), target.status(), Objects.requireNonNullElse(h.failure(), "Fail"), Objects.requireNonNullElse(h.timeout(), 10),
                 Objects.requireNonNullElse(h.match(), "Equivalent"), selector(h.namespaceSelector()),
                 selector(h.objectSelector()), h.conditions().stream().map(MatchCondition::getName).toList(), rules);

@@ -2,7 +2,7 @@
 
 如果用户提交一个 Pod，没写环境标签时希望自动补成 `test`，写了 `prod` 时希望直接拒绝，该在哪里处理？
 
-本教程用这一个需求演示两类 Webhook，然后沿着仓库里的 GPU 配额代码追踪一次真实的准入请求。**练习不需要 GPU，也不需要启用平台的 GPU 准入。**
+通过本地练习和一次集群实验理解变更、验证、证书信任与故障排查。
 
 | 想学什么 | 从哪里开始 |
 |---|---|
@@ -10,7 +10,6 @@
 | 看懂请求、返回值和 JSON Patch | 第 2 节，离线运行 [webhook.py](webhook.py)，只需 Python 3.10+ |
 | 注册、验证、清理两类 Webhook | 第 3 节，在带 cert-manager 的测试集群做实验 |
 | 同集群、跨集群怎么选地址，为什么还需要证书 | 第 4 节，对比 Service 回调、集中式 URL 和集群自治 |
-| 读项目源码、理解 GPU 配额预占和报错 | 第 5、6 节，从“启用 GPU 准入”追到数据库 |
 
 ## 1. 先分清两类工作
 
@@ -31,7 +30,7 @@ flowchart TD
 | 问题 | MutatingWebhookConfiguration | ValidatingWebhookConfiguration |
 |---|---|---|
 | 它能做什么 | 放行、拒绝、返回修改补丁 | 放行、拒绝并说明原因 |
-| 常见用途 | 补充缺失的默认值、注入 Sidecar、添加调度门 | 限制镜像来源、校验 GPU 授权、检查字段组合 |
+| 常见用途 | 补充缺失的默认值、注入 Sidecar、添加调度门 | 限制镜像来源、校验团队标签、检查字段组合 |
 | 多个回调一起用 | 串行，可能再次调用，要保证幂等 | 匹配的验证回调并行执行，任何一个拒绝都能阻止请求 |
 | 本实验 | 缺少环境标签时补 `test`，保留用户输入 | 只接受 `test` 和 `dev` |
 
@@ -185,7 +184,7 @@ kubectl wait --for=jsonpath='{.webhooks[0].clientConfig.caBundle}' validatingweb
 
 ### 3.3 发出三次请求
 
-以下命令使用 [服务端 dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)。仅模拟创建 Pod，不会拉取这个 Pod 的镜像或占用 GPU。前面部署的 Webhook 服务本身是真实运行的。
+以下命令使用 [服务端 dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)。仅模拟创建 Pod，不会拉取这个 Pod 的镜像。前面部署的 Webhook 服务本身是真实运行的。
 
 ```bash
 try_pod() {
@@ -247,11 +246,8 @@ kubectl delete namespace admission-lab admission-lab-system --ignore-not-found
 
 | 场景 | 请求路径 | 适合条件 | 需要承担的依赖 |
 |---|---|---|---|
-| 管理集群，当前 GPU 实现 | 本地 API Server → HTTPS 入口 Service → k8s-server → 中心账本 | `service-cluster-id` 指定本集群，Service 指向 TLS 入口 | 依赖本地网络、平台和数据库 |
-| GPU 自动管理入口 | API Server → 管理集群 Calico 和 Istio → k8s-server | 全部集群共用应用已发布的 HTTPS 端口，按随机路径区分集群 | 要求入口收到可信控制面地址，且所有节点已覆盖自动主机端点 |
-| 外部集群，显式指定入口 | 外部 API Server → HTTPS 入口 → k8s-server → 中心账本 | 各控制面能访问统一的 `base-url`，且可区分各集群的来源 IP | 还依赖跨集群回调链路 |
-| 每集群一个转发组件，讨论方案 | 本地 Service → 平台配额服务 | 需要本地入口，但愿意保留中心账本 | 业务集群仍需实时访问平台 |
-| 每集群自治，讨论方案 | 本地 Service → 本地控制器及配额资源 | 跨集群链路不稳定，要求在平台离线时继续执行已有配额 | 需额外设计配额一致性、故障恢复、控制器升级和状态同步 |
+| 集群内部 | API Server → Service → Webhook | 用 service 指向服务和路径 | 依赖 Service 及就绪后端 |
+| 集群外部 | API Server → HTTPS URL → Webhook | 用 url 指定可达的 HTTPS 地址 | 需管理证书信任和跨集群连接 |
 
 ### 怎样选 clientConfig
 
@@ -271,93 +267,23 @@ clientConfig:
 ```yaml
 # 集中式示意，实际项目按平台登记的集群 ID 生成路径
 clientConfig:
-  url: https://gpu-admission.example.org/admission/gpu/cluster-a
+  url: https://admission.example.org/validate/cluster-a
   # 使用私有 CA 时还要填写 caBundle
 ```
 
 业务集群 B 中的 `service.name` 查找 B 自己的 Service，无法直接引用管理集群 A 的 Service。使用 URL 时，应从每台 API Server 所在网络检查域名解析、路由和证书，开发机浏览器能打开平台页面无法证明回调可达。
 
-### 项目怎样保护 GPU 配额回调
-
-使用默认的[自动管理入口](../calico-gpu-admission.md)时，平台会识别 k8s-server 已发布的网关 HTTPS 端口、合并各集群白名单并创建精确 POST 路由。入口按路径区分集群，后端同时检查网关就绪端点、随机回调路径及独立的网关标记。原服务的 HTTPS 端口变化后，GPU 配额维护任务会更新共享策略、路由及托管 Webhook，并重新核验回调。回调标识不应出现在截图和日志中。
-
-#### 显式指定入口时的配置
-
-部署方维护 HTTPS 入口，限制访问来源，只将 `POST /admission/gpu/{clusterId}` 转发到 `k8s-server` 的 HTTP 端口（默认 8080）。普通业务网关应禁止对外开放该路径。API Server 校验入口的服务端证书。以下属性位于 `platform.gpu.admission` 下。
-
-| 检查项 | 配置与行为 |
-|---|---|
-| 入口证书 | [Kubernetes 对 Service 回调的要求](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)是 SAN 包含 `<service>.<namespace>.svc`。使用 URL 时证书还须覆盖对应的域名或 IP。私有 CA 可通过 `ca-bundle` 或 `ca-file` 提供，平台注册时写入 `caBundle` |
-| 管理集群的请求来源 | 优先按集群 ID 配置 `source-ips`。未显式指定时，读取 `default` 命名空间下 `kubernetes` Service 的 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)，使用就绪的控制面地址。仅在入口保留这些源地址时适用 |
-| 外部集群的请求来源 | 在 `source-ips.<集群ID>` 登记后端实际看到的该集群独占出口 IP，多地址用英文逗号分隔，覆盖所有 API Server。平台按请求对应的集群核对实际 TCP 对端，不采信转发头 |
-
-**来源 IP 校验依赖可信网络隔离，无法像客户端证书一样提供密码学身份证明。** 入口若改写源地址，须为每个集群提供独占且受限的出口。共享 NAT、共享代理或能让普通工作负载使用同一出口的网络都不适用。不要把共享出口加入允许列表。路径中的集群 ID 和请求里的 `userInfo` 也不能证明请求来源。
-
-## 5. 沿源码走一遍平台的 GPU 准入
-
-以下描述对应本分支。**当前 GPU 使用集中式 Validating Webhook 和数据库预占。** 工作负载页面在提交前生成规格标签和硬调度约束。实验中演示的 Mutating 回调、自研 GPU Quota Operator、集群本地配额 CRD 和调度门都没有接入当前 GPU 流程。
-
-### 5.1 点击“启用 GPU 准入”时发生什么
-
-| 顺序 | 去哪里读 | 重点 |
-|---|---|---|
-| 1 | [NamespaceGpuQuota.vue](../../../platform-web/src/components/namespace/NamespaceGpuQuota.vue) 的 `change` | 启用和设置额度是两个动作。启用不会自动赠送一张卡 |
-| 2 | [GpuQuotaManagement.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaManagement.java) 的 `enableAdmission` | 核对命名空间身份和变更版本，调用注册逻辑 |
-| 3 | [GpuQuotaWebhookRegistration.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaWebhookRegistration.java) 的 `desired`、`install` | 为每个受管 NS 构建 `platform-gpu-quota.<namespaceUid>`，写入并回读比对 |
-| 4 | 同文件的 `probe`、`confirmsProbe` | 首次启用先只匹配探针，核验后才切换到正式规则并复验。探针用随机名称模拟申请 1 张卡，要求目标回调拒绝并原样返回随机挑战 |
-| 5 | [GpuQuotaWebhookController.java](../../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/GpuQuotaWebhookController.java) 的 `validate` | 通过 [GpuQuotaWebhookSources](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaWebhookSources.java) 核对实际对端 IP，再处理探针或普通请求，回写请求 UID |
-
-**为什么探针收到 403 反而算成功？** 控制器专门识别 dry-run 的探针请求。注册端核对拒绝码、目标 Webhook 名和这次随机生成的挑战。RBAC 拒绝、证书错误或其他准入控制器拒绝均不能代替这个结果。探针不启动容器、不预占卡，也不能证明 CUDA 能跑通。CUDA 验收另有实际计算测试。
-
-### 5.2 有人要在一个副本里申请 1 张 RTX 5090 D
-
-1. [workloadGpu.ts](../../../platform-web/src/utils/workloadGpu.ts) 的 `applyGpuPlacement` 把所选规格和节点硬约束写入模板。通用资源键 `nvidia.com/gpu: 1` 只表达张数，还需 `platform.io/gpu-spec` 及能限定该规格的选择条件。规格 ID 取平台返回值，不能用显示名称猜。
-2. 项目配置对目标命名空间生效，使用 CEL `matchConditions` 缩小回调范围。它还关注初始化容器、其他扩展资源、设备声明、旧对象和非默认调度器的绑定请求。普通只申请 CPU、内存的 Pod 创建通常在 API Server 本地跳过回调。
-3. [GpuQuotaAdmissionService.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaAdmissionService.java) 区分创建、更新和绑定。[GpuQuotaRules.java](../../../k8s-core/src/main/java/com/coding/k8score/operations/core/GpuQuotaRules.java) 校验数量、资源键、规格、选择器和强制亲和性，拦截用 `nodeName` 直接绑定的 GPU Pod。
-4. [GpuQuotaLedger.java](../../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuQuotaLedger.java) 的 `reserve` 按集群、命名空间加锁，核对 NS UID，合并已观测用量和预占。只剩 1 张时，两个并发申请不能都通过。相同请求重试也不能重复扣额。
-5. 正常请求通过时先提交预占。dry-run 只校验，不写预占，所以项目声明 `NoneOnDryRun`。即使本回调允许，其他验证器仍可能拒绝，API Server 也可能写入失败。后台需要对账，不能凭一次 LIST 没看到 Pod 就立即释放。详见 [GPU 账本运维说明](../../superpowers/plans/gpu-quota-ledger-operations.md)。
-
-**放行、调度、运行是三个结果。** 额度足够时，仍可能没有空闲设备，或因污点、亲和性而无法调度。Deployment 自身创建成功也不保证实际 Pod 创建成功。若副本为零或一直起不来，先查 ReplicaSet 的 `FailedCreate` 事件。若 Pod 已存在且 Pending，再查 Pod 的 `FailedScheduling` 事件。
-
-### 5.3 在已有集群只读观察
-
-下面使用 Bash。把 `NS` 换成实际业务命名空间。先确认上下文和读取权限，这些命令不会注册、更新或删除任何配置。
-
-```bash
-kubectl config current-context
-NS=your-namespace
-kubectl get validatingwebhookconfigurations -l app.kubernetes.io/managed-by=platform-gpu-quota
-NS_UID=$(kubectl get namespace "$NS" -o jsonpath='{.metadata.uid}')
-kubectl get validatingwebhookconfiguration "platform-gpu-quota.$NS_UID" -o custom-columns='NAME:.metadata.name,FAILURE:.webhooks[0].failurePolicy'
-kubectl -n "$NS" get events --field-selector reason=FailedCreate
-kubectl -n "$NS" get events --field-selector reason=FailedScheduling
-```
-
-阅读输出时依次核对目标 Namespace、`clientConfig`、`rules`、`matchConditions`、`failurePolicy` 和超时。当前项目使用 `Fail` 和 10 秒超时。没有对应配置时先核对集群、NS UID 和注册步骤。
-
-## 6. 遇到报错，先判断请求走到了哪一步
+## 5. 遇到报错，先判断请求走到了哪一步
 
 | 现象 | 优先判断 | 下一步 |
 |---|---|---|
-| 没有可用的 GPU 准入来源 | 无法确定允许回调的控制面来源 | 核对管理集群 ID、就绪 EndpointSlice 或外部集群的独占出口配置 |
 | `no endpoints available for service` | Service 找不到就绪实例 | 看服务命名空间、selector、就绪探针和 EndpointSlice |
 | `x509: certificate signed by unknown authority` | 证书链未获信任 | 检查 Webhook 的 caBundle 或系统受信根是否能验证实际服务端证书链 |
 | `certificate is valid for ...` | 服务名与证书 SAN 不匹配 | Service 模式核对 `<service>.<namespace>.svc`，URL 模式核对主机名 |
 | `context deadline exceeded` | 网络受阻或处理超时 | 查控制面到回调端口、网络策略、服务日志和数据库耗时 |
 | `failed calling webhook` 且 HTTP 403 | 服务拒绝了回调本身 | 核对实际 TCP 对端、集群 ID 和允许的源地址，检查是否经过共享代理或 SNAT |
-| `denied the request` 并带规格或额度提示 | 回调给出了有效业务拒绝 | 查模板、授权规格、使用量和预占。把 Fail 改为 Ignore 也不会放行 |
+| `denied the request` 并带字段提示 | 回调给出了有效业务拒绝 | 查请求字段和具体规则。把 Fail 改为 Ignore 也不会放行 |
 | 预期回调却直接通过 | 规则未命中或故障被忽略 | 检查上下文、命名空间、操作、子资源、CEL 条件、failurePolicy，确认使用 server dry-run |
-
-### 检查 GPU 回调链路
-
-1. 对照 [项目部署说明](../../../k8s-server/README.md#gpu-分规格准入部署)，确认 `clientConfig` 指向实际终止 TLS 的入口，核对其到 k8s-server 的 HTTP 回调路径和端口。
-2. 管理集群自动发现来源时，可用下列只读命令查看候选地址，核对就绪条件、实际对端和网络隔离。限制非受信用户修改 `default` 下的 EndpointSlice。外部集群则核对 `platform.gpu.admission.source-ips.<集群ID>`。不要用 `X-Forwarded-For` 补齐被代理改写的地址。
-
-   ```bash
-   kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o yaml
-   ```
-
-3. 轮换入口证书后确认入口已加载新证书。若签发 CA 也变化，先让各受管命名空间的 Webhook 信任新旧 CA，再切换证书。逐台控制面验证第 5 节的 dry-run 挑战，通过后再撤下旧 CA。
 
 ### 上线前自查
 

@@ -269,55 +269,8 @@ mvn -pl k8s-server test
 10. **不要恢复联调端点**：`TestController` 里曾经的 `GET /test`（把整个 JWT 打到 stdout）与授权码 `println` 已删除，仅保留 `/callback` 占位。新增任何 handler 都受 §8.2 约束。
 11. **命名空间保护名单不在本模块**：`platform.namespace.protected-namespaces` 是 `platform-api` 的配置（业务规则）。本模块对系统命名空间**不做**特殊处理。
 
-## GPU 分规格准入部署
+## DRA 整卡分配
 
-GPU 准入默认使用管理集群的 Istio HTTPS 和 Calico 专用策略，另支持部署方显式指定的受限 HTTPS 入口。入口证书可通过 [cert-manager 证书管理](../docs/development/cert-manager.md) 申请，也可使用已有证书。
+服务通过业务集群的 Kubernetes 客户端读取 ResourceSlice，在批准额度和执行 CUDA 验收时确认 DeviceClass。命名空间的 platform-gpu-spec-quota 由 Kubernetes 执行并报告用量。应用发布和工作负载直接写容器整卡上限，无需额外的回调端口或服务端配置。
 
-初次接触准入控制时，可先阅读 [Kubernetes 准入 Webhook 实战](../docs/development/admission-webhooks/README.md)，通过离线示例理解补丁、拒绝响应与配额预占。
-
-受管命名空间需要 Kubernetes 的 ValidatingAdmissionWebhook 和 CEL matchConditions（v1.30 起稳定）。平台管理凭据需要读取、列举、创建、更新和删除 ValidatingWebhookConfiguration，并可在目标命名空间创建 dry-run Pod。注册配置按 Kubernetes 的内置不可变命名空间名称标签选取目标。每个命名空间各有一个 `platform-gpu-quota.<namespaceUid>` 对象。
-
-### 平台自动管理回调
-
-先在管理集群配置 Istio 证书和 Calico 自动主机端点，再给 k8s-server 应用服务发布「网关 HTTPS」，建议路径前缀使用 `/admission/gpu`。所有目标集群共用此端口及一份 Calico 策略，启用后整个端口只允许白名单来源访问。平台按集群管理独立的随机回调路径和路由标记。原服务换端口后，GPU 配额维护任务自动同步共享策略、路由和各集群 Webhook，默认每轮结束后等待 60 秒。同步期间受管请求可能被拒绝。各集群停用后应用端口仍保留。详见[部署、权限与启停验收](../docs/development/calico-gpu-admission.md)。
-
-控制面有多张网卡时，平台合并就绪 API Server 端点及匹配控制面节点的 InternalIP、ExternalIP。未上报的专用网卡地址可通过 [Node 补充地址注解](../docs/development/calico-gpu-admission.md#控制面多网卡) 登记。
-
-### 显式指定 HTTPS 入口与回调来源
-
-若指定了 `base-url`、当前集群的 `service-cluster-id` 或该集群的 `source-ips`，该集群沿用以下直连方式，平台不另建托管入口。API Server 通过 HTTPS 访问部署方维护的入口。入口终止 TLS，再把 `POST /admission/gpu/{clusterId}` 转发到 k8s-server 原有 HTTP 端口（默认 8080）。k8s-server 无需额外的 HTTPS 监听或服务端私钥。
-
-**先隔离回调路径。** 普通业务网关禁止对外开放 `/admission/gpu/*`。显式入口模式核对原始 TCP 对端 IP，忽略转发头。若代理改写源地址，须为每个集群提供独占且受限的出口。共享代理、共享 SNAT 或普通工作负载可以使用同一出口时，不能依赖此校验。
-
-| 配置项 | 对应的回调入口 |
-|---|---|
-| 管理集群 | `GPU_ADMISSION_SERVICE_CLUSTER_ID` 填平台登记的集群 ID。`GPU_ADMISSION_SERVICE_NAMESPACE`、`GPU_ADMISSION_SERVICE_NAME`、`GPU_ADMISSION_SERVICE_PORT` 指向终止 TLS 的 Service。名称默认 `k8s-server`，端口默认 443，请按实际入口修改。证书 DNS SAN 应包含 `<入口 Service 名>.<命名空间>.svc`。 |
-| 外部集群 | `GPU_ADMISSION_BASE_URL` 填 API Server 可达的 HTTPS 地址，仅含协议、主机和可选端口。平台追加回调路径和集群 ID。证书需覆盖实际访问的域名或 IP。 |
-| 入口 CA | 平台优先读取 `GPU_ADMISSION_CA_BUNDLE`（Base64 编码的 PEM），其次读取 `GPU_ADMISSION_CA_FILE` 指向的公开 CA 证书文件，仅用于写入 Webhook 的 `clientConfig.caBundle`。均未配置时，API Server 使用系统信任根。详见 [Kubernetes 回调配置](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#contacting-the-webhook)。 |
-
-未配置有效入口或无法核验来源时，回调会被拒绝。以下示例为各集群分别登记 k8s-server 实际看到的独占来源 IP，多地址用英文逗号分隔。请将示例值替换为实际配置，所有副本保持一致。
-
-```yaml
-platform:
-  gpu:
-    admission:
-      service-cluster-id: cluster-local
-      service-namespace: platform
-      service-name: gpu-admission-ingress
-      service-port: 443
-      base-url: https://gpu-admission.example.org
-      source-ips:
-        cluster-local: "192.0.2.5"
-        cluster-west: "192.0.2.10,192.0.2.11"
-        cluster-east: "192.0.2.12"
-```
-
-只使用本地 Service 时可省略 `base-url` 和外部集群的来源。管理集群未配置 `source-ips` 时，平台读取 `default` 命名空间内带 `kubernetes.io/service-name=kubernetes` 的就绪 EndpointSlice 地址，缓存 15 秒。只有入口保留这些控制面源地址时，自动发现才适用。该查询需要 `list endpointslices.discovery.k8s.io` 权限，且 EndpointSlice 必须由可信管理员管理。外部集群的来源必须显式登记。若管理集群使用自动发现，外部回调也需查询管理集群的地址以排除冲突，查询失败时会拒绝回调。
-
-### 生效核验与故障行为
-
-首次启用时，平台先注册仅匹配 dry-run 探针的临时规则。正常的 403 挑战应答必须包含目标 Webhook 名和随机探针名，随后才切换为正式策略并再次验证。首次探针失败时，修复 HTTPS、来源地址、权限或网络后重试。探针不会创建实际 Pod，也不会预占额度。已生效的规则在回调故障时仍按 Fail 策略执行。
-
-已启用 `failurePolicy: Fail` 的集群，升级前应先准备好 HTTPS 入口、HTTP 转发路径和来源隔离。切换时核对各命名空间的 Webhook 配置，逐台 API Server 执行 dry-run 验证后再移除旧入口。入口证书续期后由入口维护方重载。更换 CA 时，先让各 Webhook 同时信任新旧 CA，切换并验证后再移除旧 CA。
-
-受管命名空间内，扩展资源或设备 claim 的 Pod 会在所有 mutation 完成后接受验证，覆盖直接创建、控制器创建及更新。API server 在回调失败时拒绝匹配的请求。普通 CPU/内存 Pod 在 API server 本地完成匹配，可继续创建并由默认调度器调度。平台信任经 API server 认证的 `system:kube-scheduler` 按最终硬约束绑定已获准的 Pod。其他身份提交的 Pod binding 由 webhook 检查。集群 RBAC 应将调度器的 impersonate 权限和 webhook 配置修改权限限定于受信控制平面。
+参见 [组件安装](src/main/resources/charts/components/gpu-operator/README.md) 和 [发布与验收](../docs/superpowers/plans/2026-12-10-nvidia-gpu-management.md)。

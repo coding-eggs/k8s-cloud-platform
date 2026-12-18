@@ -142,7 +142,7 @@ class AppWorkloadChartRenderTest {
     void tenantGpuTemplatesRequireControlPlaneExclusionsInEveryPoolAfterHelmRender() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         var guard = new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
-        var row = AppWorkloadValuesTest.approved("nvidia.com/gpu");
+        var row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
         for (boolean stateful : List.of(false, true)) {
             var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
                     "gpuCards", 1, "gpuSpecId", row.specId(),
@@ -160,10 +160,10 @@ class AppWorkloadChartRenderTest {
     }
 
     @Test
-    void podTemplatesContainOnlyTheirOwnGpuResourceAndPools() throws Exception {
+    void podTemplatesContainOnlyTheirOwnDraResource() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         for (boolean stateful : List.of(false, true)) {
-            var row = AppWorkloadValuesTest.approved(stateful ? "devices.example/a100" : "nvidia.com/gpu");
+            var row = AppWorkloadValuesTest.approved(stateful ? "deviceclass.resource.kubernetes.io/a100-80gb" : "deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
             var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
                     "gpuCards", 2, "gpuSpecId", row.specId(), "cpuLimit", "750m"));
             n.setKey(stateful ? "api" : "api-canary");
@@ -171,9 +171,7 @@ class AppWorkloadChartRenderTest {
             var controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-" + n.getKey());
             var tpl = at(controller, "spec", "template");
             assertThat(at(tpl, "metadata", "labels")).containsEntry("platform.io/gpu-spec", row.specId());
-            assertThat(at(tpl, "metadata", "annotations")).containsKey(AppGpuRelease.TEMPLATE_HASH);
-            var terms = at(tpl, "spec", "affinity", "nodeAffinity", AppGpuPlacement.REQUIRED).get("nodeSelectorTerms");
-            assertThat((List<?>)terms).hasSize(2);
+            assertThat(at(tpl, "spec")).doesNotContainKey("affinity");
             var c = ((List<?>)at(tpl, "spec").get("containers")).getFirst();
             assertThat(at(c,"resources","limits")).containsEntry(row.resourceKey(), "2").containsEntry("cpu", "750m")
                     .hasSize(3);

@@ -23,11 +23,6 @@ final class WebhookMaintenance {
     private final KubernetesClient client;
     private record Live(HasMetadata resource, Hook hook, int index, int size) {}
 
-    static boolean protectedHook(Hook hook) {
-        return "platform-gpu-quota".equals(hook.metadata().getLabels().get("app.kubernetes.io/managed-by"))
-                || hook.metadata().getName().startsWith("platform-gpu-quota.")
-                || hook.name().endsWith(".gpu-quota.platform.coding.com");
-    }
 
     static boolean paused(Hook hook) {
         return hook.conditions().stream().anyMatch(c -> PAUSE.equals(c.getName()) && "false".equals(c.getExpression()));
@@ -110,7 +105,6 @@ final class WebhookMaintenance {
         try {
             var live = load(r);
             var hook = live.hook();
-            if (protectedHook(hook)) throw error("平台 GPU 准入由专用流程维护，此处只读");
             if (r.action() == Action.CLEANUP) {
                 var svc = hook.config().getService();
                 if (svc == null || client.services().inNamespace(svc.getNamespace()).withName(svc.getName()).get() != null) {

@@ -345,8 +345,8 @@ watch(name, () => { if (clusterId.value) void refresh() })
                 <p>{{ gpuState(node.gpu.discovery) }} · {{ fmtDate(node.gpu.observedAt) }}</p>
                 <template v-if="node.gpu.discovery !== 'PENDING'">
                   <p>{{ node.gpu.product ?? '型号未知' }} · {{ gpuState(node.gpu.mode) }}</p>
-                  <p>标称单卡显存 {{ node.gpu.nominalGb ?? '—' }} GB · 驱动实测 {{ node.gpu.memoryMiB ?? '—' }} MiB</p>
                   <div v-for="(r, key) in node.gpu.resources" :key="key">
+                    <p>{{ r.product }} · 单卡 {{ r.nominalGb ?? '—' }} GB · 驱动上报 {{ r.memoryMiB ?? '—' }} MiB</p>
                     <code>{{ key }}</code> · 容量 {{ r.capacity ?? '—' }} / 可调度 {{ r.allocatable ?? '—' }} / 已申请 {{ r.requested ?? '—' }}
                     <span v-if="node.gpu.mode === 'WHOLE'"> / 预估剩余 {{ r.remaining ?? '—' }} 张</span>
                   </div>

@@ -93,12 +93,12 @@ class NamespaceApprovalFlowTest {
         assertThat(snapshot).extracting(NamespaceRequest.GpuItem::nominalGb).containsExactly(24L,80L);
         actor.set("admin1");
         var effectiveRows = written.rows().stream().map(r -> new GpuNamespaceQuota.Row(
-                r.specId(),r.resourceKey(),r.mode(),r.hard(),r.used(),r.remaining(),List.of())).toList();
+                r.specId(),r.resourceKey(),r.mode(),r.hard(),r.used(),r.remaining())).toList();
         when(gpuClient.applyGpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
-                "uid",2,"PENDING","等待集群确认",true,effectiveRows,Map.of()));
+                "uid",2,"PENDING","等待集群确认",effectiveRows));
         assertThat(service.review(new Review(form.getId(),true,"同意",false)).getStatus()).isEqualTo("PROVISIONING");
         when(gpuClient.gpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
-                "uid",2,"EFFECTIVE",null,true,effectiveRows,Map.of()));
+                "uid",2,"EFFECTIVE",null,effectiveRows));
         assertThat(service.review(new Review(form.getId(),true,null,true)).getStatus()).isEqualTo("APPROVED");
         verify(gpuClient,times(1)).applyGpuQuotas(argThat(change -> change.limits().equals(Map.of(
                 "4090",BigDecimal.valueOf(4),"a100",BigDecimal.valueOf(2))) && change.revision() == 1));
@@ -126,7 +126,7 @@ class NamespaceApprovalFlowTest {
 
     @Test void firstOpenPinsActualUidAndShowsActualNamespaceOnFailedExecution() {
         var options = new GpuRequestOptions(null,0,"NEW",List.of(
-                new GpuRequestOptions.Option("4090","RTX 4090",24L,"nvidia.com/gpu","VERIFY_ON_APPROVAL",null,null,null)),Map.of());
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",null,null,null)));
         when(gpuClient.gpuOptions(any())).thenReturn(options,options,gpuOptions(4L,null,1));
         var r = new NamespaceRequest();
         r.setKind("OPEN"); r.setId(UUID.randomUUID().toString()); r.setClusterId("c"); r.setNamespace("demo");
@@ -160,8 +160,8 @@ class NamespaceApprovalFlowTest {
 
     private GpuRequestOptions gpuOptions(Long rtx,Long a100,long revision) {
         return new GpuRequestOptions("uid",revision,"EFFECTIVE",List.of(
-                new GpuRequestOptions.Option("4090","RTX 4090",24L,"nvidia.com/gpu","ADMISSION",rtx,1L,null),
-                new GpuRequestOptions.Option("a100","A100",80L,"nvidia.com/gpu","ADMISSION",a100,null,null)),Map.of());
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",rtx,1L,null),
+                new GpuRequestOptions.Option("a100","A100",80L,"deviceclass.resource.kubernetes.io/a100","DRA",a100,null,null)));
     }
 
     @Test void recoveryQueueShowsExpiredAllocationsAcrossTenantsOnlyToPlatform() {

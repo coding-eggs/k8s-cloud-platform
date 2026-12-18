@@ -287,14 +287,6 @@ public class WorkloadConverter {
         ResourcesDTO d = new ResourcesDTO();
         d.setLimits(fromQuantities(r.getLimits()));
         d.setRequests(fromQuantities(r.getRequests()));
-        // Older manifests used zero in either map for an unused whole GPU.
-        String key = "nvidia.com/gpu";
-        BigDecimal request = d.getRequests() == null ? null : d.getRequests().get(key);
-        BigDecimal limit = d.getLimits() == null ? null : d.getLimits().get(key);
-        if ((request == null || request.signum() == 0) && (limit == null || limit.signum() == 0)) {
-            if (d.getRequests() != null) d.getRequests().remove(key);
-            if (d.getLimits() != null) d.getLimits().remove(key);
-        }
         return d;
     }
 
