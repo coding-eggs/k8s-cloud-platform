@@ -147,6 +147,30 @@ class MiddlewareServiceTest {
     }
 
     @Test
+    void officialSourceSurvivesCreateAndLaterEditsEvenWithHarborEnabled() {
+        when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
+        when(client.create(anyString(), any())).thenReturn(true);
+        when(imageRegistry.resolve("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistry("harbor.example", ""));
+        var create = createRequest();
+        create.setImageSource("OFFICIAL");
+        service.create(create, "admin", null);
+        var saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        verify(instances).insert(saved.capture());
+        assertThat(saved.getValue().getSpecJson()).contains("\"imageSource\":\"OFFICIAL\"");
+
+        var current = instance("redis", "STANDALONE");
+        current.setSpecJson(saved.getValue().getSpecJson());
+        when(instances.selectByPrimaryKey("mwi_1")).thenReturn(current);
+        var edit = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        edit.setInstanceId("mwi_1");
+        edit.setMetricsEnabled(true);
+        service.scale(edit, "admin", null);
+        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
+        verify(client).scale(org.mockito.ArgumentMatchers.eq("redis"), dto.capture());
+        assertThat(dto.getValue().getImageRegistryHost()).isNullOrEmpty();
+    }
+
+    @Test
     void createMarksInstanceFailedWhenK8sRejects() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(client.create(anyString(), any())).thenThrow(new CloudPlatformException(
@@ -760,6 +784,7 @@ class MiddlewareServiceTest {
 
     @Test
     void scaleEnableMetricsOnChartInstanceCarriesSpecForUpgrade() {
+        when(imageRegistry.resolve("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistry("harbor.example", ""));
         // Nacos 走 helm upgrade：必须带上台账里的完整规格，否则 values 会被冲回默认
         PlatformMiddlewareInstance i = instance("nacos", "STANDALONE");
         i.setSpecJson("{\"metricsEnabled\":false,\"replicas\":1,\"cpuRequest\":\"200m\","
@@ -773,6 +798,7 @@ class MiddlewareServiceTest {
 
         var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
         verify(client).scale(org.mockito.ArgumentMatchers.eq("nacos"), dto.capture());
+        assertThat(dto.getValue().getImageRegistryHost()).isEqualTo("harbor.example");
         assertThat(dto.getValue().getStorageSize()).isEqualTo("5Gi");
         assertThat(dto.getValue().getStorageClass()).isEqualTo("nfs-client");
         assertThat(dto.getValue().getReplicas()).isEqualTo(1);

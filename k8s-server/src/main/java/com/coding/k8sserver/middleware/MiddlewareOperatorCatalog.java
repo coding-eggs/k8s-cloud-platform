@@ -43,15 +43,15 @@ public class MiddlewareOperatorCatalog {
                 "redisreplications.redis.redis.opstreelabs.in",
                 "redissentinels.redis.redis.opstreelabs.in",
                 "redisclusters.redis.redis.opstreelabs.in"),
-                "", false));
+                "", true));
         m.put("mysql", new Entry("mysql", "1.2.0",
                 List.of("perconaservermysqls.ps.percona.com"),
                 // chart 默认只 watch 自身命名空间；不下发这行，租户 ns 的 CR 没人 reconcile
-                "watchAllNamespaces: true\n", false));
+                "watchAllNamespaces: true\n", true));  // chart/crds/crd.yaml
         m.put("kafka", new Entry("kafka", "1.3.0",
                 List.of("kafkas.kafka.strimzi.io", "kafkanodepools.kafka.strimzi.io"),
                 // chart 默认 watchNamespaces: [] + watchAnyNamespace: false
-                "watchAnyNamespace: true\n", false));
+                "watchAnyNamespace: true\n", true));
         m.put("elasticsearch", new Entry("elasticsearch", "3.5.0",
                 List.of("elasticsearches.elasticsearch.k8s.elastic.co"),
                 // ECK 默认全集群监听

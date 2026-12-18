@@ -945,12 +945,13 @@ public class MiddlewareService {
     public Long scale(MiddlewareScaleRequest req, String operator, String tenantId) {
         PlatformMiddlewareInstance instance = requireInstance(req.getInstanceId(), tenantId);
         // 业务指标是单向开关：已经开着的实例再提交也不重复改 CR（避免白白滚动重启一次）
+        Map<String, Object> spec = parseSpec(instance.getSpecJson());
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled())
-                && !Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("metricsEnabled"));
+                && !Boolean.TRUE.equals(spec.get("metricsEnabled"));
         PlatformMiddlewareOperation op = newOperation(instance, "SCALE", operator);
         try {
             MiddlewareScaleRequestDTO dto = new MiddlewareScaleRequestDTO();
-            applyImageRegistry(dto, instance.getClusterId(), null);
+            applyImageRegistry(dto, instance.getClusterId(), text(spec.get("imageSource")));
             dto.setClusterId(instance.getClusterId());
             dto.setCode(instance.getCode());
             dto.setNamespace(instance.getNamespace());
@@ -970,7 +971,6 @@ public class MiddlewareService {
             if (enableMetrics && isChartBacked(instance.getCode())) {
                 // chart 实例（Nacos）重新 upgrade 需要完整规格：从台账补齐（请求里可能没带）。
                 // ⚠️ 只对 chart 实例做：给 Operator 实例补上 storageSize 会被 k8s-server 当成"扩容存储"直接拒掉
-                Map<String, Object> spec = parseSpec(instance.getSpecJson());
                 if (dto.getReplicas() == null && spec.get("replicas") instanceof Number n) {
                     dto.setReplicas(n.intValue());
                 }
@@ -1236,6 +1236,10 @@ public class MiddlewareService {
 
     /** 扩缩容同款：重写 Pod 模板时镜像不能丢回上游 */
     private void applyImageRegistry(MiddlewareScaleRequestDTO dto, String clusterId, String imageSource) {
+        if (com.coding.platformapi.images.ImageSource.of(imageSource)
+                != com.coding.platformapi.images.ImageSource.PLATFORM) {
+            return;
+        }
         com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
         if (registry.enabled()) {
             dto.setImageRegistryHost(registry.host());
@@ -1272,6 +1276,7 @@ public class MiddlewareService {
         spec.put("storageSize", req.getStorageSize());
         spec.put("storageClass", req.getStorageClass());
         spec.put("version", req.getVersion());
+        spec.put("imageSource", com.coding.platformapi.images.ImageSource.of(req.getImageSource()).name());
         // 连接方式要按它决定 http/https（只有 ES/Kibana 用得到）
         spec.put("tls", !Boolean.FALSE.equals(req.getTls()));
         // 业务指标开关（默认关）：详情页据此决定是否展示业务指标、接口是否去查

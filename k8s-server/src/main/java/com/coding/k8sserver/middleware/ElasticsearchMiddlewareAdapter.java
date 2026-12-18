@@ -34,6 +34,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
     private static final String DEFAULT_ES_VERSION = "9.5.0";
 
     /** ES 官方镜像前缀（initContainer 装插件用，必须与实例同版本） */
+    private static final String KIBANA_IMAGE_PREFIX = "docker.elastic.co/kibana/kibana:";
     private static final String ES_IMAGE_PREFIX = "docker.elastic.co/elasticsearch/elasticsearch:";
     /**
      * IK zip 的分发根：平台对象存储的「弹性插件桶」（匿名可读），URL = 前缀 + {@code <ES 版本>.zip}。
@@ -212,9 +213,12 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
      * <p>必须带资源：命名空间有 limits.* 配额时，没写 requests/limits 的容器会被 quota 直接拒掉
      *（真集群验证：Kibana Pod 一直 Pending，事件是 must specify limits.cpu for: kibana）。
      */
-    static Map<String, Object> kibanaSpec(String esName, String version, boolean tls) {
+    static Map<String, Object> kibanaSpec(String esName, String version, boolean tls, String image) {
         Map<String, Object> kibana = new LinkedHashMap<>();
         kibana.put("version", version);
+        if (!(KIBANA_IMAGE_PREFIX + version).equals(image)) {
+            kibana.put("image", image);
+        }
         kibana.put("count", 1);
         kibana.put("elasticsearchRef", Map.of("name", esName));
         if (!tls) {
@@ -268,9 +272,11 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         }
         // 上面已判过 kibana == null，这里换成 SSA 也不会覆盖别人的对象；用平台统一 fieldManager，
         // 以后平台再改这个 Kibana CR 时按 key 合并的列表条目才删得掉（见 ServerSideApply）。
+        String version = esVersion(es);
         client.genericKubernetesResources(KIBANA).inNamespace(ns)
                 .resource(resource(name, ns, req.getInstanceId(), "kibana.k8s.elastic.co/" + VERSION,
-                        "Kibana", kibanaSpec(name, esVersion(es), tlsEnabled(specOf(es)))))
+                        "Kibana", kibanaSpec(name, version, tlsEnabled(specOf(es)),
+                                Images.resolve(KIBANA_IMAGE_PREFIX + version, req))))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
         return true;
     }
@@ -343,7 +349,8 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
 
         if (Boolean.TRUE.equals(req.getKibana())) {
             out.add(new CrSpec(KIBANA, resource(req, "kibana.k8s.elastic.co/" + VERSION, "Kibana",
-                    kibanaSpec(req.getName(), version, tlsEnabled(req)))));
+                    kibanaSpec(req.getName(), version, tlsEnabled(req),
+                            Images.resolve(KIBANA_IMAGE_PREFIX + version, req)))));
         }
         return out;
     }

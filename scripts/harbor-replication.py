@@ -14,6 +14,7 @@
     export HARBOR_URL=https://harbor.ackcp.cloud
     export HARBOR_ADMIN_PASSWORD='...'          # 平台生成的，存在 Secret harbor/platform-harbor-secrets
     python3 scripts/harbor-replication.py --all
+    python3 scripts/harbor-replication.py --images docker.io/nacos/nacos-peer-finder-plugin:1.1 quay.io/strimzi/buildah:1.3.0 --trigger
     python3 scripts/harbor-replication.py --gpu-operator --dry-run  # 整卡基础镜像与 NFD
     python3 scripts/harbor-replication.py --gpu-operator --trigger  # 只补缺失标签，校验摘要
     python3 scripts/harbor-replication.py --gpu-operator --gpu-full --trigger  # 含 Toolkit 和全部已锁定的 Linux 驱动
@@ -47,7 +48,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 # ---------------------------------------------------------------------------
 # 平台支持的集群 patch 版本（与 platform-web/src/utils/clusterInstall/kubespray.ts 的
@@ -112,6 +113,7 @@ IMAGES = {
         'milvusdb/milvus:v2.6.25',   # 中间件默认版本；建别的版本时把 tag 加到这里
         'milvusdb/milvus-operator:v1.3.15',
         'nacos/nacos-server:v3.2.4',
+        'nacos/nacos-peer-finder-plugin:1.1',
         'percona/percona-server:8.4',
         'percona/percona-server-mysql-operator:1.2.0',
         'percona/percona-xtradb-cluster-operator:1.14.1-haproxy',
@@ -142,7 +144,14 @@ IMAGES = {
         'prometheus/node-exporter:v1.12.1-distroless',
         'prometheus/prometheus:v3.15.0-distroless',
         'prometheuscommunity/elasticsearch-exporter:v1.7.0',
+        'strimzi/buildah:1.3.0',
+        'strimzi/kafka-bridge:1.2.0',
+        'strimzi/kafka:1.3.0-kafka-4.2.0',
         'strimzi/kafka:1.3.0-kafka-4.2.1',
+        'strimzi/kafka:1.3.0-kafka-4.2.2',
+        'strimzi/kafka:1.3.0-kafka-4.3.0',
+        'strimzi/kafka:1.3.0-kafka-4.3.1',
+        'strimzi/maven-builder:1.3.0',
         'strimzi/operator:1.3.0',
         'thanos/thanos:v0.42.4',
         'tigera/operator:v1.44.0',
@@ -181,6 +190,7 @@ IMAGES = {
     ],
     'docker.elastic.co': [
         'eck/eck-operator:3.5.0',
+        'kibana/kibana:9.5.0',
         'elasticsearch/elasticsearch:9.5.0',   # 中间件默认版本；建别的版本时把 tag 加到这里
     ],
     # registry.istio.io 已移除：Istio 1.31.3 起 chart 的 hub 改成 docker.io/istio
@@ -487,7 +497,7 @@ class PinnedImage(NamedTuple):
     upstream: str
     repo: str
     tag: str
-    digest: str
+    digest: Optional[str]  # 普通清单仅锁定标签，GPU 和 Calico 还锁定摘要
     project: str = ''
 
     @property
@@ -540,6 +550,17 @@ def gpu_operator_images(args):
     return images
 
 
+def selected_images(refs):
+    images = []
+    for ref in dict.fromkeys(refs):
+        upstream, _, item = ref.partition('/')
+        repo, sep, tag = item.rpartition(':')
+        if not sep or not tag or item not in IMAGES.get(upstream, ()):
+            raise ValueError(f'未在 IMAGES 中找到完整的镜像和标签 {ref}')
+        images.append(PinnedImage(upstream, repo, tag, None))
+    return images
+
+
 def artifact_digest(harbor, image):
     project, repo = image.destination.rsplit(':', 1)[0].split('/', 1)
     encoded = urllib.parse.quote(urllib.parse.quote(repo, safe=''), safe='')
@@ -550,12 +571,12 @@ def artifact_digest(harbor, image):
     if not isinstance(artifact, dict) or not artifact.get('digest'):
         raise RuntimeError(f'{image.ref} 未返回镜像摘要')
     actual = artifact['digest']
-    if actual != image.digest:
+    if image.digest is not None and actual != image.digest:
         raise RuntimeError(f'{image.ref} 摘要冲突，预期 {image.digest}，实际 {actual}，不会覆盖')
     return actual
 
 
-def pinned_policies(harbor, missing, gpu):
+def pinned_policies(harbor, missing, use_tag_suffix):
     names = {}
     for project in sorted({img.project or img.upstream for img in missing}):
         harbor.ensure_project(project, keep_visibility=True)
@@ -566,8 +587,8 @@ def pinned_policies(harbor, missing, gpu):
             if img.upstream != upstream:
                 continue
             policy = make_policy(upstream, img.repo, [{'type': 'tag', 'value': img.tag}], index=0)
-            if gpu:
-                # 两个系统共用一个 driver 仓库，规则名必须与所选系统和清单顺序无关。
+            if use_tag_suffix:
+                # 同一仓库可选多个标签，规则名必须与所选子集和清单顺序无关。
                 suffix = hashlib.sha256(img.destination.encode()).hexdigest()[:12]
                 policy['dest_namespace'] = img.namespace
                 policy['description'] = f'{img.ref} -> {img.destination}'
@@ -589,8 +610,13 @@ def sync_pinned_images(harbor, args):
         sys.exit('HARBOR_URL 应为 Harbor 根地址，例如 https://harbor.ackcp.cloud')
     if args.copy_from is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?', args.copy_from):
         sys.exit('--copy-from 只接受镜像站域名和可选端口')
-    images = gpu_operator_images(args) if args.gpu_operator else [
-        PinnedImage('docker.io', repo, CALICO_WORKER_TAG, digest) for repo, digest in CALICO_WORKER_IMAGES.items()]
+    if args.images:
+        images = selected_images(args.images)
+    elif args.gpu_operator:
+        images = gpu_operator_images(args)
+    else:
+        images = [PinnedImage('docker.io', repo, CALICO_WORKER_TAG, digest)
+                  for repo, digest in CALICO_WORKER_IMAGES.items()]
     direct = bool(args.copy_from or args.skopeo)
 
     def source(img):
@@ -601,20 +627,24 @@ def sync_pinned_images(harbor, args):
     def target(img):
         return f'{registry.netloc}/{img.destination}'
 
+    def show_plan(img):
+        print(source(img), target(img), img.digest or '按标签', sep='\t')
+
     if args.dry_run and not args.trigger:
         for img in images:
-            print(source(img), target(img), img.digest, sep='\t')
+            show_plan(img)
         return
 
-    missing = [img for img in images if artifact_digest(harbor, img) is None]
+    existing = {img: artifact_digest(harbor, img) for img in images}
+    missing = [img for img in images if existing[img] is None]
     if args.dry_run:
         for img in missing:
-            print(source(img), target(img), img.digest, sep='\t')
+            show_plan(img)
         return
 
     for img in images:
         if img not in missing:
-            print(f'  [已存在] {target(img)} {img.digest}')
+            print(f'  [已存在] {target(img)} {existing[img]}')
     if not missing:
         return
     if args.verify:
@@ -628,9 +658,9 @@ def sync_pinned_images(harbor, args):
     else:
         if not harbor.auth:
             sys.exit('配置复制规则需要 HARBOR_ADMIN_PASSWORD')
-        names = pinned_policies(harbor, missing, args.gpu_operator)
+        names = pinned_policies(harbor, missing, args.gpu_operator or bool(args.images))
         if not args.trigger:
-            print('规则已就绪。加 --trigger 执行同步并校验摘要。')
+            print('规则已就绪。加 --trigger 执行同步并校验。')
             return
 
     failures = []
@@ -647,8 +677,9 @@ def sync_pinned_images(harbor, args):
                 ok = False
         else:
             ok = harbor.trigger_one(names[img])
-        if ok and artifact_digest(harbor, img):
-            print(f'  [通过] {target(img)} {img.digest}')
+        digest = artifact_digest(harbor, img) if ok else None
+        if digest:
+            print(f'  [通过] {target(img)} {digest}')
         else:
             failures.append(target(img))
     if failures:
@@ -669,6 +700,7 @@ def main():
     parser.add_argument('--delete-policy', metavar='NAME', help='删除指定名字的复制规则')
     parser.add_argument('--delete-repo', metavar='PROJECT/REPO', help='删除 Harbor 里的仓库（含全部 tag）')
     parser.add_argument('--only', metavar='UPSTREAM', help='只处理某个上游，如 quay.io')
+    parser.add_argument('--images', nargs='+', metavar='REF', help='仅补齐 IMAGES 中指定的完整镜像标签，逐个同步')
     parser.add_argument('--calico', action='store_true',
                         help=f'仅准备扩容所需的 Calico {CALICO_WORKER_TAG} 规则，--trigger 时串行同步并校验')
     parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，默认含 NFD')
@@ -680,7 +712,7 @@ def main():
     parser.add_argument('--gpu-driver-os', action='append', metavar='OS',
                         help='额外准备容器驱动及管理器，按目标系统重复传入，如 ubuntu24.04')
     parser.add_argument('--skopeo', action='store_true', help='配合 --gpu-operator --trigger 从官方按摘要直接复制')
-    parser.add_argument('--verify', action='store_true', help='配合 --calico 或 --gpu-operator，只读核对目标摘要')
+    parser.add_argument('--verify', action='store_true', help='配合 --images、--calico 或 --gpu-operator，只读核对目标标签及清单指定的摘要')
     parser.add_argument('--copy-from', metavar='REGISTRY',
                         help='配合 --calico --trigger，用本机 skopeo 从指定镜像站按摘要复制')
     parser.add_argument('--dry-run', action='store_true')
@@ -691,8 +723,8 @@ def main():
     password = os.environ.get('HARBOR_ADMIN_PASSWORD')
     if args.copy_from is not None and not (args.calico and args.trigger):
         parser.error('--copy-from 需要与 --calico --trigger 一起使用')
-    if args.calico and args.gpu_operator:
-        parser.error('--gpu-operator 与 --calico 请分开运行')
+    if sum((args.calico, args.gpu_operator, bool(args.images))) > 1:
+        parser.error('--images、--gpu-operator 与 --calico 请分开运行')
     if not args.gpu_operator and (args.gpu_full or args.gpu_project or args.gpu_driver_os
                                   or args.gpu_toolkit or args.gpu_external_nfd or args.skopeo):
         parser.error('GPU 镜像选项需要与 --gpu-operator 一起使用')
@@ -701,8 +733,8 @@ def main():
     if args.skopeo and not args.trigger:
         parser.error('--skopeo 需要与 --trigger 一起使用')
     if args.verify and not (args.calico or args.gpu_operator):
-        parser.error('--verify 需要与 --calico 或 --gpu-operator 一起使用')
-    if args.calico or args.gpu_operator:
+        parser.error('--verify 需要与 --images、--calico 或 --gpu-operator 一起使用')
+    if args.calico or args.gpu_operator or args.images:
         if (args.all or args.only or args.status or args.stop or args.delete_policy or args.delete_repo
                 or args.ensure_projects or args.ensure_registries or args.ensure_policies):
             parser.error('定向同步不能与 --all、上游筛选、管理命令或分步配置选项一起使用')

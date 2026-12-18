@@ -99,6 +99,18 @@ class ElasticsearchMiddlewareAdapterTest {
     }
 
     @Test
+    void kibanaUsesTheSameRegistryAsElasticsearch() {
+        var r = req(1);
+        r.setKibana(true);
+        r.setImageRegistryHost("harbor.example");
+        var out = adapter.buildCreate(r);
+        assertThat(spec(out.get(0).resource())).containsEntry("image",
+                "harbor.example/docker.elastic.co/elasticsearch/elasticsearch:9.5.0");
+        assertThat(spec(out.get(1).resource())).containsEntry("image",
+                "harbor.example/docker.elastic.co/kibana/kibana:9.5.0");
+    }
+
+    @Test
     void kibanaToggleAddsASecondCrPointingAtTheInstance() {
         var r = req(1);
         r.setKibana(true);
@@ -384,7 +396,9 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     @SuppressWarnings("unchecked")
     void kibanaSpecKeepsVersionTlsAndResourcesForRecreate() {
-        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-abc12345", "9.6.1", true);
+        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-abc12345", "9.6.1", true,
+                "harbor.example/docker.elastic.co/kibana/kibana:9.6.1");
+        assertThat(spec).containsEntry("image", "harbor.example/docker.elastic.co/kibana/kibana:9.6.1");
 
         assertThat(spec).containsEntry("version", "9.6.1").containsEntry("count", 1);
         assertThat((Map<String, Object>) spec.get("elasticsearchRef"))
@@ -402,7 +416,9 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     @SuppressWarnings("unchecked")
     void kibanaSpecFollowsEsHttpWhenTlsDisabled() {
-        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-x", "9.5.0", false);
+        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-x", "9.5.0", false,
+                "docker.elastic.co/kibana/kibana:9.5.0");
+        assertThat(spec).doesNotContainKey("image");
 
         assertThat((Map<String, Object>) ((Map<String, Object>) spec.get("http")).get("tls"))
                 .containsKey("selfSignedCertificate");

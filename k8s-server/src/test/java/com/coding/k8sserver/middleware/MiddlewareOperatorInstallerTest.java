@@ -144,7 +144,7 @@ class MiddlewareOperatorInstallerTest {
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
         assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
-                new MiddlewareOperatorCatalog().require("redis")))
+                new MiddlewareOperatorCatalog().require("postgresql")))
                 .hasMessageContaining("拒绝接管");
     }
 
@@ -156,7 +156,12 @@ class MiddlewareOperatorInstallerTest {
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
-        installer.assertCrdsNotForeign("c1", new MiddlewareOperatorCatalog().require("rabbitmq"));
+        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+            var entry = new MiddlewareOperatorCatalog().require(code);
+            assertThat(Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart/crds"))
+                    .isDirectory();
+            installer.assertCrdsNotForeign("c1", entry);
+        }
     }
 
     @Test
@@ -165,9 +170,11 @@ class MiddlewareOperatorInstallerTest {
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
-        assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
-                new MiddlewareOperatorCatalog().require("rabbitmq")))
-                .hasMessageContaining("另一个 Helm release");
+        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+            assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
+                    new MiddlewareOperatorCatalog().require(code)))
+                    .hasMessageContaining("另一个 Helm release");
+        }
     }
 
     private MiddlewareOperatorInstaller installerWithCrd(Map<String, String> labels, Map<String, String> annotations) {
@@ -214,6 +221,19 @@ class MiddlewareOperatorInstallerTest {
     }
 
     // ---------- 镜像来源（2026-10-28） ----------
+
+    @Test
+    void mysqlRendersHarborRepositoryAndWatchesTenantNamespaces() {
+        var entry = new MiddlewareOperatorCatalog().require("mysql");
+        Path chart = Path.of("src/main/resources/charts/middleware/mysql", entry.chartVersion(), "chart");
+        assertThat(chart.resolve("crds/crd.yaml")).isRegularFile();
+
+        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        assertThat(yaml.at("/image/repository").asString())
+                .isEqualTo("harbor.ackcp.cloud/docker.io/percona/percona-server-mysql-operator");
+        assertThat(yaml.path("watchAllNamespaces").asBoolean()).isTrue();
+    }
 
     @Test
     void milvusOperatorUsesTheBundledVersionInHarbor() {

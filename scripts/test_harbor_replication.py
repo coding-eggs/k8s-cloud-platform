@@ -14,6 +14,32 @@ sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
 
 
+class ImageSelectionTest(unittest.TestCase):
+    def test_selection_is_exact_and_checks_for_missing_tags_before_triggering(self):
+        refs = ['quay.io/strimzi/kafka:1.3.0-kafka-4.2.0', 'quay.io/strimzi/kafka:1.3.0-kafka-4.3.1',
+                'docker.elastic.co/kibana/kibana:9.5.0']
+        with patch.dict(os.environ, {'HARBOR_ADMIN_PASSWORD': 'test'}, clear=True), \
+                patch.object(sys, 'argv', ['sync', '--images', *refs, refs[0], '--trigger']), \
+                patch.object(sync.Harbor, 'call', side_effect=[
+                    None, None, {'digest': 'existing'}, {'digest': 'one'}, {'digest': 'two'}]), \
+                patch.object(sync.Harbor, 'ensure_project'), \
+                patch.object(sync.Harbor, 'ensure_registry', return_value=(5, 'ok')), \
+                patch.object(sync.Harbor, 'ensure_policies', return_value=[]) as ensure, \
+                patch.object(sync.Harbor, 'trigger_one', return_value=True) as trigger, \
+                contextlib.redirect_stdout(io.StringIO()):
+            sync.main()
+        policies = ensure.call_args.args[1]
+        self.assertEqual([p['filters'][1]['value'] for p in policies], [ref.split(':')[1] for ref in refs[:2]])
+        self.assertEqual(len(set(p['name'] for p in policies)), 2)
+        self.assertTrue(all(not p['override'] for p in policies))
+        self.assertEqual(trigger.call_count, 2)
+
+    def test_rejects_unknown_or_unpinned_references_before_network_access(self):
+        for ref in ('quay.io/strimzi/kafka', 'quay.io/strimzi/kafka:missing'):
+            with self.assertRaises(ValueError):
+                sync.selected_images([ref])
+
+
 class CalicoTest(unittest.TestCase):
     def run_cli(self, *args, password=''):
         env = {'HARBOR_URL': 'https://harbor.example/', 'HARBOR_ADMIN_PASSWORD': password}
