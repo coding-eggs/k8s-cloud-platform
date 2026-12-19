@@ -55,3 +55,16 @@ test('main and init containers keep only filled ports and the snapshot preserves
   assert.deepEqual(snapshot.spec.nodeSelector, { pool: 'compute' })
   assert.deepEqual(snapshot.spec.containers[0]!.resources?.limits, { 'deviceclass.resource.kubernetes.io/rtx-4090-24gb': 1 })
 })
+
+test('command and args keep argument boundaries, punctuation and multiline scripts for main and init containers', () => {
+  const form = draft()
+  const spec = form.podTemplate!.spec
+  const script = "cat <<'EOF'\n  printf(\"a,b，c\");\n\nEOF\n"
+  spec.containers[0]!.command = ['/bin/bash', '-ec']
+  spec.containers[0]!.args = [script, '', ' a,b ']
+  spec.initContainers = [{ name: 'init', command: ['sh', '-c', script], args: ['a,b'] }]
+  const body = workloadForSubmit(form, false).podTemplate!.spec
+  assert.deepEqual(body.containers[0]!.command, ['/bin/bash', '-ec'])
+  assert.deepEqual(body.containers[0]!.args, [script, '', ' a,b '])
+  assert.deepEqual(body.initContainers, spec.initContainers)
+})

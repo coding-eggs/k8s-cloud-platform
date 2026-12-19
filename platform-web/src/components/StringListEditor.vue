@@ -37,7 +37,7 @@ function patch(i: number, v: string): void {
       <el-button link type="danger" :disabled="disabled" @click="remove(i)">删除</el-button>
     </div>
     <el-button :disabled="disabled" @click="add">+ 添加一项</el-button>
-    <span class="str-list__hint">每项是一个独立的参数，空格与换行会原样保留。</span>
+    <span class="str-list__hint">每项独立传入，回车换行。空格、逗号和换行均保留。</span>
   </div>
 </template>
 

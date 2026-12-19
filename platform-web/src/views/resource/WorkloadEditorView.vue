@@ -36,6 +36,7 @@ import VolumeEditor from '@/components/workload/VolumeEditor.vue'
 import TlsCertificateMount from '@/components/workload/TlsCertificateMount.vue'
 import type { TlsMountChange } from '@/utils/tlsMount'
 import PvcTemplateEditor from '@/components/workload/PvcTemplateEditor.vue'
+import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
 import GpuSpecPicker from '@/components/workload/GpuSpecPicker.vue'
 import type { ApprovedGpuSpec, PodTemplate } from '@/api/workloadGpu'
@@ -201,9 +202,8 @@ const pImage = computed<string>({ get: () => ensurePrimary().image ?? '', set: (
 const pWorkingDir = computed<string>({ get: () => ensurePrimary().workingDir ?? '', set: (v) => { ensurePrimary().workingDir = v || null } })
 const pPullPolicy = computed<string | undefined>({ get: () => ensurePrimary().imagePullPolicy ?? undefined, set: (v) => { ensurePrimary().imagePullPolicy = v } })
 const pPorts = computed<ContainerPort[] | undefined>({ get: () => ensurePrimary().ports ?? undefined, set: (v) => { ensurePrimary().ports = v } })
-/** command/args 多值：textarea 按行/逗号切分（与 ContainerEditor 同一做法） */
-const pCommandText = computed<string>({ get: () => ensurePrimary().command?.join('\n') ?? '', set: (t) => { ensurePrimary().command = t.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) } })
-const pArgsText = computed<string>({ get: () => ensurePrimary().args?.join('\n') ?? '', set: (t) => { ensurePrimary().args = t.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) } })
+const pCommand = computed({ get: () => ensurePrimary().command ?? [], set: (v: string[]) => { ensurePrimary().command = v } })
+const pArgs = computed({ get: () => ensurePrimary().args ?? [], set: (v: string[]) => { ensurePrimary().args = v } })
 
 /** C2 跨列表重名检测：把另一侧容器名传入各自 tab 组件 */
 const mainNames = computed<string[]>(() => (form.podTemplate?.spec.containers ?? []).map((c) => c.name))
@@ -980,17 +980,14 @@ const contextDesc = computed(() => {
                     <template #label>端口 <FieldHelp tip="选填。需要声明容器监听端口时添加，供 Service 或探针引用。" /></template>
                     <PortEditor v-model="pPorts" />
                   </el-form-item>
-                  <!-- #4 命令在镜像下；参数与命令同行、在命令左侧 -->
-                  <div class="field-pair">
-                    <el-form-item>
-                      <template #label>Command <FieldHelp tip="覆盖镜像默认的启动命令，每行一个或用逗号分隔。" /></template>
-                      <el-input v-model="pCommandText" type="textarea" :rows="2" placeholder="每行一个（或逗号分隔）" style="width: 360px" />
-                    </el-form-item>
-                    <el-form-item label-width="60px">
-                      <template #label>Args <FieldHelp tip="传给启动命令的参数，每行一个或用逗号分隔。" /></template>
-                      <el-input v-model="pArgsText" type="textarea" :rows="2" placeholder="每行一个（或逗号分隔）" style="width: 360px" />
-                    </el-form-item>
-                  </div>
+                  <el-form-item>
+                    <template #label>Command <FieldHelp tip="覆盖镜像默认的启动命令。可执行文件和选项分别添加，例如 /bin/bash 和 -ec。" /></template>
+                    <StringListEditor v-model="pCommand" placeholder="如 /bin/bash 或 -ec" style="width: min(680px, 100%)" />
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>Args <FieldHelp tip="传给启动命令的参数。使用 shell 的 -c 选项时，整段脚本放在同一项中。" /></template>
+                    <StringListEditor v-model="pArgs" placeholder="单个参数或完整的多行脚本" style="width: min(680px, 100%)" />
+                  </el-form-item>
                   <!-- #7 工作目录在命令 / 参数下面 -->
                   <el-form-item>
                     <template #label>工作目录 <FieldHelp tip="workingDir：容器内进程的工作目录（可选）。" /></template>
@@ -1281,12 +1278,6 @@ const contextDesc = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-/* 一行内多字段：按内容宽度顺位排列（不平分整行） */
-.field-pair {
-  display: flex;
-  gap: 5rem;
-  align-items: flex-start;
 }
 /* PVC 保留策略：whenDeleted / whenScaled 各带 label + 下拉 */
 .retention-row {

@@ -11,7 +11,7 @@ import { applyGpuPlacement } from '@/utils/workloadGpu'
 import type { WorkloadDetail } from '@/types/workload'
 import { parseQuantity } from '@/utils/quantity'
 import AppQuantityInput from './AppQuantityInput.vue'
-import StringListEditor from './StringListEditor.vue'
+import StringListEditor from '@/components/StringListEditor.vue'
 import type { AppServiceDesired } from '@/types'
 import { gpuCardsProblem } from './desiredFormUtil'
 

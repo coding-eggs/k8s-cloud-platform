@@ -8,6 +8,7 @@ import ResourcesEditor from './ResourcesEditor.vue'
 import LifecycleEditor from './LifecycleEditor.vue'
 import ProbeEditor from './ProbeEditor.vue'
 import VolumeMountEditor from './VolumeMountEditor.vue'
+import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from './FieldHelp.vue'
 import { useImageSuggest } from '@/composables/useImageSuggest'
 
@@ -75,14 +76,13 @@ const volumeMounts = computed({
   set: (v) => { if (model.value) model.value.volumeMounts = v },
 })
 
-/** command/args 多值：textarea 按行/逗号切分 → string[]（与 ProbeEditor exec command 同一做法） */
-const commandText = computed<string>({
-  get: () => model.value?.command?.join('\n') ?? '',
-  set: (text) => { if (model.value) model.value.command = text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) },
+const command = computed({
+  get: () => model.value?.command ?? [],
+  set: (v: string[]) => { if (model.value) model.value.command = v },
 })
-const argsText = computed<string>({
-  get: () => model.value?.args?.join('\n') ?? '',
-  set: (text) => { if (model.value) model.value.args = text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) },
+const args = computed({
+  get: () => model.value?.args ?? [],
+  set: (v: string[]) => { if (model.value) model.value.args = v },
 })
 
 /** D2：image 含 :latest 且未设置 imagePullPolicy → 提示默认按 Always 拉取 */
@@ -137,12 +137,12 @@ defineExpose({ isValid })
         </div>
         <div v-if="latestHint" class="d2-hint">镜像 tag 为 :latest 且未设置 imagePullPolicy，将默认按 Always 拉取</div>
         <div class="ce-row">
-          <span class="ce-label">Command <FieldHelp tip="覆盖镜像默认的启动命令（entrypoint），每行一个或用逗号分隔。不填则沿用镜像自带入口。" /></span>
-          <el-input v-model="commandText" type="textarea" :rows="2" placeholder="启动命令，每行一个（或逗号分隔）" style="flex: 1; min-width: 260px" />
+          <span class="ce-label">Command <FieldHelp tip="覆盖镜像默认的启动命令。可执行文件和选项分别添加，例如 /bin/bash 和 -ec。" /></span>
+          <StringListEditor v-model="command" placeholder="如 /bin/bash 或 -ec" style="flex: 1 1 260px; min-width: 0" />
         </div>
         <div class="ce-row">
-          <span class="ce-label">Args <FieldHelp tip="传给启动命令的参数（args），每行一个或用逗号分隔；不覆盖 entrypoint，只作为参数追加。" /></span>
-          <el-input v-model="argsText" type="textarea" :rows="2" placeholder="启动参数，每行一个（或逗号分隔）" style="flex: 1; min-width: 260px" />
+          <span class="ce-label">Args <FieldHelp tip="传给启动命令的参数。使用 shell 的 -c 选项时，整段脚本放在同一项中。" /></span>
+          <StringListEditor v-model="args" placeholder="单个参数或完整的多行脚本" style="flex: 1 1 260px; min-width: 0" />
         </div>
         <div class="ce-row">
           <span class="ce-label">工作目录 <FieldHelp tip="workingDir：容器内进程的工作目录（可选），须为容器镜像中已存在的路径。" /></span>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import type { ExecAction, HttpGetAction, Probe, TCPSocketAction } from '@/types/workload'
+import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from './FieldHelp.vue'
 
 type HandlerKind = 'none' | 'httpGet' | 'tcpSocket' | 'exec'
@@ -68,13 +69,9 @@ watch(
   },
 )
 
-/** exec command：textarea 按行/逗号切分 → string[] */
-const execCommandText = computed<string>({
-  get: () => model.value?.exec?.command.join('\n') ?? '',
-  set: (text) => {
-    const command = text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean)
-    write({ exec: { command } })
-  },
+const execCommand = computed({
+  get: () => model.value?.exec?.command ?? [],
+  set: (command: string[]) => write({ exec: { command } }),
 })
 
 /** httpGet / tcpSocket 端口：仅数字（本平台限制探针端口为数字，不支持命名端口） */
@@ -127,8 +124,8 @@ const tcpPort = computed<number | undefined>({
 
     <div v-else-if="handler === 'exec' && model?.exec" class="pe-fields">
       <div class="sub-field">
-        <span class="sub-label">命令 <FieldHelp tip="在容器内执行的命令，每行一个或用逗号分隔；退出码为 0 视为探测成功。" /></span>
-        <el-input v-model="execCommandText" type="textarea" :rows="2" placeholder="命令，每行一个（或逗号分隔）" style="width: 360px; max-width: 100%" />
+        <span class="sub-label">命令 <FieldHelp tip="在容器内执行的命令，可执行文件与各参数分别添加。退出码为 0 视为探测成功。" /></span>
+        <StringListEditor v-model="execCommand" placeholder="命令或单个参数" style="width: min(680px, 100%)" />
       </div>
     </div>
 
