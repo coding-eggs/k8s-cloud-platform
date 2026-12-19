@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
@@ -12,22 +13,28 @@ public final class GpuQuotaRules {
     private final Map<String, NodeGpuDTO.Resource> specs = new TreeMap<>();
 
     private final Map<String, Long> allocatable = new HashMap<>();
-    public Long allocatable(String id) { return allocatable.get(id); }
+    public Long allocatable(String id) { return supplyKnown ? allocatable.getOrDefault(id, 0L) : null; }
+
+    private boolean supplyKnown = true;
+    boolean supplyKnown() { return supplyKnown; }
 
     public static GpuQuotaRules observe(KubernetesClient client) {
         var nodes = client.nodes().list().getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
-        DraInventory.populate(client,nodes);
-        return from(nodes);
+        boolean complete = DraInventory.populate(client,nodes);
+        var rules = from(nodes);
+        rules.supplyKnown = complete;
+        return rules;
     }
 
     public static GpuQuotaRules from(List<NodeDTO> nodes) {
         var rules = new GpuQuotaRules();
         for (var node : nodes) {
             if (node.getGpu() == null) continue;
+            boolean eligible = GpuCapacity.contributes(node);
             node.getGpu().getResources().forEach((key,resource) -> {
                 if (!key.startsWith(DraInventory.PREFIX)) return;
                 String id = key.substring(DraInventory.PREFIX.length());
-                if (resource.getAllocatable() != null)
+                if (eligible && resource.getAllocatable() != null)
                     rules.allocatable.merge(id, resource.getAllocatable(), Math::addExact);
                 var prior = rules.specs.putIfAbsent(id,resource);
                 if (prior != null && (!Objects.equals(prior.getProduct(),resource.getProduct())

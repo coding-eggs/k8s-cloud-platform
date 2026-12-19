@@ -180,4 +180,18 @@ class NodeServiceTest {
         verify(nodeClient).podStats("c1");
         verify(k8s, never()).list(any(NodeDTO.class));
     }
+
+    @Test void historicalClassSurvivesWithNoGpuNodesAndDoesNotCreateSupply() {
+        var summary = new com.coding.common.models.k8s.dto.GpuDeviceClass.Summary(
+                "NO_DEVICES", true, List.of(), "RTX 4090", 24L);
+        when(nodeClient.gpuInventory("c1")).thenReturn(new com.coding.common.models.k8s.dto.GpuDeviceClass.Inventory(
+                List.of(), java.util.Map.of("rtx-4090-24gb",summary)));
+        when(nodeClient.podStats("c1")).thenReturn(List.of());
+        var spec = svc.gpuInventory("c1",true).specs().getFirst();
+        assertThat(spec.product()).isEqualTo("RTX 4090");
+        assertThat(spec.nominalGb()).isEqualTo(24L);
+        assertThat(spec.quotaMode()).isEqualTo("UNAVAILABLE");
+        assertThat(spec.supply()).isEmpty();
+        assertThat(spec.remaining()).isZero();
+    }
 }

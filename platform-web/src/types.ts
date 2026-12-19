@@ -1876,18 +1876,24 @@ export interface NodeGpu {
   telemetry: string
   devices: { uuid: string; usedMiB?: number; freeMiB?: number; totalMiB?: number; sampledAt: string; workloads: string[] }[]
 }
-export type DeviceClassState = 'READY' | 'CLASS_MISSING' | 'CLASS_CONFLICT' | 'CLASS_UNKNOWN'
+export type DeviceClassState = 'SUPPLY_UNKNOWN' | 'NO_DEVICES' | 'READY' | 'CLASS_MISSING' | 'CLASS_CONFLICT' | 'CLASS_UNKNOWN'
 export interface GpuDeviceClassDetail {
   specId: string
   state: DeviceClassState
-  expression: string
+  expression?: string | null
   actualYaml?: string | null
-  expectedYaml: string
+  expectedYaml?: string | null
+}
+export interface DeviceClassCheck {
+  uid: string
+  resourceVersion: string
+  errors: string[]
+  dependencies: { kind: string; namespace: string; name: string; node?: string | null; reason: string }[]
 }
 export interface GpuSpec {
   id: string
-  product: string
-  nominalGb: number
+  product: string | null
+  nominalGb: number | null
   allocatable?: number
   remaining?: number
   quotaMode: string

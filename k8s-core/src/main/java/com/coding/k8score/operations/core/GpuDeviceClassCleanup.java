@@ -1,0 +1,195 @@
+package com.coding.k8score.operations.core;
+
+import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
+import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.utils.Serialization;
+
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.function.Consumer;
+
+/** 仅在预检及确认删除时实时读取，决不使用目录缓存或从请求接收清理范围。 */
+public final class GpuDeviceClassCleanup {
+    private static final String DRA = "/apis/resource.k8s.io/v1/";
+    private static final String CORE = "/api/v1/";
+    private static final String APPS = "/apis/apps/v1/";
+    private static final String BATCH = "/apis/batch/v1/";
+    private static final Map<String, String> WORKLOADS = Map.of(
+            "Deployment", APPS + "deployments", "StatefulSet", APPS + "statefulsets",
+            "DaemonSet", APPS + "daemonsets", "ReplicaSet", APPS + "replicasets",
+            "ReplicationController", CORE + "replicationcontrollers", "PodTemplate", CORE + "podtemplates",
+            "Job", BATCH + "jobs", "CronJob", BATCH + "cronjobs", "Pod", CORE + "pods");
+
+    private final KubernetesClient client;
+    private final String id;
+    private final String key;
+    private final List<Dependency> dependencies = new ArrayList<>();
+    private final List<String> errors = new ArrayList<>();
+
+    private GpuDeviceClassCleanup(KubernetesClient client, String id) {
+        GpuDeviceClassOperations.validateId(id);
+        this.client = client;
+        this.id = id;
+        this.key = DraInventory.PREFIX + id;
+    }
+
+    public static Check check(KubernetesClient client, String id) {
+        return new GpuDeviceClassCleanup(client, id).inspect();
+    }
+
+    public static void delete(KubernetesClient client, Delete command) {
+        if (blank(command.uid()) || blank(command.resourceVersion()))
+            throw new IllegalArgumentException("请先检查清理依赖");
+        Check now = check(client, command.specId());
+        if (!now.allowed()) throw new IllegalArgumentException("仍有依赖或检查未通过，请重新检查清理条件");
+        if (!command.uid().equals(now.uid()) || !command.resourceVersion().equals(now.resourceVersion()))
+            throw new IllegalArgumentException("DeviceClass 已变化，请重新检查后再删除");
+        var options = new DeleteOptionsBuilder().withPropagationPolicy("Orphan").withNewPreconditions()
+                .withUid(now.uid()).withResourceVersion(now.resourceVersion()).endPreconditions().build();
+        client.raw(DRA + "deviceclasses/" + command.specId(), "DELETE", options);
+    }
+
+    private Check inspect() {
+        var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        var spec = GpuDeviceClassOperations.historicalSpec(actual);
+        if (spec == null || !id.equals(actual.getMetadata().getName()))
+            throw new IllegalArgumentException("DeviceClass 已不存在、正在删除或不符合平台管理条件，请刷新目录");
+        var meta = actual.getMetadata();
+        if (blank(meta.getUid()) || blank(meta.getResourceVersion()))
+            throw new IllegalArgumentException("无法确认 DeviceClass 版本，请刷新目录");
+
+        scan("ResourceQuota", CORE + "resourcequotas", this::quota);
+        scan("ResourceClaim", DRA + "resourceclaims", item -> claim("ResourceClaim", item, item.path("spec")));
+        scan("ResourceClaimTemplate", DRA + "resourceclaimtemplates",
+                item -> claim("ResourceClaimTemplate", item, item.at("/spec/spec")));
+        WORKLOADS.forEach((kind, path) -> scan(kind, path, item -> workload(kind, item)));
+        // 最后检查原始上报。即使节点已离线、不可调度或池仍在换代，也不能误删仍有设备的规格。
+        Map<String, Pool> pools = new HashMap<>();
+        scan("ResourceSlice", DRA + "resourceslices", item -> slice(item, pools));
+        pools.forEach((name, pool) -> {
+            if (pool.count() != pool.expected()) errors.add("设备池 " + name + " 尚未上报完整的 ResourceSlice，请稍后重试");
+        });
+        dependencies.sort(Comparator.comparing(Dependency::kind)
+                .thenComparing(Dependency::namespace).thenComparing(Dependency::name));
+        return new Check(meta.getUid(), meta.getResourceVersion(), dependencies, errors);
+    }
+
+    private static boolean blank(String value) { return value == null || value.isBlank(); }
+
+    // 分页读取 Kubernetes 内置资源，不向前端返回 Pod 模板、环境变量或凭据。
+    private void scan(String kind, String path, Consumer<JsonNode> visitor) {
+        try {
+            String token = "";
+            var seen = new HashSet<String>();
+            do {
+                String url = path + "?limit=250" + (token.isEmpty() ? "" :
+                        "&continue=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
+                JsonNode page = Serialization.jsonMapper().readTree(client.raw(url));
+                if (page == null || !page.path("items").isArray()) throw new IllegalArgumentException();
+                for (var item : page.path("items")) {
+                    if (item.at("/metadata/name").asText("").isBlank()) throw new IllegalArgumentException();
+                    visitor.accept(item);
+                }
+                token = page.at("/metadata/continue").asText("");
+                if (!seen.add(token)) throw new IllegalArgumentException();
+            } while (!token.isEmpty());
+        } catch (KubernetesClientException e) {
+            errors.add(kind + (e.getCode() == 403 ? " 缺少跨命名空间读取权限" : " 查询失败，请检查集群连接和 API 支持情况"));
+        } catch (IOException | RuntimeException e) {
+            errors.add(kind + " 返回的数据不完整，无法确认是否有依赖");
+        }
+    }
+
+    private void add(String kind, JsonNode item, String node, String reason) {
+        dependencies.add(new Dependency(kind, item.at("/metadata/namespace").asText(""),
+                item.at("/metadata/name").asText(), node, reason));
+    }
+
+    private void quota(JsonNode item) {
+        var hard = item.at("/spec/hard");
+        for (String quotaKey : List.of("requests." + key, key, id + ".deviceclass.resource.k8s.io/devices")) {
+            if (hard.has(quotaKey)) {
+                add("ResourceQuota", item, null, "配额上限 " + hard.path(quotaKey).asText() + "，仍保留规格引用");
+                return;
+            }
+        }
+    }
+
+    private void claim(String kind, JsonNode item, JsonNode spec) {
+        if (!spec.isObject()) throw new IllegalArgumentException();
+        for (var name : spec.path("devices").path("requests").findValues("deviceClassName")) {
+            if (id.equals(name.asText())) {
+                add(kind, item, null, "设备请求引用了此规格");
+                return;
+            }
+        }
+    }
+
+    private void workload(String kind, JsonNode item) {
+        if ("Pod".equals(kind) && Set.of("Succeeded", "Failed").contains(item.at("/status/phase").asText())) return;
+        JsonNode template = switch (kind) {
+            case "Pod" -> item;
+            case "PodTemplate" -> item.path("template");
+            case "CronJob" -> item.at("/spec/jobTemplate/spec/template");
+            default -> item.at("/spec/template");
+        };
+        if (!template.isObject() && "ReplicationController".equals(kind)) return;
+        var spec = template.path("spec");
+        if (!spec.isObject()) throw new IllegalArgumentException();
+        boolean uses = id.equals(template.at("/metadata/labels").path(GpuQuotaRules.SPEC_LABEL).asText())
+                || references(spec.path("resources"));
+        for (String containers : List.of("containers", "initContainers", "ephemeralContainers")) {
+            for (var container : spec.path(containers)) uses |= references(container.path("resources"));
+        }
+        if (uses) add(kind, item, spec.path("nodeName").asText(null),
+                "Pod".equals(kind) ? "Pod 尚未结束" : "Pod 模板仍引用此规格");
+    }
+
+    private boolean references(JsonNode resources) {
+        return resources.path("requests").has(key) || resources.path("limits").has(key);
+    }
+
+    private static JsonNode attribute(JsonNode values, String name) {
+        return values.has(name) ? values.path(name) : values.path(DraInventory.NVIDIA + "/" + name);
+    }
+
+    private record Pool(long generation, int expected, int count) {}
+
+    private void slice(JsonNode item, Map<String, Pool> pools) {
+        var spec = item.path("spec");
+        if (spec.path("driver").asText().isBlank()) throw new IllegalArgumentException();
+        if (!DraInventory.NVIDIA.equals(spec.path("driver").asText())) return;
+        var pool = spec.path("pool");
+        var name = pool.path("name").asText();
+        long generation = pool.path("generation").asLong(-1L);
+        int expected = pool.path("resourceSliceCount").asInt();
+        if (name.isBlank() || generation < 0 || expected < 1) throw new IllegalArgumentException();
+        var current = pools.get(name);
+        if (current == null || current.generation() < generation) pools.put(name, new Pool(generation, expected, 1));
+        else if (current.generation() == generation) {
+            if (expected != current.expected()) throw new IllegalArgumentException();
+            pools.put(name, new Pool(generation, expected, current.count() + 1));
+        }
+        for (var device : spec.path("devices")) {
+            var attributes = device.path("attributes");
+            if (!"gpu".equals(attribute(attributes, "type").path("string").asText())) continue;
+            String product = attribute(attributes, "productName").path("string").asText();
+            if (product.isBlank()) throw new IllegalArgumentException();
+            String memory = attribute(device.path("capacity"), "memory").path("value").asText();
+            if (memory.isEmpty()) throw new IllegalArgumentException();
+            long bytes = new Quantity(memory).getNumericalAmount().longValueExact();
+            if (bytes <= 0) throw new IllegalArgumentException();
+            long gb = 1 + (bytes - 1) / (1L << 30);
+            if (id.equals(DraInventory.specId(product, gb))) {
+                add("ResourceSlice", item, spec.path("nodeName").asText(null),
+                        "仍有设备上报：" + device.path("name").asText());
+            }
+        }
+    }
+}

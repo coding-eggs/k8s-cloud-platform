@@ -90,6 +90,7 @@ public final class AuditAction {
 
     // ---- 节点（4 个写端点）----
 
+    public static final String GPU_DEVICE_CLASS_DELETE = "gpu:device-class-delete";
     public static final String GPU_DEVICE_CLASS_REPAIR = "gpu:device-class-repair";
     public static final String NODE_CORDON = "node:cordon";
 

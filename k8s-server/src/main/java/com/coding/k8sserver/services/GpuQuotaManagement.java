@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
+import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.*;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
@@ -14,7 +15,6 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GpuQuotaManagement {
     private final KubernetesClientFactory clients;
-    private final GpuReadSnapshots snapshots;
     private record Target(String ns, String uid, KubernetesClient client) {}
 
     private Target target(String cluster,String ns) {
@@ -61,7 +61,11 @@ public class GpuQuotaManagement {
             if (!rules.ids().contains(id) || value == null || value.signum()<0 || value.stripTrailingZeros().scale()>0
                     || value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE))>0)
                 throw invalid("需选择已发现的 DRA 规格并填写非负整数张数");
-            hard.put(KEY + id,value.longValueExact());
+            long target = value.longValueExact();
+            // 修复 DeviceClass 时可原样重放旧上限，容量下降不改写已生效的配额。
+            if (!Objects.equals(hard.get(KEY + id), target))
+                GpuCapacity.checkLimit(id, target, rules.allocatable(id));
+            hard.put(KEY + id, target);
         }
         if (hard.isEmpty()) throw invalid("请选择 GPU 规格");
         for (var id : requested.keySet()) rules.ensureClass(t.client,id);
@@ -106,15 +110,16 @@ public class GpuQuotaManagement {
 
     public GpuRequestOptions options(Query query) {
         var client = clients.getAdminClient(query.clusterId());
-        var rules = snapshots.catalog(query.clusterId(), client).rules();
+        // 此接口也用于提交、审批和重试，读取当前供给，避免沿用预览时的缓存。
+        var rules = GpuQuotaRules.observe(client);
         View view;
         if (query.namespace() == null) {
             var issues = rules.classIssues(client);
             view = new View(null,0,"NEW",null,rules.ids().stream()
-                    .map(id -> new Row(id,DraInventory.PREFIX+id,mode(issues,id,null),null,null,null)).toList());
+                    .map(id -> new Row(id,DraInventory.PREFIX+id,mode(issues,id,null),null,null,null,rules.allocatable(id))).toList());
         } else view = read(query,rules);
         return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),view.rows().stream()
                 .map(row -> new GpuRequestOptions.Option(row.specId(),rules.product(row.specId()),rules.nominalGb(row.specId()),
-                        row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining())).toList());
+                        row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining(),row.allocatable())).toList());
     }
 }

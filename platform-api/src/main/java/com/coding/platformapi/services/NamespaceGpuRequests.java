@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.dto.GpuRequestOptions.Option;
@@ -35,6 +36,7 @@ public class NamespaceGpuRequests {
                 throw new IllegalArgumentException("GPU 原上限已变化，请刷新：" + item.specId());
             if (target <= Objects.requireNonNullElse(spec.hard(),0L))
                 throw new IllegalArgumentException("申请目标总张数必须高于当前上限：" + item.specId());
+            GpuCapacity.checkLimit(spec.specId(), target, spec.allocatable());
             result.add(new GpuItem(spec.specId(),BigDecimal.valueOf(target),spec.hard(),spec.product(),spec.nominalGb(),
                     spec.resourceKey(),spec.mode(),spec.used(),options.namespaceUid(),options.revision()));
         }
@@ -90,9 +92,11 @@ public class NamespaceGpuRequests {
                     || !Objects.equals(spec.resourceKey(),item.resourceKey())
                     || !Objects.equals(item.mode(),spec.mode()))
                 throw new IllegalStateException("GPU 规格、执行能力或空间身份已变化：" + item.specId());
-            if (Objects.equals(spec.hard(),cards(item.targetValue()))) continue;
+            long target = cards(item.targetValue());
+            if (Objects.equals(spec.hard(), target)) continue;
             if (!Objects.equals(spec.hard(),item.baseline()) || current.revision() != item.revision())
                 throw new IllegalStateException("GPU 配额版本或原上限已变化，请重新核对：" + item.specId());
+            GpuCapacity.checkLimit(spec.specId(), target, spec.allocatable());
             changes.put(item.specId(),item.targetValue());
         }
         var effective = changes.isEmpty() ? client.gpuQuotas(query) : client.applyGpuQuotas(

@@ -26,6 +26,7 @@ const { clusters, clusterId } = useClusterListSelection()
 const loading = ref(false)
 const nodes = ref<K8sNode[]>([])
 const specs = ref<GpuSpec[]>([])
+const classesKnown = ref(true)
 const statusFilter = useQueryFilter('status')
 const onlyNotReady = computed({
   get: () => statusFilter.value === 'not-ready',
@@ -49,6 +50,7 @@ async function load(): Promise<void> {
     if (request !== loadSequence) return
     nodes.value = list
     specs.value = inventory.specs
+    classesKnown.value = inventory.classesKnown !== false
     // Pod 聚合（按 nodeName）
     // 当前用量：instance = <internalIp>:9100
     const instances: string[] = []
@@ -68,6 +70,7 @@ async function load(): Promise<void> {
 watch(clusterId, () => {
   nodes.value = []
   specs.value = []
+  classesKnown.value = true
   currents.value = new Map()
   drainVisible.value = false
   void load()
@@ -220,6 +223,8 @@ function openDrain(row: K8sNode) {
       </el-table-column>
     </el-table>
 
+    <el-alert v-if="clusterId && !classesKnown" type="warning" :closable="false" show-icon
+              title="无法读取完整的 DeviceClass 列表。暂无设备的规格可能未显示，请检查集群连接和读取权限。" />
     <GpuClassCatalog v-if="clusterId && specs.length" :key="clusterId" :cluster-id="clusterId"
                      :specs="specs" @refresh="load" />
 

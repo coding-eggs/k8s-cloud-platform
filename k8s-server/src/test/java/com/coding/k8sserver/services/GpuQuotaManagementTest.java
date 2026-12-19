@@ -26,11 +26,14 @@ class GpuQuotaManagementTest {
         try (var api = new KubernetesApiFixture()) {
             var clients = mock(KubernetesClientFactory.class);
             when(clients.getAdminClient("cluster")).thenReturn(api.client);
-            var service = new GpuQuotaManagement(clients,new GpuReadSnapshots());
+            var service = new GpuQuotaManagement(clients);
             api.get("/api/v1/namespaces/demo", new NamespaceBuilder().withNewMetadata()
                     .withName("demo").withUid("uid").endMetadata().build());
             api.get("/api/v1/nodes", new NodeListBuilder().withNewMetadata().withResourceVersion("1").endMetadata().addNewItem().withNewMetadata()
-                    .withName("gpu").endMetadata().endItem().build());
+                    .withName("gpu").endMetadata().withNewStatus()
+                    .addNewCondition().withType("Ready").withStatus("True").endCondition()
+                    .withNewNodeInfo().withOperatingSystem("linux").withContainerRuntimeVersion("containerd://2.4.3")
+                    .endNodeInfo().endStatus().endItem().build());
             var spec = Map.of("driver", "gpu.nvidia.com", "nodeName", "gpu",
                     "pool", Map.of("name","gpu","generation",1,"resourceSliceCount",1),
                     "devices",List.of(Map.of("name","card","attributes",Map.of(
@@ -40,6 +43,12 @@ class GpuQuotaManagementTest {
             var change = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.ONE),List.of());
             assertThat(service.read(QUERY).state()).isEqualTo("UNMANAGED");
             var classes = API + "deviceclasses";
+            assertThat(service.options(new Query("cluster",null)).rows().getFirst().allocatable()).isOne();
+            assertThat(service.options(QUERY).rows().getFirst().allocatable()).isOne();
+            var tooMany = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.TWO),List.of());
+            assertThatThrownBy(() -> service.apply(tooMany)).hasMessageContaining("集群可分配总量 1 张");
+            assertThat(api.posted(classes)).isNull();
+            assertThat(api.posted(QUOTAS)).isNull();
             api.get(classes+"/"+ID,Map.of("metadata",Map.of("name",ID)));
             assertThatThrownBy(() -> service.apply(change)).hasMessageContaining("DeviceClass");
             assertThat(api.posted(QUOTAS)).isNull();
@@ -61,6 +70,15 @@ class GpuQuotaManagementTest {
             api.get(path,quota);
             assertThat(service.read(QUERY).rows().getFirst().remaining()).isZero();
             assertThatThrownBy(() -> service.apply(change)).hasMessageContaining("版本");
+            // demo 已用完唯一一张卡，另一个命名空间仍可获批 1 张。
+            api.get("/api/v1/namespaces/other", new NamespaceBuilder().withNewMetadata()
+                    .withName("other").withUid("other-uid").endMetadata().build());
+            String other = "/api/v1/namespaces/other/resourcequotas";
+            api.post(other, quota);
+            api.get(classes+"/"+ID, desired);
+            service.apply(new Change("cluster","other","other-uid",0L,Map.of(ID,BigDecimal.ONE),List.of()));
+            assertThat(api.posted(other)).contains(LIMIT);
+            api.absent(classes+"/"+ID);
             quota.getStatus().getUsed().put(LIMIT,new Quantity("0"));
             api.get(path,quota);
             assertThat(service.read(QUERY).rows().getFirst().remaining()).isOne();
@@ -87,6 +105,10 @@ class GpuQuotaManagementTest {
             var unavailable = service.read(QUERY).rows().getFirst();
             assertThat(unavailable.mode()).isEqualTo("UNAVAILABLE");
             assertThat(unavailable.hard()).isOne();
+            assertThat(unavailable.allocatable()).isZero();
+            assertThat(service.options(QUERY).rows().getFirst().allocatable()).isZero();
+            api.forbid(API+"resourceslices");
+            assertThat(service.read(QUERY).rows().getFirst().allocatable()).isNull();
             assertThat(api.written("PUT",path)).isNull();
         }
     }

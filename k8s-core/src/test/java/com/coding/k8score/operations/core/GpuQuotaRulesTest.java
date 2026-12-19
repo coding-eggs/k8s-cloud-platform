@@ -64,4 +64,23 @@ class GpuQuotaRulesTest {
         assertThat(resource.getAllocatable()).isEqualTo(1L);
         assertThat(DraInventory.expression(resource)).contains("gpu.nvidia.com","31Gi","32Gi","NVIDIA RTX 5090 D");
     }
+
+    @Test void sumsEligibleCardsBySpecWithoutSubtractingUsage() {
+        var a = node("a","rtx",KEY,2);
+        var b = node("b","rtx",KEY,1);
+        var paused = node("paused","rtx",KEY,4);
+        var offline = node("offline","rtx",KEY,5);
+        var unsupported = node("docker","rtx",KEY,6);
+        var other = node("other","a100",DraInventory.PREFIX+"a100",8);
+        var nodes = List.of(a,b,paused,offline,unsupported,other);
+        nodes.forEach(n -> n.setStatus("True"));
+        a.getGpu().getResources().get(KEY).setRemaining(0L);
+        paused.setUnschedulable(true);
+        offline.setStatus("False");
+        unsupported.setContainerRuntimeVersion("docker://29.0");
+        var rules = GpuQuotaRules.from(nodes);
+        assertThat(rules.allocatable("rtx-4090")).isEqualTo(3L);
+        assertThat(rules.allocatable("a100")).isEqualTo(8L);
+        assertThat(GpuQuotaRules.from(List.of(paused)).allocatable("rtx-4090")).isZero();
+    }
 }

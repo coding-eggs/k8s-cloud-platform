@@ -2,30 +2,71 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Quantity;
+import java.util.regex.Pattern;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.utils.Serialization;
 
 import java.util.*;
 
-/** 复用本轮节点清单。每个有卡集群只列一次类别、一次配额，按资源键关联。 */
+/** 复用本轮节点清单。每个集群只列一次类别、一次配额，按资源键关联。 */
 public final class GpuDeviceClassOperations {
     private static final String REQUEST = "requests." + DraInventory.PREFIX;
 
     private GpuDeviceClassOperations() {}
 
     public static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes) {
+        return inventory(client, nodes, true);
+    }
+
+    static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes, boolean complete) {
         var rules = GpuQuotaRules.from(nodes);
-        if (rules.ids().isEmpty()) return new Inventory(nodes, Map.of());
-        var issues = rules.classIssues(client);
-        var quotas = quotas(client, rules.ids());
+        var actual = DraInventory.readClasses(client);
+        var ids = new TreeSet<>(rules.ids());
+        if (actual != null) actual.forEach((id, item) -> {
+            if (DraInventory.managed(item)) ids.add(id);
+        });
+        var quotas = ids.isEmpty() ? Map.<String, List<Quota>>of() : quotas(client, ids);
         var classes = new TreeMap<String, Summary>();
-        for (String id : rules.ids()) {
-            classes.put(id, new Summary(issues.getOrDefault(id, "READY"), quotas != null,
-                    quotas == null ? List.of() : quotas.getOrDefault(id, List.of())));
+        for (String id : ids) {
+            var refs = quotas == null ? List.<Quota>of() : quotas.getOrDefault(id, List.of());
+            if (rules.ids().contains(id)) {
+                classes.put(id, new Summary(DraInventory.classState(actual, id, rules.requireSpec(id)), quotas != null, refs));
+            } else {
+                var spec = historicalSpec(actual.get(id));
+                classes.put(id, spec == null ? new Summary("CLASS_CONFLICT", quotas != null, refs)
+                        : new Summary(complete ? "NO_DEVICES" : "SUPPLY_UNKNOWN", quotas != null, refs,
+                                spec.getProduct(), spec.getNominalGb()));
+            }
         }
-        return new Inventory(nodes, classes);
+        return new Inventory(nodes, classes, actual != null);
+    }
+
+    // 旧版平台对象没有另存型号和显存。仅提取候选值，再用同一生成器逐项核对完整 spec 与名称。
+    private static final Pattern PRODUCT = Pattern.compile("productName == '([A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,126})'");
+    private static final Pattern MEMORY = Pattern.compile("quantity[(]'([1-9][0-9]{0,9})Gi'[)][)] <= 0$");
+    static NodeGpuDTO.Resource historicalSpec(GenericKubernetesResource actual) {
+        if (!DraInventory.managed(actual) || !actual.getMetadata().getOwnerReferences().isEmpty()
+                || !(actual.get("spec", "selectors") instanceof List<?> selectors)
+                || selectors.size() != 1 || !(selectors.getFirst() instanceof Map<?, ?> selector)
+                || !(selector.get("cel") instanceof Map<?, ?> cel) || !(cel.get("expression") instanceof String expr)) return null;
+        var product = PRODUCT.matcher(expr);
+        var memory = MEMORY.matcher(expr);
+        if (!product.find() || !memory.find()) return null;
+        var spec = new NodeGpuDTO.Resource();
+        spec.setProduct(product.group(1));
+        spec.setNominalGb(Long.parseLong(memory.group(1)));
+        spec.setDriver(DraInventory.NVIDIA);
+        if (!DraInventory.specId(spec.getProduct(), spec.getNominalGb()).equals(actual.getMetadata().getName())) return null;
+        return DraInventory.matchesClass(actual, spec) ? spec : null;
+    }
+
+    static void validateId(String id) {
+        if (id == null || !id.matches("[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?"))
+            throw new IllegalArgumentException("无效的 DeviceClass 名称");
     }
 
     /** 外部配额也可能限制同一规格，分开列出，不能把多份上限相加。 */
@@ -65,10 +106,14 @@ public final class GpuDeviceClassOperations {
     }
 
     public static Detail detail(KubernetesClient client, GpuQuotaRules rules, String id) {
-        var spec = rules.requireSpec(id);
+        validateId(id);
         var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        boolean supplied = rules.ids().contains(id);
+        if (!supplied && !DraInventory.managed(actual)) throw new IllegalArgumentException("该规格已不存在或不属于平台，请刷新目录");
         if (actual != null) actual.getMetadata().setManagedFields(null);
-        String state = actual == null ? "CLASS_MISSING" :
+        var spec = supplied ? rules.requireSpec(id) : historicalSpec(actual);
+        if (spec == null) return new Detail(id, "CLASS_CONFLICT", null, Serialization.asYaml(actual), null);
+        String state = !supplied ? (rules.supplyKnown() ? "NO_DEVICES" : "SUPPLY_UNKNOWN") : actual == null ? "CLASS_MISSING" :
                 DraInventory.matchesClass(actual, spec) ? "READY" : "CLASS_CONFLICT";
         return new Detail(id, state, DraInventory.expression(spec),
                 actual == null ? null : Serialization.asYaml(actual), Serialization.asYaml(DraInventory.desiredClass(id, spec)));

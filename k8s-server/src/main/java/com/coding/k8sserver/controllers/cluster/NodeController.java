@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.k8score.operations.core.GpuDeviceClassOperations;
+import com.coding.k8score.operations.core.GpuDeviceClassCleanup;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
@@ -80,9 +81,9 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-inventory")
     public ResponseData<GpuDeviceClass.Inventory> gpuInventory(@RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
-        var nodes = ops(clusterId).list(null, null);
-        nodes.forEach(node -> node.setClusterId(clusterId));
-        return new ResponseData<>(GpuDeviceClassOperations.inventory(clientFactory.getAdminClient(clusterId), nodes));
+        var inventory = ops(clusterId).gpuInventory();
+        inventory.nodes().forEach(node -> node.setClusterId(clusterId));
+        return new ResponseData<>(inventory);
     }
 
     @PostMapping("/gpu-device-class/detail")
@@ -90,6 +91,19 @@ public class NodeController implements AccessBoundaryAware {
         accessResolver.assertClusterAccess(query.clusterId());
         var client = clientFactory.getAdminClient(query.clusterId());
         return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
+    }
+
+    @PostMapping("/gpu-device-class/check")
+    public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        return new ResponseData<>(GpuDeviceClassCleanup.check(clientFactory.getAdminClient(query.clusterId()), query.specId()));
+    }
+
+    @PostMapping("/gpu-device-class/delete")
+    public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        GpuDeviceClassCleanup.delete(clientFactory.getAdminClient(query.clusterId()), query);
+        return new ResponseData<>();
     }
 
     @PostMapping("/gpu-device-class/repair")

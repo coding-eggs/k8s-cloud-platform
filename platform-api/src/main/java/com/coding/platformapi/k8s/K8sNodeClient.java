@@ -133,4 +133,13 @@ public class K8sNodeClient {
     public void repairDeviceClass(GpuDeviceClass.Query query) {
         gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/repair", null, query, gateway.responseType(Void.class));
     }
+
+    public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/check", null, query,
+                gateway.responseType(GpuDeviceClass.Check.class));
+    }
+
+    public void deleteDeviceClass(GpuDeviceClass.Delete query) {
+        gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/delete", null, query, gateway.responseType(Void.class));
+    }
 }

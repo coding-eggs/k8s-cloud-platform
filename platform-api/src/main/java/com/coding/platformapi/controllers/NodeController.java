@@ -70,6 +70,20 @@ public class NodeController {
         return new ResponseData<>(nodeService.deviceClass(query));
     }
 
+    @PostMapping("/gpu-device-class/check")
+    @Operation(summary = "检查 DeviceClass 的设备和资源依赖")
+    public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        return new ResponseData<>(nodeService.checkDeviceClass(query));
+    }
+
+    @PostMapping("/gpu-device-class/delete")
+    @Operation(summary = "重新检查后删除无依赖的平台 DeviceClass")
+    @Auditable(action = AuditAction.GPU_DEVICE_CLASS_DELETE, target = "#query.specId")
+    public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
+        nodeService.deleteDeviceClass(query);
+        return new ResponseData<>();
+    }
+
     @PostMapping("/gpu-device-class/repair")
     @Operation(summary = "按实时整卡规格补建缺失的 DeviceClass")
     @Auditable(action = AuditAction.GPU_DEVICE_CLASS_REPAIR, target = "#query.specId")

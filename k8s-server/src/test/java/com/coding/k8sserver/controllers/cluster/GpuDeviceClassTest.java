@@ -39,6 +39,8 @@ class GpuDeviceClassTest {
         assertThatThrownBy(() -> ctl.gpuInventory("c")).hasMessage("denied");
         assertThatThrownBy(() -> ctl.deviceClass(QUERY)).hasMessage("denied");
         assertThatThrownBy(() -> ctl.repairDeviceClass(QUERY)).hasMessage("denied");
+        assertThatThrownBy(() -> ctl.checkDeviceClass(QUERY)).hasMessage("denied");
+        assertThatThrownBy(() -> ctl.deleteDeviceClass(new GpuDeviceClass.Delete("c", ID, "uid", "1"))).hasMessage("denied");
         verifyNoInteractions(ops, clients);
     }
 
@@ -123,6 +125,16 @@ class GpuDeviceClassTest {
             api.forbid(CLASSES);
             assertThat(GpuDeviceClassOperations.inventory(api.client,List.of(node)).classes().get(ID).state())
                     .isEqualTo("CLASS_UNKNOWN");
+        }
+    }
+
+    @Test void cleanupPermissionsAreSeededForAdmin() throws Exception {
+        for (var file : List.of("install.sql","migration/V2026_12_19_3__gpu_device_class_cleanup.sql")) {
+            var sql = Files.readString(Path.of("../platform-data/src/main/resources/db",file));
+            for (var suffix : List.of("check","delete")) {
+                assertThat(sql).contains("'/nodes/gpu-device-class/" + suffix + "','POST','platform:cluster:manage'",
+                        "'builtin_role_admin','perm_gpu_dc_" + suffix + "'");
+            }
         }
     }
 }

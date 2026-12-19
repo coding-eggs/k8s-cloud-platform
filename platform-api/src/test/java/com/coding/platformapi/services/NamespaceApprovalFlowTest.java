@@ -126,7 +126,7 @@ class NamespaceApprovalFlowTest {
 
     @Test void firstOpenPinsActualUidAndShowsActualNamespaceOnFailedExecution() {
         var options = new GpuRequestOptions(null,0,"NEW",List.of(
-                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",null,null,null)));
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",null,null,null,8L)));
         when(gpuClient.gpuOptions(any())).thenReturn(options,options,gpuOptions(4L,null,1));
         var r = new NamespaceRequest();
         r.setKind("OPEN"); r.setId(UUID.randomUUID().toString()); r.setClusterId("c"); r.setNamespace("demo");
@@ -160,8 +160,8 @@ class NamespaceApprovalFlowTest {
 
     private GpuRequestOptions gpuOptions(Long rtx,Long a100,long revision) {
         return new GpuRequestOptions("uid",revision,"EFFECTIVE",List.of(
-                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",rtx,1L,null),
-                new GpuRequestOptions.Option("a100","A100",80L,"deviceclass.resource.kubernetes.io/a100","DRA",a100,null,null)));
+                new GpuRequestOptions.Option("4090","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090","DRA",rtx,1L,null,8L),
+                new GpuRequestOptions.Option("a100","A100",80L,"deviceclass.resource.kubernetes.io/a100","DRA",a100,null,null,8L)));
     }
 
     @Test void recoveryQueueShowsExpiredAllocationsAcrossTenantsOnlyToPlatform() {

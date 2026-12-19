@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -52,6 +53,18 @@ public class CoreV1NodeOperations {
     }
 
     public List<NodeDTO> list(String labelSelector, String fieldSelector) {
+        var nodes = readNodes(labelSelector, fieldSelector);
+        DraInventory.populate(client, nodes);
+        return nodes;
+    }
+
+    public GpuDeviceClass.Inventory gpuInventory() {
+        var nodes = readNodes(null, null);
+        boolean complete = DraInventory.populate(client, nodes);
+        return GpuDeviceClassOperations.inventory(client, nodes, complete);
+    }
+
+    private List<NodeDTO> readNodes(String labelSelector, String fieldSelector) {
         ListOptions o = new ListOptions();
         if (StringUtils.hasText(labelSelector)) {
             o.setLabelSelector(labelSelector);
@@ -61,7 +74,6 @@ public class CoreV1NodeOperations {
         }
         var nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
         NfdGpuDiscovery.complete(client, nodes);
-        DraInventory.populate(client, nodes);
         return nodes;
     }
 

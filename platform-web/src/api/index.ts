@@ -84,7 +84,7 @@ import type {
   K8sHttpRoute,
   K8sNode,
   GpuSpec,
-  GpuDeviceClassDetail,
+  GpuDeviceClassDetail, DeviceClassCheck,
   GpuValidation,
   K8sPvc,
   K8sVolumeSnapshot,
@@ -877,9 +877,13 @@ export const podApi = {
 /** Node /nodes（集群级，admin；无 create/delete，节点专属动作走独立端点） */
 export const nodeApi = {
   inventory: (clusterId: string, includeClasses = false) =>
-    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[] }>('/nodes/gpu-inventory', null, { params: { clusterId, includeClasses } }),
+    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[]; classesKnown?: boolean }>('/nodes/gpu-inventory', null, { params: { clusterId, includeClasses } }),
   gpuDeviceClass: (clusterId: string, specId: string) =>
     http.post<never, GpuDeviceClassDetail>('/nodes/gpu-device-class/detail', { clusterId, specId }),
+  checkGpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, DeviceClassCheck>('/nodes/gpu-device-class/check', { clusterId, specId }),
+  deleteGpuDeviceClass: (clusterId: string, specId: string, uid: string, resourceVersion: string) =>
+    http.post<never, void>('/nodes/gpu-device-class/delete', { clusterId, specId, uid, resourceVersion }),
   repairGpuDeviceClass: (clusterId: string, specId: string) =>
     http.post<never, void>('/nodes/gpu-device-class/repair', { clusterId, specId }),
   list: (ctx: { clusterId: string; labelSelector?: string }) =>

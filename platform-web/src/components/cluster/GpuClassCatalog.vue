@@ -2,12 +2,16 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { nodeApi } from '@/api'
+import GpuClassCleanup from './GpuClassCleanup.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
 import type { DeviceClassState, GpuDeviceClassDetail, GpuSpec } from '@/types'
 
 const props = defineProps<{ clusterId: string; specs: GpuSpec[] }>()
 const emit = defineEmits<{ refresh: [] }>()
+const cleanupId = ref('')
 const states = {
+  SUPPLY_UNKNOWN: { label: '设备状态未知', type: 'warning', tip: '未能完整读取设备上报，暂时无法清理。请检查 ResourceSlice 读取权限后刷新。' },
+  NO_DEVICES: { label: '暂无对应设备', type: 'warning', tip: '暂未检测到此规格的 GPU。请先排除节点离线或驱动异常，永久移除显卡后再清理。' },
   READY: { label: '正常', type: 'success', tip: '此 DeviceClass 由平台管理，GPU 匹配条件正确。' },
   CLASS_MISSING: { label: '未创建', type: 'warning', tip: '首次验收或设置配额时会自动创建。现在也可手动创建，不影响已有配额。' },
   CLASS_CONFLICT: { label: '冲突', type: 'danger', tip: '同名 DeviceClass 由其他系统管理、配置不同或正在删除。请在详情中对比两份 YAML，平台不会覆盖已有配置。' },
@@ -38,6 +42,17 @@ const live = computed(() => states[detail.value?.state ?? (current.value ? state
 let revision = 0
 let disposed = false
 onBeforeUnmount(() => { disposed = true; revision++ })
+watch(() => props.specs, rows => {
+  if (!rows.some(row => row.id === cleanupId.value && state(row) === 'NO_DEVICES')) cleanupId.value = ''
+})
+function deleted() {
+  cleanupId.value = ''
+  visible.value = false
+  emit('refresh')
+}
+function model(row: GpuSpec) {
+  return row.product && row.nominalGb ? row.product + ' · ' + row.nominalGb + ' GB' : '无法识别规格'
+}
 watch(current, row => { if (!row) visible.value = false })
 
 async function open(row: GpuSpec, yaml = false) {
@@ -87,9 +102,11 @@ async function repair(row: GpuSpec) {
 <template>
   <section class="gpu-catalog">
     <h3>整卡规格目录</h3>
+    <GpuClassCleanup v-if="cleanupId" :key="cleanupId" :cluster-id="clusterId" :spec-id="cleanupId"
+                     @close="cleanupId = ''" @deleted="deleted" />
     <el-table :data="specs" row-key="id" stripe>
       <el-table-column label="GPU 型号 / 单卡显存" min-width="200">
-        <template #default="{ row }">{{ row.product }} · {{ row.nominalGb }} GB</template>
+        <template #default="{ row }">{{ model(row) }}</template>
       </el-table-column>
       <el-table-column label="DeviceClass" min-width="230" show-overflow-tooltip>
         <template #default="{ row }">
@@ -107,15 +124,17 @@ async function repair(row: GpuSpec) {
         <template #default="{ row }">{{ row.allocatable ?? '—' }} / {{ row.remaining ?? '—' }} 张</template>
       </el-table-column>
       <el-table-column label="提供此规格的节点" min-width="140" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.supply.map((s: GpuSpec['supply'][number]) => s.node).join('、') }}</template>
+        <template #default="{ row }">{{ row.supply.map((s: GpuSpec['supply'][number]) => s.node).join('、') || '—' }}</template>
       </el-table-column>
-      <el-table-column label="配额所属命名空间" min-width="145" show-overflow-tooltip>
+      <el-table-column label="关联命名空间" min-width="145" show-overflow-tooltip>
         <template #default="{ row }">{{ namespaceLabel(row) }}</template>
       </el-table-column>
       <el-table-column label="操作" fixed="right" width="178">
         <template #default="{ row }">
           <el-button link type="primary" @click="open(row)">详情</el-button>
           <el-button link type="primary" @click="open(row, true)">YAML</el-button>
+          <el-button v-if="state(row) === 'NO_DEVICES'" link type="danger" :disabled="!!busy"
+                     @click="cleanupId = row.id">清理</el-button>
           <el-button v-if="state(row) === 'CLASS_MISSING'" link type="primary" :disabled="!!busy"
                      :loading="busy === row.id" @click="repair(row)">修复</el-button>
         </template>
@@ -127,10 +146,12 @@ async function repair(row: GpuSpec) {
         <div class="title">
           <strong>{{ current.id }}</strong>
           <el-tag size="small" :type="live.type">{{ live.label }}</el-tag>
+          <el-button v-if="detail?.state === 'NO_DEVICES' && state(current) === 'NO_DEVICES'" link type="danger"
+                     @click="cleanupId = current.id">清理</el-button>
           <el-button v-if="detail?.state === 'CLASS_MISSING'" link type="primary" :loading="busy === current.id"
                      :disabled="!!busy" @click="repair(current)">修复</el-button>
         </div>
-        <p class="tip">{{ current.product }} · {{ current.nominalGb }} GB · DRA 整卡</p>
+        <p class="tip">{{ model(current) }} · DRA 整卡</p>
         <el-alert v-if="failure" type="warning" :closable="false" :title="failure">
           <el-button link type="primary" @click="open(current, tab !== 'detail')">重试</el-button>
         </el-alert>
@@ -138,7 +159,8 @@ async function repair(row: GpuSpec) {
         <el-tabs v-model="tab" v-loading="fetching">
           <el-tab-pane label="详情" name="detail">
             <h4>提供此规格的节点</h4>
-            <div class="nodes">
+            <p v-if="!current.supply.length" class="tip">{{ state(current) === 'SUPPLY_UNKNOWN' ? '设备上报信息不完整。' : '暂无节点上报此规格。' }}</p>
+            <div v-else class="nodes">
               <router-link v-for="item in current.supply" :key="item.node"
                            :to="{ path: '/nodes/detail', query: { clusterId, name: item.node } }">{{ item.node }}</router-link>
             </div>
@@ -161,7 +183,7 @@ async function repair(row: GpuSpec) {
               <el-table-column prop="container" label="容器" min-width="110" show-overflow-tooltip />
               <el-table-column prop="node" label="节点" min-width="110" show-overflow-tooltip />
             </el-table>
-            <template v-if="detail">
+            <template v-if="detail?.expression">
               <h4>平台配置的 GPU 匹配条件（CEL）</h4>
               <code>{{ detail.expression }}</code>
             </template>
@@ -169,8 +191,8 @@ async function repair(row: GpuSpec) {
           <el-tab-pane label="集群中的 YAML" name="actual" :disabled="!detail?.actualYaml" lazy>
             <YamlBlock v-if="detail?.actualYaml" :yaml="detail.actualYaml" />
           </el-tab-pane>
-          <el-tab-pane label="平台预期的 YAML" name="expected" :disabled="!detail" lazy>
-            <YamlBlock v-if="detail" :yaml="detail.expectedYaml" />
+          <el-tab-pane label="平台预期的 YAML" name="expected" :disabled="!detail?.expectedYaml" lazy>
+            <YamlBlock v-if="detail?.expectedYaml" :yaml="detail.expectedYaml" />
           </el-tab-pane>
         </el-tabs>
       </template>

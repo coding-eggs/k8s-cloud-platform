@@ -7,6 +7,7 @@ export interface GpuQuotaRow {
   hard: number | null
   used: number | null
   remaining: number | null
+  allocatable: number | null
 }
 
 export interface GpuQuotaView {

@@ -9,6 +9,7 @@ export interface GpuOption {
   hard: number | null
   used: number | null
   remaining: number | null
+  allocatable: number | null
 }
 export interface GpuOptions {
   namespaceUid: string | null
@@ -32,9 +33,6 @@ export const gpuMode: Record<string,string> = {
 }
 export const gpuState: Record<string,string> = {
   NEW: '待开通', UNMANAGED: '尚未设置配额', EFFECTIVE: '已生效', PENDING: '等待生效', ERROR: '配额设置异常',
-}
-export function canRequest(row?: GpuOption) {
-  return row != null && row.mode === 'DRA'
 }
 export const gpuOptions = (scope: { allocationId?: string; clusterId?: string }) =>
   http.post<never,GpuOptions>('/namespace-requests/gpu-options', scope)

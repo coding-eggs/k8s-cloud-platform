@@ -22,16 +22,20 @@ public final class DraInventory {
                 .withKind(kind).withPlural(plural).withScope("Cluster").build();
     }
 
-    public static void populate(KubernetesClient client, List<NodeDTO> nodes) {
+    public static boolean populate(KubernetesClient client, List<NodeDTO> nodes) {
         try {
             var slices = client.genericKubernetesResources(api("ResourceSlice","resourceslices"));
-            if (slices == null) return;
+            if (slices == null) return false;
             var result = slices.list();
-            if (result != null) merge(nodes, result.getItems());
+            if (result == null || result.getItems() == null || result.getMetadata() != null
+                    && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) return false;
+            merge(nodes, result.getItems());
+            return true;
         } catch (KubernetesClientException error) {
             if (error.getCode() != 404 && error.getCode() != 403) throw error;
             for (var n : nodes) if (n.getGpu() != null)
                 n.getGpu().getReasons().add("无法读取 resource.k8s.io/v1 ResourceSlice");
+            return false;
         }
     }
 
@@ -144,9 +148,7 @@ public final class DraInventory {
         }
         if (bytes <= 0) return "EXCLUDED";
         long gb = 1 + (bytes - 1) / (1L << 30);
-        String slug = product.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","-").replaceAll("-+$","");
-        String id = slug;
-        if (!id.endsWith("-" + gb + "gb")) id += "-" + gb + "gb";
+        String id = specId(product, gb);
         if (id.length() > 63) return "EXCLUDED";
         var gpu = node.getGpu();
         if (gpu == null) {
@@ -181,6 +183,12 @@ public final class DraInventory {
         return blocked ? "TAINTED" : "WHOLE";
     }
 
+    static String specId(String product, long gb) {
+        String slug = product.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","-").replaceAll("-+$","");
+        String suffix = "-" + gb + "gb";
+        return slug.endsWith(suffix) ? slug : slug + suffix;
+    }
+
     static String expression(NodeGpuDTO.Resource r) {
         String driver = r.getDriver();
         if (!NVIDIA.equals(driver)) throw new IllegalArgumentException("未知 DRA 驱动");
@@ -197,35 +205,46 @@ public final class DraInventory {
         public ClassConflict(String id) { super("已有同名 DeviceClass 与平台规格冲突 " + id); }
     }
 
+    static boolean managed(GenericKubernetesResource current) {
+        return current != null && current.getMetadata() != null
+                && MANAGER.equals(current.getMetadata().getLabels().get("app.kubernetes.io/managed-by"));
+    }
+
     static boolean matchesClass(GenericKubernetesResource current, NodeGpuDTO.Resource resource) {
-        if (current == null || current.getMetadata() == null || current.getMetadata().getDeletionTimestamp() != null
-                || !MANAGER.equals(current.getMetadata().getLabels().get("app.kubernetes.io/managed-by"))) return false;
+        if (!managed(current) || current.getMetadata().getDeletionTimestamp() != null) return false;
         return desiredClass(current.getMetadata().getName(), resource).get("spec").equals(current.get("spec"));
     }
 
     /** One read per snapshot. An absent class is normal before the first grant. */
     static Map<String, String> classIssues(KubernetesClient client, Map<String, NodeGpuDTO.Resource> specs) {
         if (specs.isEmpty()) return Map.of();
+        var classes = readClasses(client);
         var result = new HashMap<String, String>();
+        specs.forEach((id, spec) -> {
+            String state = classState(classes, id, spec);
+            if (!"READY".equals(state)) result.put(id, state);
+        });
+        return result;
+    }
+
+    static String classState(Map<String, GenericKubernetesResource> classes, String id, NodeGpuDTO.Resource spec) {
+        if (classes == null) return "CLASS_UNKNOWN";
+        var actual = classes.get(id);
+        if (actual == null) return "CLASS_MISSING";
+        return matchesClass(actual, spec) ? "READY" : "CLASS_CONFLICT";
+    }
+
+    static Map<String, GenericKubernetesResource> readClasses(KubernetesClient client) {
         try {
             var list = client.genericKubernetesResources(api("DeviceClass", "deviceclasses")).list();
             if (list == null || list.getItems() == null || list.getMetadata() != null
-                    && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
-                specs.keySet().forEach(id -> result.put(id, "CLASS_UNKNOWN"));
-                return result;
-            }
-            specs.keySet().forEach(id -> result.put(id, "CLASS_MISSING"));
-            for (var item : list.getItems()) {
-                var id = item.getMetadata().getName();
-                var resource = specs.get(id);
-                if (resource == null) continue;
-                if (matchesClass(item, resource)) result.remove(id);
-                else result.put(id, "CLASS_CONFLICT");
-            }
+                    && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) return null;
+            var result = new HashMap<String, GenericKubernetesResource>();
+            for (var item : list.getItems()) result.put(item.getMetadata().getName(), item);
+            return result;
         } catch (KubernetesClientException unavailable) {
-            specs.keySet().forEach(id -> result.put(id, "CLASS_UNKNOWN"));
+            return null;
         }
-        return result;
     }
 
     static GenericKubernetesResource desiredClass(String id, NodeGpuDTO.Resource resource) {

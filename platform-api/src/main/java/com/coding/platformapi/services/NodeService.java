@@ -208,7 +208,7 @@ public class NodeService {
         var inventory = nodeClient.gpuInventory(clusterId);
         var stats = podStatsByName(clusterId);
         inventory.nodes().forEach(node -> fillPodStatus(node, stats));
-        return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats);
+        return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats, inventory.classesKnown());
     }
 
     public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
@@ -217,5 +217,13 @@ public class NodeService {
 
     public void repairDeviceClass(GpuDeviceClass.Query query) {
         nodeClient.repairDeviceClass(query);
+    }
+
+    public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
+        return nodeClient.checkDeviceClass(query);
+    }
+
+    public void deleteDeviceClass(GpuDeviceClass.Delete query) {
+        nodeClient.deleteDeviceClass(query);
     }
 }
