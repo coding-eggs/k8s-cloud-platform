@@ -280,6 +280,10 @@ public class ComponentInstallService {
         if (gpu && "PLATFORM".equals(preflight.getReleaseOwnership())
                 && !previousValues.containsKey(GpuOperatorPolicy.RELEASE))
             GpuComponent.reject("发现平台 release，但没有可恢复的安装策略快照，请先核对操作记录");
+        if (gpu) {
+            var saved = previousValues.getOrDefault(GpuOperatorPolicy.RELEASE, Map.of());
+            previousValues = Map.of(GpuOperatorPolicy.RELEASE, GpuComponent.savedSwitches(saved));
+        }
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：已装实例上改会在下发时被拒。
         // 只拿**成功**记录比：失败记录里的值还没真正落成 STS，不该挡用户改

@@ -4,7 +4,6 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
-import com.coding.platformapi.components.DeepMerge;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.images.ImageSource;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -55,6 +54,16 @@ final class GpuComponent {
     }
 
     private static String count(Integer value) { return value == null ? "未知" : value.toString(); }
+
+    // Helm 卸载不会清除平台操作记录。只继承可编辑开关，避免把旧分配模式的配置带入 DRA。
+    static Map<String, Object> savedSwitches(Map<String, Object> previous) {
+        Map<String, Object> switches = new LinkedHashMap<>();
+        for (String group : List.of("driver", "nfd")) {
+            if (previous.get(group) instanceof Map<?, ?> section && section.get("enabled") instanceof Boolean enabled)
+                switches.put(group, Map.of("enabled", enabled));
+        }
+        return switches;
+    }
 
     static Map<String, Object> inputs(GpuOperatorPreflightDTO p, Map<String, Object> user) {
         Map<String, Object> values = new LinkedHashMap<>();

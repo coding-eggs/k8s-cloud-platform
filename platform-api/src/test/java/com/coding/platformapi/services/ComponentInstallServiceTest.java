@@ -226,6 +226,48 @@ class ComponentInstallServiceTest {
         assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void gpuReinstallRebuildsDraValuesFromEditableSettingsOnly(boolean previousSuccess) throws Exception {
+        gpuPreflight(); // The old release has already been uninstalled.
+        var previous = new PlatformComponentOperation();
+        previous.setValuesSnapshot("""
+                {"platform-gpu-operator":{
+                  "driver":{"enabled":false,"version":"old-driver"},
+                  "nfd":{"enabled":false},"toolkit":{"enabled":true},
+                  "devicePlugin":{"enabled":true},"mig":{"strategy":"none"},"migManager":{"enabled":false},
+                  "containerdConfig":"/old/config.toml","containerdSocket":"/old/containerd.sock",
+                  "operator":{"upgradeCRD":true,"cleanupCRD":true}},
+                 "__platform":{"imageSource":"PLATFORM"}}
+                """);
+        if (previousSuccess) when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(previous);
+        else when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(previous);
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+
+        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null,
+                Map.of("nfd.enabled", true)), "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
+        var spec = releases.getValue().getFirst();
+        assertThat(spec.getImageRegistryHost()).isEqualTo(HARBOR_REGISTRY.host());
+        var values = spec.getValues();
+        assertThat(values).containsOnlyKeys("driver", "nfd", "gpuCluster", "clusterPolicy", "operator", "draDriver");
+        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false,
+                "nvidiaDriverCRD", Map.of("enabled", true, "deployDefaultCR", true)));
+        assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", true));
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
+        assertThat(values.get("clusterPolicy")).isEqualTo(Map.of("deployCR", false));
+        assertThat(values.get("operator")).isEqualTo(Map.of("upgradeCRD", true));
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        assertThat(json.readTree(saved.getValue().getValuesSnapshot()).path("platform-gpu-operator"))
+                .isEqualTo(json.valueToTree(values));
+    }
+
     @Test
     void gpuUpgradeAndFailedInstallRetryKeepExplicitFalseValues() {
         var p = gpuPreflight();
