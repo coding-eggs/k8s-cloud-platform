@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /** Read-time and write-time decisions on the same live observation. */
 public final class GpuOperatorPolicy {
@@ -11,6 +12,26 @@ public final class GpuOperatorPolicy {
     public static final String RELEASE = "platform-gpu-operator";
 
     private GpuOperatorPolicy() {}
+
+    /** Upstream CRI defaults only. A node's version cannot attest its local configuration or device injection. */
+    public enum CdiSupport { ALWAYS_ENABLED, DEFAULT_ENABLED, DEFAULT_DISABLED, UNSUPPORTED, UNKNOWN }
+
+    private static final Pattern CONTAINERD_VERSION = Pattern.compile(
+            "containerd://v?([12])[.](0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]*))?"
+                    + "(?:-(?!alpha|beta|rc|pre|dev)[a-zA-Z0-9][a-zA-Z0-9.-]*)?(?:[+][a-zA-Z0-9][a-zA-Z0-9.-]*)?",
+            Pattern.CASE_INSENSITIVE);
+
+    static CdiSupport cdiSupport(String runtime) {
+        var version = CONTAINERD_VERSION.matcher(Objects.toString(runtime, ""));
+        if (!version.matches()) return CdiSupport.UNKNOWN;
+        int minor = Integer.parseInt(version.group(2));
+        if ("1".equals(version.group(1))) {
+            if (minor < 7) return CdiSupport.UNSUPPORTED;
+            return minor == 7 ? CdiSupport.DEFAULT_DISABLED : CdiSupport.UNKNOWN;
+        }
+        // containerd 2.4 removed enable_cdi entirely.
+        return minor >= 4 ? CdiSupport.ALWAYS_ENABLED : CdiSupport.DEFAULT_ENABLED;
+    }
 
     public static boolean reusable(GpuOperatorPreflightDTO p) {
         if (!complete(p) || p.isAllocationConflict() || !p.isDraAvailable()) return false;
@@ -36,17 +57,26 @@ public final class GpuOperatorPolicy {
             return "平台和外部 NFD 共存，请完成 NFD 迁移后再升级";
         if (!complete(p)) return "集群探测不完整，请检查跨命名空间读取权限和预检结果";
         if (p.isAllocationConflict()) return "检测到 ClusterPolicy 或已有设备分配入口。GPUCluster 不支持原地转换，请在新集群中安装。";
-        if (!p.isDraAvailable()) return "需要 Kubernetes 1.36+、resource.k8s.io/v1 和 DRAExtendedResource，请先核对集群能力";
+        if (!p.isDraAvailable()) return "需要 Kubernetes 1.36+ 和完整的 resource.k8s.io/v1 DRA API";
+        if (Boolean.FALSE.equals(p.getApiServerDraExtendedResource()))
+            return "API Server 已关闭 DRAExtendedResource，无法按规格直接申请 GPU";
         if (reusable(p) || "EXTERNAL".equals(p.getOperatorOwnership()) || "EXTERNAL".equals(p.getReleaseOwnership())) {
             return "已有外部 Operator、DRA 驱动或 GPU 资源，请复用现有能力，或迁移后再安装";
         }
         if (!"ALLOWED".equals(p.getPrerequisitesAccess())) return "安装权限未通过预检，请核对缺失权限";
+        if ("DENIED".equals(p.getPrivilegedPodCheck()))
+            return "gpu-operator 命名空间拒绝特权 Pod，请检查 Pod 安全策略和准入规则";
         String policy = p.getNamespacePolicy();
         if (!"ABSENT".equals(policy) && !"PRIVILEGED".equals(policy) && !"UNLABELED".equals(policy)) {
             return "gpu-operator 命名空间的 Pod 安全策略不允许或尚未确认允许特权组件";
         }
         for (var node : p.getNodes()) {
-            if (!target(node)) continue;
+            if (!isGpuTarget(node)) continue;
+            if (node.getCdiSupport() == CdiSupport.UNSUPPORTED)
+                return "GPU 节点 " + node.getName() + " 使用 " + node.getRuntime()
+                        + "，该版本不支持 CDI 设备注入，请升级 containerd（推荐 2.4 或更高版本）";
+            if (Boolean.FALSE.equals(p.getKubeletDraExtendedResource().get(node.getName())))
+                return "GPU 节点 " + node.getName() + " 的 kubelet 已关闭 DRAExtendedResource";
             if (conflicting(node.getDriver()) || conflicting(node.getToolkit())) {
                 return "GPU 节点 " + node.getName() + " 同时存在宿主机与 Operator 维护证据，请先核对节点归属";
             }
@@ -67,7 +97,7 @@ public final class GpuOperatorPolicy {
         return kernelVersion != null && kernelVersion.toLowerCase(Locale.ROOT).contains("wsl");
     }
 
-    private static boolean target(GpuOperatorPreflightDTO.NodeEvidence node) {
+    public static boolean isGpuTarget(GpuOperatorPreflightDTO.NodeEvidence node) {
         return Boolean.TRUE.equals(node.getWslGpuHint()) || "REPORTED".equals(node.getDiscovery())
                 || "DISCOVERED".equals(node.getDiscovery())
                 || ("PENDING".equals(node.getDiscovery()) && (external(node.getDriver()) || external(node.getToolkit())
@@ -97,7 +127,7 @@ public final class GpuOperatorPolicy {
                 || !(driver.get("nvidiaDriverCRD") instanceof Map<?,?> cr) || !Boolean.TRUE.equals(cr.get("enabled"))
                 || values.containsKey("toolkit") || values.containsKey("devicePlugin"))
             return "仅支持 GPUCluster DRA 整卡模式";
-        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::target).toList();
+        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::isGpuTarget).toList();
         for (var node : targets) {
             if (!isWslKernel(node.getKernelVersion()) && !Boolean.TRUE.equals(node.getWslGpuHint())) continue;
             if (enabled(values, "driver") && !Boolean.TRUE.equals(node.getSkipDriver()))

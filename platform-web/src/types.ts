@@ -1234,8 +1234,13 @@ export interface K8sComponentRelease {
 
 export type GpuComponentOwnership = 'ABSENT' | 'PLATFORM' | 'EXTERNAL' | 'UNKNOWN'
 
+export type GpuCdiSupport = 'ALWAYS_ENABLED' | 'DEFAULT_ENABLED' | 'DEFAULT_DISABLED' | 'UNSUPPORTED' | 'UNKNOWN'
+
 export interface GpuOperatorPreflight {
   draAvailable: boolean
+  apiServerDraExtendedResource?: boolean | null
+  kubeletDraExtendedResource?: Record<string, boolean>
+  privilegedPodCheck?: 'PASSED' | 'DENIED' | 'UNKNOWN' | 'PENDING'
   allocationConflict: boolean
   kubernetesVersion?: string
   operatorOwnership: GpuComponentOwnership
@@ -1262,6 +1267,7 @@ export interface GpuOperatorPreflight {
     osImage?: string | null
     kernelVersion?: string | null
     runtime?: string | null
+    cdiSupport?: GpuCdiSupport
     discovery?: string | null
     product?: string | null
     resourceKeys: string[]

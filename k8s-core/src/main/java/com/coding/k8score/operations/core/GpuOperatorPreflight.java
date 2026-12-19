@@ -96,6 +96,7 @@ public class GpuOperatorPreflight {
                 && api.getResources().stream().map(r -> r.getName()).collect(java.util.stream.Collectors.toSet())
                 .containsAll(List.of("deviceclasses","resourceslices","resourceclaims")));
         checkPermissions(result);
+        GpuInstallationChecks.inspect(client, result);
         return result;
     }
 

@@ -624,7 +624,6 @@ watch(() => props.clusterId, () => {
   if (applyDialog.value.code === 'istio' || applyDialog.value.calico) applyDialog.value.visible = false
 })
 const gpuDetailsOpen = ref(false)
-const gpuBaselineConfirmed = ref(false)
 const gpuValidationOpen = ref(false)
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
@@ -634,7 +633,7 @@ const gpuApplyBlock = computed(() => {
   const values = applyDialog.value.values
   const wslBlock = gpuWslBlock(gpuRow.value.gpuPreflight?.nodes ?? [], values['driver.enabled'])
   if (wslBlock) return wslBlock
-  return gpuHelmBlock(gpuRow.value) || (!gpuBaselineConfirmed.value ? '请先核对节点镜像基线和特权运行条件' : null)
+  return gpuHelmBlock(gpuRow.value)
 })
 
 const initialHarbor = computed<K8sHarborInstall>(() => JSON.parse(applyDialog.value.initialHarbor))
@@ -736,7 +735,6 @@ function openUpgrade(row: K8sComponentStatus): void {
 
 function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDIT'): void {
   if (gpuHelmBlock(row)) return
-  gpuBaselineConfirmed.value = false
   const versions = action === 'UPGRADE' ? upgradeTargets(row) : []
   if (action === 'UPGRADE' && !versions.length) return
   const editing = action === 'EDIT'
@@ -1617,7 +1615,7 @@ function copyImage(text: string): void {
         </div>
       </div>
       <template v-if="editingGpu && gpuRow">
-        <div class="cc-section-title">集群预检</div>
+        <div class="cc-section-title">安装条件自动预检</div>
         <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
                                    :driver-enabled="applyDialog.values['driver.enabled']" />
       </template>
@@ -1747,15 +1745,6 @@ function copyImage(text: string): void {
         <IstioHttpsFields v-if="applyDialog.visible && applyDialog.code === 'istio' && fieldsOf(g).some(f => f.type === 'portRange')"
                           ref="istioHttpsFields" :current="applyDialog.istioHttpsCurrent" :options="applyDialog.gatewaySecretOptions" />
       </template>
-      <div v-if="editingGpu" class="cc-form-row">
-        <span class="cc-form-label">安装条件确认</span>
-        <div class="cc-form-control">
-          <el-checkbox v-model="gpuBaselineConfirmed">已与节点维护方核对DRAExtendedResource、驱动和 CDI 配置</el-checkbox>
-          <div class="cc-form-hint">
-            请确认命名空间允许特权组件，并核对各节点池的运行时配置。
-          </div>
-        </div>
-      </div>
       <div v-if="applyDialog.calico" class="cc-section-title">网络（Calico）</div>
       <div v-if="applyDialog.calico?.network" class="cc-form-row">
         <span class="cc-form-label">Pod CIDR</span>

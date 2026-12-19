@@ -16,9 +16,11 @@
 | 已有外部 DRA | 核实来源后记录复用。平台不覆盖外部 release 或修改其控制器 |
 | WSL2 单卡测试 | 保留 Windows 驱动和 WSL 宿主 Toolkit，在注册时跳过 Linux 驱动，使用[隔离测试工具](../../../../../../../tools/wsl-dra/README.md)。临时驱动仅为指定测试空间提供设备 |
 
-## 复用宿主机 Toolkit 时检查 CDI 路径
+## CDI 与宿主机 Toolkit
 
-GPUCluster 不负责部署 Toolkit。节点维护方需预装兼容的 NVIDIA Container Toolkit，配置支持 CDI 的容器运行时。新增工作节点流程识别 WSL 并写入跳过标签，不能代替设备驱动注册。测试前检查 /dev/dxg、宿主机生成的 CDI 设备名及 hook 路径。
+GPUCluster 不部署完整的 NVIDIA Container Toolkit。节点的容器运行时需要支持并启用 CDI。官方 DRA 驱动 v0.5.1 默认从镜像中[复制 nvidia-cdi-hook 到节点](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/v0.5.1/cmd/gpu-kubelet-plugin/main.go)，并[生成设备的 CDI 配置](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/v0.5.1/cmd/gpu-kubelet-plugin/cdi.go)。默认路径下无需单独为此预装整套 Toolkit。显式指定宿主机 hook 路径时，该文件需已存在且可执行。
+
+本项目的 WSL 临时驱动复用宿主机 Toolkit 生成的 CDI 配置。保留 Windows 驱动与 WSL 内的 Toolkit。以下检查仅用于该测试环境或主动复用宿主机 Toolkit 的节点。
 
 ```bash
 nvidia-smi
@@ -36,6 +38,13 @@ kubectl get resourceslices
 kubectl get deviceclasses
 ```
 
-只读 API 探测不能确认各组件实际的特性开关，也不能确认容器内可计算。查看节点管理中的 CUDA 验收记录，分别核对厂商矩阵与实测结果。消费卡和 WSL 的结果限于实际样本。
+## 安装条件自动预检
+
+打开管理员组件页时读取预检结果，提交和执行 Helm 前再次检查。无需勾选确认。后台 CUDA 盘点不执行以下探测。
+
+- 在已存在的 gpu-operator 命名空间中以 dryRun=All 模拟创建特权 Pod，不拉取镜像、不运行容器。命名空间尚未创建时显示待验证。明确的特权策略拒绝会阻止安装，模拟通过只代表当前探测请求获准。
+- 从 API Server 和目标 GPU 节点 kubelet 的 metrics 读取 DRAExtendedResource。每次按节点名最多读取 8 个目标节点，单次指标请求超时 2 秒。明确关闭时阻止安装。无权限、未返回指标或未探测的节点显示未验证，无需为此授予额外的节点代理权限。
+- 根据每个节点上报的 containerd 版本推断 CDI 能力。1.6 及更早的 1.x 不支持 CDI，只有目标 GPU 节点命中才阻止安装。1.7 默认关闭，2.0 至 2.3 默认开启，这两类版本均可修改配置。2.4 起移除了 enable_cdi 开关，CDI 始终开启。参见 [containerd 1.7 发布说明](https://github.com/containerd/containerd/releases/tag/v1.7.0)和[配置变更记录](https://github.com/containerd/containerd/blob/main/RELEASES.md)。
+- 运行时版本判定覆盖所有节点，独立于 kubelet 指标探测数量限制。CRI-O、预发布版本或无法识别的版本标为未知。预检不登录主机，不能确认可配置项的实际值、设备文件或宿主机 hook 是否可用。安装后查看节点管理中的 CUDA 验收记录，分别核对厂商矩阵与实测结果。消费卡和 WSL 的结果限于实际样本。
 
 [固定版本、离线渲染与镜像](v26.7.3/README.md) · [发布与验收](../../../../../../../docs/superpowers/plans/2026-12-10-nvidia-gpu-management.md)

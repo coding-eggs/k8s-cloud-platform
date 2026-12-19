@@ -1,11 +1,14 @@
 package com.coding.common.models.k8s.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Cluster observations from the GPU Operator install preflight. Null counts mean node listing failed. */
 @Data
@@ -14,6 +17,11 @@ public class GpuOperatorPreflightDTO {
     private String operatorOwnership = "UNKNOWN";
     private String kubernetesVersion;
     private boolean draAvailable;
+    /** Null or a missing node means that the feature metric was not observed. */
+    private Boolean apiServerDraExtendedResource;
+    private Map<String, Boolean> kubeletDraExtendedResource = new LinkedHashMap<>();
+    /** PASSED, DENIED, UNKNOWN, or PENDING when the namespace does not exist yet. */
+    private String privilegedPodCheck = "UNKNOWN";
     private boolean allocationConflict;
     private String releaseOwnership = "UNKNOWN";
     private List<Controller> controllers = new ArrayList<>();
@@ -62,5 +70,10 @@ public class GpuOperatorPreflightDTO {
         private String pluginImageId;
         /** WSL discovery label can attract Operator operands before the DRA driver reports a GPU. */
         private Boolean wslGpuHint;
+
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        public GpuOperatorPolicy.CdiSupport getCdiSupport() {
+            return GpuOperatorPolicy.cdiSupport(runtime);
+        }
     }
 }
