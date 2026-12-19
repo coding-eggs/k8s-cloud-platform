@@ -10,6 +10,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
 import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
+import NodeResourceSlicesPanel from '@/components/node/NodeResourceSlicesPanel.vue'
 import NodeMetricsPanel from '@/components/node/NodeMetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
@@ -340,24 +341,25 @@ watch(name, () => { if (clusterId.value) void refresh() })
 
             <main class="ov-main">
               <section v-if="node.gpu" class="info-card">
-                <h3 class="info-title">GPU 盘点</h3>
-                <el-button link type="primary" @click="activeTab = 'gpu-validation'">查看当前配置的 CUDA 验收</el-button>
+                <h3 class="info-title">GPU 概览</h3>
+                <el-button link type="primary" @click="activeTab = 'gpu-devices'">查看 GPU 设备</el-button>
+                <el-button link type="primary" @click="activeTab = 'gpu-validation'">查看 CUDA 验收结果</el-button>
                 <p>{{ gpuState(node.gpu.discovery) }} · {{ fmtDate(node.gpu.observedAt) }}</p>
                 <template v-if="node.gpu.discovery !== 'PENDING'">
                   <p>{{ node.gpu.product ?? '型号未知' }} · {{ gpuState(node.gpu.mode) }}</p>
                   <div v-for="(r, key) in node.gpu.resources" :key="key">
                     <p>{{ r.product }} · 单卡 {{ r.nominalGb ?? '—' }} GB · 驱动上报 {{ r.memoryMiB ?? '—' }} MiB</p>
-                    <code>{{ key }}</code> · 容量 {{ r.capacity ?? '—' }} / 可调度 {{ r.allocatable ?? '—' }} / 已申请 {{ r.requested ?? '—' }}
+                    <code>{{ key }}</code> · 总计 {{ r.capacity ?? '—' }} / 可分配 {{ r.allocatable ?? '—' }} / 已申请 {{ r.requested ?? '—' }}
                     <span v-if="node.gpu.mode === 'WHOLE'"> / 预估剩余 {{ r.remaining ?? '—' }} 张</span>
                   </div>
                   <p v-for="(owner, label) in { 驱动: node.gpu.driver, Toolkit: node.gpu.toolkit }" :key="label">
-                    {{ label }}维护方 · 期望 {{ gpuState(owner.expected) }} / 观测 {{ gpuState(owner.observed) }}
+                    {{ label }} 维护方 · 配置为 {{ gpuState(owner.expected) }} / 检测到 {{ gpuState(owner.observed) }}
                     <span v-if="owner.version"> · {{ owner.version }}</span>
                     <span v-if="owner.evidence">（{{ owner.evidence }}）</span>
                   </p>
-                  <p>设备显存 · {{ gpuState(node.gpu.telemetry) }}</p>
+                  <p>显存监控 · {{ gpuState(node.gpu.telemetry) }}</p>
                   <div v-for="device in node.gpu.devices" :key="device.uuid">
-                    <code>{{ device.uuid }}</code> · {{ device.workloads.join("、") || "设备级采样，未关联工作负载" }} · 总量 {{ device.totalMiB ?? '—' }} / 已用 {{ device.usedMiB ?? '—' }} / 可用 {{ device.freeMiB ?? '—' }} MiB · {{ fmtDate(device.sampledAt) }}
+                    <code>{{ device.uuid }}</code> · {{ device.workloads.join("、") || "未关联到具体工作负载" }} · 总量 {{ device.totalMiB ?? '—' }} / 已用 {{ device.usedMiB ?? '—' }} / 可用 {{ device.freeMiB ?? '—' }} MiB · {{ fmtDate(device.sampledAt) }}
                   </div>
                 </template>
                 <p v-for="reason in node.gpu.reasons" :key="reason" class="muted">{{ reason }}</p>
@@ -369,7 +371,11 @@ watch(name, () => { if (clusterId.value) void refresh() })
 
 
 
-        <el-tab-pane label="GPU 验收" name="gpu-validation">
+        <el-tab-pane label="GPU 设备" name="gpu-devices" lazy>
+          <NodeResourceSlicesPanel :slices="node.resourceSlices" />
+        </el-tab-pane>
+
+        <el-tab-pane label="CUDA 验收" name="gpu-validation">
           <GpuValidationPanel v-if="activeTab === 'gpu-validation'" :cluster-id="clusterId" :node-name="name" />
         </el-tab-pane>
 

@@ -25,10 +25,13 @@ export interface GpuSnapshot extends GpuDraft {
   mode: string
 }
 export const gpuMode: Record<string,string> = {
-  DRA: 'DRA 整卡', UNAVAILABLE: '当前无匹配供给',
+  CLASS_MISSING: '未创建 DeviceClass，请联系管理员修复',
+  CLASS_CONFLICT: '同名 DeviceClass 的管理方或配置不符，请联系管理员检查',
+  CLASS_UNKNOWN: '无法读取 DeviceClass，请检查集群连接和权限',
+  DRA: 'DRA 整卡', UNAVAILABLE: '暂无节点提供此规格',
 }
 export const gpuState: Record<string,string> = {
-  NEW: '待开通', UNMANAGED: '尚未授予额度', EFFECTIVE: '已生效', PENDING: '等待生效', ERROR: '执行异常',
+  NEW: '待开通', UNMANAGED: '尚未设置配额', EFFECTIVE: '已生效', PENDING: '等待生效', ERROR: '配额设置异常',
 }
 export function canRequest(row?: GpuOption) {
   return row != null && row.mode === 'DRA'

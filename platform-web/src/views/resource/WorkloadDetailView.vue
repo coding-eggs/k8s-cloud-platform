@@ -439,6 +439,8 @@ const contextDesc = computed(() => {
     </template>
 
     <div v-else-if="detail" class="wl-detail">
+      <el-alert v-if="detail.scaleUpBlockedReason" type="warning" :closable="false" show-icon
+        title="当前模板暂不能扩容，仍可缩容" :description="detail.scaleUpBlockedReason" />
       <!-- 左：基本信息 -->
       <aside class="col col-side">
         <section class="panel info-card">

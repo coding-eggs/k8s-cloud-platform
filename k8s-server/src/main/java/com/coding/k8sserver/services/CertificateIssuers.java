@@ -15,6 +15,8 @@ import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayInputStream;
 import java.security.cert.CertificateException;
@@ -88,6 +90,8 @@ public class CertificateIssuers {
         return issuer;
     }
 
+    // 与平台的分配、首次加入普通成员及管理员降级共享行锁。只覆盖签发资源的创建。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Issuer create(KubernetesClient client, IssuerSetup setup) {
         CertificateRules.namespace(setup.namespace());
         CertificateRules.name(setup.name());
@@ -98,6 +102,7 @@ public class CertificateIssuers {
         String bootstrap = null;
         String binding = null;
         if ("Bootstrap".equals(setup.type()) || "CA".equals(setup.type())) {
+            storage.lockForCreation(setup.clusterId(), ns);
             var ca = storage.inspect(client, setup.clusterId(), ns, targetNs == null);
             if (ca.blockedReason() != null) throw invalid(ca.blockedReason());
             if (!Objects.equals(ca.binding(), setup.caBinding())) {
@@ -270,5 +275,33 @@ public class CertificateIssuers {
 
     private static CloudPlatformException conflict(String name) {
         return new CloudPlatformException(EnumResponseType.RESOURCE_EXIST, "名称 " + name + " 已被占用，不能覆盖已有对象");
+    }
+
+    /** 只检查 cert-manager 声明，不枚举或读取命名空间中的 Secret。 */
+    void requireNoSigningKey(KubernetesClient client, String ns) {
+        CertificateRules.namespace(ns);
+        if (referencesCa(client, ns, ISSUER)
+                || (clusterResourceNamespace.equals(ns) && referencesCa(client, null, CLUSTER))
+                || referencesCa(client, ns, CERTIFICATE)) {
+            throw invalid("命名空间 " + ns + " 存在 CA 签发密钥引用。请先迁移签发者和密钥，再变更归属或开放普通成员访问。");
+        }
+    }
+
+    private boolean referencesCa(KubernetesClient client, String ns, ResourceDefinitionContext type) {
+        try {
+            var resources = client.genericKubernetesResources(type);
+            var result = ns == null ? resources.list() : resources.inNamespace(ns).list();
+            if (result == null || result.getItems() == null || (result.getMetadata() != null
+                    && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank())) {
+                throw invalid("无法完整核对 CA 签发资源，请稍后重试");
+            }
+            return result.getItems().stream().anyMatch(item ->
+                    item.get("spec", "ca", "secretName") != null || Boolean.TRUE.equals(item.get("spec", "isCA"))
+                    || (item.getMetadata() != null && item.getMetadata().getLabels() != null
+                        && item.getMetadata().getLabels().containsKey(BOOTSTRAP)));
+        } catch (KubernetesClientException ex) {
+            if (ex.getCode() == 404) return false;
+            throw invalid("无法核对 CA 签发资源，请检查集群连接和 cert-manager 访问权限");
+        }
     }
 }

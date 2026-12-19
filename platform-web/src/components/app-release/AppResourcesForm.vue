@@ -22,15 +22,16 @@ const props = defineProps<{
   replicas?: number
 }>()
 
-const minimumGpuGb = ref<number>()
 const selected = ref<ApprovedGpuSpec | null>(null)
 function selectGpu(id: string) {
   if (id) {
+    if (props.form.gpuSpecId !== id) delete props.form.gpuUpdateStrategy
     props.form.gpuSpecId = id
     props.form.gpuCards ??= 1
   } else {
     delete props.form.gpuSpecId
     delete props.form.gpuCards
+    delete props.form.gpuUpdateStrategy
   }
 }
 
@@ -78,23 +79,31 @@ const problem = computed(() => {
     <AppQuantityInput v-model="form.memoryLimit" kind="memory" :disabled="disabled" placeholder="如 512，留空不设" />
     <div v-if="problem" class="app-resf__err">{{ problem }}</div>
   </el-form-item>
-  <el-form-item label="最低单卡显存">
-    <el-input-number v-model="minimumGpuGb" class="app-resf__number" :min="0" :controls="false"
-                     :disabled="disabled" placeholder="留空不限" aria-label="最低单卡显存 GB" />
-    <span class="app-resf__unit">GB</span>
-  </el-form-item>
-  <el-form-item label="整卡 GPU 规格">
-    <GpuSpecPicker :model-value="form.gpuSpecId" :minimum-gb="minimumGpuGb ?? 0"
+  <el-form-item label="GPU 整卡规格">
+    <GpuSpecPicker :model-value="form.gpuSpecId"
                    :disabled="disabled" :tenant-id="ctx.tenantId"
                    :cluster-id="ctx.clusterId" :namespace="ctx.namespace" :pod-template="gpuPreview.template"
                    :kind="form.persistenceEnabled ? 'statefulset' : 'deployment'" :replicas="replicas ?? form.replicas ?? 1"
                    @update:model-value="selectGpu" @resolved="selected = $event" />
     <div v-if="gpuPreview.error" class="app-resf__err">{{ gpuPreview.error }}</div>
   </el-form-item>
-  <el-form-item v-if="form.gpuSpecId" label="每副本卡数">
+  <el-form-item v-if="form.gpuSpecId" label="每副本 GPU 张数">
     <el-input-number v-model="form.gpuCards" class="app-resf__number" :step="1" :disabled="disabled" />
     <span class="app-resf__unit">张</span>
     <div v-if="gpuCardsProblem(form)" class="app-resf__err">{{ gpuCardsProblem(form) }}</div>
+  </el-form-item>
+  <el-form-item v-if="form.gpuSpecId && !form.persistenceEnabled" label="GPU 更新策略">
+    <div>
+      <el-radio-group :model-value="form.gpuUpdateStrategy ?? 'RollingUpdate'" :disabled="disabled"
+                      @change="(value: string | number | boolean) => form.gpuUpdateStrategy = value === 'ReleaseFirst' ? 'ReleaseFirst' : 'RollingUpdate'">
+        <el-radio value="RollingUpdate">默认滚动更新</el-radio>
+        <el-radio value="ReleaseFirst">先释放再更新</el-radio>
+      </el-radio-group>
+      <div v-if="form.gpuUpdateStrategy === 'ReleaseFirst'" class="app-resf__err" role="alert">
+        先停止一个旧副本，释放 GPU 后再启动新副本。只有一个副本时会短暂停服。灰度版本仍需额外的 GPU 和配额。
+      </div>
+      <div v-else>单副本滚动更新需要额外的 GPU 和配额。只有一张卡时，可选择「先释放再更新」。</div>
+    </div>
   </el-form-item>
   <el-form-item label="启动命令"><StringListEditor v-model="form.command" :disabled="disabled" placeholder="一个参数，如 sh；留空则用镜像默认" /></el-form-item>
   <el-form-item label="启动参数"><StringListEditor v-model="form.args" :disabled="disabled" placeholder="一个参数，如 -c" /></el-form-item>

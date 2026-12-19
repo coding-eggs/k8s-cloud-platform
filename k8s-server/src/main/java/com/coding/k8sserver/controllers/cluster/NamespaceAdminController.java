@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.admin.AdminNamespaceKeyRequest;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
+import com.coding.k8sserver.services.CertificateAllocationGuard;
 import com.coding.k8sserver.services.K8sProvisioningService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,6 +33,20 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
 
     private final K8sProvisioningService provisioning;
+
+    private final CertificateAllocationGuard caGuard;
+
+    @PostMapping("/check-ca-storage")
+    public ResponseData<Void> checkCaStorage(@RequestBody AdminNamespaceKeyRequest req) {
+        caGuard.checkNamespace(req.getClusterId(), req.getNamespace());
+        return new ResponseData<>();
+    }
+
+    @PostMapping("/check-ca-membership")
+    public ResponseData<Void> checkCaMembership(@org.springframework.web.bind.annotation.RequestParam("tenantId") String tenantId) {
+        caGuard.checkMembership(tenantId);
+        return new ResponseData<>();
+    }
 
     @PostMapping("/uid")
     public ResponseData<String> uid(@RequestBody AdminNamespaceKeyRequest req) {

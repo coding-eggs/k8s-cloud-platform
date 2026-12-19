@@ -131,11 +131,22 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
         Resolved resolved = resolve(namespace, name);
-        return switch (resolved.kind()) {
+        WorkloadDTO result = switch (resolved.kind()) {
             case WorkloadConverter.KIND_DEPLOYMENT -> converter.revert((Deployment) resolved.object());
             case WorkloadConverter.KIND_STATEFULSET -> converter.revert((StatefulSet) resolved.object());
             default -> converter.revert((DaemonSet) resolved.object());
         };
+        if (!(resolved.object() instanceof DaemonSet)) {
+            try {
+                validateScale.accept(podSpecOf(resolved.object()));
+            } catch (CloudPlatformException denied) {
+                result.setScaleUpBlockedReason(denied.getMessage());
+            } catch (io.fabric8.kubernetes.client.KubernetesClientException unavailable) {
+                // 详情仍可读。真正扩容时必须重新校验，无法核实时由写入口拒绝。
+                result.setScaleUpBlockedReason("暂时无法核对节点角色，请刷新或检查集群连接");
+            }
+        }
+        return result;
     }
 
     @Override

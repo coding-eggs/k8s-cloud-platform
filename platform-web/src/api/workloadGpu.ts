@@ -26,6 +26,6 @@ export interface SchedulingPreview {
   notes: string[]
 }
 export const approvedGpuOptions = (scope: GpuScope) =>
-  http.post<never, { state: string; rows: ApprovedGpuSpec[] }>('/workloads/gpu-options', scope, { silent403: true })
+  http.post<never, { state: string; rows: ApprovedGpuSpec[]; warnings?: string[] }>('/workloads/gpu-options', scope, { silent403: true })
 export const gpuSchedulingPreview = (scope: GpuScope, podTemplate: PodTemplate) =>
   http.post<never, SchedulingPreview>('/workloads/gpu-preview', { ...scope, podTemplate }, { silent403: true })

@@ -9,6 +9,13 @@ import java.util.List;
 @Repository
 public interface PlatformUserTenantMapper {
 
+    /** 与集群 CA 初始化串行，锁内核对成员和角色。 */
+    @org.apache.ibatis.annotations.Select("SELECT id FROM platform_tenant WHERE id=#{tenantId} FOR UPDATE")
+    String lockTenant(@Param("tenantId") String tenantId);
+
+    @org.apache.ibatis.annotations.Select("SELECT EXISTS(SELECT 1 FROM platform_tenant_namespace WHERE tenant_id=#{tenantId})")
+    boolean hasAllocations(@Param("tenantId") String tenantId);
+
     int insert(PlatformUserTenant record);
 
     int deleteByUserAndTenant(@Param("userId") String userId, @Param("tenantId") String tenantId);

@@ -33,7 +33,7 @@ class WorkloadGpuServiceTest {
     private final GpuQuotaManagement quotas = mock();
     private final GpuValidationWorker validations = mock();
     private final TenantSchedulingGuard scheduling = mock();
-    private final WorkloadGpuService service = new WorkloadGpuService(clients,quotas,validations,scheduling);
+    private final WorkloadGpuService service = new WorkloadGpuService(clients,quotas,validations,scheduling,new GpuReadSnapshots());
     private final GpuNamespaceQuota.Query query = new GpuNamespaceQuota.Query("cluster","space");
 
     private void observe(String state) {
@@ -85,7 +85,7 @@ class WorkloadGpuServiceTest {
         var evidence = new GpuValidationView();
         evidence.setSpecId(SKU); evidence.setNodes(List.of("worker","secret-node"));
         evidence.setStatus("PENDING"); evidence.setOfficialStatus("NOT_LISTED");
-        when(validations.list("cluster",null)).thenReturn(List.of(evidence));
+        when(validations.recent("cluster")).thenReturn(List.of(evidence));
         var options = service.options("cluster","space");
         assertThat(options.rows()).singleElement().satisfies(r -> {
             assertThat(r.specId()).isEqualTo(SKU);
@@ -115,6 +115,8 @@ class WorkloadGpuServiceTest {
         var result = service.preview(body);
         verify(scheduling).enforce(eq("cluster"), any(PodSpec.class));
         assertThat(result.candidates()).isZero();
+        service.preview(body);
+        verify(pods, times(1)).list();
         assertThat(result.notes()).anyMatch(n -> n.contains("剩余额度不足"));
         spec.setNodeSelector(Map.of());
         service.validate(body,"cluster");
@@ -186,5 +188,28 @@ class WorkloadGpuServiceTest {
         assertThatThrownBy(() -> controller.gpuPreview(body)).hasMessage("denied");
         assertThatThrownBy(() -> controller.gpuOptions(body)).hasMessage("denied");
         verifyNoInteractions(gpu);
+    }
+
+    @Test void onlyReadProjectionsReuseInventoryAndNeverCacheApprovedQuotas() {
+        observe("EFFECTIVE");
+        service.options("cluster", "space");
+        service.options("cluster", "space");
+        verify(client.nodes(), times(1)).list();
+        verify(quotas, times(2)).read(eq(query), any());
+        verify(validations, never()).list(anyString(), any());
+        service.validate(workload(SKU, KEY, BigDecimal.ONE), "cluster");
+        verify(client.nodes(), times(2)).list();
+    }
+
+    @Test void changingClusterOrReplacingClientDoesNotReuseOldDirectory() {
+        observe("EFFECTIVE");
+        var snapshots = new GpuReadSnapshots();
+        var original = snapshots.catalog("cluster", client);
+        assertThat(snapshots.catalog("cluster", client)).isSameAs(original);
+        assertThat(snapshots.catalog("other", client)).isNotSameAs(original);
+        KubernetesClient replacement = mock(RETURNS_DEEP_STUBS);
+        when(replacement.nodes().list()).thenReturn(null);
+        assertThatThrownBy(() -> snapshots.catalog("cluster", replacement)).hasMessageContaining("快照不完整");
+        verify(replacement.nodes()).list();
     }
 }

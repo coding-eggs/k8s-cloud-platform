@@ -47,7 +47,7 @@ export function makeWorkerPlan(clusterId: string, clusterUid: string, workers: W
     '- `nvidia.com/gpu.deploy.driver=false`',
     '- `nvidia.com/gpu.deploy.container-toolkit=false`',
     '', '脚本不会声明节点有 GPU，也不会安装 Toolkit。若要在 WSL 中使用 GPU，请先核对 Windows 驱动及 WSL 内的 Toolkit 和容器运行时配置。绕过扩容包直接执行 `kubeadm join` 不会自动添加这些标签。',
-    '', '请为 GPU 节点配置宿主机 Toolkit 和 CDI。WSL2 扩容仅在 /dev/dxg 存在且 nvidia-smi 确认单张 NVIDIA GPU 时增加 platform.coding.com/gpu-discovery=wsl-dxg 提示，供平台 Harbor 模式的 DRA 兼容插件选点。实际容量由插件检查后上报。',
+    '', '在 WSL2 中使用 GPU 时，请配置 Toolkit 和 CDI。仅当 /dev/dxg 存在且 nvidia-smi 检测到一张 NVIDIA GPU 时，脚本才会添加 platform.coding.com/gpu-discovery=wsl-dxg 标签。使用平台 Harbor 时，DRA 兼容插件会根据该标签选择节点，检查设备后上报 GPU 数量。',
     '', '## 原控制机上的执行步骤', '',
     '1. 准备原 Linux 控制机、Kubespray checkout（含 facts.yml 和 scale.yml）、原 Ansible/PyYAML 环境及 SSH 密钥。确认新主机操作系统受该版本支持，具备 sudo、集群网络和镜像/软件源访问。保留原离线资源、SSH 跳板及 Vault 配置。',
     '2. 脚本支持静态 INI inventory 和 YAML inventory（all.hosts 与 all.children.kube_node.hosts，或顶层 kube_node.hosts）。使用独立目录解压此包，切换到原 checkout。使用原文件的实际路径执行以下预览命令。',

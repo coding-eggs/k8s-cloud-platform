@@ -25,13 +25,13 @@ class AdmissionWebhookOperationsTest {
         var api = client.admissionRegistration().v1();
         var validating = Serialization.unmarshal("""
                 metadata:
-                  name: platform-gpu-quota.ns-uid
+                  name: example-policy.ns-uid
                   ownerReferences:
                   - {apiVersion: v1, kind: Namespace, name: movie, uid: ns-uid}
-                  labels: {app.kubernetes.io/managed-by: platform-gpu-quota}
+                  labels: {app.kubernetes.io/managed-by: example-policy}
                   annotations: {note: sensitive}
                 webhooks:
-                - name: gpu.example.org
+                - name: policy.example.org
                   clientConfig:
                     url: https://example.org:20030/sensitive?key=sensitive
                     caBundle: c2Vuc2l0aXZl
@@ -41,7 +41,7 @@ class AdmissionWebhookOperationsTest {
                     apiVersions: [v1]
                     resources: [pods]
                   matchConditions:
-                  - name: gpu
+                  - name: policy
                     expression: sensitive
                 """, ValidatingWebhookConfiguration.class);
         var mutating = Serialization.unmarshal("""

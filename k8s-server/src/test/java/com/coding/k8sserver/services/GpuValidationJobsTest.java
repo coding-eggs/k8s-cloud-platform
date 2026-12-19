@@ -66,12 +66,17 @@ class GpuValidationJobsTest {
         verifyNoInteractions(client);
     }
 
-    @Test void successRequiresJointJobPodNodeImageAndComputationEvidence() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.NullSource
+    @org.junit.jupiter.params.provider.ValueSource(strings = "harbor.example/project/docker.io/nvidia/cuda")
+    void successRequiresJointJobPodNodeImageAndComputationEvidence(String mirror) {
         var r = request();
+        r.setCudaRepository(mirror);
         var job = jobs.build(r,"amd64");
         job.getMetadata().setUid("uid-a");
         job.setStatus(new JobStatusBuilder().addNewCondition().withType("Complete").withStatus("True").endCondition().build());
         String image = job.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage();
+        assertThat(image).startsWith((mirror == null ? "docker.io/nvidia/cuda" : r.getCudaRepository()) + "@sha256:");
         var p = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation").addToLabels("app.kubernetes.io/managed-by","platform-gpu-validation").addNewOwnerReference()
                 .withApiVersion("batch/v1").withName(job.getMetadata().getName()).withKind("Job").withUid("uid-a").withController(true).endOwnerReference().endMetadata()
                 .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().withPhase("Succeeded")
@@ -317,6 +322,30 @@ class GpuValidationJobsTest {
             assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("CLEANED");
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test void cleanupNeedsBothTerminalJobAndReleasedPodsToFreeSlot() throws Exception {
+        var req = request();
+        req.setJobUid("job-a");
+        var job = jobs.build(req,"amd64");
+        job.getMetadata().setUid(req.getJobUid());
+        var pod = new PodBuilder().withNewMetadata().addNewOwnerReference().withKind("Job")
+                .withUid(req.getJobUid()).withController(true).endOwnerReference().endMetadata()
+                .withNewStatus().withPhase("Running").endStatus().build();
+        String path = "/apis/batch/v1/namespaces/" + GpuValidationJobs.NAMESPACE + "/jobs/" + job.getMetadata().getName();
+        String pods = "/api/v1/namespaces/" + GpuValidationJobs.NAMESPACE + "/pods";
+        try (var api = new KubernetesApiFixture()) {
+            api.get(path,job);
+            api.get(pods,new PodListBuilder().build());
+            assertThat(jobs.released(api.client,req)).isFalse();
+            job.setStatus(new JobStatusBuilder().addNewCondition().withType("Complete").withStatus("True").endCondition().build());
+            api.get(path,job);
+            api.get(pods,new PodListBuilder().withItems(pod).build());
+            assertThat(jobs.released(api.client,req)).isFalse();
+            pod.getStatus().setPhase("Succeeded");
+            api.get(pods,new PodListBuilder().withItems(pod).build());
+            assertThat(jobs.released(api.client,req)).isTrue();
         }
     }
 }

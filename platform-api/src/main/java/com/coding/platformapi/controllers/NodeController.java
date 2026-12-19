@@ -2,6 +2,7 @@ package com.coding.platformapi.controllers;
 
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -58,10 +59,23 @@ public class NodeController {
 
     @PostMapping("/gpu-inventory")
     @Operation(summary = "节点 GPU 盘点和整卡规格目录")
-    public ResponseData<com.coding.platformapi.services.GpuCatalog> gpuInventory(@RequestParam String clusterId) {
-        var query = new NodeDTO();
-        query.setClusterId(clusterId);
-        return new ResponseData<>(com.coding.platformapi.services.GpuCatalog.from(nodeService.list(query)));
+    public ResponseData<com.coding.platformapi.services.GpuCatalog> gpuInventory(
+            @RequestParam String clusterId, @RequestParam(defaultValue = "false") boolean includeClasses) {
+        return new ResponseData<>(nodeService.gpuInventory(clusterId, includeClasses));
+    }
+
+    @PostMapping("/gpu-device-class/detail")
+    @Operation(summary = "查看整卡 DeviceClass 的实际清单和期望选择器")
+    public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
+        return new ResponseData<>(nodeService.deviceClass(query));
+    }
+
+    @PostMapping("/gpu-device-class/repair")
+    @Operation(summary = "按实时整卡规格补建缺失的 DeviceClass")
+    @Auditable(action = AuditAction.GPU_DEVICE_CLASS_REPAIR, target = "#query.specId")
+    public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        nodeService.repairDeviceClass(query);
+        return new ResponseData<>();
     }
 
     @GetMapping("/addresses")
@@ -137,8 +151,10 @@ public class NodeController {
 
     @GetMapping("/{name}/pods")
     @Operation(summary = "列出节点上的 Pod")
-    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId) {
-        return new ResponseData<>(nodeService.pods(name, clusterId));
+    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId,
+                                            @RequestParam(required = false) String namespace,
+                                            @RequestParam(required = false) String podName) {
+        return new ResponseData<>(nodeService.pods(name, clusterId, namespace, podName));
     }
 
     @GetMapping("/{name}/pods/{namespace}/{podName}/yaml")

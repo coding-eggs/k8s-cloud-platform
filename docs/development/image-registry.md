@@ -26,7 +26,7 @@
 | 常规组件、中间件、流水线基础镜像 | `--all` 读取 `IMAGES`，用 `--only` 限定上游 | 按上游分项目，按标签配置复制规则。触发后检查执行结果和目标标签。 |
 | [GPU Operator](#同步-nvidia-gpu-operator) | `--gpu-operator` 读取版本目录中的 `harbor-images.json` | 默认按上游分项目。指定 `--gpu-project` 可多加一层项目前缀，按清单校验摘要。 |
 | [Calico v3.30.3 扩容预拉](#扩容前同步-calico-v3303) | `--calico` 读取 `CALICO_WORKER_IMAGES` | 目标项目固定为 `docker.io`，校验五个镜像摘要。 |
-| [CUDA 验收 Job](#可选的-cuda-验收镜像) | 单独按 CPU 架构准备 | 不在以上批次内，保留验收 Job 引用的原始摘要。 |
+| [CUDA 验收 Job](#cuda-验收镜像) | 随 --gpu-operator 同步多架构镜像 | 验收按节点架构引用对应的镜像摘要。 |
 
 **分开执行三种模式。** `--all` 不含两个定向清单。`--gpu-operator` 与 `--calico` 互斥，均不能和 `--all`、`--only` 或管理命令混用。定向同步使用相同的镜像选择参数完成以下步骤。
 
@@ -80,8 +80,8 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 
 | 场景 | 参数 | 同步内容 |
 |---|---|---|
-| 基础镜像和所有已锁定的驱动系统 | `--gpu-operator --gpu-full` | 8 个镜像，含 Driver Manager 和 3 个 Ubuntu 驱动 |
-| 已预装宿主驱动 | `--gpu-operator` | Operator、NVIDIA DRA Driver、DCGM Exporter、NFD 共 4 个镜像 |
+| 基础镜像和所有已锁定的驱动系统 | `--gpu-operator --gpu-full` | 9 个镜像，含 Driver Manager 和 3 个 Ubuntu 驱动 |
+| 已预装宿主驱动 | `--gpu-operator` | Operator、NVIDIA DRA Driver、DCGM Exporter、NFD、CUDA 验收共 5 个镜像 |
 | 集群已有外部 NFD | 追加 `--gpu-external-nfd` | 跳过随附 NFD。若 NFD 由当前 Operator release 安装，仍需保留其镜像 |
 | 由 Operator 部署 Linux 驱动 | 追加 `--gpu-driver-os ubuntu24.04` | 增加 Driver Manager 和该系统的驱动。当前锁定 `ubuntu22.04`、`ubuntu24.04`、`ubuntu26.04`，混合节点池可重复传入 |
 | 集群设置了额外的项目路径 | 追加 `--gpu-project platform` | 仅当平台项目配置为 `platform` 时使用。默认保留按上游分项目的约定 |
@@ -120,31 +120,19 @@ skopeo login harbor.ackcp.cloud
 
 表单选「平台 Harbor」时，平台在 Helm 渲染前改写仓库前缀，涵盖 NFD 子 Chart、安装升级及卸载钩子、`ClusterPolicy` 的仓库字段。驱动版本仍是 `595.91.07`，由 Operator 根据目标系统拼接实际标签。选择「官方」或未配置平台仓库时使用原始上游。已配置的仓库缺少镜像时，节点不会自动切回上游。切源前应先核验镜像，已有集群的组件可能因修改镜像地址发生滚动更新。
 
-宿主机驱动、Linux 驱动安装时需要的 OS 软件包、独立的 CUDA 验收 Job 和用户工作负载镜像由各自的流程准备。WSL 节点跳过驱动和 Toolkit 部署后，仍需验证节点运行时和设备注册。
+宿主机驱动、Linux 驱动安装时需要的 OS 软件包和用户工作负载镜像由各自的流程准备。WSL 节点跳过驱动和 Toolkit 部署后，仍需验证节点运行时和设备注册。
 
-#### 可选的 CUDA 验收镜像
+#### CUDA 验收镜像
 
-`--gpu-full` 仅同步 Operator 整卡组件。平台自动验收 Job 使用 [GpuValidationJobs.java](../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuValidationJobs.java) 中的 `docker.io/nvidia/cuda@sha256:…`，按 CPU 架构锁定摘要。选择平台 Harbor 不会改变这个引用。若测试节点无法访问 Docker Hub，可单独将需要的架构复制到 Harbor，随后在验收节点预拉并补上原始引用。
+首次部署或从旧清单升级时，先运行上面的 `--gpu-operator --trigger`，再用同一组项目参数执行 `--verify`。脚本只补缺失镜像，已有同名标签摘要冲突时停止。内置清单锁定 `docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04` 的多架构索引。复制时保留 amd64 和 arm64 两份清单及摘要。
 
-以下示例适用于 Linux/amd64 和默认 containerd 套接字。先在已登录 Harbor 的运维机核对目标项目 `docker.io` 和标签。目标已存在且摘要匹配时跳过复制，同名标签有冲突时请停止并核对版本。
+| 当前 GPU Operator 控制器镜像来源 | 新验收 Job 的仓库 |
+|---|---|
+| 官方或外部管理 | `docker.io/nvidia/cuda` |
+| 平台 Harbor | `<Harbor 主机>/docker.io/nvidia/cuda` |
+| 平台 Harbor 指定额外项目 | `<Harbor 主机>/<项目>/docker.io/nvidia/cuda` |
 
-```bash
-digest=sha256:5645fec64549cc35930eee9d85aafd2b0006c0c3f22632be5a1d85e2604e9749
-repo=harbor.ackcp.cloud/docker.io/nvidia/cuda
-skopeo copy --preserve-digests "docker://docker.io/nvidia/cuda@$digest" \
-  "docker://$repo:12.4.1-devel-ubuntu22.04-amd64"
-```
-
-在目标节点设置相同的 `digest` 和 `repo` 后执行。预拉命令按摘要读取镜像，检查本地引用后再添加别名。
-
-```bash
-set -euo pipefail
-original="docker.io/nvidia/cuda@$digest"
-if ! sudo ctr -n k8s.io images ls -q | grep -Fx "$original"; then
-  sudo crictl --runtime-endpoint unix:///run/containerd/containerd.sock --timeout 20m pull "$repo@$digest"
-  sudo ctr -n k8s.io images tag "$repo@$digest" "$original"
-fi
-```
+[验收任务](../../k8s-server/src/main/java/com/coding/k8sserver/services/GpuValidationJobs.java)按节点架构追加 `@sha256:…`。节点需要有权从对应项目拉取镜像。每次验收固定仓库和摘要，切换镜像源后按新配置重新验收，旧任务仍按原引用核验和清理。业务 Pod 的镜像由应用或工作负载自行指定。
 
 ### 扩容前同步 Calico v3.30.3
 

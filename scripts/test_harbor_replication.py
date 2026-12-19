@@ -193,6 +193,7 @@ class GpuOperatorTest(unittest.TestCase):
                 patch('subprocess.run', side_effect=AssertionError('subprocess')):
             rows = [line.split() for line in self.run_cli('--dry-run').splitlines()]
             self.assertCountEqual([r[0] for r in rows], [
+                'docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04',
                 'nvcr.io/nvidia/gpu-operator:v26.7.3', 'nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1',
                 'nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless',
                 'registry.k8s.io/nfd/node-feature-discovery:v0.20.1'])
@@ -202,7 +203,7 @@ class GpuOperatorTest(unittest.TestCase):
             extra = self.run_cli('--dry-run', '--gpu-external-nfd',
                                  '--gpu-driver-os', 'ubuntu24.04', '--gpu-driver-os', 'ubuntu22.04',
                                  '--gpu-driver-os', 'ubuntu24.04')
-            self.assertEqual(len(extra.splitlines()), 6)
+            self.assertEqual(len(extra.splitlines()), 7)
             self.assertNotIn('/nfd/', extra)
             self.assertNotIn('container-toolkit', extra)
             self.assertIn('cloud-native/k8s-driver-manager:v0.12.1', extra)
@@ -213,7 +214,7 @@ class GpuOperatorTest(unittest.TestCase):
     def test_full_plan_matches_manifest_with_optional_external_nfd(self):
         groups = json.loads(sync.GPU_MANIFEST.read_text(encoding='utf-8'))
         expected = {ref: digest for group in groups.values() for ref, digest in group.items()}
-        self.assertEqual(8, len(expected))
+        self.assertEqual(9, len(expected))
         with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
                 patch('subprocess.run', side_effect=AssertionError('subprocess')):
             rows = [line.split() for line in self.run_cli('--gpu-full', '--dry-run').splitlines()]
@@ -274,7 +275,7 @@ class GpuOperatorTest(unittest.TestCase):
 
     def test_custom_project_keeps_upstream_in_replication_namespace(self):
         rows = [line.split() for line in self.run_cli('--dry-run', '--gpu-project', 'platform').splitlines()]
-        registry_ids = {'nvcr.io': 1, 'registry.k8s.io': 2}
+        registry_ids = {'nvcr.io': 1, 'registry.k8s.io': 2, 'docker.io': 3}
         with patch.object(sync.Harbor, 'call', return_value=None), \
                 patch.object(sync.Harbor, 'ensure_project') as project, \
                 patch.object(sync.Harbor, 'ensure_registry', side_effect=lambda u: (registry_ids[u], 'ok')), \

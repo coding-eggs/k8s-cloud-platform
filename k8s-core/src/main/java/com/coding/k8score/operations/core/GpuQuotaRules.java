@@ -11,6 +11,9 @@ public final class GpuQuotaRules {
     public static final String SPEC_LABEL = "platform.io/gpu-spec";
     private final Map<String, NodeGpuDTO.Resource> specs = new TreeMap<>();
 
+    private final Map<String, Long> allocatable = new HashMap<>();
+    public Long allocatable(String id) { return allocatable.get(id); }
+
     public static GpuQuotaRules observe(KubernetesClient client) {
         var nodes = client.nodes().list().getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
         DraInventory.populate(client,nodes);
@@ -24,6 +27,8 @@ public final class GpuQuotaRules {
             node.getGpu().getResources().forEach((key,resource) -> {
                 if (!key.startsWith(DraInventory.PREFIX)) return;
                 String id = key.substring(DraInventory.PREFIX.length());
+                if (resource.getAllocatable() != null)
+                    rules.allocatable.merge(id, resource.getAllocatable(), Math::addExact);
                 var prior = rules.specs.putIfAbsent(id,resource);
                 if (prior != null && (!Objects.equals(prior.getProduct(),resource.getProduct())
                         || !Objects.equals(prior.getDriver(),resource.getDriver())))
@@ -41,9 +46,17 @@ public final class GpuQuotaRules {
     public Set<String> ids() { return Collections.unmodifiableSet(specs.keySet()); }
     public String product(String id) { return specs.containsKey(id) ? specs.get(id).getProduct() : null; }
     public Long nominalGb(String id) { return specs.containsKey(id) ? specs.get(id).getNominalGb() : null; }
+    public Map<String, String> classIssues(KubernetesClient client) {
+        return DraInventory.classIssues(client, specs);
+    }
+
+    NodeGpuDTO.Resource requireSpec(String id) {
+        if (id == null || !specs.containsKey(id)) throw new IllegalArgumentException("未发现 DRA 整卡规格 " + id);
+        return specs.get(id);
+    }
+
     public void ensureClass(KubernetesClient client, String id) {
-        if (!specs.containsKey(id)) throw new IllegalArgumentException("未发现 DRA 整卡规格 " + id);
-        DraInventory.ensureClass(client,DraInventory.PREFIX + id,specs.get(id));
+        DraInventory.ensureClass(client, DraInventory.PREFIX + id, requireSpec(id));
     }
 
     static boolean matches(NodeDTO node, NodeSelectorTerm term) {

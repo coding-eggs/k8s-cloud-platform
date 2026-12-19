@@ -41,8 +41,8 @@ class GpuSchedulingTest {
         assertThat(result.maxFree()).isOne();
         assertThat(inspect(null).maxFree()).isNull();
         assertThat(result.candidates()).isZero();
-        assertThat(result.excluded()).containsEntry("单节点剩余卡数不足",2).containsEntry("未上报所选整卡规格",1);
-        assertThat(inspect(null).excluded()).containsEntry("单节点余量未知",2);
+        assertThat(result.excluded()).containsEntry("单台节点的空闲 GPU 不够运行一个 Pod",2).containsEntry("节点未上报所选 GPU 规格",1);
+        assertThat(inspect(null).excluded()).containsEntry("无法确认节点还有多少空闲 GPU",2);
     }
 
     @Test void selectorsAndOrTermsIntersectWithoutApplyingPreferences() {
@@ -58,7 +58,7 @@ class GpuSchedulingTest {
         desired.getSpec().setAffinity(new AffinityBuilder().withNodeAffinity(affinity).build());
         var result = inspect(Map.of());
         assertThat(result.candidates()).isOne();
-        assertThat(result.excluded()).containsEntry("不符合必需节点亲和性",1);
+        assertThat(result.excluded()).containsEntry("不满足节点亲和性的必选条件",1);
         assertThat(result.notes()).anyMatch(s -> s.contains("preferred"));
         desired.getSpec().setNodeSelector(Map.of("role","cpu"));
         assertThat(inspect(Map.of()).candidates()).isZero();
@@ -69,7 +69,7 @@ class GpuSchedulingTest {
         taint.setKey("dedicated"); taint.setValue("gpu"); taint.setEffect("NoSchedule");
         one.setTaints(List.of(taint));
         two.setUnschedulable(true);
-        assertThat(inspect(Map.of()).excluded()).containsEntry("存在未容忍的硬污点",1).containsEntry("节点已禁止调度",1);
+        assertThat(inspect(Map.of()).excluded()).containsEntry("Pod 不能容忍节点上的污点",1).containsEntry("节点已禁止调度",1);
         desired.getSpec().setTolerations(List.of(new TolerationBuilder().withOperator("Exists").withEffect("NoSchedule").build()));
         assertThat(inspect(Map.of()).candidates()).isOne();
         one.setStatus("False");

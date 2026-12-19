@@ -70,7 +70,7 @@ public class CoreV1NodeOperations {
         var node = converter.revert(client.nodes().withName(name).get());
         if (node != null) {
             NfdGpuDiscovery.complete(client, List.of(node));
-            DraInventory.populate(client, List.of(node));
+            DraInventory.populateDetail(client, node);
         }
         return node;
     }

@@ -84,6 +84,7 @@ import type {
   K8sHttpRoute,
   K8sNode,
   GpuSpec,
+  GpuDeviceClassDetail,
   GpuValidation,
   K8sPvc,
   K8sVolumeSnapshot,
@@ -875,8 +876,12 @@ export const podApi = {
 
 /** Node /nodes（集群级，admin；无 create/delete，节点专属动作走独立端点） */
 export const nodeApi = {
-  inventory: (clusterId: string) =>
-    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[] }>('/nodes/gpu-inventory', null, { params: { clusterId } }),
+  inventory: (clusterId: string, includeClasses = false) =>
+    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[] }>('/nodes/gpu-inventory', null, { params: { clusterId, includeClasses } }),
+  gpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, GpuDeviceClassDetail>('/nodes/gpu-device-class/detail', { clusterId, specId }),
+  repairGpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, void>('/nodes/gpu-device-class/repair', { clusterId, specId }),
   list: (ctx: { clusterId: string; labelSelector?: string }) =>
     http.post<never, K8sNode[]>('/nodes/list', ctx),
   /**
@@ -900,8 +905,8 @@ export const nodeApi = {
     http.post<never, NodeDrainPreview>('/nodes/drain-preview', payload),
   drain: (payload: { clusterId: string; name: string; force?: boolean; deleteEmptyDir?: boolean }) =>
     http.post<never, NodeDrainResult>('/nodes/drain', payload),
-  pods: (name: string, clusterId: string) =>
-    http.get<never, K8sPod[]>(`/nodes/${encodeURIComponent(name)}/pods`, { params: { clusterId } }),
+  pods: (name: string, clusterId: string, target?: { namespace: string; podName: string }) =>
+    http.get<never, K8sPod[]>(`/nodes/${encodeURIComponent(name)}/pods`, { params: { clusterId, ...target } }),
   /** 单节点 Pod 统计（requests / limits 合计 + 状态分桶） */
   podStat: (name: string, clusterId: string) =>
     http.get<never, NodePodStat>(`/nodes/${encodeURIComponent(name)}/podstat`, { params: { clusterId } }),

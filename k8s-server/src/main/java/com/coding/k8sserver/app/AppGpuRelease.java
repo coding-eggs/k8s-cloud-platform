@@ -2,6 +2,8 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8score.operations.core.GpuQuotaRules;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import io.fabric8.kubernetes.api.model.Container;
 import com.coding.k8sserver.kube.ManifestApplier;
 import com.coding.k8sserver.services.GpuQuotaManagement;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
@@ -15,6 +17,7 @@ import java.util.*;
 public class AppGpuRelease {
     private static final KubernetesSerialization K8S = new KubernetesSerialization();
     private final GpuQuotaManagement quotas;
+    private final KubernetesClientFactory clients;
 
     View quota(String cluster, String namespace) { return quotas.read(new Query(cluster, namespace)); }
 
@@ -56,6 +59,8 @@ public class AppGpuRelease {
             int cards = cards(template, row.resourceKey());
             int replicas = spec.get("replicas") instanceof Number n ? n.intValue()
                     : hpaMinimum.getOrDefault(ns + "/" + name, 1);
+            if ("Deployment".equals(obj.getKind()) && !spec.containsKey("strategy"))
+                checkDefaultRollout(cluster, ns, name, template, row, cards, replicas);
             long sum = needs.merge(new Scope(ns, specId), (long) cards * replicas, Math::addExact);
             if (sum > row.hard())
                 throw new IllegalArgumentException(name + " 的 GPU 规格 " + specId + " 获批上限为 "
@@ -63,9 +68,47 @@ public class AppGpuRelease {
         }
     }
 
+    // The default Deployment strategy rounds 25% unavailable down to zero for 1–3 replicas.
+    // Only reject a confirmed replacement. Creation, scale-only changes and retries of the same
+    // template must remain possible even when the previous replica uses the full allowance.
+    private void checkDefaultRollout(String cluster, String ns, String name, PodTemplateSpec next,
+                                     Row row, int cards, int replicas) {
+        if (replicas < 1 || replicas > 3 || row.used() == null || row.used() == 0) return;
+        boolean quotaShort = row.remaining() < cards;
+        boolean supplyShort = row.allocatable() != null && row.allocatable() < (long) cards * (replicas + 1);
+        if (!quotaShort && !supplyShort) return;
+        var live = clients.getAdminClient(cluster).apps().deployments().inNamespace(ns).withName(name).get();
+        if (live == null || live.getSpec() == null || live.getStatus() == null
+                || !Objects.equals(live.getSpec().getReplicas(), replicas)
+                || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) return;
+        var prior = live.getSpec().getTemplate();
+        if (prior == null || prior.getMetadata() == null
+                || !row.specId().equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) return;
+        Container oldApp = appContainer(prior);
+        Container newApp = appContainer(next);
+        if (oldApp == null || newApp == null) return;
+        boolean changed = !Objects.equals(oldApp.getImage(), newApp.getImage())
+                || !Objects.equals(oldApp.getCommand(), newApp.getCommand())
+                || !Objects.equals(oldApp.getArgs(), newApp.getArgs())
+                || !Objects.equals(prior.getMetadata().getAnnotations().get("platform.coding/config-hash"),
+                                   next.getMetadata().getAnnotations().get("platform.coding/config-hash"));
+        if (!changed) return;
+        // A larger replacement can fit after each release, so compare supply to the actual old footprint.
+        var oldLimit = oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
+        if (oldLimit == null) return;
+        if (!quotaShort && row.allocatable() >= (long) oldLimit.getNumericalAmount().intValueExact() * replicas + cards) return;
+        throw new IllegalArgumentException(name + " 默认滚动更新需先启动新副本，" + row.specId()
+                + (quotaShort ? " 剩余配额不足" : " 集群整卡总量不足") + "。请预留 " + cards
+                + " 张卡及对应额度，或确认允许中断后选择「先释放再更新」。");
+    }
+
+    private static Container appContainer(PodTemplateSpec template) {
+        return template.getSpec().getContainers().stream().filter(c -> "app".equals(c.getName())).findFirst().orElse(null);
+    }
+
     static int cards(PodTemplateSpec template, String key) {
-        var main = template.getSpec().getContainers().stream().filter(c -> "app".equals(c.getName())).findFirst();
-        var res = main.map(c -> c.getResources()).orElse(null);
+        var main = appContainer(template);
+        var res = main == null ? null : main.getResources();
         var limit = res == null ? null : res.getLimits().get(key);
         var request = res == null ? null : res.getRequests().get(key);
         if (limit != null) {

@@ -42,7 +42,7 @@ class CertificateIssuersTest {
     private final PlatformTenantMapper tenants = mock();
     private final PlatformUserTenantMapper members = mock();
     private final CertificateIssuers issuers = new CertificateIssuers(
-            new CertificateCaStorage(allocations, tenants, members), "pki");
+            new CertificateCaStorage(allocations, tenants, members, mock(com.coding.data.mapper.k8s.K8sClusterMapper.class)), "pki");
     private KubernetesApiFixture api;
 
     @BeforeEach void setUp() throws IOException { api = new KubernetesApiFixture(); }
@@ -349,5 +349,41 @@ class CertificateIssuersTest {
     private static Map<String, ?> secret(String name) {
         return Map.of("kind", "Secret", "apiVersion", "v1", "metadata", Map.of("name", name),
                 "data", Map.of("tls.key", "invalid-secret-data", "tls.crt", "invalid-secret-data"));
+    }
+
+    @Test
+    void protectLocalAndClusterSigningKeysWithoutReadingSecretData() {
+        var ca = Map.of("ca", Map.of("secretName", "key"));
+        api.get(LOCAL, list("Issuer", issuer("Issuer", "local", ca, "False", "pending", 1)));
+        assertThatThrownBy(() -> issuers.requireNoSigningKey(api.client, "app")).hasMessageContaining("迁移");
+        api.get(HELPERS, list("Issuer"));
+        api.get(GLOBAL, list("ClusterIssuer", issuer("ClusterIssuer", "root", ca, "True", "ok", 1)));
+        assertThatThrownBy(() -> issuers.requireNoSigningKey(api.client, "pki")).hasMessageContaining("迁移");
+        api.get(LOCAL, list("Issuer"));
+        api.get(API + "namespaces/app/certificates", list("Certificate",
+                Map.of("spec", Map.of("isCA", false))));
+        issuers.requireNoSigningKey(api.client, "app");
+        api.get(GLOBAL, list("ClusterIssuer"));
+        api.get(ROOTS, list("Certificate", Map.of("spec", Map.of("isCA", true))));
+        assertThatThrownBy(() -> issuers.requireNoSigningKey(api.client, "pki")).hasMessageContaining("迁移");
+    }
+
+    @Test
+    void membershipChecksOnlyConfiguredCaSpaceAndRejectsUnverifiableResources() {
+        var clients = mock(com.coding.k8score.factory.KubernetesClientFactory.class);
+        var guard = new CertificateAllocationGuard(issuers, allocations, clients);
+        var user = new PlatformTenantNamespace();
+        user.setClusterId("other");
+        user.setNamespace("app");
+        var pki = new PlatformTenantNamespace();
+        pki.setClusterId("c");
+        pki.setNamespace("pki");
+        when(allocations.listByTenant("t")).thenReturn(List.of(user, pki));
+        when(clients.getAdminClient("c")).thenReturn(api.client);
+        api.forbid(GLOBAL);
+        assertThatThrownBy(() -> guard.checkMembership("t")).hasMessageContaining("无法核对");
+        org.mockito.Mockito.verify(clients, org.mockito.Mockito.never()).getAdminClient("other");
+        api.absent(GLOBAL);
+        guard.checkMembership("t");
     }
 }

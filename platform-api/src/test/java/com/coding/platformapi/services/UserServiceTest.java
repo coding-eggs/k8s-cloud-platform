@@ -32,7 +32,8 @@ class UserServiceTest {
     com.coding.data.mapper.auth.PlatformUserTenantRoleMapper utrMapper =
             mock(com.coding.data.mapper.auth.PlatformUserTenantRoleMapper.class);
     com.coding.common.security.AuthContext auth = mock(com.coding.common.security.AuthContext.class);
-    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth);
+    private final com.coding.platformapi.k8s.K8sLifecycleClient adminClient = mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
+    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient);
 
     private PlatformUser user(String id, String username, int status) {
         var u = new PlatformUser();
@@ -236,5 +237,17 @@ class UserServiceTest {
         r.setUsername(n);
         r.setPassword("secret");
         return r;
+    }
+
+    @Test void lastAdminRoleCannotBeRemovedWhileMemberRetainsCaNamespaceAccess() {
+        var role = platformRole("r");
+        role.setCode("admin");
+        when(roleMapper.selectByPrimaryKey("r")).thenReturn(role);
+        when(utMapper.selectTenantIdsByUser("u")).thenReturn(java.util.List.of("t"));
+        when(utMapper.hasAllocations("t")).thenReturn(true);
+        when(urMapper.deleteByUserAndRole("u","r")).thenReturn(1);
+        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
+        assertThatThrownBy(() -> svc.revokePlatformRole("u","r")).hasMessage("CA");
+        verify(utMapper).lockTenant("t");
     }
 }

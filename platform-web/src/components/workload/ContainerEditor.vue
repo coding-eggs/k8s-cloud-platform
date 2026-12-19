@@ -136,11 +136,11 @@ defineExpose({ isValid })
           </el-select>
         </div>
         <div v-if="latestHint" class="d2-hint">镜像 tag 为 :latest 且未设置 imagePullPolicy，将默认按 Always 拉取</div>
-        <div class="ce-row">
+        <div class="ce-row ce-row--list">
           <span class="ce-label">Command <FieldHelp tip="覆盖镜像默认的启动命令。可执行文件和选项分别添加，例如 /bin/bash 和 -ec。" /></span>
           <StringListEditor v-model="command" placeholder="如 /bin/bash 或 -ec" style="flex: 1 1 260px; min-width: 0" />
         </div>
-        <div class="ce-row">
+        <div class="ce-row ce-row--list">
           <span class="ce-label">Args <FieldHelp tip="传给启动命令的参数。使用 shell 的 -c 选项时，整段脚本放在同一项中。" /></span>
           <StringListEditor v-model="args" placeholder="单个参数或完整的多行脚本" style="flex: 1 1 260px; min-width: 0" />
         </div>
@@ -197,6 +197,8 @@ defineExpose({ isValid })
 <style scoped>
 .container-editor { width: 100% }
 .ce-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap }
+.ce-row--list { align-items: flex-start }
+.ce-row--list .ce-label { line-height: 32px }
 .ce-label { width: 150px; flex-shrink: 0; font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap }
 .d2-hint { margin: -4px 0 8px; padding-left: 158px; font-size: 12px; color: var(--el-color-warning) }
 

@@ -1,6 +1,7 @@
 package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.DraView;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Quantity;
@@ -13,11 +14,10 @@ import java.util.*;
 public final class DraInventory {
     public static final String PREFIX = com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX;
     static final String NVIDIA = "gpu.nvidia.com";
-    static final String WSL = "wsl.gpu.ackcp.cloud";
     private static final String MANAGER = "platform-gpu";
     private DraInventory() {}
 
-    private static CustomResourceDefinitionContext api(String kind, String plural) {
+    static CustomResourceDefinitionContext api(String kind, String plural) {
         return new CustomResourceDefinitionContext.Builder().withGroup("resource.k8s.io").withVersion("v1")
                 .withKind(kind).withPlural(plural).withScope("Cluster").build();
     }
@@ -35,6 +35,31 @@ public final class DraInventory {
         }
     }
 
+    /** 单节点读取复用同一份 ResourceSlice，避免节点详情和设备表各做一次全群查询。 */
+    public static void populateDetail(KubernetesClient client, NodeDTO node) {
+        var items = new ArrayList<DraView.Slice>();
+        String state = "READY";
+        try {
+            var result = client.genericKubernetesResources(api("ResourceSlice","resourceslices")).list();
+            if (result == null || result.getItems() == null || result.getMetadata() != null
+                    && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) {
+                state = "INCOMPLETE";
+            } else {
+                merge(List.of(node), result.getItems(), items);
+                items.sort(Comparator.comparing(DraView.Slice::pool).thenComparing(DraView.Slice::name));
+            }
+        } catch (KubernetesClientException e) {
+            state = switch (e.getCode()) {
+                case 403 -> "FORBIDDEN";
+                case 404 -> "UNSUPPORTED";
+                default -> "UNKNOWN";
+            };
+        }
+        if (!"READY".equals(state) && node.getGpu() != null)
+            node.getGpu().getReasons().add("无法完整读取 resource.k8s.io/v1 ResourceSlice");
+        node.setResourceSlices(new DraView.Slices(state, items));
+    }
+
     private static Map<?,?> map(Object value) {
         return value instanceof Map<?,?> m ? m : Map.of();
     }
@@ -44,15 +69,19 @@ public final class DraInventory {
     }
 
     private record Pool(String driver, String name) {}
-    private record Generation(long id, int count, List<Map<?,?>> slices) {}
+    private record Generation(long id, int count, List<GenericKubernetesResource> slices) {}
 
     static void merge(List<NodeDTO> nodes, List<GenericKubernetesResource> slices) {
+        merge(nodes, slices, null);
+    }
+
+    private static void merge(List<NodeDTO> nodes, List<GenericKubernetesResource> slices, List<DraView.Slice> detail) {
         Map<String,NodeDTO> byName = new HashMap<>();
         nodes.forEach(n -> byName.put(n.getName(),n));
         var pools = new HashMap<Pool,Generation>();
         for (var slice : slices) {
             var spec = map(slice.getAdditionalProperties().get("spec"));
-            if (!(spec.get("driver") instanceof String driver) || !(NVIDIA.equals(driver) || WSL.equals(driver))) continue;
+            if (!(spec.get("driver") instanceof String driver) || !NVIDIA.equals(driver)) continue;
             var pool = map(spec.get("pool"));
             if (!(pool.get("name") instanceof String name) || !(pool.get("generation") instanceof Number gen)
                     || !(pool.get("resourceSliceCount") instanceof Number size)) continue;
@@ -63,40 +92,62 @@ public final class DraInventory {
                 pools.put(key,current);
             }
             if (current.id == gen.longValue() && slice.getMetadata().getDeletionTimestamp() == null)
-                current.slices.add(spec);
+                current.slices.add(slice);
         }
         for (var entry : pools.entrySet()) {
             var generation = entry.getValue();
-            if (generation.slices.size() != generation.count) continue;
+            boolean complete = generation.slices.size() == generation.count;
+            if (!complete && detail == null) continue;
             var seen = new HashSet<String>();
-            for (var spec : generation.slices) {
+            for (var slice : generation.slices) {
+                var spec = map(slice.getAdditionalProperties().get("spec"));
                 var node = byName.get(spec.get("nodeName"));
-                if (node == null || !(spec.get("devices") instanceof List<?> devices)) continue;
+                if (node == null) continue;
+                var devices = spec.get("devices") instanceof List<?> list ? list : List.of();
+                var rows = detail == null ? null : new ArrayList<DraView.Device>();
+                String driver = entry.getKey().driver;
                 for (var value : devices) {
                     var device = map(value);
-                    if (device.get("name") instanceof String name && seen.add(name))
-                        observe(node,entry.getKey().driver,device);
+                    if (!(device.get("name") instanceof String name) || !seen.add(name)) continue;
+                    var state = complete ? observe(node, driver, device) : "INCOMPLETE";
+                    if (rows != null) {
+                        var attrs = map(device.get("attributes"));
+                        rows.add(new DraView.Device(name, stringAttribute(attrs, driver, "type"),
+                                stringAttribute(attrs, driver, "productName"), stringAttribute(attrs, driver, "uuid"),
+                                Objects.toString(map(attribute(map(device.get("capacity")),driver,"memory")).get("value"), null), state));
+                    }
                 }
+                if (detail != null) detail.add(new DraView.Slice(slice.getMetadata().getName(), driver, entry.getKey().name,
+                        generation.id, generation.slices.size(), generation.count, rows));
             }
         }
     }
 
-    private static void observe(NodeDTO node, String driver, Map<?,?> device) {
+    private static String stringAttribute(Map<?,?> attrs, String driver, String key) {
+        return map(attribute(attrs, driver, key)).get("string") instanceof String value ? value : null;
+    }
+
+    private static String observe(NodeDTO node, String driver, Map<?,?> device) {
         var attrs = map(device.get("attributes"));
         var type = map(attribute(attrs,driver,"type")).get("string");
-        if (NVIDIA.equals(driver) && !"gpu".equals(type)) return;
-        if (Boolean.TRUE.equals(device.get("allowMultipleAllocations")) || device.containsKey("consumesCounters")) return;
+        if (!"gpu".equals(type)) return "EXCLUDED";
+        if (Boolean.TRUE.equals(device.get("allowMultipleAllocations")) || device.containsKey("consumesCounters")) return "EXCLUDED";
         var productValue = map(attribute(attrs,driver,"productName")).get("string");
-        if (!(productValue instanceof String product) || !product.matches("[A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,126}")) return;
+        if (!(productValue instanceof String product) || !product.matches("[A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,126}")) return "EXCLUDED";
         var memory = map(attribute(map(device.get("capacity")),driver,"memory")).get("value");
-        if (!(memory instanceof String amount)) return;
-        long bytes = new Quantity(amount).getNumericalAmount().longValueExact();
-        if (bytes <= 0) return;
+        if (!(memory instanceof String amount)) return "EXCLUDED";
+        long bytes;
+        try {
+            bytes = new Quantity(amount).getNumericalAmount().longValueExact();
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            return "EXCLUDED";
+        }
+        if (bytes <= 0) return "EXCLUDED";
         long gb = 1 + (bytes - 1) / (1L << 30);
         String slug = product.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","-").replaceAll("-+$","");
-        String id = (WSL.equals(driver) ? "wsl-" : "") + slug;
+        String id = slug;
         if (!id.endsWith("-" + gb + "gb")) id += "-" + gb + "gb";
-        if (id.length() > 63) return;
+        if (id.length() > 63) return "EXCLUDED";
         var gpu = node.getGpu();
         if (gpu == null) {
             gpu = new NodeGpuDTO();
@@ -127,18 +178,62 @@ public final class DraInventory {
         boolean blocked = device.get("taints") instanceof List<?> ts && ts.stream()
                 .anyMatch(t -> !"PreferNoSchedule".equals(map(t).get("effect")));
         r.setAllocatable(Objects.requireNonNullElse(r.getAllocatable(),0L)+(blocked?0:1));
+        return blocked ? "TAINTED" : "WHOLE";
     }
 
     static String expression(NodeGpuDTO.Resource r) {
         String driver = r.getDriver();
-        if (!NVIDIA.equals(driver) && !WSL.equals(driver)) throw new IllegalArgumentException("未知 DRA 驱动");
+        if (!NVIDIA.equals(driver)) throw new IllegalArgumentException("未知 DRA 驱动");
         String attrs = "device.attributes['" + driver + "']";
         String memory = "device.capacity['" + driver + "'].memory";
         return "device.driver == '" + driver + "'"
-                + (NVIDIA.equals(driver) ? " && " + attrs + ".type == 'gpu'" : "")
+                + " && " + attrs + ".type == 'gpu'"
                 + " && " + attrs + ".productName == '" + r.getProduct() + "'"
                 + " && " + memory + ".compareTo(quantity('" + (r.getNominalGb()-1) + "Gi')) > 0"
                 + " && " + memory + ".compareTo(quantity('" + r.getNominalGb() + "Gi')) <= 0";
+    }
+
+    public static final class ClassConflict extends IllegalStateException {
+        public ClassConflict(String id) { super("已有同名 DeviceClass 与平台规格冲突 " + id); }
+    }
+
+    static boolean matchesClass(GenericKubernetesResource current, NodeGpuDTO.Resource resource) {
+        if (current == null || current.getMetadata() == null || current.getMetadata().getDeletionTimestamp() != null
+                || !MANAGER.equals(current.getMetadata().getLabels().get("app.kubernetes.io/managed-by"))) return false;
+        return desiredClass(current.getMetadata().getName(), resource).get("spec").equals(current.get("spec"));
+    }
+
+    /** One read per snapshot. An absent class is normal before the first grant. */
+    static Map<String, String> classIssues(KubernetesClient client, Map<String, NodeGpuDTO.Resource> specs) {
+        if (specs.isEmpty()) return Map.of();
+        var result = new HashMap<String, String>();
+        try {
+            var list = client.genericKubernetesResources(api("DeviceClass", "deviceclasses")).list();
+            if (list == null || list.getItems() == null || list.getMetadata() != null
+                    && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
+                specs.keySet().forEach(id -> result.put(id, "CLASS_UNKNOWN"));
+                return result;
+            }
+            specs.keySet().forEach(id -> result.put(id, "CLASS_MISSING"));
+            for (var item : list.getItems()) {
+                var id = item.getMetadata().getName();
+                var resource = specs.get(id);
+                if (resource == null) continue;
+                if (matchesClass(item, resource)) result.remove(id);
+                else result.put(id, "CLASS_CONFLICT");
+            }
+        } catch (KubernetesClientException unavailable) {
+            specs.keySet().forEach(id -> result.put(id, "CLASS_UNKNOWN"));
+        }
+        return result;
+    }
+
+    static GenericKubernetesResource desiredClass(String id, NodeGpuDTO.Resource resource) {
+        var selectors = List.of(Map.of("cel", Map.of("expression", expression(resource))));
+        return new io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder()
+                .withApiVersion("resource.k8s.io/v1").withKind("DeviceClass")
+                .withNewMetadata().withName(id).addToLabels("app.kubernetes.io/managed-by",MANAGER).endMetadata()
+                .addToAdditionalProperties("spec", Map.of("selectors", selectors)).build();
     }
 
     public static void ensureClass(KubernetesClient client, String key, NodeGpuDTO.Resource resource) {
@@ -146,12 +241,8 @@ public final class DraInventory {
         String id = key.substring(PREFIX.length());
         var classes = client.genericKubernetesResources(api("DeviceClass","deviceclasses"));
         var current = classes.withName(id).get();
-        var selectors = List.of(Map.of("cel", Map.of("expression",expression(resource))));
         if (current == null) {
-            var desired = new io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder()
-                    .withApiVersion("resource.k8s.io/v1").withKind("DeviceClass")
-                    .withNewMetadata().withName(id).addToLabels("app.kubernetes.io/managed-by",MANAGER).endMetadata()
-                    .addToAdditionalProperties("spec", Map.of("selectors",selectors)).build();
+            var desired = desiredClass(id, resource);
             try {
                 classes.resource(desired).create();
                 return;
@@ -160,9 +251,6 @@ public final class DraInventory {
                 current = classes.withName(id).get();
             }
         }
-        if (current == null || current.getMetadata().getDeletionTimestamp()!=null
-                || !MANAGER.equals(current.getMetadata().getLabels().get("app.kubernetes.io/managed-by"))
-                || !Map.of("selectors",selectors).equals(current.getAdditionalProperties().get("spec")))
-            throw new IllegalStateException("已有同名 DeviceClass 与平台规格冲突 " + id);
+        if (!matchesClass(current, resource)) throw new ClassConflict(id);
     }
 }

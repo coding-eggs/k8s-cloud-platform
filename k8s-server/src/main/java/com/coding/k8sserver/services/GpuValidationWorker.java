@@ -65,7 +65,15 @@ public class GpuValidationWorker {
             return records.history(cluster,key).stream()
                     .map(r -> view(JSON.readValue(r.getGroupJson(), Group.class), r)).toList();
         }
-        var groups = inventory.current(cluster, clients.getAdminClient(cluster));
+        return latestViews(cluster, inventory.current(cluster, clients.getAdminClient(cluster)));
+    }
+
+    /** A cold/expired snapshot means unknown evidence. Never initiate a scan on behalf of a tenant. */
+    List<GpuValidationView> recent(String cluster) {
+        return latestViews(cluster, inventory.recent(cluster, clients.getAdminClient(cluster)));
+    }
+
+    private List<GpuValidationView> latestViews(String cluster, List<Group> groups) {
         if (groups.isEmpty()) return List.of();
         var latest = records.latestForCluster(cluster).stream().collect(Collectors.toMap(GpuValidationRun::getGroupKey, Function.identity()));
         return groups.stream().map(g -> view(g, latest.get(g.groupKey()))).toList();
@@ -79,7 +87,7 @@ public class GpuValidationWorker {
     public GpuValidationView retest(String cluster, String key) {
         var groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
         Group group = groups.get(key);
-        if (group == null) throw invalid("节点池配置已变更，请刷新当前配置");
+        if (group == null) throw invalid("GPU 配置已变化，请刷新验收列表");
         var row = tx.execute(ignored -> {
             requireCluster(cluster);
             return prepare(cluster, group, true);
@@ -91,15 +99,28 @@ public class GpuValidationWorker {
         var client = clients.getAdminClient(cluster);
         var groups = indexed(inventory.current(cluster, client));
         // Recover and archive previous attempts even after their configuration has left the inventory.
+        var released = new HashSet<String>();
         for (var old : records.work(cluster)) {
             tx.executeWithoutResult(ignored -> advance(client, old.getId(), groups));
+            // A failed DELETE must not reserve a GPU after the Job and all its Pods are terminal.
+            // Check outside the cluster lock. New attempts always have distinct IDs.
+            if (old.isCleanupPending() && old.getJobUid() != null) {
+                var req = JSON.readValue(old.getRequestJson(), GpuValidationJobDTO.class);
+                req.setJobUid(old.getJobUid());
+                try {
+                    if (jobs.released(client, req)) released.add(old.getId());
+                } catch (KubernetesClientException unavailable) {
+                    log.warn("暂时无法确认验收任务 {} 已释放，保留执行槽", old.getId(), unavailable);
+                }
+            }
         }
         if (groups.isEmpty()) return;
 
         // At most one GPU Job per cluster. Commit its stable identity and exact selection before any API write.
         var selected = tx.execute(ignored -> {
             requireCluster(cluster);
-            boolean occupied = !records.work(cluster).isEmpty();
+            boolean occupied = records.work(cluster).stream()
+                    .anyMatch(row -> !row.isCleanupPending() || !released.contains(row.getId()));
             String claim = null;
             for (var group : groups.values()) {
                 var row = prepare(cluster, group, false);
@@ -155,6 +176,7 @@ public class GpuValidationWorker {
         req.setNodeSelector(group.selector());
         req.setExpectedProduct(group.product());
         req.setResourceKey(group.resourceKey());
+        req.setCudaRepository(group.baseline().get("cudaRepository"));
         req.setRuntimeClassName(group.baseline().get("runtimeClassName"));
         String gb = group.baseline().get("nominalGb");
         if (gb != null && !gb.isBlank()) req.setExpectedMemoryGb(Long.valueOf(gb));
@@ -162,7 +184,7 @@ public class GpuValidationWorker {
         row.setRepresentative(group.representative());
         row.setRequestJson(JSON.writeValueAsString(req));
         row.setStatus("RUNNING");
-        row.setMessage("已选择代表节点，等待调度验收 Job");
+        row.setMessage("已选定测试节点，等待调度验收任务。");
         records.save(row);
         return row.getId();
     }
@@ -205,11 +227,15 @@ public class GpuValidationWorker {
                 return;
             }
             if (group.blockedReason() != null || !Objects.equals(group.representative(), req.getNodeName())) {
-                finish(row, result, "WAITING", "代表节点不再可用，等待重新选点");
+                finish(row, result, "WAITING", "原测试节点已不可用，正在重新选择节点。");
                 return;
             }
             try {
                 result = jobs.ensure(client, req);
+            } catch (com.coding.k8score.operations.core.DraInventory.ClassConflict conflict) {
+                // ensureClass runs before any Job write. This conflict cannot recover by polling the Job.
+                finish(row, null, "BLOCKED", conflict.getMessage());
+                return;
             } catch (KubernetesClientException denied) {
                 if (Set.of(400,401,403,422).contains(denied.getCode())
                         && "ABSENT".equals(jobs.observe(client, req).getStatus())) {
@@ -230,7 +256,7 @@ public class GpuValidationWorker {
                         && has(result.getGpuUuid()) && has(result.getComputation()) && has(row.getJobUid())
                         && has(result.getImageDigest()) && has(result.getProduct())
                         && sameDriver(group.baseline().get("driverVersion"), result.getDriverVersion());
-                finish(row, result, verified ? "PASSED" : "BLOCKED", verified ? result.getReason() : "代表节点配置变化或计算证据不完整");
+                finish(row, result, verified ? "PASSED" : "BLOCKED", verified ? result.getReason() : "测试节点的配置发生变化，或缺少完整的计算结果。");
             }
             case "FAILED", "BLOCKED" -> finish(row, result, result.getStatus(), result.getReason());
             case "WAITING_GPU" -> finish(row, result, "WAITING", result.getReason());
@@ -246,7 +272,7 @@ public class GpuValidationWorker {
     private void finish(GpuValidationRun row, Result result, String status, String message) {
         if ("WAITING".equals(status) && row.getRaceRetries() >= MAX_RACE_RETRIES) {
             status = "BLOCKED";
-            message = "多次选点后资源或节点状态发生变化，可在容量稳定后重新验收";
+            message = "多次选择测试节点时，节点状态或空闲 GPU 数量发生变化。请稍后重新验收。";
         }
         row.setStatus(status);
         row.setMessage(limit(message, 1000));
@@ -308,7 +334,7 @@ public class GpuValidationWorker {
         if (row == null || pending(row)) {
             view.setStatus(g.blockedReason() != null ? "BLOCKED" : g.representative() == null ? "WAITING" : "PENDING");
             view.setMessage(g.blockedReason() != null ? g.blockedReason()
-                    : g.representative() == null ? "等待空闲 GPU" : "等待后台执行 CUDA 验收");
+                    : g.representative() == null ? "等待空闲 GPU" : "等待验收");
         }
         return view;
     }

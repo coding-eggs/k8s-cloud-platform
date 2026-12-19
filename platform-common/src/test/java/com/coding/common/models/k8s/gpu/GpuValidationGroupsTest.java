@@ -162,4 +162,20 @@ class GpuValidationGroupsTest {
         assertThat(group.officialSource()).contains("/26.7/");
         assertThat(group.representative()).isEqualTo("rtx");
     }
+
+    @Test void validationImageTracksThePlatformReleaseIncludingItsProject() {
+        var nodes = List.of(node("gpu1"));
+        var preflight = probe(nodes);
+        var controller = preflight.getControllers().getFirst();
+        var upstream = GpuValidationGroups.build("c", nodes, preflight).getFirst();
+        assertThat(upstream.baseline()).doesNotContainKey("cudaRepository");
+        controller.setImage("harbor.example:8443/project/nvcr.io/nvidia/gpu-operator:v26.7.3");
+        var mirrored = GpuValidationGroups.build("c", nodes, preflight).getFirst();
+        assertThat(mirrored.baseline()).containsEntry("cudaRepository","harbor.example:8443/project/docker.io/nvidia/cuda");
+        assertThat(mirrored.groupKey()).isNotEqualTo(upstream.groupKey());
+        controller.setImage("harbor.example/nvcr.io/nvidia/gpu-operator@sha256:1234");
+        assertThat(GpuValidationGroups.cudaMirror(preflight)).isEqualTo("harbor.example/docker.io/nvidia/cuda");
+        controller.setOwnership("EXTERNAL");
+        assertThat(GpuValidationGroups.cudaMirror(preflight)).isNull();
+    }
 }

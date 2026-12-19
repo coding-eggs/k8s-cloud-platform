@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import { gpuMode as modes, gpuState as states } from '@/api/namespaceGpu'
 import { gpuQuotaApi, type GpuQuotaRow, type GpuQuotaView } from '@/api/gpuQuota'
 
 const props = defineProps<{ clusterId: string; namespace: string }>()
@@ -10,8 +11,6 @@ const error = ref('')
 const editing = ref('')
 const limit = ref<number>()
 const validLimit = computed(() => Number.isSafeInteger(limit.value) && limit.value! >= 0)
-const states = { UNMANAGED: '尚未授予额度', PENDING: '等待生效', EFFECTIVE: '已生效', ERROR: '执行异常' }
-const modes = { DRA: 'DRA 整卡', UNAVAILABLE: '当前无匹配供给' }
 let generation = 0
 
 async function load() {
@@ -39,7 +38,7 @@ async function change(action: Change) {
   const ticket = generation
   const version = { clusterId: props.clusterId, namespace: props.namespace, namespaceUid: current.namespaceUid, revision: current.revision }
   if (action.kind !== 'limit') {
-    const [title, message, confirmButtonText] = ['撤销规格授权', `撤销 ${version.namespace} 对 ${action.specId} 的授权后，该规格的新 Pod 将被拒绝。`, '撤销授权']
+    const [title, message, confirmButtonText] = ['撤销 GPU 配额', `撤销 ${version.namespace} 对 ${action.specId} 的配额后，新建 Pod 将无法申请此规格的 GPU。`, '撤销配额']
     try {
       await ElMessageBox.confirm(message, title, { confirmButtonText, cancelButtonText: '取消', type: 'warning' })
     } catch { return }
@@ -75,9 +74,9 @@ defineExpose({ refresh: load })
 </script>
 
 <template>
-  <section v-loading="busy" class="gpu-quota" aria-label="GPU 分规格配额">
+  <section v-loading="busy" class="gpu-quota" aria-label="GPU 配额（按规格）">
     <div class="head">
-      <h3>GPU 分规格配额</h3>
+      <h3>GPU 配额（按规格）</h3>
       <el-tag v-if="view" size="small" :type="view.state === 'EFFECTIVE' ? 'success' : view.state === 'ERROR' ? 'danger' : 'info'">
         {{ states[view.state] ?? view.state }}
       </el-tag>
@@ -87,15 +86,15 @@ defineExpose({ refresh: load })
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon />
     <template v-if="view">
-      <p class="hint">按规格设置整卡张数。Kubernetes 在 Pod 结束后自动释放额度。</p>
+      <p class="hint">每种规格的上限是此命名空间可同时申请的 GPU 总张数。Pod 结束后自动释放配额。</p>
       <span v-if="view.message">{{ view.message }}</span>
       <el-table :data="view.rows" row-key="specId" size="small" empty-text="暂无可识别的整卡规格">
-        <el-table-column label="GPU 规格 / 资源键" min-width="200">
+        <el-table-column label="GPU 规格 / Kubernetes 资源名" min-width="200">
           <template #default="{ row }">
             <div>{{ row.specId }}</div><code class="resource">{{ row.resourceKey ?? '—' }}</code>
           </template>
         </el-table-column>
-        <el-table-column label="执行方式" min-width="140">
+        <el-table-column label="规格状态" min-width="180">
           <template #default="{ row }: { row: GpuQuotaRow }">{{ modes[row.mode] ?? row.mode }}</template>
         </el-table-column>
         <el-table-column label="已用（张）" min-width="85">
@@ -105,10 +104,10 @@ defineExpose({ refresh: load })
           <template #default="{ row }">
             <el-input-number v-if="editing === row.specId" v-model="limit" :min="0" :step="1"
               size="small" controls-position="right" aria-label="GPU 配额上限（张）" @keyup.enter="save" />
-            <span v-else>{{ row.hard ?? '未授权' }}</span>
+            <span v-else>{{ row.hard ?? '未设置' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="剩余额度（张）" min-width="108">
+        <el-table-column label="剩余配额（张）" min-width="108">
           <template #default="{ row }">{{ row.remaining ?? '—' }}</template>
         </el-table-column>
         <el-table-column label="操作" min-width="126">
@@ -118,10 +117,13 @@ defineExpose({ refresh: load })
               <el-button link :disabled="busy" @click="editing = ''">取消</el-button>
             </template>
             <template v-else>
+              <el-button v-if="row.mode === 'CLASS_MISSING' && row.hard != null" link type="primary"
+                :disabled="busy || !view.namespaceUid"
+                @click="change({ kind: 'limit', specId: row.specId, value: row.hard })">修复 DeviceClass</el-button>
               <el-button v-if="row.mode === 'DRA'" link type="primary"
-                :disabled="busy || !view.namespaceUid" @click="edit(row)">{{ row.hard == null ? '设置额度' : '编辑' }}</el-button>
+                :disabled="busy || !view.namespaceUid" @click="edit(row)">{{ row.hard == null ? '设置配额' : '编辑' }}</el-button>
               <el-button v-if="row.hard != null" link type="danger" :disabled="busy || !view.namespaceUid"
-                @click="change({ kind: 'revoke', specId: row.specId })">撤销授权</el-button>
+                @click="change({ kind: 'revoke', specId: row.specId })">撤销配额</el-button>
               <span v-if="row.mode === 'UNAVAILABLE' && row.hard == null" class="hint">只读</span>
             </template>
           </template>

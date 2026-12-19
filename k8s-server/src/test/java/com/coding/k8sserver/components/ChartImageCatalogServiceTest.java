@@ -51,6 +51,7 @@ class ChartImageCatalogServiceTest {
                 .isEqualTo("harbor.example:8443/custom/" + item.getUpstream()));
         assertThat(gpu.stream().map(item -> item.getUpstream())).containsExactlyInAnyOrder(
                 "nvcr.io/nvidia/gpu-operator:v26.7.3",
+                "docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04",
                 "registry.k8s.io/nfd/node-feature-discovery:v0.20.1",
                 "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1",
                 "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless",

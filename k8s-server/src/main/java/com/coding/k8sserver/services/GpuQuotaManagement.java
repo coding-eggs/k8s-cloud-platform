@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GpuQuotaManagement {
     private final KubernetesClientFactory clients;
+    private final GpuReadSnapshots snapshots;
     private record Target(String ns, String uid, KubernetesClient client) {}
 
     private Target target(String cluster,String ns) {
@@ -84,22 +85,34 @@ public class GpuQuotaManagement {
         var ids = new TreeSet<>(rules.ids());
         hard.keySet().forEach(key -> ids.add(key.substring(KEY.length())));
         boolean ready = live == null || GpuNativeQuota.effective(live,t.ns,t.uid,hard);
+        var issues = rules.classIssues(t.client);
         var rows = new ArrayList<Row>();
         for (String id : ids) {
             String key = DraInventory.PREFIX + id;
             Long limit = hard.get(KEY + id);
             Long used = GpuNativeQuota.used(live,key);
-            rows.add(new Row(id,key,rules.ids().contains(id) ? "DRA" : "UNAVAILABLE",limit,used,
-                    ready && limit != null && used != null ? Math.max(0,limit-used) : null));
+            String mode = rules.ids().contains(id) ? mode(issues, id, limit) : "UNAVAILABLE";
+            rows.add(new Row(id,key,mode,limit,used,
+                    ready && limit != null && used != null ? Math.max(0,limit-used) : null, rules.allocatable(id)));
         }
         return new View(t.uid,revision,live == null ? "UNMANAGED" : ready ? "EFFECTIVE" : "PENDING",
                 ready ? null : "等待 Kubernetes 更新 ResourceQuota 状态",rows);
     }
 
+    private static String mode(Map<String,String> issues, String id, Long limit) {
+        String issue = issues.getOrDefault(id, "DRA");
+        return "CLASS_MISSING".equals(issue) && (limit == null || limit == 0) ? "DRA" : issue;
+    }
+
     public GpuRequestOptions options(Query query) {
-        var rules = GpuQuotaRules.observe(clients.getAdminClient(query.clusterId()));
-        View view = query.namespace() == null ? new View(null,0,"NEW",null,rules.ids().stream()
-                .map(id -> new Row(id,DraInventory.PREFIX+id,"DRA",null,null,null)).toList()) : read(query,rules);
+        var client = clients.getAdminClient(query.clusterId());
+        var rules = snapshots.catalog(query.clusterId(), client).rules();
+        View view;
+        if (query.namespace() == null) {
+            var issues = rules.classIssues(client);
+            view = new View(null,0,"NEW",null,rules.ids().stream()
+                    .map(id -> new Row(id,DraInventory.PREFIX+id,mode(issues,id,null),null,null,null)).toList());
+        } else view = read(query,rules);
         return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),view.rows().stream()
                 .map(row -> new GpuRequestOptions.Option(row.specId(),rules.product(row.specId()),rules.nominalGb(row.specId()),
                         row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining())).toList());

@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -116,8 +117,8 @@ public class NodeService {
     }
 
     /**列出节点上的 Pod（按 spec.nodeName，跨命名空间） */
-    public List<PodDTO> pods(String name, String clusterId) {
-        return nodeClient.pods(name, clusterId);
+    public List<PodDTO> pods(String name, String clusterId, String namespace, String podName) {
+        return nodeClient.pods(name, clusterId, namespace, podName);
     }
 
     /**节点上某 Pod 的 YAML（只读） */
@@ -196,5 +197,25 @@ public class NodeService {
         d.setName(name);
         d.setClusterId(clusterId);
         return d;
+    }
+
+    public GpuCatalog gpuInventory(String clusterId, boolean includeClasses) {
+        if (!includeClasses) {
+            var query = new NodeDTO();
+            query.setClusterId(clusterId);
+            return GpuCatalog.from(list(query));
+        }
+        var inventory = nodeClient.gpuInventory(clusterId);
+        var stats = podStatsByName(clusterId);
+        inventory.nodes().forEach(node -> fillPodStatus(node, stats));
+        return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats);
+    }
+
+    public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
+        return nodeClient.deviceClass(query);
+    }
+
+    public void repairDeviceClass(GpuDeviceClass.Query query) {
+        nodeClient.repairDeviceClass(query);
     }
 }

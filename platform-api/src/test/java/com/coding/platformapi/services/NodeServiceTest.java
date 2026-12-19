@@ -160,4 +160,24 @@ class NodeServiceTest {
         assertThat(out.getPodCount()).isEqualTo(7L);
         verify(nodeClient, times(1)).podStats("c1");
     }
+
+    @Test void inventoryUsesOnePodSnapshotAndDoesNotMixBindingsAcrossGpuModels() {
+        var key = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
+        var node = gpuNode("g1", "RTX-4090", 24, key);
+        var stats = stat("g1",2,0,0);
+        stats.setDeviceRequests(java.util.Map.of(key,1L));
+        stats.setDeviceContainers(java.util.Map.of(key, java.util.Set.of("movie/train-1/main"),
+                "deviceclass.resource.kubernetes.io/another",java.util.Set.of("other/job-2/app")));
+        var summary = new com.coding.common.models.k8s.dto.GpuDeviceClass.Summary("READY",true,List.of());
+        when(nodeClient.gpuInventory("c1")).thenReturn(new com.coding.common.models.k8s.dto.GpuDeviceClass.Inventory(
+                List.of(node), java.util.Map.of("rtx-4090-24gb",summary)));
+        when(nodeClient.podStats("c1")).thenReturn(List.of(stats));
+        var spec = svc.gpuInventory("c1",true).specs().getFirst();
+        assertThat(spec.deviceClass()).isEqualTo(summary);
+        assertThat(spec.remaining()).isEqualTo(1);
+        assertThat(spec.bindings()).containsExactly(new GpuCatalog.Binding("g1","movie","train-1","main"));
+        verify(nodeClient).gpuInventory("c1");
+        verify(nodeClient).podStats("c1");
+        verify(k8s, never()).list(any(NodeDTO.class));
+    }
 }

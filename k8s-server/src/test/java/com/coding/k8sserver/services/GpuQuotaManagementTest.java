@@ -26,10 +26,10 @@ class GpuQuotaManagementTest {
         try (var api = new KubernetesApiFixture()) {
             var clients = mock(KubernetesClientFactory.class);
             when(clients.getAdminClient("cluster")).thenReturn(api.client);
-            var service = new GpuQuotaManagement(clients);
+            var service = new GpuQuotaManagement(clients,new GpuReadSnapshots());
             api.get("/api/v1/namespaces/demo", new NamespaceBuilder().withNewMetadata()
                     .withName("demo").withUid("uid").endMetadata().build());
-            api.get("/api/v1/nodes", new NodeListBuilder().addNewItem().withNewMetadata()
+            api.get("/api/v1/nodes", new NodeListBuilder().withNewMetadata().withResourceVersion("1").endMetadata().addNewItem().withNewMetadata()
                     .withName("gpu").endMetadata().endItem().build());
             var spec = Map.of("driver", "gpu.nvidia.com", "nodeName", "gpu",
                     "pool", Map.of("name","gpu","generation",1,"resourceSliceCount",1),
@@ -52,6 +52,8 @@ class GpuQuotaManagementTest {
             assertThat(quota.getSpec().getHard()).containsOnlyKeys(LIMIT);
             assertThat(GpuNativeQuota.isDedicated(quota)).isTrue();
             String path = QUOTAS + "/" + GpuNativeQuota.NAME;
+            var desired = new KubernetesSerialization().unmarshal(api.posted(classes), GenericKubernetesResource.class);
+            api.get(classes,Map.of("items",List.of(desired)));
             api.get(path,quota);
             assertThat(service.read(QUERY).state()).isEqualTo("PENDING");
             quota.setStatus(new ResourceQuotaStatusBuilder().withHard(quota.getSpec().getHard())
@@ -62,6 +64,25 @@ class GpuQuotaManagementTest {
             quota.getStatus().getUsed().put(LIMIT,new Quantity("0"));
             api.get(path,quota);
             assertThat(service.read(QUERY).rows().getFirst().remaining()).isOne();
+            assertThat(service.read(QUERY).rows().getFirst().mode()).isEqualTo("DRA");
+            api.get(classes,Map.of("items",List.of()));
+            var missing = service.read(QUERY);
+            assertThat(missing.state()).isEqualTo("EFFECTIVE");
+            assertThat(missing.rows().getFirst().mode()).isEqualTo("CLASS_MISSING");
+            assertThat(missing.rows().getFirst().hard()).isOne();
+            assertThat(missing.rows().getFirst().used()).isZero();
+            var repair = new Change("cluster","demo","uid",missing.revision(),Map.of(ID,BigDecimal.ONE),List.of());
+            api.get(classes,Map.of("items",List.of(desired)));
+            assertThat(service.apply(repair).rows().getFirst().mode()).isEqualTo("DRA");
+            desired.setAdditionalProperty("spec",Map.of("selectors",List.of()));
+            api.get(classes,Map.of("items",List.of(desired)));
+            api.get(classes+"/"+ID,desired);
+            assertThat(service.read(QUERY).rows().getFirst().mode()).isEqualTo("CLASS_CONFLICT");
+            assertThatThrownBy(() -> service.apply(repair)).hasMessageContaining("DeviceClass");
+            assertThat(api.written("PUT",classes+"/"+ID)).isNull();
+            assertThat(service.options(new Query("cluster",null)).rows().getFirst().mode()).isEqualTo("CLASS_CONFLICT");
+            api.forbid(classes);
+            assertThat(service.read(QUERY).rows().getFirst().mode()).isEqualTo("CLASS_UNKNOWN");
             api.get(API+"resourceslices", Map.of("items",List.of()));
             var unavailable = service.read(QUERY).rows().getFirst();
             assertThat(unavailable.mode()).isEqualTo("UNAVAILABLE");

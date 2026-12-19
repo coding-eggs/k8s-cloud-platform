@@ -70,6 +70,8 @@ public final class AppWorkloadValues {
         workload.put("configHash", configHash(env, secretEnv, inlineEnv, files));
         var gpu = AppGpuRequest.from(params);
         workload.put("resources", resources(params, gpu, approved));
+        if (gpu != null && gpu.releaseFirst() && (worker || !bool(params.get("persistenceEnabled"))))
+            workload.put("gpuReleaseFirst", true);
         workload.put("persistence", persistence(params, worker));
         workload.put("autoscaling", autoscaling(params));
         // 默认开：HTTP 服务需要探针；非 HTTP 服务由用户在节点里关掉

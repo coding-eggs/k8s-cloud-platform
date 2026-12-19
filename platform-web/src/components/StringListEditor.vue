@@ -25,7 +25,6 @@ function patch(i: number, v: string): void {
 <template>
   <div class="str-list">
     <div v-for="(item, i) in model" :key="i" class="str-list__row">
-      <span class="str-list__idx">{{ i + 1 }}</span>
       <el-input
         :model-value="item"
         type="textarea"
@@ -34,34 +33,60 @@ function patch(i: number, v: string): void {
         :disabled="disabled"
         @update:model-value="(v: string) => patch(i, v)"
       />
+      <span class="str-list__idx">{{ i + 1 }}</span>
       <el-button link type="danger" :disabled="disabled" @click="remove(i)">删除</el-button>
     </div>
-    <el-button :disabled="disabled" @click="add">+ 添加一项</el-button>
-    <span class="str-list__hint">每项独立传入，回车换行。空格、逗号和换行均保留。</span>
+    <div class="str-list__actions">
+      <el-button :disabled="disabled" @click="add">+ 添加一项</el-button>
+      <span class="str-list__hint">每项独立传入，回车换行。空格、逗号和换行均保留。</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.str-list__row {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  margin-bottom: 6px;
+.str-list {
+  width: 100%;
+  min-width: 0;
 }
-.str-list__idx {
-  width: 18px;
-  flex-shrink: 0;
-  line-height: 32px;
-  text-align: right;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+.str-list__row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 .str-list__row :deep(.el-textarea) {
   flex: 1;
   min-width: 0;
 }
+.str-list__row :deep(.el-textarea__inner) {
+  padding-left: 42px;
+}
+.str-list__idx {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 32px;
+  border-right: 1px solid var(--el-border-color);
+  line-height: 20px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+.str-list__row .el-button {
+  min-height: 32px;
+}
+.str-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
 .str-list__hint {
-  margin-left: 10px;
+  line-height: 1.5;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }

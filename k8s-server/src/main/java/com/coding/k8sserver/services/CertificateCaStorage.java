@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.CaStorage;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,14 @@ class CertificateCaStorage {
     private final PlatformTenantNamespaceMapper allocations;
     private final PlatformTenantMapper tenants;
     private final PlatformUserTenantMapper members;
+
+    private final K8sClusterMapper clusters;
+
+    void lockForCreation(String clusterId, String namespace) {
+        clusters.lockLifecycle(clusterId);
+        var rows = allocations.selectByClusterAndNs(clusterId, namespace);
+        if (rows.size() == 1) members.lockTenant(rows.getFirst().getTenantId());
+    }
 
     CaStorage inspect(KubernetesClient client, String clusterId, String namespace, boolean clusterIssuer) {
         CertificateRules.namespace(namespace);

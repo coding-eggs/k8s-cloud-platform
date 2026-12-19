@@ -1423,7 +1423,7 @@ function copyImage(text: string): void {
       集群当前探测不到，以下标记「未探测」的组件状态可能不准确。
     </div>
 
-    <el-dialog v-model="gpuValidationOpen" title="GPU 配置验收" width="min(960px, 94vw)" append-to-body>
+    <el-dialog v-model="gpuValidationOpen" title="GPU 计算测试" width="min(960px, 94vw)" append-to-body>
       <GpuValidationPanel v-if="gpuValidationOpen" :cluster-id="clusterId" />
     </el-dialog>
 
@@ -1549,8 +1549,10 @@ function copyImage(text: string): void {
         <template #default="{ row }">
           <el-button v-if="canRecordGpuReuse(row)" link type="primary" :disabled="!canRefresh"
                      :loading="props.applying === row.code"
-                     @click="emit('apply', { code: row.code, action: 'REUSE' })">记录复用</el-button>
-          <span v-if="gpuHelmBlock(row)" class="cc-readonly">Helm 操作受限</span>
+                     @click="emit('apply', { code: row.code, action: 'REUSE' })">沿用现有 GPU 组件</el-button>
+          <el-tooltip v-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
+            <span class="cc-readonly">暂不可安装或升级</span>
+          </el-tooltip>
           <template v-else-if="row.state === 'NOT_INSTALLED' && installable(row)">
             <el-button link type="primary" :loading="props.applying === row.code"
                        @click="openInstall(row)">
@@ -1810,11 +1812,11 @@ function copyImage(text: string): void {
             </template>
             <template v-else-if="!applyDialog.imageMirroring">该组件固定使用官方镜像。</template>
             <template v-else-if="editingGpu && applyDialog.imageSource === 'PLATFORM'">
-              请先同步 GPU Operator 和所选组件的镜像。由 Operator 部署驱动时，需按目标节点的操作系统同步驱动镜像。
+              请先同步 GPU Operator、CUDA 验收镜像和所选组件的镜像。由 Operator 部署驱动时，需按目标节点的操作系统同步驱动镜像。
               未配置平台仓库时使用官方源。
             </template>
             <template v-else-if="editingGpu">
-              请确认节点能访问 <code>nvcr.io</code><span v-if="applyDialog.values['nfd.enabled']"> 和 <code>registry.k8s.io</code></span>。
+              请确认节点能访问 <code>nvcr.io</code>、<code>docker.io</code>（CUDA 验收）<span v-if="applyDialog.values['nfd.enabled']"> 和 <code>registry.k8s.io</code></span>。
             </template>
             <template v-else>
               平台 Harbor 会把该组件用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>

@@ -122,7 +122,7 @@ defineExpose({ isValid: () => !bad.value && !gpuError.value })
         <span v-if="row.name === 'cpu'" class="res-name">cpu.limits <FieldHelp tip="CPU（核）。单位 m = 毫核，十进制换算：1 核 = 1000m，故填 500 = 0.5 核。requests 为申请量，limits 为上限。" /></span>
         <span v-else-if="row.name === 'memory'" class="res-name">memory.limits <FieldHelp tip="内存。单位 Mi = Mebibyte，二进制换算：1 Mi = 1024 Ki = 1048576 字节，故填 512 = 512 MiB。requests 为申请量，limits 为上限。" /></span>
 
-        <span v-else class="res-name">{{ row.name === props.gpuKey ? '整卡张数（limit）' : row.name + '.limits' }}</span>
+        <span v-else class="res-name">{{ row.name === props.gpuKey ? 'GPU 张数' : row.name + '.limits' }}</span>
         <div class="cell" :class="{ 'is-error': cellInvalid(row.limit) }">
           <span v-if="unitOf(row.name)" class="unit-num">
             <el-input :model-value="toDisplayNum(row.limit, row.name)"

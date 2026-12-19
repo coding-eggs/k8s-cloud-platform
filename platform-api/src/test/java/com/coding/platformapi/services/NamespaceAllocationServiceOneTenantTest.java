@@ -43,7 +43,8 @@ class NamespaceAllocationServiceOneTenantTest {
 
     private final NamespaceAllocationService svc = new NamespaceAllocationService(
             tenantMapper, allocationMapper, clusterMapper, templateMapper,
-            provisioning, adminClient, namespaceService, authContext, pullSecrets);
+            provisioning, adminClient, namespaceService, authContext, pullSecrets,
+            mock(org.springframework.transaction.PlatformTransactionManager.class));
 
     private PlatformTenant tenant(String id, String name) {
         PlatformTenant t = new PlatformTenant();
@@ -116,5 +117,16 @@ class NamespaceAllocationServiceOneTenantTest {
                 .as("文案要说清是哪个租户占着，管理员才知道去取消哪一条")
                 .hasMessageContaining("dev");
         verify(allocationMapper, never()).insert(any());
+    }
+
+    @Test void existingCaStorageIsBlockedBeforeOwnershipOrRbacChanges() {
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1", "dev"));
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
+        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaStorage("c1","demo");
+        assertThatThrownBy(() -> svc.create(req("t1","demo"))).hasMessage("CA");
+        verify(clusterMapper).lockLifecycle("c1");
+        verify(allocationMapper,never()).insert(any());
+        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 }

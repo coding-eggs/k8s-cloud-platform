@@ -31,10 +31,10 @@ public final class GpuScheduling {
         if (name == null || name.isBlank()) return null;
         var node = nodes.stream().filter(n -> name.equals(n.getName())).findFirst().orElse(null);
         if (node == null || node.getGpu() != null && "PENDING".equals(node.getGpu().getDiscovery()))
-            return "无法核验指定节点的 GPU 规格，请清除 nodeName 并使用调度器";
-        if (node.getGpu() == null) return "指定节点没有 GPU，请清除 nodeName 并使用调度器";
-        if (!rules.supplies(specId,node)) return "指定节点无法核实为获批整卡规格，请清除 nodeName 并使用调度器";
-        return "DRA 需要由调度器分配设备，请清除 nodeName";
+            return "无法核验指定节点的 GPU 规格。请清空「节点名称」（nodeName），让调度器选择节点。";
+        if (node.getGpu() == null) return "指定节点没有 GPU。请清空「节点名称」（nodeName），让调度器选择节点。";
+        if (!rules.supplies(specId,node)) return "指定节点未提供所选的 GPU 规格。请清空「节点名称」（nodeName），让调度器选择节点。";
+        return "请清空「节点名称」（nodeName），让调度器分配 GPU。如需限定节点，请使用节点选择器或节点亲和性。";
     }
 
     public static GpuSchedulingPreview preview(String observedAt, List<NodeDTO> nodes,
@@ -46,7 +46,7 @@ public final class GpuScheduling {
         var affinity = spec.getAffinity() == null ? null : spec.getAffinity().getNodeAffinity();
         var required = affinity == null ? null : affinity.getRequiredDuringSchedulingIgnoredDuringExecution();
         if (affinity != null && !affinity.getPreferredDuringSchedulingIgnoredDuringExecution().isEmpty())
-            notes.add("preferred 节点亲和性仅参与排序，可能无法满足。");
+            notes.add("调度器会优先选择符合偏好（preferred）的节点，也可能选择其他节点。");
         int candidates = 0;
         int matched = 0;
         Long maxFree = null;
@@ -57,28 +57,28 @@ public final class GpuScheduling {
                 reason = "非指定节点";
             else if (!"True".equals(node.getStatus())) reason = "节点未就绪";
             else if (Boolean.TRUE.equals(node.getUnschedulable())) reason = "节点已禁止调度";
-            else if (!rules.supplies(id,node)) reason = "未上报所选整卡规格";
+            else if (!rules.supplies(id,node)) reason = "节点未上报所选 GPU 规格";
             else if (!node.getLabels().entrySet().containsAll(spec.getNodeSelector().entrySet())) reason = "不符合节点选择器";
             else if (required != null && required.getNodeSelectorTerms().stream().noneMatch(t -> GpuQuotaRules.matches(node,t)))
-                reason = "不符合必需节点亲和性";
+                reason = "不满足节点亲和性的必选条件";
             else if (node.getTaints() != null && node.getTaints().stream().anyMatch(t -> hard(t)
-                    && spec.getTolerations().stream().noneMatch(tol -> tolerates(tol,t)))) reason = "存在未容忍的硬污点";
+                    && spec.getTolerations().stream().noneMatch(tol -> tolerates(tol,t)))) reason = "Pod 不能容忍节点上的污点";
             else {
                 matched++;
                 Long capacity = node.getGpu().getResources().get(key).getAllocatable();
                 if (allocated == null || capacity == null) {
                     unknownCapacity = true;
-                    reason = "单节点余量未知";
+                    reason = "无法确认节点还有多少空闲 GPU";
                 } else {
                     long free = Math.max(0L,capacity - allocated.getOrDefault(node.getName(),Map.of()).getOrDefault(key,0L));
                     maxFree = maxFree == null ? free : Math.max(maxFree,free);
-                    if (free < amount) reason = "单节点剩余卡数不足";
+                    if (free < amount) reason = "单台节点的空闲 GPU 不够运行一个 Pod";
                     else { candidates++; continue; }
                 }
             }
             reasons.merge(reason,1,Integer::sum);
         }
-        notes.add("本次仅估算每个副本的整卡放置。CPU、内存、存储拓扑、Pod 间亲和性及其他调度插件未评估；资源可能随时变化，未预留容量。");
+        notes.add("预览按单个 Pod 估算可用 GPU，不会预留资源。实际调度还取决于 CPU、内存、存储位置、Pod 亲和性等条件。");
         return new GpuSchedulingPreview(observedAt,candidates,matched,unknownCapacity ? null : maxFree,reasons,amount,
                 directBindingError(nodes,rules,id,spec.getNodeName()),notes);
     }

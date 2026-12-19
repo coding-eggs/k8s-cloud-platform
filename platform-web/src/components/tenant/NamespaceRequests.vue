@@ -411,13 +411,13 @@ async function enter(row: NamespaceAllocation) {
     <el-alert v-if="balanceError" :title="balanceError" type="error" :closable="false"/>
     <template v-else-if="balances">
       <p>{{ gpuState[balances.state] ?? balances.state }}</p>
-      <el-table :data="balances.rows.filter(r => r.hard != null || r.used != null)" empty-text="尚无分规格额度">
+      <el-table :data="balances.rows.filter(r => r.hard != null || r.used != null)" empty-text="此命名空间尚未设置 GPU 配额">
         <el-table-column label="型号 / 单卡显存"><template #default="{row}">{{ row.product ?? row.specId }} · {{ row.nominalGb ?? '—' }} GB</template></el-table-column>
-        <el-table-column label="来源"><template #default="{row}">{{ gpuMode[row.mode] }}</template></el-table-column>
+        <el-table-column label="规格状态"><template #default="{row}">{{ gpuMode[row.mode] }}</template></el-table-column>
         <el-table-column label="上限 / 已用 / 剩余（张）"><template #default="{row}">{{ row.hard ?? '—' }} / {{ row.used ?? '—' }} / {{ row.remaining ?? '—' }}</template></el-table-column>
       </el-table>
     </template>
-    <p v-else>正在读取额度…</p>
+    <p v-else>正在读取 GPU 配额…</p>
   </el-dialog>
   <el-dialog v-model="editing" :title="form.kind === 'EXPAND' ? '申请配额扩容' : kindNames[form.kind]"
     :class="{ 'quota-expansion-dialog': form.kind === 'EXPAND' }"
@@ -458,7 +458,8 @@ async function enter(row: NamespaceAllocation) {
         <p v-if="gpuBusy">正在读取规格…</p>
         <p v-else-if="gpuError" role="status">{{ gpuError }} <el-button link @click="loadGpu">重试</el-button></p>
         <p v-else-if="!choices?.rows.length">当前集群暂无可识别的整卡规格。</p>
-        <p v-else-if="!choices.rows.some(row => canRequest(row))">当前空间仅支持总量或尚未验证分规格能力。</p>
+        <p v-else-if="!choices.rows.some(row => canRequest(row))">当前没有可申请的 GPU 规格，请联系管理员检查节点上报和 DeviceClass 状态。</p>
+        <p v-else>按规格申请配额，不预留显卡。{{ form.kind === 'EXPAND' ? '例如已有 1 张，想再增加 1 张，请填 2。' : '请填写该规格允许同时申请的总张数。' }}</p>
         <div v-for="(draft,i) in gpuDrafts" :key="i" class="gpu-request-row">
           <el-form-item label="GPU 型号 / 单卡显存">
             <el-select v-model="draft.specId" filterable placeholder="选择规格">
@@ -467,9 +468,9 @@ async function enter(row: NamespaceAllocation) {
                 :disabled="!canRequest(row) || gpuDrafts.some((d,j) => j !== i && d.specId === row.specId)" />
             </el-select>
           </el-form-item>
-          <el-form-item label="目标总张数"><el-input-number v-model="draft.targetValue" :min="1" :step="1" :controls="false" /></el-form-item>
+          <el-form-item label="申请上限（张）"><el-input-number v-model="draft.targetValue" :min="1" :step="1" :controls="false" /></el-form-item>
           <el-button link @click="gpuDrafts.splice(i,1)">移除</el-button>
-          <small v-if="option(draft.specId)">原上限 {{ option(draft.specId)?.hard ?? '未授权' }} · 已用 {{ option(draft.specId)?.used ?? '—' }} 张</small>
+          <small v-if="option(draft.specId)">当前上限 {{ option(draft.specId)?.hard ?? '未授权' }} · 已用 {{ option(draft.specId)?.used ?? '—' }} 张</small>
         </div>
         <el-button v-if="choices?.rows.some(row => canRequest(row) && !gpuDrafts.some(d => d.specId === row.specId))"
           @click="gpuDrafts.push({specId:''})">添加 GPU 规格</el-button>
@@ -529,9 +530,9 @@ async function enter(row: NamespaceAllocation) {
       <p v-if="active.kind !== 'EXPAND'"><template v-if="active.kind === 'RENEW' && active.previousExpiresAt">原截止时间 {{ date(active.previousExpiresAt) }} → </template>申请截止时间 {{ date(active.expiresAt) }}</p>
       <p>目标集群 · {{ active.clusterName || active.clusterId || '旧申请未指定集群，需驳回后重新申请' }}</p>
       <fieldset v-if="active.gpuItems?.length" class="quota-section">
-        <legend>GPU 申请</legend>
+        <legend>GPU 配额申请</legend>
         <p v-for="item in active.gpuItems" :key="item.specId">{{ item.product }} · {{ item.nominalGb }} GB ·
-          {{ item.baseline ?? 0 }} → {{ item.targetValue }} 张 · {{ gpuMode[item.mode] }}
+          配额上限 {{ item.baseline ?? 0 }} → {{ item.targetValue }} 张 · {{ gpuMode[item.mode] }}
           <span v-if="liveReview?.namespaceUid"> · 当前上限 {{ liveReview.rows.find(r => r.specId === item.specId)?.hard ?? '未授权' }} · 已用 {{ liveReview.rows.find(r => r.specId === item.specId)?.used ?? '—' }} 张</span>
         </p>
         <p v-if="reviewGpuError" role="status">{{ reviewGpuError }}</p>
@@ -552,7 +553,7 @@ async function enter(row: NamespaceAllocation) {
         <ExpansionUsagePanel :key="active.id" :target="{ id: active.id, review: true }"
           :items="itemsOf(active)" :current="reviewStat" :sampled-at="reviewSampledAt" />
       </template>
-      <el-alert v-if="isRetry && !approving" type="warning" :closable="false">已创建的空间和已生效的额度将保留，可在命名空间详情核对。结束后可重新申请。</el-alert>
+      <el-alert v-if="isRetry && !approving" type="warning" :closable="false">已创建的命名空间和已生效的配额会保留，可在命名空间详情核对。结束后可重新申请。</el-alert>
       <el-form v-if="!isRetry || !approving" label-position="top" @submit.prevent>
         <el-form-item :label="approving ? '审批意见（选填）' : isRetry ? '结束原因' : '驳回原因'" :required="!approving">
           <el-input v-model="decision.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit

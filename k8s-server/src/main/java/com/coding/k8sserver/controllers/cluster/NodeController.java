@@ -1,7 +1,10 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.k8s.ResourceType;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.k8score.operations.core.GpuDeviceClassOperations;
+import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -72,6 +75,30 @@ public class NodeController implements AccessBoundaryAware {
         List<NodeDTO> items = ops(clusterId).list(body.getLabelSelector(), body.getFieldSelector());
         items.forEach(i -> i.setClusterId(clusterId));
         return new ResponseData<>(items);
+    }
+
+    @PostMapping("/gpu-inventory")
+    public ResponseData<GpuDeviceClass.Inventory> gpuInventory(@RequestParam String clusterId) {
+        accessResolver.assertClusterAccess(clusterId);
+        var nodes = ops(clusterId).list(null, null);
+        nodes.forEach(node -> node.setClusterId(clusterId));
+        return new ResponseData<>(GpuDeviceClassOperations.inventory(clientFactory.getAdminClient(clusterId), nodes));
+    }
+
+    @PostMapping("/gpu-device-class/detail")
+    public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        var client = clientFactory.getAdminClient(query.clusterId());
+        return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
+    }
+
+    @PostMapping("/gpu-device-class/repair")
+    public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        accessResolver.assertClusterAccess(query.clusterId());
+        var client = clientFactory.getAdminClient(query.clusterId());
+        // 重新确认供给，复用验收与配额的仅创建逻辑。并发同名对象必须重新核对归属及选择器。
+        GpuQuotaRules.observe(client).ensureClass(client, query.specId());
+        return new ResponseData<>();
     }
 
     @GetMapping("/{name}")
@@ -146,9 +173,17 @@ public class NodeController implements AccessBoundaryAware {
 
     @GetMapping("/{name}/pods")
     @Operation(summary = "列出节点上的 Pod（按 spec.nodeName，跨命名空间）")
-    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId) {
+    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId,
+                                            @RequestParam(required = false) String namespace,
+                                            @RequestParam(required = false) String podName) {
         accessResolver.assertClusterAccess(clusterId);
         NamespacedOperations<PodDTO> podOps = operationsFactory.getAdminNamespacedOperation(ResourceType.POD, clusterId);
+        if (namespace != null || podName != null) {
+            if (!StringUtils.hasText(namespace) || !StringUtils.hasText(podName))
+                throw new IllegalArgumentException("请同时指定命名空间和 Pod 名称");
+            var pod = podOps.get(namespace, podName);
+            return new ResponseData<>(pod != null && name.equals(pod.getNodeName()) ? List.of(pod) : List.of());
+        }
         return new ResponseData<>(podOps.list(null, null, "spec.nodeName=" + name));
     }
 

@@ -4,6 +4,9 @@
     "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless": "sha256:2490e1dfb5baaee6765ef2841813af7d978bb459a566c22c326a8fc27c64eea9",
     "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1": "sha256:ae591dbc8e630b49181b40dfddf8f0a3f0890b883acb7b2b420f5b207fda253e"
   },
+  "validation": {
+    "docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04": "sha256:da6791294b0b04d7e65d87b7451d6f2390b4d36225ab0701ee7dfec5769829f5"
+  },
   "nfd": {
     "registry.k8s.io/nfd/node-feature-discovery:v0.20.1": "sha256:6fc5c9af9176e1acb5ce57a4a1d0c0d3eb25cd34f5bdd0efefebf0efe45a8379"
   },

@@ -22,6 +22,11 @@ class AppServiceDesiredTest {
         var gpu = AppServiceDesired.normalize(desired);
         assertThat(AppServiceDesired.normalize(gpu)).isEqualTo(gpu);
         assertThat(gpu).containsEntry("gpuCards", 2).containsEntry("gpuSpecId", "geforce-rtx-4090-24gb");
+        gpu.put("gpuUpdateStrategy","ReleaseFirst");
+        assertThat(AppServiceDesired.normalize(gpu)).containsEntry("gpuUpdateStrategy","ReleaseFirst");
+        gpu.put("gpuUpdateStrategy","unknown");
+        assertThatThrownBy(() -> AppServiceDesired.normalize(gpu)).hasMessageContaining("GPU 更新策略");
+        gpu.remove("gpuUpdateStrategy");
         gpu.remove("gpuCards");
         assertThatThrownBy(() -> AppServiceDesired.normalize(gpu)).hasMessageContaining("正整数");
         gpu.remove("gpuSpecId");

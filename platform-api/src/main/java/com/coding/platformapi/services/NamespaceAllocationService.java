@@ -46,6 +46,7 @@ public class NamespaceAllocationService {
 
     /** 分配完就把拉取凭据铺好 —— 租户拿到这个 ns 的第一刻起就该能拉自己的镜像（spec §6.6） */
     private final RegistryPullSecretService pullSecrets;
+    private final org.springframework.transaction.PlatformTransactionManager transactions;
 
     /** 「这个命名空间已经归谁了」—— 冲突文案要指名道姓，否则管理员只能去库里翻 */
     private String describeHolder(PlatformTenantNamespace row) {
@@ -110,7 +111,14 @@ public class NamespaceAllocationService {
             row.setNamespaceUid(uid);
             if (configureQuota != null) configureQuota.accept(uid);
         }
-        if (!resuming) allocationMapper.insert(row);
+        if (!resuming) {
+            // 先检查再提交归属，避免与 CA 创建交错。后续 RBAC 必须在分配记录提交后执行。
+            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                clusterMapper.lockLifecycle(req.getClusterId());
+                adminClient.checkCaStorage(req.getClusterId(), req.getNamespace());
+                allocationMapper.insert(row);
+            });
+        }
         if (requested && resuming) allocationMapper.bindUid(allocationId, row.getNamespaceUid());
 
         try {

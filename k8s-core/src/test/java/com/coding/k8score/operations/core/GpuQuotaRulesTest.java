@@ -40,24 +40,28 @@ class GpuQuotaRulesTest {
     @Test void usesCompleteSlicesAndIgnoresSharedDevices() {
         var n = new NodeDTO();
         n.setName("wsl");
-        var device = Map.of("name","gpu-1","attributes",Map.of("productName",Map.of("string","NVIDIA RTX 5090 D")),
+        var device = Map.of("name","gpu-1","attributes",Map.of("type",Map.of("string","gpu"),"productName",Map.of("string","NVIDIA RTX 5090 D")),
                 "capacity",Map.of("memory",Map.of("value","32607Mi")));
         var slice = new GenericKubernetesResourceBuilder().withNewMetadata().withName("one").endMetadata()
-                .addToAdditionalProperties("spec",Map.of("nodeName","wsl","driver",DraInventory.WSL,
+                .addToAdditionalProperties("spec",Map.of("nodeName","wsl","driver",DraInventory.NVIDIA,
                         "pool",Map.of("name","one","generation",1,"resourceSliceCount",1),
                         "devices", List.of(device,Map.of("name","gpu-2","allowMultipleAllocations",true,
                             "attributes",device.get("attributes"),"capacity",device.get("capacity"))))).build();
         var newer = new GenericKubernetesResourceBuilder().withNewMetadata().withName("next").endMetadata()
-                .addToAdditionalProperties("spec",Map.of("nodeName","wsl","driver",DraInventory.WSL,
+                .addToAdditionalProperties("spec",Map.of("nodeName","wsl","driver",DraInventory.NVIDIA,
                         "pool",Map.of("name","one","generation",2,"resourceSliceCount",2),
                         "devices",List.of(device))).build();
-        DraInventory.merge(List.of(n),List.of(slice,newer));
+        var foreign = new GenericKubernetesResourceBuilder(slice).addToAdditionalProperties("spec",
+                Map.of("nodeName","wsl","driver","test.example.com",
+                        "pool",Map.of("name","other","generation",1,"resourceSliceCount",1),
+                        "devices",List.of(device))).build();
+        DraInventory.merge(List.of(n),List.of(slice,newer,foreign));
         assertThat(GpuQuotaRules.from(List.of(n)).ids()).isEmpty();
         DraInventory.merge(List.of(n),List.of(slice));
         var rules = GpuQuotaRules.from(List.of(n));
-        assertThat(rules.ids()).containsExactly("wsl-nvidia-rtx-5090-d-32gb");
+        assertThat(rules.ids()).containsExactly("nvidia-rtx-5090-d-32gb");
         var resource=n.getGpu().getResources().values().iterator().next();
         assertThat(resource.getAllocatable()).isEqualTo(1L);
-        assertThat(DraInventory.expression(resource)).contains("wsl.gpu.ackcp.cloud","31Gi","32Gi","NVIDIA RTX 5090 D");
+        assertThat(DraInventory.expression(resource)).contains("gpu.nvidia.com","31Gi","32Gi","NVIDIA RTX 5090 D");
     }
 }

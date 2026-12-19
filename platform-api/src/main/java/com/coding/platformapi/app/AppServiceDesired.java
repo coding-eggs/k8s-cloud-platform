@@ -55,7 +55,7 @@ public final class AppServiceDesired {
             "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$");
 
     private static final Set<String> CORE = Set.of("imageRepo", "imageTag", "port", "replicas", "env", "configFiles",
-            "expose", "gatewayPathPrefix", "nodePort", "otel", "probeType", "gpuSpecId", "gpuCards");
+            "expose", "gatewayPathPrefix", "nodePort", "otel", "probeType", "gpuSpecId", "gpuCards", "gpuUpdateStrategy");
 
     /** 接入 OTel 后由平台写的环境变量：用户同名变量与平台值谁生效不可预期，故接入时拒绝 */
     public static final Set<String> OTEL_RESERVED_ENV = Set.of(
@@ -131,6 +131,8 @@ public final class AppServiceDesired {
         if (gpu != null) {
             out.put("gpuSpecId", gpu.specId());
             out.put("gpuCards", gpu.cards());
+            if (gpu.releaseFirst() && !Boolean.TRUE.equals(raw.get("persistenceEnabled")))
+                out.put("gpuUpdateStrategy", "ReleaseFirst");
         }
         out.put("env", normalizeEnv(raw.get("env")));
         List<Map<String, Object>> files = normalizeConfigFiles(raw.get("configFiles"), dataMountPath(raw, port));

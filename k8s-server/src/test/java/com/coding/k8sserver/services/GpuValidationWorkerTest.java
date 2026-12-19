@@ -189,4 +189,39 @@ class GpuValidationWorkerTest {
         assertThat(mapper.latest("c","g").getId()).isNotEqualTo(old);
         assertThat(mapper.latest("c","g").getRaceRetries()).isEqualTo(1);
     }
+
+    @Test void classConflictBlocksOnlyOneGroup() throws Exception {
+        when(inventory.current("c",client)).thenReturn(List.of(group("a","node-a"),group("b","node-a")));
+        when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
+        when(jobs.ensure(eq(client),any()))
+                .thenThrow(new com.coding.k8score.operations.core.DraInventory.ClassConflict("a"))
+                .thenReturn(result("PENDING","uid-b"));
+        worker.tick();
+        replica().tick();
+        assertThat(mapper.latest("c","a").getStatus()).isEqualTo("BLOCKED");
+        assertThat(mapper.latest("c","a").getMessage()).contains("DeviceClass");
+        assertThat(mapper.latest("c","b").getJobUid()).isEqualTo("uid-b");
+        assertThat(mapper.work("c")).hasSize(1);
+    }
+
+    @Test void pendingCleanupHoldsSlotOnlyWhileReleaseIsUnconfirmed() {
+        when(inventory.current("c",client)).thenReturn(List.of(group("a","node-a"),group("b","node-a")));
+        when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
+        when(jobs.ensure(eq(client),any())).thenReturn(result("FAILED","uid-a"),result("RUNNING","uid-b"));
+        when(jobs.cleanup(eq(client),any())).thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("denied",403,null));
+        when(jobs.released(eq(client),any())).thenReturn(false,true);
+        worker.tick();
+        worker.tick();
+        assertThat(mapper.latest("c","b").getStatus()).isEqualTo("PENDING");
+        worker.tick();
+        assertThat(mapper.latest("c","b").getJobUid()).isEqualTo("uid-b");
+        assertThat(mapper.latest("c","a").isCleanupPending()).isTrue();
+        assertThat(mapper.latest("c","a").getRecoveryMessage()).contains("403");
+    }
+
+    @Test void coldReadDoesNotStartAClusterScan() {
+        assertThat(worker.recent("c")).isEmpty();
+        verify(inventory).recent("c",client);
+        verify(inventory,never()).current(anyString(),any());
+    }
 }

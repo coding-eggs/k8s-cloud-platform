@@ -54,12 +54,12 @@ export function gpuRuntimeSummary(nodes: GpuNode[]): string[] {
 }
 
 export function gpuFeatureLabel(value: boolean | null | undefined): string {
-  return value == null ? '未取得指标' : value ? '已开启' : '已关闭'
+  return value == null ? '未读取到状态' : value ? '已开启' : '已关闭'
 }
 
 export function gpuKubeletSummary(probe: GpuOperatorPreflight): string {
   const targets = gpuRuntimeTargets(probe.nodes)
-  if (!targets.length) return '暂无目标节点'
+  if (!targets.length) return '暂无待检查的 GPU 节点'
   const metrics = probe.kubeletDraExtendedResource ?? {}
   const enabled = targets.filter(node => metrics[node.name] === true).length
   const disabled = targets.filter(node => metrics[node.name] === false).map(node => node.name)

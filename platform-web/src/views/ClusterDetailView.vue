@@ -153,7 +153,7 @@ async function onApply(p: {
   try {
     await ElMessageBox.confirm(
       p.action === 'REUSE'
-        ? '将记录当前外部 GPU 能力的来源与复用决定。外部组件继续由原维护方管理。'
+        ? '平台会记录并沿用集群现有的 GPU 组件。这些组件仍由原维护方管理。'
         : `将${p.action === 'INSTALL' ? '安装' : editingCalico ? '重新应用' : '升级'} ${target?.name ?? p.code}。
 `
       + `release 与命名空间由平台固定，chart 版本 ${p.targetVersion ?? '平台默认版本'}。

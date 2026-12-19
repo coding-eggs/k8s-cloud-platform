@@ -14,10 +14,10 @@ const FILE_REF = /\$\{([^.${}]+)\.([^${}]+)\}/g
 
 export function gpuCardsProblem(d: AppServiceDesired): string {
   if (!d.gpuSpecId && d.gpuCards == null) return ''
-  if (!d.gpuSpecId) return '主容器请选择整卡 GPU 规格'
+  if (!d.gpuSpecId) return '请为主容器选择 GPU 整卡规格'
   const count = d.gpuCards
   return typeof count === 'number' && Number.isInteger(count) && count > 0 && count <= 2147483647
-    ? '' : '主容器每副本 GPU 张数必须为正整数'
+    ? '' : '每个副本的主容器申请的 GPU 张数必须是正整数'
 }
 
 /** 持久化数据卷挂载点：只有「有端口 + 开持久化」才有，默认 /data（同后端 dataMountPath） */

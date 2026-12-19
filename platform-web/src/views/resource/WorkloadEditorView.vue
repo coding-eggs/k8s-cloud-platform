@@ -812,11 +812,11 @@ async function submit(): Promise<void> {
   if (gpuSpecId.value) {
     if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
     if (![...mains, ...inits].some(c => c.resources?.limits?.[gpuKey.value!] != null)) {
-      ElMessage.warning('请在申请整卡的容器中填写张数，或清除整卡规格')
+      ElMessage.warning('请在容器的资源设置中填写 GPU 张数，或取消选择 GPU 规格。')
       return
     }
     if (spec?.nodeName?.trim()) {
-      ElMessage.warning(directBindingError.value || '整卡工作负载需由调度器绑定，请清除 nodeName')
+      ElMessage.warning(directBindingError.value || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。')
       return
     }
   }
@@ -1001,13 +1001,15 @@ const contextDesc = computed(() => {
                   <template #label>副本 <FieldHelp tip="期望的副本数量。DaemonSet 由节点数决定，不设置此项。" /></template>
                   <el-input-number v-model="replicas" :min="0" :max="64" controls-position="right" />
                 </el-form-item>
-                <el-form-item label="GPU 整卡规格">
+                <el-form-item>
+                  <template #label>GPU 整卡规格 <FieldHelp tip="在「Pod 容器」和「初始化容器」的资源栏设置每个容器的申请张数。显存仅用于筛选规格。" /></template>
                   <GpuSpecPicker :tenant-id="state.tenantId" :cluster-id="state.clusterId" :namespace="state.namespace"
                                  :model-value="gpuSpecId" :pod-template="gpuSpecId ? gpuPayload.template : null"
                                  :replicas="form.replicas" :kind="form.kind" @select="chooseGpu"
                                  @resolved="resolveGpu" @binding-error="directBindingError = $event" />
+                  <div v-if="gpuSpecId && form.kind === 'deployment' && (form.replicas ?? 1) === 1 && form.strategy?.type !== 'Recreate'"
+                       class="form-tip warn">单副本滚动更新可能需要额外显卡和配额，请核对「更新策略」。</div>
                   <div v-if="gpuPayload.error" class="form-tip warn">{{ gpuPayload.error }}</div>
-                  <div v-if="gpuSpecId" class="form-tip">可在「Pod 容器」和「初始化容器」的资源栏设置每个容器的张数。</div>
                 </el-form-item>
                 <el-form-item v-if="hasCalico">
                   <template #label>固定 IP<FieldHelp tip="从本命名空间绑定地址池（未绑定则 Calico 默认池）的保留 IP 中为 Pod 指定固定 IP（Calico ipAddrs 注解，支持 IPv4/IPv6 双栈）。仅单副本（replicas=1）的 Deployment/StatefulSet 支持；IPv6 候选仅双栈集群（IPV4_AND_IPV6）提供。请先在「保留 IP」页保留目标 IP。" /></template>
@@ -1151,6 +1153,8 @@ const contextDesc = computed(() => {
           <div v-show="activeModule === 'strategy'" class="module-block">
             <el-card shadow="never" class="sec-card">
               <template #header><span class="sec-title">更新策略</span></template>
+              <el-alert v-if="gpuSpecId && form.kind === 'deployment'" type="warning" :closable="false"
+                        title="单副本默认滚动更新需要额外 GPU 和配额。如果允许短暂停服，可选择 Recreate，或将最大超出设为 0%、最大不可用设为 100%（仅限单副本）。" />
               <StrategyEditor v-model="strategy" :kind="form.kind" />
             </el-card>
           </div>
@@ -1168,7 +1172,7 @@ const contextDesc = computed(() => {
                   >
                     <el-option v-for="n in nodeCatalog.nodeNames" :key="n" :label="n" :value="n" />
                   </el-select>
-                  <div v-if="nodeName && gpuSpecId" class="form-tip warn">{{ directBindingError || '整卡工作负载需由调度器绑定，请清除 nodeName' }}</div>
+                  <div v-if="nodeName && gpuSpecId" class="form-tip warn">{{ directBindingError || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。' }}</div>
                   <div v-else-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
                 </el-form-item>
                 <el-form-item>

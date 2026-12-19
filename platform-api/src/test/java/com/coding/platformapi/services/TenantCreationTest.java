@@ -37,7 +37,7 @@ class TenantCreationTest {
         when(users.selectByPrimaryKey("platform-user")).thenReturn(owner);
         when(roles.selectRoleCodesByUser("platform-user")).thenReturn(List.of("admin"));
         var members = new TenantMemberService(mock(PlatformUserTenantMapper.class), mock(PlatformUserTenantRoleMapper.class),
-                mock(PlatformRoleMapper.class), users, roles);
+                mock(PlatformRoleMapper.class), users, roles, mock(com.coding.platformapi.k8s.K8sLifecycleClient.class));
         var service = new TenantService(tenants, mock(PlatformTenantNamespaceMapper.class), mock(K8sProvisioningService.class),
                 mock(K8sLifecycleClient.class), members, mock(HarborRegistryService.class), mock(RegistryPullSecretService.class),
                 new TransactionTemplate(new DataSourceTransactionManager(ds)));

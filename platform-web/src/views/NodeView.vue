@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import GpuClassCatalog from '@/components/cluster/GpuClassCatalog.vue'
 import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeDrainDialog from '@/components/node/NodeDrainDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -43,7 +44,7 @@ async function load(): Promise<void> {
   }
   loading.value = true
   try {
-    const inventory = await nodeApi.inventory(targetClusterId)
+    const inventory = await nodeApi.inventory(targetClusterId, true)
     const list = inventory.nodes
     if (request !== loadSequence) return
     nodes.value = list
@@ -219,16 +220,8 @@ function openDrain(row: K8sNode) {
       </el-table-column>
     </el-table>
 
-    <section v-if="specs.length" class="gpu-catalog">
-      <h3>整卡规格目录</h3>
-      <el-table :data="specs" row-key="id" stripe>
-        <el-table-column prop="product" label="具体型号" min-width="170" />
-        <el-table-column label="单卡显存"><template #default="{ row }">{{ row.nominalGb }} GB</template></el-table-column>
-        <el-table-column label="可调度总量 / 预估剩余"><template #default="{ row }">{{ row.allocatable ?? '—' }} / {{ row.remaining ?? '—' }} 张</template></el-table-column>
-        <el-table-column label="供给节点"><template #default="{ row }">{{ row.supply.map((s: GpuSpec['supply'][number]) => s.node).join('、') }}</template></el-table-column>
-        <el-table-column label="配额能力"><template #default="{ row }">DRA 整卡</template></el-table-column>
-      </el-table>
-    </section>
+    <GpuClassCatalog v-if="clusterId && specs.length" :key="clusterId" :cluster-id="clusterId"
+                     :specs="specs" @refresh="load" />
 
     <GpuValidationPanel v-if="clusterId" :cluster-id="clusterId" />
 
@@ -239,6 +232,4 @@ function openDrain(row: K8sNode) {
 
 <style scoped>
 .ml-1 { margin-left: 6px; }
-.gpu-catalog { margin-top: 16px; }
-.gpu-catalog h3 { margin: 0 0 8px; }
 </style>

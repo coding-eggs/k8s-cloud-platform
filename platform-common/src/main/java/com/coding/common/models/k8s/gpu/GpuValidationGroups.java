@@ -73,6 +73,7 @@ public final class GpuValidationGroups {
         put(values, "runtimeBaseline", labels.get(ADMIN + "runtime-baseline"));
         put(values, "runtimeClassName", labels.get(ADMIN + "runtime-class"));
         put(values, "operatorVersion", operatorVersion(preflight));
+        put(values, "cudaRepository", cudaMirror(preflight));
         put(values, "kubernetesVersion", preflight == null ? null : preflight.getKubernetesVersion());
         // Preflight and inventory are independent reads. Do not apply observations for a different product.
         if (evidence != null && !Objects.equals(gpu.getProduct(), evidence.getProduct())) evidence = null;
@@ -172,6 +173,21 @@ public final class GpuValidationGroups {
         if (preflight != null && preflight.getVersion() != null && !preflight.getVersion().isBlank())
             return preflight.getVersion();
         return inventory == null ? null : inventory.getVersion();
+    }
+
+    // The platform mirror keeps the upstream host under the optional Harbor project.
+    // Only a platform-managed release can select the mirror for an automated probe.
+    static String cudaMirror(GpuOperatorPreflightDTO preflight) {
+        if (preflight == null || preflight.getControllers() == null || preflight.getControllers().size() != 1)
+            return null;
+        var controller = preflight.getControllers().getFirst();
+        if (!"PLATFORM".equals(controller.getOwnership()) || controller.getImage() == null) return null;
+        String image = controller.getImage().split("@", 2)[0];
+        int tag = image.lastIndexOf(':');
+        if (tag > image.lastIndexOf('/')) image = image.substring(0, tag);
+        String suffix = "/nvcr.io/nvidia/gpu-operator";
+        if (!image.endsWith(suffix)) return null;
+        return image.substring(0, image.length() - suffix.length()) + "/docker.io/nvidia/cuda";
     }
 
     private static String operatorVersion(GpuOperatorPreflightDTO preflight) {

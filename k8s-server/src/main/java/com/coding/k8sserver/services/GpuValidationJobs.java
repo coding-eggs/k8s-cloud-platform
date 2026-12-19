@@ -43,10 +43,10 @@ public class GpuValidationJobs {
         if (!"ABSENT".equals(existing.getStatus())) return existing;
         if (present(req.getJobUid())) return status(existing, "BLOCKED", "原验收 Job 已消失");
         if (!present(req.getNodeName()) || !present(req.getResourceKey()) || !present(req.getExpectedProduct()))
-            return status(existing, "BLOCKED", "代表节点、设备资源键或型号缺失");
+            return status(existing, "BLOCKED", "缺少测试节点名称、GPU 资源名或型号。");
         var node = new CoreV1NodeConverter().revert(client.nodes().withName(req.getNodeName()).get());
         if (node == null || !"True".equals(node.getStatus()) || Boolean.TRUE.equals(node.getUnschedulable()))
-            return status(existing, "WAITING_GPU", "代表节点当前不可调度");
+            return status(existing, "WAITING_GPU", "测试节点当前无法调度 Pod。");
         if (!"linux".equals(node.getOs()) || node.getArch() == null || !DIGEST.containsKey(node.getArch()))
             return status(existing, "BLOCKED", "当前节点操作系统或架构缺少已核验的 CUDA 镜像");
         com.coding.k8score.operations.core.DraInventory.populate(client,List.of(node));
@@ -54,7 +54,7 @@ public class GpuValidationJobs {
         if (gpu == null || !"WHOLE".equals(gpu.getMode()) || !gpu.getResources().containsKey(req.getResourceKey())
                 || !canonical(req.getExpectedProduct()).equals(canonical(gpu.getResources().get(req.getResourceKey()).getProduct()))
                 || !node.getLabels().entrySet().containsAll(selectors(req).entrySet()))
-            return status(existing, "BLOCKED", "代表节点的整卡资源、型号或硬选择条件已改变");
+            return status(existing, "BLOCKED", "测试节点的 GPU 数量、型号或调度条件已变化。");
         try {
             com.coding.k8score.operations.core.DraInventory.ensureClass(client,req.getResourceKey(),gpu.getResources().get(req.getResourceKey()));
             String conflict = ensureInfrastructure(client);
@@ -78,7 +78,7 @@ public class GpuValidationJobs {
             return status(result, "BLOCKED", "原尝试的目标节点或 Job 清单不符");
         result.setJobUid(job.getMetadata().getUid());
         var pods = ownedPods(client, result.getJobUid());
-        if (pods.size() > 1) return status(result, "BLOCKED", "检测到多个归属同一尝试的 Pod，无法确认唯一设备");
+        if (pods.size() > 1) return status(result, "BLOCKED", "本次验收创建了多个 Pod，无法确定实际使用的 GPU。");
         var pod = pods.isEmpty() ? null : pods.getFirst();
         RuntimeClass runtime = pod != null && present(req.getRuntimeClassName())
                 ? client.resources(RuntimeClass.class).withName(req.getRuntimeClassName()).get() : null;
@@ -93,6 +93,17 @@ public class GpuValidationJobs {
                 result.setLog(client.pods().inNamespace(NAMESPACE).withName(pod.getMetadata().getName()).inContainer("cuda").getLog());
         }
         return result;
+    }
+
+    boolean released(KubernetesClient client, GpuValidationJobDTO req) {
+        if (!present(req.getJobUid())) return false;
+        var job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(base(req).getJobName()).get();
+        if (job != null && req.getJobUid().equals(job.getMetadata().getUid())
+                && (job.getStatus() == null || job.getStatus().getConditions().stream().noneMatch(condition ->
+                "True".equals(condition.getStatus()) && ("Complete".equals(condition.getType())
+                        || "Failed".equals(condition.getType()))))) return false;
+        return ownedPods(client, req.getJobUid()).stream().allMatch(pod -> pod.getStatus() != null
+                && ("Succeeded".equals(pod.getStatus().getPhase()) || "Failed".equals(pod.getStatus().getPhase())));
     }
 
     public Result cleanup(KubernetesClient client, GpuValidationJobDTO req) {
@@ -161,6 +172,11 @@ public class GpuValidationJobs {
                         && uid.equals(o.getUid()) && Boolean.TRUE.equals(o.getController()))).toList();
     }
 
+    // Existing attempts without a mirror retain their original image for verification and cleanup.
+    private static String probeImage(GpuValidationJobDTO req, String arch) {
+        return Objects.requireNonNullElse(req.getCudaRepository(), "docker.io/nvidia/cuda") + "@" + DIGEST.get(arch);
+    }
+
     Job build(GpuValidationJobDTO req, String arch) {
         var selectors = new TreeMap<>(selectors(req));
         selectors.put("kubernetes.io/os", "linux");
@@ -171,7 +187,7 @@ public class GpuValidationJobs {
                 .addNewNodeSelectorTerm().withMatchFields(pin).endNodeSelectorTerm()
                 .endRequiredDuringSchedulingIgnoredDuringExecution().endNodeAffinity().build();
         var one = new Quantity("1");
-        var container = new ContainerBuilder().withName("cuda").withImage("docker.io/nvidia/cuda@" + DIGEST.get(arch))
+        var container = new ContainerBuilder().withName("cuda").withImage(probeImage(req, arch))
                 .withCommand("/bin/sh", "-ec", COMMAND).withWorkingDir("/tmp").withTerminationMessagePolicy("File")
                 .withNewSecurityContext().withRunAsNonRoot(true).withRunAsUser(65532L).withPrivileged(false)
                 .withReadOnlyRootFilesystem(true).withAllowPrivilegeEscalation(false)
@@ -240,7 +256,7 @@ public class GpuValidationJobs {
             r.setPodName(pod.getMetadata().getName());
             r.setNodeName(pod.getSpec().getNodeName());
             if (present(r.getNodeName()) && !r.getNodeName().equals(req.getNodeName()))
-                return status(r, "BLOCKED", "实际调度节点与代表节点不符");
+                return status(r, "BLOCKED", "验收 Pod 未在选定的节点上运行。");
         }
         var c = pod == null ? null : containerStatus(pod);
         var state = c == null ? null : c.getState();
@@ -262,10 +278,10 @@ public class GpuValidationJobs {
         if (complete) {
             if (pod == null || pod.getStatus() == null || !present(r.getNodeName()) || !"Succeeded".equals(pod.getStatus().getPhase())
                     || terminated == null || !Objects.equals(0,terminated.getExitCode()))
-                return status(r, "BLOCKED", "Job 完成，但缺少成功 Pod 或容器退出证据");
+                return status(r, "BLOCKED", "验收任务已结束，但无法确认 Pod 和容器是否正常退出。");
             var spec = pod.getSpec().getContainers().stream().filter(i -> "cuda".equals(i.getName())).findFirst().orElse(null);
             var digest = DIGEST.get(arch);
-            if (digest == null || spec == null || !("docker.io/nvidia/cuda@" + digest).equals(spec.getImage())
+            if (digest == null || spec == null || !probeImage(req, arch).equals(spec.getImage())
                     || !matchesImageId(c.getImageID(), arch))
                 return status(r, "BLOCKED", "实际镜像 ID 与架构对应的固定清单摘要不符");
             r.setImageDigest(digest);
@@ -361,7 +377,7 @@ public class GpuValidationJobs {
         if (f.length != 7 || !"GPU-PROBE-V1".equals(f[0]) || !UUID.matcher(f[1]).matches()
                 || !present(f[2]) || !f[3].matches("[1-9][0-9]{0,7}") || !f[4].matches("[0-9]{4,5}")
                 || !f[6].matches("[0-9]+(?:\\.[0-9]+)+"))
-            return status(r, "BLOCKED", "CUDA 运算或设备证据不完整");
+            return status(r, "BLOCKED", "缺少完整的 CUDA 计算结果或 GPU 信息。");
         r.setGpuUuid(f[1]); r.setProduct(f[2]); r.setDriverVersion(f[6]); r.setCudaVersion(f[4]);
         if (!"98176".equals(f[5])) return status(r, "FAILED", "CUDA 数值校验和不符");
         r.setComputation("256 × (3i+1), checksum=98176");
@@ -374,7 +390,7 @@ public class GpuValidationJobs {
             if (mib > expected || mib < expected * 9 / 10)
                 return status(r, "BLOCKED", "实际设备显存与目标档位不符");
         }
-        return status(r, "PASSED", "代表节点的实际设备已完成 CUDA 运算并通过数值校验");
+        return status(r, "PASSED", "GPU 已完成 CUDA 计算，结果正确。");
     }
 
     private static String canonical(String name) {

@@ -48,7 +48,7 @@ test('groups GPU runtime versions without treating defaults as live configuratio
 
 test('reports only observed kubelet feature states and keeps unknown distinct from disabled', () => {
   const probe = {nodes: [pending, linux, wsl]} as GpuOperatorPreflight
-  assert.equal(gpuFeatureLabel(null), '未取得指标')
+  assert.equal(gpuFeatureLabel(null), '未读取到状态')
   assert.equal(gpuFeatureLabel(false), '已关闭')
   assert.equal(gpuFeatureLabel(true), '已开启')
   assert.equal(gpuKubeletSummary(probe), '2 个未验证')
@@ -57,5 +57,5 @@ test('reports only observed kubelet feature states and keeps unknown distinct fr
   probe.kubeletDraExtendedResource[wsl.name] = false
   assert.equal(gpuKubeletSummary(probe), '1 个已开启，已关闭 · wsl-gpu')
   probe.nodes = [pending]
-  assert.equal(gpuKubeletSummary(probe), '暂无目标节点')
+  assert.equal(gpuKubeletSummary(probe), '暂无待检查的 GPU 节点')
 })

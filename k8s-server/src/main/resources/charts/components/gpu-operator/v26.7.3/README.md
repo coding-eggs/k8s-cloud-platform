@@ -19,7 +19,7 @@ helm template platform-gpu-operator ./chart -n gpu-operator \
 
 检查输出中存在 GPUCluster/gpu-cluster，spec.draDriver 指向指定来源的 dra-driver-nvidia-gpu。driver.enabled 为 true 时检查 NVIDIADriver 和 Driver Manager。复用外部 NFD 时关闭 nfd.enabled。
 
-[锁定摘要清单](harbor-images.json)供平台镜像页与同步脚本共用。基础 4 个，完整 8 个，外部 NFD 可减 1 个。驱动镜像按操作系统选择。准备新系统前核对驱动标签与系统兼容性。
+[锁定摘要清单](harbor-images.json)供平台镜像页与同步脚本共用。基础 5 个（含 CUDA 验收镜像），完整 9 个，外部 NFD 可减 1 个。驱动镜像按操作系统选择。准备新系统前核对驱动标签与系统兼容性。
 
 ## 单卡 WSL2 兼容插件
 

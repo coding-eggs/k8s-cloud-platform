@@ -6,17 +6,20 @@ import java.math.BigDecimal;
 import java.util.Map;
 
 /** Persist only the requested model and per-replica count. Resolve placement at release time. */
-public record AppGpuRequest(String specId, int cards) {
+public record AppGpuRequest(String specId, int cards, boolean releaseFirst) {
     public static AppGpuRequest from(Map<String, Object> params) {
         Object id = params.get("gpuSpecId");
         Object count = params.get("gpuCards");
-        if (id == null && count == null) return null;
+        Object strategy = params.get("gpuUpdateStrategy");
+        if (id == null && count == null && strategy == null) return null;
+        if (strategy != null && !"RollingUpdate".equals(strategy) && !"ReleaseFirst".equals(strategy))
+            throw new CloudPlatformException(EnumResponseType.ERROR, "GPU 更新策略无效");
         if (!(id instanceof String spec) || spec.length() > 63 || !spec.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?"))
             throw new CloudPlatformException(EnumResponseType.ERROR, "主容器请选择整卡 GPU 规格");
         if (count instanceof Number number) {
             try {
                 int cards = new BigDecimal(number.toString()).intValueExact();
-                if (cards > 0) return new AppGpuRequest(spec, cards);
+                if (cards > 0) return new AppGpuRequest(spec, cards, "ReleaseFirst".equals(strategy));
             } catch (ArithmeticException | NumberFormatException ignored) {
                 // Fractions and overflow must never round down to an allowed request.
             }

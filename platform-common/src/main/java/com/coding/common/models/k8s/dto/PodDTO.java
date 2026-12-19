@@ -13,6 +13,8 @@ import java.util.List;
 @EqualsAndHashCode(callSuper = true)
 public class PodDTO extends BaseResources {
     private String uid;
+    /** 仅单 Pod 详情按引用读取，不在列表中展开。 */
+    private List<DraView.Claim> resourceClaims;
 
     /** Running / Pending / Succeeded / Failed / Unknown */
     private String phase;

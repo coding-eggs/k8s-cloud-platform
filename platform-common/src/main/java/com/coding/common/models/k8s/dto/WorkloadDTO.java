@@ -19,6 +19,10 @@ public class WorkloadDTO extends BaseResources {
 
     /** 期望副本数（DaemonSet 无此概念，为 null） */
     private Integer replicas;
+
+    /** 详情只读诊断，实际扩容始终重新校验集群中的模板。 */
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY)
+    private String scaleUpBlockedReason;
     /** 更新时仅修改 spec.replicas。 */
     private Boolean replicasOnly;
 

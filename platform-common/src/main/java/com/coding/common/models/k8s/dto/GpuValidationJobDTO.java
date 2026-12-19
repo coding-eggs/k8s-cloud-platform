@@ -13,6 +13,7 @@ public class GpuValidationJobDTO {
     private String expectedProduct;
     private Long expectedMemoryGb;
     private String runtimeClassName;
+    private String cudaRepository;
     private Map<String, String> nodeSelector = Map.of();
     private String jobUid;
     private Boolean archived;

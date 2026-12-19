@@ -99,4 +99,18 @@ class WorkloadOperationsSchedulingTest {
         guarded.scale(body, ignored -> {});
         verify(resource).patch(any(PatchContext.class), contains("\"replicas\":0"));
     }
+
+    @Test
+    void detailExplainsLegacyScaleRestrictionWithoutMutatingLiveTemplate() {
+        when(converter.revert(live)).thenReturn(body);
+        var guarded = ops.withSchedulingGuards(spec -> fail("GET must not rewrite a template"), spec -> {
+            assertThat(spec).isSameAs(live.getSpec().getTemplate().getSpec());
+            throw new com.coding.common.exception.CloudPlatformException(
+                    com.coding.common.exception.EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "请先重新保存工作负载");
+        });
+        assertThat(guarded.get("team", "web").getScaleUpBlockedReason()).contains("重新保存");
+        assertThat(live.getSpec().getTemplate().getSpec().getAffinity()).isNull();
+        verify(resource).get();
+        verifyNoMoreInteractions(resource);
+    }
 }

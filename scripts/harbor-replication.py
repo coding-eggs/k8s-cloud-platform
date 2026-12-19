@@ -518,7 +518,7 @@ def gpu_operator_images(args):
         raise RuntimeError('--gpu-project 只接受单个 Harbor 项目名')
     with GPU_MANIFEST.open(encoding='utf-8') as f:
         manifest = json.load(f)
-    groups = ['base']
+    groups = ['base', 'validation']
     if not args.gpu_external_nfd:
         groups.append('nfd')
     if args.gpu_full or args.gpu_driver_os:
@@ -541,7 +541,7 @@ def gpu_operator_images(args):
 
     images = []
     for ref, digest in selected.items():
-        match = re.fullmatch(r'(nvcr\.io|registry\.k8s\.io)/([a-z0-9._/-]+):([a-zA-Z0-9_][a-zA-Z0-9._-]*)', ref)
+        match = re.fullmatch(r'(nvcr\.io|registry\.k8s\.io|docker\.io)/([a-z0-9._/-]+):([a-zA-Z0-9_][a-zA-Z0-9._-]*)', ref)
         if not match or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
             raise RuntimeError(f'GPU 镜像清单格式有误 {ref}')
         images.append(PinnedImage(*match.groups(), digest, args.gpu_project))
@@ -701,7 +701,7 @@ def main():
     parser.add_argument('--images', nargs='+', metavar='REF', help='仅补齐 IMAGES 中指定的完整镜像标签，逐个同步')
     parser.add_argument('--calico', action='store_true',
                         help=f'仅准备扩容所需的 Calico {CALICO_WORKER_TAG} 规则，--trigger 时串行同步并校验')
-    parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，默认含 NFD')
+    parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，含 CUDA 验收镜像，默认含 NFD')
     parser.add_argument('--gpu-project', default='', help='与集群的 Harbor 项目前缀一致，留空使用上游主机名作为项目')
     parser.add_argument('--gpu-external-nfd', action='store_true', help='复用集群已有 NFD，跳过随附的 NFD 镜像')
     parser.add_argument('--gpu-full', action='store_true',

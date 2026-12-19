@@ -160,6 +160,22 @@ class AppWorkloadChartRenderTest {
     }
 
     @Test
+    void gpuReleaseFirstIsOptInAndOnlyChangesDeployments() throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        var row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/a100-80gb");
+        for (var strategy : List.of("RollingUpdate", "ReleaseFirst")) {
+            var n = node(Map.of("image","demo:v2","gpuSpecId",row.specId(),"gpuCards",1,"gpuUpdateStrategy",strategy));
+            n.setKey("api");
+            var docs = renderValues(AppWorkloadValues.build("app_1","shop",1,n,List.of(),row));
+            var controller = find(docs, "Deployment", "shop-api");
+            if (strategy.equals("ReleaseFirst")) {
+                assertThat(at(controller,"spec","strategy","rollingUpdate"))
+                        .containsEntry("maxSurge",0).containsEntry("maxUnavailable",1);
+            } else assertThat(at(controller,"spec")).doesNotContainKey("strategy");
+        }
+    }
+
+    @Test
     void podTemplatesContainOnlyTheirOwnDraResource() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         for (boolean stateful : List.of(false, true)) {

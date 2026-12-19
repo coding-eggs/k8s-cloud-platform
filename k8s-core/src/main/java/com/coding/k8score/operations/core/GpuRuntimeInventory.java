@@ -1,0 +1,231 @@
+package com.coding.k8score.operations.core;
+
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.PodTemplateSpec;
+import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/** Observe the running GPU stack without probing installation permissions, CRDs or node metrics. */
+public final class GpuRuntimeInventory {
+    private GpuRuntimeInventory() {}
+    static final String NS = "gpu-operator";
+    private static final String RELEASE = "platform-gpu-operator";
+
+    public static GpuOperatorPreflightDTO observe(KubernetesClient client, String clusterId, List<NodeDTO> listed) {
+        var result = new GpuOperatorPreflightDTO();
+        collect(result, client, clusterId, listed);
+        return result;
+    }
+
+    static void collect(GpuOperatorPreflightDTO result, KubernetesClient client, String clusterId, List<NodeDTO> listed) {
+        var serverVersion = read(result, "get /version", client::getKubernetesVersion);
+        if (serverVersion != null) result.setKubernetesVersion(serverVersion.getGitVersion());
+        var deployments = read(result, "list deployments.apps（所有命名空间）",
+                () -> client.apps().deployments().inAnyNamespace().list().getItems());
+        var daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
+                () -> client.apps().daemonSets().inAnyNamespace().list().getItems());
+        var pods = read(result, "list pods（所有命名空间）", () -> client.pods().inAnyNamespace().list().getItems());
+        var revisions = read(result, "list secrets（gpu-operator，Helm release）",
+                () -> client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list().getItems());
+        result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
+        collectWorkloads(result, deployments, daemonSets, pods);
+        if (listed != null) GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
+        if (listed != null && pods != null) {
+            var allocated = GpuScheduling.allocated(pods);
+            for (var node : listed) {
+                if (node.getGpu() != null)
+                    node.getGpu().accountRequests(allocated.getOrDefault(node.getName(), Map.of()));
+            }
+        }
+    }
+
+    static <T> T read(GpuOperatorPreflightDTO result, String scope, Supplier<T> query) {
+        try {
+            return query.get();
+        } catch (KubernetesClientException e) {
+            result.getUnknownScopes().add(scope + "（Kubernetes " + e.getCode() + "）");
+            return null;
+        }
+    }
+
+    private static String releaseOwnership(String cluster, List<Secret> revisions) {
+        if (revisions == null) return "UNKNOWN";
+        if (revisions.isEmpty()) return "ABSENT";
+        int latest = 0;
+        Map<String, String> latestLabels = Map.of();
+        for (var secret : revisions) {
+            var md = secret.getMetadata();
+            var labels = md.getLabels();
+            String revision = labels.get("version");
+            if (!"helm.sh/release.v1".equals(secret.getType()) || revision == null
+                    || !revision.matches("[1-9][0-9]{0,8}") || !NS.equals(md.getNamespace())
+                    || !("sh.helm.release.v1." + RELEASE + ".v" + revision).equals(md.getName())) return "EXTERNAL";
+            int version = Integer.parseInt(revision);
+            if (version > latest) {
+                latest = version;
+                latestLabels = labels;
+            }
+        }
+        return "true".equals(latestLabels.get("platform.coding/managed"))
+                && NS.equals(latestLabels.get("platform.coding/component"))
+                && cluster.equals(latestLabels.get("platform.coding/cluster")) ? "PLATFORM" : "EXTERNAL";
+    }
+
+    private static String workloadOwnership(ObjectMeta md, String release) {
+        var annotations = md.getAnnotations();
+        if (!NS.equals(md.getNamespace()) || !"Helm".equals(md.getLabels().get("app.kubernetes.io/managed-by"))
+                || !RELEASE.equals(annotations.get("meta.helm.sh/release-name"))
+                || !NS.equals(annotations.get("meta.helm.sh/release-namespace"))) return "EXTERNAL";
+        return "ABSENT".equals(release) ? "EXTERNAL" : release;
+    }
+
+    /** An observed external object always wins; incomplete reads can never establish absence or ownership. */
+    private static String ownership(String a, String b) {
+        if ("EXTERNAL".equals(a) || "EXTERNAL".equals(b)) return "EXTERNAL";
+        if ("UNKNOWN".equals(a) || "UNKNOWN".equals(b)) return "UNKNOWN";
+        if ("PLATFORM".equals(a) || "PLATFORM".equals(b)) return "PLATFORM";
+        return "ABSENT";
+    }
+
+    private static void collectWorkloads(GpuOperatorPreflightDTO result, List<Deployment> deployments,
+                                         List<DaemonSet> daemonSets, List<Pod> pods) {
+        String release = result.getReleaseOwnership();
+        String operator = deployments == null ? ownership("UNKNOWN", release) : release;
+        String nfd = deployments == null || daemonSets == null ? "UNKNOWN" : "ABSENT";
+        for (var deployment : orEmpty(deployments)) {
+            var md = deployment.getMetadata();
+            var template = deployment.getSpec() == null ? null : deployment.getSpec().getTemplate();
+            List<Container> containers = containers(template);
+            var controller = containers.stream().filter(c -> imageIs(c, "gpu-operator")).findFirst();
+            if (controller.isPresent() || (NS.equals(md.getNamespace()) && NS.equals(md.getName()))
+                    || NS.equals(md.getLabels().get("app.kubernetes.io/name")) && NS.equals(md.getName())) {
+                String owner = workloadOwnership(md, release);
+                // A same-name controller without the chart's operator image is a collision.
+                if (controller.isEmpty()) owner = "EXTERNAL";
+                result.getControllers().add(controller(deployment, controller.map(Container::getImage).orElse(null), owner));
+                operator = ownership(operator, owner);
+            }
+            if (isNfd(containers, md)) {
+                result.getNfdWorkloads().add("Deployment " + key(md));
+                String owner = workloadOwnership(md, release);
+                if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
+                nfd = ownership(nfd, owner);
+            }
+            if (isDraDriver(containers) && !managedDra(md,release)) result.getStandalonePlugins().add("Deployment " + key(md));
+        }
+        result.setOperatorOwnership(operator);
+        Set<String> knownPluginControllers = new HashSet<>();
+        for (var ds : orEmpty(daemonSets)) {
+            var md = ds.getMetadata();
+            var containers = containers(ds.getSpec() == null ? null : ds.getSpec().getTemplate());
+            if (isNfd(containers, md)) {
+                result.getNfdWorkloads().add("DaemonSet " + key(md));
+                String owner = workloadOwnership(md, release);
+                if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
+                nfd = ownership(nfd, owner);
+            }
+            if (containers.stream().anyMatch(c -> imageIs(c,"k8s-device-plugin") || imageIs(c,"k8s-device-plugin-ubi9")))
+                result.setAllocationConflict(true);
+            if (isDraDriver(containers)) {
+                if (md.getUid() != null) knownPluginControllers.add(key(md) + "/" + md.getUid());
+                if (!managedDra(md, release) && !managedWslDra(md, release))
+                    result.getStandalonePlugins().add("DaemonSet " + key(md));
+            }
+        }
+        for (var pod : orEmpty(pods)) {
+            var md = pod.getMetadata();
+            if (pod.getSpec() == null || !isDraDriver(pod.getSpec().getContainers())) continue;
+            if (pod.getStatus() != null && ("Failed".equals(pod.getStatus().getPhase())
+                    || "Succeeded".equals(pod.getStatus().getPhase()))) continue;
+            if (md.getOwnerReferences().stream().noneMatch(ref -> "ReplicaSet".equals(ref.getKind()) && Boolean.TRUE.equals(ref.getController()))
+                    && md.getOwnerReferences().stream().noneMatch(ref -> "DaemonSet".equals(ref.getKind())
+                    && Boolean.TRUE.equals(ref.getController()) && knownPluginControllers.contains(
+                            md.getNamespace() + "/" + ref.getName() + "/" + ref.getUid()))) {
+                result.getStandalonePlugins().add("Pod " + key(md));
+            }
+        }
+        result.setNfdOwnership(nfd);
+        if ("UNKNOWN".equals(nfd) && !result.getBundledNfdPresent()) result.setBundledNfdPresent(null);
+        result.setPluginState(!result.getStandalonePlugins().isEmpty() ? "EXTERNAL"
+                : deployments == null || daemonSets == null || pods == null ? "UNKNOWN" : "ABSENT");
+    }
+
+    private static Controller controller(Deployment dep, String image, String owner) {
+        var md = dep.getMetadata();
+        var status = dep.getStatus();
+        Integer desired = dep.getSpec() == null ? null : dep.getSpec().getReplicas();
+        Integer ready = status == null ? null : status.getReadyReplicas();
+        boolean available = desired != null && desired > 0 && ready != null && ready >= desired
+                && (status.getReplicas() == null || desired.equals(status.getReplicas()))
+                && status.getAvailableReplicas() != null && status.getAvailableReplicas() >= desired
+                && status.getUpdatedReplicas() != null && status.getUpdatedReplicas() >= desired
+                && md.getGeneration() != null && status.getObservedGeneration() != null
+                && status.getObservedGeneration() >= md.getGeneration() && md.getDeletionTimestamp() == null;
+        String version = null;
+        if (image != null) {
+            String repository = image.split("@", 2)[0];
+            int tag = repository.lastIndexOf(':');
+            if (tag > repository.lastIndexOf('/')) version = repository.substring(tag + 1);
+        }
+        return new Controller(md.getNamespace(), md.getName(), image, version, available, ready, desired, owner);
+    }
+
+    static <T> List<T> orEmpty(List<T> values) {
+        return values == null ? List.of() : values;
+    }
+
+    static List<Container> containers(PodTemplateSpec template) {
+        PodSpec spec = template == null ? null : template.getSpec();
+        return spec == null ? List.of() : spec.getContainers();
+    }
+
+    static String key(ObjectMeta md) {
+        return md.getNamespace() + "/" + md.getName();
+    }
+
+    private static boolean imageIs(Container c, String name) {
+        if (c.getImage() == null) return false;
+        String ref = c.getImage().split("@", 2)[0];
+        return ref.substring(ref.lastIndexOf('/') + 1).split(":", 2)[0].equals(name);
+    }
+
+    private static boolean isNfd(List<Container> containers, ObjectMeta md) {
+        return "node-feature-discovery".equals(md.getLabels().get("app.kubernetes.io/name"))
+                || containers.stream().anyMatch(c -> imageIs(c, "node-feature-discovery")
+                || imageIs(c, "node-feature-discovery-minimal"));
+    }
+
+    // Only the additional WSL DaemonSet belongs directly to the platform Helm release.
+    private static boolean managedWslDra(ObjectMeta md, String release) {
+        return "platform-wsl-dra-kubelet-plugin".equals(md.getName())
+                && "wsl-dra".equals(md.getLabels().get("app.kubernetes.io/component"))
+                && "PLATFORM".equals(workloadOwnership(md, release));
+    }
+
+    private static boolean managedDra(ObjectMeta md, String release) {
+        return "PLATFORM".equals(release) && NS.equals(md.getNamespace())
+                && md.getOwnerReferences().stream().anyMatch(ref -> "GPUCluster".equals(ref.getKind())
+                    && ref.getApiVersion()!=null && ref.getApiVersion().startsWith("nvidia.com/")
+                    && Boolean.TRUE.equals(ref.getController()));
+    }
+
+    static boolean isDraDriver(List<Container> containers) {
+        return containers.stream().anyMatch(c -> imageIs(c,"dra-driver-nvidia-gpu"));
+    }
+
+}

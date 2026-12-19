@@ -884,6 +884,7 @@ export interface PodContainerDetail {
 /** Pod（只读：由工作负载控制器管理） */
 export interface K8sPod {
   uid?: string
+  resourceClaims?: PodResourceClaim[] | null
   name: string
   namespace: string
   labels?: Record<string, string> | null
@@ -1875,6 +1876,14 @@ export interface NodeGpu {
   telemetry: string
   devices: { uuid: string; usedMiB?: number; freeMiB?: number; totalMiB?: number; sampledAt: string; workloads: string[] }[]
 }
+export type DeviceClassState = 'READY' | 'CLASS_MISSING' | 'CLASS_CONFLICT' | 'CLASS_UNKNOWN'
+export interface GpuDeviceClassDetail {
+  specId: string
+  state: DeviceClassState
+  expression: string
+  actualYaml?: string | null
+  expectedYaml: string
+}
 export interface GpuSpec {
   id: string
   product: string
@@ -1882,6 +1891,12 @@ export interface GpuSpec {
   allocatable?: number
   remaining?: number
   quotaMode: string
+  deviceClass?: {
+    state: DeviceClassState
+    quotasKnown: boolean
+    quotas: { namespace: string; name: string; managed: boolean; hard: number | null; used: number | null }[]
+  } | null
+  bindings?: { node: string; namespace: string; pod: string; container: string }[] | null
   supply: { node: string; resourceKey: string; measuredMiB?: number }[]
 }
 export type GpuValidationStatus = 'PENDING' | 'WAITING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'BLOCKED'
@@ -1913,8 +1928,27 @@ export interface GpuValidation {
   finishedAt?: string
   message?: string
 }
+export interface PodResourceClaim {
+  name?: string | null
+  state: string
+  requests: { container: string; resource: string; request?: string | null; count?: string | null }[]
+  devices: { request: string; driver: string; pool: string; device: string }[]
+}
+
+export interface NodeResourceSlices {
+  state: string
+  items: {
+    name: string; driver: string; pool: string; generation: number; received: number; expected: number
+    devices: {
+      name: string; type?: string | null; uuid?: string | null; product?: string | null
+      memory?: string | null; state: string
+    }[]
+  }[]
+}
+
 export interface K8sNode {
   gpu?: NodeGpu | null
+  resourceSlices?: NodeResourceSlices | null
   name: string
   clusterId?: string | null
   labels?: Record<string, string> | null
@@ -3610,6 +3644,7 @@ export interface AppServiceMesh {
 export interface AppServiceDesired {
   gpuSpecId?: string
   gpuCards?: number
+  gpuUpdateStrategy?: 'RollingUpdate' | 'ReleaseFirst'
   buildSource?: { runName: string; pipelineId: string; nodeName: string; commits?: string[] }
   imageRepo: string
   imageTag: string

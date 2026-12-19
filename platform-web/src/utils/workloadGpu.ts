@@ -5,7 +5,7 @@ export const GPU_SPEC_LABEL = 'platform.io/gpu-spec'
 const PREFIX = 'deviceclass.resource.kubernetes.io/'
 
 export function applyGpuPlacement(template: PodTemplate, option: ApprovedGpuSpec): void {
-  if (option.resourceKey !== PREFIX + option.specId) throw new Error('DRA 资源键与规格不匹配')
+  if (option.resourceKey !== PREFIX + option.specId) throw new Error('GPU 资源名与所选规格不符，请刷新后重新选择')
   const label = template.labels?.[GPU_SPEC_LABEL]
   if (label && label !== option.specId) throw new Error('Pod 模板中的 GPU 规格标签与所选规格冲突')
   ;(template.labels ??= {})[GPU_SPEC_LABEL] = option.specId
@@ -30,8 +30,8 @@ export function gpuQuantityError(resources?: Resources | null, selectedKey?: str
     if (!(key in limits) && !(key in requests)) continue
     const limit = limits[key]
     if (limit == null || !Number.isInteger(limit) || limit < 1 || limit > 2147483647)
-      return key + ' 的 limit 必须为正整数'
-    if (key in requests && requests[key] !== limit) return key + ' 的显式 request 必须等于 limit'
+      return 'GPU 张数必须是正整数'
+    if (key in requests && requests[key] !== limit) return 'GPU 的请求张数和上限必须相同'
   }
   return ''
 }
