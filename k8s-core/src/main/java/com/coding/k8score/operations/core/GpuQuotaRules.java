@@ -53,8 +53,23 @@ public final class GpuQuotaRules {
     public Set<String> ids() { return Collections.unmodifiableSet(specs.keySet()); }
     public String product(String id) { return specs.containsKey(id) ? specs.get(id).getProduct() : null; }
     public Long nominalGb(String id) { return specs.containsKey(id) ? specs.get(id).getNominalGb() : null; }
-    public Map<String, String> classIssues(KubernetesClient client) {
-        return DraInventory.classIssues(client, specs);
+
+    public record QuotaSpec(String state, String product, Long nominalGb) {}
+
+    /** 一次读取 DeviceClass。已退役规格只补充展示信息，不加入供给。 */
+    public Map<String, QuotaSpec> describe(KubernetesClient client, Set<String> ids) {
+        if (ids.isEmpty()) return Map.of();
+        var classes = DraInventory.readClasses(client);
+        var result = new HashMap<String, QuotaSpec>();
+        for (String id : ids) {
+            var spec = specs.get(id);
+            String state = spec == null ? "UNAVAILABLE" : DraInventory.classState(classes, id, spec);
+            if (spec == null && classes != null)
+                spec = GpuDeviceClassOperations.historicalSpec(classes.get(id));
+            result.put(id, new QuotaSpec(state, spec == null ? null : spec.getProduct(),
+                    spec == null ? null : spec.getNominalGb()));
+        }
+        return result;
     }
 
     NodeGpuDTO.Resource requireSpec(String id) {

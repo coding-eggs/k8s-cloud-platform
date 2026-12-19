@@ -5,6 +5,7 @@ import EnvEditor from './EnvEditor.vue'
 import EnvFromEditor from './EnvFromEditor.vue'
 import PortEditor from './PortEditor.vue'
 import ResourcesEditor from './ResourcesEditor.vue'
+import ContainerGpuEditor from './ContainerGpuEditor.vue'
 import LifecycleEditor from './LifecycleEditor.vue'
 import ProbeEditor from './ProbeEditor.vue'
 import VolumeMountEditor from './VolumeMountEditor.vue'
@@ -12,7 +13,7 @@ import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from './FieldHelp.vue'
 import { useImageSuggest } from '@/composables/useImageSuggest'
 
-const props = defineProps<{ isInit: boolean; volumeNames: string[]; gpuKey?: string }>()
+const props = defineProps<{ isInit: boolean; volumeNames: string[] }>()
 
 const model = defineModel<ContainerDef>()
 
@@ -167,7 +168,11 @@ defineExpose({ isValid })
 
       <!-- 资源 -->
       <el-collapse-item title="资源 resources" name="resources">
-        <ResourcesEditor ref="resourcesRef" v-model="resources" :gpu-key="props.gpuKey" />
+        <ResourcesEditor ref="resourcesRef" v-model="resources" />
+        <div v-if="model" class="ce-row ce-row--list ce-gpu">
+          <span class="ce-label">GPU 整卡规格 <FieldHelp tip="仅为当前容器申请 GPU。选择规格后默认申请 1 张，清空规格即可取消。" /></span>
+          <ContainerGpuEditor :container="model" />
+        </div>
       </el-collapse-item>
 
       <!-- A1：init 容器不支持生命周期钩子与探针 -->
@@ -197,6 +202,7 @@ defineExpose({ isValid })
 <style scoped>
 .container-editor { width: 100% }
 .ce-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap }
+.ce-gpu .ce-label { width: 160px; }
 .ce-row--list { align-items: flex-start }
 .ce-row--list .ce-label { line-height: 32px }
 .ce-label { width: 150px; flex-shrink: 0; font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap }

@@ -25,6 +25,7 @@ import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -51,14 +52,26 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final WorkloadConverter converter;
     private final Consumer<PodSpec> enforceScheduling;
     private final Consumer<PodSpec> validateScale;
+    private final BiConsumer<HasMetadata, HasMetadata> validateUpdate;
 
     public WorkloadOperations(KubernetesClient client, WorkloadConverter converter) {
-        this(client, converter, spec -> {}, spec -> {});
+        this(client, converter, spec -> {}, spec -> {}, (old, next) -> {});
     }
 
     /** 每次请求绑定已授权集群的策略，不在共享 client 上存放租户上下文。 */
     public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp) {
-        return new WorkloadOperations(client, converter, enforce, onScaleUp);
+        return withSchedulingGuards(enforce, onScaleUp, validateUpdate);
+    }
+
+    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp,
+                                                    BiConsumer<HasMetadata, HasMetadata> onUpdate) {
+        return new WorkloadOperations(client, converter, enforce, onScaleUp, onUpdate);
+    }
+
+    private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
+        enforceTemplate(updated);
+        validateUpdate.accept(existing, updated);
+        return updated;
     }
 
     /** 必须在 converter 和历史模板替换之后执行，确保写回的是带有调度限制的最终 Pod 模板。 */
@@ -211,7 +224,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
-                return converter.revert(client.apps().deployments().inNamespace(namespace).resource(enforceTemplate(updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().deployments().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             case WorkloadConverter.KIND_STATEFULSET -> {
                 StatefulSet existing = client.apps().statefulSets().inNamespace(namespace).withName(name).get();
@@ -230,7 +243,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existing.getSpec() != null && StringUtils.hasText(existing.getSpec().getServiceName())) {
                     updated.getSpec().setServiceName(existing.getSpec().getServiceName());
                 }
-                return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(enforceTemplate(updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             default -> {
                 DaemonSet existing = client.apps().daemonSets().inNamespace(namespace).withName(name).get();
@@ -245,7 +258,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
-                return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(enforceTemplate(updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
         }
     }
@@ -315,13 +328,14 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     public WorkloadDTO updateImage(String namespace, String name, String containerName, String image) {
         Resolved resolved = resolve(namespace, name);
+        var previous = Serialization.clone(resolved.object());
         PodSpec spec = podSpecOf(resolved.object());
         if (!setContainerImage(spec, containerName, image)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "工作负载「" + name + "」下没有名为「" + containerName + "」的容器"
                             + "（initContainers 的镜像请在编辑器里改）");
         }
-        return applyAndRevert(resolved);
+        return applyAndRevert(resolved, previous);
     }
 
     /**
@@ -369,8 +383,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     "工作负载「" + name + "」没有版本 " + revision + " 的历史记录"
                             + "（可能已被控制器回收，或被清理策略删除）");
         }
+        var previous = Serialization.clone(resolved.object());
         setTemplate(resolved.object(), target);
-        return applyAndRevert(resolved);
+        return applyAndRevert(resolved, previous);
     }
 
     /** 本命名空间全部 ReplicaSet（Deployment 版本历史用；归属过滤在纯函数里） */
@@ -603,8 +618,8 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      * 整体提交与线上值的差异就只有我们改的那一处。
      * <p>status 属于服务端/其它控制器，清掉再提交（避免把读到的旧状态当成我们的声明写回去）。
      */
-    private WorkloadDTO applyAndRevert(Resolved resolved) {
-        enforceTemplate(resolved.object());
+    private WorkloadDTO applyAndRevert(Resolved resolved, HasMetadata previous) {
+        checkedUpdate(previous, resolved.object());
         ObjectMeta meta = metaOf(resolved.object());
         meta.setManagedFields(null);
         // resourceVersion/generation 是服务端与其它控制器的字段：带上 resourceVersion 会让这次 SSA 变成

@@ -89,23 +89,24 @@ public class GpuQuotaManagement {
         var ids = new TreeSet<>(rules.ids());
         hard.keySet().forEach(key -> ids.add(key.substring(KEY.length())));
         boolean ready = live == null || GpuNativeQuota.effective(live,t.ns,t.uid,hard);
-        var issues = rules.classIssues(t.client);
+        var specs = rules.describe(t.client, ids);
         var rows = new ArrayList<Row>();
         for (String id : ids) {
             String key = DraInventory.PREFIX + id;
             Long limit = hard.get(KEY + id);
             Long used = GpuNativeQuota.used(live,key);
-            String mode = rules.ids().contains(id) ? mode(issues, id, limit) : "UNAVAILABLE";
-            rows.add(new Row(id,key,mode,limit,used,
-                    ready && limit != null && used != null ? Math.max(0,limit-used) : null, rules.allocatable(id)));
+            var spec = specs.get(id);
+            rows.add(new Row(id,key,mode(spec.state(), limit),limit,used,
+                    ready && limit != null && used != null ? Math.max(0,limit-used) : null,
+                    rules.allocatable(id),spec.product(),spec.nominalGb()));
         }
         return new View(t.uid,revision,live == null ? "UNMANAGED" : ready ? "EFFECTIVE" : "PENDING",
                 ready ? null : "等待 Kubernetes 更新 ResourceQuota 状态",rows);
     }
 
-    private static String mode(Map<String,String> issues, String id, Long limit) {
-        String issue = issues.getOrDefault(id, "DRA");
-        return "CLASS_MISSING".equals(issue) && (limit == null || limit == 0) ? "DRA" : issue;
+    private static String mode(String state, Long limit) {
+        if ("READY".equals(state) || "CLASS_MISSING".equals(state) && (limit == null || limit == 0)) return "DRA";
+        return state;
     }
 
     public GpuRequestOptions options(Query query) {
@@ -114,12 +115,13 @@ public class GpuQuotaManagement {
         var rules = GpuQuotaRules.observe(client);
         View view;
         if (query.namespace() == null) {
-            var issues = rules.classIssues(client);
+            var specs = rules.describe(client, rules.ids());
             view = new View(null,0,"NEW",null,rules.ids().stream()
-                    .map(id -> new Row(id,DraInventory.PREFIX+id,mode(issues,id,null),null,null,null,rules.allocatable(id))).toList());
+                    .map(id -> new Row(id,DraInventory.PREFIX+id,mode(specs.get(id).state(),null),null,null,null,
+                            rules.allocatable(id),rules.product(id),rules.nominalGb(id))).toList());
         } else view = read(query,rules);
         return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),view.rows().stream()
-                .map(row -> new GpuRequestOptions.Option(row.specId(),rules.product(row.specId()),rules.nominalGb(row.specId()),
+                .map(row -> new GpuRequestOptions.Option(row.specId(),row.product(),row.nominalGb(),
                         row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining(),row.allocatable())).toList());
     }
 }

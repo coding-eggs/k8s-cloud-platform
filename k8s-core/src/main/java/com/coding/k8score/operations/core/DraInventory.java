@@ -215,18 +215,6 @@ public final class DraInventory {
         return desiredClass(current.getMetadata().getName(), resource).get("spec").equals(current.get("spec"));
     }
 
-    /** One read per snapshot. An absent class is normal before the first grant. */
-    static Map<String, String> classIssues(KubernetesClient client, Map<String, NodeGpuDTO.Resource> specs) {
-        if (specs.isEmpty()) return Map.of();
-        var classes = readClasses(client);
-        var result = new HashMap<String, String>();
-        specs.forEach((id, spec) -> {
-            String state = classState(classes, id, spec);
-            if (!"READY".equals(state)) result.put(id, state);
-        });
-        return result;
-    }
-
     static String classState(Map<String, GenericKubernetesResource> classes, String id, NodeGpuDTO.Resource spec) {
         if (classes == null) return "CLASS_UNKNOWN";
         var actual = classes.get(id);

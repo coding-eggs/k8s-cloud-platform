@@ -16,6 +16,8 @@ import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.controllers.namespace.WorkloadController;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.api.model.apps.*;
+import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Consumer;
@@ -162,7 +164,7 @@ class WorkloadGpuServiceTest {
         var factory = mock(KubernetesOperationsFactory.class);
         var ops = mock(WorkloadOperations.class);
         when(factory.getWorkloadOperation("cluster", "tenant", false)).thenReturn(ops);
-        when(ops.withSchedulingGuards(any(), any())).thenReturn(ops);
+        when(ops.withSchedulingGuards(any(), any(), any())).thenReturn(ops);
         var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling);
         var body = workload(SKU, KEY, BigDecimal.ONE);
         body.setClusterId("other-cluster");
@@ -171,7 +173,7 @@ class WorkloadGpuServiceTest {
 
         ArgumentCaptor<Consumer<PodSpec>> write = ArgumentCaptor.forClass(Consumer.class);
         ArgumentCaptor<Consumer<PodSpec>> scale = ArgumentCaptor.forClass(Consumer.class);
-        verify(ops).withSchedulingGuards(write.capture(), scale.capture());
+        verify(ops).withSchedulingGuards(write.capture(), scale.capture(), any());
         var podSpec = new PodSpec();
         write.getValue().accept(podSpec);
         scale.getValue().accept(podSpec);
@@ -211,5 +213,92 @@ class WorkloadGpuServiceTest {
         when(replacement.nodes().list()).thenReturn(null);
         assertThatThrownBy(() -> snapshots.catalog("cluster", replacement)).hasMessageContaining("快照不完整");
         verify(replacement.nodes()).list();
+    }
+
+    private Deployment deployment(String image, int replicas) {
+        var body = workload(SKU, KEY, BigDecimal.ONE);
+        body.setReplicas(replicas);
+        body.setName("train");
+        body.getPodTemplate().getSpec().getContainers().get(0).setImage(image);
+        return new DeploymentBuilder(new WorkloadConverter().convertDeployment(body))
+                .withNewStatus().withAvailableReplicas(replicas).endStatus().build();
+    }
+
+    private static DeploymentStrategy rolling(String surge, String unavailable) {
+        return new DeploymentStrategyBuilder().withType("RollingUpdate").withNewRollingUpdate()
+                .withMaxSurge(new IntOrString(surge)).withMaxUnavailable(new IntOrString(unavailable))
+                .endRollingUpdate().build();
+    }
+
+    @Test void steadyDemandIncludesReplicasAndInitPeakButNoSurgeOnCreate() {
+        observe("EFFECTIVE");
+        var body = workload(SKU, KEY, BigDecimal.ONE);
+        body.setReplicas(2);
+        service.validate(body,"cluster");
+        var init = workload(SKU, KEY, BigDecimal.valueOf(2)).getPodTemplate().getSpec().getContainers().get(0);
+        init.setName("setup");
+        body.getPodTemplate().getSpec().setInitContainers(List.of(init));
+        assertThatThrownBy(() -> service.validate(body, "cluster")).hasMessageContaining("共需 4 张");
+        body.setReplicas(1);
+        service.validate(body,"cluster");
+    }
+
+    @Test void replacementChecksOnlyNecessaryOverlapAndPreservesAbsoluteCounts() {
+        observe("EFFECTIVE");
+        var old = deployment("v1", 2);
+        service.validateUpdate("cluster", old, deployment("v1", 2));
+        service.validateUpdate("cluster", old, deployment("v1", 1));
+        var next = deployment("v2", 2);
+        assertThatThrownBy(() -> service.validateUpdate("cluster", old, next))
+                .hasMessageContaining("剩余配额不足").hasMessageContaining("先释放再更新");
+        next.getSpec().setStrategy(rolling("10%", "49%"));
+        assertThatThrownBy(() -> service.validateUpdate("cluster", old, next)).hasMessageContaining("剩余配额不足");
+        next.getSpec().setStrategy(rolling("10%", "50%"));
+        service.validateUpdate("cluster", old, next);
+        next.getSpec().setStrategy(new DeploymentStrategyBuilder().withType("Recreate").build());
+        service.validateUpdate("cluster", old, next);
+        next.getSpec().setStrategy(new DeploymentStrategyBuilder().withType("RollingUpdate")
+                .withNewRollingUpdate().withMaxSurge(new IntOrString(0)).withMaxUnavailable(new IntOrString(1))
+                .endRollingUpdate().build());
+        var converter = new WorkloadConverter();
+        var dto = converter.revert(next);
+        assertThat(dto.getStrategy().getRollingUpdate().getMaxSurge()).isEqualTo("0");
+        assertThat(dto.getStrategy().getRollingUpdate().getMaxUnavailable()).isEqualTo("1");
+        service.validateUpdate("cluster", old, converter.convertDeployment(dto));
+    }
+
+    @Test void customOverlapChecksSupplyEvenWithSpareQuotaAndMoreThanThreeReplicas() {
+        observe("EFFECTIVE");
+        var row = new GpuNamespaceQuota.Row(SKU,KEY,"DRA",5L,4L,1L,4L);
+        when(quotas.read(eq(query),any())).thenReturn(new GpuNamespaceQuota.View("uid",5L,"EFFECTIVE",null,List.of(row)));
+        var old = deployment("v1",4);
+        var next = deployment("v2",4);
+        service.validateUpdate("cluster", old, next);
+        next.getSpec().setStrategy(rolling("1%", "0%"));
+        assertThatThrownBy(() -> service.validateUpdate("cluster",old,next)).hasMessageContaining("集群整卡总量不足");
+        old.getStatus().setAvailableReplicas(3);
+        service.validateUpdate("cluster",old,next);
+    }
+
+    @Test void strategyOnlyRoundTripIsNotAReplacementButNewInitImageIs() {
+        observe("EFFECTIVE");
+        var old = deployment("v1", 1);
+        var spec = old.getSpec().getTemplate().getSpec();
+        spec.setInitContainers(List.of(new ContainerBuilder().withName("setup").withImage("init:v1").build()));
+        spec.getContainers().get(0).setTerminationMessagePath("/dev/termination-log");
+        var converter = new WorkloadConverter();
+        var next = converter.convertDeployment(converter.revert(old));
+        next.getSpec().setStrategy(rolling("50%", "0%"));
+        service.validateUpdate("cluster", old, next);
+        next.getSpec().getTemplate().getSpec().getInitContainers().get(0).setImage("init:v2");
+        assertThatThrownBy(() -> service.validateUpdate("cluster", old, next)).hasMessageContaining("剩余配额不足");
+    }
+
+    @Test void removingGpuDoesNotReadGpuInventory() {
+        var next = deployment("v2",1);
+        next.getSpec().getTemplate().getMetadata().getLabels().remove(GpuQuotaRules.SPEC_LABEL);
+        next.getSpec().getTemplate().getSpec().getContainers().get(0).setResources(null);
+        service.validateUpdate("cluster", deployment("v1",1), next);
+        verifyNoInteractions(clients, quotas, validations);
     }
 }

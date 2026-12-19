@@ -6,6 +6,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Container;
 import com.coding.k8sserver.kube.ManifestApplier;
 import com.coding.k8sserver.services.GpuQuotaManagement;
+import com.coding.k8sserver.services.GpuRollout;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import lombok.RequiredArgsConstructor;
@@ -73,9 +74,9 @@ public class AppGpuRelease {
     // template must remain possible even when the previous replica uses the full allowance.
     private void checkDefaultRollout(String cluster, String ns, String name, PodTemplateSpec next,
                                      Row row, int cards, int replicas) {
-        if (replicas < 1 || replicas > 3 || row.used() == null || row.used() == 0) return;
+        if (!GpuRollout.needsExtraPod(null, replicas) || row.used() == null || row.used() == 0) return;
         boolean quotaShort = row.remaining() < cards;
-        boolean supplyShort = row.allocatable() != null && row.allocatable() < (long) cards * (replicas + 1);
+        boolean supplyShort = row.allocatable() != null && row.allocatable() < row.used() + cards;
         if (!quotaShort && !supplyShort) return;
         var live = clients.getAdminClient(cluster).apps().deployments().inNamespace(ns).withName(name).get();
         if (live == null || live.getSpec() == null || live.getStatus() == null
@@ -87,19 +88,17 @@ public class AppGpuRelease {
         Container oldApp = appContainer(prior);
         Container newApp = appContainer(next);
         if (oldApp == null || newApp == null) return;
-        boolean changed = !Objects.equals(oldApp.getImage(), newApp.getImage())
+        var oldLimit = oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
+        if (oldLimit == null) return;
+        int oldCards = oldLimit.getNumericalAmount().intValueExact();
+        boolean changed = oldCards != cards || !Objects.equals(oldApp.getImage(), newApp.getImage())
                 || !Objects.equals(oldApp.getCommand(), newApp.getCommand())
                 || !Objects.equals(oldApp.getArgs(), newApp.getArgs())
                 || !Objects.equals(prior.getMetadata().getAnnotations().get("platform.coding/config-hash"),
                                    next.getMetadata().getAnnotations().get("platform.coding/config-hash"));
         if (!changed) return;
         // A larger replacement can fit after each release, so compare supply to the actual old footprint.
-        var oldLimit = oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
-        if (oldLimit == null) return;
-        if (!quotaShort && row.allocatable() >= (long) oldLimit.getNumericalAmount().intValueExact() * replicas + cards) return;
-        throw new IllegalArgumentException(name + " 默认滚动更新需先启动新副本，" + row.specId()
-                + (quotaShort ? " 剩余配额不足" : " 集群整卡总量不足") + "。请预留 " + cards
-                + " 张卡及对应额度，或确认允许中断后选择「先释放再更新」。");
+        GpuRollout.checkOverlap(name, row, oldCards, cards, replicas);
     }
 
     private static Container appContainer(PodTemplateSpec template) {

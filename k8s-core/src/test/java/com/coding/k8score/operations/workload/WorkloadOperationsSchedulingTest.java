@@ -113,4 +113,15 @@ class WorkloadOperationsSchedulingTest {
         verify(resource).get();
         verifyNoMoreInteractions(resource);
     }
+
+    @Test
+    void imageUpdateComparesOriginalAndFinalTemplateBeforeApplying() {
+        var guarded = ops.withSchedulingGuards(spec -> {}, spec -> {}, (old, next) -> {
+            assertThat(((Deployment) old).getSpec().getTemplate().getSpec().getContainers().get(0).getImage()).isEqualTo("v1");
+            assertThat(((Deployment) next).getSpec().getTemplate().getSpec().getContainers().get(0).getImage()).isEqualTo("v2");
+            throw new IllegalArgumentException("no capacity");
+        });
+        assertThatThrownBy(() -> guarded.updateImage("team", "web", "app", "v2")).hasMessage("no capacity");
+        verify(ns, never()).resource(any(Deployment.class));
+    }
 }

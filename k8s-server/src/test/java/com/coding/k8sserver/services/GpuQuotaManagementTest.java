@@ -41,7 +41,10 @@ class GpuQuotaManagementTest {
                             "capacity",Map.of("memory",Map.of("value","32579Mi")))));
             api.get(API + "resourceslices", Map.of("items",List.of(Map.of("metadata", Map.of("name","gpu"),"spec",spec))));
             var change = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.ONE),List.of());
-            assertThat(service.read(QUERY).state()).isEqualTo("UNMANAGED");
+            var before = service.read(QUERY);
+            assertThat(before.state()).isEqualTo("UNMANAGED");
+            assertThat(before.rows().getFirst().product()).isEqualTo("NVIDIA GeForce RTX 5090 D");
+            assertThat(before.rows().getFirst().nominalGb()).isEqualTo(32L);
             var classes = API + "deviceclasses";
             assertThat(service.options(new Query("cluster",null)).rows().getFirst().allocatable()).isOne();
             assertThat(service.options(QUERY).rows().getFirst().allocatable()).isOne();
@@ -92,6 +95,13 @@ class GpuQuotaManagementTest {
             var repair = new Change("cluster","demo","uid",missing.revision(),Map.of(ID,BigDecimal.ONE),List.of());
             api.get(classes,Map.of("items",List.of(desired)));
             assertThat(service.apply(repair).rows().getFirst().mode()).isEqualTo("DRA");
+            api.get(API+"resourceslices", Map.of("items",List.of()));
+            var retired = service.read(QUERY).rows().getFirst();
+            assertThat(retired.mode()).isEqualTo("UNAVAILABLE");
+            assertThat(retired.product()).isEqualTo("NVIDIA GeForce RTX 5090 D");
+            assertThat(retired.nominalGb()).isEqualTo(32L);
+            assertThat(retired.allocatable()).isZero();
+            api.get(API+"resourceslices", Map.of("items",List.of(Map.of("metadata", Map.of("name","gpu"),"spec",spec))));
             desired.setAdditionalProperty("spec",Map.of("selectors",List.of()));
             api.get(classes,Map.of("items",List.of(desired)));
             api.get(classes+"/"+ID,desired);
@@ -104,6 +114,8 @@ class GpuQuotaManagementTest {
             api.get(API+"resourceslices", Map.of("items",List.of()));
             var unavailable = service.read(QUERY).rows().getFirst();
             assertThat(unavailable.mode()).isEqualTo("UNAVAILABLE");
+            assertThat(unavailable.product()).isNull();
+            assertThat(unavailable.nominalGb()).isNull();
             assertThat(unavailable.hard()).isOne();
             assertThat(unavailable.allocatable()).isZero();
             assertThat(service.options(QUERY).rows().getFirst().allocatable()).isZero();

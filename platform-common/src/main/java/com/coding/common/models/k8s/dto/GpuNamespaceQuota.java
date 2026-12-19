@@ -10,7 +10,10 @@ public final class GpuNamespaceQuota {
     public record Change(String clusterId, String namespace, String namespaceUid, Long revision,
                          Map<String,java.math.BigDecimal> limits, List<String> revoke) {}
     public record Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining,
-                      Long allocatable) {
+                      Long allocatable, String product, Long nominalGb) {
+        public Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining, Long allocatable) {
+            this(specId, resourceKey, mode, hard, used, remaining, allocatable, null, null);
+        }
         public Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining) {
             this(specId, resourceKey, mode, hard, used, remaining, null);
         }

@@ -2,6 +2,8 @@ import http from './http'
 
 export interface GpuQuotaRow {
   specId: string
+  product: string | null
+  nominalGb: number | null
   resourceKey: string | null
   mode: 'DRA' | 'UNAVAILABLE' | 'CLASS_MISSING' | 'CLASS_CONFLICT' | 'CLASS_UNKNOWN'
   hard: number | null

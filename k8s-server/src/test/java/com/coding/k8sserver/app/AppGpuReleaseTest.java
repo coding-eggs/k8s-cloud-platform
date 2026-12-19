@@ -87,6 +87,9 @@ class AppGpuReleaseTest {
             var spareQuota = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,1L)));
             assertThatThrownBy(() -> service.check("c",update,spareQuota)).hasMessageContaining("整卡总量不足");
             service.check("c",update,quota(1));
+            var twoCards = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,2L)));
+            assertThatThrownBy(() -> service.check("c",initial.replace(key + ": \"1\"", key + ": \"2\""),twoCards))
+                    .hasMessageContaining("剩余配额不足");
             service.check("c",update.replace("replicas: 1","replicas: 1\n  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}"),full);
         }
     }

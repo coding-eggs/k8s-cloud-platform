@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AdmissionFailure from '@/components/AdmissionFailure.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { admissionError } from '@/utils/admissionDiagnosis'
@@ -38,9 +38,9 @@ import type { TlsMountChange } from '@/utils/tlsMount'
 import PvcTemplateEditor from '@/components/workload/PvcTemplateEditor.vue'
 import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
-import GpuSpecPicker from '@/components/workload/GpuSpecPicker.vue'
-import type { ApprovedGpuSpec, PodTemplate } from '@/api/workloadGpu'
-import { applyGpuPlacement, changeGpuKey, gpuQuantityError, GPU_SPEC_LABEL, readGpuDraft } from '@/utils/workloadGpu'
+import ContainerGpuEditor from '@/components/workload/ContainerGpuEditor.vue'
+import { useGpuOptions, useGpuPreview, workloadGpuKey } from '@/composables/useGpuPicker'
+import { gpuPayloadFor, gpuQuantityError, GPU_SPEC_LABEL, podGpuKeys, workloadGpuDemand } from '@/utils/workloadGpu'
 import { workloadForSubmit } from '@/utils/workloadSubmit'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import { useClusterComponents } from '@/composables/useClusterComponents'
@@ -96,59 +96,18 @@ function defaultForm(): WorkloadDetail {
 }
 
 const form = reactive<WorkloadDetail>(defaultForm())
-const gpuSpecId = ref('')
-const gpuKey = ref<string>()
-const resolvedGpu = ref<ApprovedGpuSpec | null>(null)
-const directBindingError = ref('')
-
-function resolveGpu(option: ApprovedGpuSpec | null): void {
-  resolvedGpu.value = option
-}
-
-function chooseGpu(option: ApprovedGpuSpec | null): void {
-  if (!form.podTemplate) return
-  // Work on a copy so a conflict cannot partially clear the previous selection.
-  const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
-  try {
-    if (gpuSpecId.value && template.labels?.[GPU_SPEC_LABEL] === gpuSpecId.value)
-      delete template.labels[GPU_SPEC_LABEL]
-    if (option) {
-      const check: PodTemplate = JSON.parse(JSON.stringify(template))
-      applyGpuPlacement(check, option)
-    }
-    changeGpuKey(template, gpuKey.value, option?.resourceKey)
-    if (option) {
-      const containers = [...template.spec.containers, ...(template.spec.initContainers ?? [])]
-      const hasCards = containers.some(c => option.resourceKey in (c.resources?.limits ?? {})
-        || option.resourceKey in (c.resources?.requests ?? {}))
-      const first = template.spec.containers[0]
-      if (first && !hasCards) {
-        first.resources ??= {}
-        first.resources.limits = { ...first.resources.limits, [option.resourceKey]: 1 }
-      }
-    }
-  } catch (e) {
-    ElMessage.warning((e as Error).message)
-    return
-  }
-  form.podTemplate = template
-  gpuSpecId.value = option?.specId ?? ''
-  gpuKey.value = option?.resourceKey
-  resolvedGpu.value = option
-}
-
-const gpuPayload = computed<{ template: PodTemplate | null; error: string }>(() => {
-  if (!gpuSpecId.value) return { template: form.podTemplate ?? null, error: '' }
-  const option = resolvedGpu.value
-  if (!option || option.specId !== gpuSpecId.value || gpuKey.value !== option.resourceKey || !form.podTemplate)
-    return { template: null, error: '当前命名空间无法核验原 GPU 规格，请重新选择或移除规格' }
-  try {
-    const template: PodTemplate = JSON.parse(JSON.stringify(form.podTemplate))
-    applyGpuPlacement(template, option)
-    return { template, error: '' }
-  } catch (e) {
-    return { template: null, error: (e as Error).message }
-  }
+const gpuCatalog = useGpuOptions(state)
+const gpuKeys = computed(() => podGpuKeys(form.podTemplate))
+const hasGpu = computed(() => gpuKeys.value.length > 0)
+const gpuPayload = computed(() => gpuPayloadFor(form.podTemplate, gpuCatalog.options.value))
+const gpuDemand = computed(() => workloadGpuDemand(
+  gpuPayload.value.template, gpuCatalog.options.value.find(o => o.resourceKey === gpuKeys.value[0]),
+  form.kind, form.replicas,
+))
+const gpuScheduling = useGpuPreview(gpuCatalog.scope, () => hasGpu.value ? gpuPayload.value.template : null)
+const directBindingError = computed(() => gpuScheduling.preview.value?.directBindingError)
+provide(workloadGpuKey, {
+  form, catalog: gpuCatalog, scheduling: gpuScheduling, demand: gpuDemand, error: computed(() => gpuPayload.value.error),
 })
 
 /** 保证 podTemplate 存在后取 spec（类型上 spec/containers 必在，编辑回填同样保证） */
@@ -689,9 +648,8 @@ function normalizeEmpty(v: unknown): unknown {
 
 function applyDetail(d: WorkloadDetail): void {
   Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
-  const draft = form.podTemplate ? readGpuDraft(form.podTemplate) : { id: '', key: undefined }
-  gpuKey.value = draft.key
-  gpuSpecId.value = draft.id
+  // 规格标签由容器的整卡资源派生，清除或删除最后一个用卡容器时也要同步移除。
+  if (form.podTemplate?.labels) delete form.podTemplate.labels[GPU_SPEC_LABEL]
   if (editing.value) {
     originalMesh.dataplane = form.labels?.[LABEL_DATAPLANE_MODE] ?? ''
     originalMesh.waypoint = form.labels?.[LABEL_USE_WAYPOINT] ?? ''
@@ -806,15 +764,12 @@ async function submit(): Promise<void> {
   }
 
   for (const c of [...mains, ...inits]) {
-    const error = gpuQuantityError(c.resources, gpuKey.value)
+    const error = gpuQuantityError(c.resources, gpuKeys.value[0])
     if (error) { ElMessage.warning('容器「' + (c.name || '未命名') + '」' + error); return }
   }
-  if (gpuSpecId.value) {
+  if (hasGpu.value) {
     if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
-    if (![...mains, ...inits].some(c => c.resources?.limits?.[gpuKey.value!] != null)) {
-      ElMessage.warning('请在容器的资源设置中填写 GPU 张数，或取消选择 GPU 规格。')
-      return
-    }
+    if (gpuDemand.value?.error) { ElMessage.error(gpuDemand.value.error); return }
     if (spec?.nodeName?.trim()) {
       ElMessage.warning(directBindingError.value || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。')
       return
@@ -1002,14 +957,8 @@ const contextDesc = computed(() => {
                   <el-input-number v-model="replicas" :min="0" :max="64" controls-position="right" />
                 </el-form-item>
                 <el-form-item>
-                  <template #label>GPU 整卡规格 <FieldHelp tip="在「Pod 容器」和「初始化容器」的资源栏设置每个容器的申请张数。显存仅用于筛选规格。" /></template>
-                  <GpuSpecPicker :tenant-id="state.tenantId" :cluster-id="state.clusterId" :namespace="state.namespace"
-                                 :model-value="gpuSpecId" :pod-template="gpuSpecId ? gpuPayload.template : null"
-                                 :replicas="form.replicas" :kind="form.kind" @select="chooseGpu"
-                                 @resolved="resolveGpu" @binding-error="directBindingError = $event" />
-                  <div v-if="gpuSpecId && form.kind === 'deployment' && (form.replicas ?? 1) === 1 && form.strategy?.type !== 'Recreate'"
-                       class="form-tip warn">单副本滚动更新可能需要额外显卡和配额，请核对「更新策略」。</div>
-                  <div v-if="gpuPayload.error" class="form-tip warn">{{ gpuPayload.error }}</div>
+                  <template #label>主容器 GPU <FieldHelp tip="与「Pod 容器」中第一个容器的 GPU 设置同步。其他容器请在各自的「资源」中设置。" /></template>
+                  <ContainerGpuEditor :container="ensurePrimary()" />
                 </el-form-item>
                 <el-form-item v-if="hasCalico">
                   <template #label>固定 IP<FieldHelp tip="从本命名空间绑定地址池（未绑定则 Calico 默认池）的保留 IP 中为 Pod 指定固定 IP（Calico ipAddrs 注解，支持 IPv4/IPv6 双栈）。仅单副本（replicas=1）的 Deployment/StatefulSet 支持；IPv6 候选仅双栈集群（IPV4_AND_IPV6）提供。请先在「保留 IP」页保留目标 IP。" /></template>
@@ -1122,7 +1071,6 @@ const contextDesc = computed(() => {
                 ref="mainTabsRef"
                 v-model="mainContainers"
                 :is-init="false"
-                :gpu-key="gpuKey"
                 :volume-names="volumeNames"
                 :external-names="initNames"
               />
@@ -1142,7 +1090,6 @@ const contextDesc = computed(() => {
                 ref="initTabsRef"
                 v-model="initContainers"
                 :is-init="true"
-                :gpu-key="gpuKey"
                 :volume-names="volumeNames"
                 :external-names="mainNames"
               />
@@ -1153,9 +1100,7 @@ const contextDesc = computed(() => {
           <div v-show="activeModule === 'strategy'" class="module-block">
             <el-card shadow="never" class="sec-card">
               <template #header><span class="sec-title">更新策略</span></template>
-              <el-alert v-if="gpuSpecId && form.kind === 'deployment'" type="warning" :closable="false"
-                        title="单副本默认滚动更新需要额外 GPU 和配额。如果允许短暂停服，可选择 Recreate，或将最大超出设为 0%、最大不可用设为 100%（仅限单副本）。" />
-              <StrategyEditor v-model="strategy" :kind="form.kind" />
+              <StrategyEditor v-model="strategy" :kind="form.kind" :has-gpu="hasGpu" :replicas="form.replicas" />
             </el-card>
           </div>
 
@@ -1172,7 +1117,7 @@ const contextDesc = computed(() => {
                   >
                     <el-option v-for="n in nodeCatalog.nodeNames" :key="n" :label="n" :value="n" />
                   </el-select>
-                  <div v-if="nodeName && gpuSpecId" class="form-tip warn">{{ directBindingError || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。' }}</div>
+                  <div v-if="nodeName && hasGpu" class="form-tip warn">{{ directBindingError || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。' }}</div>
                   <div v-else-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
                 </el-form-item>
                 <el-form-item>
@@ -1223,8 +1168,13 @@ const contextDesc = computed(() => {
           <AdmissionFailure :scope="state" :message="submitFailure" :context="'提交工作负载 · ' + form.name" />
           <!-- 操作 -->
           <div class="form-actions">
+            <div v-if="gpuDemand" class="gpu-total" aria-live="polite"
+                 :class="{ 'over-limit': gpuDemand.error, 'low-balance': gpuDemand.warning }">
+              GPU · {{ gpuDemand.summary }}
+              <span v-if="gpuDemand.error || gpuDemand.warning"> · {{ gpuDemand.error || gpuDemand.warning }}</span>
+            </div>
             <el-button @click="goBack">取消 / 返回</el-button>
-            <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+            <el-button type="primary" :loading="saving" :disabled="!!gpuDemand?.error" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           </div>
         </div>
 
@@ -1445,8 +1395,18 @@ const contextDesc = computed(() => {
 .add-row-btn {
   width: auto;
 }
+.gpu-total {
+  flex: 1 1 320px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+.gpu-total.over-limit { color: var(--el-color-danger); }
+.gpu-total.low-balance { color: var(--el-color-warning-dark-2); }
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 4px 0 16px;

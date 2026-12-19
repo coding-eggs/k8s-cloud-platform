@@ -63,7 +63,8 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     protected WorkloadOperations ops(AccessContext ctx, String clusterId) {
         return operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
                 .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
-                        spec -> scheduling.validateScale(clusterId, spec));
+                        spec -> scheduling.validateScale(clusterId, spec),
+                        (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));
     }
 
     @PostMapping("/gpu-options")
@@ -83,16 +84,12 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     }
 
     @Override protected void beforeCreate(WorkloadDTO body, String clusterId) {
-        validateGpu(body, clusterId);
+        checkGpu(() -> gpu.validate(body, clusterId));
     }
 
-    @Override protected void beforeUpdate(WorkloadDTO body, String clusterId) {
-        validateGpu(body, clusterId);
-    }
-
-    private void validateGpu(WorkloadDTO body, String clusterId) {
+    private static void checkGpu(Runnable check) {
         try {
-            gpu.validate(body, clusterId);
+            check.run();
         } catch (IllegalArgumentException invalid) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
         }
@@ -115,6 +112,10 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                     managedResourceGuard.assertMutable(live.getLabels(), live.getAnnotations(), live.getOwnerReferences());
                     if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty())
                         throw new CloudPlatformException(EnumResponseType.ERROR, "请通过所属控制器调整副本数");
+                    if (body.getReplicas() != null && body.getReplicas() > java.util.Objects.requireNonNullElse(live.getReplicas(), 1)) {
+                        live.setReplicas(body.getReplicas());
+                        checkGpu(() -> gpu.validate(live, clusterId));
+                    }
                     var template = live.getPodTemplate();
                     if (template != null && template.getStaticIps() != null && !template.getStaticIps().isEmpty()
                             && !Integer.valueOf(1).equals(body.getReplicas()))

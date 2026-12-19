@@ -7,6 +7,9 @@ import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.operations.core.GpuScheduling;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import lombok.RequiredArgsConstructor;
 import java.util.*;
 import java.util.stream.Stream;
@@ -61,7 +64,10 @@ public class WorkloadGpuService {
     }
 
     private static Pod pod(WorkloadDTO body) {
-        var template = new WorkloadConverter().buildTemplate(body);
+        return pod(new WorkloadConverter().buildTemplate(body));
+    }
+
+    private static Pod pod(PodTemplateSpec template) {
         return new PodBuilder().withMetadata(template.getMetadata()).withSpec(template.getSpec()).build();
     }
 
@@ -82,18 +88,57 @@ public class WorkloadGpuService {
 
     public void validate(WorkloadDTO body,String cluster) {
         if (body.getPodTemplate() == null) return;
-        var pod = pod(body);
-        var id = pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
+        Integer replicas = body.getReplicas();
+        if (WorkloadConverter.KIND_DAEMONSET.equals(body.getKind())) replicas = 1;
+        validateTarget(cluster, body.getNamespace(), pod(body), replicas, null, null);
+    }
+
+    /** 完整编辑、行内镜像更新和回滚均在最终模板写入前调用。 */
+    public void validateUpdate(String cluster, HasMetadata old, HasMetadata next) {
+        String namespace = next.getMetadata().getNamespace();
+        if (next instanceof Deployment d) {
+            validateTarget(cluster, namespace, pod(d.getSpec().getTemplate()), d.getSpec().getReplicas(),
+                    (Deployment) old, d);
+        } else if (next instanceof StatefulSet sts) {
+            validateTarget(cluster, namespace, pod(sts.getSpec().getTemplate()), sts.getSpec().getReplicas(), null, null);
+        } else if (next instanceof DaemonSet ds) {
+            validateTarget(cluster, namespace, pod(ds.getSpec().getTemplate()), 1, null, null);
+        }
+    }
+
+    private void validateTarget(String cluster, String namespace, Pod pod, Integer requested,
+                                Deployment old, Deployment next) {
+        var id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
         var devices = deviceKeys(pod);
         if (id == null && devices.isEmpty()) return;
         var observation = GpuReadSnapshots.fresh(clients.getAdminClient(cluster));
 
-        var view = quotas.read(new GpuNamespaceQuota.Query(cluster,body.getNamespace()),observation.rules());
+        var view = quotas.read(new GpuNamespaceQuota.Query(cluster,namespace),observation.rules());
         var selection = selection(view,pod);
         String binding = GpuScheduling.directBindingError(observation.nodes(),observation.rules(),selection.specId(),pod.getSpec().getNodeName());
         if (binding != null) throw new IllegalArgumentException(binding);
         long amount = GpuScheduling.requests(pod).get(selection.resourceKey());
-        if (amount > selection.hard()) throw new IllegalArgumentException("单个副本申请的 GPU 张数超过此规格的配额上限：" + selection.specId());
+        int replicas = Objects.requireNonNullElse(requested, 1);
+        long demand = Math.multiplyExact(amount, replicas);
+        if (demand > selection.hard()) {
+            throw new IllegalArgumentException("GPU 规格 " + selection.specId() + " 的配额上限为 " + selection.hard()
+                    + " 张，" + replicas + " 个副本共需 " + demand + " 张。请减少副本数或每个副本的 GPU 张数。");
+        }
+        if (old == null || old.getStatus() == null || old.getSpec() == null
+                || !Objects.equals(old.getSpec().getReplicas(), replicas)
+                || !Objects.equals(old.getStatus().getAvailableReplicas(), replicas)
+                || !GpuRollout.needsExtraPod(next.getSpec().getStrategy(), replicas)) return;
+        var prior = old.getSpec().getTemplate();
+        if (prior == null || prior.getMetadata() == null
+                || !id.equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) return;
+        long oldAmount = GpuScheduling.requests(pod(prior)).getOrDefault(selection.resourceKey(), 0L);
+        if (oldAmount == 0) return;
+        // 只比较平台可编辑的模板字段，忽略工作负载状态、版本和策略本身的变化。
+        if (Objects.equals(prior, next.getSpec().getTemplate())) return;
+        var converter = new WorkloadConverter();
+        if (oldAmount == amount && Objects.equals(converter.revert(old).getPodTemplate(),
+                converter.revert(next).getPodTemplate())) return;
+        GpuRollout.checkOverlap(next.getMetadata().getName(), selection, oldAmount, amount, replicas);
     }
 
     private static boolean gpuKey(String key) {
@@ -101,7 +146,7 @@ public class WorkloadGpuService {
     }
 
     private static GpuNamespaceQuota.Row selection(GpuNamespaceQuota.View view,Pod pod) {
-        String id = pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
+        String id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
         if (!hasText(id)) throw new IllegalArgumentException("请选择本命名空间已获批的整卡规格");
         var row = view.rows().stream().filter(r -> id.equals(r.specId()) && approved(view,r)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("此 GPU 规格的配额未获批、尚未生效，或暂无节点提供该规格：" + id));

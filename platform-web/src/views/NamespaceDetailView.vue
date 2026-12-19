@@ -548,7 +548,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
             <div v-else class="muted">加载中…</div>
           </div>
           <NamespaceGpuQuota v-if="activeTab === 'quota' && canManageGpu && !isProtected"
-            ref="gpuQuotaRef" :key="clusterId + '/' + name" :cluster-id="clusterId" :namespace="name" />
+            ref="gpuQuotaRef" embedded :key="clusterId + '/' + name" :cluster-id="clusterId" :namespace="name" />
         </el-tab-pane>
 
         <!-- 限制范围 -->

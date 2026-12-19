@@ -658,14 +658,19 @@ public class WorkloadConverter {
         return d;
     }
 
+    private static String rollingValue(IntOrString value) {
+        if (value == null) return null;
+        return value.getIntVal() == null ? value.getStrVal() : value.getIntVal().toString();
+    }
+
     private StrategyDTO fromDeploymentStrategy(DeploymentStrategy s) {
         if (s == null) return null;
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
         if (s.getRollingUpdate() != null) {
             RollingUpdateDTO r = new RollingUpdateDTO();
-            r.setMaxSurge(s.getRollingUpdate().getMaxSurge() != null ? s.getRollingUpdate().getMaxSurge().getStrVal() : null);
-            r.setMaxUnavailable(s.getRollingUpdate().getMaxUnavailable() != null ? s.getRollingUpdate().getMaxUnavailable().getStrVal() : null);
+            r.setMaxSurge(rollingValue(s.getRollingUpdate().getMaxSurge()));
+            r.setMaxUnavailable(rollingValue(s.getRollingUpdate().getMaxUnavailable()));
             d.setRollingUpdate(r);
         }
         return d;
