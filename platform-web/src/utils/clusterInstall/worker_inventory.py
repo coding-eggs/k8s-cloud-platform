@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -208,6 +209,11 @@ def checked_candidate(inventory, expanded, workers):
         Path(candidate.name).unlink(missing_ok=True)
 
 
+class WorkerProbe(NamedTuple):
+    kernel: str
+    wsl_gpu: bool = False
+
+
 WORKER_PROBE = r"""
 kernel=$(uname -sr) || exit 1
 if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then kernel="$kernel WSLInterop"; fi
@@ -215,19 +221,30 @@ printf '%s\n' "$kernel"
 if [ -e /dev/dxg ]; then
     echo CDI_DXG_CHECK
     if command -v nvidia-cdi-hook >/dev/null; then echo CDI_HOST_HOOK_FOUND; fi
+    if printf '%s\n' "$kernel" | grep -qi microsoft-standard-wsl2 && [ -c /dev/dxg ] && [ -x /usr/lib/wsl/lib/nvidia-smi ]; then
+        ids=$(timeout 8 /usr/lib/wsl/lib/nvidia-smi --query-gpu=uuid --format=csv,noheader 2>/dev/null) || ids=""
+        if [ -n "$ids" ] && [ "$(printf '%s\n' "$ids" | wc -l)" -eq 1 ] && printf '%s\n' "$ids" | grep -Eq '^GPU-[a-fA-F0-9-]{36}$'; then
+            echo WSL_SINGLE_NVIDIA
+        fi
+    fi
 fi
 """
 
 
 def read_kernel_probe(name, output):
     kernel, *signals = output.strip().splitlines() or [""]
+    single = signals[-1:] == ["WSL_SINGLE_NVIDIA"]
+    if single:
+        if signals[0] != "CDI_DXG_CHECK" or "microsoft-standard-wsl2" not in kernel.lower():
+            raise ValueError("新增节点单卡探测结果异常: " + name)
+        signals.pop()
     if signals:
         if signals[0] != "CDI_DXG_CHECK" or signals[1:] not in ([], ["CDI_HOST_HOOK_FOUND"]):
             raise ValueError("新增节点探测结果异常: " + name)
         if "wsl" in kernel.lower():
             found = "已发现 nvidia-cdi-hook" if len(signals) == 2 else "未在 PATH 找到 nvidia-cdi-hook"
             print("提示", name, found + "，请验证宿主机 Toolkit、CDI 及 WSL 测试驱动。")
-    return kernel
+    return WorkerProbe(kernel, single)
 
 
 def probe_worker_kernels(inventory, names):
@@ -252,14 +269,17 @@ def probe_worker_kernels(inventory, names):
                 for name, path in files.items() if Path(path).is_file()}
 
 
-def wsl_flags(name, variables):
+def wsl_flags(name, variables, single=False):
+    required = dict.fromkeys(WSL_GPU_LABELS, "false")
+    if single:
+        required["platform.coding.com/gpu-discovery"] = "wsl-dxg"
     flags = variables.get("kubelet_custom_flags", [])
     labels = variables.get("node_labels", {})
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags) or not isinstance(labels, dict):
         raise ValueError(name + " 无法合并 kubelet_custom_flags 或 node_labels，请核对原配置")
     # node_labels 是入群后才执行的 kubectl label --overwrite，不能让它撤销注册时的保护。
-    for key in WSL_GPU_LABELS:
-        if key in labels and labels[key] != "false":
+    for key, value in required.items():
+        if key in labels and labels[key] != value:
             raise ValueError(name + " 的 node_labels 与 WSL 跳过策略冲突: " + key)
     args = shlex.split(" ".join(flags))
     if "--" in args:
@@ -279,23 +299,23 @@ def wsl_flags(name, variables):
             key = key.strip()
             if "{{" in item or "{%" in item:
                 raise ValueError(name + " 的 --node-labels 无法静态核对")
-            if key in WSL_GPU_LABELS:
-                if setting.strip() != "false":
+            if key in required:
+                if setting.strip() != required[key]:
                     raise ValueError(name + " 的 --node-labels 与 WSL 跳过策略冲突: " + key)
                 existing.add(key)
     # kubelet 的 --node-labels 可重复指定，保留原有参数及其他注册标签。
-    missing = [key + "=false" for key in WSL_GPU_LABELS if key not in existing]
+    missing = [key + "=" + value for key, value in required.items() if key not in existing]
     return flags + ["--node-labels=" + ",".join(missing)] if missing else flags
 
 
 def registration_flags(kernels, variables, names):
     result = {}
     for name in names:
-        kernel = kernels.get(name, "")
+        kernel, single = kernels.get(name, WorkerProbe(""))
         if not re.fullmatch(r"Linux \S+(?: WSLInterop)?", kernel):
             raise ValueError("未能确认新增节点的 Linux 内核，请核对 SSH 和 uname 输出: " + name)
         if "wsl" in kernel.lower():
-            result[name] = wsl_flags(name, variables[name])
+            result[name] = wsl_flags(name, variables[name], single)
     return result
 
 
@@ -332,12 +352,14 @@ def apply(inventory, plan, commit):
         expanded = renderer(original.decode("utf-8"), workers, flags)
         with checked_candidate(inventory, expanded, workers) as (_, final):
             for name, expected in flags.items():
-                if final[name].get("kubelet_custom_flags") != expected or wsl_flags(name, final[name]) != expected:
+                if final[name].get("kubelet_custom_flags") != expected or wsl_flags(name, final[name], kernels[name].wsl_gpu) != expected:
                     raise ValueError(name + " 的 kubelet_custom_flags 被覆盖，请核对原 host_vars")
     for w in workers:
         name = w["name"]
-        print("+", name, w["ip"], "kube_node", kernels[name],
-              "WSL 首次注册 " + WSL_LABEL_FLAG if name in flags else "沿用原 kubelet 配置", flush=True)
+        status = "WSL 首次注册 " + WSL_LABEL_FLAG if name in flags else "沿用原 kubelet 配置"
+        if kernels[name].wsl_gpu:
+            status += ",platform.coding.com/gpu-discovery=wsl-dxg"
+        print("+", name, w["ip"], "kube_node", kernels[name].kernel, status, flush=True)
     if not commit:
         print("校验通过，使用 --apply 再次校验并写入。")
         return

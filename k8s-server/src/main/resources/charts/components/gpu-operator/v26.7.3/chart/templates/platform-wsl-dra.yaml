@@ -1,0 +1,120 @@
+{{- /* Only the platform Harbor carries the single-card WSL build. Keep the upstream GPUCluster image unchanged. */ -}}
+{{- $repo := .Values.draDriver.repository -}}
+{{- $host := .Values.wslDra.registry -}}
+{{- if and (not $host) (hasSuffix "/nvcr.io/nvidia" $repo) -}}
+  {{- $host = first (splitList "/" $repo) -}}
+{{- end -}}
+{{- $canLabel := or .Values.nfd.enabled (.Capabilities.APIVersions.Has "nfd.k8s-sigs.io/v1alpha1/NodeFeatureRule") -}}
+{{- if and .Values.gpuCluster.deployCR .Values.wslDra.enabled $host $canLabel -}}
+{{- $name := "platform-wsl-dra-kubelet-plugin" -}}
+{{- $kubelet := default "/var/lib/kubelet" .Values.hostPaths.kubeletRootDir | trimSuffix "/" -}}
+{{- $image := printf "%s/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:565ecc839e8f56b796b4a0bf2df1f95f1e5cf1a1cff03d8f7fe63d50d30a562b" $host -}}
+apiVersion: nfd.k8s-sigs.io/v1alpha1
+kind: NodeFeatureRule
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gpu-operator.labels" . | nindent 4 }}
+spec:
+  rules:
+    - name: platform-wsl2
+      matchFeatures:
+        - feature: kernel.version
+          matchExpressions:
+            full: {op: InRegexp, value: ["(?i)microsoft-standard-wsl2"]}
+      labels:
+        feature.node.kubernetes.io/platform-wsl2: "true"
+        nvidia.com/gpu.deploy.dra-driver: "false"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpu-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: wsl-dra
+spec:
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        app.kubernetes.io/component: wsl-dra
+    spec:
+      serviceAccountName: nvidia-dra-driver-kubeletplugin
+      priorityClassName: {{ .Values.daemonsets.priorityClassName }}
+      {{- with .Values.daemonsets.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.draDriver.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+        feature.node.kubernetes.io/platform-wsl2: "true"
+        nvidia.com/gpu.deploy.dra-driver: "false"
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: nvidia.com/gpu.present, operator: In, values: ["true"]}
+              - matchExpressions:
+                  - {key: feature.node.kubernetes.io/pci-10de.present, operator: In, values: ["true"]}
+              - matchExpressions:
+                  - {key: platform.coding.com/gpu-discovery, operator: In, values: ["wsl-dxg", "wsl-dxg-manual"]}
+      containers:
+        - name: gpus
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ default "IfNotPresent" .Values.draDriver.imagePullPolicy }}
+          command: ["/usr/local/bin/gpu-wsl-test"]
+          args: ["-v", "4"]
+          securityContext:
+            privileged: true
+          env:
+            - {name: WSL_SINGLE_GPU_TEST, value: "1"}
+            - {name: LD_LIBRARY_PATH, value: "/usr/lib/wsl/lib:/lib/distroless/"}
+            - {name: NVIDIA_VISIBLE_DEVICES, value: "void"}
+            - {name: IMAGE_NAME, value: {{ $image | quote }}}
+            - {name: HOST_ROOT, value: "/"}
+            - {name: DRIVER_ROOT_CTR_PATH, value: "/"}
+            - {name: NVIDIA_DRIVER_ROOT, value: "/"}
+            - {name: CDI_ROOT, value: "/var/run/cdi"}
+            - {name: KUBELET_PLUGINS_DIRECTORY_PATH, value: {{ printf "%s/plugins" $kubelet | quote }}}
+            - {name: KUBELET_REGISTRAR_DIRECTORY_PATH, value: {{ printf "%s/plugins_registry" $kubelet | quote }}}
+            - {name: HEALTHCHECK_PORT, value: "51516"}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: SERVICE_ACCOUNT_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.serviceAccountName}}
+          startupProbe:
+            grpc: {port: 51516, service: liveness}
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            grpc: {port: 51516, service: liveness}
+            periodSeconds: 30
+          volumeMounts:
+            - {name: plugins, mountPath: {{ printf "%s/plugins" $kubelet | quote }}}
+            - {name: registration, mountPath: {{ printf "%s/plugins_registry" $kubelet | quote }}}
+            - {name: wsl, mountPath: /usr/lib/wsl, readOnly: true}
+            - {name: cdi, mountPath: /var/run/cdi, readOnly: true}
+      volumes:
+        - name: plugins
+          hostPath: {path: {{ printf "%s/plugins" $kubelet | quote }}, type: Directory}
+        - name: registration
+          hostPath: {path: {{ printf "%s/plugins_registry" $kubelet | quote }}, type: Directory}
+        - name: wsl
+          hostPath: {path: /usr/lib/wsl, type: Directory}
+        - name: cdi
+          hostPath: {path: /var/run/cdi, type: Directory}
+{{- end }}

@@ -22,6 +22,11 @@ sandboxWorkloads:
   # Sandbox mode: "kubevirt" (default) or "kata". When "kata", the Kata device plugin is deployed on vm-passthrough nodes.
   mode: "kubevirt"
 
+# Platform-only, single-GPU WSL2. With no registry override, use the Harbor mirror host.
+wslDra:
+  enabled: true
+  registry: ""
+
 hostPaths:
   # rootFS represents the path to the root filesystem of the host.
   # This is used by components that need to interact with the host filesystem

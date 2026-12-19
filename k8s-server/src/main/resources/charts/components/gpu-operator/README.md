@@ -14,13 +14,13 @@
 | 已有宿主驱动 | 全部预装时可关闭驱动开关。混合环境按节点确认驱动归属并排除不需要安装的节点 |
 | 已有 NFD | 复用已探测到的外部 NFD。升级时若随附 NFD 仍服务于集群，请先迁移发现能力 |
 | 已有外部 DRA | 核实来源后记录复用。平台不覆盖外部 release 或修改其控制器 |
-| WSL2 单卡测试 | 保留 Windows 驱动和 WSL 宿主 Toolkit，在注册时跳过 Linux 驱动，使用[隔离测试工具](../../../../../../../tools/wsl-dra/README.md)。临时驱动仅为指定测试空间提供设备 |
+| WSL2 单卡测试 | 选择平台 Harbor，保留 Windows 驱动和 WSL 宿主 Toolkit，在注册时跳过 Linux 驱动。NFD 识别内核后启用[单卡兼容插件](v26.7.3/README.md#单卡-wsl2-兼容插件) |
 
 ## CDI 与宿主机 Toolkit
 
 GPUCluster 不部署完整的 NVIDIA Container Toolkit。节点的容器运行时需要支持并启用 CDI。官方 DRA 驱动 v0.5.1 默认从镜像中[复制 nvidia-cdi-hook 到节点](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/v0.5.1/cmd/gpu-kubelet-plugin/main.go)，并[生成设备的 CDI 配置](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/v0.5.1/cmd/gpu-kubelet-plugin/cdi.go)。默认路径下无需单独为此预装整套 Toolkit。显式指定宿主机 hook 路径时，该文件需已存在且可执行。
 
-本项目的 WSL 临时驱动复用宿主机 Toolkit 生成的 CDI 配置。保留 Windows 驱动与 WSL 内的 Toolkit。以下检查仅用于该测试环境或主动复用宿主机 Toolkit 的节点。
+本项目的 WSL 兼容插件复用宿主机 Toolkit 生成的 CDI 配置。保留 Windows 驱动与 WSL 内的 Toolkit。以下检查仅用于该测试环境或主动复用宿主机 Toolkit 的节点。
 
 ```bash
 nvidia-smi

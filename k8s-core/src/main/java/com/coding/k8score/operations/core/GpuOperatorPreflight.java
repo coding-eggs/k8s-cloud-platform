@@ -189,7 +189,8 @@ public class GpuOperatorPreflight {
                 result.setAllocationConflict(true);
             if (isDraDriver(containers)) {
                 if (md.getUid() != null) knownPluginControllers.add(key(md) + "/" + md.getUid());
-                if (!managedDra(md,release)) result.getStandalonePlugins().add("DaemonSet " + key(md));
+                if (!managedDra(md, release) && !managedWslDra(md, release))
+                    result.getStandalonePlugins().add("DaemonSet " + key(md));
             }
         }
         for (var pod : orEmpty(pods)) {
@@ -253,6 +254,13 @@ public class GpuOperatorPreflight {
         return "node-feature-discovery".equals(md.getLabels().get("app.kubernetes.io/name"))
                 || containers.stream().anyMatch(c -> imageIs(c, "node-feature-discovery")
                 || imageIs(c, "node-feature-discovery-minimal"));
+    }
+
+    // Only the additional WSL DaemonSet belongs directly to the platform Helm release.
+    private static boolean managedWslDra(ObjectMeta md, String release) {
+        return "platform-wsl-dra-kubelet-plugin".equals(md.getName())
+                && "wsl-dra".equals(md.getLabels().get("app.kubernetes.io/component"))
+                && "PLATFORM".equals(workloadOwnership(md, release));
     }
 
     private static boolean managedDra(ObjectMeta md, String release) {
@@ -324,7 +332,18 @@ public class GpuOperatorPreflight {
             for (var status : pod.getStatus().getContainerStatuses()) {
                 if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) continue;
                 var tag = PLUGIN_TAG.matcher(status.getImage());
-                if (!tag.find()) continue;
+                if (!tag.find()) {
+                    // containerd can report only repo@digest for a tag@digest reference.
+                    int at = status.getImage().lastIndexOf("@sha256:");
+                    if (at < 0) continue;
+                    String digest = status.getImage().substring(at);
+                    var pinned = pod.getSpec().getContainers().stream()
+                            .filter(c -> status.getName() != null && status.getName().equals(c.getName()))
+                            .map(Container::getImage).filter(image -> image != null && image.endsWith(digest))
+                            .findFirst().orElse("");
+                    tag = PLUGIN_TAG.matcher(pinned);
+                    if (!tag.find()) continue;
+                }
                 var observed = new Plugin(tag.group(1), status.getImageID());
                 result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
             }

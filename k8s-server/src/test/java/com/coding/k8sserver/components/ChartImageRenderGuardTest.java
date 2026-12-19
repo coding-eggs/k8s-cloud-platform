@@ -116,7 +116,7 @@ class ChartImageRenderGuardTest {
         String prefix = host.isEmpty() ? "" : host + "/";
         Map<String, Object> values = ChartImageOverlay.merge(ChartImageOverlay.of(chart, host, ""), ChartImageOverlay.merge(
                 draValues(driver,nfd),Map.of("operator", Map.of("cleanupCRD", true))));
-        String output = render(chart, values, "--is-upgrade");
+        String output = render(chart, values, "--is-upgrade", "--api-versions", "nfd.k8s-sigs.io/v1alpha1/NodeFeatureRule");
         GpuRender result = gpuRender(output);
         Map<String, String> refs = result.images();
 
@@ -142,7 +142,32 @@ class ChartImageRenderGuardTest {
                 assertThat(refs).doesNotContainKey(name);
             }
         }
-        if (host.isEmpty()) assertThat(output).doesNotContain(HOST);
+        if (host.isEmpty()) {
+            assertThat(output).doesNotContain(HOST, "platform-wsl-dra-kubelet-plugin");
+        } else {
+            assertThat(refs.get("platform-wsl-dra-kubelet-plugin/gpus"))
+                    .matches(HOST + "/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:[0-9a-f]{64}");
+            assertThat(output).contains("kind: NodeFeatureRule", "feature: kernel.version",
+                    "microsoft-standard-wsl2", "nvidia.com/gpu.deploy.dra-driver: \"false\"",
+                    "feature.node.kubernetes.io/platform-wsl2: \"true\"", "WSL_SINGLE_GPU_TEST");
+        }
+    }
+
+    @Test
+    void wslDraNeverRequiresAnAbsentExternalNfdOrOverridesTheNativeDriver() throws Exception {
+        assumeTrue(helmAvailable());
+        Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
+        var registry = ChartImageOverlay.of(chart, "mirror.test:8443", "team");
+        var values = ChartImageOverlay.merge(registry, draValues(true, false));
+        String nativeOnly = render(chart, values);
+        assertThat(nativeOnly).doesNotContain("platform-wsl-dra-kubelet-plugin");
+        var withNfd = ChartImageOverlay.merge(registry, draValues(true, true));
+        var mixed = gpuRender(render(chart, withNfd)).images();
+        assertThat(mixed.get("platform-wsl-dra-kubelet-plugin/gpus"))
+                .startsWith("mirror.test:8443/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:");
+        assertThat(mixed.get("policy.draDriver")).isEqualTo(gpuRender(nativeOnly).images().get("policy.draDriver"));
+        assertThat(render(chart, ChartImageOverlay.merge(withNfd, Map.of("wslDra", Map.of("enabled", false)))))
+                .doesNotContain("platform-wsl-dra-kubelet-plugin");
     }
 
     @ParameterizedTest

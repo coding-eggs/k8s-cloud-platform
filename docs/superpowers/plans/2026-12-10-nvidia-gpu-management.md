@@ -3,7 +3,7 @@
 ## 1. 发布准备
 
 - 核对 Kubernetes 1.36+，控制面与 GPU 节点 kubelet 支持 DRAExtendedResource，resource.k8s.io/v1 提供 deviceclasses、resourceslices 和 resourceclaims。确认节点运行时开启 CDI。参见[组件安装说明](../../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md)。
-- 同步[锁定的 GPU 镜像](../../development/image-registry.md#同步-nvidia-gpu-operator)。准备 CUDA 验收镜像并确认节点可拉取。WSL 实验按[单卡工具说明](../../../tools/wsl-dra/README.md)单独进行。
+- 同步[锁定的 GPU 镜像](../../development/image-registry.md#同步-nvidia-gpu-operator)。准备 CUDA 验收镜像并确认节点可拉取。单卡 WSL2 使用[平台 Harbor 兼容镜像](../../../tools/wsl-dra/official/README.md)，通过 NFD 区分插件。
 - 平台 API、k8s-server、platform-web 一起发布，重新构建依赖的 common、core 及数据模块。新环境应用仓库的权限、命名空间申请字段和 CUDA 验收脚本。DRA 配额和用量存在目标集群，不建平台用量表。
 
 ### 已部署过测试版本的环境

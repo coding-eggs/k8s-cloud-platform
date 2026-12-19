@@ -94,6 +94,33 @@ class GpuOperatorPreflightTest {
         assertThat(result.getPluginState()).isEqualTo("EXTERNAL");
     }
 
+    @Test void wslPluginRequiresPlatformReleaseAndMatchingHelmOwnership() {
+        var ds = new DaemonSetBuilder().withMetadata(metadata(NS, "platform-wsl-dra-kubelet-plugin")
+                .addToLabels("app.kubernetes.io/component", "wsl-dra").withUid("wsl-id").build())
+                .withNewSpec().withNewTemplate().withNewSpec().addNewContainer().withName("gpus")
+                .withImage("registry.local/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:abc")
+                .endContainer().endSpec().endTemplate().endSpec().build();
+        var probe = new GpuOperatorPreflight(client, nodes);
+        workloads(List.of(controller(NS)), List.of(ds), List.of(revision(1, "target")));
+        var pod = new PodBuilder().withNewMetadata().withName("wsl-1").withNamespace(NS)
+                .addNewOwnerReference().withKind("DaemonSet").withName(ds.getMetadata().getName())
+                .withUid("wsl-id").withController(true).endOwnerReference().endMetadata()
+                .withNewSpec().withNodeName("wsl").withContainers(ds.getSpec().getTemplate().getSpec().getContainers()).endSpec()
+                .withNewStatus().withPhase("Running").addNewContainerStatus().withName("gpus").withReady(true)
+                .withImage("registry.local/platform/dra-driver-nvidia-gpu@sha256:abc").endContainerStatus().endStatus().build();
+        var node = new NodeDTO();
+        node.setName("wsl");
+        when(nodes.list(null, null)).thenReturn(List.of(node));
+        when(client.pods().inAnyNamespace().list()).thenReturn(new PodListBuilder().withItems(pod).build());
+        var current = probe.inspect("target");
+        assertThat(current.getStandalonePlugins()).isEmpty();
+        assertThat(current.getNodes().getFirst().getPluginVersion()).isEqualTo("v0.5.1-wsl.1");
+        assertThat(probe.inspect("other").getStandalonePlugins()).isNotEmpty();
+        ds.getMetadata().getAnnotations().remove("meta.helm.sh/release-name");
+        workloads(List.of(controller(NS)), List.of(ds), List.of(revision(1, "target")));
+        assertThat(probe.inspect("target").getStandalonePlugins()).isNotEmpty();
+    }
+
     @Test void distinguishesBundledAndExternalNfdAndHandlesCpuOnly() {
         var nfd = new DaemonSetBuilder().withMetadata(metadata(NS, "nfd-worker").build())
                 .withNewSpec().withNewTemplate().withNewSpec().addNewContainer()

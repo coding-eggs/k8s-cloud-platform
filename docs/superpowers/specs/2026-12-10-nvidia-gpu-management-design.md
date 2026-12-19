@@ -4,7 +4,7 @@
 
 平台只提供 Kubernetes 动态资源分配（DRA）。租户按具体型号、单卡显存档位和张数申请配额。每个 Pod 选择一种获批规格，可以申请多张，同一个 Pod 的卡必须能在同一节点分配。不同副本可以落到不同节点，显存不会自动合并。节点池仅用于复用同配置的验收结论。
 
-生产集群使用 NVIDIA DRA 驱动，单卡 WSL2 实验使用独立测试驱动。两者都通过 ResourceSlice、DeviceClass、ResourceQuota 和容器 limits 工作。测试规格带 wsl- 前缀，不能代替生产规格。当前只纳管节点本地独占整卡，排除共享设备、MIG、跨节点设备和按显存切分的请求。
+原生 Linux 使用 NVIDIA 官方 DRA 驱动，平台 Harbor 模式的单卡 WSL2 使用同版本源码的兼容构建。两者都通过 gpu.nvidia.com、ResourceSlice、DeviceClass、ResourceQuota 和容器 limits 工作。独立冒烟工具的 wsl- 前缀仅用于隔离实验。当前只纳管节点本地独占整卡，排除共享设备、MIG、跨节点设备和按显存切分的请求。
 
 ## 一个规格如何生效
 

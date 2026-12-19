@@ -384,7 +384,7 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 写入前核对 [Kubespray kubelet 模板](https://github.com/kubernetes-sigs/kubespray/blob/v2.32.0/roles/kubernetes/node/templates/kubelet.env.v1beta1.j2#L14)和最终变量。无法识别内核、已有标签冲突或更高优先级变量覆盖保护时停止写入。直接执行 `kubeadm join` 不经过此步骤。
 
-这些标签只控制 Operator 的部署范围。扩容包不会声明节点存在 GPU，也不会安装宿主机 Toolkit。遇到 CDI 路径提示时，核对[宿主机 hook 路径](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#复用宿主机-toolkit-时检查-cdi-路径)，入群后分别检查节点就绪、设备注册与整卡验收。混合集群扩容前按[镜像同步手册](image-registry.md#同步-nvidia-gpu-operator)为 Linux 节点准备所需的驱动镜像，Toolkit 和 CDI 由节点维护方准备。
+上述标签控制 Operator 的部署范围。标准 WSL2 内核存在 /dev/dxg 且 nvidia-smi 确认恰好一张 NVIDIA GPU 时，扩容包还会设置 platform.coding.com/gpu-discovery=wsl-dxg，供兼容插件选点。扩容包不发布设备容量，也不安装宿主机 Toolkit。遇到 CDI 路径提示时，核对[宿主机 hook 路径](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#复用宿主机-toolkit-时检查-cdi-路径)，入群后分别检查节点就绪、设备注册与整卡验收。混合集群扩容前按[镜像同步手册](image-registry.md#同步-nvidia-gpu-operator)为 Linux 节点准备所需的驱动镜像，Toolkit 和 CDI 由节点维护方准备。
 
 ### 5.1 从快照恢复新卷
 

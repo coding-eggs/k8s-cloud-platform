@@ -43,7 +43,7 @@ const runtimeGroups = computed(() => gpuRuntimeSummary(nodes.value))
     <div class="gpu-version">
       <strong>仅支持 DRA 整卡分配 · GPUCluster（实验性）</strong>
       <p>支持 Kubernetes 1.36+ 的全新安装和同模式升级。提交时自动复检，模拟创建不会启动实际 Pod。</p>
-      <p v-if="targets.some(n => n.wslGpuHint || /wsl/i.test(n.kernelVersion ?? ''))">WSL 复用 Windows 驱动，测试时需单独验证 DRA 驱动兼容性。</p>
+      <p v-if="targets.some(n => n.wslGpuHint || /wsl/i.test(n.kernelVersion ?? ''))">单卡 WSL2 测试请选平台 Harbor。NFD 识别内核后，兼容插件复用 Windows 驱动和宿主 Toolkit 的 CDI 配置。原生 Linux 使用 NVIDIA 官方插件。</p>
     </div>
     <div v-if="gpuHelmBlock(row)" class="gpu-block" role="status">{{ gpuHelmBlock(row) }}</div>
     <template v-if="probe">

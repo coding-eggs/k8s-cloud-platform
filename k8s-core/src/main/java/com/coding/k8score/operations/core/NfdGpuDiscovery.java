@@ -69,7 +69,8 @@ final class NfdGpuDiscovery {
         var labels = node.getLabels();
         return labels != null && ("wsl-dxg-manual".equals(labels.get("platform.coding.com/gpu-discovery"))
                 || (GpuOperatorPolicy.isWslKernel(node.getKernelVersion())
-                && "true".equals(labels.get("feature.node.kubernetes.io/pci-10de.present"))));
+                && ("wsl-dxg".equals(labels.get("platform.coding.com/gpu-discovery"))
+                || "true".equals(labels.get("feature.node.kubernetes.io/pci-10de.present")))));
     }
 
     private static boolean trustedNamespace(NodeDTO node, String namespace) {
