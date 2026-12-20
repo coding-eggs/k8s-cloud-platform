@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import lombok.Data;
@@ -28,6 +29,10 @@ public class ComponentStatusDTO {
     private String version;
     /** 命中的工作负载所在命名空间 */
     private String namespace;
+    private String workloadKind;
+    private String workloadName;
+    /** 仅在管理端按需补充，不写入共享缓存。 */
+    private List<ComponentHealth.Issue> healthIssues;
     private Integer ready;
     private Integer desired;
     /** 人读的一句话：命中数 / "n/m 就绪" / "在平台已知的位置没找到" */

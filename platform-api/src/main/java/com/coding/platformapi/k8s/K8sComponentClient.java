@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
@@ -50,6 +51,11 @@ public class K8sComponentClient {
     static final String ISTIO_HTTPS_PATH = "/components/istio-https";
 
     private final K8sServerGateway gateway;
+
+    public List<ComponentHealth> diagnoseComponents(String clusterId, List<ComponentHealth.Target> targets) {
+        return gateway.exchange(HttpMethod.POST, "/components/health", null, new ComponentHealth.Query(clusterId, targets),
+                gateway.listResponseType(ComponentHealth.class));
+    }
 
     /** POST /workload-probes：按候选读工作负载状态（返回顺序与 targets 一致） */
     public List<WorkloadProbeResultDTO> probe(String clusterId, List<WorkloadProbeTargetDTO> targets) {

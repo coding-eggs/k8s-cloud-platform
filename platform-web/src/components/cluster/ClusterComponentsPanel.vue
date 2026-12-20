@@ -12,6 +12,7 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
+import { replicaStatus } from '@/utils/componentHealth'
 import LonghornFields from './LonghornFields.vue'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -97,8 +98,8 @@ const STATE: Record<K8sComponentState, {
   type: 'success' | 'warning' | 'info'
   effect: 'light' | 'plain'
 }> = {
-  INSTALLED_HEALTHY: { label: '已装', type: 'success', effect: 'light' },
-  INSTALLED_UNHEALTHY: { label: '已装 · 不健康', type: 'warning', effect: 'light' },
+  INSTALLED_HEALTHY: { label: '正常', type: 'success', effect: 'light' },
+  INSTALLED_UNHEALTHY: { label: '未就绪', type: 'warning', effect: 'light' },
   NOT_INSTALLED: { label: '未安装', type: 'info', effect: 'light' },
   UNKNOWN: { label: '未探测', type: 'info', effect: 'plain' },
 }
@@ -1361,7 +1362,7 @@ async function copyLog(): Promise<void> {
 
 const rows = computed(() => props.statuses)
 
-const healthyCount = computed(() =>
+const installedCount = computed(() =>
   props.statuses.filter((s) => s.state === 'INSTALLED_HEALTHY' || s.state === 'INSTALLED_UNHEALTHY').length)
 const missingCount = computed(() => props.statuses.filter((s) => s.state === 'NOT_INSTALLED').length)
 const unknownCount = computed(() => props.statuses.filter((s) => s.state === 'UNKNOWN').length)
@@ -1378,7 +1379,9 @@ const affectedFeatures = computed(() => {
 const summary = computed(() => {
   if (!props.statuses.length) return props.loading ? '正在探测…' : '—'
   const total = props.statuses.length
-  const parts = [`${total} 个组件中 ${healthyCount.value} 个已装`]
+  const parts = [`${total} 个组件中 ${installedCount.value} 个已装`]
+  const unhealthy = props.statuses.filter(s => s.state === 'INSTALLED_UNHEALTHY').length
+  if (unhealthy) parts.push(`${unhealthy} 个需关注`)
   if (missingCount.value) parts.push(`缺 ${missingCount.value} 个会影响 ${affectedFeatures.value} 项平台功能`)
   if (unknownCount.value) parts.push(`${unknownCount.value} 个未探测`)
   return parts.join('，')
@@ -1460,13 +1463,23 @@ function copyImage(text: string): void {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="140">
+      <el-table-column label="状态与就绪副本" min-width="270">
         <template #default="{ row }">
           <!-- 四态各一态：UNKNOWN 用虚线边与 NOT_INSTALLED 区分开 -->
           <el-tag size="small" :type="STATE[row.state as K8sComponentState].type"
                   :effect="STATE[row.state as K8sComponentState].effect">
-            {{ STATE[row.state as K8sComponentState].label }}
+            {{ row.state === 'INSTALLED_UNHEALTHY' ? replicaStatus(row) : STATE[row.state as K8sComponentState].label }}
           </el-tag>
+          <span v-if="row.ready != null && row.desired != null" class="cc-replicas">{{ row.ready }}/{{ row.desired }} 就绪</span>
+          <template v-if="row.state === 'INSTALLED_UNHEALTHY'">
+            <div v-for="(issue, index) in row.healthIssues?.slice(0, 2)" :key="index"
+                 class="cc-issue" :class="{ 'cc-failure': issue.category === 'WORKLOAD' }">{{ issue.message }}</div>
+            <details v-if="row.healthIssues?.length > 2" class="cc-issue">
+              <summary>其余 {{ row.healthIssues.length - 2 }} 条原因</summary>
+              <div v-for="(issue, index) in row.healthIssues.slice(2)" :key="index">{{ issue.message }}</div>
+            </details>
+            <div v-if="!row.healthIssues?.length" class="cc-issue">尚未获取原因，请重新探测。</div>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="版本" width="190">
@@ -1522,11 +1535,6 @@ function copyImage(text: string): void {
       </el-table-column>
       <el-table-column label="命名空间" width="180">
         <template #default="{ row }">{{ row.namespace ?? '—' }}</template>
-      </el-table-column>
-      <el-table-column label="健康" width="100">
-        <template #default="{ row }">
-          {{ row.ready == null ? '—' : `${row.ready}/${row.desired}` }}
-        </template>
       </el-table-column>
       <el-table-column label="上次操作" width="100">
         <template #default="{ row }">
@@ -2644,6 +2652,10 @@ function copyImage(text: string): void {
 .cc-feature { margin-right: 8px; font-size: 12px; color: var(--text-2); }
 .cc-guide { margin-top: 4px; font-size: 12px; color: var(--text-3); }
 .cc-detail { font-style: italic; }
+.cc-replicas { margin-left: 8px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cc-issue { margin-top: 5px; line-height: 1.55; font-size: 12px; overflow-wrap: anywhere; color: var(--warning); }
+.cc-failure { color: var(--el-color-danger); }
+.cc-issue summary { color: var(--el-color-primary); cursor: pointer; }
 .cc-readonly { font-size: 12px; color: var(--text-3); }
 /* 版本列：应用版本（探测）与 chart 版本（平台安装）分两行各自标注 */
 .cc-ver-head { display: inline-flex; align-items: center; gap: 4px; }

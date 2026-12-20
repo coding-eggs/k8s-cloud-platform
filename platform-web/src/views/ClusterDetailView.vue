@@ -244,11 +244,11 @@ function normVersion(v: string): string {
 const overviewComponentSummary = computed(() => {
   const all = components.statuses.value
   if (!all.length) return components.statusesLoading.value ? '正在探测…' : '尚未探测'
-  const missing = all.filter((s) => s.state === 'NOT_INSTALLED').length
-  const unknown = all.filter((s) => s.state === 'UNKNOWN').length
-  return unknown
-    ? `${all.length} 个组件，${missing} 个缺失，${unknown} 个未探测`
-    : `${all.length} 个组件，${missing} 个缺失`
+  const missing = all.filter(s => s.state === 'NOT_INSTALLED').length
+  const unknown = all.filter(s => s.state === 'UNKNOWN').length
+  const unhealthy = all.filter(s => s.state === 'INSTALLED_UNHEALTHY').length
+  return [`${all.length} 个组件`, unhealthy && `${unhealthy} 个需关注`,
+    `${missing} 个未安装`, unknown && `${unknown} 个未探测`].filter(Boolean).join('，')
 })
 
 /**

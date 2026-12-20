@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
@@ -148,6 +149,49 @@ class ClusterComponentServiceTest {
         assertThat(unavailable.editable()).isFalse();
         assertThat(unavailable.reason()).contains("无法读取");
         verify(client, times(2)).calicoHostEndpoint("c1");
+    }
+
+    @Test
+    void diagnosticsOnlyEnrichAdminRowsAndDoNotChangeFlagsOrCachedState() {
+        var client = mock(K8sComponentClient.class);
+        var node = probe("calico-system", true, 3, 4, "v3.30.3");
+        node.setKind("daemonset");
+        node.setName("calico-node");
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(node, probe("monitor", true, 1, 1, "1"))));
+        var target = new ComponentHealth.Target("calico", "calico-system", "daemonset", "calico-node", 3, 4);
+        var diagnosis = new ComponentHealth.Issue("OFFLINE", "节点 gpu-node1 离线，1 个副本未就绪");
+        when(client.diagnoseComponents("c1", List.of(target)))
+                .thenReturn(List.of(new ComponentHealth("calico", List.of(diagnosis))))
+                .thenThrow(new IllegalStateException("timeout"));
+        var service = svcWith(client, DEFAULT_GROUPS);
+        assertThat(service.flags("c1").get("network").available()).isFalse();
+        var calico = find(service.adminStatus("c1"), "calico");
+        assertThat(calico.getState()).isEqualTo("INSTALLED_UNHEALTHY");
+        assertThat(calico.getHealthIssues()).containsExactly(diagnosis);
+        assertThat(find(service.status("c1"), "calico").getHealthIssues()).isNull();
+        var unavailable = find(service.adminStatus("c1"), "calico");
+        assertThat(unavailable.getHealthIssues().getFirst().category()).isEqualTo("UNKNOWN");
+        assertThat(unavailable.getReady()).isEqualTo(3);
+        verify(client, times(2)).diagnoseComponents(anyString(), any());
+    }
+
+    @Test
+    void gpuControllerChecksUseItsOwnNamespaceAndExplainMissingController() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setReleaseOwnership("PLATFORM");
+        var c = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+                "gpu-operator", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", false, null, 1, "PLATFORM");
+        p.getControllers().add(c);
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        var svc = svcWith(client, DEFAULT_GROUPS);
+        var target = new ComponentHealth.Target("gpu-operator","gpu-operator","deployment","controller",0,1);
+        var issue = new ComponentHealth.Issue("OFFLINE","节点离线");
+        when(client.diagnoseComponents("c1",List.of(target))).thenReturn(List.of(new ComponentHealth("gpu-operator",List.of(issue))));
+        assertThat(find(svc.adminStatus("c1"), "gpu-operator").getHealthIssues()).containsExactly(issue);
+        p.getControllers().clear();
+        assertThat(find(svc.adminStatus("c1"), "gpu-operator").getHealthIssues().getFirst().message()).contains("未找到");
     }
 
     @Test

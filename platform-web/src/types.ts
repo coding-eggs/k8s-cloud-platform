@@ -1297,7 +1297,15 @@ export interface LonghornCheck {
   message: string
 }
 
+export interface ComponentHealthIssue {
+  category: 'OFFLINE' | 'NODE' | 'WORKLOAD' | 'SCHEDULING' | 'CONFIG' | 'PENDING' | 'STALE' | 'UNKNOWN'
+  message: string
+}
+
 export interface K8sComponentStatus {
+  workloadName?: string | null
+  workloadKind?: string | null
+  healthIssues?: ComponentHealthIssue[] | null
   longhorn?: LonghornPlan | null
   extensionGroups?: string[]
   gpuPreflight?: GpuOperatorPreflight | null

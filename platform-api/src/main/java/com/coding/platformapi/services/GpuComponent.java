@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
@@ -26,13 +27,25 @@ final class GpuComponent {
             row.setNamespace(c.getNamespace());
             row.setVersion(c.getVersion());
             row.setDesired(c.getDesiredReplicas());
-            row.setReady(c.getReadyReplicas());
+            row.setReady(c.getReadyReplicas() == null ? 0 : c.getReadyReplicas());
+            if (Boolean.FALSE.equals(c.getReady())) {
+                if (row.getDesired() != null && row.getDesired() > 0 && row.getReady() >= row.getDesired()) {
+                    row.setHealthIssues(List.of(new ComponentHealth.Issue("PENDING", "副本已就绪，控制器尚未完成更新或可用性检查。")));
+                } else if (GpuOperatorPolicy.CODE.equals(c.getNamespace()) && row.getDesired() != null) {
+                    row.setWorkloadKind("deployment");
+                    row.setWorkloadName(c.getName());
+                } else {
+                    row.setHealthIssues(List.of(new ComponentHealth.Issue("UNKNOWN",
+                            "控制器 " + c.getNamespace() + "/" + c.getName() + " 未就绪，请查看 GPU 预检与部署事件。")));
+                }
+            }
             if (c.getReady() != null) row.setState(Boolean.TRUE.equals(c.getReady())
                     ? ClusterComponentService.HEALTHY : ClusterComponentService.UNHEALTHY);
         } else if ("ABSENT".equals(p.getOperatorOwnership())) {
             row.setState(ClusterComponentService.NOT_INSTALLED);
         } else if ("PLATFORM".equals(p.getReleaseOwnership()) || "EXTERNAL".equals(p.getReleaseOwnership())) {
             row.setState(ClusterComponentService.UNHEALTHY);
+            row.setHealthIssues(List.of(new ComponentHealth.Issue("WORKLOAD", "检测到 Helm 安装记录，但未找到 GPU Operator 控制器。")));
         }
         row.setDetail(summary(p));
         if (!"PLATFORM".equals(p.getReleaseOwnership())) row.setInstalledChartVersion(null);

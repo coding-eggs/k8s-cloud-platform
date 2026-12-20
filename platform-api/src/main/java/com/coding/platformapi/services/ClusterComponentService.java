@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.image.ImageMirroring;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
@@ -111,7 +112,33 @@ public class ClusterComponentService {
             }
             rows.set(i, gpu);
         }
+        diagnoseUnhealthy(clusterId, rows);
         return rows;
+    }
+
+    private void diagnoseUnhealthy(String clusterId, List<ComponentStatusDTO> rows) {
+        var targets = rows.stream().filter(row -> UNHEALTHY.equals(row.getState())
+                        && row.getWorkloadName() != null && row.getWorkloadKind() != null && row.getNamespace() != null)
+                .map(row -> new ComponentHealth.Target(row.getCode(), row.getNamespace(), row.getWorkloadKind(),
+                        row.getWorkloadName(), row.getReady(), row.getDesired())).toList();
+        if (targets.isEmpty()) return;
+        Map<String, List<ComponentHealth.Issue>> diagnostics = new HashMap<>();
+        try {
+            for (var result : client.diagnoseComponents(clusterId, targets)) {
+                diagnostics.put(result.code(), result.issues());
+            }
+        } catch (RuntimeException unavailable) {
+            log.warn("集群 {} 的组件副本诊断暂不可用，保留原探测结果", clusterId, unavailable);
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            var original = rows.get(i);
+            if (!UNHEALTHY.equals(original.getState()) || original.getHealthIssues() != null) continue;
+            var row = new ComponentStatusDTO();
+            org.springframework.beans.BeanUtils.copyProperties(original, row);
+            row.setHealthIssues(diagnostics.getOrDefault(row.getCode(),
+                    List.of(new ComponentHealth.Issue("UNKNOWN", "暂时无法读取副本状态，请重新探测。"))));
+            rows.set(i, row);
+        }
     }
 
     private CalicoHostEndpointStatusDTO readCalicoHostEndpoint(String clusterId) {
@@ -785,6 +812,8 @@ public class ClusterComponentService {
         if (w != null) {
             s.setNamespace(w.getNamespace());
             s.setVersion(w.getVersion());
+            s.setWorkloadKind(w.getKind());
+            s.setWorkloadName(w.getName());
             s.setReady(w.getReady());
             s.setDesired(w.getDesired());
             s.setDetail(w.getDetail());

@@ -1,3 +1,4 @@
+import { healthSummary } from './componentHealth.ts'
 import type { K8sCluster, K8sComponentStatus } from '@/types'
 
 export interface ComparisonRow {
@@ -54,7 +55,8 @@ export function compareClusters(clusters: K8sCluster[], components: Record<strin
   })
   for (const [code, name] of catalog) {
     const statuses = snapshots.map(snapshot => snapshot.get(code))
-    add(code + ':state', name + ' · 状态', '组件探测', statuses.map(s => s && componentStates[s.state]))
+    add(code + ':state', name + ' · 状态', '组件探测', statuses.map(s =>
+      s?.state === 'INSTALLED_UNHEALTHY' ? healthSummary(s) : s && componentStates[s.state]))
     if (!statuses.some(s => s?.state.startsWith('INSTALLED_'))) continue
     for (const [field, label, source] of [
       ['version', '应用版本', '组件探测'], ['namespace', '命名空间', '组件探测'],

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { healthSummary } from '@/utils/componentHealth'
 import { computed, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import type { ClusterExtensions } from '@/composables/useClusterExtensions'
@@ -24,7 +25,10 @@ const component = computed(() => {
   const focus = props.focus
   return focus.type === 'component' ? props.components.find(c => c.code === focus.code) : undefined
 })
-const states = { INSTALLED_HEALTHY: '运行正常', INSTALLED_UNHEALTHY: '运行异常', UNKNOWN: '未探测', NOT_INSTALLED: '未探测到' }
+function stateLabel(row: K8sComponentStatus) {
+  if (row.state === 'INSTALLED_UNHEALTHY') return healthSummary(row)
+  return { INSTALLED_HEALTHY: '运行正常', UNKNOWN: '未探测', NOT_INSTALLED: '未探测到' }[row.state]
+}
 const matches = computed(() => item.value ? extensionComponents(item.value, props.components) : [])
 const showHooks = computed(() => !item.value || 'group' in item.value)
 const showCrds = computed(() => !item.value || 'type' in item.value)
@@ -92,7 +96,7 @@ const partial = computed(() => (showHooks.value && hooks.failed.value) || (showC
     <div class="summary">
       <h3>{{ operator ? operator.name + ' Operator' : component?.name || item?.name }}</h3>
       <el-tag v-if="operator" type="info">{{ operatorStatus(operator) }}</el-tag>
-      <el-tag v-if="component" type="info">{{ states[component.state] }}</el-tag>
+      <el-tag v-if="component" type="info">{{ stateLabel(component) }}</el-tag>
       <el-tag v-if="item" type="info">{{ 'group' in item ? 'CRD' : webhookTypeLabels[item.type] }}</el-tag>
       <el-button :icon="Refresh" :disabled="pending" @click="load(true)">刷新清单</el-button>
     </div>
@@ -112,7 +116,7 @@ const partial = computed(() => (showHooks.value && hooks.failed.value) || (showC
       <div v-for="match in matches" :key="match.component.code" class="match">
         <el-button type="primary" link @click="emit('component', match.component.code)">{{ match.component.name }}</el-button>
         <el-tag size="small" type="info">{{ match.owner ? '发布匹配' : '关联线索' }}</el-tag>
-        <span>{{ states[match.component.state] }} · {{ match.reasons.join('、') }}</span>
+        <span>{{ stateLabel(match.component) }} · {{ match.reasons.join('、') }}</span>
       </div>
       <div v-for="link in operatorMatches" :key="link.operator.code" class="match">
         <el-button type="primary" link @click="emit('operator', link.operator.code)">{{ link.operator.name }} Operator</el-button>

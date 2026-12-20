@@ -1,0 +1,63 @@
+package com.coding.k8sserver.controllers.cluster;
+
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import com.coding.common.constants.ProbeNamespaces;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ComponentHealth;
+import com.coding.common.models.system.ResponseData;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.AccessBoundary;
+import com.coding.k8sserver.components.AccessBoundaryAware;
+import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.swagger.v3.oas.annotations.Operation;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Set;
+
+/** 节点名与 Pod 归属只提供给平台管理侧，不扩展 UPSTREAM 工作负载探测的可见范围。 */
+@RestController
+@RequestMapping("/components/health")
+public class ComponentHealthController implements AccessBoundaryAware {
+    private final KubernetesClientFactory clients;
+    private final ResourceAccessResolver access;
+    private final List<String> namespaces;
+
+    public ComponentHealthController(KubernetesClientFactory clients, ResourceAccessResolver access,
+            @Value("${platform.k8s.probe-namespaces:" + ProbeNamespaces.DEFAULT_CSV + "}") List<String> namespaces) {
+        this.clients = clients;
+        this.access = access;
+        this.namespaces = namespaces;
+    }
+
+    @Override
+    public AccessBoundary accessBoundary() {
+        return AccessBoundary.PLATFORM;
+    }
+
+    // GPU Operator 来自管理员预检，不能把它的命名空间加入租户可访问的共享清单。
+    private boolean allowed(ComponentHealth.Target t) {
+        return namespaces.contains(t.namespace()) || (GpuOperatorPolicy.CODE.equals(t.code())
+                && GpuOperatorPolicy.CODE.equals(t.namespace()) && "deployment".equals(t.kind()));
+    }
+
+    @PostMapping
+    @Operation(summary = "按工作负载归属诊断集群组件未就绪原因")
+    public ResponseData<List<ComponentHealth>> diagnose(@RequestBody ComponentHealth.Query query) {
+        access.assertClusterAccess(query.clusterId());
+        if (query.targets() == null || query.targets().size() > 64 || query.targets().stream().anyMatch(t ->
+                t == null || t.namespace() == null || !allowed(t)
+                        || t.kind() == null || !Set.of("deployment", "daemonset", "statefulset").contains(t.kind())
+                        || t.name() == null || !t.name().matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
+                        || t.ready() == null || t.desired() == null)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "组件诊断目标无效或超出允许探测的范围");
+        }
+        var diagnostics = new ComponentDiagnostics(clients.getAdminClient(query.clusterId()));
+        return new ResponseData<>(query.targets().stream().map(diagnostics::inspect).toList());
+    }
+}
