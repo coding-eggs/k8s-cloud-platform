@@ -408,6 +408,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     static List<WorkloadRevisionDTO> deploymentRevisions(List<ReplicaSet> rsList, String deploymentName, String currentRevision) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
+        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
         for (ReplicaSet rs : rsList) {
             if (!ownedBy(rs, WorkloadConverter.KIND_DEPLOYMENT, deploymentName)) {
                 continue;
@@ -416,11 +417,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             if (rev == null) {
                 continue;
             }
+            PodTemplateSpec tpl = templateOf(rs);
+            templates.put(rev, tpl);
             byRevision.put(rev, revision(rev, rs.getMetadata().getName(), rs.getMetadata().getCreationTimestamp(),
-                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), templateOf(rs),
+                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), tpl,
                     String.valueOf(rev).equals(currentRevision)));
         }
-        return newestFirst(byRevision);
+        return newestFirst(byRevision, templates);
     }
 
     /**
@@ -430,17 +433,19 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     static List<WorkloadRevisionDTO> workloadRevisions(List<ControllerRevision> revisions, String workloadName,
                                                        PodTemplateSpec liveTemplate) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
+        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
         for (ControllerRevision cr : revisions) {
             String kind = ownerKindOf(cr, workloadName);
             if (kind == null || cr.getRevision() == null) {
                 continue;
             }
             PodTemplateSpec tpl = templateFromData(cr, kind);
+            templates.put(cr.getRevision(), tpl);
             byRevision.put(cr.getRevision(), revision(cr.getRevision(), cr.getMetadata().getName(),
                     cr.getMetadata().getCreationTimestamp(), annotationOf(cr, CHANGE_CAUSE_ANNOTATION), tpl,
                     tpl != null && tpl.equals(liveTemplate)));
         }
-        return newestFirst(byRevision);
+        return newestFirst(byRevision, templates);
     }
 
     /** 目标版本的 pod 模板（Deployment 路）：版本不存在返回 null。返回的是副本，调用方可直接写回 */
@@ -579,9 +584,41 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return dto;
     }
 
-    /** 新→旧（对话框默认显示最近的在最上面） */
-    private static List<WorkloadRevisionDTO> newestFirst(NavigableMap<Long, WorkloadRevisionDTO> byRevision) {
+    // 只返回差异类别，不能把命令、脚本或环境变量的内容带到历史列表。
+    private static List<WorkloadRevisionDTO> newestFirst(NavigableMap<Long, WorkloadRevisionDTO> byRevision,
+                                                          Map<Long, PodTemplateSpec> templates) {
+        byRevision.forEach((rev, item) -> {
+            if (StringUtils.hasText(item.getChangeCause())) return;
+            Long prior = byRevision.lowerKey(rev);
+            if (prior == null) return;
+            var a = templates.get(prior);
+            var b = templates.get(rev);
+            if (a == null || b == null || a.getSpec() == null || b.getSpec() == null) return;
+            List<String> changes = new ArrayList<>();
+            var previous = containerFields(a, Container::getImage);
+            var current = containerFields(b, Container::getImage);
+            if (!previous.keySet().equals(current.keySet())) {
+                item.setChangeCause("相比 #" + prior + " 变更了容器列表");
+                return;
+            }
+            if (!previous.equals(current)) changes.add("镜像");
+            if (!containerFields(a, Container::getCommand).equals(containerFields(b, Container::getCommand))) changes.add("启动命令");
+            if (!containerFields(a, Container::getArgs).equals(containerFields(b, Container::getArgs))) changes.add("启动参数");
+            if (!containerFields(a, Container::getResources).equals(containerFields(b, Container::getResources))) changes.add("资源配置");
+            if (!changes.isEmpty()) item.setChangeCause("相比 #" + prior + " 变更了" + String.join("、", changes));
+        });
         return new ArrayList<>(byRevision.descendingMap().values());
+    }
+
+    private static Map<String, Object> containerFields(PodTemplateSpec template,
+                                                        java.util.function.Function<Container, ?> read) {
+        Map<String, Object> result = new java.util.HashMap<>();
+        var spec = template.getSpec();
+        if (spec.getInitContainers() != null)
+            spec.getInitContainers().forEach(c -> result.put("init/" + c.getName(), read.apply(c)));
+        if (spec.getContainers() != null)
+            spec.getContainers().forEach(c -> result.put(c.getName(), read.apply(c)));
+        return result;
     }
 
     /** pod 模板：工作负载三种 kind 与 ReplicaSet 都有 {@code spec.template}（RS 的模板 = 那一版的历史内容） */

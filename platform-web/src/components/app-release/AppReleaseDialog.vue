@@ -16,7 +16,7 @@ import { appReleaseApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import AppTagInput from './AppTagInput.vue'
 import type { AppReleasePreview, AppServiceRow } from '@/types'
-import { errMsg, imageTag, releaseCommits, tagLabel } from './releaseUtil'
+import { errMsg, fieldLabel, imageTag, releaseCommits, tagLabel } from './releaseUtil'
 import { APP_SETTINGS_KEY } from './appFeatures'
 
 import type { AdmissionScope } from '@/utils/admissionDiagnosis'
@@ -278,10 +278,13 @@ async function submit(): Promise<void> {
           <li v-for="c in preview.changes" :key="c.key" :class="{ 'is-out': !preview.selectedKeys.includes(c.key) }">
             <StatusBadge :label="CHANGE_META[c.type]?.text ?? c.type" :type="CHANGE_META[c.type]?.type ?? 'neutral'" />
             <b>{{ keyLabel(c.key) }}</b>
-            <span v-if="c.fromImage || c.toImage">
-              <code>{{ imageTag(c.fromImage) || '—' }}</code> → <code>{{ imageTag(c.toImage) || '—' }}</code>
+            <span v-if="c.fromImage !== c.toImage && (c.fromImage || c.toImage)">
+              <template v-if="imageTag(c.fromImage) === imageTag(c.toImage)">
+                <code>{{ c.fromImage }}</code> → <code>{{ c.toImage }}</code>
+              </template>
+              <template v-else><code>{{ imageTag(c.fromImage) || '—' }}</code> → <code>{{ imageTag(c.toImage) || '—' }}</code></template>
             </span>
-            <span v-if="c.fields?.length" class="app-rel-dlg__muted">{{ c.fields.join('、') }}</span>
+            <span v-if="c.fields?.length" class="app-rel-dlg__muted">{{ c.fields.map(fieldLabel).join('、') }}</span>
             <span v-if="!preview.selectedKeys.includes(c.key)" class="app-rel-dlg__muted">（未勾选，本次不发布）</span>
           </li>
         </ul>

@@ -83,6 +83,7 @@ public class PlatformOverviewService {
 
         int connected = 0;
         List<String> connectedIds = new ArrayList<>();
+        Map<String, String> versions = new java.util.HashMap<>();
         List<String> unavailable = new ArrayList<>();
         List<String> unavailableIds = new ArrayList<>();
         List<NamespaceSnapshotDTO> slices = new ArrayList<>();
@@ -103,6 +104,7 @@ public class PlatformOverviewService {
             }
             connected++;
             connectedIds.add(c.getClusterId());
+            if (snap.getServerVersion() != null) versions.put(c.getClusterId(), snap.getServerVersion());
             slices.addAll(clusterSlices);
             List<MiddlewareService.LiveStatus> mwStatuses = liveStatusesOf(c.getClusterId());
             byNamespace.addAll(countsOf(c, clusterSlices, mwStatuses));
@@ -148,7 +150,7 @@ public class PlatformOverviewService {
 
         return new PlatformOverviewView(
                 services.join(),
-                new Clusters(connected, unavailable.size(), unavailable, unavailableIds),
+                new Clusters(connected, unavailable.size(), unavailable, unavailableIds, versions),
                 any ? OverviewBuckets.alertBreakdown(alertParts) : null,
                 any ? OverviewBuckets.sum(appParts) : null,
                 any ? OverviewBuckets.sum(mw) : null,

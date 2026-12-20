@@ -8,15 +8,17 @@ const props = defineProps<{
   scope?: AdmissionScope | null
   context?: string
   compact?: boolean
+  terminating?: number | null
 }>()
 const issue = computed(() => diagnoseAdmission(props.message))
+const waiting = computed(() => issue.value?.gpu && (props.terminating ?? 0) > 0)
 const open = ref(false)
 watch([() => props.message, () => props.scope?.clusterId, () => props.scope?.namespace, () => props.context], () => { open.value = false })
 </script>
 
 <template>
   <div v-if="issue" class="admission-failure">
-    <el-button link type="primary" @click.stop="open = true">准入诊断<template v-if="!compact"> · {{ issue.title }}</template></el-button>
+    <el-button link type="primary" @click.stop="open = true">{{ waiting ? '旧副本正在退出，等待 GPU 释放' : '准入诊断' }}<template v-if="!compact && !waiting"> · {{ issue.title }}</template></el-button>
     <AdmissionDiagnosisDrawer v-if="open" :issue="issue" :scope="scope" :context="context" @close="open = false" />
   </div>
 </template>

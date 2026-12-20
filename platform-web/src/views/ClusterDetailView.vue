@@ -708,7 +708,8 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
                     <StatusBadgeTip :label="connectionStatus.label" :type="connectionStatus.type" />
                   </div>
                   <div class="info-row"><span class="k">管理状态</span><el-tag size="small" :type="cluster.enabled === 1 ? 'success' : 'info'">{{ cluster.enabled === 1 ? '已启用' : '已禁用' }}</el-tag></div>
-                  <div class="info-row"><span class="k">集群版本</span><code class="mono v">{{ cluster.version ?? '—' }}</code></div>
+                  <div class="info-row"><span class="k">实测版本</span><code class="mono v">{{ overview?.serverVersion || '暂无数据' }}</code></div>
+                  <div class="info-row"><span class="k">登记版本</span><code class="mono v">{{ cluster.version || '—' }}</code></div>
                   <div class="info-row"><span class="k">容器运行时</span><code class="mono v">{{ cluster.containerRuntime ?? '—' }}</code></div>
                   <div class="info-row"><span class="k">IP 栈</span><span class="v">{{ cluster.ipStack ?? '—' }}</span></div>
                   <div class="info-row"><span class="k">描述</span><span class="v">{{ cluster.description ?? '—' }}</span></div>

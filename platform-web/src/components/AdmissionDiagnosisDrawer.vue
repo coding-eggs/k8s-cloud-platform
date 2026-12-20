@@ -75,7 +75,12 @@ watch(canInspect, () => emit('close'))
       <p v-if="context">{{ context }}</p>
       <dl>
         <template v-if="namespace"><dt>命名空间</dt><dd>{{ namespace }}</dd></template>
-        <template v-if="issue.resource"><dt>涉及资源</dt><dd>{{ issue.resource }}</dd></template>
+        <template v-if="issue.gpu">
+          <dt>GPU 规格</dt><dd>{{ issue.gpu.spec }}</dd>
+          <dt>本次申请</dt><dd>{{ issue.gpu.requested }} 张</dd>
+          <dt>拒绝时已用 / 上限</dt><dd>{{ issue.gpu.used }} / {{ issue.gpu.hard }} 张</dd>
+        </template>
+        <template v-else-if="issue.resource"><dt>涉及资源</dt><dd>{{ issue.resource }}</dd></template>
         <template v-if="issue.name">
           <dt>{{ { webhook: 'Webhook', policy: '原生策略', quota: '资源配额', limits: '限制范围', security: '安全级别' }[issue.kind] }}</dt>
           <dd>{{ issue.name }}</dd>
@@ -87,6 +92,8 @@ watch(canInspect, () => emit('close'))
       <router-link v-if="namespaceLink" :to="namespaceLink" target="_blank" rel="noopener">
         {{ issue.kind === 'quota' ? '查看命名空间配额' : issue.kind === 'limits' ? '查看限制范围' : '查看命名空间' }}
       </router-link>
+      <router-link v-else-if="issue.gpu && perm.currentTenant && perm.has('tenant:namespace:request')"
+        :to="{ name: 'overview', query: { tab: 'requests' } }">查看空间配额与扩容申请</router-link>
       <template v-if="canInspect && issue.kind === 'policy'">
         <router-link :to="{ name: 'cluster-detail', query: { clusterId, admissionPolicy: issue.name } }" target="_blank" rel="noopener">查看当前策略</router-link>
         <router-link v-if="issue.binding" :to="{ name: 'cluster-detail', query: { clusterId, admissionPolicy: issue.name, binding: issue.binding } }" target="_blank" rel="noopener">查看当前绑定</router-link>

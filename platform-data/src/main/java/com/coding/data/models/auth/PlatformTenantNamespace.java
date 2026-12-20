@@ -16,6 +16,9 @@ public class PlatformTenantNamespace implements Serializable {
 
     private String clusterId;
 
+    /** 列表查询从 k8s_cluster 读取，仅用于展示。 */
+    private String clusterName;
+
     private String namespace;
 
     /**

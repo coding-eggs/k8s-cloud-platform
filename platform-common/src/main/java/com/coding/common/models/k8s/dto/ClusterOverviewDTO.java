@@ -20,6 +20,9 @@ import java.util.Map;
  */
 @Data
 public class ClusterOverviewDTO {
+    /** 采样时 API Server 报告的版本。无读取权限时为空。 */
+    private String serverVersion;
+
 
     /** 节点健康合计（total / ready / notReady） */
     private NodeSummaryDTO nodeSummary;

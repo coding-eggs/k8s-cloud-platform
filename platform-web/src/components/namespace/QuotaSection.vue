@@ -124,7 +124,7 @@ async function load(): Promise<void> {
 function onToggle(val: boolean | string | number): void {
   if (val) return
   reset()
-  ElMessage.warning('已关闭配额：保存将删除该命名空间的配额对象（含平台未建模的其它配额项）')
+  ElMessage.warning('已关闭配额：保存将删除名为 default 的常规配额对象（含平台未建模的其它配额项）')
 }
 
 /** 提交体（基础单位）：只带非 null 项 → 清空的键被省略 → 后端 overlay 删除该 hard key */
@@ -148,10 +148,10 @@ defineExpose({ load, toPayload, hasAnyValue, enabled, loadFailed })
   <el-card shadow="never" class="quota-sec">
     <template #header>
       <div class="qs-head">
-        <span class="qs-title">资源配额（ResourceQuota）</span>
+        <span class="qs-title">常规资源配额（default）</span>
         <span class="qs-head-right">
           <el-switch v-model="enabled" @change="onToggle" />
-          <FieldHelp tip="关闭并保存 = 删除该命名空间的配额（含平台未建模的其它配额项，如 count/deployments）。开启才会创建/更新名为 default 的配额对象。" />
+          <FieldHelp tip="关闭并保存 = 删除名为 default 的常规配额（含平台未建模的其它配额项，如 count/deployments）。开启才会创建/更新名为 default 的配额对象。" />
         </span>
       </div>
     </template>
@@ -166,7 +166,7 @@ defineExpose({ load, toPayload, hasAnyValue, enabled, loadFailed })
     />
 
     <div v-if="!enabled" class="qs-off">
-      未启用 —— 保存时不会创建配额；若该命名空间已有配额，将被整体删除。
+      未启用。保存时将删除已有的 default 常规配额，保留单独设置的 GPU 配额。
     </div>
 
     <el-form v-else label-width="200px" label-position="left">

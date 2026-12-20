@@ -95,7 +95,7 @@ export function gpuPayloadFor(template: PodTemplate | null | undefined, options:
 
 // 和 GpuPodInventory.requests 一致。普通初始化容器依次执行，常驻初始化容器会继续占卡。
 export function workloadGpuDemand(template: PodTemplate | null, option: ApprovedGpuSpec | undefined,
-  kind: WorkloadKind, replicas?: number | null) {
+  kind: WorkloadKind, replicas?: number | null, existing = false) {
   if (!template || !option) return null
   const key = option.resourceKey
   const cards = (c: ContainerDef) => c.resources?.requests?.[key] ?? c.resources?.limits?.[key] ?? 0
@@ -118,6 +118,8 @@ export function workloadGpuDemand(template: PodTemplate | null, option: Approved
   const excess = total - option.hard
   const error = excess > 0 ? '该规格配额上限为 ' + option.hard + ' 张，已超出 ' + excess + ' 张。' : ''
   const warning = !error && option.remaining != null && total > option.remaining
-    ? '剩余配额 ' + option.remaining + ' 张，新 Pod 可能无法创建。' : ''
+    ? '剩余配额 ' + option.remaining + ' 张，' + (existing
+      ? '现有副本也计入已用配额。新增副本可能需要等待旧 Pod 释放 GPU。'
+      : '新 Pod 可能无法创建。') : ''
   return { perPod, total, summary, error, warning }
 }

@@ -76,6 +76,7 @@ export interface K8sClusterOption {
  * 不能把 null 当 0 渲染 —— 「一个异常 Pod 都没有」与「不知道有没有」是相反结论。
  */
 export interface K8sClusterOverview {
+  serverVersion?: string | null
   nodeSummary?: K8sNodeSummary | null
   /** 需要关注的节点：未 Ready **或** 有 pressure（不是字面上的 notReady 列表） */
   unhealthyNodes?: K8sNodeHealth[] | null
@@ -909,6 +910,7 @@ export interface K8sWorkloadPort {
 
 /** 工作负载（kind = deployment/statefulset/daemonset，一个 DTO 三种 kind） */
 export interface K8sWorkload {
+  terminatingReplicas?: number | null
   kind: string
   name: string
   namespace: string

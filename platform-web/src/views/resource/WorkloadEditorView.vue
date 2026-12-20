@@ -96,13 +96,14 @@ function defaultForm(): WorkloadDetail {
 }
 
 const form = reactive<WorkloadDetail>(defaultForm())
+const originalGpuKey = ref<string>()
 const gpuCatalog = useGpuOptions(state)
 const gpuKeys = computed(() => podGpuKeys(form.podTemplate))
 const hasGpu = computed(() => gpuKeys.value.length > 0)
 const gpuPayload = computed(() => gpuPayloadFor(form.podTemplate, gpuCatalog.options.value))
 const gpuDemand = computed(() => workloadGpuDemand(
   gpuPayload.value.template, gpuCatalog.options.value.find(o => o.resourceKey === gpuKeys.value[0]),
-  form.kind, form.replicas,
+  form.kind, form.replicas, !!editing.value && gpuKeys.value[0] === originalGpuKey.value,
 ))
 const gpuScheduling = useGpuPreview(gpuCatalog.scope, () => hasGpu.value ? gpuPayload.value.template : null)
 const directBindingError = computed(() => gpuScheduling.preview.value?.directBindingError)
@@ -647,6 +648,7 @@ function normalizeEmpty(v: unknown): unknown {
 }
 
 function applyDetail(d: WorkloadDetail): void {
+  originalGpuKey.value = d.readyReplicas ? podGpuKeys(d.podTemplate)[0] : undefined
   Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
   // 规格标签由容器的整卡资源派生，清除或删除最后一个用卡容器时也要同步移除。
   if (form.podTemplate?.labels) delete form.podTemplate.labels[GPU_SPEC_LABEL]

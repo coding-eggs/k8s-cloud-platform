@@ -79,6 +79,15 @@ class WorkloadOperationsActionsTest {
 
     // ==================== 历史版本：ReplicaSet（Deployment） ====================
 
+    @Test void historyExplainsSameImageScriptChangesWithoutExposingScripts() {
+        var a = rs("web-1", "1", "Deployment", "web", "same:v1");
+        var b = rs("web-2", "2", "Deployment", "web", "same:v1");
+        b.getMetadata().getAnnotations().remove("kubernetes.io/change-cause");
+        b.getSpec().getTemplate().getSpec().getContainers().get(0).setArgs(List.of("private-script"));
+        var result = WorkloadOperations.deploymentRevisions(List.of(b, a), "web", "2");
+        assertThat(result.get(0).getChangeCause()).contains("启动参数").doesNotContain("private-script");
+    }
+
     private ReplicaSet rs(String name, String revision, String ownerKind, String ownerName, String image) {
         ReplicaSetBuilder b = new ReplicaSetBuilder()
                 .withNewMetadata().withName(name).withNamespace("ns")

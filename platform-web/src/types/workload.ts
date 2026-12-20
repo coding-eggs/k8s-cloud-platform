@@ -117,6 +117,7 @@ export interface WorkloadDetail {
   replicas?: number | null
   scaleUpBlockedReason?: string | null
   readyReplicas?: number | null
+  terminatingReplicas?: number | null
   /** 状态原因（未完全就绪时的说明；正常时为空） */
   statusReason?: string | null
   serviceName?: string | null

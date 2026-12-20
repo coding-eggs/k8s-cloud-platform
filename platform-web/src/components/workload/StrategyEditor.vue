@@ -133,7 +133,7 @@ const b5Hint = computed(() => {
           <el-radio-button value="custom">自定义</el-radio-button>
         </el-radio-group>
         <div v-if="mode === 'release'" class="strategy-note warning">
-          每次先停 1 个旧副本，再启动新副本。单副本服务会短暂停服。
+          先停止 1 个旧副本。旧 Pod 退出并释放 GPU 后，新副本才能用卡。单副本服务会短暂停服。
         </div>
         <div v-else-if="type === 'Recreate'" class="strategy-note warning">先停止全部旧副本，再启动新副本，服务会中断。</div>
         <div v-else-if="extraPod" class="strategy-note">按当前副本数，更新时需要为 1 个新副本预留 GPU 和配额。</div>

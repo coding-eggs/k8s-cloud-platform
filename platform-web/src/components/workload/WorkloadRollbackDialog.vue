@@ -113,7 +113,7 @@ async function submit(): Promise<void> {
               <span v-if="!(r.images ?? []).length" class="muted">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="变更说明" width="140">
+          <el-table-column label="变更说明" min-width="175">
             <template #default="{ row: r }">
               <span v-if="r.changeCause">{{ r.changeCause }}</span>
               <span v-else class="muted">—</span>

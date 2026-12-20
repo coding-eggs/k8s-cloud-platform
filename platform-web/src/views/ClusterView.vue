@@ -298,7 +298,7 @@ usePaletteAction({
           <el-switch v-else :model-value="row.enabled === 1" @change="(v: boolean) => onToggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column prop="version" label="版本" width="120" />
+      <el-table-column prop="version" label="登记版本" width="120" />
       <el-table-column label="集群角色" width="110">
         <template #default="{ row }">
           <el-tag size="small" :type="row.clusterRole === 'MANAGEMENT' ? 'warning' : 'info'">

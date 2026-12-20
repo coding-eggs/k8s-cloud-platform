@@ -29,6 +29,9 @@ public class WorkloadDTO extends BaseResources {
     /** 就绪副本数（仅查询返回） */
     private Integer readyReplicas;
 
+    /** Deployment 状态中实际处于终止过程的副本数量。 */
+    private Integer terminatingReplicas;
+
     /** 状态原因（未完全就绪时的说明，来自 workload.status.conditions；正常时为空） */
     @Schema(description = "状态原因")
     private String statusReason;

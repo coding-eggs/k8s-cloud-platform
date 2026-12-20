@@ -123,7 +123,7 @@ defineExpose({ refresh: load })
           <template #default="{ row }">
             <el-input-number v-if="editing === row.specId" v-model="limit" :min="0" :step="1"
               size="small" controls-position="right" aria-label="GPU 配额上限（张）" @keyup.enter="save" />
-            <span v-else>{{ row.hard ?? '未设置' }}</span>
+            <span v-else>{{ row.hard === 0 ? '0（已停用）' : row.hard ?? '未设置' }}</span>
             <div v-if="editing === row.specId && limit != null && limitError" class="quota-error" role="alert">{{ limitError }}</div>
             <div v-else-if="editing !== row.specId && row.allocatable != null && row.hard > row.allocatable" class="quota-warning">
               已超过当前可分配总量，原配额保留
@@ -145,7 +145,7 @@ defineExpose({ refresh: load })
                 @click="change({ kind: 'limit', specId: row.specId, value: row.hard })">修复 DeviceClass</el-button>
               <el-button v-if="row.mode === 'DRA'" link type="primary"
                 :disabled="busy || !view.namespaceUid" @click="edit(row)">{{ row.hard == null ? '设置配额' : '编辑' }}</el-button>
-              <el-button v-if="row.hard != null" link type="danger" :disabled="busy || !view.namespaceUid"
+              <el-button v-if="row.hard > 0" link type="danger" :disabled="busy || !view.namespaceUid"
                 @click="change({ kind: 'revoke', specId: row.specId, label: specLabel(row) })">撤销配额</el-button>
               <span v-if="row.mode === 'UNAVAILABLE' && row.hard == null" class="hint">只读</span>
             </template>

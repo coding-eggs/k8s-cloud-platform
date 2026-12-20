@@ -39,6 +39,7 @@ public class WorkloadConverter {
         }
         if (d.getStatus() != null) {
             dto.setReadyReplicas(d.getStatus().getAvailableReplicas());
+            dto.setTerminatingReplicas(d.getStatus().getTerminatingReplicas());
             dto.setStatusReason(conditionsReason(d.getStatus().getConditions(),
                     DeploymentCondition::getType, DeploymentCondition::getStatus,
                     DeploymentCondition::getReason, DeploymentCondition::getMessage));
@@ -115,7 +116,7 @@ public class WorkloadConverter {
             if (template.getMetadata() != null) {
                 pt.setLabels(template.getMetadata().getLabels());
                 // DTO annotations 为 Map<String,Object>，fabric8 为 Map<String,String>（泛型不变性），拷贝适配
-                if (template.getMetadata().getAnnotations() != null) {
+                if (template.getMetadata().getAnnotations() != null && !template.getMetadata().getAnnotations().isEmpty()) {
                     pt.setAnnotations(new HashMap<>(template.getMetadata().getAnnotations()));
                 }
             }

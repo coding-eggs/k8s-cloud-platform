@@ -495,7 +495,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
                     </div>
                   </div>
                   <div v-if="quotaLoaded && !quota" class="muted usage-hint">
-                    该命名空间未配置 ResourceQuota（用量不受约束）。
+                    尚未设置常规资源配额。GPU 配额单独管理。
                     <el-button link type="primary" @click="goEditor('quota')">设置配额</el-button>
                   </div>
                 </template>
@@ -517,7 +517,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
             <template v-else-if="quota">
               <el-alert v-if="quota?.multiple === true" :title="MULTIPLE_QUOTA_TIP" type="warning" :closable="false" show-icon class="mb-3" />
               <div class="list-head">
-                <h3 class="info-title">资源配额（default）</h3>
+                <h3 class="info-title">常规资源配额（default）</h3>
                 <el-button size="small" @click="goEditor('quota')">编辑配额</el-button>
               </div>
               <div class="obj-meta muted">
@@ -542,7 +542,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
                 </el-table-column>
               </el-table>
             </template>
-            <EmptyState v-else-if="quotaLoaded" title="未配置" description="该命名空间没有平台管理的 ResourceQuota（对象名 default）。">
+            <EmptyState v-else-if="quotaLoaded" title="未设置常规资源配额" description="CPU、内存等常规配额与下方的 GPU 配额分别设置。">
               <el-button type="primary" @click="goEditor('quota')">设置配额</el-button>
             </EmptyState>
             <div v-else class="muted">加载中…</div>

@@ -163,12 +163,15 @@ class ClusterServiceTest {
     @Test
     void overview_derives_node_summary_and_lists_unready_or_pressured_nodes() {
         stubCluster(null);
-        when(adminClient.resourceAggregate("c1")).thenReturn(aggregateWithNodes());
+        var sample = aggregateWithNodes();
+        sample.setServerVersion("v1.37.4");
+        when(adminClient.resourceAggregate("c1")).thenReturn(sample);
         // per-ns 与合计改由 ns 切片现算：夹具仍让它等于旧聚合里的数字（合计=Σ明细）
         when(statService.rows(null, "c1", List.of("kube-system"))).thenReturn(List.of(kubeSystemSlice()));
 
         ClusterOverviewDTO out = svc.overview("c1");
 
+        assertThat(out.getServerVersion()).isEqualTo("v1.37.4");
         assertThat(out.getNodeSummary().getTotal()).isEqualTo(3);
         assertThat(out.getNodeSummary().getReady()).isEqualTo(2);
         assertThat(out.getNodeSummary().getNotReady()).isEqualTo(1);

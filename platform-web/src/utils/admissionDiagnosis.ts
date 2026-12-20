@@ -12,6 +12,22 @@ export interface AdmissionIssue {
   binding?: string
   service?: string
   resource?: string
+  gpu?: { spec: string; requested: string; used: string; hard: string }
+}
+
+function gpuQuotaUsage(message: string) {
+  // 事件可能列出多个资源。只组合同一规格、同一次拒绝的三个数值。
+  const parts = message.split(/,\s*(?:requested|used|limited):\s*/i)
+  if (parts.length < 4) return
+  const read = (part: string) => new Map([...part.matchAll(
+    /(?:^|[,\s])(?:requests\.)?deviceclass\.resource\.kubernetes\.io\/([a-z0-9.-]{1,253})=(\d+)(?=,|\s|$)/gi
+  )].map(m => [m[1]!, m[2]!]))
+  const used = read(parts[2]!), hard = read(parts[3]!)
+  for (const [id, requested] of read(parts[1]!)) {
+    if (!used.has(id) || !hard.has(id)) continue
+    const spec = id.replace(/-(\d+)gb$/, ' · $1 GB').replace(/-/g, ' ').toUpperCase()
+    return { spec, requested, used: used.get(id)!, hard: hard.get(id)! }
+  }
 }
 
 // 仅提取诊断需要的标识。原始错误可能含有回调 URL、请求参数甚至请求体，不用于拼接链接。
@@ -57,6 +73,11 @@ export function diagnoseAdmission(message?: string | null): AdmissionIssue | und
   const quota = text.match(/\b(exceeded quota|failed quota):\s*([a-z0-9.-]{1,253})/i)
   if (quota) {
     const missing = /must specify/i.test(text)
+    const gpu = quota[2] === 'platform-gpu-spec-quota' ? gpuQuotaUsage(text.slice(quota.index).split('\n')[0]!) : undefined
+    if (gpu) return {
+      kind: 'quota', name: quota[2], resource, gpu, title: 'GPU 配额不足',
+      advice: '更新期间旧 Pod 退出前仍占用 GPU。若释放后仍超额，请减少副本或单个 Pod 的用卡数量，或申请提高配额。',
+    }
     return { kind: 'quota', name: quota[2], resource,
       title: missing ? '缺少配额要求的资源声明' : /^exceeded/i.test(quota[1]!) ? '命名空间配额不足' : '资源配额校验失败',
       advice: missing ? '按原始错误补齐各容器的 requests 或 limits，并检查命名空间的默认资源配置。'

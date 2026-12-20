@@ -615,7 +615,7 @@ watch([key, appId], () => {
 
           <el-tab-pane label="资源与命令" name="resources">
             <el-form label-width="110px" :disabled="readonly" @submit.prevent>
-              <AppResourcesForm :form="form" :disabled="readonly" :ctx="ctx" />
+              <AppResourcesForm :form="form" :disabled="readonly" :ctx="ctx" :live-spec-id="liveDesired?.gpuSpecId" />
             </el-form>
           </el-tab-pane>
 

@@ -9,7 +9,7 @@ import type { ApprovedGpuSpec, PodTemplate } from '@/api/workloadGpu'
 const props = defineProps<{
   tenantId?: string | null; clusterId?: string | null; namespace?: string | null
   modelValue?: string | null; disabled?: boolean; podTemplate?: PodTemplate | null; replicas?: number | null
-  kind?: string; requiredKey?: string
+  kind?: string; requiredKey?: string; liveSpecId?: string | null
 }>()
 const emit = defineEmits<{
   'update:modelValue': [specId: string]
@@ -53,11 +53,14 @@ const targetDemand = computed(() => preview.value && props.kind !== 'daemonset'
 const quotaWarning = computed(() => {
   const result = preview.value
   if (demand.value?.error || demand.value?.total === 0) return ''
-  if (demand.value) return result?.notes.find(isQuotaNote) || demand.value.warning
+  if (demand.value) return demand.value.warning || result?.notes.find(isQuotaNote) || ''
   if (!result || targetDemand.value === 0) return ''
   const note = result.notes.find(isQuotaNote)
-  if (note) return note
   const remaining = selected.value?.remaining
+  if (props.liveSpecId && props.liveSpecId === selected.value?.specId && remaining != null
+      && (targetDemand.value ?? result.perPod) > remaining)
+    return '已用配额包含正在运行的副本。若发布时需要先启动新副本，请预留额度或选择先释放再更新。'
+  if (note) return note
   return remaining != null && (targetDemand.value ?? result.perPod) > remaining
     ? '剩余 GPU 配额不足，部分 Pod 可能无法创建。' : ''
 })

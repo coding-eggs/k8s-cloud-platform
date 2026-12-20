@@ -252,8 +252,16 @@ onMounted(load)
                 <el-tag :type="row.enabled === 1 ? 'success' : 'info'" size="small" effect="plain">{{ row.enabled === 1 ? '已启用' : '已禁用' }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="version" label="版本" min-width="90">
-              <template #default="{ row }">{{ row.version || '—' }}</template>
+            <el-table-column label="Kubernetes 版本" min-width="150">
+              <template #default="{ row }">
+                <template v-if="ov?.clusters.serverVersions?.[row.clusterId]">
+                  {{ ov.clusters.serverVersions[row.clusterId] }}
+                  <div v-if="row.version && row.version !== ov.clusters.serverVersions[row.clusterId]">
+                    <small>登记版本 {{ row.version }}</small>
+                  </div>
+                </template>
+                <span v-else>{{ row.version ? '登记版本 ' + row.version : '—' }}</span>
+              </template>
             </el-table-column>
             <template v-if="ov">
               <el-table-column v-for="metric in clusterMetrics" :key="metric.key" :label="metric.label" min-width="108" align="right">

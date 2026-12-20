@@ -45,10 +45,10 @@ async function remove() {
     if (seq !== revision) return
     ElMessage.success('已提交 DeviceClass 删除请求')
     emit('deleted')
-  } catch (e) {
+  } catch {
     if (seq !== revision) return
-    result.value = undefined
-    failure.value = e instanceof Error ? e.message : '删除失败，请重新检查依赖。'
+    // 拦截器展示删除失败的原因，重新读取依赖并废弃旧快照。
+    await check()
   } finally {
     deleting.value = false
   }

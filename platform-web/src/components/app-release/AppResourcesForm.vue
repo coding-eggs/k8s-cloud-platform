@@ -19,6 +19,7 @@ const props = defineProps<{
   form: AppServiceDesired
   disabled?: boolean
   ctx: { tenantId: string; clusterId: string; namespace: string }
+  liveSpecId?: string | null
   replicas?: number
 }>()
 
@@ -80,7 +81,7 @@ const problem = computed(() => {
     <div v-if="problem" class="app-resf__err">{{ problem }}</div>
   </el-form-item>
   <el-form-item label="GPU 整卡规格">
-    <GpuSpecPicker :model-value="form.gpuSpecId"
+    <GpuSpecPicker :model-value="form.gpuSpecId" :live-spec-id="liveSpecId"
                    :disabled="disabled" :tenant-id="ctx.tenantId"
                    :cluster-id="ctx.clusterId" :namespace="ctx.namespace" :pod-template="gpuPreview.template"
                    :kind="form.persistenceEnabled ? 'statefulset' : 'deployment'" :replicas="replicas ?? form.replicas ?? 1"

@@ -1,5 +1,8 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
@@ -96,13 +99,27 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-device-class/check")
     public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        return new ResponseData<>(GpuDeviceClassCleanup.check(clientFactory.getAdminClient(query.clusterId()), query.specId()));
+        var client = clientFactory.getAdminClient(query.clusterId());
+        try {
+            return new ResponseData<>(GpuDeviceClassCleanup.check(client, query.specId()));
+        } catch (IllegalArgumentException e) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+        }
     }
 
     @PostMapping("/gpu-device-class/delete")
     public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        GpuDeviceClassCleanup.delete(clientFactory.getAdminClient(query.clusterId()), query);
+        var client = clientFactory.getAdminClient(query.clusterId());
+        try {
+            GpuDeviceClassCleanup.delete(client, query);
+        } catch (IllegalArgumentException e) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+        } catch (KubernetesClientException e) {
+            if (e.getCode() != 409 && e.getCode() != 404) throw e;
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                    "DeviceClass 已更新或删除，请刷新目录后重新检查");
+        }
         return new ResponseData<>();
     }
 

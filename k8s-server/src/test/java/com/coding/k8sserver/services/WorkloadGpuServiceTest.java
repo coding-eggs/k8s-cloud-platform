@@ -243,6 +243,21 @@ class WorkloadGpuServiceTest {
         service.validate(body,"cluster");
     }
 
+    @Test void savingLiveDefaultsDoesNotNeedSurgeButChangingAnnotationsDoes() {
+        observe("EFFECTIVE");
+        var old = deployment("v1", 2);
+        var template = old.getSpec().getTemplate();
+        template.getMetadata().setAnnotations(new java.util.HashMap<>());
+        template.getSpec().setDnsPolicy("ClusterFirst");
+        template.getSpec().setRestartPolicy("Always");
+        var converter = new WorkloadConverter();
+        var next = converter.convertDeployment(converter.revert(old));
+        next.getSpec().setStrategy(rolling("25%", "25%"));
+        service.validateUpdate("cluster", old, next);
+        next.getSpec().getTemplate().getMetadata().setAnnotations(java.util.Map.of("example.com/rev", "2"));
+        assertThatThrownBy(() -> service.validateUpdate("cluster", old, next)).hasMessageContaining("剩余配额不足");
+    }
+
     @Test void replacementChecksOnlyNecessaryOverlapAndPreservesAbsoluteCounts() {
         observe("EFFECTIVE");
         var old = deployment("v1", 2);

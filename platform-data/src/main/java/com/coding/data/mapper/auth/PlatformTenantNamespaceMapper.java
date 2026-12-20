@@ -38,6 +38,9 @@ public interface PlatformTenantNamespaceMapper {
 
     List<PlatformTenantNamespace> listByTenant(@Param("tenantId") String tenantId);
 
+    /** 空间申请列表专用，权限判断等高频路径不关联集群表。 */
+    List<PlatformTenantNamespace> listByTenantWithClusterName(@Param("tenantId") String tenantId);
+
     List<PlatformTenantNamespace> listByCluster(@Param("clusterId") String clusterId);
 
     List<PlatformTenantNamespace> listAll();

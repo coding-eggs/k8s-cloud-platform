@@ -344,6 +344,7 @@ public class ClusterService {
         statService.putClusterSlices(clusterId, slices);
 
         ClusterSnapshotDTO snap = new ClusterSnapshotDTO();
+        snap.setServerVersion(agg.getServerVersion());
         snap.setNodeHealth(agg.getNodeHealth());
         snap.setNodeCapacity(agg.getNodeCapacity());
         snap.setStorage(agg.getStorage());
@@ -372,6 +373,7 @@ public class ClusterService {
 
         ClusterOverviewDTO out = new ClusterOverviewDTO();
         if (snap != null) {
+            out.setServerVersion(snap.getServerVersion());
             try {
                 //先滤掉 null 切片（rows 的网关异常路径可能 append 进 null；合并函数会直接解引用）
                 List<NamespaceSnapshotDTO> slices = nonNull(statService.rows(null, clusterId, snap.getNamespaceNames()));

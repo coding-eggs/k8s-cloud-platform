@@ -138,6 +138,16 @@ test('初始化阶段按并发峰值计算，常驻初始化容器从启动后�
   assert.equal(demand(), null)
 })
 
+test('编辑自身占卡的工作负载只提示旧副本占用，扩容超限仍拦截', () => {
+  const t = template()
+  t.spec.containers = [gpuContainer('main', 1)]
+  const current = workloadGpuDemand(t, base, 'deployment', 1, true)!
+  assert.match(current.warning, /现有副本/)
+  assert.equal(current.error, '')
+  assert.ok(workloadGpuDemand(t, base, 'deployment', 2, true)?.error)
+  assert.equal(workloadGpuDemand(t, base, 'deployment', 0, true)?.warning, '')
+})
+
 test('仅剩余额度未知时不拦截，仍按上限检查，未选规格时不展示汇总', () => {
   const t = template()
   t.spec.containers = [gpuContainer('main', 1)]

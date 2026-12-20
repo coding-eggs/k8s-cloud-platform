@@ -723,7 +723,7 @@ usePaletteAction({
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
             <StatusBadgeTip :label="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).label" :type="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).type" :reason="row.statusReason" />
-            <AdmissionFailure compact :scope="ctxParams" :message="row.statusReason" :context="row.name" />
+            <AdmissionFailure compact :scope="ctxParams" :message="row.statusReason" :terminating="row.terminatingReplicas" :context="row.name" />
           </template>
         </el-table-column>
         <el-table-column label="创建时间" width="160">

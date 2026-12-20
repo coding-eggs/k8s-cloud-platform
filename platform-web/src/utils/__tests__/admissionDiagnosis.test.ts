@@ -53,6 +53,17 @@ test('tracks policy and binding separately, including the resource', () => {
   assert.equal(issue.resource, 'deployments.apps')
 })
 
+test('GPU quota evidence uses one resource and never confuses a second resource with this claim', () => {
+  const key = 'requests.deviceclass.resource.kubernetes.io/nvidia-geforce-rtx-5090-d-32gb'
+  const failure = 'ReplicaFailure FailedCreate: pods "demo" is forbidden: exceeded quota: platform-gpu-spec-quota, '
+    + 'requested: pods=1,' + key + '=1, used: ' + key + '=2, limited: ' + key + '=2'
+  assert.deepEqual(diagnoseAdmission(failure)?.gpu, {
+    spec: 'NVIDIA GEFORCE RTX 5090 D · 32 GB', requested: '1', used: '2', hard: '2',
+  })
+  assert.equal(diagnoseAdmission(failure.replace('used: ' + key, 'used: pods'))?.gpu, undefined)
+  assert.equal(diagnoseAdmission('exceeded quota: platform-gpu-spec-quota')?.gpu, undefined)
+})
+
 test('distinguishes exhausted quota from missing resource declarations', () => {
   const full = diagnoseAdmission('pods "web-1" is forbidden: exceeded quota: default, requested: limits.cpu=1')
   assert.equal(full?.name, 'default')

@@ -158,10 +158,10 @@ public class NamespaceAllocationService {
         var info = authContext.current();
         String tokenTenantId = (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
         if (StringUtils.hasText(tokenTenantId)) {
-            return allocationMapper.listByTenant(tokenTenantId);
+            return allocationMapper.listByTenantWithClusterName(tokenTenantId);
         }
         if (StringUtils.hasText(req.getTenantId())) {
-            return allocationMapper.listByTenant(req.getTenantId());
+            return allocationMapper.listByTenantWithClusterName(req.getTenantId());
         }
         if (StringUtils.hasText(req.getClusterId())) {
             return allocationMapper.listByCluster(req.getClusterId());
