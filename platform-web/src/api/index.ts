@@ -225,7 +225,13 @@ export const clusterApi = {
   /** 重新探测（探完覆写缓存；写操作，需 platform:cluster:manage） */
   refreshComponents: (clusterId: string) =>
     http.post<never, void>('/cluster/components/refresh', { clusterId }),
-  /** 安装/升级组件（异步，返回 operationId；需 platform:cluster:manage） */
+  longhornPreflight: (payload: {
+    clusterId: string
+    plan: import('@/types').LonghornPlan
+    imageSource: 'PLATFORM' | 'OFFICIAL'
+  }) => http.post<never, { results: import('@/types').LonghornCheck[] }>(
+    '/cluster/components/longhorn/preflight', payload, { timeout: 120000 }),
+  /** 安装/升级/卸载组件（异步，返回 operationId；需 platform:cluster:manage） */
   componentApply: (payload: {
     clusterId: string
     componentCode: string

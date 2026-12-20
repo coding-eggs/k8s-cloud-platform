@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
@@ -133,6 +134,13 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>(CalicoHostEndpoints.status(clientFactory.getAdminClient(clusterId)));
     }
 
+    @PostMapping("/longhorn/preflight")
+    public ResponseData<LonghornPlan.Report> longhornPreflight(@RequestBody LonghornPlan.Probe request) {
+        accessResolver.assertClusterAccess(request.clusterId());
+        return new ResponseData<>(LonghornPreflight.inspect(clientFactory.getAdminClient(request.clusterId()),
+                request.plan(), request.host(), request.project()));
+    }
+
     @PostMapping("/apply")
     @Operation(summary = "安装/升级组件（helm upgrade --install）",
             description = "先 helm template 硬预检，再执行；每个 release 独立回报成功/失败")
@@ -141,6 +149,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (request.getReleases() == null || request.getReleases().isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "没有要安装的 release");
         }
+        boolean longhorn = LonghornLifecycle.matches(request);
         verifyGpuInstall(request);
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
@@ -154,10 +163,20 @@ public class ComponentInstallController implements AccessBoundaryAware {
             st.setChartVersion(spec.getChartVersion());
             Path valuesFile = null;
             try {
+                var storage = longhorn ? new LonghornLifecycle(clientFactory.getAdminClient(request.getClusterId()), request) : null;
+                if (storage != null && "UNINSTALL".equals(request.getAction())) {
+                    var result = storage.uninstall(() -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
+                    st.setStatus(result.ok() ? "SUCCESS" : "FAILED");
+                    st.setMessage(result.output());
+                    statuses.add(st);
+                    allOk = result.ok();
+                    firstError = result.ok() ? null : result.output();
+                    break;
+                }
                 Path chartDir = charts.chartDir(spec.getChartCode(), spec.getChartVersion());
                 // 镜像来源：chart 自带的 values.yaml 里才是绝大多数镜像的来源，把它改写后以
                 // **最小 overlay** 并入平台 values（平台值优先），再交给 helm
-                Map<String, Object> effectiveValues = spec.getValues();
+                Map<String, Object> effectiveValues = storage == null ? spec.getValues() : storage.values();
                 if (!isBlank(spec.getImageRegistryHost())) {
                     Map<String, Object> overlay = ChartImageOverlay.of(chartDir,
                             spec.getImageRegistryHost(), spec.getImageRegistryProject());
@@ -177,7 +196,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
                     rendered = helm.renderFull(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
                             kubeVersion(client), admissionPolicyApiVersions(client));
-                } else if ("gpu-operator".equals(spec.getChartCode())) {
+                } else if (longhorn || "gpu-operator".equals(spec.getChartCode())) {
                     rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
                             "UPGRADE".equals(request.getAction()));
                 } else {
@@ -229,6 +248,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 HelmResult dry = helm.dryRunServer(kubeconfig, chartDir, valuesFile,
                         spec.getReleaseName(), spec.getNamespace());
                 if (!dry.ok()) {
+                    if (longhorn) throw new IllegalStateException("Longhorn 服务端预检失败：" + dry.output());
                     st.setMessage("服务端预检警告（不阻断）：" + dry.output());
                 }
                 Optional<CalicoHostEndpoints> hostEndpoints = Optional.empty();
@@ -237,8 +257,10 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     hostEndpoints = CalicoHostEndpoints.prepare(clientFactory.getAdminClient(request.getClusterId()),
                             chartDir, request.getAction(), spec);
                 }
-                HelmResult applied = helm.apply(kubeconfig, chartDir, valuesFile,
+                Path preparedValues = valuesFile;
+                java.util.function.Supplier<HelmResult> install = () -> helm.apply(kubeconfig, chartDir, preparedValues,
                         spec.getReleaseName(), spec.getNamespace(), labels(request));
+                HelmResult applied = storage == null ? install.get() : storage.install(install);
                 if (applied.ok()) hostEndpoints.ifPresent(CalicoHostEndpoints::apply);
                 boolean gateway = "istio".equals(request.getComponentCode()) && "istio-gateway".equals(spec.getChartCode());
                 boolean monitoring = "prometheus-operator".equals(request.getComponentCode())

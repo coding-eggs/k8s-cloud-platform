@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
@@ -159,6 +160,11 @@ public class K8sComponentClient {
     public GpuSchedulingPreview workloadGpuPreview(WorkloadDTO body) {
         return gateway.exchange(HttpMethod.POST, "/workloads/gpu-preview", null, body,
                 gateway.responseType(GpuSchedulingPreview.class));
+    }
+
+    public LonghornPlan.Report longhornPreflight(LonghornPlan.Probe request) {
+        return gateway.exchangeSlow(HttpMethod.POST, "/components/longhorn/preflight", null, request,
+                gateway.responseType(LonghornPlan.Report.class));
     }
 
     public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {

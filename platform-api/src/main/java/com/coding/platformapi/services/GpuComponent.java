@@ -5,7 +5,6 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.platformapi.components.ReleaseSpec;
-import com.coding.platformapi.images.ImageSource;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,10 +12,6 @@ import java.util.Map;
 
 final class GpuComponent {
     private GpuComponent() {}
-
-    static ImageSource savedImageSource(Map<String, Object> platform) {
-        return "PLATFORM".equals(platform.get("imageSource")) ? ImageSource.PLATFORM : ImageSource.OFFICIAL;
-    }
 
     static void project(ComponentStatusDTO row, GpuOperatorPreflightDTO p) {
         row.setGpuPreflight(p);

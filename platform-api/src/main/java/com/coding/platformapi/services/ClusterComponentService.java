@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.image.ImageMirroring;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
@@ -275,11 +276,12 @@ public class ClusterComponentService {
         }
         for (ComponentStatusDTO s : statuses) {
             PlatformComponentOperation op = latest.get(s.getCode());
+            if (op != null && "UNINSTALL".equals(op.getAction())) op = null;
             if (op == null) {
                 // 没有成功记录 → 退回「最近一次提交」（任何状态），**只做表单预填**。
                 // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
                 PlatformComponentOperation attempt = attempts.get(s.getCode());
-                if (attempt != null) {
+                if (attempt != null && !"UNINSTALL".equals(attempt.getAction())) {
                     prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile);
                 }
                 continue;
@@ -293,8 +295,13 @@ public class ClusterComponentService {
     /** 把一份 values 快照里的平台输入 / 可编辑当前值填回状态（成功与失败记录共用） */
     private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile) {
         Map<String, Object> platform = platformOf(snapshot);
+        if ("longhorn".equals(s.getCode()) && snapshot.get(LonghornPlan.RELEASE) instanceof Map<?, ?> values
+                && values.get("platformLonghorn") != null) {
+            s.setLonghorn(JSON.convertValue(values.get("platformLonghorn"), LonghornPlan.class));
+            s.setImageSourceCurrent(com.coding.platformapi.images.ImageSource.saved(platform).name());
+        }
         if ("gpu-operator".equals(s.getCode())) {
-            s.setImageSourceCurrent(GpuComponent.savedImageSource(platform).name());
+            s.setImageSourceCurrent(com.coding.platformapi.images.ImageSource.saved(platform).name());
         }
         if (s.isPlatformAlerting() && platform.get("alertWebhookUrl") instanceof String url) {
             s.setAlertWebhookUrl(url);

@@ -151,7 +151,14 @@ async function onApply(p: {
     delete istioHttps.tlsKey
   }
   try {
-    await ElMessageBox.confirm(
+    if (p.action === 'UNINSTALL') {
+      if (p.code !== 'longhorn') return
+      const { value } = await ElMessageBox.prompt(
+        '将卸载 Longhorn 并移除平台写入的节点标记。请先停止创建新卷，迁出数据并处理保留卷、快照和备份。输入 platform-longhorn 确认。', '卸载 Longhorn',
+        { type: 'warning', inputPattern: /^platform-longhorn$/, inputErrorMessage: '请输入 platform-longhorn',
+          confirmButtonText: '检查依赖并卸载', cancelButtonText: '取消' })
+      p.editableValues = { confirmRelease: value }
+    } else await ElMessageBox.confirm(
       p.action === 'REUSE'
         ? '平台会记录并沿用集群现有的 GPU 组件。这些组件仍由原维护方管理。'
         : `将${p.action === 'INSTALL' ? '安装' : editingCalico ? '重新应用' : '升级'} ${target?.name ?? p.code}。
@@ -175,7 +182,7 @@ async function onApply(p: {
     clearIstioPem()
     return
   }
-  if ((istioHttps || p.code === 'calico') && targetCluster !== clusterId.value) {
+  if ((istioHttps || p.code === 'calico' || p.code === 'longhorn') && targetCluster !== clusterId.value) {
     clearIstioPem()
     ElMessage.warning('已切换集群，请在目标集群重新确认组件配置')
     return

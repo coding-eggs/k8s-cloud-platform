@@ -1,5 +1,6 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -752,6 +753,9 @@ public class ComponentRecipeCatalog {
             .withAppVersion("v26.7.3").asPrimary());
 
     private static final Map<String, Map<String, ComponentRecipe>> RECIPES = Map.ofEntries(
+            Map.entry("longhorn", profiles(List.of(new ReleaseSpec(LonghornPlan.RELEASE, LonghornPlan.NS,
+                    "longhorn", LonghornPlan.VERSION, Map.of(), Map.of())
+                    .withAppVersion("v" + LonghornPlan.VERSION).asPrimary()), List.of())),
             Map.entry("metrics-server", profiles(METRICS_SERVER_RELEASES, List.of())),
             Map.entry("prometheus-operator", Map.of(
                     // 业务集群：上报到表单里填的 Thanos Receive

@@ -12,6 +12,7 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
+import LonghornFields from './LonghornFields.vue'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -117,6 +118,7 @@ const FEATURE_LABELS: Record<string, string> = {
   'otel-collection': 'OTel 采集',
   'object-storage': '对象存储',
   'container-registry': '镜像仓库',
+  'longhorn-storage': 'Longhorn 块存储',
   'volume-snapshot': '卷快照',
   'gpu-operator-management': 'GPU Operator 管理',
 }
@@ -625,10 +627,12 @@ const applyDialog = ref<ApplyDialog>({
 
 const istioHttpsFields = ref<InstanceType<typeof IstioHttpsFields>[]>([])
 watch(() => props.clusterId, () => {
-  if (applyDialog.value.code === 'istio' || applyDialog.value.calico) applyDialog.value.visible = false
+  if (['istio', 'longhorn'].includes(applyDialog.value.code) || applyDialog.value.calico) applyDialog.value.visible = false
 })
 const gpuDetailsOpen = ref(false)
 const gpuValidationOpen = ref(false)
+const longhornFields = ref<InstanceType<typeof LonghornFields>>()
+const longhornRow = computed(() => props.statuses.find(row => row.code === 'longhorn'))
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
 const gpuApplyBlock = computed(() => {
@@ -1070,6 +1074,11 @@ function confirmApply(): void {
     }
   }
   const editable: Record<string, unknown> = {}
+  if (d.code === 'longhorn') {
+    const plan = longhornFields.value?.checkedPlan()
+    if (!plan) return
+    editable.longhorn = plan
+  }
   for (const f of d.fields) {
     if (isFieldIrrelevant(f.key)) continue
     if (f.type === 'resources') {
@@ -1264,7 +1273,7 @@ function confirmApply(): void {
 }
 
 /** 操作状态 → 色标（列与详情弹窗共用） */
-const OP_LABEL: Record<K8sComponentAction, string> = { INSTALL: '安装', UPGRADE: '升级', REUSE: '记录复用' }
+const OP_LABEL: Record<K8sComponentAction, string> = { INSTALL: '安装', UPGRADE: '升级', REUSE: '记录复用', UNINSTALL: '卸载' }
 
 const OP_STATUS: Record<K8sComponentOperation['status'], {
   label: string
@@ -1535,6 +1544,12 @@ function copyImage(text: string): void {
         <template #default="{ row }">
           <span v-for="f in row.features" :key="f" class="cc-feature">{{ featureLabel(f) }}</span>
           <!-- 缺组件给指引；安装按钮在右侧「操作」列 -->
+          <template v-if="row.code === 'longhorn'">
+            <div v-if="row.longhorn && row.installedChartVersion" class="cc-guide">
+              {{ row.longhorn.nodes.join('、') }} · {{ row.longhorn.diskPath }} · {{ row.longhorn.replicas }} 副本
+            </div>
+            <div v-else class="cc-guide">可选的多副本块存储，不会更改集群默认存储类。</div>
+          </template>
           <template v-if="row.code === 'gpu-operator'">
             <div class="cc-guide">Operator 来源 · {{ ownershipLabels[row.gpuPreflight?.operatorOwnership as keyof typeof ownershipLabels] ?? '未知' }}</div>
             <div class="cc-guide">发现 {{ row.gpuPreflight?.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ row.gpuPreflight?.reportedGpuNodes ?? '未知' }} 个已上报</div>
@@ -1557,7 +1572,8 @@ function copyImage(text: string): void {
           <el-button v-if="canRecordGpuReuse(row)" link type="primary" :disabled="!canRefresh"
                      :loading="props.applying === row.code"
                      @click="emit('apply', { code: row.code, action: 'REUSE' })">沿用现有 GPU 组件</el-button>
-          <el-tooltip v-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
+          <span v-if="row.code === 'longhorn' && (!canRefresh || !perm.isAdmin)" class="cc-readonly">只读</span>
+          <el-tooltip v-else-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
             <span class="cc-readonly">暂不可安装或升级</span>
           </el-tooltip>
           <template v-else-if="row.state === 'NOT_INSTALLED' && installable(row)">
@@ -1567,7 +1583,7 @@ function copyImage(text: string): void {
             </el-button>
           </template>
           <template v-else-if="row.state === 'INSTALLED_HEALTHY' || row.state === 'INSTALLED_UNHEALTHY'">
-            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : !operations[row.code]" content="当前组件由外部维护" placement="top">
+            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : row.code === 'longhorn' ? !row.longhorn : !operations[row.code]" content="当前组件由外部维护" placement="top">
               <span class="cc-readonly">只读</span>
             </el-tooltip>
             <template v-else>
@@ -1584,6 +1600,8 @@ function copyImage(text: string): void {
               <el-tooltip v-else content="平台内置的就是当前版本，暂无可升级版本" placement="top">
                 <span class="cc-readonly">已是最新</span>
               </el-tooltip>
+              <el-button v-if="row.code === 'longhorn'" link type="danger" :disabled="!!props.applying"
+                         @click="emit('apply', { code: row.code, action: 'UNINSTALL' })">卸载</el-button>
               <el-button v-if="row.code === 'harbor'" link type="primary"
                          @click="router.push('/registries')">
                 管理项目与连接 →
@@ -1606,7 +1624,7 @@ function copyImage(text: string): void {
       <div v-if="applyDialog.action === 'EDIT' && applyDialog.calico" class="cc-upgrade-tip">
         保存时会重新应用 Calico 组件配置。Pod CIDR 和封装方式保持不变。
       </div>
-      <div v-else-if="applyDialog.action === 'EDIT' && !editingGpu" class="cc-upgrade-tip">
+      <div v-else-if="applyDialog.action === 'EDIT' && !editingGpu && applyDialog.code !== 'longhorn'" class="cc-upgrade-tip">
         保存后会按当前 chart 版本重放一次 helm（幂等），并重新下发告警联动；没改的项沿用上次成功操作的值。
       </div>
       <div v-if="applyDialog.action === 'UPGRADE'" class="cc-form-row">
@@ -1623,6 +1641,9 @@ function copyImage(text: string): void {
           </el-radio-group>
         </div>
       </div>
+      <LonghornFields v-if="applyDialog.visible && applyDialog.code === 'longhorn'" ref="longhornFields"
+        :cluster-id="clusterId" :load-nodes="props.loadNodes" :initial="longhornRow?.longhorn"
+        :locked="!!longhornRow?.installedChartVersion" :image-source="applyDialog.imageSource" />
       <template v-if="editingGpu && gpuRow">
         <div class="cc-section-title">安装条件自动预检</div>
         <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
@@ -1824,6 +1845,10 @@ function copyImage(text: string): void {
               Harbor 组件本身永远走官方（镜像不可能从自己拉）
             </template>
             <template v-else-if="!applyDialog.imageMirroring">该组件固定使用官方镜像。</template>
+            <template v-else-if="applyDialog.code === 'longhorn' && applyDialog.imageSource === 'PLATFORM'">
+              请先执行 <code>python scripts/harbor-replication.py --longhorn --trigger</code>，包含节点预检镜像。未配置平台仓库时使用官方源。
+            </template>
+            <template v-else-if="applyDialog.code === 'longhorn'">所选节点需能从 Docker Hub 拉取 Longhorn 和 BusyBox 镜像。</template>
             <template v-else-if="editingGpu && applyDialog.imageSource === 'PLATFORM'">
               请先同步 GPU Operator、CUDA 验收镜像和所选组件的镜像。由 Operator 部署驱动时，需按目标节点的操作系统同步驱动镜像。
               未配置平台仓库时使用官方源。
@@ -2540,7 +2565,7 @@ function copyImage(text: string): void {
           </div>
         </div>
       </template>
-      <div v-if="!applyDialog.fields.length && !applyDialog.showWebhook && !applyDialog.showThanos
+      <div v-if="applyDialog.code !== 'longhorn' && !applyDialog.fields.length && !applyDialog.showWebhook && !applyDialog.showThanos
                 && !applyDialog.showThanosInstall && !applyDialog.calico
                 && !applyDialog.showTektonProfile && !applyDialog.showOtel && !applyDialog.showSeaweed
                 && applyDialog.action === 'INSTALL'"

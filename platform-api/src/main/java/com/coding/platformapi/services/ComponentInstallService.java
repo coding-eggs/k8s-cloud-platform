@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
@@ -181,6 +182,7 @@ public class ComponentInstallService {
         // 表单预填用的是「最近一次提交」（成功或失败，见 ClusterComponentService），这里的兜底必须同源：
         // 前端对「没改动」的字段（Harbor 整组、webhook 等）是**不下发**的，没有成功记录时后端若还
         // 只看成功记录，就会拿不到值 —— 原封不动点确定被拒成「请填写 Harbor 访问地址」（2026-10-27 撞到）。
+        if ("longhorn".equals(req.getComponentCode()) && last != null && "UNINSTALL".equals(last.getAction())) last = null;
         PlatformComponentOperation baseline = last != null ? last
                 : mapper.selectLatestAttempt(req.getClusterId(), req.getComponentCode());
 
@@ -264,6 +266,10 @@ public class ComponentInstallService {
         // ⚠️「平台装过但没成功」（FAILED / UNKNOWN）仍算平台装的：release 是平台建的，
         //    一次失败不能把组件永久锁成"外部安装"（否则用户连改配置重试都做不到）。
         String action = req.getAction() == null ? "INSTALL" : req.getAction();
+        boolean longhorn = "longhorn".equals(req.getComponentCode());
+        boolean uninstall = "UNINSTALL".equals(action);
+        if (longhorn ? !List.of("INSTALL", "UPGRADE", "UNINSTALL").contains(action) : uninstall)
+            throw new CloudPlatformException(EnumResponseType.ERROR, "该组件不支持此操作");
         if ("UPGRADE".equals(action) && last == null
                 && mapper.countAttempted(req.getClusterId(), req.getComponentCode()) == 0) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -291,8 +297,30 @@ public class ComponentInstallService {
             if (last == null && baseline != null) MonitoringStorage.clearRetrySelections(previousValues, editable);
         }
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
-        // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：已装实例上改会在下发时被拒。
-        // 只拿**成功**记录比：失败记录里的值还没真正落成 STS，不该挡用户改
+        if (longhorn) {
+            var release = recipe.releases().getFirst();
+            boolean owned = baseline != null && !"UNINSTALL".equals(baseline.getAction());
+            if (!owned && !"INSTALL".equals(action)) LonghornPlan.reject("没有平台安装 Longhorn 的记录");
+            Map<String, Object> values;
+            if (uninstall) {
+                if (editable == null || !LonghornPlan.RELEASE.equals(editable.get("confirmRelease")))
+                    LonghornPlan.reject("请确认要卸载的 Longhorn release 名称");
+                values = Map.of("confirmRelease", LonghornPlan.RELEASE);
+            } else {
+                var plan = editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
+                if (plan == null) LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
+                plan.validate();
+                if (last != null) {
+                    var old = previousValues.getOrDefault(LonghornPlan.RELEASE, Map.of()).get("platformLonghorn");
+                    if (old == null) LonghornPlan.reject("缺少原 Longhorn 磁盘配置，请先核对组件记录");
+                    plan.requireCompatible(JSON.convertValue(old, LonghornPlan.class));
+                }
+                values = Map.of("platformLonghorn", JSON.convertValue(plan, Map.class));
+            }
+            merged = List.of(new ReleaseSpec(release.releaseName(), release.namespace(), release.chartCode(),
+                    release.chartVersion(), values, Map.of()).withAppVersion(release.appVersion()).asPrimary());
+        }
+        // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：只拿成功记录比较。
         validateTempoPersistence(merged, last);
         validateCsiNfsStorageClass(req.getClusterId(), merged);
         validateIngressPortPool(req.getClusterId(), merged);
@@ -314,8 +342,8 @@ public class ComponentInstallService {
         // 镜像来源：只把「仓库地址」传给 k8s-server，由它在写 values 之前把 **chart 默认 values** 里的
         // 镜像改写掉（chart 文件在 k8s-server 里，platform-api 看不到）。harbor 组件例外 —— 永远走官方。
         com.coding.platformapi.images.ImageSource imageSource =
-                gpu && baseline != null && (req.getImageSource() == null || req.getImageSource().isBlank())
-                        ? GpuComponent.savedImageSource(previousPlatform)
+                (gpu || longhorn) && baseline != null && (req.getImageSource() == null || req.getImageSource().isBlank())
+                        ? com.coding.platformapi.images.ImageSource.saved(previousPlatform)
                         : com.coding.platformapi.images.ImageSource.of(req.getImageSource());
         // 自举类组件（calico）：chart 在 k8s-server 里整份跳过改写，这里也不必解析仓库地址。
         // 名单来源与改写侧一致 —— ImageMirroring（表单里也不会给出「平台 Harbor」这个选项）
@@ -324,7 +352,7 @@ public class ComponentInstallService {
                         .officialOnlyChart(r.chartCode()));
         com.coding.platformapi.images.ImageRegistry imageRegistryOfThisInstall =
                 "harbor".equals(req.getComponentCode())
-                        || officialOnlyChart
+                        || uninstall || officialOnlyChart
                         || imageSource != com.coding.platformapi.images.ImageSource.PLATFORM
                         ? com.coding.platformapi.images.ImageRegistry.OFFICIAL
                         : imageRegistry.resolve(req.getClusterId());
@@ -345,7 +373,7 @@ public class ComponentInstallService {
         op.setAction(action);
         op.setProfile(profile);
         op.setFromVersion(last == null ? null : last.getToVersion());
-        op.setToVersion(targetVersion);
+        op.setToVersion(uninstall ? null : targetVersion);
         op.setReleaseNames(JSON.writeValueAsString(
                 effective.stream().map(ReleaseSpec::releaseName).distinct().toList()));
         var snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
@@ -400,6 +428,16 @@ public class ComponentInstallService {
     public List<com.coding.common.models.k8s.dto.ImageListItemDTO> imageList(String clusterId) {
         com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
         return client.listImages(clusterId, registry.host(), registry.project());
+    }
+
+    public LonghornPlan.Report longhornPreflight(LonghornPlan.Query query) {
+        clusterService.requireProfile(query.clusterId());
+        if (query.plan() == null) LonghornPlan.reject("请先选择节点和数据盘");
+        query.plan().validate();
+        var registry = com.coding.platformapi.images.ImageSource.of(query.imageSource())
+                == com.coding.platformapi.images.ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
+                : com.coding.platformapi.images.ImageRegistry.OFFICIAL;
+        return client.longhornPreflight(new LonghornPlan.Probe(query.clusterId(), query.plan(), registry.host(), registry.project()));
     }
 
     /** 前置组件必须已 INSTALLED_HEALTHY（批① 的 metrics-server 无前置，批② 起生效） */

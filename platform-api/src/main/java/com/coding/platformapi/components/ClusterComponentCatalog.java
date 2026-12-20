@@ -89,6 +89,10 @@ public class ClusterComponentCatalog {
             new ComponentDef("csi-driver-nfs", "NFS CSI 驱动（卷快照）", "snapshot.storage.k8s.io",
                     List.of(new ComponentProbe("kube-system", "deployment", "sig-storage/nfsplugin", "csi-nfs-controller")),
                     List.of("volume-snapshot")),
+            new ComponentDef("longhorn", "Longhorn 分布式块存储", "longhorn.io",
+                    List.of(new ComponentProbe("longhorn-system", "daemonset", "longhornio/longhorn-manager", "longhorn-manager"),
+                            new ComponentProbe("longhorn-system", "deployment", "longhornio/longhorn-ui", "longhorn-ui")),
+                    List.of("longhorn-storage")),
             // 全命名空间控制器和 Helm 归属由管理员专用预检读取。
             new ComponentDef("gpu-operator", "NVIDIA GPU Operator", "nvidia.com",
                     List.of(), List.of("gpu-operator-management")));

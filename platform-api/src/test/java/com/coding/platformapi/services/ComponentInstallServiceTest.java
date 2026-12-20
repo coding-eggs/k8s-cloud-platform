@@ -122,6 +122,42 @@ class ComponentInstallServiceTest {
     }
 
     @Test
+    void longhornPlanIsSavedAndOnlyApprovedInputsCanReachTheAdapter() {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var plan = Map.of("nodes", List.of("node1", "node2"), "diskPath", "/mnt/longhorn", "replicas", 2, "reservedPercentage", 10);
+        service().apply(new ComponentApplyRequest("c1", "longhorn", "INSTALL", null,
+                Map.of("longhorn", plan, "persistence.defaultClass", true)), "admin");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("longhorn"), eq("INSTALL"), actual.capture());
+        var release = actual.getValue().getFirst();
+        assertThat(release.getReleaseName()).isEqualTo("platform-longhorn");
+        assertThat(release.getValues()).isEqualTo(Map.of("platformLonghorn", plan));
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getValuesSnapshot()).contains("platformLonghorn", "/mnt/longhorn");
+    }
+
+    @Test
+    void longhornRejectsRemovingNodesAndUnconfirmedUninstall() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        var previous = new PlatformComponentOperation();
+        previous.setAction("INSTALL");
+        previous.setValuesSnapshot("""
+                {"platform-longhorn":{"platformLonghorn":{"nodes":["a","b"],"diskPath":"/mnt/lh","replicas":1,"reservedPercentage":10}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(previous);
+        var svc = service();
+        var plan = Map.of("nodes", List.of("a"), "diskPath", "/mnt/lh", "replicas", 1, "reservedPercentage", 10);
+        assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest("c1", "longhorn", "UPGRADE", null,
+                Map.of("longhorn", plan)), "admin")).hasMessageContaining("只能增加");
+        assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest("c1", "longhorn", "UNINSTALL", null,
+                Map.of()), "admin")).hasMessageContaining("确认");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
     void onlyDraWithExclusiveAllocationCanInstall() {
         var p = gpuPreflight();
         p.setDraAvailable(false);

@@ -80,8 +80,27 @@ KUBE_VERSIONS = [
 #    就这样占了 5GB，而构建实际只用其中 linux/amd64 的 110MB。
 #    量法见 docs/development/image-registry.md §3.7。
 # ---------------------------------------------------------------------------
+# Longhorn V1 内置 Chart，包括运行时创建的 CSI 组件、引擎和节点预检工具。
+LONGHORN_IMAGES = [
+    'longhornio/longhorn-engine:v1.12.2',
+    'longhornio/longhorn-manager:v1.12.2',
+    'longhornio/longhorn-ui:v1.12.2',
+    'longhornio/longhorn-instance-manager:v1.12.2',
+    'longhornio/longhorn-share-manager:v1.12.2',
+    'longhornio/backing-image-manager:v1.12.2',
+    'longhornio/support-bundle-kit:v1.0.5',
+    'longhornio/csi-attacher:v4.13.0-20261028',
+    'longhornio/csi-provisioner:v5.3.0-20261028',
+    'longhornio/csi-node-driver-registrar:v2.18.0-20261028',
+    'longhornio/csi-resizer:v2.3.0-20261028',
+    'longhornio/csi-snapshotter:v8.7.0-20261028',
+    'longhornio/livenessprobe:v2.20.0-20261028',
+    'library/busybox:1.37.0',
+]
+
 IMAGES = {
     'docker.io': [
+        *LONGHORN_IMAGES,
         'bats/bats:1.14.0',
         'bitnamilegacy/etcd:3.5.21-debian-12-r6',   # Milvus 内置 etcd（适配器显式钉版本）
         'bitnamilegacy/rabbitmq-cluster-operator:2.16.1-debian-12-r0',
@@ -608,7 +627,11 @@ def sync_pinned_images(harbor, args):
         sys.exit('HARBOR_URL 应为 Harbor 根地址，例如 https://harbor.ackcp.cloud')
     if args.copy_from is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?', args.copy_from):
         sys.exit('--copy-from 只接受镜像站域名和可选端口')
-    if args.images:
+    if args.longhorn:
+        images = selected_images(['docker.io/' + image for image in LONGHORN_IMAGES])
+        if args.longhorn_project:
+            images = [img._replace(project=args.longhorn_project) for img in images]
+    elif args.images:
         images = selected_images(args.images)
     elif args.gpu_operator:
         images = gpu_operator_images(args)
@@ -656,7 +679,7 @@ def sync_pinned_images(harbor, args):
     else:
         if not harbor.auth:
             sys.exit('配置复制规则需要 HARBOR_ADMIN_PASSWORD')
-        names = pinned_policies(harbor, missing, args.gpu_operator or bool(args.images))
+        names = pinned_policies(harbor, missing, args.gpu_operator or args.longhorn or bool(args.images))
         if not args.trigger:
             print('规则已就绪。加 --trigger 执行同步并校验。')
             return
@@ -701,6 +724,8 @@ def main():
     parser.add_argument('--images', nargs='+', metavar='REF', help='仅补齐 IMAGES 中指定的完整镜像标签，逐个同步')
     parser.add_argument('--calico', action='store_true',
                         help=f'仅准备扩容所需的 Calico {CALICO_WORKER_TAG} 规则，--trigger 时串行同步并校验')
+    parser.add_argument('--longhorn-project', default='', help='Longhorn 的平台 Harbor 项目前缀，默认 docker.io 作为项目')
+    parser.add_argument('--longhorn', action='store_true', help='只准备 Longhorn 1.12.2 与预检镜像，--trigger 时仅同步缺失标签')
     parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，含 CUDA 验收镜像，默认含 NFD')
     parser.add_argument('--gpu-project', default='', help='与集群的 Harbor 项目前缀一致，留空使用上游主机名作为项目')
     parser.add_argument('--gpu-external-nfd', action='store_true', help='复用集群已有 NFD，跳过随附的 NFD 镜像')
@@ -709,7 +734,7 @@ def main():
     parser.add_argument('--gpu-driver-os', action='append', metavar='OS',
                         help='额外准备容器驱动及管理器，按目标系统重复传入，如 ubuntu24.04')
     parser.add_argument('--skopeo', action='store_true', help='配合 --gpu-operator --trigger 从官方按摘要直接复制')
-    parser.add_argument('--verify', action='store_true', help='配合 --images、--calico 或 --gpu-operator，只读核对目标标签及清单指定的摘要')
+    parser.add_argument('--verify', action='store_true', help='配合 --longhorn、--images、--calico 或 --gpu-operator，只读核对目标标签及清单指定的摘要')
     parser.add_argument('--copy-from', metavar='REGISTRY',
                         help='配合 --calico --trigger，用本机 skopeo 从指定镜像站按摘要复制')
     parser.add_argument('--dry-run', action='store_true')
@@ -720,8 +745,10 @@ def main():
     password = os.environ.get('HARBOR_ADMIN_PASSWORD')
     if args.copy_from is not None and not (args.calico and args.trigger):
         parser.error('--copy-from 需要与 --calico --trigger 一起使用')
-    if sum((args.calico, args.gpu_operator, bool(args.images))) > 1:
-        parser.error('--images、--gpu-operator 与 --calico 请分开运行')
+    if sum((args.calico, args.gpu_operator, args.longhorn, bool(args.images))) > 1:
+        parser.error('--longhorn、--images、--gpu-operator 与 --calico 请分开运行')
+    if args.longhorn_project and (not args.longhorn or not re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', args.longhorn_project)):
+        parser.error('--longhorn-project 需与 --longhorn 同用，只接受单个 Harbor 项目名')
     if not args.gpu_operator and (args.gpu_full or args.gpu_project or args.gpu_driver_os
                                   or args.gpu_external_nfd or args.skopeo):
         parser.error('GPU 镜像选项需要与 --gpu-operator 一起使用')
@@ -729,9 +756,9 @@ def main():
         parser.error('--gpu-full 已包含全部已锁定驱动，请勿与 或 --gpu-driver-os 同用')
     if args.skopeo and not args.trigger:
         parser.error('--skopeo 需要与 --trigger 一起使用')
-    if args.verify and not (args.calico or args.gpu_operator):
-        parser.error('--verify 需要与 --images、--calico 或 --gpu-operator 一起使用')
-    if args.calico or args.gpu_operator or args.images:
+    if args.verify and not (args.calico or args.gpu_operator or args.images or args.longhorn):
+        parser.error('--verify 需要与 --longhorn、--images、--calico 或 --gpu-operator 一起使用')
+    if args.calico or args.gpu_operator or args.images or args.longhorn:
         if (args.all or args.only or args.status or args.stop or args.delete_policy or args.delete_repo
                 or args.ensure_projects or args.ensure_registries or args.ensure_policies):
             parser.error('定向同步不能与 --all、上游筛选、管理命令或分步配置选项一起使用')

@@ -1285,7 +1285,20 @@ export interface GpuOperatorPreflight {
   unknownScopes: string[]
 }
 
+export interface LonghornPlan {
+  nodes: string[]
+  diskPath: string
+  replicas: number
+  reservedPercentage: number
+}
+export interface LonghornCheck {
+  node: string
+  passed: boolean
+  message: string
+}
+
 export interface K8sComponentStatus {
+  longhorn?: LonghornPlan | null
   extensionGroups?: string[]
   gpuPreflight?: GpuOperatorPreflight | null
   gpuBlockReason?: string | null
@@ -1706,7 +1719,7 @@ export interface K8sEditableField {
 /** 组件安装/升级操作（S3.6）。chart 版本与应用版本是两套编号 —— from/to 指 chart 版本 */
 export type K8sComponentOperationStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELED'
 
-export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'REUSE'
+export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'REUSE' | 'UNINSTALL'
 
 export interface K8sComponentOperation {
   id: number

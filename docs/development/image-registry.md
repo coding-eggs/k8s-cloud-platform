@@ -24,11 +24,12 @@
 | 目标 | 参数与清单 | 目标路径与校验 |
 |---|---|---|
 | 常规组件、中间件、流水线基础镜像 | `--all` 读取 `IMAGES`，用 `--only` 限定上游 | 按上游分项目，按标签配置复制规则。触发后检查执行结果和目标标签。 |
+| [Longhorn 块存储](longhorn.md) | `--longhorn` 单独同步，也包含在 `--all` | 13 个组件镜像和 1 个预检镜像。设置项目前缀时用 `--longhorn-project`。按标签检查。 |
 | [GPU Operator](#同步-nvidia-gpu-operator) | `--gpu-operator` 读取版本目录中的 `harbor-images.json` | 默认按上游分项目。指定 `--gpu-project` 可多加一层项目前缀，按清单校验摘要。 |
 | [Calico v3.30.3 扩容预拉](#扩容前同步-calico-v3303) | `--calico` 读取 `CALICO_WORKER_IMAGES` | 目标项目固定为 `docker.io`，校验五个镜像摘要。 |
 | [CUDA 验收 Job](#cuda-验收镜像) | 随 --gpu-operator 同步多架构镜像 | 验收按节点架构引用对应的镜像摘要。 |
 
-**分开执行三种模式。** `--all` 不含两个定向清单。`--gpu-operator` 与 `--calico` 互斥，均不能和 `--all`、`--only` 或管理命令混用。定向同步使用相同的镜像选择参数完成以下步骤。
+**分开执行各模式。** `--all` 不含 GPU 和 Calico 定向清单。`--longhorn`、`--gpu-operator`、`--images` 与 `--calico` 互斥，均不能和 `--all`、`--only` 或管理命令混用。定向同步使用相同的镜像选择参数完成以下步骤。
 
 | 操作 | 是否访问 Harbor | 结果 |
 |---|---|---|

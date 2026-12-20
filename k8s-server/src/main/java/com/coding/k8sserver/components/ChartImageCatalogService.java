@@ -54,6 +54,7 @@ public class ChartImageCatalogService {
         if (content.isBlank()) return Set.of();
         Map<String, Object> values = YAML.readValue(content, new TypeReference<Map<String, Object>>() { });
         Set<String> images = new LinkedHashSet<>(ImageCatalog.collect(values));
+        if (chart.startsWith("components/longhorn/")) images.add(com.coding.common.models.k8s.dto.LonghornPlan.PROBE_IMAGE);
         images.addAll(ChartImagePins.images(file.getParent()));
         return images;
     }

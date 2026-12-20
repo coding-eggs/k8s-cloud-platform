@@ -23,7 +23,7 @@ class ClusterComponentCatalogTest {
         assertThat(catalog.all()).extracting(ComponentDef::code).containsExactly(
                 "metrics-server", "prometheus-operator", "istio",
                 "tekton", "calico", "cert-manager", "otel-operator", "seaweedfs", "harbor",
-                "csi-driver-nfs", "gpu-operator");
+                "csi-driver-nfs", "longhorn", "gpu-operator");
     }
 
     @Test

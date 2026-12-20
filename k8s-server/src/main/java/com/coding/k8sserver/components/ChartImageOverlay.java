@@ -40,6 +40,11 @@ public final class ChartImageOverlay {
         if (chartDir == null || host == null || host.isBlank()) {
             return Map.of();
         }
+        // Longhorn 模板在 repository 前强制补 registry。只改全局 registry，覆盖 CSI 和运行时镜像。
+        if ("longhorn".equals(chartName(chartDir))) {
+            String registry = com.coding.common.models.image.ImageReference.prefix(host, project) + "/docker.io";
+            return Map.of("global", Map.of("imageRegistry", registry));
+        }
         if (ChartImagePins.skipRewrite(chartDir)) {
             return Map.of();   // 自举类组件（calico）：镜像固定走上游，一个字都不改
         }

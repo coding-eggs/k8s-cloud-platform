@@ -14,6 +14,29 @@ sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
 
 
+class LonghornImagesTest(unittest.TestCase):
+    def test_chart_images_and_probe_are_covered(self):
+        import re
+        chart = Path(__file__).resolve().parents[1] / 'k8s-server/src/main/resources/charts/components/longhorn/1.12.2/chart'
+        pairs = re.findall(r'^\s+repository: (longhornio/\S+)\s+(?:#.*\n\s*)?tag: (\S+)',
+                           (chart / 'values.yaml').read_text(encoding='utf-8'), re.M)
+        self.assertEqual(len(pairs), 13)
+        self.assertCountEqual(sync.LONGHORN_IMAGES, [repo + ':' + tag for repo, tag in pairs] + ['library/busybox:1.37.0'])
+
+    def test_longhorn_only_triggers_the_missing_tag(self):
+        with patch.dict(os.environ, {'HARBOR_ADMIN_PASSWORD': 'test'}, clear=True), \
+                patch.object(sys, 'argv', ['sync', '--longhorn', '--trigger']), \
+                patch.object(sync.Harbor, 'call', side_effect=[None] + [{'digest':'present'}]*14), \
+                patch.object(sync.Harbor, 'ensure_project'), \
+                patch.object(sync.Harbor, 'ensure_registry', return_value=(5, 'ok')), \
+                patch.object(sync.Harbor, 'ensure_policies', return_value=[]) as ensure, \
+                patch.object(sync.Harbor, 'trigger_one', return_value=True) as trigger, \
+                contextlib.redirect_stdout(io.StringIO()):
+            sync.main()
+        self.assertEqual(len(ensure.call_args.args[1]), 1)
+        self.assertEqual(trigger.call_count, 1)
+
+
 class ImageSelectionTest(unittest.TestCase):
     def test_selection_is_exact_and_checks_for_missing_tags_before_triggering(self):
         refs = ['quay.io/strimzi/kafka:1.3.0-kafka-4.2.0', 'quay.io/strimzi/kafka:1.3.0-kafka-4.3.1',

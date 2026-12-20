@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.*;
 import com.coding.platformapi.models.overview.ScopeSummaryView;
 import com.coding.platformapi.services.overview.ScopeSummaryService;
@@ -166,11 +167,19 @@ public class ClusterController {
 
     // ===== 组件生命周期（S3.6 批①）：安装 / 升级 =====
 
+    @PostMapping("/components/longhorn/preflight")
+    @Operation(summary = "使用临时 Pod 检查 Longhorn 节点和数据盘")
+    public ResponseData<LonghornPlan.Report> longhornPreflight(@RequestBody LonghornPlan.Query request) {
+        requirePlatformAdmin();
+        return new ResponseData<>(componentInstallService.longhornPreflight(request));
+    }
+
     @PostMapping("/components/apply")
     @Auditable(action = AuditAction.COMPONENT_APPLY, target = "#request.componentCode")
-    @Operation(summary = "安装/升级集群组件（异步；返回操作 id）",
+    @Operation(summary = "安装、升级或卸载集群组件（异步，返回操作 id）",
             description = "helm 执行；平台只管理自己装的 release。进度用 /cluster/components/operations/get 轮询")
     public ResponseData<Long> applyComponent(@RequestBody ComponentApplyRequest request) {
+        if ("longhorn".equals(request.getComponentCode())) requirePlatformAdmin();
         TokenUserInfo me = auth.current();
         String operator = me != null ? me.getUsername() : "unknown";
         return new ResponseData<>(componentInstallService.apply(request, operator));
@@ -249,7 +258,7 @@ public class ClusterController {
     @PostMapping("/admission-policies/preview")
     @Operation(summary = "预检原生准入策略或绑定")
     public ResponseData<NativeAdmissionDTO.Preview> previewPolicy(@RequestBody NativeAdmissionDTO.Request request) {
-        requireAdmissionAdmin();
+        requirePlatformAdmin();
         return new ResponseData<>(clusterService.previewPolicy(request));
     }
 
@@ -257,14 +266,14 @@ public class ClusterController {
     @Operation(summary = "提交原生准入策略或绑定变更")
     @Auditable(action = AuditAction.CLUSTER_POLICY_CHANGE, target = "#request.name")
     public ResponseData<Void> changePolicy(@RequestBody NativeAdmissionDTO.Request request) {
-        requireAdmissionAdmin();
+        requirePlatformAdmin();
         auditAdmission(request.action() + " " + request.kind() + "/" + request.name(),
                 new AuditTargetResolver.Scope(null, request.clusterId(), null));
         clusterService.changePolicy(request);
         return new ResponseData<>();
     }
 
-    private void requireAdmissionAdmin() {
+    private void requirePlatformAdmin() {
         var user = auth.current();
         if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
@@ -281,7 +290,7 @@ public class ClusterController {
     @Operation(summary = "按资源版本维护单条准入 Webhook")
     @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#request.configuration")
     public ResponseData<Void> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
-        requireAdmissionAdmin();
+        requirePlatformAdmin();
         var scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
         String target = request.type() + "/" + request.configuration() + "/" + request.name();
         auditAdmission(request.action() + " " + target, scope);
