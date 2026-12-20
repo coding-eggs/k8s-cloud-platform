@@ -23,6 +23,8 @@ import type {
   K8sThanosInstall, SecretRefOption, K8sIstioHttps, K8sIstioHttpsInstall,
 } from '@/types'
 import { clusterApi } from '@/api'
+import MonitoringStorageFields from './MonitoringStorageFields.vue'
+import type { K8sNode, K8sStorageClass } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
 import GpuValidationPanel from './GpuValidationPanel.vue'
@@ -51,7 +53,8 @@ const props = defineProps<{
   /** 正在执行的组件 code（按钮 loading） */
   applying?: string | null
   /** 集群 StorageClass 候选名称（安装表单的存储类下拉；由页面提供，面板不发请求） */
-  loadStorageClasses?: () => Promise<string[]>
+  loadStorageClasses?: () => Promise<K8sStorageClass[]>
+  loadNodes?: () => Promise<K8sNode[]>
   /** 某命名空间下的 Secret 候选（name + keys；凭证数据不会下发） */
   loadSecretOptions?: (namespace: string) => Promise<SecretRefOption[]>
 }>()
@@ -186,6 +189,7 @@ interface ApplyDialog {
   thanos: K8sThanosInstall
   initialThanosInstall: string
   storageClasses: string[]
+  storageDetails: K8sStorageClass[]
   secretOptions: SecretRefOption[]
   /** Istio 对外入口 Gateway 的证书候选（istio-system） */
   gatewaySecretOptions: SecretRefOption[]
@@ -608,7 +612,7 @@ const applyDialog = ref<ApplyDialog>({
   showThanos: false, thanosUrl: '', initialThanos: '',
   showThanosInstall: false, thanos: { ...EMPTY_THANOS },
   initialThanosInstall: JSON.stringify(EMPTY_THANOS),
-  storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
+  storageClasses: [], storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
   otelMinioSecretOptions: [], esSecretOptions: [],
   calico: undefined,
   showTektonProfile: false, tektonProfile: 'all', initialTektonProfile: 'all',
@@ -647,12 +651,14 @@ function openInstall(row: K8sComponentStatus): void {
 const THANOS_GROUP = 'Thanos 对象存储（管理集群）'
 
 /** 可编辑字段的分组顺序 = recipe 里字段首次出现的顺序（后端下发 group） */
+const volumeGroups = computed(() => applyDialog.value.fields.filter(f => f.type === 'node').map(f => f.group))
 const genericGroups = computed(() => {
   const groups: string[] = []
   for (const f of applyDialog.value.fields) {
     if (isHarborCustomField(f.key)) continue
     if (f.type === 'resources') continue // 资源限制单独成块，放表单最后
     const g = f.group || '其他配置'
+    if (volumeGroups.value.includes(g)) continue
     if (g === THANOS_GROUP) continue // 跟 Thanos 凭据块一起渲染
     if (!groups.includes(g)) groups.push(g)
   }
@@ -889,7 +895,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     showThanosInstall: !!row.thanosInstall,
     thanos,
     initialThanosInstall: JSON.stringify(thanos),
-    storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
+    storageClasses: [], storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
     otelMinioSecretOptions: [], esSecretOptions: [],
     calico: calicoForm(row, action),
     showTektonProfile: !!row.tektonProfile,
@@ -986,7 +992,8 @@ async function loadEsSecrets(): Promise<void> {
 async function loadStorageClassOptions(): Promise<void> {
   const d = applyDialog.value
   try {
-    d.storageClasses = (await props.loadStorageClasses?.()) ?? []
+    d.storageDetails = (await props.loadStorageClasses?.()) ?? []
+    d.storageClasses = d.storageDetails.map(sc => sc.name)
   } catch {
     d.storageClasses = []
   }
@@ -1148,15 +1155,15 @@ function confirmApply(): void {
         ElMessage.error(`「${f.label}」不是合法 JSON`)
         return
       }
-    } else if (f.type === 'storageClass') {
-      // 空 = 跟随集群默认存储类 → 不提交。空串写进 values 会被 K8s 当成"不用动态供给"（PVC 永远 Pending）
+    } else if (f.type === 'storageClass' || f.type === 'node') {
+      // 监控安装重试时，显式清空会移除失败快照中的旧选择。空串不会写入 Chart。
       const value = String(d.values[f.key] ?? '').trim()
-      if (!value || JSON.stringify(value) === d.initial[f.key]) continue
+      if ((!value && !volumeGroups.value.includes(f.group)) || JSON.stringify(value) === d.initial[f.key]) continue
       editable[f.key] = value
     } else if (f.type === 'size') {
       const value = String(d.values[f.key] ?? '').trim()
       if (JSON.stringify(value) === d.initial[f.key]) continue
-      if (!SIZE_RE.test(value)) {
+      if (!SIZE_RE.test(value) || (volumeGroups.value.includes(f.group) && !/[a-z]$/i.test(value))) {
         ElMessage.error(`「${f.label}」需要写成 50Gi、500Mi 这样的容量`)
         return
       }
@@ -1620,6 +1627,12 @@ function copyImage(text: string): void {
         <div class="cc-section-title">安装条件自动预检</div>
         <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
                                    :driver-enabled="applyDialog.values['driver.enabled']" />
+      </template>
+      <template v-if="applyDialog.visible && volumeGroups.length">
+        <div class="cc-section-title">存储与调度</div>
+        <MonitoringStorageFields :fields="applyDialog.fields" :values="applyDialog.values"
+            :classes="applyDialog.storageDetails" :load-nodes="props.loadNodes"
+            :locked="applyDialog.action !== 'INSTALL' || !!applyDialog.chartVersion" />
       </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->
       <template v-for="g in genericGroups" :key="g">

@@ -406,9 +406,14 @@ class ClusterComponentServiceTest {
                         "prometheus.prometheusSpec.replicas",
                         "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.storageClassName",
                         "prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage",
+                        "prometheus.prometheusSpec.nodeSelector",
                         "alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.storageClassName",
                         "alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.resources.requests.storage",
+                        "alertmanager.alertmanagerSpec.nodeSelector",
                         "grafana.enabled");
+        assertThat(fields).filteredOn(f -> f.getType().equals("node"))
+                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .containsExactly("Prometheus", "Alertmanager");
         assertThat(fields).filteredOn(f -> f.getKey().endsWith(".storageClassName"))
                 .hasSize(2).allSatisfy(f -> assertThat(f.getType()).isEqualTo("storageClass"));
         assertThat(fields).filteredOn(f -> f.getKey().endsWith(".requests.storage"))
@@ -598,6 +603,34 @@ class ClusterComponentServiceTest {
         assertThat(fields).filteredOn(f -> f.getKey().equals("replicaCount"))
                 .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
                 .containsExactly("控制面（istiod）");
+    }
+
+    @Test
+    void monitoringEchoesHostnamesAndThanosStorageFromBothReleases() {
+        PlatformComponentOperation op = new PlatformComponentOperation();
+        op.setComponentCode("prometheus-operator");
+        op.setStatus("SUCCESS");
+        op.setValuesSnapshot("""
+                {"platform-kps":{"prometheus":{"prometheusSpec":{"nodeSelector":{"kubernetes.io/hostname":"master"}}}},
+                 "platform-thanos":{"receive":{"nodeSelector":{"kubernetes.io/hostname":"node1"},
+                   "persistence":{"storageClass":"local-client","size":"15Gi"}}}}
+                """);
+        PlatformComponentOperationMapper ops = mock(PlatformComponentOperationMapper.class);
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(op));
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        ClusterService management = mock(ClusterService.class);
+        when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
+        var svc = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache(), management,
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+        var fields = find(svc.status("c1"), "prometheus-operator").getEditableFields();
+        assertThat(fields).filteredOn(f -> f.getType().equals("node")).hasSize(5);
+        assertThat(fields).filteredOn(f -> f.getKey().equals("prometheus.prometheusSpec.nodeSelector"))
+                .singleElement().satisfies(f -> assertThat(f.getCurrentValue()).isEqualTo("master"));
+        assertThat(fields).filteredOn(f -> "Thanos Receive".equals(f.getGroup()))
+                .extracting(com.coding.platformapi.models.EditableFieldDTO::getCurrentValue)
+                .containsExactly("local-client", "15Gi", "node1");
     }
 
     @Test

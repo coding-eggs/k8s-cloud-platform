@@ -74,6 +74,12 @@ class HarborRegistryServiceTest {
     }
 
     @Test
+    void gcScheduleUsesNewEndpointAndClusterAdminCredentials() {
+        svc.refreshGcSchedule("c1", "updated.example:30443", true);
+        verify(harbor).refreshGcSchedule("https://updated.example:30443", "admin", "pw");
+    }
+
+    @Test
     void firstSyncCreatesProjectRobotAndCredential() {
         when(tenants.listAll()).thenReturn(List.of(tenant("tenant-1", "acme")));
         when(projects.selectByClusterAndTenant("c1", "tenant-1")).thenReturn(null);

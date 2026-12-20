@@ -61,6 +61,50 @@ public class HarborAdminClient {
     }
 
     /**
+     * Harbor 在保存 GC 计划时把当时的 Registry Redis 地址写进任务参数。
+     * 用当前 Core 重存一次，禁止提交 Manual / None（分别会立即运行 / 删除计划）。
+     */
+    public boolean refreshGcSchedule(String baseUrl, String user, String pass) {
+        String url = baseUrl + "/api/v2.0/system/gc/schedule";
+        String auth = basic(user, pass);
+        HarborGcSchedule plan = gcSchedule(url, auth);
+        if (plan == null) {
+            return false;
+        }
+        try {
+            putSchedule(url, auth, plan);
+        } catch (org.springframework.web.client.RestClientException e) {
+            // Harbor 2.15 的 PUT 先删除再创建。仅在确认计划已丢失时补写一次。
+            if (gcSchedule(url, auth) != null) {
+                throw e;
+            }
+            putSchedule(url, auth, plan);
+        }
+        if (!plan.equals(gcSchedule(url, auth))) {
+            throw new IllegalStateException("Harbor GC 计划回读与原策略不符");
+        }
+        return true;
+    }
+
+    private HarborGcSchedule gcSchedule(String url, String auth) {
+        var response = restClient.get().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
+                .retrieve().toEntity(String.class);
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new IllegalStateException("Harbor GC 计划读取失败");
+        }
+        String body = response.getBody();
+        return body == null || body.isBlank() ? null : HarborGcSchedule.parse(JSON.readTree(body), JSON);
+    }
+
+    private void putSchedule(String url, String auth, HarborGcSchedule plan) {
+        var response = restClient.put().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
+                .contentType(MediaType.APPLICATION_JSON).body(plan).retrieve().toBodilessEntity();
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new IllegalStateException("Harbor GC 计划更新失败");
+        }
+    }
+
+    /**
      * 确保项目存在并返回 project_id。
      *
      * <p>GET 404 → POST（201）→ 再 GET 取 id（POST 只回 Location，不保证有 body）。

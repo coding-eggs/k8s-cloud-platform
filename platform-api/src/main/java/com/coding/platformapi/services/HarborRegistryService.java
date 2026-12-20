@@ -135,6 +135,13 @@ public class HarborRegistryService {
         log.info("集群 {} 的 Harbor 项目 {} 已确保为公开读", clusterId, projectNames);
     }
 
+    /** 使用本次升级的地址，成功快照此时仍指向旧的入口。 */
+    public boolean refreshGcSchedule(String clusterId, String host, boolean https) {
+        Basic auth = adminOf(clusterId);
+        return harbor.refreshGcSchedule(new HarborInstallLocator.Access(host, https).baseUrl(),
+                auth.user(), auth.pass());
+    }
+
     /** 全量同步：平台共享 + 全部启用租户。装完后由组件安装流程调用。 */
     public SyncResult ensureAll(String clusterId) {
         return ensureAll(clusterId, false);

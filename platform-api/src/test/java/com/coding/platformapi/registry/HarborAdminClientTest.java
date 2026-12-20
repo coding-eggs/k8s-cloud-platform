@@ -1,6 +1,8 @@
 package com.coding.platformapi.registry;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -9,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.HttpMethod.DELETE;
 import static org.springframework.http.HttpMethod.GET;
 import static org.springframework.http.HttpMethod.POST;
+import static org.springframework.http.HttpMethod.PUT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
@@ -25,6 +28,88 @@ class HarborAdminClientTest {
 
     private static final String BASE = "http://harbor.example.com";
     private static final String PROJECT = "t-acme";
+    private static final String GC = BASE + "/api/v2.0/system/gc/schedule";
+    private static final String PLAN = """
+            {"id":4,"schedule":{"type":"Custom","cron":"0 7 4,16 * * *","next_scheduled_time":"ignored"},
+             "job_parameters":"{\\"delete_tag\\":false,\\"delete_untagged\\":true,\\"workers\\":0}"}
+            """;
+
+    private void readPlan(String response) {
+        server.expect(requestTo(GC)).andExpect(method(GET))
+                .andRespond(withSuccess(response, APPLICATION_JSON));
+    }
+
+    @Test
+    void refreshPreservesExistingScheduleAndOmitsDefaultWorkersAndRuntimeParameters() {
+        readPlan(PLAN);
+        server.expect(requestTo(GC)).andExpect(method(PUT))
+                .andExpect(content().json("""
+                        {"schedule":{"type":"Custom","cron":"0 7 4,16 * * *"},
+                         "parameters":{"delete_tag":false,"delete_untagged":true,"dry_run":false}}
+                        """, org.springframework.test.json.JsonCompareMode.STRICT))
+                .andRespond(withSuccess());
+        readPlan(PLAN.replace("\"id\":4", "\"id\":6"));
+        assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void refreshPreservesExplicitOptionsWithoutReplayingRedisCredentials() {
+        String plan = """
+                {"schedule":{"type":"Weekly","cron":"0 0 1 * * 0"},
+                 "job_parameters":{"workers":3,"delete_tag":true,"delete_untagged":false,
+                                   "dry_run":true,"redis_url_reg":"stale","time_window":12}}
+                """;
+        readPlan(plan);
+        server.expect(requestTo(GC)).andExpect(method(PUT))
+                .andExpect(content().json("""
+                        {"schedule":{"type":"Weekly","cron":"0 0 1 * * 0"},
+                         "parameters":{"workers":3,"delete_tag":true,"delete_untagged":false,"dry_run":true}}
+                        """, org.springframework.test.json.JsonCompareMode.STRICT))
+                .andRespond(withSuccess());
+        readPlan(plan);
+        assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isTrue();
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "{\"schedule\":{\"type\":\"None\"}}",
+            "{\"schedule\":{\"type\":\"Manual\"}}"})
+    void noScheduleNeverCreatesDeletesOrStartsGc(String response) {
+        readPlan(response);
+        assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isFalse();
+        server.verify();
+    }
+
+    @Test
+    void incompletePolicyMustNotBeReplacedWithDefaults() {
+        readPlan(PLAN.replace("delete_untagged", "unknown"));
+        assertThatThrownBy(() -> client.refreshGcSchedule(BASE, "admin", "pw"))
+                .isInstanceOf(IllegalArgumentException.class);
+        server.verify();
+    }
+
+    @Test
+    void onlyRecoverFailedPutIfTheOldScheduleHasDisappeared() {
+        readPlan(PLAN);
+        server.expect(requestTo(GC)).andExpect(method(PUT))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR));
+        readPlan("");
+        server.expect(requestTo(GC)).andExpect(method(PUT)).andRespond(withSuccess());
+        readPlan(PLAN);
+        assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void changedPolicyOnReadBackIsReportedWithoutOverwritingIt() {
+        readPlan(PLAN);
+        server.expect(requestTo(GC)).andExpect(method(PUT)).andRespond(withSuccess());
+        readPlan(PLAN.replace("4,16", "5,17"));
+        assertThatThrownBy(() -> client.refreshGcSchedule(BASE, "admin", "pw"))
+                .hasMessageContaining("回读");
+        server.verify();
+    }
 
     @Test
     void existingProjectIsReused() {

@@ -2849,6 +2849,7 @@ class ComponentInstallServiceTest {
         var snapshot = json.readTree(last.getValuesSnapshot());
         assertThat(snapshot.at("/__platform/harbor/migrationPaused").asBoolean()).isTrue();
         assertThat(snapshot.at("/platform-harbor/core/replicas").asInt()).isEqualTo(2);
+        verify(harborRegistry, never()).refreshGcSchedule(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
 
         req.getHarbor().setMigrationPaused(false);
         service().apply(req, "admin");
@@ -2857,6 +2858,28 @@ class ComponentInstallServiceTest {
         assertThat(values.at("/core/replicas").asInt()).isEqualTo(2);
         assertThat(values.at("/jobservice/replicas").isMissingNode()).isTrue();
         verify(harborRegistry, timeout(3000).times(1)).ensureAll("c1", "10.0.0.5:30002", false, false);
+        verify(harborRegistry, timeout(3000).times(1)).refreshGcSchedule("c1", "10.0.0.5:30002", false);
+    }
+
+    @Test
+    void harborUpgradeReportsGcAndTenantFailuresIndependentlyWithoutLeakingGcResponse() {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(clusterService.requireName("c1")).thenReturn("test-cluster");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var last = new PlatformComponentOperation();
+        last.setToVersion("1.19.4");
+        last.setValuesSnapshot("{}");
+        when(mapper.selectLatestSuccess("c1", "harbor")).thenReturn(last);
+        when(harborRegistry.ensureAll("c1", "10.0.0.5:30002", false, false))
+                .thenThrow(new IllegalStateException("tenant sync"));
+        when(harborRegistry.refreshGcSchedule("c1", "10.0.0.5:30002", false))
+                .thenThrow(new IllegalStateException("secret response"));
+        var req = harborRequest(new HarborInstallRequest("10.0.0.5"));
+        req.setAction("UPGRADE");
+        service().apply(req, "admin");
+        verify(mapper, timeout(3000)).updateById(org.mockito.ArgumentMatchers.argThat(o ->
+                "SUCCESS".equals(o.getStatus()) && o.getMessage().contains("GC 定时任务刷新失败")
+                        && o.getMessage().contains("tenant sync") && !o.getMessage().contains("secret response")));
     }
 
     @Test

@@ -1693,7 +1693,7 @@ export interface K8sEditableField {
    * intString = 整数框（values 里是字符串，容器环境变量）；
    * json = 多行 JSON 文本域（其余按 defaultValue 的 JS 类型）
    */
-  type: 'string' | 'number' | 'boolean' | 'json' | 'storageClass' | 'size' | 'resources' | 'select' | 'ports' | 'duration' | 'portRange' | 'windowMiB' | 'intString'
+  type: 'string' | 'number' | 'boolean' | 'json' | 'storageClass' | 'node' | 'size' | 'resources' | 'select' | 'ports' | 'duration' | 'portRange' | 'windowMiB' | 'intString'
   /** 分组标题；前端按组渲染小节 */
   group?: string
   /** type=select 的候选值 */

@@ -12,7 +12,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
-import { calicoApi, clusterApi, middlewareApi, storageClassApi } from '@/api'
+import { calicoApi, clusterApi, middlewareApi, nodeApi, storageClassApi } from '@/api'
 import { clusterMetrics, type ClusterMetricsReq } from '@/api/metrics'
 import type {
   K8sAbnormalPod, K8sCluster, K8sClusterOverview, K8sNamespaceStatEntry, K8sNodeHealth,
@@ -103,14 +103,14 @@ const applying = ref<string | null>(null)
 
 /** 安装表单的 StorageClass 候选：集群级只读列表（平台管理员可读）。
  *  存储类本身不走租户边界，tenantId 仅为满足上下文 DTO；拿不到就留空，用户仍可手输。 */
-async function loadComponentStorageClasses(): Promise<string[]> {
+async function loadComponentStorageClasses() {
   const id = clusterId.value
   if (!id) return []
   const list = await storageClassApi.list({
     tenantId: resourceCtx.state.tenantId ?? '',
     clusterId: id,
   })
-  return (list ?? []).map((sc) => sc.name)
+  return list ?? []
 }
 
 /**
@@ -936,6 +936,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :operations="operations.latest.value"
             :applying="applying"
             :load-storage-classes="loadComponentStorageClasses"
+            :load-nodes="() => nodeApi.list({ clusterId })"
             :load-secret-options="loadComponentSecrets"
             @extensions="showComponentExtensions"
             @refresh="components.refresh()"

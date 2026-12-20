@@ -113,10 +113,7 @@ public class ComponentRecipeCatalog {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("prometheus.prometheusSpec.retention", "15d");
         out.put("prometheus.prometheusSpec.replicas", 1);
-        out.put("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.storageClassName", "");
-        out.put("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage", "50Gi");
-        out.put("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.storageClassName", "");
-        out.put("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.resources.requests.storage", "10Gi");
+        MonitoringStorage.addFields(out, "platform-kps");
         out.put("grafana.enabled", grafanaEnabled);
         return out;
     }
@@ -152,11 +149,12 @@ public class ComponentRecipeCatalog {
                     "receive", Map.of("replicaCount", 1),
                     "storegateway", Map.of("replicaCount", 1),
                     "bucket", Map.of("enabled", false)),
-            thanosRetentionEditable()).withAppVersion("v0.42.4"));
+            thanosEditable()).withAppVersion("v0.42.4"));
 
     /** compactor 的保留期（对象存储里留多久）；默认值来自 chart，做成表单可改 */
-    private static Map<String, Object> thanosRetentionEditable() {
+    private static Map<String, Object> thanosEditable() {
         Map<String, Object> editable = new LinkedHashMap<>();
+        MonitoringStorage.addFields(editable, "platform-thanos");
         editable.put("compactor.retention.resolutionRaw", "30d");
         editable.put("compactor.retention.resolution5m", "90d");
         editable.put("compactor.retention.resolution1h", "365d");
@@ -826,14 +824,6 @@ public class ComponentRecipeCatalog {
             Map.entry("nfd.enabled", "安装节点特征发现（NFD）"),
             Map.entry("prometheus.prometheusSpec.retention", "指标保留时长（如 15d）"),
             Map.entry("prometheus.prometheusSpec.replicas", "Prometheus 副本数"),
-            Map.entry("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.storageClassName",
-                    "Prometheus 存储类"),
-            Map.entry("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage",
-                    "Prometheus 存储容量"),
-            Map.entry("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.storageClassName",
-                    "Alertmanager 存储类（持久化静默与通知日志）"),
-            Map.entry("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.resources.requests.storage",
-                    "Alertmanager 存储容量"),
             Map.entry("grafana.enabled", "部署 Grafana"),
             Map.entry("replicaCount", "副本数"),
             Map.entry("autoscaleEnabled", "自动扩缩容"),
@@ -884,12 +874,6 @@ public class ComponentRecipeCatalog {
             Map.entry("grafana.enabled", "基础配置"),
             Map.entry("prometheus.prometheusSpec.replicas", "基础配置"),
             Map.entry("prometheus.prometheusSpec.retention", "指标保留"),
-            Map.entry("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.storageClassName", "存储"),
-            Map.entry("prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage",
-                    "存储"),
-            Map.entry("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.storageClassName", "存储"),
-            Map.entry("alertmanager.alertmanagerSpec.storage.volumeClaimTemplate.spec.resources.requests.storage",
-                    "存储"),
             Map.entry("replicaCount", "控制面（istiod）"),
             Map.entry("autoscaleEnabled", "控制面（istiod）"),
             Map.entry("resources", "控制面（istiod）"),
@@ -929,6 +913,8 @@ public class ComponentRecipeCatalog {
             Map.entry(HboneWindows.ZTUNNEL_CONNECTION_KEY, HboneWindows.ZTUNNEL_GROUP));
 
     public static String groupOf(String key) {
+        var volume = MonitoringStorage.forField(key);
+        if (volume != null) return volume.name();
         return EDITABLE_GROUPS.getOrDefault(key, "其他配置");
     }
 
@@ -941,6 +927,8 @@ public class ComponentRecipeCatalog {
             "volumeSnapshotClass.deletionPolicy", List.of("Delete", "Retain"));
 
     public static String labelOf(String key) {
+        var volume = MonitoringStorage.forField(key);
+        if (volume != null) return volume.label(key);
         return EDITABLE_LABELS.getOrDefault(key, key);
     }
 

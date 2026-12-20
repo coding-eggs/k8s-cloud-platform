@@ -13,6 +13,7 @@ import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.components.ComponentRecipe;
+import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.DeepMerge;
 import com.coding.platformapi.components.HboneWindows;
@@ -283,6 +284,11 @@ public class ComponentInstallService {
         if (gpu) {
             var saved = previousValues.getOrDefault(GpuOperatorPolicy.RELEASE, Map.of());
             previousValues = Map.of(GpuOperatorPolicy.RELEASE, GpuComponent.savedSwitches(saved));
+        }
+        if ("prometheus-operator".equals(req.getComponentCode())) {
+            MonitoringStorage.check(recipe.releases(), editable,
+                    last == null ? Map.of() : previousValues, req.getClusterId(), k8s);
+            if (last == null && baseline != null) MonitoringStorage.clearRetrySelections(previousValues, editable);
         }
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         // Tempo 的持久化是 STS 的 volumeClaimTemplates（不可变）：已装实例上改会在下发时被拒。
@@ -599,7 +605,7 @@ public class ComponentInstallService {
             if (isEnvKey(key) && value instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())) {
                 value = String.valueOf(n.longValue());
             }
-            putPath(out, key, value);
+            putPath(out, key, MonitoringStorage.chartValue(key, value));
         }
         return out;
     }
@@ -2279,9 +2285,6 @@ public class ComponentInstallService {
                     log.warn("组件 {} 安装成功，但 Harbor 的 443 listener 下发失败: {}", id, e.getMessage());
                 }
             }
-            if (gatewayNote != null && postInstallNote == null) {
-                postInstallNote = gatewayNote;
-            }
             if (result.isSuccess() && harbor != null && !Boolean.TRUE.equals(harbor.getMigrationPaused())) {
                 try {
                     // host 直接来自本次安装参数：钩子在写 SUCCESS 之前跑，harborHost() 还读不到记录
@@ -2305,7 +2308,22 @@ public class ComponentInstallService {
                             + "（见「镜像项目」面板，可重试）";
                     log.warn("组件 {} 安装成功，但 Harbor 租户同步失败: {}", id, e.getMessage());
                 }
+                // 编辑（含 Redis 变更）复用 UPGRADE。迁移暂停时 Core 尚未启动，恢复时再刷新。
+                if ("UPGRADE".equals(action)) {
+                    try {
+                        if (harborRegistry.refreshGcSchedule(clusterId, harborAuthority(harbor),
+                                Boolean.TRUE.equals(harbor.getHttps()))) {
+                            postInstallNote = joinNotes("已按原策略刷新 Harbor GC 定时任务", postInstallNote);
+                        }
+                    } catch (RuntimeException e) {
+                        // 连接异常与响应可能含敏感信息，不能写入快照、操作消息或日志。
+                        log.warn("组件 {} 升级成功，但 Harbor GC 定时任务刷新失败 ({})", id, e.getClass().getSimpleName());
+                        postInstallNote = joinNotes("Harbor GC 定时任务刷新失败，请在 Harbor 中检查并重新保存原清理计划",
+                                postInstallNote);
+                    }
+                }
             }
+            postInstallNote = joinNotes(gatewayNote, postInstallNote);
             PlatformComponentOperation done = new PlatformComponentOperation();
             done.setId(id);
             done.setStatus(result.isSuccess() ? SUCCESS : FAILED);
@@ -2767,10 +2785,13 @@ public class ComponentInstallService {
     /** message 列是 VARCHAR(1024)：helm 原始输出可能很长，落库前截断（完整输出在 log_tail） */
     /** 操作消息 = helm 结果 + 后置集成警告（组件装好了但同步失败时，两件事都要留下） */
     private static String messageWith(ComponentInstallResultDTO result, String note) {
+        return joinNotes(result.getMessage(), note);
+    }
+
+    private static String joinNotes(String base, String note) {
         if (note == null) {
-            return result.getMessage();
+            return base;
         }
-        String base = result.getMessage();
         return base == null || base.isBlank() ? note : base + "；" + note;
     }
 

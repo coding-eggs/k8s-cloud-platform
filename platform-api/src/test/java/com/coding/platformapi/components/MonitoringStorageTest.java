@@ -1,0 +1,78 @@
+package com.coding.platformapi.components;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.StorageClassDTO;
+import com.coding.platformapi.k8s.K8sClient;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class MonitoringStorageTest {
+    private final List<ReleaseSpec> releases = new ComponentRecipeCatalog()
+            .recipeOf("prometheus-operator", "MANAGEMENT").releases();
+    private final K8sClient client = mock(K8sClient.class);
+
+    @Test
+    void managementIncludesThreeIndependentThanosVolumes() {
+        var spec = releases.stream().filter(r -> "platform-thanos".equals(r.releaseName())).findFirst().orElseThrow();
+        for (String name : List.of("compactor", "storegateway", "receive")) {
+            assertThat(spec.editableValues()).containsEntry(name + ".persistence.size", "10Gi")
+                    .containsEntry(name + ".persistence.storageClass", "").containsEntry(name + ".nodeSelector", "");
+        }
+        assertThat(spec.editableValues()).doesNotContainKey("query.nodeSelector");
+    }
+
+    @Test
+    void usesLiteralHostnameLabelAndChecksSelectedNode() {
+        var node = new NodeDTO();
+        node.setLabels(Map.of("kubernetes.io/hostname", "host-a", "kubernetes.io/os", "linux"));
+        node.setName("other-name");
+        node.setStatus("True");
+        when(client.list(any(NodeDTO.class))).thenReturn(List.of(node));
+        var sc = new StorageClassDTO();
+        sc.setName("local-client");
+        when(client.list(any(StorageClassDTO.class))).thenReturn(List.of(sc));
+        var key = "receive.nodeSelector";
+        Map<String, Object> edits = Map.of(key, "host-a", "receive.persistence.storageClass", "local-client",
+                "receive.persistence.size", "15Gi");
+        MonitoringStorage.check(releases, edits, Map.of(), "c1", client);
+        var value = MonitoringStorage.chartValue(key, "host-a");
+        assertThat(value).isEqualTo(Map.of("kubernetes.io/hostname", "host-a"));
+        assertThat(MonitoringStorage.displayValue(key, value)).isEqualTo("host-a");
+        node.setUnschedulable(true);
+        assertThatThrownBy(() -> MonitoringStorage.check(releases, edits, Map.of(), "c1", client))
+                .isInstanceOf(CloudPlatformException.class);
+    }
+
+    @Test
+    void retryCanRevertToAutomaticPlacementAndDefaultClass() {
+        var selector = new java.util.LinkedHashMap<>(Map.of("kubernetes.io/hostname", "old", "zone", "east"));
+        var storage = new java.util.LinkedHashMap<>(Map.of("storageClass", "local", "size", "20Gi"));
+        Map<String, Map<String, Object>> retry = Map.of("platform-thanos", Map.of("receive",
+                Map.of("nodeSelector", selector, "persistence", storage)));
+        MonitoringStorage.clearRetrySelections(retry, Map.of("receive.nodeSelector", "", "receive.persistence.storageClass", ""));
+        assertThat(selector).containsOnly(entry("zone", "east"));
+        assertThat(storage).containsOnly(entry("size", "20Gi"));
+    }
+
+    @Test
+    void rejectsInvalidRequestsAndChangesToExistingVolumes() {
+        for (String size : List.of("0Gi", "1", "bad")) {
+            assertThatThrownBy(() -> MonitoringStorage.check(releases, Map.of("receive.persistence.size", size),
+                    Map.of(), "c1", client)).isInstanceOf(CloudPlatformException.class);
+        }
+        Map<String, Map<String, Object>> previous = Map.of("platform-thanos",
+                Map.of("receive", Map.of("nodeSelector", Map.of("kubernetes.io/hostname", "master"))));
+        MonitoringStorage.check(releases, Map.of("receive.nodeSelector", "master"), previous, "c1", client);
+        for (String key : List.of("receive.persistence.storageClass", "receive.nodeSelector", "receive.persistence.size")) {
+            assertThatThrownBy(() -> MonitoringStorage.check(releases, Map.of(key, "changed"), previous, "c1", client))
+                    .hasMessageContaining("迁移");
+        }
+        verifyNoInteractions(client);
+    }
+}

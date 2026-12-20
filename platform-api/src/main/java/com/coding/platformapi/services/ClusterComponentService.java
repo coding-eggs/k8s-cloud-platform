@@ -12,6 +12,7 @@ import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
 import com.coding.platformapi.components.HboneWindows;
 import com.coding.platformapi.components.ComponentRecipe;
+import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -381,7 +382,7 @@ public class ClusterComponentService {
             for (Map<String, Object> values : releaseValues) {
                 Object current = valueAtPath(values, f.getKey());
                 if (current != null) {
-                    f.setCurrentValue(current);
+                    f.setCurrentValue(MonitoringStorage.displayValue(f.getKey(), current));
                     break;
                 }
             }
@@ -653,6 +654,7 @@ public class ClusterComponentService {
      * 其余按默认值的 Java 类型。
      */
     private static String typeOf(String key, Object defaultValue) {
+        if (MonitoringStorage.isNode(key)) return "node";
         if (key.endsWith(".storageClassName")) {
             return "storageClass";
         }
