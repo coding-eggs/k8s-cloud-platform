@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { secretApi } from '@/api'
+import { platformCertificateSecret } from '@/utils/certificates'
 import type { K8sSecret } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import PageHeader from '@/components/PageHeader.vue'
@@ -183,7 +184,7 @@ async function onFileChosen(e: Event): Promise<void> {
 }
 
 // ---------- 编辑回填 ----------
-const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
+const detailState = ref<'idle' | 'loading' | 'loaded' | 'managed' | 'error'>('idle')
 
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
@@ -195,6 +196,11 @@ async function loadDetail(): Promise<void> {
       clusterId: state.clusterId!,
       namespace: state.namespace!,
     })
+    if (platformCertificateSecret(d)) {
+      detailState.value = 'managed'
+      hydrating.value = false
+      return
+    }
     form.name = d.name
     form.type = d.type || 'Opaque'
     form.labels = { ...(d.labels ?? {}) }
@@ -393,6 +399,7 @@ const contextDesc = computed(() => {
         </div>
       </div>
 
+      <EmptyState v-else-if="detailState === 'managed'" title="此 Secret 由 cert-manager 维护" description="请通过对应证书管理，无法在此查看或编辑内容。" />
       <EmptyState v-else-if="detailState === 'error'" title="加载 Secret 失败" description="请返回列表重试；若该资源已被删除，刷新列表即可。">
         <el-button type="primary" @click="goBack">返回列表</el-button>
       </EmptyState>

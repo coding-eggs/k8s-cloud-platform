@@ -5,10 +5,15 @@ import com.coding.common.exception.EnumResponseType;
 import org.springframework.web.bind.annotation.PutMapping;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
+import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.k8sserver.services.WorkloadGpuService;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
+import com.coding.k8score.operations.workload.WorkloadOperations;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import com.coding.k8sserver.controllers.base.AbstractNamespacedResourceController;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,15 +41,58 @@ import java.util.List;
  * </ul>
  * 三者都沿用本 controller 的 TENANT 边界与 tenant/admin client 选择（租户 SA 的 apps 组权限覆盖
  * deployments/replicasets/statefulsets/daemonsets；<b>ControllerRevision 需要模板里有 controllerrevisions</b>，
- * 见 V2026_10_11_1 迁移）。业务规则（谁能调、op 管理能否改）在 platform-api，本层只做边界 + 透传。
+ * 见 V2026_10_11_1 迁移）。本层按操作目标集群校验访问边界和 Pod 调度策略。
  */
 @Tag(name = "资源管理-工作负载", description = "命名空间内工作负载 Deployment/StatefulSet/DaemonSet（双模访问，边界=分配表）")
 @RestController
 @RequestMapping("/workloads")
 public class WorkloadController extends AbstractNamespacedResourceController<WorkloadDTO> {
 
-    public WorkloadController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver) {
+    private final WorkloadGpuService gpu;
+    private final TenantSchedulingGuard scheduling;
+
+    public WorkloadController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver,
+                              WorkloadGpuService gpu, TenantSchedulingGuard scheduling) {
         super(operationsFactory, accessResolver);
+        this.gpu = gpu;
+        this.scheduling = scheduling;
+    }
+
+    /** 基类的创建、更新与行内操作统一使用请求中已授权的集群，不能采信 body 自带的 clusterId。 */
+    @Override
+    protected WorkloadOperations ops(AccessContext ctx, String clusterId) {
+        return operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+                .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
+                        spec -> scheduling.validateScale(clusterId, spec),
+                        (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));
+    }
+
+    @PostMapping("/gpu-options")
+    public ResponseData<GpuWorkloadOptions> gpuOptions(@RequestBody WorkloadDTO body) {
+        resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
+        return new ResponseData<>(gpu.options(body.getClusterId(),body.getNamespace()));
+    }
+
+    @PostMapping("/gpu-preview")
+    public ResponseData<GpuSchedulingPreview> gpuPreview(@RequestBody WorkloadDTO body) {
+        resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
+        try {
+            return new ResponseData<>(gpu.preview(body));
+        } catch (IllegalArgumentException invalid) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        }
+    }
+
+    @Override protected void beforeCreate(WorkloadDTO body, String clusterId) {
+        checkGpu(() -> gpu.validate(body, clusterId));
+    }
+
+    private static void checkGpu(Runnable check) {
+        try {
+            check.run();
+        } catch (IllegalArgumentException invalid) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        }
     }
 
     @Override
@@ -59,11 +107,15 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         if (!Boolean.TRUE.equals(body.getReplicasOnly())) return super.update(name, tenantId, clusterId, body);
         if (!name.equals(body.getName())) throw new CloudPlatformException(EnumResponseType.ERROR, "工作负载名称不一致");
         AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
-        WorkloadDTO result = operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+        WorkloadDTO result = ops(ctx, clusterId)
                 .scale(body, live -> {
                     managedResourceGuard.assertMutable(live.getLabels(), live.getAnnotations(), live.getOwnerReferences());
                     if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty())
                         throw new CloudPlatformException(EnumResponseType.ERROR, "请通过所属控制器调整副本数");
+                    if (body.getReplicas() != null && body.getReplicas() > java.util.Objects.requireNonNullElse(live.getReplicas(), 1)) {
+                        live.setReplicas(body.getReplicas());
+                        checkGpu(() -> gpu.validate(live, clusterId));
+                    }
                     var template = live.getPodTemplate();
                     if (template != null && template.getStaticIps() != null && !template.getStaticIps().isEmpty()
                             && !Integer.valueOf(1).equals(body.getReplicas()))
@@ -81,7 +133,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                                                 @RequestBody ImageRequest body) {
         AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
         assertNotManaged(ctx, clusterId, body.getNamespace(), name);
-        WorkloadDTO item = operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+        WorkloadDTO item = ops(ctx, clusterId)
                 .updateImage(body.getNamespace(), name, body.getContainerName(), body.getImage());
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
         return new ResponseData<>(item);
@@ -94,7 +146,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                                                              @RequestParam String clusterId,
                                                              @RequestParam String namespace) {
         AccessContext ctx = resolve(tenantId, clusterId, namespace);
-        return new ResponseData<>(operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+        return new ResponseData<>(ops(ctx, clusterId)
                 .revisions(namespace, name));
     }
 
@@ -106,7 +158,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                                               @RequestBody RollbackRequest body) {
         AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
         assertNotManaged(ctx, clusterId, body.getNamespace(), name);
-        WorkloadDTO item = operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+        WorkloadDTO item = ops(ctx, clusterId)
                 .rollback(body.getNamespace(), name, body.getRevision());
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
         return new ResponseData<>(item);

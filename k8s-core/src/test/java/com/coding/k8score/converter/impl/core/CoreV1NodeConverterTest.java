@@ -70,6 +70,39 @@ class CoreV1NodeConverterTest {
     }
 
     @Test
+    void nodeHintsAndCapacityCannotCreateDraSupply() {
+        var n = new NodeBuilder().withNewMetadata().withName("g1")
+                .addToLabels("nvidia.com/gpu.product", "NVIDIA-GeForce-RTX-4090")
+                .addToLabels("nvidia.com/gpu.memory", "24564")
+                .endMetadata().withNewStatus().addToAllocatable("nvidia.com/gpu", new Quantity("2"))
+                .addToCapacity("nvidia.com/gpu", new Quantity("2")).endStatus().build();
+        assertThat(c.revert(n).getGpu().getMode()).isEqualTo("UNKNOWN");
+        assertThat(c.revert(n).getGpu().getSpecId()).isNull();
+        n.getMetadata().getLabels().clear();
+        n.getStatus().getCapacity().clear();
+        n.getStatus().getAllocatable().clear();
+        n.getMetadata().getLabels().put("platform.node-restriction.kubernetes.io/gpu-toolkit-owner", "host");
+        assertThat(c.revert(n).getGpu().getDiscovery()).isEqualTo("PENDING");
+        assertThat(c.revert(n).getGpu().getToolkit().getObserved()).isEqualTo("EXTERNAL");
+        n.getMetadata().getLabels().put("nvidia.com/gpu.present", "false");
+        assertThat(c.revert(n).getGpu()).isNull();
+    }
+
+    @Test
+    void partialMigOrUnknownSharingEvidenceDoesNotPublishWholeCards() {
+        var n = new NodeBuilder().withNewMetadata().withName("a")
+                .addToLabels("nvidia.com/gpu.product", "NVIDIA-A100-SXM4-80GB")
+                .addToLabels("nvidia.com/gpu.sharing-strategy", "none")
+                .addToLabels("nvidia.com/mig.strategy", "single")
+                .endMetadata().withNewStatus().addToAllocatable("nvidia.com/gpu", new Quantity("7")).endStatus().build();
+        assertThat(c.revert(n).getGpu().getSpecId()).isNull();
+        n.getMetadata().getLabels().remove("nvidia.com/mig.strategy");
+        n.getMetadata().getLabels().put("nvidia.com/gpu.sharing-strategy", "unrecognized");
+        n.getMetadata().getLabels().put("platform.node-restriction.kubernetes.io/gpu-mode", "whole");
+        assertThat(c.revert(n).getGpu().getSpecId()).isNull();
+    }
+
+    @Test
     void revert_null_returns_null() {
         assertThat(c.revert(null)).isNull();
     }

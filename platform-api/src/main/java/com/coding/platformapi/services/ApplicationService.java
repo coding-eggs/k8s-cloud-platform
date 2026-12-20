@@ -125,8 +125,8 @@ public class ApplicationService {
     /**
      * 应用自己的 Kubernetes 事件（现读，最多 limit 条）。
      *
-     * <p>归属口径是 k8s-server 侧的机械过滤（平台标签 + 工作负载名前缀）；这里只做一件业务事：
-     * 把事件对象名映射回服务 key，前端才能按服务筛。
+     * <p>归属口径是 k8s-server 侧的机械过滤（平台标签 + 当前对象 UID）；这里只做一件业务事：
+     * 为缺少服务标签的历史对象按对象名补齐服务 key。
      */
     public List<AppEventDTO> events(String appId, String tenantId, Integer limit, Boolean warningsOnly) {
         PlatformApplication app = require(appId, tenantId);
@@ -135,6 +135,7 @@ public class ApplicationService {
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setLimit(limit);
+        req.setWarningsOnly(warningsOnly);
 
         List<String> keys = appServices.selectByApp(app.getId()).stream()
                 .map(PlatformAppService::getServiceKey)
@@ -143,7 +144,9 @@ public class ApplicationService {
                 .toList();
         List<AppEventDTO> events = new ArrayList<>(client.events(req));
         for (AppEventDTO e : events) {
-            e.setServiceKey(serviceKeyOf(app.getSlug(), keys, e.getObjectName()));
+            if (e.getServiceKey() == null || e.getServiceKey().isBlank()) {
+                e.setServiceKey(serviceKeyOf(app.getSlug(), keys, e.getObjectName()));
+            }
         }
         if (Boolean.TRUE.equals(warningsOnly)) {
             events.removeIf(e -> !"Warning".equalsIgnoreCase(e.getType()));

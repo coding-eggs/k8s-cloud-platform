@@ -86,6 +86,11 @@ class MiddlewareOperatorInstallerTest {
 
         assertThat(status.isInstalled()).isTrue();
         assertThat(status.isReady()).isTrue();
+        var resources = status.getOperatorResources();
+        assertThat(resources.releaseName()).isEqualTo("platform-middleware-kafka");
+        assertThat(resources.releaseNamespace()).isEqualTo(MiddlewareOperatorCatalog.NAMESPACE);
+        assertThat(resources.requiredCrds()).contains("kafkas.kafka.strimzi.io");
+        assertThat(resources.releaseState().name()).isEqualTo("PRESENT");
     }
 
     @Test
@@ -98,6 +103,15 @@ class MiddlewareOperatorInstallerTest {
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();
         assertThat(status.getMessage()).contains("尚未安装");
+    }
+
+    @Test
+    void failedHelmProbeIsNotEvidenceOfUninstall() {
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "context deadline exceeded"));
+        var status = installer.status("c1", "redis");
+        assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("UNKNOWN");
+        assertThat(status.getMessage()).doesNotContain("尚未安装");
     }
 
     @Test
@@ -116,6 +130,7 @@ class MiddlewareOperatorInstallerTest {
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "release: not found"));
 
         var status = installer.status("c1", "elasticsearch");
+        assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("MISSING");
 
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();
@@ -129,7 +144,7 @@ class MiddlewareOperatorInstallerTest {
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
         assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
-                new MiddlewareOperatorCatalog().require("redis")))
+                new MiddlewareOperatorCatalog().require("postgresql")))
                 .hasMessageContaining("拒绝接管");
     }
 
@@ -141,7 +156,12 @@ class MiddlewareOperatorInstallerTest {
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
-        installer.assertCrdsNotForeign("c1", new MiddlewareOperatorCatalog().require("rabbitmq"));
+        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+            var entry = new MiddlewareOperatorCatalog().require(code);
+            assertThat(Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart/crds"))
+                    .isDirectory();
+            installer.assertCrdsNotForeign("c1", entry);
+        }
     }
 
     @Test
@@ -150,9 +170,11 @@ class MiddlewareOperatorInstallerTest {
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(io.fabric8.kubernetes.client.KubernetesClient.class));
 
-        assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
-                new MiddlewareOperatorCatalog().require("rabbitmq")))
-                .hasMessageContaining("另一个 Helm release");
+        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+            assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
+                    new MiddlewareOperatorCatalog().require(code)))
+                    .hasMessageContaining("另一个 Helm release");
+        }
     }
 
     private MiddlewareOperatorInstaller installerWithCrd(Map<String, String> labels, Map<String, String> annotations) {
@@ -199,6 +221,30 @@ class MiddlewareOperatorInstallerTest {
     }
 
     // ---------- 镜像来源（2026-10-28） ----------
+
+    @Test
+    void mysqlRendersHarborRepositoryAndWatchesTenantNamespaces() {
+        var entry = new MiddlewareOperatorCatalog().require("mysql");
+        Path chart = Path.of("src/main/resources/charts/middleware/mysql", entry.chartVersion(), "chart");
+        assertThat(chart.resolve("crds/crd.yaml")).isRegularFile();
+
+        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        assertThat(yaml.at("/image/repository").asString())
+                .isEqualTo("harbor.ackcp.cloud/docker.io/percona/percona-server-mysql-operator");
+        assertThat(yaml.path("watchAllNamespaces").asBoolean()).isTrue();
+    }
+
+    @Test
+    void milvusOperatorUsesTheBundledVersionInHarbor() {
+        var entry = new MiddlewareOperatorCatalog().require("milvus");
+        Path chart = Path.of("src/main/resources/charts/middleware/milvus", entry.chartVersion(), "chart");
+        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        assertThat(yaml.at("/image/repository").asString()).isEqualTo("harbor.ackcp.cloud/docker.io/milvusdb/milvus-operator");
+        assertThat(yaml.at("/image/tag").asString()).isEqualTo("v" + entry.chartVersion());
+        assertThat(yaml.path("enableWebhook").asBoolean(true)).isFalse();
+    }
 
     @Test
     void operatorValuesCarryTheMirroredWorkloadImage() throws Exception {

@@ -171,6 +171,9 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     protected void beforeCreate(T body, String clusterId) {
     }
 
+    protected void beforeUpdate(T body, String clusterId) {
+    }
+
     @PutMapping("/{name}")
     @Operation(summary = "更新资源（namespace 取 body）")
     public ResponseData<T> update(@PathVariable String name,
@@ -184,6 +187,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                     com.coding.common.exception.EnumResponseType.ERROR, "路径中的名称与请求体不一致");
         }
         assertNotManaged(ctx, clusterId, body.getNamespace(), name);
+        beforeUpdate(body, clusterId);
         T item = ops(ctx, clusterId).update(body);
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
         stampManaged(item, clusterId, body.getNamespace());

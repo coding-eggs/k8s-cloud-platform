@@ -1,5 +1,7 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -17,6 +19,11 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class K8sPodClient {
+
+    public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
+        return gateway.exchange(org.springframework.http.HttpMethod.POST, "/object-diagnostics", Map.of(), query,
+                gateway.responseType(ObjectDiagnostics.class));
+    }
 
     private final K8sServerGateway gateway;
 

@@ -12,23 +12,32 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
 import type {
   ComponentImageItem,
-  K8sCalicoInstall, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
+  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
   K8sEsConfig, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall, K8sTempoStorage,
-  K8sThanosInstall, SecretRefOption,
+  K8sThanosInstall, SecretRefOption, K8sIstioHttps, K8sIstioHttpsInstall,
 } from '@/types'
 import { clusterApi } from '@/api'
+import { usePermission } from '@/stores/permission'
+import { pageCodes } from '@/pageCodes'
+import GpuValidationPanel from './GpuValidationPanel.vue'
+import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
+import IstioHttpsFields from './IstioHttpsFields.vue'
+import { takeIstioHttpsOnce } from '@/utils/istioHttps'
+import { calicoForm, calicoRequest, DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
 } from '@/utils/hboneWindows'
 
 const router = useRouter()
+const perm = usePermission()
 
 const props = defineProps<{
   /** 集群 id（Harbor 镜像项目弹窗要它） */
@@ -47,10 +56,11 @@ const props = defineProps<{
   loadSecretOptions?: (namespace: string) => Promise<SecretRefOption[]>
 }>()
 const emit = defineEmits<{
+  (e: 'extensions', code: string): void
   (e: 'refresh'): void
   (e: 'apply', payload: {
     code: string
-    action: 'INSTALL' | 'UPGRADE'
+    action: K8sComponentAction
     targetVersion?: string
     editableValues?: Record<string, unknown>
     /** 平台告警回调地址（仅 platformAlerting 的组件） */
@@ -71,6 +81,7 @@ const emit = defineEmits<{
     imageSource?: 'PLATFORM' | 'OFFICIAL'
     /** Harbor 安装参数（仅 harborRegistry 的组件：访问域名） */
     harbor?: K8sHarborInstall
+    takeIstioHttps?: () => K8sIstioHttpsInstall | undefined
   }): void
   /** 中止一条进行中的操作（由页面调接口并刷新操作列表） */
   (e: 'abandon', id: number): void
@@ -104,6 +115,7 @@ const FEATURE_LABELS: Record<string, string> = {
   'object-storage': '对象存储',
   'container-registry': '镜像仓库',
   'volume-snapshot': '卷快照',
+  'gpu-operator-management': 'GPU Operator 管理',
 }
 function featureLabel(code: string): string {
   return FEATURE_LABELS[code] ?? code
@@ -177,14 +189,12 @@ interface ApplyDialog {
   secretOptions: SecretRefOption[]
   /** Istio 对外入口 Gateway 的证书候选（istio-system） */
   gatewaySecretOptions: SecretRefOption[]
+  istioHttpsCurrent?: K8sIstioHttps
   /** OTel·Tempo 的 MinIO 凭证 Secret 候选（只查 monitor 命名空间） */
   otelMinioSecretOptions: SecretRefOption[]
   /** OTel·日志的 ES 凭证 Secret 候选（按表单里填的 ES 命名空间现查） */
   esSecretOptions: SecretRefOption[]
-  /** 该组件是否要填 Calico 网络参数（CIDR / 封装方式） */
-  showCalico: boolean
-  calico: K8sCalicoInstall
-  initialCalico: string
+  calico: ReturnType<typeof calicoForm>
   /** 该组件是否要选 Tekton profile */
   showTektonProfile: boolean
   tektonProfile: string
@@ -271,9 +281,6 @@ const ENCAPSULATIONS: EncapsulationOption[] = [
 function encapsulationHint(value: string): string {
   return ENCAPSULATIONS.find((e) => e.value === value)?.hint ?? ''
 }
-
-/** 默认封装方式（后端下发的 platform.calico.* 为空时兜底） */
-const DEFAULT_ENCAPSULATION = 'IPIP'
 
 const ACTION_LABEL: Record<ApplyDialog['action'], string> = {
   INSTALL: '安装', UPGRADE: '升级', EDIT: '编辑',
@@ -603,14 +610,30 @@ const applyDialog = ref<ApplyDialog>({
   initialThanosInstall: JSON.stringify(EMPTY_THANOS),
   storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
   otelMinioSecretOptions: [], esSecretOptions: [],
-  showCalico: false, calico: { podCidr: '', encapsulation: DEFAULT_ENCAPSULATION },
-  initialCalico: '',
+  calico: undefined,
   showTektonProfile: false, tektonProfile: 'all', initialTektonProfile: 'all',
   showOtel: false, showTempoInstall: false, otel: emptyOtel(), initialOtel: JSON.stringify(emptyOtel()),
   showSeaweed: false, seaweed: { ...EMPTY_SEAWEED }, initialSeaweed: JSON.stringify(EMPTY_SEAWEED),
   showHarbor: false, harbor: { ...EMPTY_HARBOR }, initialHarbor: JSON.stringify(EMPTY_HARBOR),
   imageSource: 'PLATFORM' as 'PLATFORM' | 'OFFICIAL',
   imageMirroring: true,
+})
+
+const istioHttpsFields = ref<InstanceType<typeof IstioHttpsFields>[]>([])
+watch(() => props.clusterId, () => {
+  if (applyDialog.value.code === 'istio' || applyDialog.value.calico) applyDialog.value.visible = false
+})
+const gpuDetailsOpen = ref(false)
+const gpuValidationOpen = ref(false)
+const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
+const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
+const gpuApplyBlock = computed(() => {
+  if (!editingGpu.value) return null
+  if (!gpuRow.value) return '尚未取得 GPU 预检结果'
+  const values = applyDialog.value.values
+  const wslBlock = gpuWslBlock(gpuRow.value.gpuPreflight?.nodes ?? [], values['driver.enabled'])
+  if (wslBlock) return wslBlock
+  return gpuHelmBlock(gpuRow.value)
 })
 
 const initialHarbor = computed<K8sHarborInstall>(() => JSON.parse(applyDialog.value.initialHarbor))
@@ -711,6 +734,7 @@ function openUpgrade(row: K8sComponentStatus): void {
 }
 
 function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDIT'): void {
+  if (gpuHelmBlock(row)) return
   const versions = action === 'UPGRADE' ? upgradeTargets(row) : []
   if (action === 'UPGRADE' && !versions.length) return
   const editing = action === 'EDIT'
@@ -731,7 +755,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     // 只显示默认值会让用户改完再打开看到旧值，以为没生效。
     // ⚠️ 后端没值时字段**不出现**；这里仍按 `!= null` 兜底（null 也视为无值），
     //    否则 `"currentValue": null` 会让输入框显示为空。
-    const start = f.currentValue != null ? f.currentValue : f.defaultValue
+    const start = componentFieldStart(row, f)
     if (f.type === 'json') {
       const text = JSON.stringify(start ?? {}, null, 2)
       jsonText[f.key] = text
@@ -771,10 +795,6 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   const thanos: K8sThanosInstall = editing && row.thanosInstallCurrent
     ? { ...EMPTY_THANOS, ...row.thanosInstallCurrent, namespace: THANOS_NAMESPACE }
     : { ...EMPTY_THANOS }
-  const calico: K8sCalicoInstall = {
-    podCidr: row.defaultPodCidr ?? '',
-    encapsulation: row.defaultEncapsulation || DEFAULT_ENCAPSULATION,
-  }
   // 编辑时用当前生效的 profile；安装时用后端下发的默认值（all）
   const tektonProfile = editing
     ? (row.tektonProfileCurrent ?? row.defaultTektonProfile ?? 'all')
@@ -857,21 +877,21 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     visible: true, code: row.code, name: row.name, action,
     version: versions[0] ?? '', versions, chartVersion: installedChartVersion(row) ?? '',
     fields, values, jsonText, portRows, initial,
+    istioHttpsCurrent: row.code === 'istio' && row.istioHttpsCurrent
+      ? { hostname: row.istioHttpsCurrent.hostname, secretName: row.istioHttpsCurrent.secretName } : undefined,
     showWebhook: !!row.platformAlerting,
     webhookUrl: webhookInitial,
     initialWebhook: webhookInitial.trim(),
     showThanos: !!row.thanosRemoteWrite,
     thanosUrl: thanosInitial,
     initialThanos: thanosInitial.trim(),
-    // 编辑也能改 Thanos 的凭证/MinIO 参数；Calico 网络参数是安装期决定，编辑时不显示
+    // 编辑也能改 Thanos 的凭证/MinIO 参数
     showThanosInstall: !!row.thanosInstall,
     thanos,
     initialThanosInstall: JSON.stringify(thanos),
     storageClasses: [], secretOptions: [], gatewaySecretOptions: [],
     otelMinioSecretOptions: [], esSecretOptions: [],
-    showCalico: !!row.calicoNetwork && !editing,
-    calico,
-    initialCalico: JSON.stringify(calico),
+    calico: calicoForm(row, action),
     showTektonProfile: !!row.tektonProfile,
     tektonProfile,
     initialTektonProfile: tektonProfile,
@@ -883,7 +903,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     seaweed,
     initialSeaweed: JSON.stringify(seaweed),
     showHarbor: !!row.harborRegistry,
-    imageSource: 'PLATFORM',
+    imageSource: row.imageMirroring === false ? 'OFFICIAL' : (row.imageSourceCurrent ?? 'PLATFORM'),
     // 自举类组件（calico）固定官方：表单里不给「平台 Harbor」选项
     imageMirroring: row.imageMirroring !== false,
     harbor,
@@ -895,7 +915,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   if (row.seaweedStorage || fields.some((f) => f.type === 'storageClass')) {
     void loadStorageClassOptions()
   }
-  if (fields.some((f) => f.key === 'service.ports')) {
+  if (row.code === 'istio' || fields.some((f) => f.key === 'service.ports')) {
     void loadGatewayOptions()
   }
   if (row.otelInstrumentation) {
@@ -915,7 +935,7 @@ const ISTIO_NAMESPACE = 'istio-system'
 /** 端口表的证书候选：istio-system 下的 Secret；失败留空（下拉可手输） */
 async function loadGatewayOptions(): Promise<void> {
   const d = applyDialog.value
-  if (!d.fields.some((f) => f.key === 'service.ports')) return
+  if (d.code !== 'istio' && !d.fields.some((f) => f.key === 'service.ports')) return
   try {
     d.gatewaySecretOptions = (await props.loadSecretOptions?.(ISTIO_NAMESPACE)) ?? []
   } catch {
@@ -974,6 +994,10 @@ async function loadStorageClassOptions(): Promise<void> {
 
 function confirmApply(): void {
   const d = applyDialog.value
+  if (gpuApplyBlock.value) {
+    ElMessage.error(gpuApplyBlock.value)
+    return
+  }
   // 对象存储：StorageClass 必填（后端也会拒；这里先挡一下，省一次往返）
   if (d.showSeaweed && !d.seaweed.storageClass) {
     ElMessage.error('请选择对象存储的 StorageClass（PVC 需要动态供给）')
@@ -1040,7 +1064,7 @@ function confirmApply(): void {
   }
   const editable: Record<string, unknown> = {}
   for (const f of d.fields) {
-    if (isFieldIrrelevant(f.key)) continue   // 外部库/Redis、未开 Trivy：这些 PVC 字段不提交
+    if (isFieldIrrelevant(f.key)) continue
     if (f.type === 'resources') {
       const form: ResourceFormValues = {
         requestsCpu: String(d.values[`${f.key}.requestsCpu`] ?? ''),
@@ -1191,9 +1215,15 @@ function confirmApply(): void {
       }
     }
   }
+  const https = d.code === 'istio' ? istioHttpsFields.value[0]?.request() : undefined
+  if (typeof https === 'string') {
+    ElMessage.error(https)
+    return
+  }
   d.visible = false
   emit('apply', {
     code: d.code,
+    takeIstioHttps: https ? takeIstioHttpsOnce(https) : undefined,
     // EDIT 复用 UPGRADE：按**平台内置版本**重放（幂等），只是不带版本选择。
     // ⚠️ 不要回传「已装版本」：存量操作记录可能记着历史/错误的版本（Istio 曾把 Gateway API 的
     //    1.6.2 记成组件版本），回传它会被后端的「目标版本必须是主 release」校验拒掉
@@ -1209,8 +1239,7 @@ function confirmApply(): void {
     // Thanos 安装参数：整组没改动就不发，后端沿用上次成功操作里记的
     thanosInstall: d.showThanosInstall && JSON.stringify(d.thanos) !== d.initialThanosInstall
       ? { ...d.thanos } : undefined,
-    calicoInstall: d.showCalico && JSON.stringify(d.calico) !== d.initialCalico
-      ? { ...d.calico } : undefined,
+    calicoInstall: calicoRequest(d.calico),
     tektonProfile: d.showTektonProfile && d.tektonProfile !== d.initialTektonProfile
       ? d.tektonProfile : undefined,
     // OTel：安装时整组下发（表单就是默认值的来源）；编辑时只发改动过的，没改的沿用上次快照
@@ -1228,6 +1257,8 @@ function confirmApply(): void {
 }
 
 /** 操作状态 → 色标（列与详情弹窗共用） */
+const OP_LABEL: Record<K8sComponentAction, string> = { INSTALL: '安装', UPGRADE: '升级', REUSE: '记录复用' }
+
 const OP_STATUS: Record<K8sComponentOperation['status'], {
   label: string
   type: 'success' | 'info' | 'warning' | 'danger'
@@ -1252,7 +1283,7 @@ function opTag(code: string): {
     return { present: false, label: '', type: 'info', tooltip: '' }
   }
   const meta = OP_STATUS[op.status]
-  return { present: true, label: meta.label, type: meta.type,
+  return { present: true, label: op.action === 'REUSE' ? `复用${meta.label}` : meta.label, type: meta.type,
     tooltip: `${op.finishedAt ?? '进行中'} · ${op.operator ?? ''}` }
 }
 
@@ -1381,6 +1412,7 @@ function copyImage(text: string): void {
   <div class="cc-panel">
     <div class="cc-head">
       <span class="cc-summary">{{ summary }}</span>
+      <el-button size="small" @click="gpuValidationOpen = true">CUDA 验收</el-button>
       <el-button size="small" @click="openImages">镜像清单</el-button>
       <el-button size="small" :loading="loading" :disabled="!canRefresh" @click="emit('refresh')">
         重新探测
@@ -1391,11 +1423,25 @@ function copyImage(text: string): void {
       集群当前探测不到，以下标记「未探测」的组件状态可能不准确。
     </div>
 
+    <el-dialog v-model="gpuValidationOpen" title="GPU 计算测试" width="min(960px, 94vw)" append-to-body>
+      <GpuValidationPanel v-if="gpuValidationOpen" :cluster-id="clusterId" />
+    </el-dialog>
+
+    <el-dialog v-model="gpuDetailsOpen" title="GPU Operator · 集群预检与版本" width="min(900px, 94vw)" append-to-body>
+      <GpuOperatorPreflightPanel v-if="gpuRow && gpuDetailsOpen" :row="gpuRow" />
+    </el-dialog>
+
     <el-table v-loading="loading" :data="rows" size="small">
       <el-table-column label="组件" min-width="190">
         <template #default="{ row }">
           <span class="cc-name">{{ row.name }}</span>
           <code class="cc-code">{{ row.code }}</code>
+          <div v-if="canRefresh">
+            <el-button link type="primary" @click="emit('extensions', row.code)">关联资源</el-button>
+          </div>
+          <div v-if="row.code === 'gpu-operator'">
+            <el-button link type="primary" @click="gpuDetailsOpen = true">集群预检与版本</el-button>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="140">
@@ -1482,24 +1528,39 @@ function copyImage(text: string): void {
         <template #default="{ row }">
           <span v-for="f in row.features" :key="f" class="cc-feature">{{ featureLabel(f) }}</span>
           <!-- 缺组件给指引；安装按钮在右侧「操作」列 -->
-          <div v-if="row.state === 'NOT_INSTALLED' && row.features.length" class="cc-guide">
+          <template v-if="row.code === 'gpu-operator'">
+            <div class="cc-guide">Operator 来源 · {{ ownershipLabels[row.gpuPreflight?.operatorOwnership as keyof typeof ownershipLabels] ?? '未知' }}</div>
+            <div class="cc-guide">发现 {{ row.gpuPreflight?.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ row.gpuPreflight?.reportedGpuNodes ?? '未知' }} 个已上报</div>
+            <div v-if="gpuHelmBlock(row)" class="cc-guide">{{ gpuHelmBlock(row) }}</div>
+          </template>
+          <div v-else-if="row.code === 'calico' && row.calicoHostEndpoint" class="cc-guide"
+               :title="row.calicoHostEndpoint.reason || undefined">
+            HostEndpoint 自动创建 · {{ row.calicoHostEndpoint.enabled == null ? '状态未知' : row.calicoHostEndpoint.enabled ? '已开启' : '已关闭' }}
+          </div>
+          <div v-else-if="row.state === 'NOT_INSTALLED' && row.features.length" class="cc-guide">
             缺它 → {{ row.features.map(featureLabel).join(' / ') }} 不可用（安装需 cluster-admin）
           </div>
           <!-- ⚠️ detail 必须显示：Review Focus #4（"在平台已知的位置没有找到"）与 #5（"命中 2 个，取 X"）
                都只活在这个字段里。藏掉它们 = UI 变回「断言没装」/「静默挑一个」。 -->
-          <div v-if="showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
+          <div v-if="row.code !== 'gpu-operator' && showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
-          <template v-if="row.state === 'NOT_INSTALLED' && installable(row)">
+          <el-button v-if="canRecordGpuReuse(row)" link type="primary" :disabled="!canRefresh"
+                     :loading="props.applying === row.code"
+                     @click="emit('apply', { code: row.code, action: 'REUSE' })">沿用现有 GPU 组件</el-button>
+          <el-tooltip v-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
+            <span class="cc-readonly">暂不可安装或升级</span>
+          </el-tooltip>
+          <template v-else-if="row.state === 'NOT_INSTALLED' && installable(row)">
             <el-button link type="primary" :loading="props.applying === row.code"
                        @click="openInstall(row)">
               安装
             </el-button>
           </template>
           <template v-else-if="row.state === 'INSTALLED_HEALTHY' || row.state === 'INSTALLED_UNHEALTHY'">
-            <el-tooltip v-if="!operations[row.code]" content="该组件由外部安装，平台不接管" placement="top">
+            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : !operations[row.code]" content="当前组件由外部维护" placement="top">
               <span class="cc-readonly">只读</span>
             </el-tooltip>
             <template v-else>
@@ -1525,13 +1586,20 @@ function copyImage(text: string): void {
           <!-- UNKNOWN / 无 recipe：不给装 —— "不知道"不是"没有"；没有 recipe 就明确说"暂不支持" -->
           <span v-else-if="row.state === 'UNKNOWN'" class="cc-readonly">—</span>
           <span v-else class="cc-readonly">暂不支持</span>
+          <el-button v-if="row.code === 'cert-manager' && row.state !== 'NOT_INSTALLED' && canRefresh && perm.isAdmin && perm.has(pageCodes.clusterCertificate)"
+                     link type="primary" @click="router.push({ name: 'cluster-certificates', query: { clusterId } })">
+            证书管理
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
 
     <el-dialog v-model="applyDialog.visible" width="1280px" append-to-body
                :title="`${ACTION_LABEL[applyDialog.action]} ${applyDialog.name}`">
-      <div v-if="applyDialog.action === 'EDIT'" class="cc-upgrade-tip">
+      <div v-if="applyDialog.action === 'EDIT' && applyDialog.calico" class="cc-upgrade-tip">
+        保存时会重新应用 Calico 组件配置。Pod CIDR 和封装方式保持不变。
+      </div>
+      <div v-else-if="applyDialog.action === 'EDIT' && !editingGpu" class="cc-upgrade-tip">
         保存后会按当前 chart 版本重放一次 helm（幂等），并重新下发告警联动；没改的项沿用上次成功操作的值。
       </div>
       <div v-if="applyDialog.action === 'UPGRADE'" class="cc-form-row">
@@ -1548,6 +1616,11 @@ function copyImage(text: string): void {
           </el-radio-group>
         </div>
       </div>
+      <template v-if="editingGpu && gpuRow">
+        <div class="cc-section-title">安装条件自动预检</div>
+        <GpuOperatorPreflightPanel :row="gpuRow" :target-version="applyDialog.version"
+                                   :driver-enabled="applyDialog.values['driver.enabled']" />
+      </template>
       <!-- 组件字段：按后端下发的 group 分节，避免所有输入框平铺在一起 -->
       <template v-for="g in genericGroups" :key="g">
         <div class="cc-section-title">{{ g }}</div>
@@ -1630,15 +1703,16 @@ function copyImage(text: string): void {
                 端口数超过 {{ PORT_POOL_WARN }}：上线前核对 kube-proxy 规则同步耗时
               </div>
               <div class="cc-form-hint">
-                应用「对外暴露」从这里分配端口：每个端口都声明在网关 Service 上（nodePort = 端口），
-                访问地址 = 任一节点 IP:端口。不能与上面的端口表重叠；最多 {{ PORT_POOL_MAX }} 个；都留空 = 停用
+                应用「对外暴露」从池中分配端口，网关 Service 的 nodePort 与端口一致。HTTPS 使用统一域名，HTTP 和 TCP 使用节点 IP。
+                端口不能与上表重叠，最多 {{ PORT_POOL_MAX }} 个。留空停用端口池。
               </div>
             </div>
             <el-select v-else-if="f.type === 'select'" v-model="applyDialog.values[f.key]"
                        style="width: 260px">
               <el-option v-for="o in f.options ?? []" :key="o" :label="o" :value="o" />
             </el-select>
-            <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]" />
+            <el-switch v-else-if="f.type === 'boolean'" v-model="applyDialog.values[f.key]"
+                       :disabled="(editingGpu && f.key === 'nfd.enabled' && gpuRow?.gpuPreflight?.nfdOwnership === 'EXTERNAL')" />
             <el-input-number v-else-if="f.type === 'number'" v-model="applyDialog.values[f.key]" :min="0" />
             <div v-else-if="f.type === 'windowMiB'" class="cc-inline-unit">
               <el-input-number v-model="applyDialog.values[f.key]" :min="1" :max="2047" :step="1"
@@ -1662,6 +1736,7 @@ function copyImage(text: string): void {
             <el-input v-else-if="f.type === 'duration'" v-model="applyDialog.values[f.key]"
                       placeholder="如 30d / 12h（留空 = 不改动）" spellcheck="false" />
             <el-input v-else v-model="applyDialog.values[f.key]" />
+            <div v-if="editingGpu && gpuFieldHints[f.key]" class="cc-form-hint">{{ gpuFieldHints[f.key] }}</div>
             <div v-if="(f.type === 'size' || f.type === 'storageClass') && applyDialog.action === 'EDIT'"
                  class="cc-form-hint">
               存储类与容量不能在这里改：StatefulSet 的 volumeClaimTemplates 不可变；扩容需 StorageClass 支持并在集群侧操作 PVC
@@ -1669,27 +1744,43 @@ function copyImage(text: string): void {
             <div v-else-if="f.type === 'size'" class="cc-form-hint">容量带单位：50Gi / 500Mi / 1Ti</div>
           </div>
         </div>
+        <IstioHttpsFields v-if="applyDialog.visible && applyDialog.code === 'istio' && fieldsOf(g).some(f => f.type === 'portRange')"
+                          ref="istioHttpsFields" :current="applyDialog.istioHttpsCurrent" :options="applyDialog.gatewaySecretOptions" />
       </template>
-      <div v-if="applyDialog.showCalico" class="cc-section-title">网络（Calico）</div>
-      <div v-if="applyDialog.showCalico" class="cc-form-row">
+      <div v-if="applyDialog.calico" class="cc-section-title">网络（Calico）</div>
+      <div v-if="applyDialog.calico?.network" class="cc-form-row">
         <span class="cc-form-label">Pod CIDR</span>
         <div class="cc-form-control">
-          <el-input v-model="applyDialog.calico.podCidr"
+          <el-input v-model="applyDialog.calico.network.podCidr"
                     placeholder="192.168.0.0/16" spellcheck="false" />
           <div class="cc-form-hint">必须与集群现有 Pod CIDR 一致；写错会立即中断集群网络</div>
         </div>
       </div>
-      <div v-if="applyDialog.showCalico" class="cc-form-row">
+      <div v-if="applyDialog.calico?.network" class="cc-form-row">
         <span class="cc-form-label">封装方式</span>
         <div class="cc-form-control">
-          <el-select v-model="applyDialog.calico.encapsulation" style="width: 100%">
+          <el-select v-model="applyDialog.calico.network.encapsulation" style="width: 100%">
             <el-option v-for="e in ENCAPSULATIONS" :key="e.value" :label="e.label" :value="e.value" />
           </el-select>
-          <div v-if="encapsulationHint(applyDialog.calico.encapsulation)" class="cc-form-hint">
-            {{ encapsulationHint(applyDialog.calico.encapsulation) }}
+          <div v-if="encapsulationHint(applyDialog.calico.network.encapsulation)" class="cc-form-hint">
+            {{ encapsulationHint(applyDialog.calico.network.encapsulation) }}
           </div>
           <div class="cc-form-hint">
             决定跨节点 Pod 流量怎么走：选错 = 跨节点 Pod 不通，甚至整集群断网；只能在安装前定
+          </div>
+        </div>
+      </div>
+      <div v-if="applyDialog.calico" class="cc-form-row">
+        <span class="cc-form-label">自动创建 HostEndpoint</span>
+        <div class="cc-form-control">
+          <el-switch v-if="applyDialog.calico.enabled !== null" v-model="applyDialog.calico.enabled"
+                     aria-label="自动创建 HostEndpoint" :disabled="!!applyDialog.calico.readOnlyReason" />
+          <el-tag v-else type="info">状态未知</el-tag>
+          <div v-if="applyDialog.calico.readOnlyReason" class="cc-form-hint">{{ applyDialog.calico.readOnlyReason }}</div>
+          <div v-else-if="applyDialog.action !== 'INSTALL' && applyDialog.calico.initialEnabled && !applyDialog.calico.enabled"
+               class="cc-form-hint cc-form-warning">{{ DISABLE_HOST_ENDPOINT_WARNING }}</div>
+          <div v-else class="cc-form-hint">
+            为现有和新增节点自动创建 HostEndpoint，供主机网络策略限制 NodePort 等入口的访问。开启前请核对已有主机策略。
           </div>
         </div>
       </div>
@@ -1719,8 +1810,13 @@ function copyImage(text: string): void {
             <template v-if="applyDialog.showHarbor">
               Harbor 组件本身永远走官方（镜像不可能从自己拉）
             </template>
-            <template v-else-if="!applyDialog.imageMirroring">
-              该组件固定走官方：它必须在镜像仓库可用之前就能起来（CNI / 镜像仓库这类自举组件）
+            <template v-else-if="!applyDialog.imageMirroring">该组件固定使用官方镜像。</template>
+            <template v-else-if="editingGpu && applyDialog.imageSource === 'PLATFORM'">
+              请先同步 GPU Operator、CUDA 验收镜像和所选组件的镜像。由 Operator 部署驱动时，需按目标节点的操作系统同步驱动镜像。
+              未配置平台仓库时使用官方源。
+            </template>
+            <template v-else-if="editingGpu">
+              请确认节点能访问 <code>nvcr.io</code>、<code>docker.io</code>（CUDA 验收）<span v-if="applyDialog.values['nfd.enabled']"> 和 <code>registry.k8s.io</code></span>。
             </template>
             <template v-else>
               平台 Harbor 会把该组件用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>
@@ -2432,7 +2528,7 @@ function copyImage(text: string): void {
         </div>
       </template>
       <div v-if="!applyDialog.fields.length && !applyDialog.showWebhook && !applyDialog.showThanos
-                && !applyDialog.showThanosInstall && !applyDialog.showCalico
+                && !applyDialog.showThanosInstall && !applyDialog.calico
                 && !applyDialog.showTektonProfile && !applyDialog.showOtel && !applyDialog.showSeaweed
                 && applyDialog.action === 'INSTALL'"
            class="cc-upgrade-tip">
@@ -2440,7 +2536,8 @@ function copyImage(text: string): void {
       </div>
       <template #footer>
         <el-button @click="applyDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="confirmApply">确定</el-button>
+        <el-button type="primary" :disabled="!!gpuApplyBlock"
+                   @click="confirmApply">确定</el-button>
       </template>
     </el-dialog>
 
@@ -2449,8 +2546,8 @@ function copyImage(text: string): void {
                width="760px" append-to-body>
       <template v-if="operationDialog.op">
         <div class="cc-op-meta">
-          <span>动作：{{ operationDialog.op.action === 'INSTALL' ? '安装' : '升级' }}</span>
-          <span>chart 版本：{{ operationDialog.op.fromVersion || '—' }} → {{ operationDialog.op.toVersion || '—' }}</span>
+          <span>动作：{{ OP_LABEL[operationDialog.op.action] }}</span>
+          <span v-if="operationDialog.op.action !== 'REUSE'">chart 版本：{{ operationDialog.op.fromVersion || '—' }} → {{ operationDialog.op.toVersion || '—' }}</span>
           <span>结果：
             <el-tag size="small" :type="OP_STATUS[operationDialog.op.status].type">
               {{ OP_STATUS[operationDialog.op.status].label }}
@@ -2460,12 +2557,12 @@ function copyImage(text: string): void {
           <span>时间：{{ operationDialog.op.startedAt || '—' }} ~ {{ operationDialog.op.finishedAt || '未结束' }}</span>
         </div>
         <div v-if="operationDialog.op.message" class="cc-op-message">{{ operationDialog.op.message }}</div>
-        <div class="cc-op-log-head">
+        <div v-if="operationDialog.op.action !== 'REUSE'" class="cc-op-log-head">
           <span>helm 输出</span>
           <el-button size="small" link type="primary" :disabled="!operationDialog.op.logTail"
                      @click="copyLog">复制</el-button>
         </div>
-        <pre class="cc-op-log">{{ operationDialog.op.logTail || '（无输出）' }}</pre>
+        <pre v-if="operationDialog.op.action !== 'REUSE'" class="cc-op-log">{{ operationDialog.op.logTail || '（无输出）' }}</pre>
       </template>
       <template #footer>
         <el-button v-if="operationDialog.op && ['PENDING', 'RUNNING'].includes(operationDialog.op.status)"
@@ -2568,7 +2665,7 @@ function copyImage(text: string): void {
 .cc-port-range-inputs .el-input-number { width: 140px; }
 .cc-port-range-sep { color: var(--el-text-color-secondary); }
 .cc-port-range-count { color: var(--el-text-color-regular); font-size: 13px; }
-.cc-port-range-warn { color: var(--el-color-warning); }
+.cc-port-range-warn, .cc-form-warning { color: var(--el-color-warning); }
 .cc-port-row {
   display: grid;
   grid-template-columns: minmax(110px, 1fr) 70px 90px 90px 90px 110px 110px 140px auto;

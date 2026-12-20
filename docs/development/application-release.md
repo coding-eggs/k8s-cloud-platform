@@ -87,41 +87,71 @@ PRECHECK 后直接跳到 PRUNE，删掉台账 `platform_application_resource` �
 
 ### 1.5 对外暴露（NodePort / 网关端口）
 
-服务配置「基本」页签：有端口的服务可选「不暴露 / NodePort / 网关 HTTP / 网关 TCP」。
+在服务配置「基本 → 对外暴露」中，有端口的服务可选「不暴露」「NodePort」「网关 HTTP」「网关 HTTPS」或「网关 TCP」。
 
 - **NodePort**：端口固定在 30000-32767。留空则**保存时由平台挑一个空闲端口写进 desired**（`AppNodePortAllocator`），
   之后发布 / 回滚都不变——不交给 K8s 随机（本集群 nodePort 范围是 1-65535，随机会落到低端口或端口池段）。
   「空闲」= 集群所有 Service 已占用的 nodePort（k8s-server `GET /application/node-ports`）∪ 同集群其他应用服务已保存的
   nodePort；自己的线上 Service / 台账行不算。填了的端口被占就在保存时拒绝。读不到集群则保存失败，不猜。
   并发两次保存挑到同一端口的极小概率由发布时 K8s 报「端口已占用」兜底。desired 存 `expose: nodeport` + `nodePort`。
-- **网关 HTTP / TCP**（`expose: gateway-http | gateway-tcp`）：经 `istio-system/external-gateway` 转发，集群外用
-  「节点 IP:端口」访问。端口从 Istio 组件的「应用端口池」分配（默认 20000-20999），**不进 desired**，锁在分配表
-  `platform_ingress_port` 里：
-  - 保存时分配并锁定，一个服务一个端口；HTTP ↔ TCP 切换只改协议、端口不变；
-  - 渲染：Service 保持 ClusterIP，另生成 HTTPRoute / TCPRoute，`parentRefs` 指向命名空间 ListenerSet
-    `platform-ingress` 的 listener `p<端口>`；网关 HTTP 只支持 HTTP，HTTPS 服务选网关 TCP（TLS 透传）；
-  - PRECHECK：快照里网关方式的服务确保有端口（下线后重新上线、回滚到旧版本时重新分配），再把命名空间 ListenerSet
-    整份同步（同命名空间多个应用共用一个）；缺 ListenerSet CRD、没开端口池在这里就失败，不会下发半截；
-  - 释放：服务从未发布过时改回不暴露 / 删服务立即释放；**已上线的端口等发布成功后**（快照和期望配置都不再是网关方式）
-    才摘 listener、释放，否则线上入口会在发布前就断，发布失败时旧版本的路由也会失去 listener；下线、删除应用释放全部端口并同步 ListenerSet；
-  - 释放一律「先下发、后释放」：ListenerSet 同步失败时端口保持占用（listener 还在集群上）；
-    发布后 / 下线时同步失败只记日志、端口保留（下次成功发布再放 / 再上线复用）；删应用 / 删未上线服务时同步失败也释放（残留 listener 由该命名空间下次同步摘掉）；
-  - 保存时**不改**已有端口的协议（HTTP ↔ TCP），协议在发布 PRECHECK 按快照改，线上入口在发布前不受影响；
-  - 同一 (集群, 命名空间) 的 ListenerSet 同步用 MySQL `GET_LOCK` 串行（跨实例），等锁 30 秒；
-  - Istio 组件操作进行中（PENDING / RUNNING）时不分配网关端口（端口池可能正在缩）；
-  - 入口 Gateway 不存在时同步按「不支持」处理（PRECHECK 失败），不会下发挂不上的 ListenerSet；
-  - 释放后冷却 10 分钟才会分给别的服务；下线后再上线 / 改回网关方式时**优先拿回这个服务上次的端口**（不受冷却限制），
-    只有原端口已被别的服务占了才换；
-  - 一个命名空间最多 64 个网关端口（ListenerSet 上限），满了保存时就拒绝；
-  - 门禁：依赖 Istio 的 `routes` 旗标（没装不让开、已开可关）；
-  - 查看：「网络 → ListenerSet」只读页（租户视角看本命名空间，平台视角直接列集群全部命名空间），
-    `platform-ingress` 标「平台维护」，每条 listener 显示归属的应用 / 服务；分配表里没有的标「无归属（残留）」。
-  - 状态按**每条 listener** 的 Programmed / Conflicted 判，不看 ListenerSet 顶层 Programmed：顶层是父 Gateway 的
-    地址判定，Istio 1.31 会把 Gateway 的 `AddressNotUsable`（"port N not found for hostname"）抄给所有 ListenerSet。
-    成因（读 istiod 源码确认）：`ServiceIndex.instancesByPort` 只在 **Service 变化**时重建，EndpointSlice 的端点增量
-    不触发重建；端口池扩进 Service 时端点还没就绪，索引就缺这些端口，直到集群里**任意** Service 再变一次（或 istiod
-    重启）才恢复。此时各 listener 仍 Programmed=True、流量正常（2026-11-08 实测 20000 端口 200）。
-  - 应用详情页服务列表有「对外端口」列：网关端口（异常时带状态）/ 线上 NodePort（概览现读 Service，自动分配的也能看到）/ 仅集群内。
+- **网关 HTTP / HTTPS / TCP** 经 `istio-system/external-gateway` 转发。应用 Service 保持 ClusterIP，外部端口从 Istio 组件的应用端口池分配，默认范围为 20000–20999。每个服务独占一个端口，端口号保存在 `platform_ingress_port`，不写入 desired。
+
+| 对外暴露 | desired 中的 `expose` | `platform-ingress` 监听名 | 路由与后端 |
+|---|---|---|---|
+| 网关 HTTP | `gateway-http` | `p<端口>` | HTTPRoute 转发至 HTTP 服务 |
+| 网关 HTTPS | `gateway-https` | `p<端口>-https` | 网关终止 TLS，HTTPRoute 转发至 HTTP 服务 |
+| 网关 TCP | `gateway-tcp` | `p<端口>` | TCPRoute 转发 TCP 字节流，适合应用自行终止 TLS 的场景 |
+
+#### 配置网关 HTTPS
+
+**在「对外暴露」选择「网关 HTTPS」，保存并发布即可。** 所有网关 HTTPS 服务使用当前集群 Istio 组件配置的统一访问域名与证书。应用继续在原端口提供 HTTP 服务，无需填写域名、选择 Secret、挂载证书或新增 HTTPS 端口。
+
+- **集群首次启用**时，管理员在 Istio 安装或编辑表单的「对外入口（external-gateway）」下方设置[应用网关 HTTPS 证书](cert-manager.md#应用网关-https-的平台证书)。统一访问域名默认 `ackcp.cloud`，需解析到目标网关。可引用 `istio-system` 中已有的 TLS Secret，也可通过安全连接导入或更新组件专用的 `ackcp-cloud-tls`。非本机 HTTP 管理端请引用已有 Secret。
+- **应用服务**独占分配到的外部端口，可选填路径前缀，留空或填 `/` 时转发全部路径。以默认域名为例，订单服务在 8080 接收 HTTP，保存后分到 20003 端口，下列配置发布后可访问 `https://ackcp.cloud:20003/v1/orders`。
+
+```json
+{
+  "port": 8080,
+  "expose": "gateway-https",
+  "gatewayPathPrefix": "/v1/orders"
+}
+```
+
+仅网关 HTTPS 支持 `gatewayPathPrefix`。HTTPRoute 使用 `PathPrefix` 按路径段匹配，示例允许 `/v1/orders` 和 `/v1/orders/42`，不匹配 `/v1/orders-test`。后端收到完整原路径。敏感接口仍需身份认证和访问控制。
+
+> **共享域名的信任范围**。浏览器 Cookie 不按端口隔离。一个服务设置的会话 Cookie 可能随请求发给同一域名下另一个端口的服务。仅对同一信任范围内的服务使用此入口，不能依靠端口或路径前缀隔离互不信任的租户会话。详见 [RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5)。
+
+若 DNS 尚未生效，可替换示例中的域名、网关 IP 与端口，验证目标网关的证书和路由。
+
+```sh
+curl --resolve ackcp.cloud:20003:192.0.2.10 https://ackcp.cloud:20003/v1/orders/42
+```
+
+#### 保存、发布和回滚
+
+1. **保存**时锁定端口。新 HTTPS 草稿在分配表的 `protocol` 列使用 `HTTPS_R` 标记预留。同一命名空间的其他应用同步时会跳过该预留行，已有监听继续沿用原协议。
+2. **PRECHECK** 在命名空间锁内按快照补齐端口、更新协议，将 HTTPS 预留标记切换为 `HTTPS`，整份同步业务命名空间的 `platform-ingress`。校验或同步失败时回滚本次协议的数据库更新，已预留端口继续由原服务持有。
+3. **TLS** 在网关终止。k8s-server 将 HTTPS 监听的 `hostname` 设为集群统一访问域名，配置 `tls.mode=Terminate`，通过 `certificateRefs` 引用 `istio-system` 中选定的 Secret。k8s-server 在 `istio-system` 自动维护 ReferenceGrant，`from` 指向指定业务命名空间的 ListenerSet 类型，`to` 限定为该平台 Secret。平台不向业务命名空间复制私钥。该业务命名空间最后一个 HTTPS 监听移除后撤销对应授权，其他命名空间继续使用各自的授权。
+4. **ROUTE** 在工作负载就绪后下发 HTTPRoute。示例中 `parentRefs.sectionName` 指向 `p20003-https`，HTTPRoute 沿用路径匹配规则，域名限制由 HTTPS 监听执行，路由不再单独指定 `hostnames`。切换协议时沿用端口，HTTPS 与明文 HTTP 使用不同监听名，旧路由不会自动绑定到另一种协议。监听先于路由更新，切换时可能短暂中断。若预检成功而后续阶段失败，需修复后重新发布或回滚。
+5. **回滚**按目标快照恢复协议和路径前缀。HTTPS 始终使用目标集群当前的域名和平台证书，发布快照不保存证书内容或私钥。复制到其他集群后，目标集群也需完成首次配置。
+
+管理员修改 Istio 的域名或 Secret 名称后，平台自动按命名空间重新同步已有 HTTPS 服务的 ListenerSet 和 ReferenceGrant。应用端口、HTTPRoute 绑定和后端服务保持原状。切换域名前请安排 DNS 和调用方地址变更，保存后验证每个入口。
+
+#### 端口释放与状态
+
+- 从未发布的服务改回不暴露或删除时立即释放端口。**已上线的端口等发布成功后**，且快照与期望配置都不再需要网关时才释放。下线、删除应用时回收全部端口。
+- 发布或下线后先同步 ListenerSet，失败则保留端口供重试。删除应用或未上线服务时，即使同步失败也会释放端口，残留监听在命名空间下次同步时移除。
+- 同一集群、同一命名空间的 ListenerSet 同步用 MySQL `GET_LOCK` 跨实例串行执行，最长等待 30 秒。
+- 启用网关方式依赖 Istio 的 `routes` 旗标。Istio 组件操作进行中（PENDING / RUNNING）时暂停分配网关端口，入口 Gateway 或 ListenerSet CRD 缺失时 PRECHECK 失败。
+- 端口释放后冷却 10 分钟才分给别的服务。原服务重新上线时，只要端口仍在池内、已在网关 Service 上声明且仍归原服务，就能立即拿回。
+- 一个命名空间最多 64 个网关端口，含预留端口，达到上限后保存会被拒绝。
+- 在「网络 → ListenerSet」只读页查看各监听的归属，`platform-ingress` 标为「平台维护」，分配表中找不到的监听标为「无归属（残留）」。租户只看本命名空间，平台可看集群全部命名空间。
+- 逐条查看 listener 的 `Conflicted`、`ResolvedRefs`、`Accepted` 和 `Programmed`。HTTPS 需等待网关确认引用。ListenerSet 顶层 Programmed 反映父 Gateway 的
+  地址判定，Istio 1.31 会把 Gateway 的 `AddressNotUsable`（"port N not found for hostname"）抄给所有 ListenerSet。
+  成因（读 istiod 源码确认）：`ServiceIndex.instancesByPort` 只在 **Service 变化**时重建，EndpointSlice 的端点增量
+  不触发重建；端口池扩进 Service 时端点还没就绪，索引就缺这些端口，直到集群里**任意** Service 再变一次（或 istiod
+  重启）才恢复。此时各 listener 仍 Programmed=True、流量正常（2026-11-08 实测 20000 端口 200）。
+- 应用详情页服务列表有「对外端口」列：网关端口（异常时带状态）/ 线上 NodePort（概览现读 Service，自动分配的也能看到）/ 仅集群内。
 - 「不暴露」不存 `expose` / `nodePort`。
 - k8s-server 侧端点在 `/application/ingress-listenerset`、`/application/service-ports`（UPSTREAM 边界：调用方是租户的
   保存 / 发布，`/components/**` 要求平台侧身份会 403）。命名空间放行标签 `ingress.platform.coding/ports` 用独立
@@ -210,9 +240,10 @@ HTTP 且开了 header 时再加一条优先的 header 匹配规则直达 canary�
 | 全量 `/application/canary/promote` | `CANARY_PROMOTE` | = 灰度版本 desired，去掉灰度块 | 写成灰度版本 desired |
 | 回退 `/application/canary/abort` | `CANARY_ABORT` | = 线上 stable，去掉灰度块 | 与线上 stable 不同时写回 |
 
-前提：服务已上线、**应用线上设置为 L7 网格或服务网关暴露（HTTP / TCP）**（见下「内部灰度」）、无状态（`persistenceEnabled` 不为 true，
-与 chart 选 StatefulSet 同一判据）、应用没有进行中的执行；灰度版本的端口、暴露方式、服务类型、协议（HTTP / TCP）必须与 stable 一致；
-权重 0-100；header 只对 HTTP 服务。
+灰度要求服务已上线、无状态（`persistenceEnabled` 不为 true），且应用没有进行中的执行。**应用线上设置为 L7 网格或服务通过网关暴露（HTTP / HTTPS / TCP）**时才可灰度，具体见下文「内部灰度」。灰度版本的端口、暴露方式、服务类型、协议（HTTP / TCP）必须与 stable 一致。权重范围为 0–100，header 仅适用于 HTTP 后端。
+
+**网关 HTTPS 灰度**沿用 stable 的监听端口和路径前缀。修改前缀前需先结束灰度。网关终止 TLS 后按 HTTP 分流，权重规则与直达 canary 的 header 规则都受相同域名和路径前缀限制。例如前缀为 `/v1/orders` 时，请求 `/admin` 即使携带灰度请求头也不会通过这条路由。前缀只作用于入口路由，内部 waypoint 规则保持原有范围。
+
 live_release_no 只在执行成功时切换，所以失败的操作不改变「是否在灰度」：全量失败后可以回退，回退会把台账一并写回 stable。
 
 **ROUTE 阶段**：`PRECHECK → RENDER → CONFLICT → APPLY → HEALTH → ROUTE → PRUNE → DONE`。APPLY 跳过
@@ -238,7 +269,7 @@ live_release_no 只在执行成功时切换，所以失败的操作不改变「�
 - 网格路由：L7 时灰度中的服务多一条 GAMMA 路由 `<slug>-<key>-mesh`（HTTP 服务 HTTPRoute，TCP 服务 TCPRoute），
   parentRef 是 stable Service 本身（`group: ""`、`kind: Service`、`port`），后端权重 / header 规则与网关路由同一份。
   k8s-server 只认通用参数 `meshRoute` / `protocol`，不知道「灰度」。没在灰度的服务不渲染、调用路径不变。
-- 协议：`expose=gateway-tcp` → TCP；否则 `probeType=tcp` → TCP；否则 HTTP。TCP 服务的 Service 端口名（及 ServiceMonitor 端口）
+- 网关 HTTPS 的后端协议固定为 HTTP，网关 TCP 的后端协议为 TCP。其他方式按探针区分，`probeType=tcp` 时用 TCP，默认 HTTP。TCP 服务的 Service 端口名（及 ServiceMonitor 端口）
   为 `tcp`（chart `expose.portName`），`targetPort` 仍是 `http`。
 - `external`（「外部流量参与灰度」，默认 true）：只在 L7 且网关暴露时可关；关掉后网关路由不带 canary 后端，网关流量全进 stable。
   非 L7 时传 false 报错；没有网关暴露时存 false。旧灰度块没有这个字段按 true 读。**一个权重**同时管内部与外部。
@@ -351,17 +382,13 @@ key 不能以它结尾。
    （命名空间分配时下发；渲染时不再注入）。没挂的命名空间发布会卡在拉镜像。
 7. **重新登录**：权限行有新增，旧会话拿不到新码。
 
-**网关端口暴露（§1.5）**：
-1. 重放 **V2026_11_08_1**（`platform_ingress_port` 表；新 mapper 读它，不重放保存网关方式直接 SQL 报错）。
-   若重放过 11-08 早先的版本（没有 `active_service` 生成列 / `uk_ingress_active_service`）：表里没有数据，`DROP TABLE` 后重放。
-2. 重建 k8s-server → platform-api → platform-web，**k8s-server 先部署**（新 platform-api 调的
-   `/application/ingress-listenerset` 等端点旧 k8s-server 没有；旧 k8s-server 的 HEALTH 也不认 HTTPRoute / TCPRoute）。
-3. 到 Istio 组件「编辑」里确认「应用端口池」范围并**保存一次**：生成网关 Service 的 `pool-<端口>` 端口（nodePort = 端口）
-   和 Gateway 的 `allowedListeners`。不保存则集群没有端口池，网关方式保存时报「集群未启用应用端口池」。
-   保存前检查现有 NodePort Service 没有落在池段里（本集群 nodePort 范围是 1-65535，未固定的 NodePort 会随机分配）。
-4. 租户 RBAC 模板不需要 `listenersets` 写权限（ListenerSet 由平台用集群管理员身份下发）。
-5. ListenerSet 只读页：重放 **V2026_11_08_2**（权限行 + 租户模板加 `listenersets` 的 get/list/watch），
-   然后在 RBAC 模板页点一次「重下发全部模板」，否则租户打开页面会被 K8s 403。
+**网关端口暴露及 HTTPS 升级步骤（§1.5）**
+
+1. **本次 HTTPS 功能无需执行 SQL。** 复用现有 `platform_ingress_port.protocol` 列。连同 platform-common、platform-data 依赖重新构建后，按 k8s-server → platform-api → platform-web 顺序部署。待新版本全部就绪再启用网关 HTTPS。
+2. 在 Istio 组件中核对[应用端口池](../../k8s-server/src/main/resources/charts/components/istio-gateway/README.md)。已启用端口池的集群沿用现有配置。首次启用时确认没有占用池段的 NodePort，再保存组件配置，生成网关 Service 的 `pool-<端口>` 端口及 Gateway 的 `allowedListeners`。检查集群已安装 ListenerSet 与 ReferenceGrant CRD。
+3. 按[证书管理](cert-manager.md)准备好平台证书和 DNS。网关静态端口表无需逐个添加应用监听。ListenerSet 和 ReferenceGrant 由平台维护，租户无需写权限。使用只读页时确认租户模板包含 `listenersets` 的 get/list/watch，旧模板缺少权限时更新并重新下发。
+
+旧环境可按历史版本号核对端口表（`V2026_11_08_1`）及 ListenerSet 只读页权限和租户模板（`V2026_11_08_2`）。
 
 **HPA / 可观测 / 服务网格（§1.7）**：先重放 **V2026_11_07_1**（`platform_application` 加 `settings_json` / `settings_version`
 两列 + `/application/settings/update` 权限行，绑 admin / tenant_admin；新 mapper 读这两列，不重放直接 SQL 报错），
@@ -426,7 +453,11 @@ key 不能以它结尾。
 网关端口暴露（§1.5）：
 
 - [ ] 网关 HTTP：`curl http://节点IP:端口` 通；网关 TCP（如 MySQL / TLS 服务）`节点IP:端口` 通；概览显示「已生效」。
-- [ ] HTTP 与 TCP 互相切换并发布：端口不变，路由类型（HTTPRoute / TCPRoute）与 listener 协议正确。
+- [ ] 仅保存网关 HTTPS 后，发布同空间另一应用，预留端口仍未出现在 ListenerSet 中。发布本应用后检查 `p<端口>-https`、`ResolvedRefs`、HTTPRoute 和原 HTTP 后端，按 §1.5 验证访问。
+- [ ] 同一命名空间两个 HTTPS 服务均可通过统一访问域名的不同端口访问。移除一个仍保留对应 ReferenceGrant，移除最后一个后授权撤销，平台证书和其他命名空间的入口不受影响。
+- [ ] 更改 Istio 组件的统一访问域名或 Secret 名称后，已有 HTTPS 服务所在的各命名空间自动同步监听和授权。复核监听域名、证书引用、端口和路径，确认实际握手返回预期证书。
+- [ ] 更改 HTTPS 路径前缀后仅保存，线上入口不变。发布后新前缀生效，回滚后旧前缀恢复。
+- [ ] HTTP、HTTPS 和 TCP 切换时端口不变，路由类型（HTTPRoute / TCPRoute）与 listener 协议正确。HTTPS 切回 HTTP 后旧路由没有附着到明文监听。
 - [ ] 同一命名空间两个应用各有网关服务：ListenerSet 里两条 listener 都在；其中一个下线后另一个不受影响。
 - [ ] 下线：本应用端口释放；命名空间里没有别的网关服务时 ListenerSet 删除、命名空间标签 `ingress.platform.coding/ports` 去掉。
 - [ ] 下线后再发布：重新分到端口并可访问（端口可能变化）。
@@ -457,6 +488,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 
 入口灰度（§1.8）：
 
+- [ ] 为网关 HTTPS 设置路径前缀并开启灰度，验证前缀下请求按权重或 header 命中，前缀外的路径即使带灰度 header 也不会通过该路由。
 - [ ] 网关按权重分流，含 0 和 100 两个边界；HTTP 带 `x-canary: true` 的请求总进 canary（header 规则优先于权重）。
 - [ ] 开始灰度时 canary 镜像不存在：执行停在 HEALTH 失败，canary 收不到任何流量（ROUTE 没执行）；之后可直接「回退」。
 - [ ] 全量期间持续请求不中断，没有 5xx 尖峰。
@@ -486,7 +518,7 @@ HPA / 可观测 / 服务网格（§1.7）：
   资源与命令、调度（nodeSelector / 亲和 / 容忍）与挂载（卷 + 挂载点）（开始时另有副本数），
   探针、HPA、可观测、持久化等沿用 stable（接口本身接受完整 desired）。
 
-- 对外域名、入口灰度不在本次范围（网关端口第二期）；网关 HTTP 不终止 TLS（HTTPS 服务用网关 TCP 透传）。
+- 网关 HTTPS 使用本集群 Istio 组件配置的域名，一个服务一个端口。管理员维护证书与 DNS，应用不能覆盖域名或 Secret，启用后不会自动设置 HTTP 到 HTTPS 的重定向。
 - 缩小端口池的拦截只看分配表里的 ACTIVE 行，不看集群上残留的 listener。
 - 依赖新建不支持 Milvus，以及 ES Kibana/TLS/IK、Redis 分片副本等高级参数：先去中间件商店建，再绑定。
 - ES 初始化的 `initPath` 可调该实例的任意 ES API（只作用于自己的实例，暂不收紧）；集群内 TLS 用 `curl -k`。

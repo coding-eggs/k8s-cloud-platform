@@ -30,6 +30,7 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         if (pod == null) return null;
         PodDTO dto = new PodDTO();
         if (pod.getMetadata() != null) {
+            dto.setUid(pod.getMetadata().getUid());
             dto.setName(pod.getMetadata().getName());
             dto.setNamespace(pod.getMetadata().getNamespace());
             dto.setLabels(pod.getMetadata().getLabels());

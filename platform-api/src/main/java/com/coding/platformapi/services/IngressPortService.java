@@ -27,7 +27,7 @@ import java.util.Set;
  * <ul>
  *   <li>只分配<b>网关 Service 上已声明</b>的端口：用了未声明的端口，整个 Gateway 会变成
  *       {@code Programmed=False / AddressNotUsable}（2026-11-08 实测）；</li>
- *   <li>一个服务一个端口，分配后锁定：重复保存返回原端口，换协议只改协议；</li>
+ *   <li>一个服务一个端口，分配后锁定：重复保存返回原端口，发布时更新协议；</li>
  *   <li>释放后冷却 10 分钟才复用，避免客户端还连着旧服务；</li>
  *   <li>并发靠 {@code (cluster_id, port)} 唯一键兜底：撞了换下一个端口，最多 3 次。</li>
  * </ul>
@@ -37,6 +37,9 @@ public class IngressPortService {
 
     public static final String GATEWAY_NAMESPACE = "istio-system";
     public static final String GATEWAY_SERVICE = "external-gateway";
+    /** 仅用于端口池的 HTTPS 草稿标记，发布前不下发到 ListenerSet。 */
+    public static final String HTTPS_RESERVED = "HTTPS_R";
+
     static final Duration COOLDOWN = Duration.ofMinutes(10);
     private static final int MAX_ATTEMPTS = 3;
     /** 一个 ListenerSet 最多 64 条 listener（Gateway API 上限） */
@@ -86,22 +89,25 @@ public class IngressPortService {
         return last == null ? null : IngressPortPool.fromSnapshot(last.getValuesSnapshot());
     }
 
-    /** 发布 PRECHECK 用：确保有端口，协议以快照为准（已有端口换协议只改协议） */
+    /** 发布 PRECHECK 用：协议以快照为准，切换协议不换端口。 */
     public int allocate(String clusterId, String namespace, String appId, String serviceKey,
                         String protocol, PortRange pool) {
-        PlatformIngressPort mine = mapper.selectActiveByService(appId, serviceKey);
-        if (mine != null) {
-            if (!protocol.equals(mine.getProtocol())) {
-                mapper.updateProtocol(mine.getId(), protocol, Date.from(clock.instant()));
+        validateProtocol(protocol);
+        Claim claim = claim(clusterId, namespace, PlatformIngressPort.OWNER_APP, appId, serviceKey, protocol, pool);
+        PlatformIngressPort held = claim.row();
+        // 含并发保存先锁定了端口的情形：按发布快照激活预留端口。
+        if (!claim.created() && !protocol.equals(held.getProtocol())) {
+            held.setProtocol(protocol);
+            held.setUpdatedAt(Date.from(clock.instant()));
+            if (mapper.updateProtocol(held) == 0) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "网关端口归属已变化，请重试发布");
             }
-            return mine.getPort();
         }
-        return claim(clusterId, namespace, PlatformIngressPort.OWNER_APP, appId, serviceKey, protocol, pool).port();
+        return held.getPort();
     }
 
     /**
-     * 保存时用：锁定端口但<b>不改已有端口的协议</b> —— 已上线的 HTTP 路由还挂在 listener 上，
-     * 保存时就改协议，任何一次同命名空间的同步都会让线上入口在发布前断掉（终审 I1）。
+     * 保存只锁定端口，不改线上协议。新 HTTPS 草稿仅预留端口，避免其他服务同步时提前下发。
      *
      * @return true = 这次新分配的（保存失败时调用方要把它放掉）；false = 原本就有 / 并发请求先分到了
      */
@@ -110,23 +116,40 @@ public class IngressPortService {
         return lock(clusterId, namespace, PlatformIngressPort.OWNER_APP, appId, serviceKey, protocol, pool);
     }
 
-    /**
-     * 同 {@link #lock(String, String, String, String, String, PortRange)}，带归属类型：中间件端点
-     * （{@code ownerId}=实例 id、{@code key}=端点 key、{@code ownerKind}=MIDDLEWARE）也从同一个池里分。
-     */
+    /** 中间件端点也从同一个池里分配。 */
     public boolean lock(String clusterId, String namespace, String ownerKind, String ownerId, String key,
                         String protocol, PortRange pool) {
-        if (mapper.selectActiveByService(ownerId, key) != null) {
-            return false;
-        }
-        return claim(clusterId, namespace, ownerKind, ownerId, key, protocol, pool).created();
+        validateProtocol(protocol);
+        String reserved = "HTTPS".equals(protocol) ? HTTPS_RESERVED : protocol;
+        return claim(clusterId, namespace, ownerKind, ownerId, key, reserved, pool).created();
     }
 
-    private record Claim(int port, boolean created) {
+    private static void validateProtocol(String protocol) {
+        if (!"HTTP".equals(protocol) && !"HTTPS".equals(protocol) && !"TCP".equals(protocol)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "网关监听协议必须为 HTTP、HTTPS 或 TCP");
+        }
+    }
+
+    private record Claim(PlatformIngressPort row, boolean created) {
+    }
+
+    private Claim existingClaim(String clusterId, String namespace, String appId, String key) {
+        PlatformIngressPort held = mapper.selectActiveByService(appId, key);
+        if (held == null) {
+            return null;
+        }
+        if (!clusterId.equals(held.getClusterId()) || !namespace.equals(held.getNamespace())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "网关端口与应用所在集群或命名空间不一致");
+        }
+        return new Claim(held, false);
     }
 
     private Claim claim(String clusterId, String namespace, String ownerKind, String appId, String serviceKey,
                         String protocol, PortRange pool) {
+        Claim held = existingClaim(clusterId, namespace, appId, serviceKey);
+        if (held != null) {
+            return held;
+        }
         Date now = Date.from(clock.instant());
         List<PlatformIngressPort> inNamespace = mapper.selectActiveByNamespace(clusterId, namespace);
         if (inNamespace != null && inNamespace.size() >= MAX_LISTENERS_PER_NAMESPACE) {
@@ -179,19 +202,19 @@ public class IngressPortService {
             try {
                 if (existing == null) {
                     mapper.insert(rec);
-                    return new Claim(candidate, true);
+                    return new Claim(rec, true);
                 }
                 rec.setId(existing.getId());
                 rec.setCooldownCutoff(Date.from(cutoff));
                 if (mapper.reactivate(rec) > 0) {
-                    return new Claim(candidate, true);
+                    return new Claim(rec, true);
                 }
             } catch (DuplicateKeyException e) {
                 // 两种撞法：同一服务的并发请求先分到了（(app_id, service_key) ACTIVE 唯一）→ 用它的；
                 // 别的服务抢了这个端口（(cluster_id, port) 唯一）→ 换下一个
-                PlatformIngressPort winner = mapper.selectActiveByService(appId, serviceKey);
+                Claim winner = existingClaim(clusterId, namespace, appId, serviceKey);
                 if (winner != null) {
-                    return new Claim(winner.getPort(), false);
+                    return winner;
                 }
             }
         }
@@ -216,6 +239,8 @@ public class IngressPortService {
         }
         PlatformIngressPort rec = new PlatformIngressPort();
         rec.setId(last.getId());
+        rec.setClusterId(last.getClusterId());
+        rec.setPort(last.getPort());
         rec.setNamespace(namespace);
         rec.setAppId(appId);
         rec.setServiceKey(serviceKey);
@@ -225,10 +250,9 @@ public class IngressPortService {
         // released_at < now+1s 恒成立：跳过冷却，但仍要求行还是 RELEASED（并发被抢走则走常规分配）
         rec.setCooldownCutoff(Date.from(clock.instant().plusSeconds(1)));
         try {
-            return mapper.reactivate(rec) > 0 ? new Claim(last.getPort(), true) : null;
+            return mapper.reactivate(rec) > 0 ? new Claim(rec, true) : null;
         } catch (DuplicateKeyException e) {
-            PlatformIngressPort winner = mapper.selectActiveByService(appId, serviceKey);
-            return winner == null ? null : new Claim(winner.getPort(), false);
+            return existingClaim(last.getClusterId(), namespace, appId, serviceKey);
         }
     }
 
@@ -257,6 +281,14 @@ public class IngressPortService {
 
     public List<PlatformIngressPort> activeOfApp(String appId) {
         return mapper.selectActiveByApp(appId);
+    }
+
+    /** Istio 组件切换域名或证书时，只重新同步已有 HTTPS 监听的命名空间。 */
+    public List<String> httpsNamespaces(String clusterId) {
+        return mapper.selectByCluster(clusterId).stream()
+                .filter(r -> PlatformIngressPort.ACTIVE.equals(r.getStatus()) && "HTTPS".equals(r.getProtocol()))
+                .map(PlatformIngressPort::getNamespace)
+                .distinct().sorted().toList();
     }
 
     /** 落在 keep 之外、仍在使用的端口（缩小端口池时拦截用） */

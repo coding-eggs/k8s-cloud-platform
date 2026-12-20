@@ -9,6 +9,8 @@ import com.coding.common.models.app.AppStatusResultDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
@@ -95,7 +97,8 @@ class AppReleaseServiceTest {
         componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
-                mock(IngressPortService.class), mock(IngressListenerSync.class));
+                mock(IngressPortService.class), mock(IngressListenerSync.class),
+                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)));
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
@@ -368,6 +371,26 @@ class AppReleaseServiceTest {
         });
         live(3, online);
         return new Batch(run, targets, repositories, rows, images);
+    }
+
+    @Test
+    void automaticDeploymentRechecksSchedulingEvenWhenOnlyTheImageChanges() {
+        var batch = fiveServices();
+        var online = new LinkedHashMap<String, Map<String, Object>>();
+        for (var row : batch.rows()) {
+            var desired = AppSnapshot.parseMap(row.getDesiredJson());
+            if ("svc-2".equals(row.getServiceKey())) {
+                desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "")));
+                row.setDesiredJson(JSON.writeValueAsString(desired));
+            }
+            online.put(row.getServiceKey(), desired);
+        }
+        live(3, online);
+        assertThatThrownBy(() -> K8sServerGateway.runAs("Bearer delegated", () ->
+                service.createAutomatic("app1", "alice", "t1", batch.targets(),
+                        new AppReleaseService.AutomaticRelease(3, null, id -> {}))))
+                .hasMessageContaining("svc-2").hasMessageContaining("控制面");
+        verify(executions, never()).insert(any());
     }
 
     @Test
@@ -852,6 +875,48 @@ class AppReleaseServiceTest {
     }
 
     @Test
+    void overviewShowsOnlyReleasedHttpsAddressAndPath() {
+        var d = svc("1");
+        d.put("expose", "gateway-https");
+        d.put("gatewayPathPrefix", "/published");
+        var held = new com.coding.data.models.system.PlatformIngressPort();
+        held.setServiceKey("api");
+        held.setPort(20003);
+        held.setProtocol(IngressPortService.HTTPS_RESERVED);
+        when(ingressPorts.activeOfApp("app1")).thenReturn(List.of(held));
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false)));
+        var reserved = service.overview("app1", "t1").services().get(0).ingress();
+        assertThat(reserved.protocol()).isEqualTo("HTTPS");
+        assertThat(reserved.reason()).isEqualTo("PendingRelease");
+        assertThat(reserved.hostname()).isNull();
+        live(1, Map.of("api", d));
+        held.setProtocol("HTTPS");
+        d.put("gatewayPathPrefix", "/draft");
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false)));
+        var ingress = service.overview("app1", "t1").services().get(0).ingress();
+        assertThat(ingress.hostname()).isNull();
+        assertThat(ingress.pathPrefix()).isEqualTo("/published");
+        var status = new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO();
+        var listener = new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO.Listener();
+        listener.setName("p20003-https");
+        listener.setProtocol("HTTPS");
+        listener.setPort(20003);
+        listener.setTlsSecret("my-tls");
+        listener.setHostname("custom.example.org");
+        listener.setProgrammed(true);
+        status.setListeners(List.of(listener));
+        when(client.ingressListenerSetStatus(any(), any(), eq("platform-ingress"))).thenReturn(status);
+        assertThat(service.overview("app1", "t1").services().get(0).ingress().programmed()).isTrue();
+        assertThat(service.overview("app1", "t1").services().get(0).ingress().hostname()).isEqualTo("custom.example.org");
+        listener.setTlsSecret(null);
+        var drift = service.overview("app1", "t1").services().get(0).ingress();
+        assertThat(drift.programmed()).isFalse();
+        assertThat(drift.reason()).isEqualTo("ListenerMismatch");
+        listener.setProgrammed(false);
+        assertThat(service.overview("app1", "t1").services().get(0).ingress().hostname()).isNull();
+    }
+
+    @Test
     void overviewShowsIngressStatus() {
         Map<String, Object> d = svc("1");
         d.put("expose", "gateway-tcp");
@@ -1138,6 +1203,24 @@ class AppReleaseServiceTest {
         ArgumentCaptor<PlatformAppRelease> cap = ArgumentCaptor.forClass(PlatformAppRelease.class);
         verify(releases).insert(cap.capture());
         return cap.getValue();
+    }
+
+    @Test
+    void releaseAndRollbackRejectSnapshotsAfterTheClusterStopsAllowingControlPlaneTolerations() {
+        var restricted = svc("1");
+        restricted.put("tolerations", List.of(Map.of("operator", "Exists")));
+        live(3, Map.of("api", svc("2")));
+        history(1, "DEPLOYED", Map.of("api", restricted), List.of());
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", restricted, false)));
+        when(releases.selectMaxNo("app1")).thenReturn(3);
+        assertThat(service.preview("app1", List.of("api"), Map.of(), "t1").problems())
+                .anyMatch(message -> message.contains("控制面"));
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
+                .hasMessageContaining("控制面");
+        assertThatThrownBy(() -> service.rollback("app1", 1, null, "bob", "t1"))
+                .hasMessageContaining("控制面");
+        verify(releases, never()).insert(any());
+        verify(services, never()).updateWithVersion(any());
     }
 
     @Test

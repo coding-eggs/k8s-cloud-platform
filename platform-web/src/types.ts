@@ -51,6 +51,8 @@ export interface K8sCluster {
   capability?: string | null
   /** 集群画像（S3.6）：MANAGEMENT=平台自身所在集群；BUSINESS=业务集群 */
   clusterRole?: 'MANAGEMENT' | 'BUSINESS' | null
+  /** 由平台配置，未设置时禁止租户调度到控制面。 */
+  allowTenantControlPlaneScheduling?: boolean | null
 }
 
 /**
@@ -74,6 +76,7 @@ export interface K8sClusterOption {
  * 不能把 null 当 0 渲染 —— 「一个异常 Pod 都没有」与「不知道有没有」是相反结论。
  */
 export interface K8sClusterOverview {
+  serverVersion?: string | null
   nodeSummary?: K8sNodeSummary | null
   /** 需要关注的节点：未 Ready **或** 有 pressure（不是字面上的 notReady 列表） */
   unhealthyNodes?: K8sNodeHealth[] | null
@@ -212,6 +215,138 @@ export interface K8sNamespaceSnapshot {
   unhealthyWorkloads: K8sUnhealthyWorkload[]
   /** 采样时刻：epoch 毫秒 */
   sampledAt: number
+}
+
+export interface ExtensionSource {
+  releaseName?: string
+  releaseNamespace?: string
+  managedBy?: string
+  component?: string
+  controller?: string
+  controllerGroup?: string
+}
+
+export interface ClusterCrd extends ExtensionSource {
+  serviceSource?: ExtensionSource
+  name: string
+  group: string
+  kind: string
+  scope: 'Namespaced' | 'Cluster'
+  servedVersions: string[]
+  storageVersion?: string
+  storedVersions: string[]
+  state: 'PENDING' | 'ESTABLISHED' | 'CONFLICT' | 'TERMINATING'
+  reason?: string
+  createdAt?: string
+  owner?: string
+  conversionTarget?: string
+  conversionStatus?: AdmissionWebhook['status']
+}
+
+export interface CrdInstance {
+  name: string
+  namespace?: string
+  createdAt?: string
+  owner?: string
+}
+
+export interface CrdInstancePage {
+  items: CrdInstance[]
+  continueToken?: string
+  remaining?: number
+}
+
+export type NativeKind = 'ValidatingAdmissionPolicy' | 'ValidatingAdmissionPolicyBinding'
+interface NativeMatch {
+  namespaceSelector?: { matchLabels?: Record<string, string> }
+  resourceRules?: {
+    resources?: string[]
+    operations?: string[]
+    apiGroups?: string[]
+    apiVersions?: string[]
+    scope?: string
+  }[]
+}
+export interface NativeSpec extends Record<string, unknown> {
+  policyName?: string
+  validationActions?: string[]
+  failurePolicy?: string
+  validations?: { expression: string; message?: string }[]
+  matchConstraints?: NativeMatch
+  matchResources?: NativeMatch
+}
+export interface NativeEntry {
+  kind: NativeKind
+  name: string
+  uid: string
+  resourceVersion: string
+  managedBy?: string
+  spec: NativeSpec
+  warnings: string[]
+  pending: boolean
+}
+export interface NativeInventory {
+  supported: boolean
+  policies: NativeEntry[]
+  bindings: NativeEntry[]
+}
+export interface NativeChange {
+  clusterId: string
+  kind: NativeKind
+  name: string
+  action: 'CREATE' | 'UPDATE' | 'DELETE'
+  uid?: string
+  resourceVersion?: string
+  spec?: NativeSpec
+  confirmation?: string
+  previewId?: string
+}
+export interface NativePreview {
+  yaml: string
+  bindings: string[]
+  deny: boolean
+  previewId: string
+}
+
+export type WebhookTarget = Pick<AdmissionWebhook, 'type' | 'configuration' | 'name' | 'uid' | 'resourceVersion'> & { clusterId: string }
+export interface WebhookChange extends WebhookTarget {
+  action: 'UPDATE' | 'PAUSE' | 'RESUME' | 'CLEANUP'
+  failurePolicy?: AdmissionWebhook['failurePolicy']
+  timeoutSeconds?: number
+  confirmation: string
+}
+export interface WebhookPreview {
+  yaml: string
+  namespaces?: string[] | null
+  clusterScope: boolean
+  hookCount: number
+}
+
+export interface AdmissionWebhook extends ExtensionSource {
+  serviceSource?: ExtensionSource
+  uid: string
+  resourceVersion: string
+  paused: boolean
+  type: 'Validating' | 'Mutating'
+  configuration: string
+  name: string
+  createdAt?: string
+  owner?: string
+  target: string
+  status: 'READY_ENDPOINT' | 'MISSING_SERVICE' | 'MISSING_PORT' | 'NO_ENDPOINT' | 'UNKNOWN' | 'URL' | 'EXTERNAL_NAME'
+  failurePolicy: 'Fail' | 'Ignore'
+  timeoutSeconds: number
+  matchPolicy: string
+  namespaceSelector?: string
+  objectSelector?: string
+  conditions: string[]
+  rules: {
+    operations: string[]
+    apiGroups: string[]
+    apiVersions: string[]
+    resources: string[]
+    scope: string
+  }[]
 }
 
 /** 明细行（后端 NamespaceStatEntry）= 命名空间切片 + 所属集群 + 配额三档状态 */
@@ -533,6 +668,7 @@ export interface K8sConfigMap {
 
 /** Secret（data 为明文，后端已从 base64 解码） */
 export interface K8sSecret {
+  annotations?: Record<string, string> | null
   name: string
   namespace: string
   labels?: Record<string, string> | null
@@ -748,6 +884,8 @@ export interface PodContainerDetail {
 
 /** Pod（只读：由工作负载控制器管理） */
 export interface K8sPod {
+  uid?: string
+  resourceClaims?: PodResourceClaim[] | null
   name: string
   namespace: string
   labels?: Record<string, string> | null
@@ -772,6 +910,7 @@ export interface K8sWorkloadPort {
 
 /** 工作负载（kind = deployment/statefulset/daemonset，一个 DTO 三种 kind） */
 export interface K8sWorkload {
+  terminatingReplicas?: number | null
   kind: string
   name: string
   namespace: string
@@ -1096,7 +1235,60 @@ export interface K8sComponentRelease {
   primary: boolean
 }
 
+export type GpuComponentOwnership = 'ABSENT' | 'PLATFORM' | 'EXTERNAL' | 'UNKNOWN'
+
+export type GpuCdiSupport = 'ALWAYS_ENABLED' | 'DEFAULT_ENABLED' | 'DEFAULT_DISABLED' | 'UNSUPPORTED' | 'UNKNOWN'
+
+export interface GpuOperatorPreflight {
+  draAvailable: boolean
+  apiServerDraExtendedResource?: boolean | null
+  kubeletDraExtendedResource?: Record<string, boolean>
+  privilegedPodCheck?: 'PASSED' | 'DENIED' | 'UNKNOWN' | 'PENDING'
+  allocationConflict: boolean
+  kubernetesVersion?: string
+  operatorOwnership: GpuComponentOwnership
+  releaseOwnership: GpuComponentOwnership
+  nfdOwnership: GpuComponentOwnership
+  controllers: {
+    namespace: string
+    name: string
+    image?: string | null
+    version?: string | null
+    ready?: boolean | null
+    readyReplicas?: number | null
+    desiredReplicas?: number | null
+    ownership: GpuComponentOwnership
+  }[]
+  nfdWorkloads: string[]
+  standalonePlugins: string[]
+  pluginState: 'ABSENT' | 'EXTERNAL' | 'UNKNOWN'
+  discoveredGpuNodes: number | null
+  reportedGpuNodes: number | null
+  nodes: {
+    name: string
+    os?: string | null
+    osImage?: string | null
+    kernelVersion?: string | null
+    runtime?: string | null
+    cdiSupport?: GpuCdiSupport
+    discovery?: string | null
+    product?: string | null
+    resourceKeys: string[]
+    driver?: GpuOwner | null
+    toolkit?: GpuOwner | null
+    skipDriver?: boolean | null
+    wslGpuHint?: boolean | null
+  }[]
+  namespacePolicy: 'PRIVILEGED' | 'BASELINE' | 'RESTRICTED' | 'UNLABELED' | 'ABSENT' | 'UNKNOWN'
+  prerequisitesAccess: 'ALLOWED' | 'DENIED' | 'UNKNOWN'
+  missingPermissions: string[]
+  unknownScopes: string[]
+}
+
 export interface K8sComponentStatus {
+  extensionGroups?: string[]
+  gpuPreflight?: GpuOperatorPreflight | null
+  gpuBlockReason?: string | null
   code: string
   name: string
   state: K8sComponentState
@@ -1136,6 +1328,13 @@ export interface K8sComponentStatus {
   thanosInstallCurrent?: K8sThanosInstall | null
   /** 安装时是否要填 Calico 的 Pod CIDR / 封装方式 */
   calicoNetwork?: boolean
+  /** 当前集群的 HostEndpoint 自动创建设置。缺少实况时，已安装组件不推断开关值。 */
+  calicoHostEndpoint?: {
+    enabled?: boolean | null
+    editable: boolean
+    reason?: string | null
+    resourceVersion?: string | null
+  } | null
   /** Calico 表单预填默认值 */
   defaultPodCidr?: string | null
   defaultEncapsulation?: string | null
@@ -1168,8 +1367,22 @@ export interface K8sComponentStatus {
    * 安装表单里不给这个选项 —— 判据在后端 `ImageMirroring`，前端不要自己按 code 判断。
    */
   imageMirroring?: boolean
+  /** GPU 组件上次使用的镜像来源 */
+  imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
   harborCurrent?: K8sHarborInstall | null
+  /** Istio 组件当前的应用网关域名和 Secret 名，不回填 PEM。 */
+  istioHttpsCurrent?: K8sIstioHttps | null
+}
+
+export interface K8sIstioHttps {
+  hostname: string
+  secretName: string
+}
+
+export interface K8sIstioHttpsInstall extends K8sIstioHttps {
+  tlsCert?: string
+  tlsKey?: string
 }
 
 // ===== 对象存储（S3 桶 / 凭据 / 对象浏览） =====
@@ -1328,10 +1541,12 @@ export interface K8sSeaweedInstall {
   s3Endpoint?: string
 }
 
-/** Calico 网络参数（安装表单） */
+/** Calico 网络参数和 HostEndpoint 设置可独立提交。 */
 export interface K8sCalicoInstall {
-  podCidr: string
-  encapsulation: string
+  podCidr?: string
+  encapsulation?: string
+  hostEndpointAutoCreate?: boolean
+  hostEndpointResourceVersion?: string
 }
 
 /** Thanos 安装参数（凭证在 Secret 里，不进表单） */
@@ -1491,11 +1706,13 @@ export interface K8sEditableField {
 /** 组件安装/升级操作（S3.6）。chart 版本与应用版本是两套编号 —— from/to 指 chart 版本 */
 export type K8sComponentOperationStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELED'
 
+export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'REUSE'
+
 export interface K8sComponentOperation {
   id: number
   clusterId: string
   componentCode: string
-  action: 'INSTALL' | 'UPGRADE'
+  action: K8sComponentAction
   profile: string
   fromVersion?: string | null
   toVersion?: string | null
@@ -1629,7 +1846,117 @@ export interface NodeAddress {
   ready?: boolean | null
 }
 
+export interface GpuOwner {
+  expected: string
+  observed: string
+  evidence?: string
+  version?: string
+}
+export interface GpuResource {
+  product?: string
+  nominalGb?: number
+  memoryMiB?: number
+  driver?: string
+  capacity?: number | null
+  allocatable?: number | null
+  requested?: number | null
+  remaining?: number | null
+}
+export interface NodeGpu {
+  discovery: string
+  mode: string
+  product?: string
+  specId?: string
+  nominalGb?: number
+  memoryMiB?: number
+  observedAt: string
+  cuda: string
+  driver: GpuOwner
+  toolkit: GpuOwner
+  resources: Record<string, GpuResource>
+  reasons: string[]
+  telemetry: string
+  devices: { uuid: string; usedMiB?: number; freeMiB?: number; totalMiB?: number; sampledAt: string; workloads: string[] }[]
+}
+export type DeviceClassState = 'SUPPLY_UNKNOWN' | 'NO_DEVICES' | 'READY' | 'CLASS_MISSING' | 'CLASS_CONFLICT' | 'CLASS_UNKNOWN'
+export interface GpuDeviceClassDetail {
+  specId: string
+  state: DeviceClassState
+  expression?: string | null
+  actualYaml?: string | null
+  expectedYaml?: string | null
+}
+export interface DeviceClassCheck {
+  uid: string
+  resourceVersion: string
+  errors: string[]
+  dependencies: { kind: string; namespace: string; name: string; node?: string | null; reason: string }[]
+}
+export interface GpuSpec {
+  id: string
+  product: string | null
+  nominalGb: number | null
+  allocatable?: number
+  remaining?: number
+  quotaMode: string
+  deviceClass?: {
+    state: DeviceClassState
+    quotasKnown: boolean
+    quotas: { namespace: string; name: string; managed: boolean; hard: number | null; used: number | null }[]
+  } | null
+  bindings?: { node: string; namespace: string; pod: string; container: string }[] | null
+  supply: { node: string; resourceKey: string; measuredMiB?: number }[]
+}
+export type GpuValidationStatus = 'PENDING' | 'WAITING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'BLOCKED'
+export interface GpuValidation {
+  groupKey: string
+  pool?: string
+  specId?: string
+  product?: string
+  architecture?: string
+  officialStatus: 'LISTED' | 'UNLISTED' | 'UNKNOWN'
+  officialSource?: string
+  scope: 'NODE' | 'POOL'
+  nodes: string[]
+  status: GpuValidationStatus
+  id?: string
+  attempt?: number
+  representative?: string
+  deviceUuid?: string
+  image?: string
+  driverVersion?: string
+  toolkitVersion?: string
+  pluginVersion?: string
+  operatorVersion?: string
+  baseline?: Record<string, string>
+  jobUid?: string
+  jobName?: string
+  actualProduct?: string
+  computation?: string
+  finishedAt?: string
+  message?: string
+}
+export interface PodResourceClaim {
+  name?: string | null
+  state: string
+  requests: { container: string; resource: string; request?: string | null; count?: string | null }[]
+  devices: { request: string; driver: string; pool: string; device: string }[]
+}
+
+export interface NodeResourceSlices {
+  state: string
+  items: {
+    name: string; driver: string; pool: string; generation: number; received: number; expected: number
+    devices: {
+      name: string; type?: string | null; uuid?: string | null; product?: string | null
+      memory?: string | null; state: string
+    }[]
+  }[]
+}
+
 export interface K8sNode {
+  gpu?: NodeGpu | null
+  resourceSlices?: NodeResourceSlices | null
   name: string
   clusterId?: string | null
   labels?: Record<string, string> | null
@@ -1729,6 +2056,54 @@ export interface K8sIpool {
   /** 只读：status.conditions */
   conditions?: K8sCondition[] | null
   creationTime?: string | null
+}
+
+export type CalicoSecurityKind = 'globalNetworkPolicy' | 'hostEndpoint'
+
+export interface CalicoMatch {
+  nets?: string[]
+  selector?: string
+  ports?: (number | string)[]
+  [key: string]: unknown
+}
+export interface CalicoPolicyRule {
+  action: string
+  protocol?: string | number
+  source?: CalicoMatch
+  destination?: CalicoMatch
+  [key: string]: unknown
+}
+export interface CalicoSecuritySpec {
+  namespaceSelector?: string
+  serviceAccountSelector?: string
+  tier?: string
+  order?: number
+  selector?: string
+  types?: ('Ingress' | 'Egress')[]
+  preDNAT?: boolean
+  applyOnForward?: boolean
+  doNotTrack?: boolean
+  ingress?: CalicoPolicyRule[]
+  egress?: CalicoPolicyRule[]
+  node?: string
+  interfaceName?: string
+  expectedIPs?: string[]
+  profiles?: string[]
+  ports?: { name: string; protocol: string; port: number }[]
+  [key: string]: unknown
+}
+export interface CalicoSecurityResource {
+  clusterId: string
+  name: string
+  kind?: string
+  apiVersion?: string
+  resourceVersion?: string
+  creationTime?: string
+  managed?: boolean
+  readOnlyReason?: string
+  labels?: Record<string, string>
+  annotations?: Record<string, string>
+  spec: CalicoSecuritySpec
 }
 
 /** IPPool IPAM 派生汇总（非 CRD，后端算）。计数为 number（后端 long；IPv6 饱和值展示时按量级格式化） */
@@ -2969,7 +3344,15 @@ export interface MiddlewareMode {
 }
 
 /** 商店卡片：固定清单的一项 + 本集群 Operator 状态与实例数 */
+export interface MiddlewareOperatorResources {
+  releaseNamespace: string
+  releaseName: string
+  requiredCrds: string[]
+  releaseState: 'PRESENT' | 'MISSING' | 'UNKNOWN'
+}
+
 export interface MiddlewareCatalogItem {
+  operatorResources?: MiddlewareOperatorResources
   code: string
   name: string
   description?: string | null
@@ -3267,6 +3650,9 @@ export interface AppServiceMesh {
 
 /** 服务期望配置（desired_json）。后端白名单，未知字段会被拒绝 */
 export interface AppServiceDesired {
+  gpuSpecId?: string
+  gpuCards?: number
+  gpuUpdateStrategy?: 'RollingUpdate' | 'ReleaseFirst'
   buildSource?: { runName: string; pipelineId: string; nodeName: string; commits?: string[] }
   imageRepo: string
   imageTag: string
@@ -3310,8 +3696,10 @@ export interface AppServiceDesired {
   probeType?: 'tcp'
   metricsEnabled?: boolean
   metricsPath?: string
-  /** 对外暴露：'nodeport' / 'gateway-http' / 'gateway-tcp'；不暴露 = 没有这个键（网关端口由平台分配，不在这里） */
+  /** 对外暴露：'nodeport' / 'gateway-http' / 'gateway-https' / 'gateway-tcp'；不暴露 = 没有这个键（网关端口由平台分配，不在这里） */
   expose?: string
+  /** 网关 HTTPS 可选路径前缀，默认 /。域名和证书由平台统一管理。 */
+  gatewayPathPrefix?: string
   /** 固定 NodePort（30000-32767）；不填由集群分配 */
   nodePort?: number
   [k: string]: unknown
@@ -3391,7 +3779,9 @@ export interface AppCanaryMetrics {
 /** programmed / conflicted 为 null = 状态未知（集群读不到或 listener 尚未下发） */
 export interface AppServiceIngress {
   port: number
-  protocol: 'HTTP' | 'TCP' | string
+  protocol: 'HTTP' | 'HTTPS' | 'TCP' | string
+  hostname?: string | null
+  pathPrefix?: string | null
   programmed?: boolean | null
   conflicted?: boolean | null
   reason?: string | null
@@ -3471,6 +3861,8 @@ export interface AppSettingsView {
 
 /** 应用自己的 Kubernetes 事件（/application/events，现读）。serviceKey 由后端按对象名前缀回填。 */
 export interface AppEvent {
+  stage?: string
+  objectUid?: string
   /** Normal / Warning */
   type?: string | null
   reason?: string | null

@@ -80,7 +80,7 @@ USER app
 ENV TZ=Asia/Shanghai
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 
-EXPOSE 8080
+EXPOSE 8080 8443
 
 # 存活探针：TCP 层（本服务没引 actuator）
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \

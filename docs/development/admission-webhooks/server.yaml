@@ -1,0 +1,116 @@
+# Teaching environment only. The webhook server runs outside its target namespace.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: lab-bootstrap
+  namespace: admission-lab-system
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lab-root
+  namespace: admission-lab-system
+spec:
+  isCA: true
+  commonName: admission-lab-root
+  secretName: lab-root-tls
+  issuerRef:
+    name: lab-bootstrap
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: lab-ca
+  namespace: admission-lab-system
+spec:
+  ca:
+    secretName: lab-root-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lab-serving
+  namespace: admission-lab-system
+spec:
+  secretName: lab-serving-tls
+  dnsNames:
+    - admission-lab.admission-lab-system.svc
+  issuerRef:
+    name: lab-ca
+    kind: Issuer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admission-lab
+  namespace: admission-lab-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: admission-lab
+  template:
+    metadata:
+      labels:
+        app: admission-lab
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: webhook
+          image: python:3.12-alpine
+          command: ["python", "-B", "-u", "/app/webhook.py", "--serve"]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /ready
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: admission-lab-script
+        - name: tls
+          secret:
+            secretName: lab-serving-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: admission-lab
+  namespace: admission-lab-system
+spec:
+  selector:
+    app: admission-lab
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

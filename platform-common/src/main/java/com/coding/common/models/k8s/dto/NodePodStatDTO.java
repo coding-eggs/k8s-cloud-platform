@@ -6,6 +6,11 @@ import lombok.Data;
 @Data
 public class NodePodStatDTO {
     private String nodeName;
+    /** Effective bound, non-terminal Pod requests by extended resource name. */
+    private java.util.Map<String, Long> deviceRequests;
+    /** Ready Operator operands on this node, keyed by driver / toolkit. */
+    private java.util.Map<String, String> gpuOperands;
+    private java.util.Map<String, java.util.Set<String>> deviceContainers;
     /** 该节点上实际运行的 Pod 数 */
     private long podCount;
     /** sum(pod.cpu.requests)，毫核 */

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.AbnormalPodDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -14,14 +15,19 @@ import com.coding.common.models.k8s.dto.QuotaState;
 import com.coding.common.models.k8s.dto.ResourceCapacityDTO;
 import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.models.ClusterCreateRequest;
+import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -34,8 +40,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -66,7 +74,8 @@ class ClusterServiceTest {
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
     private final ClusterService svc = new ClusterService(clusterMapper, adminClient,
             JsonMapper.builder().build(), inMemoryCache(cacheStore),
-            capabilityService, statService);
+            capabilityService, statService,
+            new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
 
     private static RedisJsonCache inMemoryCache(Map<String, String> store) {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -154,12 +163,15 @@ class ClusterServiceTest {
     @Test
     void overview_derives_node_summary_and_lists_unready_or_pressured_nodes() {
         stubCluster(null);
-        when(adminClient.resourceAggregate("c1")).thenReturn(aggregateWithNodes());
+        var sample = aggregateWithNodes();
+        sample.setServerVersion("v1.37.4");
+        when(adminClient.resourceAggregate("c1")).thenReturn(sample);
         // per-ns 与合计改由 ns 切片现算：夹具仍让它等于旧聚合里的数字（合计=Σ明细）
         when(statService.rows(null, "c1", List.of("kube-system"))).thenReturn(List.of(kubeSystemSlice()));
 
         ClusterOverviewDTO out = svc.overview("c1");
 
+        assertThat(out.getServerVersion()).isEqualTo("v1.37.4");
         assertThat(out.getNodeSummary().getTotal()).isEqualTo(3);
         assertThat(out.getNodeSummary().getReady()).isEqualTo(2);
         assertThat(out.getNodeSummary().getNotReady()).isEqualTo(1);
@@ -303,6 +315,104 @@ class ClusterServiceTest {
         ArgumentCaptor<K8sCluster> captor = ArgumentCaptor.forClass(K8sCluster.class);
         verify(clusterMapper).insert(captor.capture());
         assertThat(captor.getValue().getClusterRole()).isEqualTo("BUSINESS");
+        assertThat(captor.getValue().getAllowTenantControlPlaneScheduling()).isFalse();
+    }
+
+    @Test
+    void tenantCannotEnableControlPlaneSchedulingOnEitherWritePath() {
+        var create = new ClusterCreateRequest();
+        create.setClusterName("demo");
+        create.setKubeconfig("dummy");
+        create.setAllowTenantControlPlaneScheduling(true);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setAllowTenantControlPlaneScheduling(true);
+        stubCluster(null);
+        withPermission("tenant:workload:manage", () -> {
+            assertThatThrownBy(() -> svc.create(create)).hasMessageContaining("需要集群管理权限");
+            assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("需要集群管理权限");
+        });
+        verify(adminClient, never()).probe(any());
+        verify(clusterMapper, never()).insert(any());
+        verify(clusterMapper, never()).updateByPrimaryKeySelective(any());
+    }
+
+    @Test
+    void clusterManagerCanEnableAndDisableControlPlaneScheduling() {
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
+        when(clusterMapper.selectByPrimaryKey(anyString())).thenReturn(new K8sCluster());
+        var create = new ClusterCreateRequest();
+        create.setClusterName("demo");
+        create.setKubeconfig("dummy");
+        create.setClusterRole("MANAGEMENT");
+        create.setAllowTenantControlPlaneScheduling(true);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setAllowTenantControlPlaneScheduling(false);
+        withPermission("platform:cluster:manage", () -> {
+            svc.create(create);
+            svc.update(update);
+        });
+        var inserted = ArgumentCaptor.forClass(K8sCluster.class);
+        verify(clusterMapper).insert(inserted.capture());
+        assertThat(inserted.getValue().getAllowTenantControlPlaneScheduling()).isTrue();
+        // 创建流程还会刷新集群能力，只核对本次显式修改的调度开关。
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(patch ->
+                "c1".equals(patch.getClusterId()) && Boolean.FALSE.equals(patch.getAllowTenantControlPlaneScheduling())));
+    }
+
+    @Test
+    void olderClientCanUpdateAnUnrelatedFieldWithoutRewritingSchedulingPolicy() {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("c1");
+        cluster.setAllowTenantControlPlaneScheduling(true);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setDescription("updated");
+        assertThat(svc.update(update).getAllowTenantControlPlaneScheduling()).isTrue();
+        var patch = ArgumentCaptor.forClass(K8sCluster.class);
+        verify(clusterMapper).updateByPrimaryKeySelective(patch.capture());
+        assertThat(patch.getValue().getAllowTenantControlPlaneScheduling()).isNull();
+    }
+
+    @Test
+    void deleteUnrelatedClusterAndSaveTheSameRole() {
+        var unrelated = new K8sCluster();
+        unrelated.setClusterId("other");
+        when(clusterMapper.selectByPrimaryKey("other")).thenReturn(unrelated);
+        var key = new ClusterKeyRequest();
+        key.setClusterId("other");
+        svc.delete(key);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(change ->
+                "other".equals(change.getClusterId()) && change.getDeletedAt() != null));
+
+        var target = new K8sCluster();
+        target.setClusterId("business");
+        target.setClusterRole("BUSINESS");
+        when(clusterMapper.selectByPrimaryKey("business")).thenReturn(target);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("business");
+        update.setClusterRole("business");
+        update.setDescription("new description");
+        svc.update(update);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(change ->
+                "business".equals(change.getClusterId()) && "new description".equals(change.getDescription())));
+    }
+
+    private static void withPermission(String permission, Runnable exercise) {
+        var context = SecurityContextHolder.createEmptyContext();
+        var roles = permission.startsWith("platform:") ? List.of("cluster-operator") : List.<String>of();
+        var jwt = Jwt.withTokenValue("test").header("alg", "RS256").subject("user")
+                .claim("data", Map.of("username", "user", "platformRoles", roles)).build();
+        var converter = new PlatformJwtAuthenticationConverter("data", (user, tenant) -> List.of(permission));
+        context.setAuthentication(converter.convert(jwt));
+        SecurityContextHolder.setContext(context);
+        try {
+            exercise.run();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
@@ -407,5 +517,53 @@ class ClusterServiceTest {
         s.setUnhealthyWorkloads(List.of());
         s.setSampledAt(2_000L);
         return s;
+    }
+
+    private void rejectDisable(String id, String role, String message) {
+        var c = new K8sCluster();
+        c.setClusterId(id);
+        c.setEnabled(1);
+        c.setClusterRole(role);
+        when(clusterMapper.selectByPrimaryKey(id)).thenReturn(c);
+        var request = new com.coding.platformapi.models.ClusterToggleRequest();
+        request.setClusterId(id);
+        request.setEnabled(0);
+        assertThatThrownBy(() -> svc.toggleEnabled(request)).hasMessageContaining(message);
+        verify(clusterMapper,never()).updateByPrimaryKeySelective(any());
+    }
+
+    @Test void rejectsManagementDisable() {
+        rejectDisable("management","MANAGEMENT","管理集群不可停用");
+    }
+
+    @Test void disabledBusinessCannotBecomeManagementAndLegacyManagementCanRecover() {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("c1");
+        cluster.setClusterRole("BUSINESS");
+        cluster.setEnabled(0);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster);
+        var update = new ClusterUpdateRequest();
+        update.setClusterId("c1");
+        update.setClusterRole("MANAGEMENT");
+        assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("先启用");
+        cluster.setClusterRole("MANAGEMENT");
+        var enable = new com.coding.platformapi.models.ClusterToggleRequest();
+        enable.setClusterId("c1");
+        enable.setEnabled(1);
+        svc.toggleEnabled(enable);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(row -> Integer.valueOf(1).equals(row.getEnabled())));
+    }
+
+    @Test void unrelatedBusinessClusterStillAllowsDisable() {
+        var cluster = new K8sCluster();
+        cluster.setClusterId("other");
+        cluster.setEnabled(1);
+        cluster.setClusterRole("BUSINESS");
+        when(clusterMapper.selectByPrimaryKey("other")).thenReturn(cluster);
+        var toggle = new com.coding.platformapi.models.ClusterToggleRequest();
+        toggle.setClusterId("other");
+        toggle.setEnabled(0);
+        svc.toggleEnabled(toggle);
+        verify(clusterMapper).updateByPrimaryKeySelective(argThat(row -> Integer.valueOf(0).equals(row.getEnabled())));
     }
 }

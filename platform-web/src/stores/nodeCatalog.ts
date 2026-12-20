@@ -2,7 +2,7 @@ import { computed, reactive } from 'vue'
 import { nodeApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
-import type { K8sNode } from '@/types'
+import type { GpuSpec, K8sNode } from '@/types'
 
 /**
  * 节点目录（模块级单例）：为工作负载编辑页「调度策略」提供真实节点的下拉数据源。
@@ -23,9 +23,11 @@ const state = reactive({
   loaded: false,
   loading: false,
   nodes: [] as K8sNode[],
+  specs: [] as GpuSpec[],
 })
 
 const perm = usePermission()
+let sequence = 0
 
 /** 全部节点 label key（去重、排序）——供 nodeSelector / 亲和 matchExpression 的 key 下拉 */
 function distinctLabelKeys(nodes: K8sNode[]): string[] {
@@ -57,18 +59,19 @@ export const NODE_FIELD_KEYS = [
 const FIELD_IS_NODE_NAME = new Set(['metadata.name', 'kubernetes.io/hostname'])
 
 export function useNodeCatalog() {
-  const nodes = computed(() => state.nodes)
+  const nodes = computed(() => perm.has(apiCodes.clusterManage) ? state.nodes : [])
+  const gpuSpecs = computed(() => perm.has(apiCodes.clusterManage) ? state.specs : [])
   const loading = computed(() => state.loading)
   /** 节点名列表——nodeName 下拉、matchField(hostname/name) value 下拉 */
-  const nodeNames = computed(() => state.nodes.map((n) => n.name))
+  const nodeNames = computed(() => nodes.value.map((n) => n.name))
   /** 全部节点 label key——nodeSelector / matchExpression 的 key 下拉 */
-  const labelKeyOptions = computed(() => distinctLabelKeys(state.nodes))
+  const labelKeyOptions = computed(() => distinctLabelKeys(nodes.value))
   /** matchFields 的字段 key 候选（固定常用集，可自由输入扩展） */
   const fieldKeyOptions = computed(() => NODE_FIELD_KEYS)
 
   /** 某 label key 的取值候选——nodeSelector / matchExpression 的 value 下拉 */
   function labelValueOptions(key: string): string[] {
-    return key ? distinctLabelValues(state.nodes, key) : []
+    return key ? distinctLabelValues(nodes.value, key) : []
   }
   /** matchField 的 value 候选：节点名类字段返回节点名，其余为空（自由输入） */
   function fieldValueOptions(key: string): string[] {
@@ -78,24 +81,38 @@ export function useNodeCatalog() {
   /** 拉取当前集群节点；同集群已加载则跳过（force 强制刷新）。clusterId 为空 / 无节点读权限 → 清空。 */
   async function load(clusterId: string | null, force = false): Promise<void> {
     if (!clusterId || !perm.has(apiCodes.clusterManage)) {
+      ++sequence
+      state.loading = false
+      state.specs = []
       state.clusterId = null
       state.nodes = []
       state.loaded = false
       return
     }
     if (!force && state.loaded && state.clusterId === clusterId) return
+    const current = ++sequence
+    if (state.clusterId !== clusterId) {
+      state.nodes = []
+      state.specs = []
+    }
+    state.clusterId = clusterId
+    state.loaded = false
     state.loading = true
     try {
-      state.nodes = await nodeApi.list({ clusterId })
-      state.clusterId = clusterId
+      const result = await nodeApi.inventory(clusterId)
+      if (current !== sequence || !perm.has(apiCodes.clusterManage)) return
+      state.nodes = result.nodes
+      state.specs = result.specs
       state.loaded = true
     } catch {
+      if (current !== sequence) return
+      state.specs = []
       state.nodes = []   // 拉取失败不阻断编辑，下拉退化为纯自由输入
     } finally {
-      state.loading = false
+      if (current === sequence) state.loading = false
     }
   }
 
   // reactive() 包裹：模板里 `cat.nodeNames` / `cat.loading` 等能自动解包 ref（普通对象嵌套的 ref 在模板中不会自动解包，会拿到 ComputedRef 本体 → v-for 迭代到内部 ReactiveEffect/函数）。函数属性不受影响。
-  return reactive({ nodes, loading, nodeNames, labelKeyOptions, fieldKeyOptions, labelValueOptions, fieldValueOptions, load })
+  return reactive({ nodes, gpuSpecs, loading, nodeNames, labelKeyOptions, fieldKeyOptions, labelValueOptions, fieldValueOptions, load })
 }

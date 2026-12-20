@@ -100,15 +100,11 @@ platform-api ──HTTP（原样透传用户的 Authorization 头）──► k8
 
 ### 2.5 集群探活（`KubernetesClientFactory.probeAllClusters` + `ClusterAvailabilityProber`）
 
-探活只回答一件事：**这个集群现在连得上吗**。连得上 → `CONNECTED`，连不上 → `DISCONNECTED`，结果写回
-`k8s_cluster.status`；连得上时顺带补全该集群的 `platform-system` 命名空间（不存在才建）。
+Spring 调度器在应用上下文刷新时立即提交首轮后台探活。HTTP 服务启动和就绪不等待远端集群响应。首轮探活完成前，页面可能仍显示数据库中上次记录的连接状态。
 
-- **启动**：`@PostConstruct init()` 探一次（逐集群独立兜异常，一个集群连不上不影响其余集群和启动）。
-- **运行期**：`ClusterAvailabilityProber` 每 `platform.cluster.probe.interval`（默认 2 分钟）再探一轮，首轮延迟同样是一个周期。
-- 探活用**临时 client**，探完即关；启动不再预建 admin/tenant client（都由 `get*Client` 冷启动）。
-
-⚠️ 启动时每个连不上的集群会各占一次 connect 超时（fabric8 默认 10s），集群多且全不可达时启动会明显变慢——这是
-"启动先探一次"的固有代价。
+- 每轮完成后等待 `platform.cluster.probe.interval` 再执行下一轮，默认间隔为 2 分钟。同一副本不会重叠执行两轮探活。
+- 任务依次检查已启用的集群，将结果写入 `k8s_cluster.status`（`CONNECTED` 或 `DISCONNECTED`）。不可达集群的连接超时仍会延后本轮后续集群的状态更新。
+- 探活使用临时客户端，探完即关闭。连通后如缺少 `platform-system` 命名空间则创建。管理员和租户客户端仍由 `get*Client` 按需创建。
 
 ---
 
@@ -272,3 +268,9 @@ mvn -pl k8s-server test
 9. **HTTP 状态码语义**：认证/授权失败由过滤器链返回 `{code, msg, data}` JSON 形态的 401/403（不进 `@ControllerAdvice`）；业务异常走 `GlobalExceptionHandler` 返回 `ResponseData`。`platform-api` 的 `K8sServerGateway` 刻意不用 `retrieve()`，而是统一读 body 的 `code`。
 10. **不要恢复联调端点**：`TestController` 里曾经的 `GET /test`（把整个 JWT 打到 stdout）与授权码 `println` 已删除，仅保留 `/callback` 占位。新增任何 handler 都受 §8.2 约束。
 11. **命名空间保护名单不在本模块**：`platform.namespace.protected-namespaces` 是 `platform-api` 的配置（业务规则）。本模块对系统命名空间**不做**特殊处理。
+
+## DRA 整卡分配
+
+服务通过业务集群的 Kubernetes 客户端读取 ResourceSlice，在批准额度和执行 CUDA 验收时确认 DeviceClass。命名空间的 platform-gpu-spec-quota 由 Kubernetes 执行并报告用量。应用发布和工作负载直接写容器整卡上限，无需额外的回调端口或服务端配置。
+
+参见 [组件安装](src/main/resources/charts/components/gpu-operator/README.md) 和 [发布与验收](../docs/superpowers/plans/2026-12-10-nvidia-gpu-management.md)。

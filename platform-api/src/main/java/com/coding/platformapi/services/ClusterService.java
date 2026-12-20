@@ -1,7 +1,11 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
 import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
@@ -23,6 +27,8 @@ import com.coding.platformapi.models.ClusterUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
@@ -50,6 +56,7 @@ public class ClusterService {
     private final ClusterCapabilityService capabilityService;
     /** ns 切片（{@code ns:<clusterId>:<namespace>}）的唯一读写入口 —— 集群这次聚合的切片经它落地，明细/合计经它读回。 */
     private final NamespaceStatService statService;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
     /** 集群资源聚合快照的 TTL：概览首屏 / 资源明细 / Top-N 共享同一次聚合，短缓存吸收刷新与切 tab 的连带调用。
      *  45s 同 B7 CalicoService（那里的注释也写着「同 B4」）。<b>刻意不挂手工失效点</b>：
@@ -65,7 +72,19 @@ public class ClusterService {
     @Value("${k8s.cloud.kubeconfig.aes-key:daXs1znnIStfQCVFyC8cvuS9OQZRTgeBJLLrrvu/hUM=}")
     private String AES_KEY;
 
+    /** 复用集群管理权限，避免直连 platform-api 时仅凭已登录身份放开控制面调度。 */
+    private static void requireClusterManagement() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !AuthorityUtils.authorityListToSet(auth.getAuthorities())
+                .contains(PermissionAuthorityNames.perm("platform:cluster:manage"))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "修改租户控制面调度开关需要集群管理权限");
+        }
+    }
+
     public K8sCluster create(ClusterCreateRequest req) {
+        if (Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling())) {
+            requireClusterManagement();
+        }
         if (!StringUtils.hasText(req.getClusterName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "集群名称不能为空");
         }
@@ -100,6 +119,7 @@ public class ClusterService {
         cluster.setStatus(K8sCluster.ClusterStatus.CONNECTED);
         cluster.setEnabled(1);
         cluster.setClusterRole(role);
+        cluster.setAllowTenantControlPlaneScheduling(Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling()));
         cluster.setCreatedAt(now);
         cluster.setUpdatedAt(now);
         try {
@@ -163,20 +183,14 @@ public class ClusterService {
     }
 
     public K8sCluster update(ClusterUpdateRequest req) {
+        if (req.getAllowTenantControlPlaneScheduling() != null) {
+            requireClusterManagement();
+        }
         K8sCluster old = require(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
 
-        if (StringUtils.hasText(req.getClusterRole())) {
-            String role = normalizeRole(req.getClusterRole());
-            // 已经是 MANAGEMENT 的集群再保存不算"第二个"
-            if ("MANAGEMENT".equals(role) && !"MANAGEMENT".equals(normalizeRole(old.getClusterRole()))
-                    && clusterMapper.countByRole("MANAGEMENT") > 0) {
-                throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
-                        "已经存在管理集群，全局只允许一个 MANAGEMENT");
-            }
-            upd.setClusterRole(role);
-        }
+        if (StringUtils.hasText(req.getClusterRole())) upd.setClusterRole(normalizeRole(req.getClusterRole()));
 
         // kubeconfig：留空 = 保留原值；填写 = 重新探测 + 重新加密
         boolean kubeconfigChanged = false;
@@ -190,6 +204,7 @@ public class ClusterService {
             }
         }
 
+        upd.setAllowTenantControlPlaneScheduling(req.getAllowTenantControlPlaneScheduling());
         upd.setClusterName(req.getClusterName());
         upd.setDescription(req.getDescription());
         upd.setVersion(req.getVersion());
@@ -207,7 +222,7 @@ public class ClusterService {
         upd.setImageRegistryProject(req.getImageRegistryProject() == null
                 ? null : req.getImageRegistryProject().trim());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         // kubeconfig 变化 → 旧连接作废，显式失效缓存（不依赖下面的能力探测是否成功）；能力可能变则附带重探
         if (kubeconfigChanged) {
             evictClientQuietly(req.getClusterId());
@@ -217,7 +232,6 @@ public class ClusterService {
     }
 
     public K8sCluster toggleEnabled(ClusterToggleRequest req) {
-        require(req.getClusterId());
         if (req.getEnabled() == null || (req.getEnabled() != 0 && req.getEnabled() != 1)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "enabled 只能为 0 或 1");
         }
@@ -225,7 +239,7 @@ public class ClusterService {
         upd.setClusterId(req.getClusterId());
         upd.setEnabled(req.getEnabled());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         log.info("集群 {} 启用状态变更为 {}", req.getClusterId(), req.getEnabled());
         if (req.getEnabled() == 1) {
             // 重新启用 → API 能力可能变，重新探测（best-effort；内部会 evict+重建 admin client）
@@ -241,12 +255,11 @@ public class ClusterService {
      * 软删除（K8s 侧对象保留，如需彻底清理后续由运维处理）
      */
     public void delete(ClusterKeyRequest req) {
-        require(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
         upd.setDeletedAt(new Date(System.currentTimeMillis()));
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
-        clusterMapper.updateByPrimaryKeySelective(upd);
+        saveLifecycleChange(upd);
         // 提前释放连接；新请求的版本查询会过滤软删记录。
         evictClientQuietly(req.getClusterId());
     }
@@ -331,6 +344,7 @@ public class ClusterService {
         statService.putClusterSlices(clusterId, slices);
 
         ClusterSnapshotDTO snap = new ClusterSnapshotDTO();
+        snap.setServerVersion(agg.getServerVersion());
         snap.setNodeHealth(agg.getNodeHealth());
         snap.setNodeCapacity(agg.getNodeCapacity());
         snap.setStorage(agg.getStorage());
@@ -359,6 +373,7 @@ public class ClusterService {
 
         ClusterOverviewDTO out = new ClusterOverviewDTO();
         if (snap != null) {
+            out.setServerVersion(snap.getServerVersion());
             try {
                 //先滤掉 null 切片（rows 的网关异常路径可能 append 进 null；合并函数会直接解引用）
                 List<NamespaceSnapshotDTO> slices = nonNull(statService.rows(null, clusterId, snap.getNamespaceNames()));
@@ -382,6 +397,51 @@ public class ClusterService {
             }
         }
         return out;
+    }
+
+    public List<CrdDTO> crds(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crds(query);
+    }
+
+    public CrdDTO.Page crdInstances(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crdInstances(query);
+    }
+
+    public String crdYaml(CrdDTO.Query query) {
+        require(query.clusterId());
+        return adminClient.crdYaml(query);
+    }
+
+    public NativeAdmissionDTO nativeAdmission(String clusterId) {
+        require(clusterId);
+        return adminClient.nativeAdmission(clusterId);
+    }
+
+    public NativeAdmissionDTO.Preview previewPolicy(NativeAdmissionDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.previewPolicy(request);
+    }
+
+    public void changePolicy(NativeAdmissionDTO.Request request) {
+        require(request.clusterId());
+        adminClient.changePolicy(request);
+    }
+
+    public AdmissionWebhookDTO.Preview webhookPreview(AdmissionWebhookDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.webhookPreview(request);
+    }
+
+    public String changeWebhook(AdmissionWebhookDTO.Request request) {
+        require(request.clusterId());
+        return adminClient.changeWebhook(request);
+    }
+
+    public List<AdmissionWebhookDTO> admissionWebhooks(String clusterId) {
+        require(clusterId);
+        return adminClient.admissionWebhooks(clusterId);
     }
 
     /**
@@ -483,6 +543,28 @@ public class ClusterService {
                 .orElse(null);
     }
 
+    /** 组件防护只针对回调入口所在集群，不限制业务集群自身的网关配置。 */
+    // 只在数据库写入阶段持锁。连接探测、客户端失效和能力刷新在事务外执行。
+    private void saveLifecycleChange(K8sCluster patch) {
+        tx.executeWithoutResult(status -> {
+            String id = patch.getClusterId();
+            clusterMapper.lockLifecycle(id);
+            var current = require(id);
+            String role = normalizeRole(current.getClusterRole());
+            boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
+            boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
+            if (disable && "MANAGEMENT".equals(role))
+                throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"管理集群不可停用");
+            if (changeRole && "MANAGEMENT".equals(patch.getClusterRole())) {
+                if (!Integer.valueOf(1).equals(current.getEnabled()))
+                    throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"请先启用业务集群，再设为管理集群");
+                if (clusterMapper.countByRole("MANAGEMENT") > 0)
+                    throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"已经存在管理集群，全局只允许一个 MANAGEMENT");
+            }
+            clusterMapper.updateByPrimaryKeySelective(patch);
+        });
+    }
+
     private K8sCluster require(String clusterId) {
         K8sCluster cluster = clusterMapper.selectByPrimaryKey(clusterId);
         if (cluster == null || cluster.getDeletedAt() != null) {
@@ -533,4 +615,5 @@ public class ClusterService {
         cluster.setKubeconfig(null);
         return cluster;
     }
+
 }

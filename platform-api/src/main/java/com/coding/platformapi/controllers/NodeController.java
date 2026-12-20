@@ -2,6 +2,7 @@ package com.coding.platformapi.controllers;
 
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -56,6 +57,41 @@ public class NodeController {
         return new ResponseData<>(nodeService.list(body));
     }
 
+    @PostMapping("/gpu-inventory")
+    @Operation(summary = "节点 GPU 盘点和整卡规格目录")
+    public ResponseData<com.coding.platformapi.services.GpuCatalog> gpuInventory(
+            @RequestParam String clusterId, @RequestParam(defaultValue = "false") boolean includeClasses) {
+        return new ResponseData<>(nodeService.gpuInventory(clusterId, includeClasses));
+    }
+
+    @PostMapping("/gpu-device-class/detail")
+    @Operation(summary = "查看整卡 DeviceClass 的实际清单和期望选择器")
+    public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
+        return new ResponseData<>(nodeService.deviceClass(query));
+    }
+
+    @PostMapping("/gpu-device-class/check")
+    @Operation(summary = "检查 DeviceClass 的设备和资源依赖")
+    public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        return new ResponseData<>(nodeService.checkDeviceClass(query));
+    }
+
+    @PostMapping("/gpu-device-class/delete")
+    @Operation(summary = "重新检查后删除无依赖的平台 DeviceClass")
+    @Auditable(action = AuditAction.GPU_DEVICE_CLASS_DELETE, target = "#query.specId")
+    public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
+        nodeService.deleteDeviceClass(query);
+        return new ResponseData<>();
+    }
+
+    @PostMapping("/gpu-device-class/repair")
+    @Operation(summary = "按实时整卡规格补建缺失的 DeviceClass")
+    @Auditable(action = AuditAction.GPU_DEVICE_CLASS_REPAIR, target = "#query.specId")
+    public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
+        nodeService.repairDeviceClass(query);
+        return new ResponseData<>();
+    }
+
     @GetMapping("/addresses")
     @Operation(summary = "节点地址窄投影（NodePort 直连用）",
             description = "只回 name + InternalIP/ExternalIP + Ready，不含容量/标签/污点/ Pod 数；"
@@ -67,7 +103,11 @@ public class NodeController {
     @GetMapping("/{name}")
     @Operation(summary = "查询节点")
     public ResponseData<NodeDTO> get(@PathVariable String name, @RequestParam String clusterId) {
-        return new ResponseData<>(nodeService.get(name, clusterId));
+        var node = nodeService.get(name, clusterId);
+        if (node != null && node.getGpu() != null && "REPORTED".equals(node.getGpu().getDiscovery())) {
+            metricsService.readGpuMemory(clusterId, name, node.getGpu());
+        }
+        return new ResponseData<>(node);
     }
 
     @GetMapping("/{name}/yaml")
@@ -125,8 +165,10 @@ public class NodeController {
 
     @GetMapping("/{name}/pods")
     @Operation(summary = "列出节点上的 Pod")
-    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId) {
-        return new ResponseData<>(nodeService.pods(name, clusterId));
+    public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId,
+                                            @RequestParam(required = false) String namespace,
+                                            @RequestParam(required = false) String podName) {
+        return new ResponseData<>(nodeService.pods(name, clusterId, namespace, podName));
     }
 
     @GetMapping("/{name}/pods/{namespace}/{podName}/yaml")

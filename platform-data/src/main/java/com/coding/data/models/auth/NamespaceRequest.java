@@ -28,6 +28,14 @@ public class NamespaceRequest {
 
     public record QuotaItem(String key, BigDecimal baseline, BigDecimal targetValue, BigDecimal approvedValue) {}
 
+    public record GpuItem(String specId, BigDecimal targetValue, Long baseline, String product, Long nominalGb,
+                          String resourceKey, String mode, Long used, String namespaceUid, Long revision) {}
+    private List<GpuItem> gpuItems;
+    @JsonIgnore
+    private String gpuItemsJson;
+    @JsonIgnore
+    private String gpuNamespaceUid;
+
     private String reviewer;
     private String reason;
     private String status;

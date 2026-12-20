@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 发布对话框（设计 §8）：勾选服务 → 看差异 → 填说明 → 确认。
  *
@@ -15,10 +16,13 @@ import { appReleaseApi } from '@/api'
 import StatusBadge from '@/components/StatusBadge.vue'
 import AppTagInput from './AppTagInput.vue'
 import type { AppReleasePreview, AppServiceRow } from '@/types'
-import { errMsg, imageTag, releaseCommits, tagLabel } from './releaseUtil'
+import { errMsg, fieldLabel, imageTag, releaseCommits, tagLabel } from './releaseUtil'
 import { APP_SETTINGS_KEY } from './appFeatures'
 
+import type { AdmissionScope } from '@/utils/admissionDiagnosis'
+
 const props = defineProps<{
+  scope?: AdmissionScope | null
   modelValue: boolean
   appId: string
   tenantId?: string
@@ -253,7 +257,10 @@ async function submit(): Promise<void> {
       >
         <el-button size="small" @click="addRequired">一并勾选</el-button>
       </el-alert>
-      <el-alert v-for="(p, i) in problems" :key="'p' + i" type="error" :closable="false" show-icon :title="p" />
+      <template v-for="(p, i) in problems" :key="'p' + i">
+        <el-alert type="error" :closable="false" show-icon :title="p" />
+        <AdmissionFailure :scope="scope" :message="p" context="发布预检" />
+      </template>
       <el-alert
         v-for="(w, i) in warnings"
         :key="'w' + i"
@@ -271,10 +278,13 @@ async function submit(): Promise<void> {
           <li v-for="c in preview.changes" :key="c.key" :class="{ 'is-out': !preview.selectedKeys.includes(c.key) }">
             <StatusBadge :label="CHANGE_META[c.type]?.text ?? c.type" :type="CHANGE_META[c.type]?.type ?? 'neutral'" />
             <b>{{ keyLabel(c.key) }}</b>
-            <span v-if="c.fromImage || c.toImage">
-              <code>{{ imageTag(c.fromImage) || '—' }}</code> → <code>{{ imageTag(c.toImage) || '—' }}</code>
+            <span v-if="c.fromImage !== c.toImage && (c.fromImage || c.toImage)">
+              <template v-if="imageTag(c.fromImage) === imageTag(c.toImage)">
+                <code>{{ c.fromImage }}</code> → <code>{{ c.toImage }}</code>
+              </template>
+              <template v-else><code>{{ imageTag(c.fromImage) || '—' }}</code> → <code>{{ imageTag(c.toImage) || '—' }}</code></template>
             </span>
-            <span v-if="c.fields?.length" class="app-rel-dlg__muted">{{ c.fields.join('、') }}</span>
+            <span v-if="c.fields?.length" class="app-rel-dlg__muted">{{ c.fields.map(fieldLabel).join('、') }}</span>
             <span v-if="!preview.selectedKeys.includes(c.key)" class="app-rel-dlg__muted">（未勾选，本次不发布）</span>
           </li>
         </ul>
@@ -306,6 +316,7 @@ async function submit(): Promise<void> {
       </el-form-item>
     </el-form>
 
+    <AdmissionFailure v-if="error" :scope="scope" :message="error" context="提交发布" />
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
 
     <template #footer>

@@ -4,6 +4,8 @@ import com.coding.common.models.image.ImageRewriter;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.middleware.MiddlewareOperatorResources;
+import com.coding.common.models.middleware.MiddlewareOperatorResources.ReleaseState;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.ChartBundle;
@@ -153,6 +155,12 @@ public class MiddlewareOperatorInstaller {
 
         MiddlewareOperatorStatusDTO out = new MiddlewareOperatorStatusDTO();
         out.setCode(code);
+        // helm get manifest 还可能因超时、权限或网络失败，只有明确的 not found 才能用于残留提示。
+        ReleaseState state = releaseExists ? ReleaseState.PRESENT
+                : manifest.output() != null && manifest.output().contains("release: not found")
+                ? ReleaseState.MISSING : ReleaseState.UNKNOWN;
+        out.setOperatorResources(new MiddlewareOperatorResources(MiddlewareOperatorCatalog.NAMESPACE,
+                MiddlewareOperatorCatalog.releaseName(code), entry.requiredCrds(), state));
         out.setChartVersion(entry.chartVersion());
         // 「已安装」只认本平台自己的 helm release：CRD 可能是别人早先装的（真集群上 ECK 就是），
         // 把 CRD 存在算作已安装会让卡片状态与事实相反
@@ -164,6 +172,7 @@ public class MiddlewareOperatorInstaller {
         out.setUpgradeAvailable(installedVersion != null
                 && !installedVersion.equals(entry.chartVersion()));
         out.setMessage(ready ? "运行中"
+                : state == ReleaseState.UNKNOWN ? "无法确认 Helm 发布状态，请检查集群连接和权限后刷新"
                 : !releaseExists ? "Operator 尚未安装（helm release 不存在）"
                 : !crds ? "CRD 未就绪（安装可能仍在进行）"
                 : workloads.isEmpty() ? "release 清单里没有 Deployment/StatefulSet"

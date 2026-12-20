@@ -2,6 +2,7 @@ package com.coding.k8sserver.components;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IngressListenerDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
@@ -37,8 +38,15 @@ public final class IngressListenerSetObjects {
 
     public static final String CRD_NAME = "listenersets.gateway.networking.k8s.io";
 
-    /** 端口方式没有域名，只开 HTTP / TCP */
-    private static final Set<String> PROTOCOLS = Set.of("HTTP", "TCP");
+    private static final Set<String> PROTOCOLS = Set.of("HTTP", "HTTPS", "TCP");
+    private static final String PLATFORM_LISTENER_SET = "platform-ingress";
+    private static final String GATEWAY_NAMESPACE = "istio-system";
+    private static final String GATEWAY_NAME = "external-gateway";
+    private static List<Map<String, String>> certificateRefs(AppGatewayHttps.Settings settings) {
+        return List.of(Map.of("group", "", "kind", "Secret", "namespace", AppGatewayHttps.SECRET_NAMESPACE,
+                "name", settings.secretName()));
+    }
+
     /** Gateway API：一个 ListenerSet 最多 64 个 listener */
     static final int MAX_LISTENERS = 64;
 
@@ -57,7 +65,7 @@ public final class IngressListenerSetObjects {
         Set<String> names = new HashSet<>();
         Set<Integer> ports = new HashSet<>();
         for (IngressListenerDTO l : listeners) {
-            if (isBlank(l.getName())) {
+            if (l == null || isBlank(l.getName())) {
                 throw bad("listener 名称不能为空");
             }
             if (!names.add(l.getName())) {
@@ -71,19 +79,48 @@ public final class IngressListenerSetObjects {
             }
             String protocol = l.getProtocol() == null ? "" : l.getProtocol().trim().toUpperCase(Locale.ROOT);
             if (!PROTOCOLS.contains(protocol)) {
-                throw bad("端口池 listener 只支持 HTTP / TCP：" + l.getProtocol());
+                throw bad("端口池 listener 只支持 HTTP / HTTPS / TCP：" + l.getProtocol());
+            }
+            if ("HTTPS".equals(protocol)) {
+                validateHttps(req, l);
             }
             l.setProtocol(protocol);
         }
     }
 
+    public static boolean isPlatformIngress(IngressListenerSetRequestDTO req) {
+        return PLATFORM_LISTENER_SET.equals(req.getName()) && GATEWAY_NAMESPACE.equals(req.getParentNamespace())
+                && GATEWAY_NAME.equals(req.getParentName());
+    }
+
+    private static void validateHttps(IngressListenerSetRequestDTO req, IngressListenerDTO listener) {
+        if (!isPlatformIngress(req)) {
+            throw bad("HTTPS 仅允许在 platform-ingress 上绑定 istio-system/external-gateway");
+        }
+        String expected = AppGatewayHttps.sectionName(listener.getPort());
+        if (!expected.equals(listener.getName())) {
+            throw bad("HTTPS 监听名称应为 " + expected + "，不能复用明文路由的 sectionName");
+        }
+    }
+
     public static GenericKubernetesResource build(IngressListenerSetRequestDTO req) {
+        return build(req, AppGatewayHttps.DEFAULTS);
+    }
+
+    public static GenericKubernetesResource build(IngressListenerSetRequestDTO req, AppGatewayHttps.Settings settings) {
         List<Map<String, Object>> specs = new ArrayList<>();
         for (IngressListenerDTO l : req.getListeners()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", l.getName());
             m.put("port", l.getPort());
-            m.put("protocol", l.getProtocol().toUpperCase(Locale.ROOT));
+            String protocol = l.getProtocol().toUpperCase(Locale.ROOT);
+            m.put("protocol", protocol);
+            if ("HTTPS".equals(protocol)) {
+                validateHttps(req, l);
+                m.put("hostname", settings.hostname());
+                // 始终明确指定平台 Secret 的命名空间，避免误用租户空间中的同名证书。
+                m.put("tls", Map.of("mode", "Terminate", "certificateRefs", certificateRefs(settings)));
+            }
             m.put("allowedRoutes", Map.of("namespaces", Map.of("from", "Same")));
             specs.add(m);
         }
@@ -109,16 +146,27 @@ public final class IngressListenerSetObjects {
     }
 
     /** 从现网对象读状态：spec 给端口与协议，status.listeners[].conditions 给是否生效 / 冲突 */
-    @SuppressWarnings("unchecked")
     public static IngressListenerSetStatusDTO status(GenericKubernetesResource r) {
+        return status(r, AppGatewayHttps.DEFAULTS);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static IngressListenerSetStatusDTO status(GenericKubernetesResource r, AppGatewayHttps.Settings settings) {
         IngressListenerSetStatusDTO out = new IngressListenerSetStatusDTO();
         if (r == null) {
             return out;
         }
         out.setExists(true);
+        Long generation = r.getMetadata() == null ? null : r.getMetadata().getGeneration();
+        Map<?, ?> status = r.getAdditionalProperties().get("status") instanceof Map<?, ?> st ? st : Map.of();
+        Map<?, ?> setFailure = failure(currentConditions(status.get("conditions"), generation));
+        // Istio 会把父 Gateway 的地址告警投影到整个集合。仅此时按各监听自身的状态判断。
+        if (setFailure != null && "Programmed".equals(setFailure.get("type"))
+                && "False".equals(setFailure.get("status")) && "AddressNotUsable".equals(setFailure.get("reason"))) {
+            setFailure = null;
+        }
         Map<String, Map<String, Object>> statusByName = new LinkedHashMap<>();
-        if (r.getAdditionalProperties().get("status") instanceof Map<?, ?> st
-                && st.get("listeners") instanceof List<?> ls) {
+        if (status.get("listeners") instanceof List<?> ls) {
             for (Object o : ls) {
                 if (o instanceof Map<?, ?> m) {
                     statusByName.put(String.valueOf(m.get("name")), (Map<String, Object>) m);
@@ -129,6 +177,10 @@ public final class IngressListenerSetObjects {
                 || !(spec.get("listeners") instanceof List<?> ls)) {
             return out;
         }
+        boolean platformGateway = r.getMetadata() != null && PLATFORM_LISTENER_SET.equals(r.getMetadata().getName())
+                && spec.get("parentRef") instanceof Map<?, ?> parent
+                && GATEWAY_NAMESPACE.equals(parent.get("namespace")) && GATEWAY_NAME.equals(parent.get("name"))
+                && "gateway.networking.k8s.io".equals(parent.get("group")) && "Gateway".equals(parent.get("kind"));
         for (Object o : ls) {
             if (!(o instanceof Map<?, ?> m)) {
                 continue;
@@ -137,38 +189,82 @@ public final class IngressListenerSetObjects {
             l.setName(String.valueOf(m.get("name")));
             l.setPort(m.get("port") instanceof Number n ? n.intValue() : null);
             l.setProtocol(m.get("protocol") == null ? null : String.valueOf(m.get("protocol")));
-            Map<String, Object> st = statusByName.get(l.getName());
-            if (st != null && st.get("conditions") instanceof List<?> conds) {
-                applyConditions(l, conds);
+            if ("HTTPS".equals(l.getProtocol())) {
+                l.setHostname(m.get("hostname") instanceof String host ? host : null);
+                if (platformGateway && settings.hostname().equals(l.getHostname())
+                        && m.get("tls") instanceof Map<?, ?> tls && "Terminate".equals(tls.get("mode"))
+                        && certificateRefs(settings).equals(tls.get("certificateRefs"))) {
+                    l.setTlsSecret(settings.secretName());
+                }
             }
+            Map<String, Object> st = statusByName.getOrDefault(l.getName(), Map.of());
+            applyConditions(l, currentConditions(st.get("conditions"), generation), setFailure);
             out.getListeners().add(l);
         }
         return out;
     }
 
-    private static void applyConditions(IngressListenerSetStatusDTO.Listener l, List<?> conds) {
+    private static Map<String, Map<?, ?>> currentConditions(Object conditions, Long generation) {
+        if (!(conditions instanceof List<?> conds)) {
+            return Map.of();
+        }
+        // 换证书后，控制器可能尚未更新同名监听的状态。丢弃明确属于旧版本的条件。
+        Map<String, Map<?, ?>> current = new LinkedHashMap<>();
         for (Object c : conds) {
-            if (!(c instanceof Map<?, ?> cm)) {
+            if (!(c instanceof Map<?, ?> cm) || !(cm.get("type") instanceof String type)) {
                 continue;
             }
-            String type = String.valueOf(cm.get("type"));
-            boolean isTrue = "True".equals(String.valueOf(cm.get("status")));
-            String message = cm.get("message") == null ? null : String.valueOf(cm.get("message"));
-            if ("Programmed".equals(type)) {
-                l.setProgrammed(isTrue);
+            if (generation != null && cm.get("observedGeneration") instanceof Number seen
+                    && seen.longValue() != generation) {
+                continue;
             }
-            if ("Conflicted".equals(type)) {
-                if (isTrue) {
-                    // 冲突原因优先于其他条件
-                    l.setConflicted(true);
-                    l.setReason(String.valueOf(cm.get("reason")));
-                    l.setMessage(message);
-                }
-            } else if (!isTrue && l.getReason() == null) {
-                l.setReason(String.valueOf(cm.get("reason")));
-                l.setMessage(message);
+            current.put(type, cm);
+        }
+        return current;
+    }
+
+    private static Map<?, ?> failure(Map<String, Map<?, ?>> current) {
+        // Programmed=True 也可能同时存在 ResolvedRefs=False。按固定优先级报告原因，不依赖数组顺序。
+        for (String type : List.of("Conflicted", "ResolvedRefs", "Accepted", "Programmed")) {
+            Map<?, ?> condition = current.get(type);
+            if (condition == null) {
+                continue;
+            }
+            String expected = "Conflicted".equals(type) ? "False" : "True";
+            if (!expected.equals(condition.get("status"))) {
+                return condition;
             }
         }
+        return null;
+    }
+
+    private static void applyConditions(IngressListenerSetStatusDTO.Listener l,
+                                        Map<String, Map<?, ?>> current, Map<?, ?> setFailure) {
+        // 优先展示监听自身原因。父 Gateway 拒绝整个 ListenerSet 时也不能显示已生效。
+        Map<?, ?> condition = failure(current);
+        if (condition == null) {
+            condition = setFailure;
+        }
+        if (condition != null) {
+            String type = String.valueOf(condition.get("type"));
+            l.setConflicted("Conflicted".equals(type) && "True".equals(condition.get("status")));
+            l.setReason(condition.get("reason") instanceof String reason ? reason : type);
+            l.setMessage(condition.get("message") instanceof String message ? message : null);
+            return;
+        }
+        if ("HTTPS".equals(l.getProtocol())) {
+            if (l.getTlsSecret() == null) {
+                l.setReason("InvalidCertificateRef");
+                l.setMessage("HTTPS 监听与平台网关、域名或证书配置不一致，请重新发布");
+                return;
+            }
+            if (!current.containsKey("ResolvedRefs")) {
+                l.setReason("Pending");
+                l.setMessage("等待网关确认 HTTPS 证书引用");
+                return;
+            }
+        }
+        l.setProgrammed(current.containsKey("Programmed"));
     }
 
     private static boolean isBlank(String s) {

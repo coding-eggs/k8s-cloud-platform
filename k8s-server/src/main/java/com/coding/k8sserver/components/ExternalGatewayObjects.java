@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
@@ -77,6 +78,29 @@ public final class ExternalGatewayObjects {
         return new ArrayList<>(merged.values());
     }
 
+    /** Istio 重放自己的端口表时，保留由 Harbor 独立合入的 443 监听，不能把已移除的普通端口带回来。 */
+    public static List<Map<String, Object>> reconcileListeners(GenericKubernetesResource existing,
+                                                               List<Map<String, Object>> incoming, boolean merge) {
+        if (existing == null || !(existing.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)
+                || !(spec.get("listeners") instanceof List<?> current)) {
+            return incoming;
+        }
+        List<Map<String, Object>> keep = new ArrayList<>();
+        for (Object item : current) {
+            if (!(item instanceof Map<?, ?> listener)) {
+                continue;
+            }
+            if (merge || "harbor-https".equals(listener.get("name")) && "HTTPS".equals(listener.get("protocol"))
+                    && listener.get("port") instanceof Number port && port.intValue() == 443
+                    && listener.get("hostname") instanceof String host && !host.isBlank()) {
+                Map<String, Object> copy = new LinkedHashMap<>();
+                listener.forEach((key, value) -> copy.put(String.valueOf(key), value));
+                keep.add(copy);
+            }
+        }
+        return mergeByName(keep, incoming);
+    }
+
     private static Map<String, Object> listenerSpec(GatewayListenerDTO l) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", l.getName());
@@ -118,6 +142,32 @@ public final class ExternalGatewayObjects {
         Map<String, String> out = new LinkedHashMap<>();
         labels.forEach((k, v) -> out.put(String.valueOf(k), String.valueOf(v)));
         return out;
+    }
+
+    private static final String INGRESS_HOST = "platform.coding/ingress-https-hostname";
+    private static final String INGRESS_SECRET = "platform.coding/ingress-https-secret";
+
+    /** 只有组件更新网关时写入这两个非敏感字段。应用发布从父 Gateway 获取，避免租户指定任意 Secret。 */
+    public static void setApplicationHttps(GenericKubernetesResource gateway, AppGatewayHttps.Settings settings) {
+        if (settings != null) {
+            gateway.setMetadata(new ObjectMetaBuilder(gateway.getMetadata())
+                    .addToAnnotations(INGRESS_HOST, settings.hostname())
+                    .addToAnnotations(INGRESS_SECRET, settings.secretName()).build());
+        }
+    }
+
+    /** 兼容尚未配置证书的旧网关。仅缺少其中一项时拒绝使用不完整配置。 */
+    public static AppGatewayHttps.Settings applicationHttps(GenericKubernetesResource gateway) {
+        var configured = configuredHttps(gateway);
+        return configured != null ? configured : AppGatewayHttps.DEFAULTS;
+    }
+
+    public static AppGatewayHttps.Settings configuredHttps(GenericKubernetesResource gateway) {
+        var annotations = gateway == null || gateway.getMetadata() == null ? null : gateway.getMetadata().getAnnotations();
+        if (annotations == null || !annotations.containsKey(INGRESS_HOST) && !annotations.containsKey(INGRESS_SECRET)) {
+            return null;
+        }
+        return new AppGatewayHttps.Settings(annotations.get(INGRESS_HOST), annotations.get(INGRESS_SECRET));
     }
 
     /** 低层构建：listener 已经是要写进 CR 的结构（合并路径用） */

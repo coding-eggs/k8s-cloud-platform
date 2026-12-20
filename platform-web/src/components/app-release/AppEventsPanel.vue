@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 应用事件：本应用对象的 Kubernetes 事件（排障第一现场：为什么没起来 / 为什么重启）。
  *
@@ -10,10 +11,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { applicationApi } from '@/api'
+import { eventStage } from '@/utils/eventStage'
 import EmptyState from '@/components/EmptyState.vue'
 import type { AppEvent, AppServiceRow } from '@/types'
 
+import type { AdmissionScope } from '@/utils/admissionDiagnosis'
+
 const props = defineProps<{
+  scope?: AdmissionScope | null
   appId: string
   tenantId?: string | null
   services: AppServiceRow[]
@@ -143,7 +148,7 @@ function fmtExact(ts?: string | null): string {
       </el-table-column>
       <el-table-column label="原因" width="180">
         <template #default="{ row }">
-          <span :class="{ 'app-events-reason-warn': isWarning(row) }">{{ row.reason || '—' }}</span>
+          <span :class="{ 'app-events-reason-warn': isWarning(row) }">{{ eventStage(row.stage) }} · {{ row.reason || '—' }}</span>
         </template>
       </el-table-column>
       <el-table-column label="内容" min-width="320">
@@ -151,6 +156,7 @@ function fmtExact(ts?: string | null): string {
           <el-tooltip :content="row.message || ''" placement="top" :disabled="!row.message">
             <span class="app-events-message">{{ row.message || '—' }}</span>
           </el-tooltip>
+          <AdmissionFailure :scope="scope" :message="row.message" :context="[row.objectKind, row.objectName, row.reason].filter(Boolean).join(' · ')" />
         </template>
       </el-table-column>
       <el-table-column label="次数" width="70" align="right">

@@ -138,6 +138,12 @@ public class ClusterAggregationOperations {
                 client.nodes().list().getItems());
         long start = System.nanoTime();
         ClusterAggregateDTO out = aggregate(objects);
+        try {
+            var version = client.getKubernetesVersion();
+            if (version != null) out.setServerVersion(version.getGitVersion());
+        } catch (RuntimeException unavailable) {
+            log.debug("未能读取 API Server 版本，保留资源概览", unavailable);
+        }
         warnIfSlow(objects, (System.nanoTime() - start) / 1_000_000);
         return out;
     }

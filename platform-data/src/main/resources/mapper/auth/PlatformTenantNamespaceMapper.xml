@@ -38,6 +38,17 @@
     where tenant_id = #{tenantId,jdbcType=VARCHAR}
     order by cluster_id, `namespace`
   </select>
+  <resultMap id="AllocationListMap" extends="BaseResultMap" type="com.coding.data.models.auth.PlatformTenantNamespace">
+    <result column="cluster_name" property="clusterName" />
+  </resultMap>
+  <select id="listByTenantWithClusterName" resultMap="AllocationListMap">
+    select a.id, a.tenant_id, a.cluster_id, a.`namespace`, a.role_template_id, a.create_time,
+           a.expires_at, a.namespace_uid, a.lifecycle, a.lifecycle_error, c.cluster_name
+    from platform_tenant_namespace a
+    left join k8s_cluster c on c.cluster_id = a.cluster_id
+    where a.tenant_id = #{tenantId,jdbcType=VARCHAR}
+    order by a.cluster_id, a.`namespace`
+  </select>
   <select id="listByCluster" resultMap="BaseResultMap">
     select
     <include refid="Base_Column_List" />

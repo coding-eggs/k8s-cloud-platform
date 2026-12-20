@@ -1,5 +1,7 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.system.ResponseData;
@@ -18,6 +20,22 @@ import java.util.List;
 public class NamespaceRequestController {
     private final NamespaceRequestService requests;
     private final ExpansionUsageService usage;
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseData<String> invalidRequest(IllegalArgumentException e) {
+        return new ResponseData<>(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode(),e.getMessage(),null);
+    }
+
+    @PostMapping("/gpu-options")
+    public ResponseData<GpuRequestOptions> gpuOptions(
+            @RequestBody NamespaceRequestService.GpuScope scope) {
+        return new ResponseData<>(requests.gpuOptions(scope));
+    }
+
+    @PostMapping("/review-gpu")
+    public ResponseData<GpuRequestOptions> reviewGpu(@RequestParam String requestId) {
+        return new ResponseData<>(requests.reviewGpu(requestId));
+    }
 
     @PostMapping("/usage")
     @Auditable(action="namespace:usage",target="#allocationId")

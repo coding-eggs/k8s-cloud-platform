@@ -27,7 +27,8 @@ public record PlatformOverviewView(
         List<NamespaceCounts> byNamespace) {
 
     /** 已连接 / 不可用以聚合快照是否取得为准（不是 k8s_cluster.status 字段）。 */
-    public record Clusters(int connected, int unavailable, List<String> unavailableNames, List<String> unavailableIds) {
+    public record Clusters(int connected, int unavailable, List<String> unavailableNames, List<String> unavailableIds,
+                           java.util.Map<String, String> serverVersions) {
     }
 
     /** total = Deployment + StatefulSet + DaemonSet。 */

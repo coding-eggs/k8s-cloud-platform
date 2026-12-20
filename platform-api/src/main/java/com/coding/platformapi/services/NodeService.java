@@ -1,7 +1,10 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -71,7 +74,8 @@ public class NodeService {
         NodeDTO node = k8s.get(dto(nodeName, clusterId));
         if (node == null) {
             return null;
-        }        fillPodStatus(node, podStatsByName(clusterId));
+        }
+        fillPodStatus(node, podStatsByName(clusterId));
         return node;
     }
 
@@ -113,8 +117,8 @@ public class NodeService {
     }
 
     /**列出节点上的 Pod（按 spec.nodeName，跨命名空间） */
-    public List<PodDTO> pods(String name, String clusterId) {
-        return nodeClient.pods(name, clusterId);
+    public List<PodDTO> pods(String name, String clusterId, String namespace, String podName) {
+        return nodeClient.pods(name, clusterId, namespace, podName);
     }
 
     /**节点上某 Pod 的 YAML（只读） */
@@ -138,13 +142,36 @@ public class NodeService {
 
     /**podstats 全量拉取并按 nodeName 建索引（一次请求，供 N 个节点复用；重名取先到者） */
     private Map<String, NodePodStatDTO> podStatsByName(String clusterId) {
-        return nodeClient.podStats(clusterId).stream()
-                .collect(Collectors.toMap(NodePodStatDTO::getNodeName, Function.identity(), (a, b) -> a));
+        try {
+            return nodeClient.podStats(clusterId).stream()
+                    .collect(Collectors.toMap(NodePodStatDTO::getNodeName, Function.identity(), (a, b) -> a));
+        } catch (com.coding.platformapi.k8s.K8sServerUnauthorizedException unauthorized) {
+            throw unauthorized;
+        } catch (CloudPlatformException unavailable) {
+            return null;
+        }
     }
 
     /**把该节点的聚合统计回填到 DTO；统计里没有该节点（如刚加入）则字段保持 null */
     private void fillPodStatus(NodeDTO node, Map<String, NodePodStatDTO> stats) {
+        var gpu = node.getGpu();
+        if (stats == null) {
+            if (gpu != null) gpu.getReasons().add("无法读取集群 Pod 统计，已申请量与剩余量未知");
+            return;
+        }
         NodePodStatDTO stat = stats.get(node.getName());
+        if (gpu != null) {
+            Map<String, Long> requests = stat == null ? Map.of() : stat.getDeviceRequests();
+            gpu.accountRequests(requests);
+            if (stat != null && stat.getDeviceContainers() != null) {
+                var bound = new java.util.HashSet<String>();
+                gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, java.util.Set.of())));
+                gpu.setBoundContainers(bound);
+            }
+            if (stat != null && stat.getGpuOperands() != null) {
+                observeOwner(gpu.getDriver(), stat.getGpuOperands().get("driver"));
+            }
+        }
         if (stat == null) {
             return;
         }
@@ -153,11 +180,50 @@ public class NodeService {
         node.setMemRequestBytes(stat.getMemRequestBytes());
     }
 
+    private static void observeOwner(NodeGpuDTO.Owner owner, String operand) {
+        if (operand == null) return;
+        if ("EXTERNAL".equals(owner.getObserved())) {
+            owner.setObserved("CONFLICT");
+            owner.setEvidence(owner.getEvidence() + "；同时观测到 " + operand);
+        } else {
+            owner.setObserved("OPERATOR");
+            owner.setEvidence(operand);
+        }
+    }
+
     /**查询 DTO：apiPath 内置于 DTO（集群级，无 namespace） */
     private NodeDTO dto(String name, String clusterId) {
         NodeDTO d = new NodeDTO();
         d.setName(name);
         d.setClusterId(clusterId);
         return d;
+    }
+
+    public GpuCatalog gpuInventory(String clusterId, boolean includeClasses) {
+        if (!includeClasses) {
+            var query = new NodeDTO();
+            query.setClusterId(clusterId);
+            return GpuCatalog.from(list(query));
+        }
+        var inventory = nodeClient.gpuInventory(clusterId);
+        var stats = podStatsByName(clusterId);
+        inventory.nodes().forEach(node -> fillPodStatus(node, stats));
+        return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats, inventory.classesKnown());
+    }
+
+    public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
+        return nodeClient.deviceClass(query);
+    }
+
+    public void repairDeviceClass(GpuDeviceClass.Query query) {
+        nodeClient.repairDeviceClass(query);
+    }
+
+    public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
+        return nodeClient.checkDeviceClass(query);
+    }
+
+    public void deleteDeviceClass(GpuDeviceClass.Delete query) {
+        nodeClient.deleteDeviceClass(query);
     }
 }

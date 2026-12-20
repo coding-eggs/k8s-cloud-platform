@@ -1,5 +1,7 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.PodDTO;
@@ -39,6 +41,15 @@ public class PodController {
 
     private final PodService podService;
     private final MetricsService metricsService;
+
+    @GetMapping("/{name}/diagnostics")
+    @Operation(summary = "读取当前对象的创建、调度和运行事件")
+    public ResponseData<ObjectDiagnostics> diagnostics(@PathVariable String name,
+            @RequestParam String tenantId, @RequestParam String clusterId, @RequestParam String namespace,
+            @RequestParam String uid) {
+        return new ResponseData<>(podService.diagnostics(new ObjectDiagnostics.Query(
+                tenantId, clusterId, namespace, "pod", name, uid)));
+    }
 
     @PostMapping("/list")
     @Operation(summary = "列出 Pod")

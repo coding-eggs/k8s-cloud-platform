@@ -9,16 +9,40 @@
  */
 import { computed } from 'vue'
 import VolumeEditor from '@/components/workload/VolumeEditor.vue'
+import TlsCertificateMount from '@/components/workload/TlsCertificateMount.vue'
+import type { TlsMountChange } from '@/utils/tlsMount'
+import { dataMountOf } from './desiredFormUtil'
 import VolumeMountEditor from '@/components/workload/VolumeMountEditor.vue'
 import type { AppServiceDesired } from '@/types'
 
 const props = defineProps<{
   form: AppServiceDesired
+  ctx: { clusterId: string; namespace: string; tenantId: string }
+  serviceKey: string
   disabled?: boolean
 }>()
 
 /** 挂载点下拉的候选：本次定义的卷名 */
 const volumeNames = computed(() => (props.form.volumes ?? []).map((v) => v.name).filter(Boolean))
+
+// Chart 为配置文件、持久化存储和文件日志生成的挂载不在 volumeMounts 中。
+const targets = computed(() => {
+  const d = props.form
+  const reservedPaths = (d.configFiles ?? []).map(f => f.path)
+  const data = dataMountOf(d)
+  if (data) reservedPaths.push(data)
+  if (d.otel?.logs && d.otel.logMode === 'file' && d.otel.logFile) {
+    const file = d.otel.logFile.trim()
+    if (file.lastIndexOf('/') > 0) reservedPaths.push(file.slice(0, file.lastIndexOf('/')))
+  }
+  return [{ label: props.serviceKey, mounts: d.volumeMounts, reservedPaths }]
+})
+
+function addTlsMount({ volume, mount }: TlsMountChange): void {
+  if (props.disabled) return
+  if (volume) props.form.volumes = [...(props.form.volumes ?? []), volume]
+  props.form.volumeMounts = [...(props.form.volumeMounts ?? []), mount]
+}
 </script>
 
 <template>
@@ -27,7 +51,11 @@ const volumeNames = computed(() => (props.form.volumes ?? []).map((v) => v.name)
       先定义卷，再把它挂到容器路径；卷与挂载点靠名称对应。持久化的数据卷（会建 PVC）不在这里配置，这里只挂已有的对象或临时目录。
     </div>
     <div class="app-vols__block">
-      <div class="app-vols__title">卷（volumes）</div>
+      <div class="app-vols__title">
+        卷（volumes）
+        <TlsCertificateMount :context="ctx" :targets="targets" :volumes="form.volumes" :disabled="disabled"
+                             :reserved-names="['data', 'config-files', 'platform-otel-logs']" @apply="addTlsMount" />
+      </div>
       <VolumeEditor v-model="form.volumes" />
     </div>
     <div class="app-vols__block">
@@ -42,5 +70,5 @@ const volumeNames = computed(() => (props.form.volumes ?? []).map((v) => v.name)
 .app-vols.is-readonly { pointer-events: none; opacity: .65; }
 .app-vols__hint { margin-bottom: 16px; color: var(--text-3); font-size: 12.5px; line-height: 1.6; }
 .app-vols__block { margin-bottom: 22px; }
-.app-vols__title { margin-bottom: 8px; font-weight: 600; }
+.app-vols__title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-weight: 600; }
 </style>

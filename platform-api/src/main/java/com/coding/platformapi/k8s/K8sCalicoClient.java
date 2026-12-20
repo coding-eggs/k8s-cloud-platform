@@ -3,6 +3,8 @@ package com.coding.platformapi.k8s;
 import com.coding.common.models.k8s.dto.BgpConfigurationDTO;
 import com.coding.common.models.k8s.dto.BgpFilterDTO;
 import com.coding.common.models.k8s.dto.BgpPeerDTO;
+import com.coding.common.models.k8s.CalicoPolicyKind;
+import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
 import com.coding.common.models.k8s.dto.CalicoFormOptionDTO;
 import com.coding.common.models.k8s.dto.IpamBlockStatDTO;
 import com.coding.common.models.k8s.dto.IpamIpDetailDTO;
@@ -286,5 +288,37 @@ public class K8sCalicoClient {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("clusterId", clusterId);
         return params;
+    }
+
+    // 主机端点与全局网络策略。直接读取实时配置，避免用旧版本覆盖管理员刚提交的变更。
+    public List<CalicoPolicyResourceDTO> listPolicies(CalicoPolicyKind type, CalicoPolicyResourceDTO query) {
+        return gateway.exchange(HttpMethod.POST, type.path() + "/list", null, query,
+                gateway.listResponseType(CalicoPolicyResourceDTO.class));
+    }
+
+    public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
+        return gateway.exchange(HttpMethod.GET, type.path(name), queryOf(clusterId), null,
+                gateway.responseType(CalicoPolicyResourceDTO.class));
+    }
+
+    public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
+        return gateway.exchange(HttpMethod.GET, type.path(name) + "/yaml", queryOf(clusterId), null,
+                gateway.responseType(String.class));
+    }
+
+    public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        return gateway.exchange(HttpMethod.POST, type.path(), queryOf(body.getClusterId()), body,
+                gateway.responseType(CalicoPolicyResourceDTO.class));
+    }
+
+    public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        return gateway.exchange(HttpMethod.PUT, type.path(body.getName()), queryOf(body.getClusterId()), body,
+                gateway.responseType(CalicoPolicyResourceDTO.class));
+    }
+
+    public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
+        var params = queryOf(clusterId);
+        params.put("resourceVersion", resourceVersion);
+        gateway.exchange(HttpMethod.DELETE, type.path(name), params, null, gateway.responseType(Void.class));
     }
 }

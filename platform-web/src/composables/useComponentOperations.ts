@@ -1,8 +1,8 @@
 import { ref, watch, type Ref } from 'vue'
 import { clusterApi } from '@/api'
 import type {
-  K8sCalicoInstall, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
-  K8sThanosInstall,
+  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
+  K8sThanosInstall, K8sIstioHttpsInstall,
 } from '@/types'
 
 /**
@@ -35,7 +35,7 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
 
   async function apply(
     componentCode: string,
-    action: 'INSTALL' | 'UPGRADE',
+    action: K8sComponentAction,
     targetVersion?: string,
     editableValues?: Record<string, unknown>,
     alertWebhookUrl?: string,
@@ -47,6 +47,7 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
     seaweed?: K8sSeaweedInstall,
     harbor?: K8sHarborInstall,
     imageSource?: 'PLATFORM' | 'OFFICIAL',
+    istioHttps?: K8sIstioHttpsInstall,
   ): Promise<number> {
     const id = clusterId.value
     if (!id) throw new Error('缺少集群上下文')
@@ -54,6 +55,7 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
       clusterId: id, componentCode, action, targetVersion, editableValues,
       alertWebhookUrl, thanosReceiveUrl, thanosInstall, calicoInstall, tektonProfile, otel, seaweed,
       harbor, imageSource,
+      ...(componentCode === 'istio' && istioHttps ? { istioHttps } : {}),
     })
     await load()
     return operationId

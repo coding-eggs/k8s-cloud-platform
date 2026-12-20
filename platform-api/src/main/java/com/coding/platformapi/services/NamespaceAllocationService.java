@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import java.util.function.Consumer;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.utils.K8sNaming;
@@ -45,6 +46,7 @@ public class NamespaceAllocationService {
 
     /** 分配完就把拉取凭据铺好 —— 租户拿到这个 ns 的第一刻起就该能拉自己的镜像（spec §6.6） */
     private final RegistryPullSecretService pullSecrets;
+    private final org.springframework.transaction.PlatformTransactionManager transactions;
 
     /** 「这个命名空间已经归谁了」—— 冲突文案要指名道姓，否则管理员只能去库里翻 */
     private String describeHolder(PlatformTenantNamespace row) {
@@ -55,15 +57,22 @@ public class NamespaceAllocationService {
     }
 
     public PlatformTenantNamespace create(AllocationCreateRequest req) {
-        return allocate(req, ULIDGenerator.generateULID(), false);
+        return allocate(req, ULIDGenerator.generateULID(), false, null, null);
     }
 
     @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createForRequest(AllocationCreateRequest req, String allocationId) {
-        return allocate(req, allocationId, true);
+        return allocate(req, allocationId, true, null, null);
     }
 
-    private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested) {
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public PlatformTenantNamespace createWithGpuQuota(AllocationCreateRequest req, String allocationId, String namespaceUid,
+                                                      Consumer<String> configureQuota) {
+        return allocate(req,allocationId,true,namespaceUid,configureQuota);
+    }
+
+    private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested, String namespaceUid,
+                                             Consumer<String> configureQuota) {
         PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
         requireEnabledCluster(req.getClusterId());
         PlatformRbacTemplate template = resolveTemplate(req.getRoleTemplateId());
@@ -94,11 +103,22 @@ public class NamespaceAllocationService {
         row.setExpiresAt(req.getExpiresAt());
         if (requested) {
             namespaceService.assertTenantNamespaceName(req.getNamespace());
-            String uid = adminClient.ensureRequestedNamespace(req.getClusterId(), req.getNamespace(), allocationId, row.getNamespaceUid());
+            if (namespaceUid != null && row.getNamespaceUid() != null && !namespaceUid.equals(row.getNamespaceUid()))
+                throw new IllegalStateException("分配的空间已被重建");
+            String uid = adminClient.ensureRequestedNamespace(req.getClusterId(), req.getNamespace(), allocationId,
+                    namespaceUid != null ? namespaceUid : row.getNamespaceUid());
             if (uid == null || uid.isBlank()) throw new IllegalStateException("无法确认申请创建的命名空间 UID");
             row.setNamespaceUid(uid);
+            if (configureQuota != null) configureQuota.accept(uid);
         }
-        if (!resuming) allocationMapper.insert(row);
+        if (!resuming) {
+            // 先检查再提交归属，避免与 CA 创建交错。后续 RBAC 必须在分配记录提交后执行。
+            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                clusterMapper.lockLifecycle(req.getClusterId());
+                adminClient.checkCaStorage(req.getClusterId(), req.getNamespace());
+                allocationMapper.insert(row);
+            });
+        }
         if (requested && resuming) allocationMapper.bindUid(allocationId, row.getNamespaceUid());
 
         try {
@@ -138,10 +158,10 @@ public class NamespaceAllocationService {
         var info = authContext.current();
         String tokenTenantId = (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
         if (StringUtils.hasText(tokenTenantId)) {
-            return allocationMapper.listByTenant(tokenTenantId);
+            return allocationMapper.listByTenantWithClusterName(tokenTenantId);
         }
         if (StringUtils.hasText(req.getTenantId())) {
-            return allocationMapper.listByTenant(req.getTenantId());
+            return allocationMapper.listByTenantWithClusterName(req.getTenantId());
         }
         if (StringUtils.hasText(req.getClusterId())) {
             return allocationMapper.listByCluster(req.getClusterId());

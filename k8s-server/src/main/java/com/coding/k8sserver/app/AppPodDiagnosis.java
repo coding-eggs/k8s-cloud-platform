@@ -35,23 +35,23 @@ final class AppPodDiagnosis {
     private AppPodDiagnosis() {
     }
 
-    static List<String> diagnose(KubernetesClient client, String namespace, LabelSelector selector) {
-        return diagnose(client, namespace, selector, null);
-    }
-
-    /**
-     * @param deployment Deployment 名：给了就顺带看它的 ReplicaSet 有没有 FailedCreate（配额 / 准入拦下）
-     */
     static List<String> diagnose(KubernetesClient client, String namespace, LabelSelector selector,
-                                 String deployment) {
+                                 String uid, boolean deployment) {
         try {
             Map<String, String> labels = selector == null ? null : selector.getMatchLabels();
-            if (labels == null || labels.isEmpty()) {
+            if (uid == null || labels == null || labels.isEmpty()) {
                 return List.of();
             }
-            List<Pod> pods = client.pods().inNamespace(namespace).withLabels(labels).list().getItems();
+            var sets = deployment ? client.apps().replicaSets().inNamespace(namespace).withLabels(labels).list()
+                    .getItems().stream().filter(rs -> ownedBy(rs, uid)).toList() : List.<ReplicaSet>of();
+            var owners = new java.util.HashSet<String>();
+            if (deployment) sets.forEach(rs -> owners.add(rs.getMetadata().getUid()));
+            else owners.add(uid);
+            List<Pod> pods = client.pods().inNamespace(namespace).withLabels(labels).list().getItems().stream()
+                    .filter(p -> p.getMetadata().getOwnerReferences().stream().anyMatch(o -> Boolean.TRUE.equals(o.getController())
+                            && o.getUid() != null && owners.contains(o.getUid()))).toList();
             List<String> out = new ArrayList<>();
-            String failed = deployment == null ? null : replicaSetProblem(client, namespace, labels, deployment);
+            String failed = replicaSetProblem(sets);
             if (pods.isEmpty()) {
                 out.add(failed != null ? failed
                         : "还没有 Pod（控制器尚未创建，或被配额 / 准入拦下，可在工作负载事件里查看）");
@@ -68,7 +68,7 @@ final class AppPodDiagnosis {
                     .forEach(p -> {
                         String issue = describe(p);
                         if (issue.isEmpty() || needsEvent(p)) {
-                            String event = latestWarning(client, namespace, p.getMetadata().getName());
+                            String event = latestWarning(client, namespace, p.getMetadata().getUid());
                             if (event != null) {
                                 issue = issue.isEmpty() ? event : issue + "；" + event;
                             }
@@ -86,24 +86,6 @@ final class AppPodDiagnosis {
         return p.getStatus() != null && p.getStatus().getConditions() != null
                 && p.getStatus().getConditions().stream()
                 .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()));
-    }
-
-    /**
-     * 这个 Deployment 的 ReplicaSet 里报 FailedCreate 的（最新一个）：Pod 压根没被创建出来时，
-     * 只有这里说得出原因（配额不足、准入拒绝）。查不到返回 null。
-     */
-    private static String replicaSetProblem(KubernetesClient client, String namespace,
-                                            Map<String, String> labels, String deployment) {
-        try {
-            List<ReplicaSet> sets = client.apps().replicaSets().inNamespace(namespace).withLabels(labels)
-                    .list().getItems().stream()
-                    .filter(rs -> ownedBy(rs, deployment))
-                    .toList();
-            return replicaSetProblem(sets);
-        } catch (RuntimeException e) {
-            log.debug("ReplicaSet 诊断失败 {}/{}：{}", namespace, deployment, e.getMessage());
-            return null;
-        }
     }
 
     /** 纯函数：给一组 ReplicaSet，说出最新的那条创建失败（没有则 null）。 */
@@ -148,7 +130,7 @@ final class AppPodDiagnosis {
             return false;
         }
         return rs.getMetadata().getOwnerReferences().stream()
-                .anyMatch(o -> "Deployment".equals(o.getKind()) && deployment.equals(o.getName()));
+                .anyMatch(o -> "Deployment".equals(o.getKind()) && Boolean.TRUE.equals(o.getController()) && deployment.equals(o.getUid()));
     }
 
     /** 一个未就绪 Pod 的现状（纯函数，单测直接断言）；说不清返回空串。 */
@@ -240,9 +222,10 @@ final class AppPodDiagnosis {
     }
 
     private static String latestWarning(KubernetesClient client, String namespace, String pod) {
+        if (pod == null || pod.isBlank()) return null;
         try {
             List<Event> events = client.v1().events().inNamespace(namespace)
-                    .withField("involvedObject.name", pod).list().getItems();
+                    .withField("involvedObject.uid", pod).list().getItems();
             return events.stream()
                     .filter(e -> "Warning".equals(e.getType()))
                     .max(Comparator.comparing(AppPodDiagnosis::eventTime, Comparator.nullsFirst(Comparator.naturalOrder())))

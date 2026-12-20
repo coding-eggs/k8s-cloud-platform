@@ -34,6 +34,7 @@ export interface ContainerDef {
   name: string; image?: string | null
   command?: string[] | null; args?: string[] | null; workingDir?: string | null
   imagePullPolicy?: string | null
+  restartPolicy?: string | null
   envs?: EnvVar[] | null; envFrom?: EnvFrom[] | null; ports?: ContainerPort[] | null
   resources?: Resources | null; lifecycle?: Lifecycle | null
   livenessProbe?: Probe | null; readinessProbe?: Probe | null; startupProbe?: Probe | null
@@ -104,6 +105,7 @@ export interface PodSpec {
 }
 
 export interface WorkloadDetail {
+  uid?: string
   kind: WorkloadKind
   name: string
   namespace: string
@@ -113,7 +115,9 @@ export interface WorkloadDetail {
   description?: string | null
   replicasOnly?: boolean
   replicas?: number | null
+  scaleUpBlockedReason?: string | null
   readyReplicas?: number | null
+  terminatingReplicas?: number | null
   /** 状态原因（未完全就绪时的说明；正常时为空） */
   statusReason?: string | null
   serviceName?: string | null

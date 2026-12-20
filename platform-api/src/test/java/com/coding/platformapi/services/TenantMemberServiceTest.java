@@ -236,8 +236,11 @@ class TenantMemberServiceTest {
         return u;
     }
 
+    private final com.coding.platformapi.k8s.K8sLifecycleClient adminClient =
+            mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
+
     private TenantMemberService memberSvc() {
-        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper);
+        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper, adminClient);
     }
 
     // ---------- 平台侧身份不走租户授权（spec 2026-10-31 §3.2） ----------
@@ -271,5 +274,12 @@ class TenantMemberServiceTest {
             .isInstanceOf(CloudPlatformException.class)
             .hasMessageContaining("平台角色");
         verify(utr, never()).insert(any());
+    }
+
+    @Test void firstOrdinaryMemberMustPassCaCheckBeforeInsert() {
+        when(utm.hasAllocations("t")).thenReturn(true);
+        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
+        assertThatThrownBy(() -> memberSvc().addMember("t", "u")).hasMessage("CA");
+        verify(utm, never()).insert(any());
     }
 }

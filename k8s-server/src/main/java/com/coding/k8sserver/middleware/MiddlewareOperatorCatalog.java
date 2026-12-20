@@ -43,15 +43,15 @@ public class MiddlewareOperatorCatalog {
                 "redisreplications.redis.redis.opstreelabs.in",
                 "redissentinels.redis.redis.opstreelabs.in",
                 "redisclusters.redis.redis.opstreelabs.in"),
-                "", false));
+                "", true));
         m.put("mysql", new Entry("mysql", "1.2.0",
                 List.of("perconaservermysqls.ps.percona.com"),
                 // chart 默认只 watch 自身命名空间；不下发这行，租户 ns 的 CR 没人 reconcile
-                "watchAllNamespaces: true\n", false));
+                "watchAllNamespaces: true\n", true));  // chart/crds/crd.yaml
         m.put("kafka", new Entry("kafka", "1.3.0",
                 List.of("kafkas.kafka.strimzi.io", "kafkanodepools.kafka.strimzi.io"),
                 // chart 默认 watchNamespaces: [] + watchAnyNamespace: false
-                "watchAnyNamespace: true\n", false));
+                "watchAnyNamespace: true\n", true));
         m.put("elasticsearch", new Entry("elasticsearch", "3.5.0",
                 List.of("elasticsearches.elasticsearch.k8s.elastic.co"),
                 // ECK 默认全集群监听
@@ -84,16 +84,16 @@ public class MiddlewareOperatorCatalog {
                         + "  registry: docker.io\n"
                         + "  repository: library/rabbitmq\n"
                         + "  tag: 4.1.3\n", true));
-        m.put("milvus", new Entry("milvus", "1.3.12",
+        m.put("milvus", new Entry("milvus", "1.3.15",
                 List.of("milvuses.milvus.io", "milvusclusters.milvus.io", "milvusupgrades.milvus.io"),
-                // webhook 关掉：不需要 cert-manager，controller 内部自己补默认值。
+                // 1.3.15 关闭 Webhook 时 Milvus 只提供 v1beta1，转换策略为 None。
                 // CRD 在 templates/crds.yaml（不是 crds/ 目录），所以 crdsShipInCrdsDir=false。
                 "enableWebhook: false\n"
                         + "installCRDs: true\n"
                         + "image:\n"
                         + "  repository: milvusdb/milvus-operator\n"
                         + "  pullPolicy: IfNotPresent\n"
-                        + "  tag: v1.3.12\n", false));
+                        + "  tag: v1.3.15\n", false));
         ENTRIES = Map.copyOf(m);
     }
 

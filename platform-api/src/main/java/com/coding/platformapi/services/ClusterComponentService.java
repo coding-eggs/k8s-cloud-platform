@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.image.ImageMirroring;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
@@ -85,6 +86,42 @@ public class ClusterComponentService {
         return cache.get(KEY_PREFIX + clusterId, TTL, LIST_TYPE, () -> probe(clusterId));
     }
 
+    /** 仅管理员组件页需要的实时配置和归属信息，不能改动共享探测缓存。 */
+    public List<ComponentStatusDTO> adminStatus(String clusterId) {
+        var rows = new ArrayList<>(status(clusterId));
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
+                var calico = new ComponentStatusDTO();
+                org.springframework.beans.BeanUtils.copyProperties(row, calico);
+                calico.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
+                rows.set(i, calico);
+                continue;
+            }
+            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) continue;
+            var gpu = new ComponentStatusDTO();
+            org.springframework.beans.BeanUtils.copyProperties(row, gpu);
+            try {
+                GpuComponent.project(gpu, client.gpuPreflight(clusterId));
+            } catch (RuntimeException unavailable) {
+                log.warn("GPU 预检不可用，集群 {}: {}", clusterId, unavailable.getMessage());
+                GpuComponent.project(gpu, null);
+            }
+            rows.set(i, gpu);
+        }
+        return rows;
+    }
+
+    private CalicoHostEndpointStatusDTO readCalicoHostEndpoint(String clusterId) {
+        try {
+            var live = client.calicoHostEndpoint(clusterId);
+            if (live != null) return live;
+        } catch (RuntimeException unavailable) {
+            log.warn("无法读取 Calico HostEndpoint，集群 {}: {}", clusterId, unavailable.getMessage());
+        }
+        return new CalicoHostEndpointStatusDTO(null, false, "无法读取 HostEndpoint 当前配置，请重新探测后再修改", null);
+    }
+
     /**
      * flags 投影：功能 code → 能不能用 + 一句话原因，**不含版本/命名空间/detail**。
      * <p>判定口径：该功能依赖的组件<b>全部</b>处于 {@link #HEALTHY} 才算可用。
@@ -93,6 +130,7 @@ public class ClusterComponentService {
         List<ComponentStatusDTO> all = status(clusterId);
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
         for (String feature : catalog.featureCodes()) {
+            if ("gpu-operator-management".equals(feature)) continue; // administrator-only lifecycle
             List<ComponentDef> deps = catalog.componentsOf(feature);
             List<String> missing = deps.stream()
                     .filter(d -> !HEALTHY.equals(stateOf(all, d.code())))
@@ -254,6 +292,9 @@ public class ClusterComponentService {
     /** 把一份 values 快照里的平台输入 / 可编辑当前值填回状态（成功与失败记录共用） */
     private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile) {
         Map<String, Object> platform = platformOf(snapshot);
+        if ("gpu-operator".equals(s.getCode())) {
+            s.setImageSourceCurrent(GpuComponent.savedImageSource(platform).name());
+        }
         if (s.isPlatformAlerting() && platform.get("alertWebhookUrl") instanceof String url) {
             s.setAlertWebhookUrl(url);
         }
@@ -274,6 +315,9 @@ public class ClusterComponentService {
         }
         if (s.isSeaweedStorage()) {
             s.setSeaweedCurrent(seaweedOf(platform));
+        }
+        if ("istio".equals(s.getCode())) {
+            s.setIstioHttpsCurrent(ComponentInstallService.istioHttpsOf(platform));
         }
         if (s.isHarborRegistry()) {
             s.setHarborCurrent(harborOf(platform));
@@ -670,6 +714,7 @@ public class ClusterComponentService {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode(def.code());
         s.setName(def.name());
+        s.setExtensionGroups(def.extensionGroups());
         s.setFeatures(def.features());
         ComponentRecipe recipe = recipes.recipeOf(def.code(), profile);
         s.setAvailableVersions(availableVersions(recipe));
@@ -700,7 +745,7 @@ public class ClusterComponentService {
         // capability 列为空 = 未探测（既有口径）—— 不猜"没装"。这是**全局**判据：
         // 它对将来可能出现的"只有工作负载判据"的组件同样成立，否则同一集群里会出现
         // 一半"未探测"、一半"没装"的自相矛盾（spec §3.2）。
-        if (groups.isEmpty()) {
+        if ("gpu-operator".equals(def.code()) || groups.isEmpty()) {
             s.setState(UNKNOWN);
             s.setDetail("尚未探测集群 API 能力");
             return s;

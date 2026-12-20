@@ -10,7 +10,6 @@ import java.util.List;
 /** 应用网关端口池分配（表 platform_ingress_port）。 */
 @Repository
 public interface PlatformIngressPortMapper {
-
     /** 某集群的全部行（含 RELEASED，冷却期判定要用） */
     List<PlatformIngressPort> selectByCluster(@Param("clusterId") String clusterId);
 
@@ -30,7 +29,8 @@ public interface PlatformIngressPortMapper {
      */
     int reactivate(PlatformIngressPort record);
 
-    int updateProtocol(@Param("id") Long id, @Param("protocol") String protocol, @Param("now") Date now);
+    /** 发布时更新协议，仅更新仍由该服务持有的端口。 */
+    int updateProtocol(PlatformIngressPort record);
 
     int releaseService(@Param("appId") String appId, @Param("serviceKey") String serviceKey, @Param("now") Date now);
 

@@ -1,9 +1,13 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
 import com.coding.k8sserver.components.IngressListenerSetObjects;
+import com.coding.k8sserver.components.IstioGatewayCertificate;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.Namespace;
@@ -12,6 +16,7 @@ import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServicePort;
 import io.fabric8.kubernetes.client.KubernetesClient;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,21 +52,66 @@ public class AppIngressService {
         if (empty) {
             client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                     .inNamespace(request.getNamespace()).withName(request.getName()).delete();
+            if (IngressListenerSetObjects.isPlatformIngress(request)) {
+                AppGatewayGrant.revoke(client, request.getNamespace());
+            }
             applyNamespaceLabels(client, request.getNamespace(), Map.of());
             return true;
         }
         // 父 Gateway 不存在时 SSA 也会成功，但 ListenerSet 永远不会被接受、路由挂不上：当作「不支持」返回
-        if (client.genericKubernetesResources(ExternalGatewayObjects.CRD)
-                .inNamespace(request.getParentNamespace()).withName(request.getParentName()).get() == null) {
+        var gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
+                .inNamespace(request.getParentNamespace()).withName(request.getParentName()).get();
+        if (gateway == null) {
             return false;
         }
+        String ns = request.getNamespace();
+        boolean https = request.getListeners().stream().anyMatch(l -> "HTTPS".equals(l.getProtocol()));
+        var settings = https ? ExternalGatewayObjects.applicationHttps(gateway) : AppGatewayHttps.DEFAULTS;
+        if (https) {
+            checkChangedTlsReferences(client, request, settings);
+        }
         Map<String, String> labels = request.getNamespaceLabels() == null ? Map.of() : request.getNamespaceLabels();
-        applyNamespaceLabels(client, request.getNamespace(), labels);
-        client.genericKubernetesResources(IngressListenerSetObjects.CRD)
-                .inNamespace(request.getNamespace())
-                .resource(IngressListenerSetObjects.build(request))
-                .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
+        Namespace namespace = applyNamespaceLabels(client, ns, labels);
+        var change = https ? AppGatewayGrant.ensure(client, ns, namespace, settings) : null;
+        try {
+            client.genericKubernetesResources(IngressListenerSetObjects.CRD)
+                    .inNamespace(ns).resource(IngressListenerSetObjects.build(request, settings))
+                    .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
+        } catch (RuntimeException e) {
+            if (change != null) {
+                try {
+                    change.rollback(client);
+                } catch (RuntimeException cleanup) {
+                    e.addSuppressed(cleanup);
+                }
+            }
+            throw e;
+        }
+        if (!https && IngressListenerSetObjects.isPlatformIngress(request)) {
+            AppGatewayGrant.revoke(client, ns);
+        }
         return true;
+    }
+
+    /** 共享证书只检查一次。既有引用不变时，证书异常不应阻塞其他服务发布或回收。 */
+    private static void checkChangedTlsReferences(KubernetesClient client, IngressListenerSetRequestDTO request,
+                                                  AppGatewayHttps.Settings settings) {
+        var existing = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
+                .inNamespace(request.getNamespace()).withName(request.getName()).get();
+        var previous = new HashMap<String, IngressListenerSetStatusDTO.Listener>();
+        IngressListenerSetObjects.status(existing, settings).getListeners().forEach(l -> previous.put(l.getName(), l));
+        for (var listener : request.getListeners()) {
+            if (!"HTTPS".equals(listener.getProtocol())) {
+                continue;
+            }
+            var old = previous.get(listener.getName());
+            if (old != null && listener.getPort().equals(old.getPort())
+                    && settings.secretName().equals(old.getTlsSecret())) {
+                continue;
+            }
+            IstioGatewayCertificate.verify(client, settings);
+            return;
+        }
     }
 
     /** 每个 listener 是否生效 / 冲突；CRD 或对象不存在时 exists=false */
@@ -73,7 +123,14 @@ public class AppIngressService {
         }
         var resource = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                 .inNamespace(namespace).withName(name).get();
-        return IngressListenerSetObjects.status(resource);
+        var status = IngressListenerSetObjects.status(resource);
+        if (status.getListeners().stream().noneMatch(l -> "HTTPS".equals(l.getProtocol()))) {
+            return status;
+        }
+        var gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
+                .inNamespace(AppGatewayHttps.SECRET_NAMESPACE).withName("external-gateway").get();
+        return gateway == null ? new IngressListenerSetStatusDTO()
+                : IngressListenerSetObjects.status(resource, ExternalGatewayObjects.applicationHttps(gateway));
     }
 
     /** Service 声明的端口；Service 不存在返回空 */
@@ -105,10 +162,10 @@ public class AppIngressService {
         return out;
     }
 
-    private static void applyNamespaceLabels(KubernetesClient client, String namespace, Map<String, String> labels) {
+    private static Namespace applyNamespaceLabels(KubernetesClient client, String namespace, Map<String, String> labels) {
         Namespace ns = new NamespaceBuilder()
                 .withNewMetadata().withName(namespace).withLabels(new LinkedHashMap<>(labels)).endMetadata()
                 .build();
-        client.namespaces().resource(ns).fieldManager(INGRESS_LABEL_FIELD_MANAGER).forceConflicts().serverSideApply();
+        return client.namespaces().resource(ns).fieldManager(INGRESS_LABEL_FIELD_MANAGER).forceConflicts().serverSideApply();
     }
 }

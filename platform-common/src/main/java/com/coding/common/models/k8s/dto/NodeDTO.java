@@ -17,6 +17,11 @@ public class NodeDTO extends BaseResources {
 
     /** Ready 条件状态：True=Ready / False=NotReady / Unknown */
     private String status;
+    private NodeGpuDTO gpu;
+    /** 仅在单节点详情中返回当前代次的设备切片。 */
+    private DraView.Slices resourceSlices;
+    /** Resource names alone allow cluster-wide verification of dedicated quota keys. */
+    private java.util.Set<String> extendedResourceKeys;
     /** spec.unschedulable（cordon 状态） */
     private Boolean unschedulable;
     /** node-role.kubernetes.io/* 的 key 后缀（control-plane/worker/...） */

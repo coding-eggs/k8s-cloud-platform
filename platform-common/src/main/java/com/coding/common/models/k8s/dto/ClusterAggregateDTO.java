@@ -17,6 +17,9 @@ import java.util.Map;
  */
 @Data
 public class ClusterAggregateDTO {
+    /** 采样时 API Server 报告的版本。无读取权限时为空。 */
+    private String serverVersion;
+
 
     /** 集群总量行（Σ 出来的那一行） */
     private ClusterTotalDTO total;

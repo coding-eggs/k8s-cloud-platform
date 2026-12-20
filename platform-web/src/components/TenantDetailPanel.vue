@@ -39,13 +39,14 @@ const props = defineProps<{
   manageTabs?: boolean
   /** 能否看概览（默认能；不能时概览页签只显示无权提示，不发请求） */
   overviewAllowed?: boolean
+  openRequests?: boolean
 }>()
 const emit = defineEmits<{ 'overview-loaded': [at: number]; 'overview-failed': [] }>()
 const showManage = computed(() => props.manageTabs !== false)
 const showOverview = computed(() => props.overviewAllowed !== false)
 
 const perm = usePermission()
-const activeTab = ref('overview')
+const activeTab = ref(props.openRequests && !props.delegate && perm.has('tenant:namespace:request') ? 'requests' : 'overview')
 
 const can = (c: string) => perm.has(c)
 const canManageMembers = computed(() =>

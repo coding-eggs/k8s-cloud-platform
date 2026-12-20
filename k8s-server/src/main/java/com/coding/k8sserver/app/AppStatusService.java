@@ -98,7 +98,7 @@ public class AppStatusService {
                 s.setMessage("可用副本 " + have + "/" + want + "，已更新 " + updated + "/" + want);
                 if (!"READY".equals(s.getState())) {
                     s.setPodIssues(AppPodDiagnosis.diagnose(client, ref.getNamespace(), d.getSpec().getSelector(),
-                            ref.getName()));
+                            d.getMetadata().getUid(), true));
                 }
             }
             case "StatefulSet" -> {
@@ -122,7 +122,8 @@ public class AppStatusService {
                 s.setState(statefulSetState(want, have, settled, observed));
                 s.setMessage("就绪副本 " + have + "/" + want + "，已更新 " + updated + "/" + want);
                 if (!"READY".equals(s.getState())) {
-                    s.setPodIssues(AppPodDiagnosis.diagnose(client, ref.getNamespace(), sts.getSpec().getSelector()));
+                    s.setPodIssues(AppPodDiagnosis.diagnose(client, ref.getNamespace(), sts.getSpec().getSelector(),
+                            sts.getMetadata().getUid(), false));
                 }
             }
             case "Service" -> {

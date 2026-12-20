@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import http from '@/api/http'
@@ -7,6 +7,9 @@ import { tenantApi } from '@/api'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import type { NamespaceAllocation, K8sClusterOption, K8sNamespaceResourceStat } from '@/types'
+
+import { canRequest, gpuRequestError } from '@/utils/gpuQuota'
+import { gpuOptions, reviewGpu, gpuMode, gpuState, type GpuOptions, type GpuDraft, type GpuSnapshot } from '@/api/namespaceGpu'
 
 interface QuotaItem {
   key: QuotaKey
@@ -18,6 +21,7 @@ interface RequestRow {
   clusterName?: string; reviewer?: string; reviewedAt?: string; createdAt?: string; executor?: string
   executionError?: string; previousExpiresAt?: number; sourceRequestId?: string
   id: string; tenantId: string; tenantName?: string; namespace: string; purpose: string; status: string; kind: string; applicant: string
+  gpuItems?: GpuSnapshot[]
   quotaItems?: QuotaItem[]; quotaKey?: QuotaKey; targetValue?: number; baseline?: number; approvedValue?: number; reason?: string
   allocationId?: string; clusterId?: string; expiresAt?: number
 }
@@ -138,18 +142,71 @@ const requestedItems = computed(() => {
     }]
   })
 })
+const gpuDrafts = ref<GpuDraft[]>([])
+const choices = ref<GpuOptions>()
+const gpuError = ref('')
+const gpuBusy = ref(false)
+let gpuTicket = 0
+function option(id: string) { return choices.value?.rows.find(row => row.specId === id) }
+async function loadGpu() {
+  const ticket = ++gpuTicket
+  choices.value = undefined
+  gpuError.value = ''
+  gpuBusy.value = false
+  if (!editing.value || form.kind === 'RENEW' || !(form.kind === 'OPEN' ? form.clusterId : form.allocationId)) return
+  gpuBusy.value = true
+  try {
+    const result = await gpuOptions(form.kind === 'OPEN' ? { clusterId: form.clusterId } : { allocationId: form.allocationId })
+    if (ticket === gpuTicket) choices.value = result
+  } catch (error) {
+    if (ticket === gpuTicket) gpuError.value = error instanceof Error ? error.message : '读取 GPU 规格失败'
+  } finally {
+    if (ticket === gpuTicket) gpuBusy.value = false
+  }
+}
 const invalidRequest = computed(() => {
-  if (form.kind === 'EXPAND' && !requestedItems.value.length) return true
+  if (gpuDrafts.value.some((row,i,rows) => gpuRequestError(option(row.specId), row.targetValue)
+    || rows.findIndex(r => r.specId === row.specId) !== i)) return true
+  if (form.kind === 'EXPAND' && !requestedItems.value.length && !gpuDrafts.value.length) return true
   return requestedItems.value.some(item => !Number.isSafeInteger(targets.value[item.key]) || item.targetValue <= 0
     || (form.kind === 'EXPAND' && (item.baseline == null || item.targetValue <= item.baseline)))
 })
 const editing = ref(false)
 const active = ref<RequestRow>()
 const reviewing = ref(false)
+watch(() => [editing.value, form.id, form.clusterId, form.allocationId], () => { void loadGpu() })
+const liveReview = ref<GpuOptions>()
+const reviewGpuError = ref('')
+let reviewTicket = 0
+const balances = ref<GpuOptions>()
+const balanceName = ref('')
+const balanceError = ref('')
+const balanceOpen = ref(false)
+let balanceTicket = 0
+async function showBalances(row: NamespaceAllocation) {
+  const ticket = ++balanceTicket
+  balanceOpen.value = true
+  balanceName.value = row.namespace
+  balances.value = undefined
+  balanceError.value = ''
+  try {
+    const result = await gpuOptions({allocationId:row.id})
+    if (ticket === balanceTicket) balances.value = result
+  } catch (e) {
+    if (ticket === balanceTicket) balanceError.value = e instanceof Error ? e.message : '读取 GPU 配额失败'
+  }
+}
 const approving = ref(true)
-const statusNames: Record<string, string> = { PENDING: '待审批', PROVISIONING: '已批准，执行中', EXEC_FAILED: '已批准，执行失败', APPROVED: '已批准，执行完成', REJECTED: '已驳回', WITHDRAWN: '已撤回' }
+const statusNames: Record<string, string> = { PENDING: '待审批', PROVISIONING: '已批准，执行中', EXEC_FAILED: '已批准，执行失败', EXEC_CLOSED: '已结束执行', APPROVED: '已批准，执行完成', REJECTED: '已驳回', WITHDRAWN: '已撤回' }
 const isRetry = computed(() => ['PROVISIONING', 'EXEC_FAILED'].includes(active.value?.status ?? ''))
-const reviewAction = computed(() => !approving.value ? '驳回' : isRetry.value ? '重试执行' : '批准')
+const reviewRows = computed(() => (active.value?.gpuItems ?? []).map(item => {
+  const current = liveReview.value?.rows.find(row => row.specId === item.specId)
+  const error = liveReview.value ? gpuRequestError(current, item.targetValue, isRetry.value) : ''
+  return { item, current, error }
+}))
+const invalidGpuReview = computed(() => reviewRows.value.length > 0
+  && (!liveReview.value || reviewRows.value.some(row => row.error)))
+const reviewAction = computed(() => !approving.value ? (isRetry.value ? '结束执行' : '驳回') : isRetry.value ? '重试执行' : '批准')
 const decision = reactive({ reason: '' })
 const pending = ref(false)
 const date = (ms?: number) => ms ? new Date(ms).toLocaleString() : '长期'
@@ -190,10 +247,9 @@ async function refresh() {
 let refreshTimer: number | undefined
 onMounted(() => {
   void refresh()
-  if (props.reviewQueue) return
   refreshTimer = window.setInterval(() => {
     if (document.hidden || queueLoading.value) return
-    if (props.recoveryQueue || allocations.value.some(row => ['STOPPING','DELETING','RESTORING'].includes(row.lifecycle ?? ''))) void refresh()
+    if (props.recoveryQueue || rows.value.some(r => r.status === 'PROVISIONING') || allocations.value.some(row => ['STOPPING','DELETING','RESTORING'].includes(row.lifecycle ?? ''))) void refresh()
   }, 10000)
 })
 onUnmounted(() => window.clearInterval(refreshTimer))
@@ -201,6 +257,7 @@ async function edit(kind: string, row?: NamespaceAllocation, source?: RequestRow
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('')
   Object.assign(form, { id, kind, sourceRequestId: source?.id, clusterId: row?.clusterId ?? source?.clusterId ?? '', namespace:row?.namespace ?? source?.namespace ?? '', allocationId:row?.id ?? '',
     purpose:source?.purpose ?? '', expiresAt:source?.expiresAt ? new Date(source.expiresAt) : null })
+  gpuDrafts.value = (source?.gpuItems ?? []).map(({specId,targetValue}) => ({specId,targetValue}))
   targets.value = Object.fromEntries(itemsOf(source).map(item => [item.key, inDisplayUnit(item.key, item.targetValue)]))
   loadingQuota.value = false
   stat.value = undefined
@@ -216,6 +273,7 @@ async function submit() {
   try {
     await http.post('/namespace-requests/submit', {
       ...form, expiresAt: form.expiresAt?.getTime(), quotaItems: requestedItems.value,
+      gpuItems: gpuDrafts.value.map(row => ({ ...row, baseline: option(row.specId)?.hard ?? null })),
     })
     editing.value = false
     await refresh()
@@ -229,6 +287,13 @@ async function review(row: RequestRow, approve: boolean) {
   reviewSampledAt.value = undefined
   reviewError.value = ''
   reviewing.value = true
+  const ticket = ++reviewTicket
+  liveReview.value = undefined
+  reviewGpuError.value = ''
+  if (row.gpuItems?.length) {
+    void reviewGpu(row.id).then(v => { if (ticket === reviewTicket) liveReview.value = v })
+      .catch(e => { if (ticket === reviewTicket) reviewGpuError.value = e instanceof Error ? e.message : '读取 GPU 配额失败' })
+  }
   if (row.kind === 'EXPAND') await fetchCurrent(true, row.id)
 }
 function resubmit(row: RequestRow) {
@@ -248,14 +313,15 @@ async function withdraw(row: RequestRow) {
 }
 async function saveReview() {
   const approve = approving.value
-  if (pending.value || !active.value || (!approve && !decision.reason.trim())) return
+  if (pending.value || !active.value || (approve ? invalidGpuReview.value : !decision.reason.trim())) return
   pending.value = true
   try {
     const result = await http.post<never, RequestRow>('/namespace-requests/review', {
       id: active.value.id, approve, reason: decision.reason.trim(), retry: isRetry.value,
     })
     const message = [result.reviewer, statusNames[result.status], result.executionError].filter(Boolean).join(' · ')
-    if (result.status === 'EXEC_FAILED' || (approve ? result.status !== 'APPROVED' : result.status !== 'REJECTED')) ElMessage.warning(message)
+    if (result.status === 'PROVISIONING') ElMessage.info(message)
+    else if (result.status === 'EXEC_FAILED' || (approve ? result.status !== 'APPROVED' : !['REJECTED','EXEC_CLOSED'].includes(result.status))) ElMessage.warning(message)
     else ElMessage.success(message)
     reviewing.value = false
     await refresh()
@@ -285,6 +351,7 @@ async function enter(row: NamespaceAllocation) {
       <el-table-column label="状态"><template #default="{row}">{{ states[row.lifecycle] || row.lifecycle }} {{ row.lifecycleError }}</template></el-table-column>
       <el-table-column label="操作" min-width="190"><template #default="{row}">
         <template v-if="!admin">
+          <el-button v-if="perm.has('tenant:namespace:request')" link @click="showBalances(row)">GPU 配额</el-button>
           <el-button v-if="row.lifecycle === 'ACTIVE'" link @click="enter(row)">进入</el-button>
           <el-button v-if="row.lifecycle === 'ACTIVE'" link @click="edit('EXPAND',row)">申请配额扩容</el-button>
           <el-button v-if="row.expiresAt && ['ACTIVE','EXPIRED','STOPPED'].includes(row.lifecycle)" link @click="edit('RENEW',row)">申请续期</el-button>
@@ -321,6 +388,9 @@ async function enter(row: NamespaceAllocation) {
         <div v-if="row.reviewer">{{ row.reviewer }} {{ row.reviewedAt ? new Date(row.reviewedAt).toLocaleString() : '' }}</div>
         <div v-if="row.reason">{{ row.reason }}</div>
         <div v-if="row.executionError">{{ row.executor }} · {{ row.executionError }}</div>
+        <ul v-if="row.gpuItems?.length" class="quota-summary"><li v-for="item in row.gpuItems" :key="item.specId">
+          {{ item.product }} · {{ item.nominalGb }} GB：{{ item.baseline ?? 0 }} → {{ item.targetValue }} 张
+        </li></ul>
         <ul v-if="itemsOf(row).length" class="quota-summary">
           <li v-for="item in itemsOf(row)" :key="item.key">
             {{ quotaFields[item.key].label }} {{ formatQuota(item.key, item.approvedValue ?? item.targetValue) }}
@@ -337,19 +407,37 @@ async function enter(row: NamespaceAllocation) {
             <el-button type="danger" plain size="small" @click="review(row, false)">驳回</el-button>
           </template>
           <el-button v-else-if="admin && ['PROVISIONING','EXEC_FAILED'].includes(row.status)" type="primary" size="small" @click="review(row, true)">重试执行</el-button>
-          <el-button v-else-if="!admin && row.status === 'PENDING'" size="small" :disabled="pending" @click="withdraw(row)">撤回</el-button>
-          <el-button v-else-if="!admin && row.status === 'REJECTED'" type="primary" plain size="small" @click="resubmit(row)">修改后重新申请</el-button>
+          <el-button v-if="admin && row.status === 'EXEC_FAILED' && row.gpuItems?.length" type="warning" plain size="small" @click="review(row,false)">结束执行</el-button>
+          <el-button v-if="!admin && row.status === 'PENDING'" size="small" :disabled="pending" @click="withdraw(row)">撤回</el-button>
+          <el-button v-else-if="!admin && ['REJECTED','EXEC_CLOSED'].includes(row.status)" type="primary" plain size="small" @click="resubmit(row)">修改后重新申请</el-button>
         </template>
       </el-table-column>
     </el-table>
   </section>
+  <el-dialog v-model="balanceOpen" :title="balanceName + ' · GPU 配额'" width="min(720px, 96vw)" append-to-body>
+    <el-alert v-if="balanceError" :title="balanceError" type="error" :closable="false"/>
+    <template v-else-if="balances">
+      <p>{{ gpuState[balances.state] ?? balances.state }}</p>
+      <el-table :data="balances.rows.filter(r => r.hard != null || r.used != null)" empty-text="此命名空间尚未设置 GPU 配额">
+        <el-table-column label="型号 / 单卡显存"><template #default="{row}">{{ row.product ?? row.specId }} · {{ row.nominalGb ?? '—' }} GB</template></el-table-column>
+        <el-table-column label="规格状态"><template #default="{row}">{{ gpuMode[row.mode] }}</template></el-table-column>
+        <el-table-column label="集群可分配（张）" width="140">
+          <template #default="{row}">{{ row.allocatable ?? '未知' }}
+            <div v-if="row.allocatable != null && row.hard > row.allocatable" class="quota-warning">原配额已超出当前总量</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="上限 / 已用 / 剩余（张）"><template #default="{row}">{{ row.hard ?? '—' }} / {{ row.used ?? '—' }} / {{ row.remaining ?? '—' }}</template></el-table-column>
+      </el-table>
+    </template>
+    <p v-else>正在读取 GPU 配额…</p>
+  </el-dialog>
   <el-dialog v-model="editing" :title="form.kind === 'EXPAND' ? '申请配额扩容' : kindNames[form.kind]"
     :class="{ 'quota-expansion-dialog': form.kind === 'EXPAND' }"
     :width="form.kind === 'EXPAND' ? 'min(1040px, calc(100vw - 24px))' : 'min(640px, calc(100vw - 32px))'"
     :top="form.kind === 'EXPAND' ? '4vh' : undefined" append-to-body>
     <el-form label-position="top">
       <el-form-item v-if="form.kind === 'OPEN'" label="目标集群" required>
-        <el-select v-model="form.clusterId" placeholder="选择目标集群" :loading="loadingClusters" no-data-text="暂无可用集群" filterable>
+        <el-select v-model="form.clusterId" @change="gpuDrafts = []" placeholder="选择目标集群" :loading="loadingClusters" no-data-text="暂无可用集群" filterable>
           <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" />
         </el-select>
       </el-form-item>
@@ -376,6 +464,30 @@ async function enter(row: NamespaceAllocation) {
             </div>
           </el-form-item>
         </div>
+      </fieldset>
+      <fieldset v-if="form.kind !== 'RENEW' && (form.clusterId || form.allocationId)" class="quota-section">
+        <legend>GPU 整卡配额</legend>
+        <p v-if="gpuBusy">正在读取规格…</p>
+        <p v-else-if="gpuError" role="status">{{ gpuError }} <el-button link @click="loadGpu">重试</el-button></p>
+        <p v-else-if="!choices?.rows.length">当前集群暂无可识别的整卡规格。</p>
+        <p v-else-if="!choices.rows.some(canRequest)">暂无可新增或扩容的 GPU 规格。请查看各规格的配额上限和集群可分配总量，或联系管理员检查设备状态。</p>
+        <p v-else>每种规格最多可申请该规格的集群可分配总量，配额不预留显卡。{{ form.kind === 'EXPAND' ? '例如已有 1 张，想再增加 1 张，请填 2。' : '请填写该规格允许同时申请的总张数。' }}</p>
+        <div v-for="(draft,i) in gpuDrafts" :key="i" class="gpu-request-row">
+          <el-form-item label="GPU 型号 / 单卡显存">
+            <el-select v-model="draft.specId" filterable placeholder="选择规格">
+              <el-option v-for="row in choices?.rows" :key="row.specId" :value="row.specId"
+                :label="(row.product ?? row.specId) + ' · ' + (row.nominalGb ?? '—') + ' GB · ' + (row.mode === 'DRA' ? '集群可分配 ' + (row.allocatable ?? '—') + ' 张' : gpuMode[row.mode])"
+                :disabled="!canRequest(row) || gpuDrafts.some((d,j) => j !== i && d.specId === row.specId)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="申请上限（张）"><el-input-number v-model="draft.targetValue" :min="1" :step="1" :controls="false" /></el-form-item>
+          <el-button link @click="gpuDrafts.splice(i,1)">移除</el-button>
+          <small v-if="option(draft.specId)">集群可分配 {{ option(draft.specId)?.allocatable ?? '—' }} 张 · 当前上限 {{ option(draft.specId)?.hard ?? 0 }} 张 · 已用 {{ option(draft.specId)?.used ?? '—' }} 张</small>
+          <small v-if="draft.specId && draft.targetValue != null && choices && gpuRequestError(option(draft.specId), draft.targetValue)"
+            class="quota-error" role="alert">{{ gpuRequestError(option(draft.specId), draft.targetValue) }}</small>
+        </div>
+        <el-button v-if="choices?.rows.some(row => canRequest(row) && !gpuDrafts.some(d => d.specId === row.specId))"
+          @click="gpuDrafts.push({specId:''})">添加 GPU 规格</el-button>
       </fieldset>
       <template v-if="editing && form.kind === 'EXPAND'">
         <div class="quota-heading"><h3>调整配额</h3>
@@ -421,7 +533,7 @@ async function enter(row: NamespaceAllocation) {
       </template>
     </el-form>
     <template #footer>
-      <span v-if="form.kind === 'EXPAND'" class="selection-count" aria-live="polite">已填写 {{ requestedItems.length }} 项</span>
+      <span v-if="form.kind === 'EXPAND'" class="selection-count" aria-live="polite">已填写 {{ requestedItems.length + gpuDrafts.filter(row => row.specId && row.targetValue != null).length }} 项</span>
       <el-button type="primary" :loading="pending"
         :disabled="(form.kind === 'OPEN' && !form.clusterId) || !form.namespace || !form.purpose.trim() || (form.kind === 'RENEW' && !form.expiresAt) || invalidRequest"
         @click="submit">提交申请</el-button>
@@ -431,6 +543,17 @@ async function enter(row: NamespaceAllocation) {
     <template v-if="active"><p v-if="reviewQueue">租户 · {{ active.tenantName || active.tenantId }}</p><p>{{ kindNames[active.kind] }} · {{ active.namespace }} · {{ active.purpose }}</p>
       <p v-if="active.kind !== 'EXPAND'"><template v-if="active.kind === 'RENEW' && active.previousExpiresAt">原截止时间 {{ date(active.previousExpiresAt) }} → </template>申请截止时间 {{ date(active.expiresAt) }}</p>
       <p>目标集群 · {{ active.clusterName || active.clusterId || '旧申请未指定集群，需驳回后重新申请' }}</p>
+      <fieldset v-if="active.gpuItems?.length" class="quota-section">
+        <legend>GPU 配额申请</legend>
+        <p v-for="{ item, current, error } in reviewRows" :key="item.specId">{{ item.product }} · {{ item.nominalGb }} GB ·
+          配额上限 {{ item.baseline ?? 0 }} → {{ item.targetValue }} 张
+          <span v-if="current"> · 集群可分配 {{ current.allocatable ?? '—' }} 张</span>
+          <span v-if="liveReview?.namespaceUid && current"> · 当前上限 {{ current.hard ?? 0 }} 张 · 已用 {{ current.used ?? '—' }} 张</span>
+          <span v-if="error" class="quota-error" role="alert"> · {{ error }}</span>
+        </p>
+        <p v-if="reviewGpuError" role="status">{{ reviewGpuError }}</p>
+        <p v-else-if="!liveReview" role="status">正在核对集群可分配总量…</p>
+      </fieldset>
       <fieldset v-if="itemsOf(active).length" class="quota-section review-quotas">
         <legend>申请配额</legend>
         <ul>
@@ -447,8 +570,9 @@ async function enter(row: NamespaceAllocation) {
         <ExpansionUsagePanel :key="active.id" :target="{ id: active.id, review: true }"
           :items="itemsOf(active)" :current="reviewStat" :sampled-at="reviewSampledAt" />
       </template>
-      <el-form v-if="!isRetry" label-position="top" @submit.prevent>
-        <el-form-item :label="approving ? '审批意见（选填）' : '驳回原因'" :required="!approving">
+      <el-alert v-if="isRetry && !approving" type="warning" :closable="false">已创建的命名空间和已生效的配额会保留，可在命名空间详情核对。结束后可重新申请。</el-alert>
+      <el-form v-if="!isRetry || !approving" label-position="top" @submit.prevent>
+        <el-form-item :label="approving ? '审批意见（选填）' : isRetry ? '结束原因' : '驳回原因'" :required="!approving">
           <el-input v-model="decision.reason" type="textarea" :rows="3" maxlength="1000" show-word-limit
             :placeholder="approving ? '填写审批意见' : '请说明驳回原因，供申请人查看'" />
         </el-form-item>
@@ -457,8 +581,8 @@ async function enter(row: NamespaceAllocation) {
     <template #footer>
       <el-button :disabled="pending" @click="reviewing = false">取消</el-button>
       <el-button :type="approving ? 'primary' : 'danger'" :loading="pending"
-        :disabled="approving ? (active?.kind === 'OPEN' && !active.clusterId) : !decision.reason.trim()"
-        @click="saveReview">{{ isRetry ? reviewAction : '确认' + reviewAction }}</el-button>
+        :disabled="approving ? invalidGpuReview || (active?.kind === 'OPEN' && !active.clusterId) : !decision.reason.trim()"
+        @click="saveReview">{{ '确认' + reviewAction }}</el-button>
     </template>
   </el-dialog>
   <NamespaceRecoveryDialog ref="recoveryDialog" @saved="refresh" />
@@ -508,6 +632,12 @@ async function enter(row: NamespaceAllocation) {
 .quota-input { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; width: 100%; }
 .quota-input :deep(.el-input-number) { flex: 1; min-width: 0; }
 .quota-unit { min-width: 16px; color: var(--text-2); }
+.gpu-request-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.gpu-request-row .el-form-item { margin: 0; }
+.gpu-request-row .el-select { width: 230px; }
+.gpu-request-row small { flex-basis: 100%; color: var(--text-2); }
+.gpu-request-row .quota-error, .quota-error { color: var(--el-color-danger); }
+.quota-warning { color: var(--el-color-warning); }
 .quota-summary { list-style: none; padding: 0; margin: 4px 0 0; }
 .review-quotas { margin-block: 16px; }
 

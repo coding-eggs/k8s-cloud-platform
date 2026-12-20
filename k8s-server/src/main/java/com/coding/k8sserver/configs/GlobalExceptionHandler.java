@@ -21,6 +21,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -35,6 +36,8 @@ import java.util.stream.Collectors;
 @Order(0)
 @ControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Pattern FORBIDDEN_USER = Pattern.compile(
+            "\\bUser \"[^\"]+\" cannot \\S+ (?:resource|path)\\b");
 
     public static final String ERROR_STRING = "{}：code:{} # msg:{}";
 
@@ -54,9 +57,9 @@ public class GlobalExceptionHandler {
      * "servicemonitors" in API group "monitoring.coreos.com"} —— 是<b>唯一</b>能指出缺哪条规则的信息，被整个吞掉了。
      * 租户 2026-10-17 报的「CRD 页面全打不开」就卡在这里：界面说不出缺什么，运维也就无从下手。
      *
-     * <p><b>403 → 套 RBAC 措辞</b>（缺规则是唯一成因，指错方向的风险低）。
+     * <p><b>403 只在明确出现用户无权操作资源或路径时提示 RBAC</b>。配额和准入策略同样会返回 403。
      *
-     * <p><b>其余码 → 不套 RBAC 措辞，但也不再吞</b>：原样透出 apiserver 的 {@code status.message}。
+     * <p><b>其余拒绝</b>：原样透出 apiserver 的 {@code status.message}。
      * 2026-10-31 的「更新 Service 端口报 duplicate nodePort: {TCP 25358}」就是这样 ——
      * 异常原文在服务端日志里有，界面只剩「服务端异常」，用户根本不知道该改哪里。
      * 404/409/422/500 的原因五花八门（名字重复、端点冲突、字段不合法），
@@ -68,18 +71,17 @@ public class GlobalExceptionHandler {
     @ResponseBody
     @ExceptionHandler(value = KubernetesClientException.class)
     public ResponseData<String> handleKubernetesClientException(KubernetesClientException e) {
-        if (e.getCode() == 403) {
-            //集群原文要进日志（它是排障依据），也要进 msg（用户/运维看得到）
-            log.error(ERROR_STRING, e.getClass().getName(), EnumResponseType.K8S_RBAC_FORBIDDEN.getCode(), e.getMessage());
-            return new ResponseData<>(EnumResponseType.K8S_RBAC_FORBIDDEN.getCode(),
-                    EnumResponseType.K8S_RBAC_FORBIDDEN.getMsg() + e.getMessage(), null);
-        }
         // 优先取 status.message —— 它只有一句原因（"duplicate nodePort: {TCP 25358}"）；
         // e.getMessage() 则是整段 "Failure executing: PATCH at: https://... "，塞进提示里全是噪音。
         String detail = e.getStatus() != null && e.getStatus().getMessage() != null
                 && !e.getStatus().getMessage().isBlank()
                 ? e.getStatus().getMessage()
                 : e.getMessage();
+        if (e.getCode() == 403 && detail != null && FORBIDDEN_USER.matcher(detail).find()) {
+            log.error(ERROR_STRING, e.getClass().getName(), EnumResponseType.K8S_RBAC_FORBIDDEN.getCode(), detail);
+            return new ResponseData<>(EnumResponseType.K8S_RBAC_FORBIDDEN.getCode(),
+                    EnumResponseType.K8S_RBAC_FORBIDDEN.getMsg() + detail, null);
+        }
         log.error("【集群拒绝操作】：", e);
         return new ResponseData<>(EnumResponseType.ERROR.getCode(),
                 "集群拒绝了该操作：" + detail, null);

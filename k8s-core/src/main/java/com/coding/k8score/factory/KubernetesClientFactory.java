@@ -22,7 +22,6 @@ import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,20 +81,8 @@ public class KubernetesClientFactory {
 
 
     /**
-     * 启动时探活一次：遍历启用的集群，可用则补全 {@code platform-system}，
-     * 可用/不可用都把结果写回 {@code k8s_cluster.status}。
-     * <p>这里<b>不再预建 client</b>（admin/tenant 都改为冷启动，见 {@link #getAdminClient}/{@link #getTenantClient}）——
-     * 探活用临时 client，连完即关。
-     * <p>逐集群独立兜异常：一个集群连不上只把它标成 DISCONNECTED，不影响其余集群和启动。
-     */
-    @PostConstruct
-    public void init () {
-        probeAllClusters();
-    }
-
-    /**
-     * 探活全部启用集群（启动一次 + 定时任务周期性调用）。
-     * <p>判定只看「能不能连上、{@code platform-system} 在不在」：可用 → CONNECTED，否则 DISCONNECTED。
+     * 由 k8s-server 的后台任务调用。逐个探测启用的集群，必要时补全 platform-system，
+     * 写回连接状态并淘汰过期连接。工厂初始化不访问远端集群。
      */
     public void probeAllClusters() {
         Map<String, ClusterClients> observed = Map.copyOf(clientsByCluster);

@@ -13,7 +13,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi, podApi, serviceApi, workloadApi } from '@/api'
 import { useNodeAddresses } from '@/composables/useNodeAddresses'
+import { cleanExposure, gatewayAddress, gatewayPathProblem, gatewayStatus, isGatewayExpose } from '@/utils/appGateway'
+import AppGatewayHttps from '@/components/app-release/AppGatewayHttps.vue'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { useTenantApplicationId } from '@/router/tenantSwitch'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { podLabelSelector } from '@/utils/podSelector'
@@ -35,7 +38,7 @@ import AppSchedulingForm from '@/components/app-release/AppSchedulingForm.vue'
 import AppVolumesForm from '@/components/app-release/AppVolumesForm.vue'
 import {
   cleanCommandLists, cleanConfigFiles, cleanScheduling, configFileProblems, dataMountOf,
-  mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
+  gpuCardsProblem, mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
 } from '@/components/app-release/desiredFormUtil'
 import AppServiceOtelForm from '@/components/app-release/AppServiceOtelForm.vue'
 import AppServiceRuntimeRows from '@/components/app-release/AppServiceRuntimeRows.vue'
@@ -51,7 +54,7 @@ const { state, setTenant, setCluster, setNamespace } = useResourceContext()
 const perm = usePermission()
 const canWrite = computed(() => perm.has(apiCodes.applicationWrite))
 
-const appId = computed(() => String(route.params.id ?? ''))
+const appId = useTenantApplicationId(route, () => perm.currentTenant?.tenantId)
 const key = computed(() => String(route.params.key ?? ''))
 
 const app = ref<ApplicationView | null>(null)
@@ -107,8 +110,6 @@ const hpaLocked = computed(() =>
 const metricsLocked = computed(() =>
   !form.value.metricsEnabled && !saved.value?.metricsEnabled && !flagAvailable.value.servicemonitor)
 /** 网关暴露（HTTPRoute / TCPRoute）依赖 Istio 的 routes 旗标；已保存为网关方式的始终可选（不追溯） */
-const GATEWAY_EXPOSES = ['gateway-http', 'gateway-tcp']
-const isGatewayExpose = (v: unknown): boolean => typeof v === 'string' && GATEWAY_EXPOSES.includes(v)
 const gatewayLocked = computed(() => !isGatewayExpose(saved.value?.expose) && !flagAvailable.value.routes)
 
 function clone<T>(v: T): T {
@@ -148,14 +149,7 @@ function buildDesired(): AppServiceDesired {
   const files = cleanConfigFiles(form.value.configFiles)
   if (files.length) d.configFiles = files
   else delete d.configFiles
-  // 对外暴露：只有有端口的服务能暴露；不暴露就不带这两个键（后端同样不存 none）。
-  // nodePort 只属于 NodePort 方式；网关方式的端口由平台分配，不在 desired 里
-  if (!d.port || (d.expose !== 'nodeport' && !isGatewayExpose(d.expose))) {
-    delete d.expose
-    delete d.nodePort
-  } else if (d.expose !== 'nodeport') {
-    delete d.nodePort
-  }
+  cleanExposure(d)
   return d
 }
 
@@ -175,28 +169,21 @@ const exposeMode = computed<string>({
   get: () => (form.value.expose === 'nodeport' || isGatewayExpose(form.value.expose)
     ? form.value.expose as string : 'none'),
   set: (v) => {
-    if (v === 'nodeport') form.value.expose = 'nodeport'
-    else if (isGatewayExpose(v)) {
-      form.value.expose = v
-      delete form.value.nodePort
-      // 纯 TCP 服务用 HTTP 探针会一直失败：用户没手动选过探针类型时跟着切成 TCP
-      if (v === 'gateway-tcp' && !probeTypeTouched.value) form.value.probeType = 'tcp'
+    const wasTcp = form.value.expose === 'gateway-tcp'
+    form.value.expose = v
+    cleanExposure(form.value)
+    if (!probeTypeTouched.value) {
+      if (v === 'gateway-tcp') form.value.probeType = 'tcp'
+      else if (wasTcp && v === 'gateway-https') delete form.value.probeType
     }
-    else { delete form.value.expose; delete form.value.nodePort }
   },
 })
-/** 网关方式的访问地址：节点 IP + 平台分到的端口（与 NodePort 地址同一个节点 IP 来源） */
-const gatewayAddress = computed(() => {
-  const ing = row.value?.ingress
-  if (!ing || !addr.defaultHost) return ''
-  return ing.protocol === 'HTTP' ? `http://${addr.defaultHost}:${ing.port}` : `${addr.defaultHost}:${ing.port}`
+watch(() => form.value.port, port => {
+  if (!port) cleanExposure(form.value)
 })
-const gatewayStatus = computed<{ text: string; type: 'success' | 'danger' | 'info' }>(() => {
-  const ing = row.value?.ingress
-  if (!ing || ing.programmed == null) return { text: '状态未知', type: 'info' }
-  if (ing.conflicted) return { text: '端口冲突', type: 'danger' }
-  return ing.programmed ? { text: '已生效', type: 'success' } : { text: '未生效', type: 'danger' }
-})
+const gatewayError = computed(() => gatewayPathProblem(form.value))
+const liveGatewayAddress = computed(() => gatewayAddress(row.value?.ingress, addr.defaultHost))
+const liveGatewayStatus = computed(() => gatewayStatus(row.value?.ingress))
 const nodePortModel = computed<number | undefined>({
   get: () => (typeof form.value.nodePort === 'number' ? form.value.nodePort : undefined),
   set: (v) => { if (v == null) delete form.value.nodePort; else form.value.nodePort = v },
@@ -222,14 +209,19 @@ const volumesInvalid = computed(() => volumeMessages.value.length > 0)
  */
 const saveBlockedReason = computed(() => {
   if (readonly.value) return '当前只读（灰度中 / 待删除 / 无写权限），配置不能保存'
+  if (gatewayError.value) return gatewayError.value
+  const gpuError = gpuCardsProblem(form.value)
+  if (gpuError) return gpuError
   if (filesInvalid.value) return '配置文件有问题，见「配置文件」页签'
   if (schedulingMessages.value.length) return `调度：${schedulingMessages.value[0]}`
   if (volumeMessages.value.length) return `挂载：${volumeMessages.value[0]}`
   return ''
 })
 /** 被拦下是哪个页签的问题（红字可点击跳过去）；只读 / 没有改动时为空 */
-const saveBlockedTab = computed<'files' | 'scheduling' | 'volumes' | null>(() => {
+const saveBlockedTab = computed<'basic' | 'resources' | 'files' | 'scheduling' | 'volumes' | null>(() => {
   if (readonly.value) return null
+  if (gatewayError.value) return 'basic'
+  if (gpuCardsProblem(form.value)) return 'resources'
   if (filesInvalid.value) return 'files'
   if (schedulingInvalid.value) return 'scheduling'
   if (volumesInvalid.value) return 'volumes'
@@ -371,7 +363,7 @@ const pods = ref<K8sPod[]>([])
 const podLoading = ref(false)
 const podError = ref(false)
 const ctx = computed(() => ({
-  tenantId: tenantId.value ?? '',
+  tenantId: app.value?.tenantId || tenantId.value || '',
   clusterId: app.value?.clusterId ?? '',
   namespace: app.value?.namespace ?? '',
 }))
@@ -400,6 +392,7 @@ async function loadPods(): Promise<void> {
   podError.value = false
   try {
     const d = await workloadApi.get(workloadName.value, ctx.value)
+    if (!appId.value) return
     wl.value = d
     pods.value = (await podApi.list({ ...ctx.value, labelSelector: podLabelSelector(d.selector, workloadName.value) })) ?? []
   } catch {
@@ -415,8 +408,10 @@ const liveSvc = ref<K8sService | null>(null)
 const addr = useNodeAddresses()
 async function loadLiveService(): Promise<void> {
   liveSvc.value = null
-  if (!runtimeReady.value || row.value?.kind !== 'SERVICE') return
-  void addr.load(ctx.value.clusterId || null)
+  if (!runtimeReady.value || (row.value?.kind !== 'SERVICE' && !row.value?.ingress)) return
+  if (row.value?.ingress?.protocol !== 'HTTPS' || row.value.ingress.reason === 'PendingRelease') {
+    void addr.load(ctx.value.clusterId || null)
+  }
   try {
     liveSvc.value = await serviceApi.get(workloadName.value, ctx.value)
   } catch {
@@ -456,6 +451,10 @@ onMounted(async () => {
   await load()
 })
 watch([key, appId], () => {
+  if (!appId.value) {
+    app.value = null
+    row.value = null
+  }
   wl.value = null
   pods.value = []
   copyItems.value = []
@@ -497,23 +496,25 @@ watch([key, appId], () => {
           <div v-if="row.kind === 'SERVICE'" class="app-svc__kv"><span class="k">集群内地址</span>
             <code>{{ workloadName }}:{{ row.desired.port }}</code>
           </div>
-          <div v-if="row.kind === 'SERVICE'" class="app-svc__kv"><span class="k">对外访问</span>
+          <div v-if="row.kind === 'SERVICE' || row.ingress" class="app-svc__kv"><span class="k">对外访问</span>
             <template v-if="row.ingress">
-              <span>网关 {{ row.ingress.protocol }} 端口 <code>{{ row.ingress.port }}</code>（任一节点 IP:{{ row.ingress.port }}）</span>
-              <el-link v-if="gatewayAddress && row.ingress.protocol === 'HTTP'" :href="gatewayAddress" target="_blank"
-                       rel="noopener" type="primary" :underline="false">{{ gatewayAddress }}</el-link>
-              <code v-else-if="gatewayAddress">{{ gatewayAddress }}</code>
-              <el-tag :type="gatewayStatus.type" effect="light" size="small">{{ gatewayStatus.text }}</el-tag>
-              <span v-if="row.ingress.conflicted || (row.ingress.programmed === false && row.ingress.message)" class="muted">
+              <span>网关 {{ row.ingress.protocol }} 端口 <code>{{ row.ingress.port }}</code></span>
+              <el-link v-if="liveGatewayAddress && (row.ingress.protocol === 'HTTP' || (runtimeReady && row.ingress.protocol === 'HTTPS' && liveGatewayStatus.type === 'success'))"
+                       :href="liveGatewayAddress" target="_blank" rel="noopener noreferrer" type="primary" :underline="false"
+                       class="app-svc__address">{{ liveGatewayAddress }}</el-link>
+              <code v-else-if="liveGatewayAddress" class="app-svc__address">{{ liveGatewayAddress }}</code>
+              <span v-else-if="row.ingress.protocol === 'HTTPS' && row.ingress.reason !== 'PendingRelease'" class="muted">等待平台返回访问域名</span>
+              <span v-else-if="row.ingress.reason !== 'PendingRelease'">任一节点 IP:{{ row.ingress.port }}</span>
+              <el-tag :type="liveGatewayStatus.type" effect="light" size="small">{{ liveGatewayStatus.text }}</el-tag>
+              <span v-if="liveGatewayStatus.type === 'danger' && (row.ingress.reason || row.ingress.message)" class="muted">
                 {{ row.ingress.reason }} {{ row.ingress.message }}
               </span>
             </template>
-            <template v-else-if="liveNodePort">
+            <template v-if="liveNodePort && (!row.ingress || row.ingress.reason === 'PendingRelease')">
               <span>NodePort <code>{{ liveNodePort }}</code>（任一节点 IP:{{ liveNodePort }}）</span>
               <el-link v-if="nodePortUrl" :href="nodePortUrl" target="_blank" rel="noopener" type="primary" :underline="false">{{ nodePortUrl }}</el-link>
             </template>
-            <span v-else-if="runtimeReady" class="muted">不对外暴露（仅集群内可访问）</span>
-            <span v-else class="muted">未发布</span>
+            <span v-else-if="!row.ingress" class="muted">{{ runtimeReady ? '不对外暴露（仅集群内可访问）' : '未发布' }}</span>
           </div>
           <div class="app-svc__kv"><span class="k">工作负载</span>
             <code>{{ workloadName }}</code>
@@ -567,21 +568,24 @@ watch([key, appId], () => {
                   <el-tooltip :disabled="!gatewayLocked" :content="flagReasons.routes" placement="top">
                     <span class="app-svc__radio-wrap">
                       <el-radio value="gateway-http" :disabled="gatewayLocked">网关 HTTP</el-radio>
+                      <el-radio value="gateway-https" :disabled="gatewayLocked">网关 HTTPS</el-radio>
                       <el-radio value="gateway-tcp" :disabled="gatewayLocked">网关 TCP</el-radio>
                     </span>
                   </el-tooltip>
                 </el-radio-group>
                 <span v-if="exposeMode === 'nodeport'" class="app-svc__tip">NodePort：每台节点都开放同一个端口，集群外用「节点 IP:端口」访问</span>
-                <span v-else-if="exposeMode === 'gateway-http' || exposeMode === 'gateway-tcp'" class="app-svc__tip">
-                  经集群入口网关转发，集群外用「节点 IP:端口」访问。网关 HTTP 只支持 HTTP，HTTPS 服务请选网关 TCP（TLS 透传）；
-                  端口由平台分配，改暴露方式为不暴露后端口会被回收
-                </span>
+                <div v-else-if="isGatewayExpose(exposeMode)" class="app-svc__gateway-help">
+                  <AppGatewayHttps v-if="exposeMode === 'gateway-https'" v-model="form.gatewayPathPrefix"
+                                   :disabled="readonly" :problem="gatewayError" />
+                  <template v-else-if="exposeMode === 'gateway-http'">通过网关以 HTTP 访问服务。如需网关提供证书并解密，请选择网关 HTTPS。</template>
+                  <template v-else>网关直接转发 TCP 流量。使用 TLS 透传时由服务处理证书和解密。</template>
+                </div>
               </el-form-item>
-              <el-form-item v-if="form.port && (exposeMode === 'gateway-http' || exposeMode === 'gateway-tcp')" label="对外端口">
+              <el-form-item v-if="form.port && isGatewayExpose(exposeMode)" label="对外端口">
                 <span v-if="row?.ingress && isGatewayExpose(saved?.expose)">
-                  <code>{{ row.ingress.port }}</code>（保存时由平台分配，之后不变）
+                  <code>{{ row.ingress.port }}</code>（由平台从网关端口池分配，关闭网关暴露后回收）
                 </span>
-                <span v-else class="muted">{{ entryPending ? '确认目标入口后分配' : '保存后分配' }}</span>
+                <span v-else class="muted">{{ entryPending ? '确认目标入口后由平台分配' : '保存后由平台从网关端口池分配' }}</span>
               </el-form-item>
               <el-form-item v-if="form.port && exposeMode === 'nodeport'" label="NodePort 端口">
                 <el-input-number v-model="nodePortModel" :min="30000" :max="32767" :controls="false" placeholder="留空由平台分配" />
@@ -611,7 +615,7 @@ watch([key, appId], () => {
 
           <el-tab-pane label="资源与命令" name="resources">
             <el-form label-width="110px" :disabled="readonly" @submit.prevent>
-              <AppResourcesForm :form="form" :disabled="readonly" />
+              <AppResourcesForm :form="form" :disabled="readonly" :ctx="ctx" :live-spec-id="liveDesired?.gpuSpecId" />
             </el-form>
           </el-tab-pane>
 
@@ -622,7 +626,7 @@ watch([key, appId], () => {
 
           <el-tab-pane name="volumes">
             <template #label>挂载<i v-if="volumesInvalid" class="app-svc__tab-dot" title="这个页签有没填完的内容">•</i></template>
-            <AppVolumesForm :form="form" :disabled="readonly" />
+            <AppVolumesForm :form="form" :ctx="ctx" :service-key="key" :disabled="readonly" />
           </el-tab-pane>
 
           <el-tab-pane label="高级" name="advanced">
@@ -678,7 +682,7 @@ watch([key, appId], () => {
         </el-tabs>
 
         <div class="app-svc__save">
-          <el-button type="primary" :loading="saving" :disabled="readonly || !dirty || filesInvalid || schedulingInvalid || volumesInvalid"
+          <el-button type="primary" :loading="saving" :disabled="!dirty || !!saveBlockedReason"
                      :title="saveBlockedReason" @click="save()">保存</el-button>
           <el-button :disabled="readonly || !dirty" @click="resetForm">还原</el-button>
           <span v-if="saveBlockedReason" class="app-svc__save-why" :class="{ 'is-jump': !!saveBlockedTab }"
@@ -751,7 +755,10 @@ watch([key, appId], () => {
 .app-svc__conflict-actions { margin-top: 8px; }
 .app-svc__cfg { margin-top: 4px; }
 .app-svc__tip { margin-left: 10px; color: var(--text-3); font-size: 12px; }
-.app-svc__radio-wrap { display: inline-flex; gap: 0; }
+.app-svc__radio-wrap { display: inline-flex; flex-wrap: wrap; }
+.app-svc__gateway-help { width: 100%; font-size: 12px; color: var(--text-3); line-height: 1.6; }
+.app-svc__address { min-width: 0; overflow-wrap: anywhere; }
+.app-svc__kv:has(.app-svc__address) { flex-wrap: wrap; }
 .app-svc__radio-wrap .el-radio { margin-right: 30px; }
 .app-svc__tip.warn { color: var(--el-color-warning); }
 .app-svc__save { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }

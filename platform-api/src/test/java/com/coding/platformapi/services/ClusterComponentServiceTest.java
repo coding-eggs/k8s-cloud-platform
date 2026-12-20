@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
@@ -8,6 +9,7 @@ import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.components.ClusterComponentCatalog;
 import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
+import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -34,6 +36,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,6 +51,46 @@ class ClusterComponentServiceTest {
     private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of("networking.istio.io", List.of("v1"));
 
     @Test
+    void refreshOnlyProbesComponentsAndPopulatesTheStatusCache() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var cache = mock(RedisJsonCache.class);
+        var service = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper());
+
+        service.refresh("c1");
+        verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
+                entries -> entries.containsKey("cluster:components:c1") && !entries.get("cluster:components:c1").isEmpty()),
+                any(Duration.class));
+        verify(client).probe(eq("c1"), any());
+        verifyNoMoreInteractions(client);
+    }
+
+    @Test
+    void gpuAdminStatusShowsExternalControllerInCustomNamespaceOnCpuOnlyCluster() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setOperatorOwnership("EXTERNAL");
+        p.setReleaseOwnership("ABSENT");
+        p.setNfdOwnership("ABSENT");
+        p.setPluginState("ABSENT");
+        p.setDraAvailable(true);
+        p.setDiscoveredGpuNodes(0);
+        p.setReportedGpuNodes(0);
+        p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+                "external-gpu", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", true, 1, 1, "EXTERNAL"));
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        var svc = svcWith(client, DEFAULT_GROUPS);
+        var gpu = find(svc.adminStatus("c1"), "gpu-operator");
+        assertThat(gpu.getNamespace()).isEqualTo("external-gpu");
+        assertThat(gpu.getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(gpu.getDetail()).contains("已发现 GPU 节点 0");
+        assertThat(gpu.getGpuBlockReason()).contains("复用");
+        assertThat(svc.flags("c1")).doesNotContainKey("gpu-operator-management");
+    }
+
+    @Test
     void aMissingComponentIsNotInstalledButStillSaysWhereWeLooked() {
         // Review Focus #4：候选位置之外**没去看**，所以措辞是"在平台已知的位置没找到"，
         // 而不是断言"这个集群没装"
@@ -57,6 +100,63 @@ class ClusterComponentServiceTest {
 
         assertThat(s.getState()).isEqualTo("NOT_INSTALLED");
         assertThat(s.getDetail()).contains("没有找到");
+    }
+
+    @Test
+    void gpuOperatorAllowsImageSourceSelectionWhileCalicoRemainsOfficialOnly() {
+        var rows = svc(List.of()).adminStatus("c1");
+
+        assertThat(find(rows, "gpu-operator").isImageMirroring()).isTrue();
+        assertThat(find(rows, "calico").isImageMirroring()).isFalse();
+    }
+
+    @Test
+    void gpuEditFormRestoresOfficialSelectionFromInstallSnapshot() {
+        var op = new PlatformComponentOperation();
+        op.setComponentCode("gpu-operator");
+        op.setStatus("SUCCESS");
+        op.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false}},
+                 "__platform":{"imageSource":"OFFICIAL"}}
+                """);
+        var ops = operationMapper();
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(op));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var svc = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache(), profileService(), new ComponentRecipeCatalog(), ops);
+
+        var gpu = find(svc.status("c1"), "gpu-operator");
+        assertThat(gpu.isImageMirroring()).isTrue();
+        assertThat(gpu.getImageSourceCurrent()).isEqualTo("OFFICIAL");
+    }
+
+    @Test
+    void calicoHostEndpointIsLiveAndAdminOnlyEvenForAnUnhealthyController() {
+        var client = mock(K8sComponentClient.class);
+        var node = probe("calico-system", true, 1, 2, "v3.33.0");
+        node.setKind("daemonset");
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(node)));
+        var live = new CalicoHostEndpointStatusDTO(false, true, null, "31");
+        when(client.calicoHostEndpoint("c1")).thenReturn(live).thenThrow(new IllegalStateException("unreachable"));
+        var service = svcWith(client, DEFAULT_GROUPS);
+
+        assertThat(find(service.adminStatus("c1"), "calico").getCalicoHostEndpoint()).isEqualTo(live);
+        assertThat(find(service.status("c1"), "calico").getCalicoHostEndpoint()).isNull();
+        var unavailable = find(service.adminStatus("c1"), "calico").getCalicoHostEndpoint();
+        assertThat(unavailable.enabled()).isNull();
+        assertThat(unavailable.editable()).isFalse();
+        assertThat(unavailable.reason()).contains("无法读取");
+        verify(client, times(2)).calicoHostEndpoint("c1");
+    }
+
+    @Test
+    void noControllerReadWhenCalicoIsAbsent() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var rows = svcWith(client, DEFAULT_GROUPS).adminStatus("c1");
+        assertThat(find(rows, "calico").getCalicoHostEndpoint()).isNull();
+        verify(client, org.mockito.Mockito.never()).calicoHostEndpoint(anyString());
     }
 
     @Test
@@ -389,6 +489,30 @@ class ClusterComponentServiceTest {
 
         assertThat(istio.getInstalledChartVersion()).isEqualTo("1.30.6");
         assertThat(istio.getAvailableVersions()).containsExactly("1.31.3");
+    }
+
+    @Test
+    void istioStatusOnlyRestoresHostnameAndSecretName() {
+        var installed = new PlatformComponentOperation();
+        installed.setComponentCode("istio");
+        installed.setStatus("SUCCESS");
+        installed.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"app.example.org","secretName":"app-tls",
+                  "tlsCert":"must-not-return","tlsKey":"must-not-return"}}}
+                """);
+        var ops = mock(PlatformComponentOperationMapper.class);
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(installed));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+
+        var result = find(service.status("c1"), "istio");
+
+        assertThat(result.getIstioHttpsCurrent()).isEqualTo(
+                new com.coding.common.models.app.AppGatewayHttps.Settings("app.example.org", "app-tls"));
+        assertThat(result.toString()).doesNotContain("must-not-return");
     }
 
     @Test

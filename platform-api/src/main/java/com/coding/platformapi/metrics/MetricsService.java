@@ -204,6 +204,32 @@ public class MetricsService {
         return new MetricSeriesResponse("字节/秒", series);
     }
 
+    /** 只取最近两分钟、能关联物理设备 UUID 的原始样本，保留实际采样时间。 */
+    public void readGpuMemory(String clusterId, String node, com.coding.common.models.k8s.dto.NodeGpuDTO gpu) {
+        String cluster = clusterName(clusterId);
+        try {
+            var labels = "__name__=~\"DCGM_FI_DEV_FB_(TOTAL|USED|FREE)\",cluster_name=" + promString(cluster);
+            // Use bounded monitor queries for the two exporter label formats.
+            // A subquery would replace the original scrape timestamp, so use raw range vectors.
+            var devices = new ArrayList<com.coding.common.models.k8s.dto.NodeGpuDTO.DeviceMemory>();
+            long now = java.time.Instant.now().getEpochSecond();
+            for (String hostLabel : List.of("Hostname", "hostname")) {
+                String sql = "{" + labels + "," + hostLabel + "=" + promString(node) + "}[2m]";
+                var rows = client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
+                devices.addAll(GpuMemorySamples.latest(rows, gpu.getBoundContainers()));
+                if (!devices.isEmpty()) break;
+            }
+            gpu.setDevices(devices);
+            gpu.setTelemetry(devices.isEmpty() ? "NO_SAMPLE" : "SAMPLED");
+        } catch (CloudPlatformException unavailable) {
+            gpu.setTelemetry("UNAVAILABLE");
+        }
+    }
+
+    private static String promString(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"";
+    }
+
     /** 列表页当前用量：逐 instance 即时查 CPU%/内存%（无数据返回 null，前端显示 "-"）。 */
     public Map<String, NodeCurrentMetric> nodeCurrents(String clusterId, List<String> instances) {
         clusterName(clusterId); // 校验集群存在/未删

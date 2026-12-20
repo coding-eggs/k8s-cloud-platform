@@ -2,6 +2,7 @@ package com.coding.platformapi.k8s;
 
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
@@ -84,8 +85,12 @@ public class K8sNodeClient {
     }
 
     /**列出节点上的 Pod（按 spec.nodeName，跨命名空间）：GET /nodes/{name}/pods?clusterId */
-    public List<PodDTO> pods(String name, String clusterId) {
-        return gateway.exchange(HttpMethod.GET, "/nodes/" + name + "/pods", Map.of("clusterId", clusterId), null,
+    public List<PodDTO> pods(String name, String clusterId, String namespace, String podName) {
+        var params = new LinkedHashMap<String,String>();
+        params.put("clusterId", clusterId);
+        if (namespace != null) params.put("namespace", namespace);
+        if (podName != null) params.put("podName", podName);
+        return gateway.exchange(HttpMethod.GET, "/nodes/" + name + "/pods", params, null,
                 gateway.listResponseType(PodDTO.class));
     }
 
@@ -113,5 +118,28 @@ public class K8sNodeClient {
         params.put("clusterId", clusterId);
         StreamQueryParams.putLogOptions(params, container, sinceSeconds, sinceTime, tailLines);
         gateway.streamGet("/nodes/" + name + "/pods/" + namespace + "/" + podName + "/logs", params, out);
+    }
+
+    public GpuDeviceClass.Inventory gpuInventory(String clusterId) {
+        return gateway.exchange(HttpMethod.POST, "/nodes/gpu-inventory", Map.of("clusterId", clusterId), null,
+                gateway.responseType(GpuDeviceClass.Inventory.class));
+    }
+
+    public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/detail", null, query,
+                gateway.responseType(GpuDeviceClass.Detail.class));
+    }
+
+    public void repairDeviceClass(GpuDeviceClass.Query query) {
+        gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/repair", null, query, gateway.responseType(Void.class));
+    }
+
+    public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/check", null, query,
+                gateway.responseType(GpuDeviceClass.Check.class));
+    }
+
+    public void deleteDeviceClass(GpuDeviceClass.Delete query) {
+        gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/delete", null, query, gateway.responseType(Void.class));
     }
 }

@@ -1,17 +1,23 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.models.CalicoInstallRequest;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EsConfig;
 import com.coding.platformapi.models.HarborInstallRequest;
+import com.coding.platformapi.models.IstioHttpsInstallRequest;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.platformapi.models.OtelInstallRequest;
 import com.coding.platformapi.models.SecretRef;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
@@ -20,6 +26,10 @@ import com.coding.platformapi.models.TempoStorageConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -57,6 +67,7 @@ class ComponentInstallServiceTest {
     private final com.coding.platformapi.k8s.K8sClient k8s =
             mock(com.coding.platformapi.k8s.K8sClient.class);
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
+    private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
 
     @BeforeEach
     void insertReturnsAnId() {
@@ -82,7 +93,209 @@ class ComponentInstallServiceTest {
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
         return new ComponentInstallService(mapper, client, catalog, clusterService, components,
-                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts);
+                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners);
+    }
+
+    private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setOperatorOwnership("ABSENT");
+        p.setDraAvailable(true);
+        p.setReleaseOwnership("ABSENT");
+        p.setNfdOwnership("ABSENT");
+        p.setPluginState("ABSENT");
+        p.setDiscoveredGpuNodes(0);
+        p.setReportedGpuNodes(0);
+        p.setPrerequisitesAccess("ALLOWED");
+        p.setNamespacePolicy("ABSENT");
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        return p;
+    }
+
+    private static GpuOperatorPreflightDTO.NodeEvidence gpuNode(String name, String runtime, String discovery) {
+        var node = new GpuOperatorPreflightDTO.NodeEvidence();
+        node.setName(name);
+        node.setRuntime(runtime);
+        node.setOs("linux");
+        node.setDiscovery(discovery);
+        return node;
+    }
+
+    @Test
+    void onlyDraWithExclusiveAllocationCanInstall() {
+        var p = gpuPreflight();
+        p.setDraAvailable(false);
+        assertThat(GpuOperatorPolicy.helmBlock(p)).contains("DRA");
+        p.setDraAvailable(true);
+        p.setAllocationConflict(true);
+        assertThat(GpuOperatorPolicy.helmBlock(p)).contains("GPUCluster");
+        assertThat(GpuOperatorPolicy.reusable(p)).isFalse();
+    }
+
+    @Test
+    void gpuExternalReuseRecordsEvidenceWithoutHelmAndBlocksDirectInstall() {
+        var p = gpuPreflight();
+        p.setPluginState("EXTERNAL");
+        p.setReportedGpuNodes(1);
+        var svc = service();
+        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        assertThatThrownBy(() -> svc.apply(req, "admin")).hasMessageContaining("复用");
+        req.setAction("REUSE");
+        assertThat(svc.apply(req, "admin")).isEqualTo(1L);
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getAction()).isEqualTo("REUSE");
+        assertThat(saved.getValue().getToVersion()).isNull();
+        assertThat(saved.getValue().getValuesSnapshot()).contains("__gpuPreflight", "EXTERNAL");
+        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void gpuPreflightFailsClosedForIncompleteScopeOrRestrictedNamespace() {
+        var p = gpuPreflight();
+        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        p.getUnknownScopes().add("list daemonsets");
+        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("探测不完整");
+        p.getUnknownScopes().clear();
+        p.setNamespacePolicy("RESTRICTED");
+        assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("特权");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
+    void gpuInstallOnMixedConsumerAndA100NodesReusesExternalNfdAndKeepsPerNodeDriverDetection() {
+        var p = gpuPreflight();
+        p.setNfdOwnership("EXTERNAL");
+        var geforce = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        geforce.setName("rtx");
+        geforce.setOs("linux");
+        geforce.setRuntime("containerd://2.1.0");
+        geforce.setProduct("NVIDIA-GeForce-RTX-4090");
+        geforce.setDiscovery("DISCOVERED");
+        var hostDriver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        hostDriver.setObserved("EXTERNAL");
+        geforce.setDriver(hostDriver);
+        var a100 = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        a100.setName("a100");
+        a100.setOs("linux");
+        a100.setRuntime("containerd://2.1.0");
+        a100.setProduct("NVIDIA-A100-SXM4-80GB");
+        a100.setDiscovery("DISCOVERED");
+        geforce.setOsImage("Ubuntu 24.04");
+        a100.setOsImage("Ubuntu 22.04");
+        p.setNodes(List.of(geforce, a100));
+        p.setDiscoveredGpuNodes(2);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null,
+                Map.of()), "admin");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), actual.capture());
+        var values = actual.getValue().getFirst().getValues();
+        assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(true);
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
+        assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
+        assertThat(values).doesNotContainKeys("containerdConfig", "containerdSocket");
+    }
+
+    @Test
+    void nodeWithDisabledDriverDoesNotConstrainOtherNodesDriverOsImage() {
+        var p = gpuPreflight();
+        var skipped = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        skipped.setName("geforce");
+        skipped.setOs("linux");
+        skipped.setRuntime("containerd://2.1");
+        skipped.setDiscovery("DISCOVERED");
+        skipped.setOsImage("Ubuntu 24.04");
+        var driver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        driver.setExpected("NOT_DEPLOYED");
+        skipped.setDriver(driver);
+        skipped.setSkipDriver(true);
+        var target = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        target.setName("a100");
+        target.setOs("linux");
+        target.setRuntime("containerd://2.1");
+        target.setDiscovery("DISCOVERED");
+        target.setOsImage("Ubuntu 22.04");
+        p.setNodes(List.of(target, skipped));
+
+        var values = Map.<String, Object>of("driver", Map.of("enabled", true,"nvidiaDriverCRD", Map.of("enabled",true)),
+                "nfd", Map.of("enabled", true), "gpuCluster", Map.of("deployCR",true), "clusterPolicy", Map.of("deployCR",false));
+        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        skipped.setSkipDriver(false);
+        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void gpuReinstallRebuildsDraValuesFromEditableSettingsOnly(boolean previousSuccess) throws Exception {
+        gpuPreflight(); // The old release has already been uninstalled.
+        var previous = new PlatformComponentOperation();
+        previous.setValuesSnapshot("""
+                {"platform-gpu-operator":{
+                  "driver":{"enabled":false,"version":"old-driver"},
+                  "nfd":{"enabled":false},"toolkit":{"enabled":true},
+                  "devicePlugin":{"enabled":true},"mig":{"strategy":"none"},"migManager":{"enabled":false},
+                  "containerdConfig":"/old/config.toml","containerdSocket":"/old/containerd.sock",
+                  "operator":{"upgradeCRD":true,"cleanupCRD":true}},
+                 "__platform":{"imageSource":"PLATFORM"}}
+                """);
+        if (previousSuccess) when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(previous);
+        else when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(previous);
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+
+        service().apply(new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null,
+                Map.of("nfd.enabled", true)), "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
+        var spec = releases.getValue().getFirst();
+        assertThat(spec.getImageRegistryHost()).isEqualTo(HARBOR_REGISTRY.host());
+        var values = spec.getValues();
+        assertThat(values).containsOnlyKeys("driver", "nfd", "gpuCluster", "clusterPolicy", "operator", "draDriver");
+        assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false,
+                "nvidiaDriverCRD", Map.of("enabled", true, "deployDefaultCR", true)));
+        assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", true));
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
+        assertThat(values.get("clusterPolicy")).isEqualTo(Map.of("deployCR", false));
+        assertThat(values.get("operator")).isEqualTo(Map.of("upgradeCRD", true));
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        assertThat(json.readTree(saved.getValue().getValuesSnapshot()).path("platform-gpu-operator"))
+                .isEqualTo(json.valueToTree(values));
+    }
+
+    @Test
+    void gpuUpgradeAndFailedInstallRetryKeepExplicitFalseValues() {
+        var p = gpuPreflight();
+        p.setReleaseOwnership("PLATFORM");
+        p.setOperatorOwnership("PLATFORM");
+        p.setNfdOwnership("EXTERNAL");
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        var last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false},"nfd":{"enabled":false}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last, (PlatformComponentOperation) null);
+        when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(last);
+        when(mapper.countAttempted("c1", "gpu-operator")).thenReturn(1);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var svc = service();
+        for (var action : List.of("UPGRADE", "INSTALL")) {
+            svc.apply(new ComponentApplyRequest("c1", "gpu-operator", action, null, Map.of()), "admin");
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+            verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq(action), releases.capture());
+            // 旧版 GPU 快照没有镜像来源，升级和失败后重试都保留官方源。
+            assertThat(releases.getValue().getFirst().getImageRegistryHost()).isNull();
+            var values = releases.getValue().getFirst().getValues();
+            assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(false);
+        assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
+            assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
+        }
     }
 
     @Test
@@ -151,6 +364,173 @@ class ComponentInstallServiceTest {
                 .containsExactly("HTTP", "TLS");
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getTlsMode)
                 .containsExactly(null, "Passthrough");
+    }
+
+    private ComponentApplyRequest istioRequest(IstioHttpsInstallRequest input) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var req = new ComponentApplyRequest("c1", "istio", "EDIT", null, Map.of());
+        req.setIstioHttps(input);
+        return req;
+    }
+
+    private void previousIstioHttps() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"previous.example.com","secretName":"previous-tls"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
+    }
+
+    @Test
+    void allowsCertificateRenewalOnTheSameHostname() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
+        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(AppGatewayHttps.DEFAULTS)))
+                .thenReturn(true);
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                completed -> "SUCCESS".equals(completed.getStatus())));
+        verify(client).applyIstioHttps("c1", AppGatewayHttps.DEFAULTS, CRT_PEM, KEY_PEM);
+    }
+
+    @Test
+    void istioUploadsAfterHelmThenUpdatesGatewayAndAllExistingHttpsNamespaces() {
+        previousIstioHttps();
+        var settings = AppGatewayHttps.DEFAULTS;
+        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
+        when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("orders", "accounts"));
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        var order = org.mockito.Mockito.inOrder(client, ingressListeners);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
+        order.verify(client).applyComponent(eq("c1"), eq("istio"), eq("EDIT"), specs.capture());
+        order.verify(client).applyIstioHttps("c1", settings, CRT_PEM, KEY_PEM);
+        order.verify(client).ensureExternalGateway(eq("c1"), eq("istio-system"), eq("external-gateway"),
+                eq("external-gateway"), any(), any(), eq(settings));
+        order.verify(ingressListeners).sync("c1", "orders");
+        order.verify(ingressListeners).sync("c1", "accounts");
+
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        String snapshot = saved.getValue().getValuesSnapshot();
+        var current = json.readTree(snapshot).path("__platform").path("istioHttps");
+        assertThat(current.size()).isEqualTo(2);
+        assertThat(current.path("hostname").asString()).isEqualTo("ackcp.cloud");
+        assertThat(current.path("secretName").asString()).isEqualTo("ackcp-cloud-tls");
+        assertThat(json.writeValueAsString(specs.getValue())).doesNotContain("istioHttps", "ackcp-cloud-tls", "BEGIN");
+        assertThat(snapshot).doesNotContain("BEGIN", "tlsKey", "tlsCert");
+        assertThat(req.toString()).doesNotContain("BEGIN", "MIIB", "MIIE");
+        assertThat(req.getIstioHttps().toString()).doesNotContain("MIIB", "MIIE");
+        assertThat(json.writeValueAsString(req)).doesNotContain("MIIB", "MIIE");
+    }
+
+    @Test
+    void istioOmittedInputInheritsOnlyNonSensitiveSettingsWithoutUploadingOrResyncing() {
+        previousIstioHttps();
+        var req = istioRequest(null);
+        var saved = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(saved))).thenReturn(true);
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        verify(mapper).insert(org.mockito.ArgumentMatchers.argThat(op ->
+                op.getValuesSnapshot().contains("previous-tls") && op.getValuesSnapshot().contains("previous.example.com")));
+        verify(client, never()).applyIstioHttps(any(), any(), any(), any());
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioExplicitExistingSecretIsCheckedWithoutUploadingPem() {
+        previousIstioHttps();
+        var req = istioRequest(new IstioHttpsInstallRequest(null, "previous-tls", " ", null));
+        var settings = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
+
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus())));
+        verify(client).applyIstioHttps("c1", settings, null, null);
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioRejectsIncompleteOrUnsafeHttpsInputBeforeWritingAnOperation() {
+        for (var input : List.of(
+                new IstioHttpsInstallRequest(null, null, CRT_PEM, null),
+                new IstioHttpsInstallRequest(null, null, "", KEY_PEM),
+                new IstioHttpsInstallRequest(null, "other", CRT_PEM, KEY_PEM),
+                new IstioHttpsInstallRequest("https://bad.host", null, null, null),
+                new IstioHttpsInstallRequest(null, "other-ns/tls", null, null))) {
+            var req = istioRequest(input);
+            assertThatThrownBy(() -> service().apply(req, "admin"))
+                    .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                    .hasMessageNotContaining("BEGIN");
+        }
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    @Test
+    void istioFailureDoesNotPersistSensitiveErrorsOrApplyGateway() {
+        var req = istioRequest(new IstioHttpsInstallRequest(null, null, CRT_PEM, KEY_PEM));
+        doThrow(new IllegalStateException(KEY_PEM)).when(client).applyIstioHttps(any(), any(), any(), any());
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("证书")
+                        && !op.getMessage().contains("MIIE") && op.getLogTail() == null));
+        verify(client, never()).ensureExternalGateway(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void istioGatewayFailureWithInheritedSettingsFailsOperation() {
+        previousIstioHttps();
+        var req = istioRequest(null);
+        service().apply(req, "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("external-gateway")));
+        verify(ingressPorts, never()).httpsNamespaces(any());
+    }
+
+    @Test
+    void istioRecordsFailedSyncAfterTryingEveryHttpsNamespace() {
+        previousIstioHttps();
+        var req = istioRequest(new IstioHttpsInstallRequest("new.example.org", "new-tls", null, null));
+        when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+        when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("first", "second"));
+        doThrow(new IllegalArgumentException(KEY_PEM)).when(ingressListeners).sync("c1", "first");
+        service().apply(req, "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("ListenerSet")
+                        && !op.getMessage().contains("MIIE")));
+        verify(ingressListeners).sync("c1", "second");
+    }
+
+    @Test
+    void istioPemIsAcceptedFromJsonButNeverSerializedBack() {
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var request = json.readValue("""
+                {"componentCode":"istio","istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls",
+                "tlsCert":"example-cert","tlsKey":"example-private-key"}}
+                """, ComponentApplyRequest.class);
+        assertThat(request.getIstioHttps().getTlsKey()).isEqualTo("example-private-key");
+        assertThat(request.getIstioHttps().getTlsCert()).isEqualTo("example-cert");
+        assertThat(json.writeValueAsString(request)).doesNotContain("example-private-key", "example-cert");
+        assertThat(request.toString()).doesNotContain("example-private-key", "example-cert");
     }
 
     @Test
@@ -1105,6 +1485,69 @@ class ComponentInstallServiceTest {
                 .doesNotContain("10.0.0.0/16");
     }
 
+    private ComponentApplyRequest calicoRequest(String action, Boolean enabled, String resourceVersion) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
+        var req = new ComponentApplyRequest("c1", "calico", action, null, Map.of());
+        var config = "INSTALL".equals(action)
+                ? new CalicoInstallRequest("172.16.0.0/16", "IPIP") : new CalicoInstallRequest();
+        config.setHostEndpointAutoCreate(enabled);
+        config.setHostEndpointResourceVersion(resourceVersion);
+        req.setCalicoInstall(config);
+        return req;
+    }
+
+    private void existingCalicoInstallation() {
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("""
+                {"__platform":{"calicoInstall":{"podCidr":"172.16.0.0/16","encapsulation":"IPIP",
+                    "hostEndpointAutoCreate":true,"hostEndpointResourceVersion":"old"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "calico")).thenReturn(op);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INSTALL,,", "INSTALL,false,", "INSTALL,true,", "UPGRADE,,", "UPGRADE,false,31", "UPGRADE,true,31"})
+    void onlyExplicitHostEndpointChangesReachTheOperator(String action, Boolean enabled, String resourceVersion) {
+        if ("UPGRADE".equals(action)) existingCalicoInstallation();
+        if (resourceVersion != null) {
+            when(client.calicoHostEndpoint("c1")).thenReturn(
+                    new CalicoHostEndpointStatusDTO(!enabled, true, null, resourceVersion));
+        }
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        service().apply(calicoRequest(action, enabled, resourceVersion), "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("calico"), eq(action), releases.capture());
+        var specs = releases.getValue();
+        assertThat(specs).extracting(ReleaseInstallSpecDTO::getChartCode)
+                .containsExactly("projectcalico-crds", "tigera-operator");
+        assertThat(specs.getFirst().getCalicoHostEndpointAutoCreate()).isNull();
+        assertThat(specs.getFirst().getCalicoHostEndpointResourceVersion()).isNull();
+        var operator = specs.getLast();
+        assertThat(operator.getCalicoHostEndpointAutoCreate()).isEqualTo(enabled);
+        assertThat(operator.getCalicoHostEndpointResourceVersion()).isEqualTo(resourceVersion);
+        assertThat(operator.getValues().toString()).contains("172.16.0.0/16", "IPIP").doesNotContain("hostEndpoint");
+        if (resourceVersion == null) verify(client, never()).calicoHostEndpoint(anyString());
+    }
+
+    @Test
+    void hostEndpointEditRequiresCurrentEditableConfigurationAndAResourceVersion() {
+        existingCalicoInstallation();
+        var svc = service();
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, null), "admin"))
+                .hasMessageContaining("当前配置版本");
+        when(client.calicoHostEndpoint("c1"))
+                .thenReturn(new CalicoHostEndpointStatusDTO(true, true, null, "32"))
+                .thenReturn(new CalicoHostEndpointStatusDTO(true, false, "外部安装，只读", "31"));
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
+                .hasMessageContaining("配置已变化");
+        assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, "31"), "admin"))
+                .hasMessageContaining("外部安装");
+        verify(mapper, never()).insert(any());
+    }
+
     @Test
     void calicoAlwaysUsesOfficialImagesEvenIfTheFormSaysPlatform() {
         // CNI 自举：calico 固定走官方 —— 即使表单传了「平台 Harbor」，也不把仓库地址交给渲染方。
@@ -1879,6 +2322,78 @@ class ComponentInstallServiceTest {
             assertThat(s.getImageRegistryHost()).isEqualTo("harbor.ackcp.cloud");
             assertThat(s.getImageRegistryProject()).isEqualTo("platform");
         });
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "PLATFORM")
+    void newGpuInstallUsesConfiguredHarborByDefaultOrWhenSelected(String source) {
+        gpuPreflight();
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+
+        assertThat(capturedComponentSpecs("gpu-operator", source)).singleElement().satisfies(spec -> {
+            assertThat(spec.getReleaseName()).isEqualTo(GpuOperatorPolicy.RELEASE);
+            assertThat(spec.getImageRegistryHost()).isEqualTo(HARBOR_REGISTRY.host());
+            assertThat(spec.getImageRegistryProject()).isEqualTo(HARBOR_REGISTRY.project());
+        });
+    }
+
+    @Test
+    void gpuOfficialSourceBypassesConfiguredHarbor() {
+        gpuPreflight();
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+
+        assertThat(capturedComponentSpecs("gpu-operator", "OFFICIAL")).singleElement().satisfies(spec -> {
+            assertThat(spec.getImageRegistryHost()).isNull();
+            assertThat(spec.getImageRegistryProject()).isNull();
+        });
+        verify(imageRegistry, never()).resolve("c1");
+    }
+
+    @Test
+    void gpuInstallFallsBackToOfficialWhenHarborIsUnavailable() {
+        gpuPreflight();
+
+        assertThat(capturedComponentSpecs("gpu-operator", "PLATFORM")).singleElement().satisfies(spec -> {
+            assertThat(spec.getImageRegistryHost()).isNull();
+            assertThat(spec.getImageRegistryProject()).isNull();
+        });
+        verify(imageRegistry).resolve("c1");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "OFFICIAL,,OFFICIAL",
+            "PLATFORM,,PLATFORM",
+            "OFFICIAL,PLATFORM,PLATFORM",
+            "PLATFORM,OFFICIAL,OFFICIAL"
+    })
+    void gpuUpgradeKeepsPreviousImageSourceUnlessExplicitlyChanged(String previous, String requested, String expected) {
+        var p = gpuPreflight();
+        p.setReleaseOwnership("PLATFORM");
+        p.setOperatorOwnership("PLATFORM");
+        var last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"platform-gpu-operator":{"driver":{"enabled":false},"gpuCluster":{"deployCR":true}},
+                 "__platform":{"imageSource":"%s"}}
+                """.formatted(previous));
+        when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last);
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        var request = new ComponentApplyRequest("c1", "gpu-operator", "UPGRADE", null, Map.of());
+        request.setImageSource(requested);
+
+        service().apply(request, "admin");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("UPGRADE"), specs.capture());
+        assertThat(specs.getValue()).singleElement().extracting(ReleaseInstallSpecDTO::getImageRegistryHost)
+                .isEqualTo("PLATFORM".equals(expected) ? HARBOR_REGISTRY.host() : null);
+        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(saved.capture());
+        var snapshot = tools.jackson.databind.json.JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
+        assertThat(snapshot.path("__platform").path("imageSource").asString()).isEqualTo(expected);
     }
 
     @Test

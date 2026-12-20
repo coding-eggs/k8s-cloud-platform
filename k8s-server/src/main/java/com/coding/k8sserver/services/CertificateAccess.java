@@ -1,0 +1,109 @@
+package com.coding.k8sserver.services;
+
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Scoped;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.UsageQuery;
+import com.coding.data.mapper.auth.*;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Component;
+
+import static com.coding.k8sserver.services.CertificateRules.invalid;
+
+/** 控制器选定访问侧。租户发起的受限操作必须先通过身份、权限、分配及签发策略校验。 */
+@Component
+public class CertificateAccess {
+    public record Scope(KubernetesClient client, String cluster, String ns, String uid,
+                        String allocation, String tenantId) {
+        public boolean tenant() { return tenantId != null; }
+    }
+
+    private final KubernetesClientFactory clients;
+    private final ResourceAccessResolver access;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final PermissionClosureService permissions;
+
+    public CertificateAccess(KubernetesClientFactory clients, ResourceAccessResolver access,
+                             PlatformTenantNamespaceMapper allocations, PlatformUserMapper users,
+                             PlatformUserRoleMapper roles, PlatformUserTenantRoleMapper tenantRoles,
+                             PlatformPermissionMapper rights) {
+        this.clients = clients;
+        this.access = access;
+        this.allocations = allocations;
+        this.permissions = new PermissionClosureService(users, roles, tenantRoles, rights);
+    }
+
+    /** 挂载沿用 Secret 列表权限，工作负载编辑者不需要证书签发权限。 */
+    public Scope mounts(MountQuery request) {
+        CertificateRules.namespace(request.namespace());
+        var ctx = access.resolveNamespacedAccess(request.tenantId(), request.clusterId(), request.namespace());
+        String tenantId = ctx.adminMode() ? null : ctx.tenantId();
+        if (!ctx.adminMode() && tenantId == null) throw forbidden();
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)
+                || !permissions.permissions(username(jwt), tenantId).contains("tenant:secret:list")) throw forbidden();
+        return target(request.clusterId(), request.namespace(), tenantId);
+    }
+
+    /** 集群端的 Secret 与工作负载读操作仍使用原租户的 SA。 */
+    public KubernetesClient reader(Scope scope) {
+        return scope.tenant() ? clients.getTenantClient(scope.cluster(), scope.tenantId()) : scope.client();
+    }
+
+    public Scope resolve(Scoped request, boolean tenant, boolean write) {
+        if (request.clusterId() == null || request.clusterId().isBlank()) throw invalid("请选择集群");
+        CertificateRules.namespace(request.namespace());
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) throw forbidden();
+        String cluster = request.clusterId(), ns = request.namespace();
+        String tenantId = null;
+        if (tenant) {
+            var ctx = access.resolveNamespacedAccess(null, cluster, ns);
+            if (ctx.adminMode() || ctx.tenantId() == null) throw forbidden();
+            tenantId = ctx.tenantId();
+        } else {
+            access.assertClusterAccess(cluster);
+            if (auth.getAuthorities().stream().noneMatch(a ->
+                    (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority())))
+                throw forbidden();
+        }
+        String code = tenant ? "tenant:certificate:" + (write ? "manage" : "read") : "platform:cluster:manage";
+        var rights = permissions.permissions(username(jwt), tenantId);
+        if (!rights.contains(code)) throw forbidden();
+        if (tenant && request instanceof UsageQuery &&
+                !(rights.contains("tenant:workload:list") && rights.contains("tenant:pod:list"))) throw forbidden();
+        return target(cluster, ns, tenantId);
+    }
+
+    private static String username(Jwt jwt) {
+        var data = jwt.getClaimAsMap("data");
+        return data != null && data.get("username") instanceof String u ? u : jwt.getSubject();
+    }
+
+    private Scope target(String cluster, String ns, String tenantId) {
+        var rows = allocations.selectByClusterAndNs(cluster, ns);
+        var row = rows.size() == 1 ? rows.getFirst() : null;
+        if (row != null && (!"ACTIVE".equals(row.getLifecycle()) ||
+                row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis())) row = null;
+        if (tenantId != null && (row == null || !tenantId.equals(row.getTenantId()) || row.getId() == null)) throw forbidden();
+        var client = clients.getAdminClient(cluster);
+        var current = client.namespaces().withName(ns).get();
+        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null)
+            throw invalid("命名空间不存在或正在删除");
+        String uid = current.getMetadata().getUid();
+        if (row != null && row.getNamespaceUid() != null && !uid.equals(row.getNamespaceUid()))
+            throw invalid("命名空间已重建，请先核对租户分配");
+        return new Scope(client, cluster, ns, uid, row == null ? null : row.getId(), tenantId);
+    }
+
+    private static CloudPlatformException forbidden() {
+        return new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+    }
+}

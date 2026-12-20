@@ -11,4 +11,9 @@
   - CRD 就绪判定要等 `Established`（server-side apply 之后）；
   - `Installation` CR 由 operator 接管（CIDR / 封装方式来自安装表单，写错直接断网）。
 
+平台的首次安装默认值见 [host-endpoint-defaults.yaml](host-endpoint-defaults.yaml)。
+`autoCreate` 和 `createDefaultHostEndpoint` 均为 `Enabled`，由 `k8s-server` 在 Helm 安装后应用。
+表单默认开启「自动创建 HostEndpoint」，可手动关闭。未传开关时使用该文件的 `autoCreate` 默认值。
+编辑和升级时回显集群实况，只有明确变更开关时才会按配置版本更新 `autoCreate`。
+
 组件级约定、坑与加版本流程见上一级 `../README.md`。

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 发布进度面板：阶段 + 每个服务的健康 + 失败 / 中断时的「重新执行 / 继续 / 回滚」。
  *
@@ -22,7 +23,10 @@ import AppExecutionLog from './AppExecutionLog.vue'
 import type { AppExecution, AppServiceRow, AppServiceState } from '@/types'
 import { errMsg, EXEC_STAGE, EXEC_STATUS, isRunning, OFFLINE_STAGE_ORDER, STAGE_ORDER, stageStep } from './releaseUtil'
 
+import type { AdmissionScope } from '@/utils/admissionDiagnosis'
+
 const props = defineProps<{
+  scope?: AdmissionScope | null
   appId: string
   tenantId?: string
   /** overview 的 activeExecution，没有则用失败的 lastExecution */
@@ -170,8 +174,8 @@ async function cancel(): Promise<void> {
       :closable="false"
       show-icon
       :title="`${verb}失败，停在「${stageLabel(exec.stage) ?? exec.stage ?? '未知阶段'}」`"
-      :description="exec.message || undefined"
     >
+      <div v-if="exec.message" class="app-exec__cause">{{ exec.message }}</div>
       <div class="app-exec__hint">平台不会自动回滚。可以修复后重新执行（发布号不变，从失败阶段接着跑）、发布一个修复版本，或回滚。</div>
     </el-alert>
     <el-alert
@@ -195,6 +199,8 @@ async function cancel(): Promise<void> {
       :title="`进行中：${stageLabel(exec.stage) ?? exec.stage ?? statusMeta.text}`"
       :description="exec.message || (offline ? '正在删除应用的集群对象（数据卷保留），期间不能发布。' : '发布进行中，期间不能再次发布。')"
     />
+    <AdmissionFailure v-if="failed" :scope="scope" :message="exec.message" :context="verb + ' #' + exec.releaseNo" />
+    <AdmissionFailure v-if="error" :scope="scope" :message="error" />
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" class="app-exec__err" />
 
     <div class="app-exec__log-head">
@@ -202,6 +208,7 @@ async function cancel(): Promise<void> {
       <span v-if="running" class="app-exec__muted">每 3 秒刷新；健康检查只在状态变化时追加一条</span>
     </div>
     <AppExecutionLog
+      :scope="scope"
       v-if="showLog"
       :app-id="appId"
       :release-no="exec.releaseNo"
@@ -225,6 +232,7 @@ async function cancel(): Promise<void> {
 .app-exec__head h3 { margin: 0; font-size: 15px; }
 .app-exec__spacer { flex: 1; }
 .app-exec__muted { color: var(--text-3); font-size: 12px; }
+.app-exec__cause { white-space: pre-wrap; overflow-wrap: anywhere; }
 .app-exec__hint { font-size: 12px; margin-top: 4px; }
 .app-exec__log-head { display: flex; align-items: center; gap: 12px; margin-bottom: -6px; }
 .app-exec__health { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }

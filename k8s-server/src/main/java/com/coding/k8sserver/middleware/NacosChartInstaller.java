@@ -97,6 +97,8 @@ public class NacosChartInstaller {
         create.setMemoryLimit(req.getMemoryLimit());
         create.setStorageSize(req.getStorageSize());
         create.setStorageClass(req.getStorageClass());
+        create.setImageRegistryHost(req.getImageRegistryHost());
+        create.setImageRegistryProject(req.getImageRegistryProject());
         create.setMetricsEnabled(true);
         create(create);
     }
@@ -121,8 +123,12 @@ public class NacosChartInstaller {
         sb.append("nacos:\n");
         sb.append("  replicaCount: ").append(replicas).append('\n');
         sb.append("  image:\n");
-        sb.append("    repository: ").append(IMAGE_REPOSITORY).append('\n');
+        sb.append("    repository: ").append(Images.resolve(IMAGE_REPOSITORY, req)).append('\n');
         sb.append("    tag: ").append(IMAGE_TAG).append('\n');
+        if ("cluster".equals(mode)) {
+            sb.append("  plugin:\n    image:\n      repository: ")
+                    .append(Images.resolve("nacos/nacos-peer-finder-plugin", req)).append('\n');
+        }
         sb.append("  storage:\n");
         sb.append("    type: embedded\n");
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {

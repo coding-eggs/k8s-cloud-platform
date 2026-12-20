@@ -22,6 +22,8 @@ public class MiddlewareCatalogItemDTO {
     /** true = 不走 Operator（chart 安装，如 Nacos），不受 Operator 就绪门控 */
     private boolean chartBacked;
 
+    private MiddlewareOperatorResources operatorResources;
+
     private boolean operatorInstalled;
 
     private boolean operatorReady;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 /**
  * 发布过程日志：每个阶段做了什么、健康检查卡在哪（逐对象 / 逐 Pod 的原因）。
  *
@@ -10,7 +11,10 @@ import { appReleaseApi } from '@/api'
 import type { AppExecutionLog } from '@/types'
 import { EXEC_STAGE } from './releaseUtil'
 
+import type { AdmissionScope } from '@/utils/admissionDiagnosis'
+
 const props = defineProps<{
+  scope?: AdmissionScope | null
   appId: string
   releaseNo: number
   tenantId?: string
@@ -64,7 +68,8 @@ function time(t: string): string {
       <div v-for="r in rows" :key="r.id" class="app-exec-log__row" :class="`is-${r.level.toLowerCase()}`">
         <span class="app-exec-log__time">{{ time(r.createdAt) }}</span>
         <span class="app-exec-log__stage">{{ stageText(r.stage) }}</span>
-        <span class="app-exec-log__msg">{{ r.message }}</span>
+        <div class="app-exec-log__msg">{{ r.message }}<AdmissionFailure v-if="r.level !== 'INFO'"
+          :message="r.message" :scope="scope" :context="'发布记录 #' + releaseNo + ' · ' + stageText(r.stage)" /></div>
       </div>
     </div>
   </div>

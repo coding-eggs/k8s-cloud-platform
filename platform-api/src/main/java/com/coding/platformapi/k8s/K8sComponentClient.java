@@ -1,5 +1,15 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
+import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
+import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.models.k8s.dto.GpuValidationView;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -35,6 +45,8 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class K8sComponentClient {
+
+    static final String ISTIO_HTTPS_PATH = "/components/istio-https";
 
     private final K8sServerGateway gateway;
 
@@ -81,7 +93,7 @@ public class K8sComponentClient {
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,
                                          boolean merge) {
-        return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, merge, null);
+        return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, merge, null, null);
     }
 
     /**
@@ -91,14 +103,32 @@ public class K8sComponentClient {
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,
                                          Map<String, String> allowedListenerLabels) {
+        return ensureExternalGateway(clusterId, namespace, name, serviceName, listeners, allowedListenerLabels, null);
+    }
+
+    /** Istio 整份下发 Gateway 时同步应用 HTTPS 配置，其他组件合并监听时不覆盖。 */
+    public boolean ensureExternalGateway(String clusterId, String namespace, String name,
+                                         String serviceName, List<GatewayListenerDTO> listeners,
+                                         Map<String, String> allowedListenerLabels, AppGatewayHttps.Settings settings) {
         return sendExternalGateway(clusterId, namespace, name, serviceName, listeners, false,
-                allowedListenerLabels);
+                allowedListenerLabels, settings);
+    }
+
+    /** 校验已存在的 Secret，或为 Istio 导入专用的网关证书。 */
+    public void applyIstioHttps(String clusterId, AppGatewayHttps.Settings settings, String tlsCert, String tlsKey) {
+        IstioHttpsRequestDTO body = new IstioHttpsRequestDTO();
+        body.setClusterId(clusterId);
+        body.setSettings(settings);
+        body.setTlsCert(tlsCert);
+        body.setTlsKey(tlsKey);
+        gateway.exchange(HttpMethod.POST, ISTIO_HTTPS_PATH, null, body, gateway.responseType(Void.class));
     }
 
     private boolean sendExternalGateway(String clusterId, String namespace, String name, String serviceName,
                                         List<GatewayListenerDTO> listeners, boolean merge,
-                                        Map<String, String> allowedListenerLabels) {
+                                        Map<String, String> allowedListenerLabels, AppGatewayHttps.Settings settings) {
         ExternalGatewayRequestDTO body = new ExternalGatewayRequestDTO();
+        body.setIstioHttps(settings);
         body.setAllowedListenerLabels(allowedListenerLabels);
         body.setClusterId(clusterId);
         body.setNamespace(namespace);
@@ -109,6 +139,102 @@ public class K8sComponentClient {
         Boolean ok = gateway.exchange(HttpMethod.POST, "/components/external-gateway", null, body,
                 gateway.responseType(Boolean.class));
         return Boolean.TRUE.equals(ok);
+    }
+
+    public CalicoHostEndpointStatusDTO calicoHostEndpoint(String clusterId) {
+        return gateway.exchange(HttpMethod.GET, "/components/calico-host-endpoint", Map.of("clusterId", clusterId),
+                null, gateway.responseType(CalicoHostEndpointStatusDTO.class));
+    }
+
+    public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
+        return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
+                null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+    }
+
+    public GpuWorkloadOptions workloadGpuOptions(WorkloadDTO body) {
+        return gateway.exchange(HttpMethod.POST, "/workloads/gpu-options", null, body,
+                gateway.responseType(GpuWorkloadOptions.class));
+    }
+
+    public GpuSchedulingPreview workloadGpuPreview(WorkloadDTO body) {
+        return gateway.exchange(HttpMethod.POST, "/workloads/gpu-preview", null, body,
+                gateway.responseType(GpuSchedulingPreview.class));
+    }
+
+    public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/namespace-gpu-options", null, query,
+                gateway.responseType(GpuRequestOptions.class));
+    }
+
+    public ManagedTlsCertificate.View certificates(boolean platform, ManagedTlsCertificate.Query query) {
+        return certificateRequest(platform, "", query, ManagedTlsCertificate.View.class);
+    }
+
+    public List<ManagedTlsCertificate.Usage> certificateUsages(boolean platform, ManagedTlsCertificate.UsageQuery body) {
+        return gateway.exchange(HttpMethod.POST, certificateBase(platform) + "/usages", null, body,
+                gateway.listResponseType(ManagedTlsCertificate.Usage.class));
+    }
+
+    public List<ManagedTlsCertificate.Mountable> certificateMountOptions(ManagedTlsCertificate.MountQuery body) {
+        return gateway.exchange(HttpMethod.POST, "/certificates/mount-options", null, body,
+                gateway.listResponseType(ManagedTlsCertificate.Mountable.class));
+    }
+
+    public ManagedTlsCertificate.Status issueCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
+        return certificateRequest(platform, "/issue", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public ManagedTlsCertificate.Status updateCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
+        return certificateRequest(platform, "/update", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public ManagedTlsCertificate.Status renewCertificate(boolean platform, ManagedTlsCertificate.Action body) {
+        return certificateRequest(platform, "/renew", body, ManagedTlsCertificate.Status.class);
+    }
+
+    public void deleteCertificate(boolean platform, ManagedTlsCertificate.Action body) {
+        certificateRequest(platform, "/delete", body, Void.class);
+    }
+
+    public ManagedTlsCertificate.Issuer createCertificateIssuer(ManagedTlsCertificate.IssuerSetup body) {
+        return certificateRequest(true, "/issuer", body, ManagedTlsCertificate.Issuer.class);
+    }
+
+    public void setCertificatePolicy(ManagedTlsCertificate.Policy body) {
+        certificateRequest(true, "/policy", body, Void.class);
+    }
+
+    private <T> T certificateRequest(boolean platform, String action, ManagedTlsCertificate.Scoped body, Class<T> type) {
+        return gateway.exchange(HttpMethod.POST, certificateBase(platform) + action, null, body, gateway.responseType(type));
+    }
+
+    private static String certificateBase(boolean platform) {
+        return platform ? "/components/certificates" : "/certificates";
+    }
+
+    public GpuNamespaceQuota.View gpuQuotas(GpuNamespaceQuota.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas", null, query,
+                gateway.responseType(GpuNamespaceQuota.View.class));
+    }
+
+    public GpuNamespaceQuota.View applyGpuQuotas(GpuNamespaceQuota.Change change) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/apply", null, change,
+                gateway.responseType(GpuNamespaceQuota.View.class));
+    }
+
+    public List<GpuValidationView> gpuValidations(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations", null, query,
+                gateway.listResponseType(GpuValidationView.class));
+    }
+
+    public GpuValidationView retestGpu(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/retest", null, query,
+                gateway.responseType(GpuValidationView.class));
+    }
+
+    public String gpuValidationLog(GpuValidationView.Query query) {
+        return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/log", null, query,
+                gateway.responseType(String.class));
     }
 
     /** 内置 chart 的镜像清单（k8s-server 遍历它自己的 chart 目录）。 */

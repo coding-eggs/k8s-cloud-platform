@@ -88,6 +88,7 @@ const quickActions = computed(() =>
       ref="panelRef"
       :tenant-id="tenant.tenantId"
       :tenant-name="tenantName"
+      :open-requests="$route.query.tab === 'requests'"
       :manage-tabs="canManage"
       :overview-allowed="canView"
       @overview-loaded="onLoaded"

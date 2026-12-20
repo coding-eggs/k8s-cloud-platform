@@ -44,6 +44,24 @@ class ChartImageCatalogServiceTest {
     }
 
     @Test
+    void gpuListUsesThePinnedImagesIncludingOsSpecificDriversAndTheBundledNfdVersion() {
+        var gpu = service.list("harbor.example:8443", "custom").stream()
+                .filter(item -> item.getChart().contains("/gpu-operator/")).toList();
+        assertThat(gpu).allSatisfy(item -> assertThat(item.getMirrored())
+                .isEqualTo("harbor.example:8443/custom/" + item.getUpstream()));
+        assertThat(gpu.stream().map(item -> item.getUpstream())).containsExactlyInAnyOrder(
+                "nvcr.io/nvidia/gpu-operator:v26.7.3",
+                "docker.io/nvidia/cuda:12.4.1-devel-ubuntu22.04",
+                "registry.k8s.io/nfd/node-feature-discovery:v0.20.1",
+                "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1",
+                "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless",
+                "nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1",
+                "nvcr.io/nvidia/driver:595.91.07-ubuntu22.04",
+                "nvcr.io/nvidia/driver:595.91.07-ubuntu24.04",
+                "nvcr.io/nvidia/driver:595.91.07-ubuntu26.04");
+    }
+
+    @Test
     void withoutARegistryMirroredEqualsUpstream() {
         List<com.coding.common.models.k8s.dto.ImageListItemDTO> items = service.list(null, null);
 

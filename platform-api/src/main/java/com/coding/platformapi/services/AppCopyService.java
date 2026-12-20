@@ -31,6 +31,7 @@ public class AppCopyService {
     private final PlatformAppServiceMapper services;
     private final PlatformAppCopyMapper copies;
     private final AppCopyBindings bindings;
+    private final AppControlPlaneGuard controlPlane;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApplicationView create(AppCopyRequest request, String tenantId, String operator) {
@@ -57,6 +58,7 @@ public class AppCopyService {
         }
 
         AppCopyBindings.Prepared draft = bindings.prepare(liveSnapshot(source, request.releaseNo()));
+        controlPlane.assertAllowed(request.targetClusterId(), draft.services());
         ApplicationCreateRequest target = new ApplicationCreateRequest();
         target.setClusterId(request.targetClusterId());
         target.setNamespace(request.targetNamespace());

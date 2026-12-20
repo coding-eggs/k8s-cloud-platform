@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { isManaged, managedReason } from '@/utils/managedResource'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -14,6 +15,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
+import ObjectDiagnosticsPanel from '@/components/workload/ObjectDiagnosticsPanel.vue'
 import MetricsPanel from '@/components/workload/MetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
 import PodLogDialog from '@/components/PodLogDialog.vue'
@@ -437,10 +439,13 @@ const contextDesc = computed(() => {
     </template>
 
     <div v-else-if="detail" class="wl-detail">
+      <el-alert v-if="detail.scaleUpBlockedReason" type="warning" :closable="false" show-icon
+        title="当前模板暂不能扩容，仍可缩容" :description="detail.scaleUpBlockedReason" />
       <!-- 左：基本信息 -->
       <aside class="col col-side">
         <section class="panel info-card">
           <h3 class="info-title">基本信息</h3>
+          <AdmissionFailure :scope="ctxParams" :message="detail.statusReason" :terminating="detail.terminatingReplicas" :context="detail.name" />
           <div class="info-name">{{ detail.name }} </div>
           <div class="info-rows">
             <div class="info-row">
@@ -568,6 +573,7 @@ const contextDesc = computed(() => {
           </el-table>
         </section>
 
+        <ObjectDiagnosticsPanel :object="detail" :scope="ctxParams" />
         <MetricsPanel ref="metricsRef" dimension="workload" :name="detail.name" :kind="detail.kind" :tenant-id="state.tenantId!" :cluster-id="state.clusterId!" :namespace="state.namespace!" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
         </div>
       </main>

@@ -371,6 +371,21 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 | 恢复验证 | 隔离使用临时 PVC 和 Pod，确认只读挂载实际可读并核对清理结果。验证业务一致性还需应用层检查。 |
 | 工作节点扩容 | 在运维端核对原 Kubespray inventory 与集群身份。仅合并新增 worker，保留控制面和既有变量。按新注册节点、名称、InternalIP、Ready 核验，刷新后检查重复登记、部分成功与超时重查。 |
 
+<a id="wsl-worker-registration"></a>
+
+### 工作节点扩容中的 WSL 识别
+
+[扩容脚本](../../platform-web/src/utils/clusterInstall/worker_inventory.py)在预览和 `--apply` 时都通过 Ansible 探测本批新增主机。内核 `uname -sr` 包含不区分大小写的 WSL 标识，或存在 `/proc/sys/fs/binfmt_misc/WSLInterop` 时，将该主机识别为 WSL。Linux 节点仍沿用集群安装策略。
+
+仅对 WSL 节点，脚本合并 `kubelet_custom_flags`，保留其他注册标签，使以下两个标签在 [kubelet 首次注册](https://kubernetes.io/docs/concepts/architecture/nodes/#self-registration-of-nodes)时生效。
+
+- `nvidia.com/gpu.deploy.driver=false`
+- `nvidia.com/gpu.deploy.container-toolkit=false`
+
+写入前核对 [Kubespray kubelet 模板](https://github.com/kubernetes-sigs/kubespray/blob/v2.32.0/roles/kubernetes/node/templates/kubelet.env.v1beta1.j2#L14)和最终变量。无法识别内核、已有标签冲突或更高优先级变量覆盖保护时停止写入。直接执行 `kubeadm join` 不经过此步骤。
+
+上述标签控制 Operator 的部署范围。标准 WSL2 内核存在 /dev/dxg 且 nvidia-smi 确认恰好一张 NVIDIA GPU 时，扩容包还会设置 platform.coding.com/gpu-discovery=wsl-dxg，供兼容插件选点。扩容包不发布设备容量，也不安装宿主机 Toolkit。遇到 CDI 路径提示时，核对[宿主机 hook 路径](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#复用宿主机-toolkit-时检查-cdi-路径)，入群后分别检查节点就绪、设备注册与整卡验收。混合集群扩容前按[镜像同步手册](image-registry.md#同步-nvidia-gpu-operator)为 Linux 节点准备所需的驱动镜像，Toolkit 和 CDI 由节点维护方准备。
+
 ### 5.1 从快照恢复新卷
 
 先核对源快照与目标 PVC 在同一命名空间、快照已就绪、快照类 driver 与目标存储类 provisioner 匹配。未明确指定快照类时先检查默认类，再检查是否只有一个候选。多个候选且无默认值时显式选择。申请容量不得小于已知的 restoreSize。删除快照前核对快照类的后端删除策略。
@@ -385,8 +400,31 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 **集群向导**　向导生成 Kubespray inventory 和操作说明，实际执行由运维端负责。导入后复核主机名、地址、SSH 参数、控制面、etcd 与 worker 角色，避免空角色主机或隐藏的旧角色。切换 etcd 模式后重新核对分组。对照拓扑检查压缩包中的 hosts.yaml、group_vars 和说明文件，避免覆盖已有集群的 inventory。改动生成器后在 platform-web 运行 `npm run test:install-plan`。
 
+### 6.1 租户控制面调度
+
+在「集群管理 → 接入或编辑集群 → 集群画像」设置「允许租户调度到控制面」。管理集群和业务集群默认均关闭。已有库先执行 [V2026_12_16_1](../../platform-data/src/main/resources/db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql)，再发布 `k8s-server`、`platform-api` 和 `platform-web`。只有具备集群管理权限的用户能更改开关。开启时须确认控制面资源占用和源 IP 共用风险，开启后仍由 Kubernetes 根据污点和调度规则选择节点。
+
+- 用纯租户账号验收。带平台权限的账号即使切到租户视图也保留平台身份。
+- 关闭时，提交控制面容忍、空键 `Exists` 通配容忍、控制面角色选择器或将工作负载固定到控制面节点，应收到拒绝提示。普通业务及 GPU 污点容忍仍可使用。
+- 普通租户提交工作负载、发布应用或运行应用初始化 Job 后，核对每个必选节点亲和性分支均要求 `node-role.kubernetes.io/control-plane` 和 `node-role.kubernetes.io/master` 不存在。即使控制面没有污点，只要具备标准角色标签，也会被排除。业务集群应核实所有控制面节点都带有相应角色标签。
+- 切换开关不会改写已有模板、驱逐 Pod 或设置节点污点。关闭后，旧工作负载扩容时若提示缺少排除条件，先重新保存。旧发布清单需要重新生成。开启后已有模板内的排除条件仍然有效。
+- 限制作用于平台的租户应用与工作负载入口。直接通过 Kubernetes API 写入、自建控制器和已有控制器自行补副本不经过此检查。若租户持有集群凭据，还应在集群内配置对应的准入策略。
+
+### 6.2 升级前检查已有租户模板
+
+1. 在租户视图打开 **工作负载 → 详情**，检查 Deployment 和 StatefulSet。调整副本数时也会重新读取模板。即使没有使用 GPU，租户的控制面调度策略也适用。检查本身不会修改资源。
+2. 如果提示当前模板暂不能扩容，可保留原副本数或缩容。需要扩容时，先检查固定节点、节点选择器与亲和性。按提示解除控制面绑定，在维护窗口重新保存独立工作负载。更新 Pod 模板可能触发滚动替换，应先检查可用容量和本地目录依赖。
+3. 应用托管的服务请从应用重新生成发布清单，核对调度约束后发布。直接重试旧发布单仍然要校验旧模板。不要为单个旧模板临时放开整个集群的控制面调度权限。
+4. 详情诊断只用于提示。提交时服务端按当前策略和实时模板再检查，避免读取后策略或副本数变化导致错误放行。
+
 ## 7. 网络资源核对
 
 - Calico 地址池、保留地址和 BGP 配置属于集群资源。IPAM 使用情况从块及分配信息派生，核对地址池 CIDR、块归属、已分配地址和保留范围。派生视图只能作为查询依据，不能把瞬时空闲地址当成预留结果。
 - Gateway API 按资源种类检查已安装的 CRD 和[版本支持](../resource-version-handling.md)。某一类型缺失时仍应能浏览其他类型。编辑时保留多条父引用，区分省略 kind 的 Gateway、空 group 的 Service 和跨集群 ServiceImport。
 - `sectionName` 对 Gateway 表示监听器名，对 Service 表示端口名，`port` 单独记录。保存后回读 YAML，核对引用、匹配条件、后端及未建模的过滤器。用实际转发和未匹配请求分别验证，详情见[前端回归指南](frontend-regression.md)。
+
+### 7.1 验证 Istio 入口的来源 IP
+
+从两个已知地址向同一入口发送带不同标记的普通 GET 请求，客户端记录本地源地址，不预设转发头。对照网关访问日志与后端日志中的请求标记、对端地址和 `X-Forwarded-For`。若两个客户端均显示为同一个入口地址，该链路不能靠这个地址区分来源。还要用目标集群实际回调路径验证，控制面节点独占也不能证明请求由特定进程发出。
+
+检查入口 Service 的 `externalTrafficPolicy` 和网关 Pod 的分布。[Kubernetes NodePort](https://kubernetes.io/docs/tutorials/services/source-ip/#source-ip-for-services-with-type-nodeport) 使用 `Cluster` 时可能改写源地址。若需验证 `Local`，优先在单独的测试 Service 上验证。没有本地网关端点的节点无法通过该入口转发。涉及上游代理时，按 [Istio 入口来源地址说明](https://istio.io/latest/docs/tasks/security/authorization/authz-ingress/) 核对信任的代理链。

@@ -84,6 +84,24 @@ class K8sServerGatewayTest {
     }
 
     @Test
+    void istioHttpsRequestDoesNotReturnUpstreamCredentialDetails() {
+        respondOn("/components/istio-https", 200, """
+                {"code":4004,"msg":"invalid key: example-private-key","data":null}
+                """);
+
+        assertThatThrownBy(() -> call("/components/istio-https"))
+                .hasMessageContaining("Istio HTTPS").hasMessageNotContaining("example-private-key");
+    }
+
+    @Test
+    void istioHttpsMalformedResponsesDoNotExposeResponsePreviews() {
+        respondOn("/components/istio-https", 502, "example-private-key");
+
+        assertThatThrownBy(() -> call("/components/istio-https"))
+                .hasMessageContaining("响应解析失败").hasMessageNotContaining("example-private-key");
+    }
+
+    @Test
     void otherErrorsAreNotUnauthorized() {
         respondOn("/kube", 200, "{\"code\":4004,\"msg\":\"kube config 不存在\",\"data\":null}");
         respondOn("/empty500", 500, "");

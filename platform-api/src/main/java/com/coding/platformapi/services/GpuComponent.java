@@ -1,0 +1,93 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.platformapi.components.ReleaseSpec;
+import com.coding.platformapi.images.ImageSource;
+import com.coding.platformapi.models.ComponentStatusDTO;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+final class GpuComponent {
+    private GpuComponent() {}
+
+    static ImageSource savedImageSource(Map<String, Object> platform) {
+        return "PLATFORM".equals(platform.get("imageSource")) ? ImageSource.PLATFORM : ImageSource.OFFICIAL;
+    }
+
+    static void project(ComponentStatusDTO row, GpuOperatorPreflightDTO p) {
+        row.setGpuPreflight(p);
+        row.setGpuBlockReason(GpuOperatorPolicy.helmBlock(p));
+        row.setState(ClusterComponentService.UNKNOWN);
+        if (p == null) {
+            row.setDetail("无法读取跨命名空间预检");
+            return;
+        }
+        if (!p.getControllers().isEmpty()) {
+            var c = p.getControllers().getFirst();
+            row.setNamespace(c.getNamespace());
+            row.setVersion(c.getVersion());
+            row.setDesired(c.getDesiredReplicas());
+            row.setReady(c.getReadyReplicas());
+            if (c.getReady() != null) row.setState(Boolean.TRUE.equals(c.getReady())
+                    ? ClusterComponentService.HEALTHY : ClusterComponentService.UNHEALTHY);
+        } else if ("ABSENT".equals(p.getOperatorOwnership())) {
+            row.setState(ClusterComponentService.NOT_INSTALLED);
+        } else if ("PLATFORM".equals(p.getReleaseOwnership()) || "EXTERNAL".equals(p.getReleaseOwnership())) {
+            row.setState(ClusterComponentService.UNHEALTHY);
+        }
+        row.setDetail(summary(p));
+        if (!"PLATFORM".equals(p.getReleaseOwnership())) row.setInstalledChartVersion(null);
+    }
+
+    static String summary(GpuOperatorPreflightDTO p) {
+        long ready = p.getControllers().stream().filter(c -> Boolean.TRUE.equals(c.getReady())).count();
+        return "控制器 " + p.getControllers().size() + " 个，就绪 " + ready + " 个，已发现 GPU 节点 " + count(p.getDiscoveredGpuNodes())
+                + "，已上报设备节点 " + count(p.getReportedGpuNodes())
+                + "；已观测到 Operator 驱动就绪的节点 " + p.getNodes().stream().filter(n -> n.getDriver() != null
+                        && "OPERATOR".equals(n.getDriver().getObserved())).count()
+                + "；按标签跳过驱动 " + p.getNodes().stream().filter(n -> Boolean.TRUE.equals(n.getSkipDriver())).count()
+                + " 个节点；独立 DRA 驱动 " + p.getPluginState() + "，NFD " + p.getNfdOwnership();
+    }
+
+    private static String count(Integer value) { return value == null ? "未知" : value.toString(); }
+
+    // Helm 卸载不会清除平台操作记录。只继承可编辑开关，避免把旧分配模式的配置带入 DRA。
+    static Map<String, Object> savedSwitches(Map<String, Object> previous) {
+        Map<String, Object> switches = new LinkedHashMap<>();
+        for (String group : List.of("driver", "nfd")) {
+            if (previous.get(group) instanceof Map<?, ?> section && section.get("enabled") instanceof Boolean enabled)
+                switches.put(group, Map.of("enabled", enabled));
+        }
+        return switches;
+    }
+
+    static Map<String, Object> inputs(GpuOperatorPreflightDTO p, Map<String, Object> user) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (user != null) {
+            for (var key : user.keySet())
+                if (!List.of("driver.enabled","nfd.enabled").contains(key)) reject("DRA 不接受安装选项 " + key);
+            values.putAll(user);
+        }
+        if ("EXTERNAL".equals(p.getNfdOwnership())) {
+            if (Boolean.TRUE.equals(values.get("nfd.enabled"))) reject("已有外部 NFD，请选择复用现有 NFD");
+            values.put("nfd.enabled", false);
+        }
+        return values;
+    }
+
+    static ReleaseSpec forHelm(GpuOperatorPreflightDTO p, ReleaseSpec release) {
+        var values = release.contractValues();
+        reject(GpuOperatorPolicy.valuesBlock(p, values));
+        return new ReleaseSpec(release.releaseName(), release.namespace(), release.chartCode(), release.chartVersion(),
+                values, release.editableValues(), release.preserveUnknownPlaceholders(), release.primary(),
+                release.appVersion(), release.applyMode());
+    }
+
+    static void reject(String reason) {
+        if (reason != null) throw new CloudPlatformException(EnumResponseType.ERROR, reason);
+    }
+}

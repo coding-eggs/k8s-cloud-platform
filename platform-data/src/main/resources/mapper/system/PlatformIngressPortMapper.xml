@@ -76,10 +76,13 @@
       and released_at &lt; #{cooldownCutoff,jdbcType=TIMESTAMP}
   </update>
 
-  <update id="updateProtocol">
+  <update id="updateProtocol" parameterType="com.coding.data.models.system.PlatformIngressPort">
     update platform_ingress_port
-    set protocol = #{protocol,jdbcType=VARCHAR}, updated_at = #{now,jdbcType=TIMESTAMP}
-    where id = #{id,jdbcType=BIGINT}
+    set protocol = #{protocol,jdbcType=VARCHAR},
+        updated_at = #{updatedAt,jdbcType=TIMESTAMP}
+    where id = #{id,jdbcType=BIGINT} and status = 'ACTIVE'
+      and cluster_id = #{clusterId,jdbcType=VARCHAR} and namespace = #{namespace,jdbcType=VARCHAR}
+      and app_id = #{appId,jdbcType=VARCHAR} and service_key = #{serviceKey,jdbcType=VARCHAR}
   </update>
 
   <update id="releaseService">

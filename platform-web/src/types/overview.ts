@@ -53,7 +53,7 @@ export interface OverviewQuota {
 
 export interface PlatformOverview {
   services: ServiceHealth
-  clusters: { connected: number; unavailable: number; unavailableNames: string[]; unavailableIds?: string[] }
+  clusters: { connected: number; unavailable: number; unavailableNames: string[]; unavailableIds?: string[]; serverVersions?: Record<string, string> }
   /** 以下 k8s / 计数块：没有任何可用集群（或中间件实时状态读不到）→ null，显示「—」 */
   alertsFiring: AlertBreakdown | null
   applications: CountBreakdown | null

@@ -4,102 +4,81 @@ import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppEventsRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Event;
-import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.api.model.HasMetadata;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
+import java.time.Instant;
+import java.util.*;
 
-/**
- * 应用页「事件」页签：把归属这个应用的 Kubernetes 事件收出来。
- *
- * <p>归属口径 = 平台自己的标签 {@code platform.coding/app=<appId>}（应用 chart 给工作负载、Pod、Service
- * 都打了这个标签）。Deployment 建出来的 ReplicaSet / Pod 名字都是「工作负载名-」开头，
- * 所以工作负载只记前缀、不逐个列举。
- *
- * <p>只读、不缓存：事件在 apiserver 里默认只留 1 小时，缓存没有意义。
- */
 @Service
 public class AppEventsService {
-
-    /** 应用 chart 的归属标签（见 charts/app/workload 的 _helpers.tpl） */
     static final String APP_LABEL = "platform.coding/app";
-
-    private static final int DEFAULT_LIMIT = 200;
-    private static final int MAX_LIMIT = 500;
-
+    private static final String SERVICE_LABEL = "platform.coding/app-node";
     private final KubernetesClientFactory clients;
 
-    public AppEventsService(KubernetesClientFactory clients) {
-        this.clients = clients;
-    }
+    public AppEventsService(KubernetesClientFactory clients) { this.clients = clients; }
 
     public List<AppEventDTO> events(AppEventsRequestDTO req) {
-        KubernetesClient client = clients.getAdminClient(req.getClusterId());
+        var client = clients.getAdminClient(req.getClusterId());
         String ns = req.getNamespace();
-        var selector = java.util.Map.of(APP_LABEL, req.getAppId());
-
-        // 精确命中的对象：Pod / Service（它们各自的 Pod 名就是最终要匹配的那个名字）
-        Set<String> exact = new HashSet<>();
-        client.pods().inNamespace(ns).withLabels(selector).list().getItems()
-                .forEach(p -> exact.add(p.getMetadata().getName()));
-        client.services().inNamespace(ns).withLabels(selector).list().getItems()
-                .forEach(s -> exact.add(s.getMetadata().getName()));
-
-        // 工作负载：ReplicaSet、Pod 都叫「工作负载名-xxx」，按前缀收
-        List<String> prefixes = new ArrayList<>();
-        client.apps().deployments().inNamespace(ns).withLabels(selector).list().getItems()
-                .forEach(d -> prefixes.add(d.getMetadata().getName()));
-        client.apps().statefulSets().inNamespace(ns).withLabels(selector).list().getItems()
-                .forEach(s -> prefixes.add(s.getMetadata().getName()));
-
-        int limit = req.getLimit() == null ? DEFAULT_LIMIT : Math.max(1, Math.min(MAX_LIMIT, req.getLimit()));
+        var selector = Map.of(APP_LABEL, req.getAppId());
+        Map<String,String> byUid = new HashMap<>();
+        index(byUid,client.apps().deployments().inNamespace(ns).withLabels(selector).list().getItems());
+        index(byUid,client.apps().statefulSets().inNamespace(ns).withLabels(selector).list().getItems());
+        index(byUid,client.apps().replicaSets().inNamespace(ns).withLabels(selector).list().getItems());
+        index(byUid,client.pods().inNamespace(ns).withLabels(selector).list().getItems());
+        index(byUid,client.services().inNamespace(ns).withLabels(selector).list().getItems());
+        int limit = req.getLimit() == null ? 200 : Math.max(1, Math.min(500, req.getLimit()));
         return client.v1().events().inNamespace(ns).list().getItems().stream()
-                .filter(e -> e.getInvolvedObject() != null)
-                .filter(e -> belongs(e.getInvolvedObject().getName(), exact, prefixes))
-                .sorted((a, b) -> stampOf(b).compareTo(stampOf(a)))
-                .limit(limit)
-                .map(AppEventsService::viewOf)
-                .toList();
+                .filter(e -> e.getInvolvedObject() != null && ns.equals(e.getInvolvedObject().getNamespace())
+                        && byUid.containsKey(e.getInvolvedObject().getUid()))
+                .filter(e -> !Boolean.TRUE.equals(req.getWarningsOnly()) || "Warning".equalsIgnoreCase(e.getType()))
+                .sorted(latestFirst()).limit(limit)
+                .map(e -> {
+                    var view = viewOf(e);
+                    view.setServiceKey(byUid.get(view.getObjectUid()));
+                    return view;
+                }).toList();
     }
 
-    /** 事件是否属于这个应用：名字精确命中，或以某个工作负载名 + "-" 开头。 */
-    static boolean belongs(String name, Set<String> exact, List<String> prefixes) {
-        if (name == null || name.isBlank()) {
-            return false;
+    private static void index(Map<String,String> byUid, List<? extends HasMetadata> resources) {
+        for (var resource : resources) {
+            var meta = resource.getMetadata();
+            if (meta.getUid() != null) byUid.put(meta.getUid(),meta.getLabels().get(SERVICE_LABEL));
         }
-        if (exact.contains(name)) {
-            return true;
-        }
-        for (String prefix : prefixes) {
-            if (name.startsWith(prefix + "-")) {
-                return true;
-            }
-        }
-        return false;
     }
 
-    /** 排序/展示时间：core v1 的 lastTimestamp 可能为空，退到 metadata.creationTimestamp。 */
     static String stampOf(Event e) {
-        if (e.getLastTimestamp() != null && !e.getLastTimestamp().isBlank()) {
-            return e.getLastTimestamp();
-        }
-        if (e.getMetadata() != null && e.getMetadata().getCreationTimestamp() != null) {
-            return e.getMetadata().getCreationTimestamp();
-        }
-        return "";
+        if (e.getSeries() != null && e.getSeries().getLastObservedTime() != null)
+            return e.getSeries().getLastObservedTime().getTime();
+        if (e.getLastTimestamp() != null && !e.getLastTimestamp().isBlank()) return e.getLastTimestamp();
+        if (e.getEventTime() != null) return e.getEventTime().getTime();
+        return e.getMetadata() == null ? null : e.getMetadata().getCreationTimestamp();
     }
 
-    private static AppEventDTO viewOf(Event e) {
+    public static Comparator<Event> latestFirst() {
+        return Comparator.comparing(e -> {
+            String time = stampOf(e);
+            return time == null || time.isBlank() ? Instant.MIN : Instant.parse(time);
+        },Comparator.reverseOrder());
+    }
+
+    public static AppEventDTO viewOf(Event e) {
+        var ref = e.getInvolvedObject();
         AppEventDTO v = new AppEventDTO();
         v.setType(e.getType());
         v.setReason(e.getReason());
         v.setMessage(e.getMessage());
-        v.setObjectKind(e.getInvolvedObject() == null ? null : e.getInvolvedObject().getKind());
-        v.setObjectName(e.getInvolvedObject() == null ? null : e.getInvolvedObject().getName());
-        v.setCount(e.getCount());
+        v.setObjectKind(ref.getKind());
+        v.setObjectName(ref.getName());
+        v.setObjectUid(ref.getUid());
+        String stage = "OBJECT";
+        if ("FailedCreate".equals(e.getReason()) && !"Pod".equals(ref.getKind())) stage = "CREATE";
+        else if ("Pod".equals(ref.getKind())) {
+            stage = Set.of("Scheduled","FailedScheduling").contains(Objects.toString(e.getReason(),"")) ? "SCHEDULING" : "RUNTIME";
+        }
+        v.setStage(stage);
+        v.setCount(e.getSeries() == null ? e.getCount() : e.getSeries().getCount());
         v.setLastTimestamp(stampOf(e));
         v.setFirstTimestamp(e.getFirstTimestamp());
         return v;

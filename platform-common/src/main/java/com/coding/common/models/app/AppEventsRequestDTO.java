@@ -10,6 +10,7 @@ import lombok.Data;
  */
 @Data
 public class AppEventsRequestDTO {
+    private Boolean warningsOnly;
 
     private String clusterId;
 

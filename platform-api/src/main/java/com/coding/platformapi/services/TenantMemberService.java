@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.utils.ULIDGenerator;
@@ -49,6 +50,7 @@ public class TenantMemberService {
     private final PlatformRoleMapper roleMapper;
     private final PlatformUserMapper userMapper;
     private final PlatformUserRoleMapper userRoleMapper;
+    private final K8sLifecycleClient adminClient;
 
     /**
      * 平台侧身份不得**新增**为租户成员、也不得**新授予**租户角色（spec 2026-10-31 §3.2）。
@@ -79,10 +81,14 @@ public class TenantMemberService {
      */
     @Transactional
     public void addMember(String tenantId, String userId) {
+        utMapper.lockTenant(tenantId);
         boolean exists = utMapper.exists(userId, tenantId);
         rejectPlatformSideWhenNew(userId, exists, "加入该租户");
         if (exists) {
             return;
+        }
+        if (utMapper.hasAllocations(tenantId) && !utMapper.hasNonAdminMember(tenantId)) {
+            adminClient.checkCaMembership(tenantId);
         }
         PlatformUserTenant r = new PlatformUserTenant();
         r.setId(ULIDGenerator.generateULID());

@@ -39,6 +39,7 @@ public class WorkloadConverter {
         }
         if (d.getStatus() != null) {
             dto.setReadyReplicas(d.getStatus().getAvailableReplicas());
+            dto.setTerminatingReplicas(d.getStatus().getTerminatingReplicas());
             dto.setStatusReason(conditionsReason(d.getStatus().getConditions(),
                     DeploymentCondition::getType, DeploymentCondition::getStatus,
                     DeploymentCondition::getReason, DeploymentCondition::getMessage));
@@ -87,6 +88,7 @@ public class WorkloadConverter {
     private WorkloadDTO base(ObjectMeta meta, String kind, PodTemplateSpec template) {
         WorkloadDTO dto = new WorkloadDTO();
         if (meta != null) {
+            dto.setUid(meta.getUid());
             dto.setName(meta.getName());
             dto.setNamespace(meta.getNamespace());
             dto.setLabels(meta.getLabels());
@@ -114,7 +116,7 @@ public class WorkloadConverter {
             if (template.getMetadata() != null) {
                 pt.setLabels(template.getMetadata().getLabels());
                 // DTO annotations 为 Map<String,Object>，fabric8 为 Map<String,String>（泛型不变性），拷贝适配
-                if (template.getMetadata().getAnnotations() != null) {
+                if (template.getMetadata().getAnnotations() != null && !template.getMetadata().getAnnotations().isEmpty()) {
                     pt.setAnnotations(new HashMap<>(template.getMetadata().getAnnotations()));
                 }
             }
@@ -190,6 +192,7 @@ public class WorkloadConverter {
         d.setArgs(c.getArgs());
         d.setWorkingDir(c.getWorkingDir());
         d.setImagePullPolicy(c.getImagePullPolicy());
+        d.setRestartPolicy(c.getRestartPolicy());
         if (c.getEnv() != null) {
             d.setEnvs(c.getEnv().stream().map(this::fromEnv).toList());
         }
@@ -656,14 +659,19 @@ public class WorkloadConverter {
         return d;
     }
 
+    private static String rollingValue(IntOrString value) {
+        if (value == null) return null;
+        return value.getIntVal() == null ? value.getStrVal() : value.getIntVal().toString();
+    }
+
     private StrategyDTO fromDeploymentStrategy(DeploymentStrategy s) {
         if (s == null) return null;
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
         if (s.getRollingUpdate() != null) {
             RollingUpdateDTO r = new RollingUpdateDTO();
-            r.setMaxSurge(s.getRollingUpdate().getMaxSurge() != null ? s.getRollingUpdate().getMaxSurge().getStrVal() : null);
-            r.setMaxUnavailable(s.getRollingUpdate().getMaxUnavailable() != null ? s.getRollingUpdate().getMaxUnavailable().getStrVal() : null);
+            r.setMaxSurge(rollingValue(s.getRollingUpdate().getMaxSurge()));
+            r.setMaxUnavailable(rollingValue(s.getRollingUpdate().getMaxUnavailable()));
             d.setRollingUpdate(r);
         }
         return d;
@@ -784,7 +792,7 @@ public class WorkloadConverter {
                 .build();
     }
 
-    private PodTemplateSpec buildTemplate(WorkloadDTO dto) {
+    public PodTemplateSpec buildTemplate(WorkloadDTO dto) {
         PodTemplateDTO pt = dto.getPodTemplate() != null ? dto.getPodTemplate() : new PodTemplateDTO();
         Map<String, String> tplLabels = effectiveLabels(dto); // app=name + 用户 labels
         if (pt.getLabels() != null) {
@@ -895,6 +903,7 @@ public class WorkloadConverter {
         if (hasText(c.getWorkingDir())) {
             b.withWorkingDir(c.getWorkingDir());
         }
+        if (hasText(c.getRestartPolicy())) b.withRestartPolicy(c.getRestartPolicy());
         if (hasText(c.getImagePullPolicy())) {
             b.withImagePullPolicy(c.getImagePullPolicy());
         }

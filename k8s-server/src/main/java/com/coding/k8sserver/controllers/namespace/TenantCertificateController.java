@@ -1,0 +1,26 @@
+package com.coding.k8sserver.controllers.namespace;
+
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Mountable;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery;
+import com.coding.common.models.system.ResponseData;
+import com.coding.k8sserver.components.AccessBoundary;
+import com.coding.k8sserver.controllers.base.AbstractCertificateController;
+import com.coding.k8sserver.services.CertificateAccess;
+import com.coding.k8sserver.services.CertificateManagement;
+import com.coding.k8sserver.services.CertificateReferences;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/certificates")
+public class TenantCertificateController extends AbstractCertificateController {
+    public TenantCertificateController(CertificateAccess access, CertificateManagement management,
+                                        CertificateReferences references) {
+        super(access, management, references, AccessBoundary.TENANT);
+    }
+
+    @PostMapping("/mount-options")
+    public ResponseData<java.util.List<Mountable>> mountOptions(@RequestBody MountQuery request) {
+        var s = access.mounts(request);
+        return new ResponseData<>(references.options(s, access.reader(s)));
+    }
+}

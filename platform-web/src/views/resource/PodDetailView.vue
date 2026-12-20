@@ -5,11 +5,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { nodeApi, podApi } from '@/api'
 import type { K8sPod, PodContainerDetail } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import PodClaimsPanel from '@/components/workload/PodClaimsPanel.vue'
 import PodFileDownload from '@/components/PodFileDownload.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
+import ObjectDiagnosticsPanel from '@/components/workload/ObjectDiagnosticsPanel.vue'
 import MetricsPanel from '@/components/workload/MetricsPanel.vue'
 import { fmtAge, fmtDate, podPhaseType, containerStateType } from '@/utils/format'
 import { sumCpuCores, sumMemBytes } from '@/utils/metrics'
@@ -50,7 +52,7 @@ async function refresh(): Promise<void> {
   loadError.value = false
   try {
     const result = props.nodeScoped
-      ? (await nodeApi.pods(nodeName.value, params.clusterId)).find(p => p.namespace === params.namespace && p.name === target)
+      ? (await nodeApi.pods(nodeName.value, params.clusterId, { namespace: params.namespace, podName: target })).find(p => p.namespace === params.namespace && p.name === target)
       : await podApi.get(target, params)
     if (id === refreshId) {
       pod.value = result ?? null
@@ -201,6 +203,7 @@ watch([name, ctxParams, nodeName, () => route.query.kind], () => {
       <!-- 中：容器列表（主 / 副 / 初始化，上）+ 监控指标（下） -->
       <main class="col col-main">
         <div class="main-board panel">
+          <PodClaimsPanel v-if="pod.resourceClaims?.length" :claims="pod.resourceClaims" :node-name="pod.nodeName" />
         <EmptyState v-if="allContainers.length === 0 && !loading" title="暂无容器信息" description="该 Pod 未返回容器详情。" />
 
         <template v-else>
@@ -290,6 +293,7 @@ watch([name, ctxParams, nodeName, () => route.query.kind], () => {
           </section>
         </template>
 
+        <ObjectDiagnosticsPanel v-if="!nodeScoped" :object="pod" :scope="ctxParams" pod />
         <MetricsPanel v-if="!nodeScoped" ref="metricsRef" dimension="pod" :name="pod.name" :tenant-id="state.tenantId!" :cluster-id="state.clusterId!" :namespace="ns" :cpu-limit="cpuLimit" :memory-limit="memoryLimit" />
         </div>
       </main>

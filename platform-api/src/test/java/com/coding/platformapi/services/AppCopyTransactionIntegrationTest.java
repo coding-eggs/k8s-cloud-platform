@@ -102,7 +102,8 @@ class AppCopyTransactionIntegrationTest {
         var copies = session.getMapper(PlatformAppCopyMapper.class);
         var bindings = new AppCopyBindings(copies, apps, services, mock(PlatformAppDependencyMapper.class),
                 mock(PlatformMiddlewareInstanceMapper.class), mock(AppHostPathGuard.class));
-        var impl = new AppCopyService(apps, session.getMapper(PlatformAppReleaseMapper.class), services, copies, bindings);
+        var impl = new AppCopyService(apps, session.getMapper(PlatformAppReleaseMapper.class), services, copies, bindings,
+                mock(AppControlPlaneGuard.class));
         var transactions = new TransactionInterceptor();
         transactions.setTransactionManager(new DataSourceTransactionManager(ds));
         transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());

@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 三条组件端点的<b>路径与委托</b>。端点很薄，但路径写错只有
  * {@code PermissionCrossCheckRunner} 在真启动时才会兜住 —— 单测里先把这一格钉住。
  *
- * <p>三跳的权限码见 {@code V2026_10_17_4__cluster_components.sql}：
+ * <p>三个端点的权限定义见 {@code platform-data/src/main/resources/db/install.sql}。
  * {@code /cluster/components} 与 {@code /cluster/components/refresh} 是
  * {@code platform:cluster:manage}；{@code /cluster/component-flags} <b>两行同一路径</b>
  * （管理员 + 租户只读码），少一行租户就吃 403。
@@ -42,7 +42,7 @@ class ClusterComponentEndpointsTest {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode("metrics-server");
         s.setState("NOT_INSTALLED");
-        when(svc.status("c1")).thenReturn(List.of(s));
+        when(svc.adminStatus("c1")).thenReturn(List.of(s));
 
         mvc().perform(post("/cluster/components").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
@@ -50,7 +50,7 @@ class ClusterComponentEndpointsTest {
                 .andExpect(jsonPath("$.data[0].code").value("metrics-server"))
                 .andExpect(jsonPath("$.data[0].state").value("NOT_INSTALLED"));
 
-        verify(svc).status("c1");
+        verify(svc).adminStatus("c1");
     }
 
     @Test

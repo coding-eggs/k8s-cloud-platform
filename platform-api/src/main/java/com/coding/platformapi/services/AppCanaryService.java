@@ -267,6 +267,9 @@ public class AppCanaryService {
         if (!Objects.equals(d.get("expose"), stable.get("expose"))) {
             throw error("灰度版本的暴露方式必须与线上一致");
         }
+        if (!Objects.equals(d.get("gatewayPathPrefix"), stable.get("gatewayPathPrefix"))) {
+            throw error("灰度版本的网关 HTTPS 路径前缀必须与线上一致");
+        }
         if (!AppServiceDesired.kindOf(d).equals(AppServiceDesired.kindOf(stable)) || stateful(d)) {
             throw error("灰度版本的服务类型必须与线上一致（无状态服务）");
         }

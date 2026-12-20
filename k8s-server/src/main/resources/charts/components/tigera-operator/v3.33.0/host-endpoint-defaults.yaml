@@ -1,0 +1,4 @@
+# 由平台在 Calico 首次安装时合并到 KubeControllersConfiguration/default.spec.controllers.node.hostEndpoint。
+# autoCreate 设为 Disabled 时跳过初始化，保留 Calico 自身的配置。
+autoCreate: Enabled
+createDefaultHostEndpoint: Enabled

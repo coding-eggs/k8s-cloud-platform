@@ -8,7 +8,7 @@
  * 降级铁律：聚合段为 null 表示「读不到」（集群未连接/超时），**不是 0** —— 一律显示「—」。
  * 基本信息走 /cluster/get（只读 DB），集群断开也照常可见。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -16,16 +16,26 @@ import { calicoApi, clusterApi, middlewareApi, storageClassApi } from '@/api'
 import { clusterMetrics, type ClusterMetricsReq } from '@/api/metrics'
 import type {
   K8sAbnormalPod, K8sCluster, K8sClusterOverview, K8sNamespaceStatEntry, K8sNodeHealth,
-  K8sQuotaState, SecretRefOption,
+  K8sComponentAction, K8sQuotaState, SecretRefOption,
 } from '@/types'
 import type { MetricSeriesResponse } from '@/types/metrics'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import ClusterMetricsPanel from '@/components/cluster/ClusterMetricsPanel.vue'
+import ExtensionRelationsDrawer from '@/components/cluster/ExtensionRelationsDrawer.vue'
+import { useClusterExtensions } from '@/composables/useClusterExtensions'
+import type { Extension, ExtensionFocus } from '@/utils/extensionRelations'
+import { pageCodes } from '@/pageCodes'
+import CustomResourcesPanel from '@/components/cluster/CustomResourcesPanel.vue'
+import NativeAdmissionPanel from '@/components/cluster/NativeAdmissionPanel.vue'
+import AdmissionWebhooksPanel from '@/components/cluster/AdmissionWebhooksPanel.vue'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
+import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
 import { clusterConnectionStatus, fmtAge, fmtDate, podPhaseType } from '@/utils/format'
 import { formatMetricValue, humanizeBytes } from '@/utils/metrics'
@@ -37,6 +47,10 @@ import StatusPie from '@/components/overview/StatusPie.vue'
 import { middlewareNsCountsOf, nsCountsOf, podSegments, segmentsOf, workloadSegments, type Segment } from '@/components/overview/labels'
 import type { ScopeSummary } from '@/types/overview'
 
+const permission = usePermission()
+const crdRef = ref<InstanceType<typeof CustomResourcesPanel> | null>(null)
+const policyRef = ref<InstanceType<typeof NativeAdmissionPanel> | null>(null)
+const admissionRef = ref<InstanceType<typeof AdmissionWebhooksPanel> | null>(null)
 const route = useRoute()
 const router = useRouter()
 /** 资源上下文：只为 StorageClass 下拉带出 tenantId（集群级资源不按租户收口） */
@@ -44,6 +58,33 @@ const resourceCtx = useResourceContext()
 
 // ---- 上下文：clusterId 来自 query（从集群列表点名称/「查看」进来）----
 const clusterId = ref((route.query.clusterId as string) || '')
+const inventory = useClusterExtensions(() => clusterId.value)
+const extensionFocus = ref<ExtensionFocus>()
+const canReadOperators = computed(() => permission.isAdmin && !permission.currentTenant
+  && permission.has(apiCodes.clusterManage) && permission.has(pageCodes.app) && permission.has(apiCodes.middlewareRead))
+function showOperator(code: string) {
+  if (canReadOperators.value) void router.push({ name: 'apps', query: { clusterId: clusterId.value, operator: code } })
+}
+function showComponentExtensions(code: string) {
+  activeTab.value = 'components'
+  extensionFocus.value = { type: 'component', code }
+}
+function showRelated(item: Extension) {
+  if (canReadOperators.value) void inventory.operators.load()
+  extensionFocus.value = { type: 'resource', item }
+}
+async function inspectExtension(item: Extension) {
+  const cluster = clusterId.value
+  extensionFocus.value = undefined
+  activeTab.value = 'type' in item ? 'admission' : 'crds'
+  await nextTick()
+  if (cluster !== clusterId.value) return
+  if ('type' in item) admissionRef.value?.openLinked(item)
+  else crdRef.value?.openLinked(item)
+}
+function openGpuQuota(name: string) {
+  void router.push({ name: 'namespace-detail', query: { clusterId: clusterId.value, name, tab: 'quota' } })
+}
 const cluster = ref<K8sCluster | null>(null)
 const connectionStatus = computed(() => clusterConnectionStatus(cluster.value?.enabled, cluster.value?.status))
 const overview = ref<K8sClusterOverview | null>(null)
@@ -86,7 +127,7 @@ async function loadComponentSecrets(namespace: string): Promise<SecretRefOption[
 /** 安装/升级：确认 → 发起 → 轮询 → 成功后刷新探测 */
 async function onApply(p: {
   code: string
-  action: 'INSTALL' | 'UPGRADE'
+  action: K8sComponentAction
   targetVersion?: string
   editableValues?: Record<string, unknown>
   alertWebhookUrl?: string
@@ -97,37 +138,63 @@ async function onApply(p: {
   otel?: import('@/types').K8sOtelInstall
   seaweed?: import('@/types').K8sSeaweedInstall
   harbor?: import('@/types').K8sHarborInstall
+  takeIstioHttps?: () => import('@/types').K8sIstioHttpsInstall | undefined
   imageSource?: 'PLATFORM' | 'OFFICIAL'
 }): Promise<void> {
   const target = components.statusOf(p.code)
+  const targetCluster = clusterId.value
+  const editingCalico = p.code === 'calico' && p.action === 'UPGRADE' && !p.targetVersion
+  const istioHttps = p.code === 'istio' ? p.takeIstioHttps?.() : undefined
+  const clearIstioPem = () => {
+    if (!istioHttps) return
+    delete istioHttps.tlsCert
+    delete istioHttps.tlsKey
+  }
   try {
     await ElMessageBox.confirm(
-      `将${p.action === 'INSTALL' ? '安装' : '升级'} ${target?.name ?? p.code}。
+      p.action === 'REUSE'
+        ? '平台会记录并沿用集群现有的 GPU 组件。这些组件仍由原维护方管理。'
+        : `将${p.action === 'INSTALL' ? '安装' : editingCalico ? '重新应用' : '升级'} ${target?.name ?? p.code}。
 `
       + `release 与命名空间由平台固定，chart 版本 ${p.targetVersion ?? '平台默认版本'}。
 `
       // 网络组件是最高风险档：CIDR/封装写错会直接断网
-      + (p.code === 'calico'
-        ? '⚠️ 这是网络组件：CIDR / 封装方式与集群现状不一致会立即中断集群网络。\n'
+      + (p.code === 'calico' && (p.action === 'INSTALL' || p.calicoInstall?.podCidr != null)
+        ? '⚠️ CIDR 或封装方式与集群现状不一致会立即中断集群网络。\n'
         : '')
+      + (p.action === 'UPGRADE' && p.calicoInstall?.hostEndpointAutoCreate != null
+        ? (p.calicoInstall.hostEndpointAutoCreate
+          ? '将为现有和新增节点自动创建 HostEndpoint，请核对已有主机策略。'
+          : DISABLE_HOST_ENDPOINT_WARNING) + '\n' : '')
+      + (istioHttps?.tlsKey ? '将创建或更新 istio-system/ackcp-cloud-tls，影响使用该证书的网关入口。\n' : '')
       + '过程会向集群写入对象，请确认。',
       '确认操作',
       { type: p.code === 'calico' ? 'error' : 'warning' },
     )
   } catch {
+    clearIstioPem()
+    return
+  }
+  if ((istioHttps || p.code === 'calico') && targetCluster !== clusterId.value) {
+    clearIstioPem()
+    ElMessage.warning('已切换集群，请在目标集群重新确认组件配置')
     return
   }
   applying.value = p.code
   try {
     const id = await operations.apply(p.code, p.action, p.targetVersion, p.editableValues,
       p.alertWebhookUrl, p.thanosReceiveUrl, p.thanosInstall, p.calicoInstall, p.tektonProfile, p.otel,
-      p.seaweed, p.harbor, p.imageSource)
+      p.seaweed, p.harbor, p.imageSource, istioHttps).finally(clearIstioPem)
     const op = await operations.wait(id)
     if (op.status === 'SUCCESS') {
       ElMessage.success('操作完成，正在刷新探测…')
+      if (targetCluster === clusterId.value) {
+        inventory.hooks.refreshIfUsed()
+        inventory.crds.refreshIfUsed()
+      }
       await components.refresh()
     } else {
-      ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看 helm 日志）`)
+      ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看详情）`)
     }
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -218,6 +285,9 @@ async function refresh(): Promise<void> {
 
 async function refreshAll(): Promise<void> {
   await refresh()
+  if (activeTab.value === 'crds') void crdRef.value?.refresh()
+  if (activeTab.value === 'policies') void policyRef.value?.refresh()
+  if (activeTab.value === 'admission') void admissionRef.value?.refresh()
   metricsRef.value?.refresh()
 }
 
@@ -419,14 +489,41 @@ function goNamespace(ns: string): void {
 
 // 懒加载：进「资源明细」tab 才拉（大集群上这是最重的一段）
 watch(activeTab, (tab) => {
+  if ((tab === 'admission' || tab === 'crds') && canReadOperators.value) void inventory.operators.load()
   if (tab === 'breakdown' && !breakdownLoaded.value) void loadBreakdown()
 })
 watch(clusterId, () => {
+  extensionFocus.value = undefined
   breakdownLoaded.value = false
   breakdown.value = null
   if (clusterId.value) void refresh()
 })
 
+// 只传资源标识，目标集群重读清单，避免打开另一份配置里的同名 Webhook。
+async function inspectLinkedResource() {
+  const { extension, resource, configuration, uid, admissionPolicy } = route.query
+  const cluster = clusterId.value
+  if (!cluster || !permission.has(apiCodes.clusterManage) || permission.currentTenant) return
+  if (typeof admissionPolicy === 'string' && admissionPolicy) {
+    activeTab.value = 'policies'
+    return
+  }
+  if (typeof resource !== 'string' || !['crd', 'Validating', 'Mutating'].includes(String(extension))) return
+  const isCrd = extension === 'crd'
+  const list = isCrd ? inventory.crds : inventory.hooks
+  const tab = isCrd ? 'crds' : 'admission'
+  activeTab.value = tab
+  await list.load()
+  if (cluster !== clusterId.value || activeTab.value !== tab || list.failed.value) return
+  const row = isCrd ? inventory.crds.items.value.find(r => r.name === resource)
+    : inventory.hooks.items.value.find(r => r.name === resource && r.type === extension
+      && r.configuration === configuration && r.uid === uid)
+  if (!row) ElMessage.warning('关联资源已删除或已被替换，请核对当前清单')
+  else if (route.query.related === '1') showRelated(row)
+  else await inspectExtension(row)
+}
+// 详情标签页仅在基本信息加载成功后挂载。
+watch(cluster, () => { void inspectLinkedResource() }, { once: true })
 onMounted(() => {
   if (clusterId.value) void refresh()
 })
@@ -611,7 +708,8 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
                     <StatusBadgeTip :label="connectionStatus.label" :type="connectionStatus.type" />
                   </div>
                   <div class="info-row"><span class="k">管理状态</span><el-tag size="small" :type="cluster.enabled === 1 ? 'success' : 'info'">{{ cluster.enabled === 1 ? '已启用' : '已禁用' }}</el-tag></div>
-                  <div class="info-row"><span class="k">集群版本</span><code class="mono v">{{ cluster.version ?? '—' }}</code></div>
+                  <div class="info-row"><span class="k">实测版本</span><code class="mono v">{{ overview?.serverVersion || '暂无数据' }}</code></div>
+                  <div class="info-row"><span class="k">登记版本</span><code class="mono v">{{ cluster.version || '—' }}</code></div>
                   <div class="info-row"><span class="k">容器运行时</span><code class="mono v">{{ cluster.containerRuntime ?? '—' }}</code></div>
                   <div class="info-row"><span class="k">IP 栈</span><span class="v">{{ cluster.ipStack ?? '—' }}</span></div>
                   <div class="info-row"><span class="k">描述</span><span class="v">{{ cluster.description ?? '—' }}</span></div>
@@ -839,13 +937,34 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :applying="applying"
             :load-storage-classes="loadComponentStorageClasses"
             :load-secret-options="loadComponentSecrets"
+            @extensions="showComponentExtensions"
             @refresh="components.refresh()"
             @apply="onApply"
             @abandon="onAbandon"
           />
         </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="准入控制" name="admission" lazy>
+          <AdmissionWebhooksPanel ref="admissionRef" :cluster-id="clusterId"
+            :inventory="inventory" :components="components.statuses.value" @related="showRelated"
+            :can-view-namespace="permission.has(pageCodes.namespace.detail)" @namespace="openGpuQuota"
+            :can-manage="permission.isAdmin && permission.has(apiCodes.webhookManage)" />
+        </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="原生准入策略" name="policies" lazy>
+          <NativeAdmissionPanel ref="policyRef" :cluster-id="clusterId"
+            :initial-policy="typeof route.query.admissionPolicy === 'string' ? route.query.admissionPolicy : undefined"
+            :initial-binding="typeof route.query.binding === 'string' ? route.query.binding : undefined"
+            :can-manage="permission.isAdmin && permission.has(apiCodes.nativeAdmissionManage)" />
+        </el-tab-pane>
+        <el-tab-pane v-if="permission.has(apiCodes.clusterManage)" label="自定义资源（CRD）" name="crds" lazy>
+          <CustomResourcesPanel ref="crdRef" :cluster-id="clusterId" :components="components.statuses.value"
+            :inventory="inventory" @related="showRelated" />
+        </el-tab-pane>
       </el-tabs>
     </div>
+
+    <ExtensionRelationsDrawer v-if="extensionFocus && permission.has(apiCodes.clusterManage)"
+      :focus="extensionFocus" :inventory="inventory" :components="components.statuses.value"
+      @component="showComponentExtensions" @operator="showOperator" @inspect="inspectExtension" @close="extensionFocus = undefined" />
 
     <!-- 异常 Pod 明细弹窗 -->
     <el-dialog v-model="podDialogVisible" :title="`异常 Pod · ${podDialogReason}`" width="900px">

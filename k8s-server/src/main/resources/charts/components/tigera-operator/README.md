@@ -39,6 +39,27 @@
    --field-manager=platform-system`；
 2. `kubectl wait --for=condition=Established`（清单里解析出的 31 个 CRD）；
 3. `helm upgrade --install platform-tigera-operator`（operator + `Installation`）。
+4. 管理集群和业务集群全新安装时，平台默认开启每个节点的通配 HostEndpoint 自动创建，新加入的节点也由 Calico 处理。
+   该步骤只在 `INSTALL` 且 Helm 执行前 `Installation/default` 与 `KubeControllersConfiguration/default` 均不存在时执行。
+   安装表单的「自动创建 HostEndpoint」默认开启。关闭后沿用 Calico 默认行为。已有安装或控制器配置保持原样。
+
+在集群组件列表可以查看 HostEndpoint 自动创建的实况。编辑或升级平台安装的 Calico 时，表单回显
+`KubeControllersConfiguration/default` 的当前值。只修改开关时，表单仅提交目标值和读取时的
+`resourceVersion`，其余网络参数沿用组件原配置。保存仍会走组件应用流程，Helm 成功后只补丁更新
+`spec.controllers.node.hostEndpoint.autoCreate`。没有明确修改开关时不会回写，历史操作记录也不会重放该开关。
+配置版本冲突时，请重新探测后再操作。
+
+外部安装、旧版存储、自定义 HostEndpoint 模板或禁用默认端点的配置仅供查看。读取失败时显示状态未知，
+不允许修改开关。关闭前请确认依赖这些端点的主机策略是否仍然适用，自动创建的端点可能被 Calico 移除。
+
+全新安装时，`k8s-server` 读取版本目录的 `host-endpoint-defaults.yaml`。Helm 成功后，平台最多等待 3 分钟让 Calico
+生成 `KubeControllersConfiguration/default`，随后携带 `resourceVersion` 合并
+`spec.controllers.node.hostEndpoint` 下的两个开关并核对返回值。由 Calico 生成完整控制器配置可以保留其他控制器的默认设置。
+上游 Chart 保持原样，单独执行 `helm install` 不会应用平台默认值。
+
+此步骤不创建 `GlobalNetworkPolicy`，也不更改 Felix 的 NodePort 范围。安装前请核对已有主机策略和防火墙规则。
+若初始化超时或写入冲突，组件任务会提示 Calico 已安装但 HostEndpoint 初始化失败。先检查
+`calico-kube-controllers` 和下方配置，再根据集群实际情况处理。重复安装会保留已有配置。
 
 ### 2.1 为什么第 ① 步是 SSA 而不是 Helm release
 
@@ -134,6 +155,8 @@ helm -n tigera-operator list | grep platform-tigera-operator   # 只有 operator
 kubectl get crd | grep -E 'projectcalico.org|operator.tigera.io' | wc -l   # 31（SSA 落盘）
 kubectl get installation default -o jsonpath='{.status.phase}'             # Ready 之前是 Progressing
 kubectl -n calico-system get pods                                         # node / typha / controllers
+kubectl get kubecontrollersconfigurations.projectcalico.org default -o jsonpath='{.spec.controllers.node.hostEndpoint}'  # 全新安装时两个开关均为 Enabled
+kubectl get hostendpoints.projectcalico.org -o wide                       # 等控制器同步后核对各节点
 kubectl get pods -A -o wide | grep -v Running                             # CNI 正常后全集群 Pod 才恢复
 ```
 
@@ -154,7 +177,7 @@ kubectl get pods -A -o wide | grep -v Running                             # CNI 
 ## 8. 新增版本
 
 1. 同步拉两个 chart 的新版本（**同一版本号**），入库到 `projectcalico-crds/<ver>/chart` 与
-   `tigera-operator/<ver>/chart`，各带 `provenance.yaml`；
+   `tigera-operator/<ver>/chart`，各带 `provenance.yaml`。同时核对新版 CRD，提供 `tigera-operator/<ver>/host-endpoint-defaults.yaml`；
 2. recipe 的 `CALICO_RELEASES` **两条都换版本**（CRD chart 与 operator chart 必须同版本）；
 3. 确认 `projectcalico-crds` 仍然只有模板、没有 `crds/` 目录（否则 CRD 会被 Helm 以另一种方式安装，行为不同）；
 4. 非生产集群按 §6 验证；

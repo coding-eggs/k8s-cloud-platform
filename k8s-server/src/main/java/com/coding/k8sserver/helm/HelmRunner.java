@@ -79,7 +79,12 @@ public class HelmRunner {
                 "--namespace", namespace, "--create-namespace",
                 "--values", valuesFile.toString(),
                 "--dry-run=server"));
+        if (gpuRelease(release, namespace)) args.add("--disable-openapi-validation");
         return exec(kubeconfig, args);
+    }
+
+    private static boolean gpuRelease(String release, String namespace) {
+        return "platform-gpu-operator".equals(release) && "gpu-operator".equals(namespace);
     }
 
     /** 客户端渲染校验（不连集群）—— 模板/values 错误在这一步硬失败 */
@@ -132,6 +137,10 @@ public class HelmRunner {
                 "template", "precheck", chartDir.toString(),
                 "--namespace", namespace,
                 "--values", valuesFile.toString()));
+        if ("gpu-operator".equals(namespace) && chartDir.toString().contains("gpu-operator")) {
+            args.add("--api-versions");
+            args.add("resource.k8s.io/v1/DeviceClass");
+        }
         if (upgrade) {
             args.add("--is-upgrade");
         }
@@ -184,6 +193,9 @@ public class HelmRunner {
                 deployed ? "--rollback-on-failure" : "--wait",
                 "--force-conflicts",
                 "--timeout", "10m"));
+        // The GPU Operator pre-upgrade hook updates CRDs before the new GPUCluster is applied.
+        if ("gpu-operator".equals(options.labels().get("platform.coding/component")) && gpuRelease(release, namespace))
+            args.add("--disable-openapi-validation");
         if (options.skipCrds()) {
             args.add("--skip-crds");
         }

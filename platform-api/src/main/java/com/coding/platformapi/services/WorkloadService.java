@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.ServiceType;
@@ -72,6 +74,14 @@ public class WorkloadService {
     private static final String OTEL_SIDECAR_VALUE = OtelInjection.SIDECAR_VALUE;
     private static final String OTEL_LOG_VOLUME = OtelInjection.LOG_VOLUME;
     private static final String OTEL_LOG_FILE_ANNOTATION = OtelInjection.LOG_FILE_ANNOTATION;
+
+    public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
+        if (!java.util.Set.of("deployment", "statefulset", "daemonset", "job", "cronjob")
+                .contains(query.kind().toLowerCase(java.util.Locale.ROOT))) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "不支持的工作负载类型");
+        }
+        return workloadClient.diagnostics(query);
+    }
 
     private final K8sClient k8s;
     private final K8sWorkloadClient workloadClient;

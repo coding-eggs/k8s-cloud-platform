@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.security.AuthContext;
 import com.coding.common.exception.EnumResponseType;
@@ -41,6 +42,7 @@ public class UserService {
     private final PlatformUserTenantMapper userTenantMapper;
     private final PlatformUserTenantRoleMapper userTenantRoleMapper;
     private final AuthContext auth;
+    private final K8sLifecycleClient adminClient;
 
     /** 内置平台管理员角色 code：「最后一个可用管理员」护栏按它数人 */
     private static final String ADMIN_ROLE_CODE = "admin";
@@ -194,8 +196,18 @@ public class UserService {
                 + "这些成员关系只影响他能切进哪些租户的视图（不再需要它们）。");
     }
 
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void revokePlatformRole(String userId, String roleId) {
-        userRoleMapper.deleteByUserAndRole(userId, roleId);
+        var role = roleMapper.selectByPrimaryKey(roleId);
+        boolean admin = role != null && ADMIN_ROLE_CODE.equals(role.getCode());
+        var tenants = admin ? userTenantMapper.selectTenantIdsByUser(userId).stream().sorted().toList() : List.<String>of();
+        tenants.forEach(userTenantMapper::lockTenant);
+        int removed = userRoleMapper.deleteByUserAndRole(userId, roleId);
+        if (removed > 0 && admin && !userRoleMapper.selectRoleCodesByUser(userId).contains(ADMIN_ROLE_CODE)) {
+            for (String tenant : tenants) {
+                if (userTenantMapper.hasAllocations(tenant)) adminClient.checkCaMembership(tenant);
+            }
+        }
     }
 
     /**

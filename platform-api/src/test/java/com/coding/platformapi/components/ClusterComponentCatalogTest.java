@@ -23,7 +23,7 @@ class ClusterComponentCatalogTest {
         assertThat(catalog.all()).extracting(ComponentDef::code).containsExactly(
                 "metrics-server", "prometheus-operator", "istio",
                 "tekton", "calico", "cert-manager", "otel-operator", "seaweedfs", "harbor",
-                "csi-driver-nfs");
+                "csi-driver-nfs", "gpu-operator");
     }
 
     @Test
@@ -104,5 +104,14 @@ class ClusterComponentCatalogTest {
     @Test
     void anUnknownFeatureCodeHasNoComponents() {
         assertThat(catalog.componentsOf("no-such-feature")).isEmpty();
+    }
+
+    @Test
+    void extensionGroupsDoNotChangeTheInstalledComponentProbe() {
+        var tekton = catalog.byCode("tekton");
+        assertThat(tekton.extensionGroups())
+                .contains("tekton.dev", "operator.tekton.dev", "pipelinesascode.tekton.dev");
+        assertThat(tekton.apiGroup()).isEqualTo("tekton.dev");
+        assertThat(catalog.byCode("harbor").extensionGroups()).isEmpty();
     }
 }

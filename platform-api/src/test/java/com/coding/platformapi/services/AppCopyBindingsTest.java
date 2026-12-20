@@ -75,6 +75,14 @@ class AppCopyBindingsTest {
     }
 
     @Test
+    void gatewayHttpsCopyOnlyNeedsTheTargetEntryPort() {
+        var draft = install(Map.of("imageRepo", "registry/web", "imageTag", "v1", "port", 80,
+                "expose", "gateway-https", "gatewayPathPrefix", "/api"), List.of());
+        assertThat(draft).containsEntry("gatewayPathPrefix", "/api").doesNotContainKey("gatewayTlsSecret");
+        assertThat(items().stream().filter(Item::required).map(Item::kind)).containsExactly("ENTRY_PORT");
+    }
+
+    @Test
     void snapshotKeepsReferenceExpressionsAndMountsWithoutExecutableSourceBindings() {
         var d = dep("db", "EXTERNAL");
         d.setExternalJson("{\"host\":\"test.internal\"}");

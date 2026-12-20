@@ -1,7 +1,9 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IngressListenerDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
+import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
 
@@ -61,10 +63,154 @@ class IngressListenerSetObjectsTest {
         assertThat(listeners(r)).extracting(l -> l.get("port")).containsExactly(20001, 20002);
     }
 
+    private static IngressListenerDTO https() {
+        return listener("p20003-https", 20003, "https");
+    }
+
+    @Test
+    void terminatesHttpsWithFixedPlatformSecretAndRestrictsRoutes() {
+        var request = req("shop", List.of(listener("p20001", 20001, "HTTP"),
+                listener("p20002", 20002, "TCP"), https()));
+        IngressListenerSetObjects.validate(request);
+        var resource = IngressListenerSetObjects.build(request);
+        var entries = listeners(resource);
+        assertThat(entries.get(0)).doesNotContainKeys("hostname", "tls");
+        assertThat(entries.get(1)).doesNotContainKeys("hostname", "tls");
+        assertThat(entries.get(2)).containsEntry("hostname", "ackcp.cloud")
+                .containsEntry("protocol", "HTTPS")
+                .containsEntry("allowedRoutes", Map.of("namespaces", Map.of("from", "Same")))
+                .containsEntry("tls", Map.of("mode", "Terminate", "certificateRefs",
+                        List.of(Map.of("kind", "Secret", "name", "ackcp-cloud-tls",
+                                "namespace", "istio-system", "group", ""))));
+        var status = IngressListenerSetObjects.status(resource).getListeners().get(2);
+        assertThat(status.getTlsSecret()).isEqualTo("ackcp-cloud-tls");
+        assertThat(status.getHostname()).isEqualTo("ackcp.cloud");
+        assertThat(status.isProgrammed()).isFalse();
+    }
+
+    @Test
+    void restrictsHttpsToPlatformGatewayAndDedicatedSection() {
+        var otherSet = req("shop", List.of(https()));
+        otherSet.setName("custom-set");
+        var otherNamespace = req("shop", List.of(https()));
+        otherNamespace.setParentNamespace("shop");
+        var otherGateway = req("shop", List.of(https()));
+        otherGateway.setParentName("custom-gateway");
+        for (var request : List.of(otherSet, otherNamespace, otherGateway)) {
+            assertThatThrownBy(() -> IngressListenerSetObjects.validate(request))
+                    .hasMessageContaining("istio-system/external-gateway");
+            assertThatThrownBy(() -> IngressListenerSetObjects.build(request))
+                    .hasMessageContaining("istio-system/external-gateway");
+        }
+        var oldSection = https();
+        oldSection.setName("p20003");
+        assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop", List.of(oldSection))))
+                .hasMessageContaining("sectionName");
+        assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop",
+                List.of(listener("p1", 1, "TLS"))))).hasMessageContaining("只支持");
+    }
+
+    @Test
+    void resolvedLocalOrMismatchedCertificateDoesNotCountAsPlatformHttps() {
+        var resource = IngressListenerSetObjects.build(req("shop", List.of(https())));
+        resource.setAdditionalProperty("status", Map.of("listeners", List.of(Map.of("name", "p20003-https",
+                "conditions", List.of(Map.of("type", "Programmed", "status", "True"),
+                        Map.of("type", "ResolvedRefs", "status", "True"))))));
+        var entry = listeners(resource).getFirst();
+        var validTls = entry.get("tls");
+        var ref = Map.of("name", "ackcp-cloud-tls", "namespace", "istio-system", "group", "", "kind", "Secret");
+        for (var bad : List.of(
+                Map.of("name", "ackcp-cloud-tls", "group", "", "kind", "Secret"),
+                Map.of("name", "ackcp-cloud-tls", "namespace", "shop", "group", "", "kind", "Secret"),
+                Map.of("name", "custom-tls", "namespace", "istio-system", "group", "", "kind", "Secret"),
+                Map.of("name", "ackcp-cloud-tls", "namespace", "istio-system", "group", "other", "kind", "Secret"),
+                Map.of("name", "ackcp-cloud-tls", "namespace", "istio-system", "group", "", "kind", "ConfigMap"))) {
+            entry.put("tls", Map.of("mode", "Terminate", "certificateRefs", List.of(bad)));
+            assertUnexpectedHttps(resource);
+        }
+        entry.put("tls", Map.of("mode", "Terminate", "certificateRefs", List.of(ref, ref)));
+        assertUnexpectedHttps(resource);
+        entry.put("tls", Map.of("mode", "Passthrough", "certificateRefs", List.of(ref)));
+        assertUnexpectedHttps(resource);
+        entry.put("tls", validTls);
+        entry.put("hostname", "shop.example.com");
+        assertUnexpectedHttps(resource);
+        entry.put("hostname", "ackcp.cloud");
+        spec(resource).put("parentRef", Map.of("group", "gateway.networking.k8s.io", "kind", "Gateway",
+                "namespace", "shop", "name", "external-gateway"));
+        assertUnexpectedHttps(resource);
+    }
+
+    private static void assertUnexpectedHttps(GenericKubernetesResource resource) {
+        var status = IngressListenerSetObjects.status(resource).getListeners().getFirst();
+        assertThat(status.getTlsSecret()).isNull();
+        assertThat(status.isProgrammed()).isFalse();
+        assertThat(status.getReason()).isEqualTo("InvalidCertificateRef");
+    }
+
+    private static IngressListenerSetStatusDTO.Listener httpsStatus(List<?> conditions) {
+        var resource = IngressListenerSetObjects.build(req("shop", List.of(https())));
+        resource.getMetadata().setGeneration(2L);
+        resource.setAdditionalProperty("status", Map.of("listeners", List.of(
+                Map.of("name", "p20003-https", "conditions", conditions))));
+        return IngressListenerSetObjects.status(resource).getListeners().getFirst();
+    }
+
+    @Test
+    void statusRejectsStaleOrUnresolvedReferencesEvenWhenProgrammed() {
+        var programmed = Map.of("type", "Programmed", "status", "True", "observedGeneration", 2L);
+        var resolved = Map.of("type", "ResolvedRefs", "status", "True", "observedGeneration", 2);
+        var invalid = Map.of("type", "ResolvedRefs", "status", "False",
+                "reason", "InvalidCertificateRef", "message", "missing ackcp-cloud-tls");
+        for (var conditions : List.of(List.of(programmed, invalid), List.of(invalid, programmed))) {
+            var status = httpsStatus(conditions);
+            assertThat(status.isProgrammed()).isFalse();
+            assertThat(status.getReason()).isEqualTo("InvalidCertificateRef");
+            assertThat(status.getMessage()).isEqualTo("missing ackcp-cloud-tls");
+        }
+        assertThat(httpsStatus(List.of(programmed)).isProgrammed()).isFalse();
+        assertThat(httpsStatus(List.of(programmed, resolved)).isProgrammed()).isTrue();
+        assertThat(httpsStatus(List.of(programmed, resolved, Map.of("type", "Accepted", "status", "False")))
+                .isProgrammed()).isFalse();
+        assertThat(httpsStatus(List.of(resolved, Map.of("type", "Programmed", "status", "True",
+                "observedGeneration", 1))).isProgrammed()).isFalse();
+        var conflict = httpsStatus(List.of(programmed, invalid, Map.of(
+                "type", "Conflicted", "status", "True", "reason", "PortUnavailable")));
+        assertThat(conflict.isProgrammed()).isFalse();
+        assertThat(conflict.isConflicted()).isTrue();
+        assertThat(conflict.getReason()).isEqualTo("PortUnavailable");
+    }
+
+    @Test
+    void parentAddressWarningDoesNotHideProgrammedListeners() {
+        var resource = IngressListenerSetObjects.build(req("shop", List.of(https())));
+        resource.setAdditionalProperty("status", Map.of("conditions", List.of(
+                Map.of("type", "Programmed", "status", "False", "reason", "AddressNotUsable")),
+                "listeners", List.of(Map.of("name", "p20003-https", "conditions", List.of(
+                        Map.of("type", "Programmed", "status", "True"),
+                        Map.of("type", "ResolvedRefs", "status", "True"))))));
+        assertThat(IngressListenerSetObjects.status(resource).getListeners().getFirst().isProgrammed()).isTrue();
+        resource.setAdditionalProperty("status", Map.of("conditions", List.of(
+                Map.of("type", "Programmed", "status", "False", "reason", "Invalid")),
+                "listeners", List.of(Map.of("name", "p20003-https", "conditions", List.of(
+                        Map.of("type", "Programmed", "status", "True"),
+                        Map.of("type", "ResolvedRefs", "status", "True"))))));
+        assertThat(IngressListenerSetObjects.status(resource).getListeners().getFirst().isProgrammed()).isFalse();
+    }
+
+    @Test
+    void listenerSetRejectionIsVisibleEvenWithoutChildConditions() {
+        var resource = IngressListenerSetObjects.build(req("shop", List.of(https())));
+        resource.setAdditionalProperty("status", Map.of("conditions", List.of(Map.of(
+                "type", "Accepted", "status", "False", "reason", "NotAllowed", "message", "parent rejected"))));
+        var status = IngressListenerSetObjects.status(resource).getListeners().getFirst();
+        assertThat(status.isProgrammed()).isFalse();
+        assertThat(status.getReason()).isEqualTo("NotAllowed");
+        assertThat(status.getMessage()).isEqualTo("parent rejected");
+    }
+
     @Test
     void rejectsBadListeners() {
-        assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop",
-                List.of(listener("p1", 1, "HTTPS"))))).hasMessageContaining("HTTPS");
         assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop",
                 List.of(listener("a", 20001, "HTTP"), listener("a", 20002, "HTTP"))))).hasMessageContaining("重复");
         assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop",
@@ -77,5 +223,19 @@ class IngressListenerSetObjectsTest {
         }
         assertThatThrownBy(() -> IngressListenerSetObjects.validate(req("shop", many))).hasMessageContaining("64");
         IngressListenerSetObjects.validate(req("shop", List.of()));   // 空 = 删除，合法
+    }
+
+    @Test
+    void onlyTrustsTheHostnameAndSecretConfiguredOnTheParentGateway() {
+        var custom = new AppGatewayHttps.Settings("api.demo.test", "demo-tls");
+        var resource = IngressListenerSetObjects.build(req("shop", List.of(https())), custom);
+        var result = IngressListenerSetObjects.status(resource, custom).getListeners().getFirst();
+        assertThat(result.getHostname()).isEqualTo("api.demo.test");
+        assertThat(result.getTlsSecret()).isEqualTo("demo-tls");
+        for (var mismatch : List.of(new AppGatewayHttps.Settings("foo.demo.test", "demo-tls"),
+                new AppGatewayHttps.Settings("api.demo.test", "old-tls"))) {
+            assertThat(IngressListenerSetObjects.status(resource, mismatch).getListeners().getFirst().getTlsSecret())
+                    .isNull();
+        }
     }
 }

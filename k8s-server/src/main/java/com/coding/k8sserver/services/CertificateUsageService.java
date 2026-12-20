@@ -1,0 +1,134 @@
+package com.coding.k8sserver.services;
+
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Usage;
+import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PodTemplateSpec;
+import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/** 只读调用方可见的 Pod 模板和独立 Pod，每种工作负载只查一次，不读取 Secret 内容。 */
+@Service
+public class CertificateUsageService {
+    private static final String APP = "platform.coding/app";
+    private static final String NODE = "platform.coding/app-node";
+
+    public List<Usage> find(KubernetesClient client, String namespace, Set<String> secretNames) {
+        CertificateRules.namespace(namespace);
+        if (secretNames == null || secretNames.isEmpty()) return List.of();
+        secretNames.forEach(CertificateRules::name);
+        var scan = new Scan(namespace, Set.copyOf(secretNames), new LinkedHashSet<>());
+        var apps = client.apps();
+        scan.templates("deployments.apps", () -> apps.deployments().inNamespace(namespace).list().getItems(),
+                d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
+        scan.templates("statefulsets.apps", () -> apps.statefulSets().inNamespace(namespace).list().getItems(),
+                s -> s.getSpec() == null ? null : s.getSpec().getTemplate());
+        scan.templates("daemonsets.apps", () -> apps.daemonSets().inNamespace(namespace).list().getItems(),
+                d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
+        scan.templates("replicasets.apps", () -> apps.replicaSets().inNamespace(namespace).list().getItems(),
+                r -> r.getSpec() == null ? null : r.getSpec().getTemplate());
+        var batch = client.batch().v1();
+        scan.templates("jobs.batch", () -> batch.jobs().inNamespace(namespace).list().getItems(),
+                j -> j.getSpec() == null ? null : j.getSpec().getTemplate());
+        scan.templates("cronjobs.batch", () -> batch.cronjobs().inNamespace(namespace).list().getItems(), c -> {
+            var job = c.getSpec() == null ? null : c.getSpec().getJobTemplate();
+            return job == null || job.getSpec() == null ? null : job.getSpec().getTemplate();
+        });
+        scan.templates("pods", () -> client.pods().inNamespace(namespace).list().getItems(),
+                p -> new PodTemplateSpec(p.getMetadata(), p.getSpec()));
+        return List.copyOf(scan.rows());
+    }
+
+    private record Scan(String namespace, Set<String> secrets, Set<Usage> rows) {
+        <T extends HasMetadata> void templates(String resource, Supplier<List<T>> list,
+                                              Function<T, PodTemplateSpec> template) {
+            List<T> items;
+            try {
+                items = list.get();
+            } catch (KubernetesClientException e) {
+                if (e.getCode() != 403) throw e;
+                throw new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN,
+                        "无法完整查询证书挂载，缺少命名空间 " + namespace + " 的 " + resource + " list 权限");
+            }
+            for (var workload : items) {
+                var meta = workload.getMetadata();
+                if (meta == null || !namespace.equals(meta.getNamespace()) || meta.getName() == null
+                        || meta.getDeletionTimestamp() != null || generated(workload)) continue;
+                var pod = template.apply(workload);
+                if (pod == null || pod.getSpec() == null) continue;
+                var podMeta = pod.getMetadata();
+                if (podMeta != null && podMeta.getNamespace() != null && !namespace.equals(podMeta.getNamespace())) continue;
+                mounts(workload, pod);
+            }
+        }
+
+        private void mounts(HasMetadata workload, PodTemplateSpec pod) {
+            var spec = pod.getSpec();
+            Map<String,Volume> volumes = new HashMap<>();
+            for (var volume : spec.getVolumes()) {
+                if (volume.getSecret() != null || volume.getProjected() != null) volumes.put(volume.getName(), volume);
+            }
+            if (volumes.isEmpty()) return;
+
+            // chart 的 app 是应用 ID，app-node 是服务节点 key。不能从名称或第三方 Helm 标签推断归属。
+            var labels = labels(workload.getMetadata());
+            if (!labels.containsKey(APP)) labels = labels(pod.getMetadata());
+            String app = labels.get(APP);
+            String node = app == null ? null : labels.get(NODE);
+            for (var container : Stream.concat(spec.getContainers().stream(), spec.getInitContainers().stream()).toList()) {
+                for (var mount : container.getVolumeMounts()) {
+                    var volume = volumes.get(mount.getName());
+                    if (volume == null || mount.getMountPath() == null) continue;
+                    for (String secret : mountedSecrets(volume, mount.getSubPath())) {
+                        if (!secrets.contains(secret)) continue;
+                        rows.add(new Usage(secret, workload.getKind(), workload.getMetadata().getName(), app, node,
+                                container.getName(), mount.getMountPath(),
+                                mount.getSubPath() != null && !mount.getSubPath().isBlank()
+                                        || mount.getSubPathExpr() != null && !mount.getSubPathExpr().isBlank()));
+                    }
+                }
+            }
+        }
+    }
+
+    private static Map<String,String> labels(ObjectMeta meta) {
+        return meta == null || meta.getLabels() == null ? Map.of() : meta.getLabels();
+    }
+
+    private static List<String> mountedSecrets(Volume volume, String subPath) {
+        var result = new ArrayList<String>();
+        if (volume.getSecret() != null && volume.getSecret().getSecretName() != null) {
+            result.add(volume.getSecret().getSecretName());
+        }
+        if (volume.getProjected() != null) {
+            for (var projection : volume.getProjected().getSources()) {
+                var secret = projection.getSecret();
+                if (secret == null || secret.getName() == null) continue;
+                if (subPath != null && !subPath.isBlank() && !secret.getItems().isEmpty()
+                        && secret.getItems().stream().noneMatch(item -> subPath.equals(item.getPath())
+                            || item.getPath().startsWith(subPath + "/"))) continue;
+                result.add(secret.getName());
+            }
+        }
+        return result;
+    }
+
+    private static boolean generated(HasMetadata item) {
+        return item.getMetadata().getOwnerReferences().stream().anyMatch(owner ->
+                Boolean.TRUE.equals(owner.getController()) && switch (item.getKind()) {
+                    case "Pod" -> true;
+                    case "ReplicaSet" -> "Deployment".equals(owner.getKind());
+                    case "Job" -> "CronJob".equals(owner.getKind());
+                    default -> false;
+                });
+    }
+}

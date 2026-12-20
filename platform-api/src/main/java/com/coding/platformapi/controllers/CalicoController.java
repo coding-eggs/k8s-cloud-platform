@@ -7,6 +7,8 @@ import com.coding.common.models.k8s.dto.IpamIpDetailDTO;
 import com.coding.common.models.k8s.dto.BgpConfigurationDTO;
 import com.coding.common.models.k8s.dto.BgpFilterDTO;
 import com.coding.common.models.k8s.dto.BgpPeerDTO;
+import com.coding.common.models.k8s.CalicoPolicyKind;
+import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
 import com.coding.common.models.k8s.dto.CalicoFormOptionDTO;
 import com.coding.common.models.k8s.dto.IpoolDTO;
 import com.coding.common.models.k8s.dto.IpReservationDTO;
@@ -311,4 +313,99 @@ public class CalicoController {
         return new ResponseData<>(calico.secretOptions(clusterId, namespace));
     }
 
+    // ==================== GlobalNetworkPolicy ====================
+
+    @PostMapping("/globalnetworkpolicy/list")
+    @Operation(summary = "列出 GlobalNetworkPolicy")
+    public ResponseData<List<CalicoPolicyResourceDTO>> listGlobalNetworkPolicies(@RequestBody CalicoPolicyResourceDTO query) {
+        return new ResponseData<>(calico.listPolicies(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, query));
+    }
+
+    @GetMapping("/globalnetworkpolicy/{name}")
+    @Operation(summary = "查看 GlobalNetworkPolicy")
+    public ResponseData<CalicoPolicyResourceDTO> getGlobalNetworkPolicy(@PathVariable String name, @RequestParam String clusterId) {
+        return new ResponseData<>(calico.getPolicy(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, clusterId, name));
+    }
+
+    @GetMapping("/globalnetworkpolicy/{name}/yaml")
+    @Operation(summary = "查看 GlobalNetworkPolicy YAML")
+    public ResponseData<String> getGlobalNetworkPolicyYaml(@PathVariable String name, @RequestParam String clusterId) {
+        return new ResponseData<>(calico.policyYaml(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, clusterId, name));
+    }
+
+    @PostMapping("/globalnetworkpolicy")
+    @Operation(summary = "创建 GlobalNetworkPolicy")
+    @Auditable(action = AuditAction.GLOBAL_NETWORK_POLICY_CREATE)
+    public ResponseData<CalicoPolicyResourceDTO> createGlobalNetworkPolicy(@RequestParam String clusterId,
+            @RequestBody CalicoPolicyResourceDTO body) {
+        body.setClusterId(clusterId);
+        return new ResponseData<>(calico.createPolicy(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, body));
+    }
+
+    @PutMapping("/globalnetworkpolicy/{name}")
+    @Operation(summary = "修改 GlobalNetworkPolicy")
+    @Auditable(action = AuditAction.GLOBAL_NETWORK_POLICY_UPDATE)
+    public ResponseData<CalicoPolicyResourceDTO> updateGlobalNetworkPolicy(@PathVariable String name,
+            @RequestParam String clusterId, @RequestBody CalicoPolicyResourceDTO body) {
+        body.setClusterId(clusterId);
+        body.setName(name);
+        return new ResponseData<>(calico.updatePolicy(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, body));
+    }
+
+    @DeleteMapping("/globalnetworkpolicy/{name}")
+    @Operation(summary = "删除 GlobalNetworkPolicy")
+    @Auditable(action = AuditAction.GLOBAL_NETWORK_POLICY_DELETE)
+    public ResponseData<Void> deleteGlobalNetworkPolicy(@PathVariable String name,
+            @RequestParam String clusterId, @RequestParam String resourceVersion) {
+        calico.deletePolicy(CalicoPolicyKind.GLOBAL_NETWORK_POLICY, clusterId, name, resourceVersion);
+        return new ResponseData<>();
+    }
+
+    // ==================== HostEndpoint ====================
+
+    @PostMapping("/hostendpoint/list")
+    @Operation(summary = "列出 HostEndpoint")
+    public ResponseData<List<CalicoPolicyResourceDTO>> listHostEndpoints(@RequestBody CalicoPolicyResourceDTO query) {
+        return new ResponseData<>(calico.listPolicies(CalicoPolicyKind.HOST_ENDPOINT, query));
+    }
+
+    @GetMapping("/hostendpoint/{name}")
+    @Operation(summary = "查看 HostEndpoint")
+    public ResponseData<CalicoPolicyResourceDTO> getHostEndpoint(@PathVariable String name, @RequestParam String clusterId) {
+        return new ResponseData<>(calico.getPolicy(CalicoPolicyKind.HOST_ENDPOINT, clusterId, name));
+    }
+
+    @GetMapping("/hostendpoint/{name}/yaml")
+    @Operation(summary = "查看 HostEndpoint YAML")
+    public ResponseData<String> getHostEndpointYaml(@PathVariable String name, @RequestParam String clusterId) {
+        return new ResponseData<>(calico.policyYaml(CalicoPolicyKind.HOST_ENDPOINT, clusterId, name));
+    }
+
+    @PostMapping("/hostendpoint")
+    @Operation(summary = "创建 HostEndpoint")
+    @Auditable(action = AuditAction.HOST_ENDPOINT_CREATE)
+    public ResponseData<CalicoPolicyResourceDTO> createHostEndpoint(@RequestParam String clusterId,
+            @RequestBody CalicoPolicyResourceDTO body) {
+        body.setClusterId(clusterId);
+        return new ResponseData<>(calico.createPolicy(CalicoPolicyKind.HOST_ENDPOINT, body));
+    }
+
+    @PutMapping("/hostendpoint/{name}")
+    @Operation(summary = "修改 HostEndpoint")
+    @Auditable(action = AuditAction.HOST_ENDPOINT_UPDATE)
+    public ResponseData<CalicoPolicyResourceDTO> updateHostEndpoint(@PathVariable String name,
+            @RequestParam String clusterId, @RequestBody CalicoPolicyResourceDTO body) {
+        body.setClusterId(clusterId);
+        body.setName(name);
+        return new ResponseData<>(calico.updatePolicy(CalicoPolicyKind.HOST_ENDPOINT, body));
+    }
+
+    @DeleteMapping("/hostendpoint/{name}")
+    @Operation(summary = "删除 HostEndpoint")
+    @Auditable(action = AuditAction.HOST_ENDPOINT_DELETE)
+    public ResponseData<Void> deleteHostEndpoint(@PathVariable String name,
+            @RequestParam String clusterId, @RequestParam String resourceVersion) {
+        calico.deletePolicy(CalicoPolicyKind.HOST_ENDPOINT, clusterId, name, resourceVersion);
+        return new ResponseData<>();
+    }
 }

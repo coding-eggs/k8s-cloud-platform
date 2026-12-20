@@ -31,6 +31,19 @@
     <select id="selectByTenantId" resultMap="Base">
         select id, user_id, tenant_id, created_at from platform_user_tenant where tenant_id = #{tenantId}
     </select>
+    <select id="hasNonAdminMember" resultType="boolean">
+        select exists (
+            select 1 from platform_user_tenant ut
+            where ut.tenant_id = #{tenantId}
+              and not exists (
+                  select 1 from platform_user_role ur
+                  inner join platform_role r on r.id = ur.role_id
+                  where ur.user_id = ut.user_id
+                    and r.`scope` = 'PLATFORM' and r.`code` = 'admin'
+                    and r.`status` = 1 and r.deleted_at is null
+              )
+        )
+    </select>
     <!-- 去重用户数；tenantId 为 null = 全平台 -->
     <select id="countDistinctUsers" resultType="long">
         select count(distinct user_id) from platform_user_tenant

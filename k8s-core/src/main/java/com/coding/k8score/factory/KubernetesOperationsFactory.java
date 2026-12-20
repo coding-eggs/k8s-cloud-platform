@@ -51,10 +51,15 @@ import com.coding.k8score.operations.calico.BgpFilterOperations;
 import com.coding.k8score.operations.calico.BgpPeerOperations;
 import com.coding.k8score.operations.calico.CalicoFormOptionOperations;
 import com.coding.k8score.operations.calico.CalicoIpamOperations;
+import com.coding.k8score.operations.calico.CalicoPolicyOperations;
+import com.coding.common.models.k8s.CalicoPolicyKind;
 import com.coding.k8score.operations.calico.IppoolOperations;
 import com.coding.k8score.operations.calico.IpReservationOperations;
 import com.coding.k8score.operations.autoscaling.HpaV1Operations;
 import com.coding.k8score.operations.autoscaling.HpaV2Operations;
+import com.coding.k8score.operations.core.NativeAdmissionOperations;
+import com.coding.k8score.operations.core.AdmissionWebhookOperations;
+import com.coding.k8score.operations.core.CrdOperations;
 import com.coding.k8score.operations.core.ClusterAggregationOperations;
 import com.coding.k8score.operations.core.CoreV1ConfigMapOperations;
 import com.coding.k8score.operations.core.CoreV1LimitRangeOperations;
@@ -208,6 +213,22 @@ public class KubernetesOperationsFactory {
      */
     public WorkloadProbeOperations getWorkloadProbeOperation(String clusterId) {
         return new WorkloadProbeOperations(clientFactory.getAdminClient(clusterId));
+    }
+
+    public CrdOperations getCrdOperation(String clusterId) {
+        return new CrdOperations(clientFactory.getAdminClient(clusterId));
+    }
+
+    public NativeAdmissionOperations getNativeAdmissionOperation(String clusterId) {
+        return new NativeAdmissionOperations(clientFactory.getAdminClient(clusterId));
+    }
+
+    public AdmissionWebhookOperations getAdmissionWebhookOperation(String clusterId) {
+        return new AdmissionWebhookOperations(clientFactory.getAdminClient(clusterId));
+    }
+
+    public CalicoPolicyOperations getCalicoPolicyOperation(String clusterId, CalicoPolicyKind type) {
+        return new CalicoPolicyOperations(clientFactory.getAdminClient(clusterId), clusterId, type);
     }
 
     /** Calico IPAM 派生视图操作（集群级，admin client）。非标准 CRUD，独立返回具体类型。 */

@@ -60,6 +60,12 @@ public class ResourceAccessResolver {
     public record AccessContext(String tenantId, boolean adminMode) {
     }
 
+    /** 权限由签名身份和目标集群配置决定，不采用前端传来的租户字段作为豁免依据。 */
+    public boolean allowsControlPlaneScheduling(String clusterId) {
+        return isPlatformSide(SecurityContextHolder.getContext().getAuthentication())
+                || Boolean.TRUE.equals(k8sClusterMapper.selectAllowTenantControlPlaneScheduling(clusterId));
+    }
+
     /**
      * 命名空间域访问解析（REST）：身份取自当前 SecurityContext + 分配表边界校验，返回生效上下文
      */
@@ -121,6 +127,17 @@ public class ResourceAccessResolver {
     public boolean mayAccessNamespace(String tenantId, String clusterId, String namespace) {
         return StringUtils.hasText(tenantId) && StringUtils.hasText(clusterId) && StringUtils.hasText(namespace)
                 && platformTenantMapper.hasNamespaceAccess(tenantId, clusterId, namespace);
+    }
+
+    /** 高风险集群变更仅允许内置平台管理员执行。 */
+    public void assertClusterAdmin(String clusterId) {
+        assertClusterAccess(clusterId);
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertPlatformSide(auth);
+        if (auth.getAuthorities().stream().noneMatch(a ->
+                (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+        }
     }
 
     /**集群域边界：clusterId 必须是平台已登记的集群 */

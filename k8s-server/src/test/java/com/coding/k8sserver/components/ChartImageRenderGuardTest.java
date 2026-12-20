@@ -1,12 +1,16 @@
 package com.coding.k8sserver.components;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -52,29 +56,13 @@ class ChartImageRenderGuardTest {
         for (Path chartDir : charts) {
             String name = CHARTS.relativize(chartDir).toString().replace('\\', '/');
             Map<String, Object> overlay = ChartImageOverlay.of(chartDir, HOST, "");
-            List<String> command = new ArrayList<>(List.of("helm", "template", "t",
-                    chartDir.toAbsolutePath().toString(),
-                    "--namespace", "t-check"));
-            if (!overlay.isEmpty()) {
-                Path file = Files.createTempFile("image-overlay", ".yaml");
-                Files.writeString(file, YAML.writeValueAsString(overlay));
-                command.add("-f");
-                command.add(file.toAbsolutePath().toString());
-            }
-
-            Process process = new ProcessBuilder(command).start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(process.waitFor(180, TimeUnit.SECONDS))
-                    .as("helm 渲染超时：" + name).isTrue();
-            assertThat(process.exitValue()).as("helm 渲染失败 %s：%s", name, stderr).isZero();
-
-            for (String line : stdout.split("\n")) {
-                Matcher m = IMAGE.matcher(line);
-                if (!m.matches()) {
-                    continue;
-                }
-                String image = m.group(1);
+            if (name.startsWith("components/gpu-operator/"))
+                overlay = ChartImageOverlay.merge(overlay, draValues(true,true));
+            String stdout = render(chartDir, overlay);
+            var images = name.startsWith("components/gpu-operator/")
+                    ? gpuRender(stdout).images().values()
+                    : stdout.lines().map(IMAGE::matcher).filter(Matcher::matches).map(m -> m.group(1)).toList();
+            for (String image : images) {
                 if (image.startsWith("{") || image.contains("{{") || NOT_PULLED.contains(image)) {
                     continue;
                 }
@@ -107,6 +95,188 @@ class ChartImageRenderGuardTest {
                 .isGreaterThan(30);
     }
 
+    private static Map<String,Object> draValues(boolean driver, boolean nfd) {
+        return Map.of("gpuCluster", Map.of("deployCR", true), "clusterPolicy", Map.of("deployCR", false),
+                "driver", Map.of("enabled",driver,"nvidiaDriverCRD",Map.of("enabled",true)),
+                "nfd", Map.of("enabled",nfd),"draDriver",Map.of("computeDomains",Map.of("enabled",false)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "PLATFORM, true, true",
+            "PLATFORM, false, true",
+            "PLATFORM, true, false",
+            "OFFICIAL, false, true"
+    })
+    void gpuOperatorImagesFollowTheSelectedSource(String source, boolean driver, boolean nfd)
+            throws Exception {
+        assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染护栏");
+        Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
+        String host = "PLATFORM".equals(source) ? HOST : "";
+        String prefix = host.isEmpty() ? "" : host + "/";
+        Map<String, Object> values = ChartImageOverlay.merge(ChartImageOverlay.of(chart, host, ""), ChartImageOverlay.merge(
+                draValues(driver,nfd),Map.of("operator", Map.of("cleanupCRD", true))));
+        String output = render(chart, values, "--is-upgrade", "--api-versions", "nfd.k8s-sigs.io/v1alpha1/NodeFeatureRule");
+        GpuRender result = gpuRender(output);
+        Map<String, String> refs = result.images();
+
+        String operator = prefix + "nvcr.io/nvidia/gpu-operator:v26.7.3";
+        String manager = prefix + "nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1";
+        String plugin = prefix + "nvcr.io/nvidia/dra-driver-nvidia-gpu:v0.5.1";
+        assertThat(refs).containsEntry("gpu-operator/gpu-operator", operator)
+                .containsEntry("gpu-operator-upgrade-crd/upgrade-crd", operator)
+                .containsEntry("gpu-operator-cleanup-crd/cleanup-crd", operator)
+                .containsEntry("gpu-operator-cleanup-gpucluster/cleanup-gpucluster", operator)
+                .containsEntry("VALIDATOR_IMAGE", operator).containsEntry("DRIVER_MANAGER_IMAGE", manager)
+                .containsEntry("policy.draDriver", plugin)
+                .containsEntry("policy.dcgmExporter", prefix + "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless");
+        assertThat(output).doesNotContain("kind: ClusterPolicy");
+        assertThat(refs.containsKey("driver")).isEqualTo(driver);
+        if (driver) assertThat(refs).containsEntry("driver", prefix+"nvcr.io/nvidia/driver:595.91.07")
+                .containsEntry("driver.manager",manager);
+        for (String suffix : List.of("worker/worker", "master/master", "gc/gc", "prune/nfd-master")) {
+            String name = "t-node-feature-discovery-" + suffix;
+            if (nfd) {
+                assertThat(refs).containsEntry(name, prefix + "registry.k8s.io/nfd/node-feature-discovery:v0.20.1");
+            } else {
+                assertThat(refs).doesNotContainKey(name);
+            }
+        }
+        if (host.isEmpty()) {
+            assertThat(output).doesNotContain(HOST, "platform-wsl-dra-kubelet-plugin");
+        } else {
+            assertThat(refs.get("platform-wsl-dra-kubelet-plugin/gpus"))
+                    .matches(HOST + "/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:[0-9a-f]{64}");
+            assertThat(output).contains("kind: NodeFeatureRule", "feature: kernel.version",
+                    "microsoft-standard-wsl2", "nvidia.com/gpu.deploy.dra-driver: \"false\"",
+                    "feature.node.kubernetes.io/platform-wsl2: \"true\"", "WSL_SINGLE_GPU_TEST");
+        }
+    }
+
+    @Test
+    void wslDraNeverRequiresAnAbsentExternalNfdOrOverridesTheNativeDriver() throws Exception {
+        assumeTrue(helmAvailable());
+        Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
+        var registry = ChartImageOverlay.of(chart, "mirror.test:8443", "team");
+        var values = ChartImageOverlay.merge(registry, draValues(true, false));
+        String nativeOnly = render(chart, values);
+        assertThat(nativeOnly).doesNotContain("platform-wsl-dra-kubelet-plugin");
+        var withNfd = ChartImageOverlay.merge(registry, draValues(true, true));
+        var mixed = gpuRender(render(chart, withNfd)).images();
+        assertThat(mixed.get("platform-wsl-dra-kubelet-plugin/gpus"))
+                .startsWith("mirror.test:8443/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:");
+        assertThat(mixed.get("policy.draDriver")).isEqualTo(gpuRender(nativeOnly).images().get("policy.draDriver"));
+        assertThat(render(chart, ChartImageOverlay.merge(withNfd, Map.of("wslDra", Map.of("enabled", false)))))
+                .doesNotContain("platform-wsl-dra-kubelet-plugin");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, None", "true, Webhook"})
+    void milvusConversionMatchesWebhookService(boolean enabled, String strategy) throws Exception {
+        assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染检查");
+        var entry = new com.coding.k8sserver.middleware.MiddlewareOperatorCatalog().require("milvus");
+        var chart = CHARTS.resolve("middleware/milvus").resolve(entry.chartVersion()).resolve("chart");
+        var output = render(chart, Map.of("enableWebhook", enabled, "installCRDs", true), "--is-upgrade");
+        Map<String, JsonNode> crds = new LinkedHashMap<>();
+        List<String> services = new ArrayList<>();
+        for (String doc : output.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            var obj = YAML.readTree(doc);
+            String name = obj.at("/metadata/name").asString("");
+            switch (obj.path("kind").asString("")) {
+                case "CustomResourceDefinition" -> crds.put(name, obj);
+                case "Service" -> services.add(name);
+            }
+        }
+        assertThat(crds.keySet()).containsExactlyInAnyOrderElementsOf(entry.requiredCrds());
+        for (var crd : crds.values()) {
+            assertThat(crd.at("/metadata/annotations").has("cert-manager.io/inject-ca-from")).isEqualTo(enabled);
+        }
+        var milvus = crds.get("milvuses.milvus.io").path("spec");
+        List<String> served = new ArrayList<>();
+        List<String> stored = new ArrayList<>();
+        for (var version : milvus.path("versions")) {
+            if (version.path("served").asBoolean()) served.add(version.path("name").asString());
+            if (version.path("storage").asBoolean()) stored.add(version.path("name").asString());
+        }
+        assertThat(stored).containsExactly("v1beta1");
+        assertThat(served).containsExactlyInAnyOrderElementsOf(
+                enabled ? List.of("v1alpha1", "v1beta1") : List.of("v1beta1"));
+        var conversion = milvus.path("conversion");
+        assertThat(conversion.path("strategy").asString()).isEqualTo(strategy);
+        if (enabled) {
+            var service = conversion.at("/webhook/clientConfig/service");
+            assertThat(services).contains(service.path("name").asString());
+            assertThat(service.path("namespace").asString()).isEqualTo("t-check");
+            assertThat(service.path("path").asString()).isEqualTo("/convert");
+        } else {
+            assertThat(conversion.has("webhook")).isFalse();
+            assertThat(services).noneMatch(name -> name.endsWith("-webhook-service"));
+        }
+    }
+
+    private record GpuRender(Map<String, String> images, JsonNode policy) {}
+
+    /** GPUCluster 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */
+    private static GpuRender gpuRender(String output) {
+        JsonNode policy = null;
+        Map<String, String> refs = new LinkedHashMap<>();
+        for (String doc : output.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            JsonNode resource = YAML.readTree(doc);
+            if ("GPUCluster".equals(resource.path("kind").asString(""))) {
+                policy = resource.path("spec");
+                collectPolicyImages(policy, "policy", refs);
+                continue;
+            }
+            if ("NVIDIADriver".equals(resource.path("kind").asString("")))
+                collectPolicyImages(resource.path("spec"), "driver", refs);
+            String name = resource.path("metadata").path("name").asString("");
+            JsonNode pod = resource.path("spec").path("template").path("spec");
+            for (String section : List.of("initContainers", "containers")) {
+                for (JsonNode container : pod.path(section)) {
+                    refs.put(name + "/" + container.path("name").asString(), container.path("image").asString());
+                    for (JsonNode env : container.path("env")) {
+                        String key = env.path("name").asString();
+                        if (key.endsWith("_IMAGE")) refs.put(key, env.path("value").asString());
+                    }
+                }
+            }
+        }
+        assertThat(policy).as("GPUCluster.spec").isNotNull();
+        return new GpuRender(refs, policy);
+    }
+
+    private static void collectPolicyImages(JsonNode node, String path, Map<String, String> refs) {
+        if (node.has("image") && node.path("enabled").asBoolean(true)) {
+            refs.put(path, node.path("repository").asString("") + "/" + node.path("image").asString()
+                    + ":" + node.path("version").asString(""));
+        }
+        for (var entry : node.properties()) {
+            if (entry.getValue().isObject()) {
+                collectPolicyImages(entry.getValue(), path + "." + entry.getKey(), refs);
+            }
+        }
+    }
+
+    private static String render(Path chartDir, Map<String, Object> values, String... options) throws Exception {
+        List<String> command = new ArrayList<>(List.of("helm", "template", "t",
+                chartDir.toAbsolutePath().toString(), "--namespace", "t-check"));
+        if (chartDir.toString().contains("gpu-operator"))
+            command.addAll(List.of("--api-versions","resource.k8s.io/v1/DeviceClass"));
+        if (!values.isEmpty()) command.addAll(List.of("-f", "-"));
+        command.addAll(List.of(options));
+        Process process = new ProcessBuilder(command).start();
+        try (var stdin = process.getOutputStream()) {
+            if (!values.isEmpty()) stdin.write(YAML.writeValueAsString(values).getBytes(StandardCharsets.UTF_8));
+        }
+        String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor(180, TimeUnit.SECONDS)).as("helm 渲染超时：" + chartDir).isTrue();
+        assertThat(process.exitValue()).as("helm 渲染失败 %s：%s", chartDir, stderr).isZero();
+        return stdout;
+    }
+
     /** 顶层 chart：{@code charts/<kind>/<name>/<version>/chart}，自举类与 harbor 自己排除 */
     private static List<Path> chartDirs() throws Exception {
         try (Stream<Path> files = Files.walk(CHARTS, 5)) {
@@ -118,7 +288,7 @@ class ChartImageRenderGuardTest {
                         return path.split("/").length == 4
                                 // harbor 永远官方；calico 是 CNI（自举），整份不改写
                                 && !path.contains("/harbor/")
-                                && !path.contains("/tigera-operator/");
+                                && !com.coding.common.models.image.ImageMirroring.officialOnlyChart(path.split("/")[1]);
                     })
                     .sorted()
                     .toList();

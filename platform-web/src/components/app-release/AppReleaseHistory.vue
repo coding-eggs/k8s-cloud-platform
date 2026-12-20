@@ -248,6 +248,9 @@ const CANARY_TYPE: Record<string, string> = {
                 <template v-if="d.port">端口 {{ d.port }} · </template>副本 {{ d.replicas ?? '—' }}
               </span>
             </div>
+            <div v-if="d.expose === 'gateway-https'" class="app-rel-drawer__muted">
+              网关 HTTPS · 平台统一证书 · 路径前缀 {{ d.gatewayPathPrefix || '/' }}
+            </div>
             <ul v-if="d.env?.length" class="app-rel-drawer__env">
               <li v-for="e in d.env" :key="e.name">{{ envText(e) }}</li>
             </ul>
@@ -262,7 +265,7 @@ const CANARY_TYPE: Record<string, string> = {
           </div>
 
           <h4>过程日志</h4>
-          <AppExecutionLog :app-id="appId" :release-no="detail.releaseNo" :tenant-id="tenantId" :offline="detail.type === 'OFFLINE'" />
+          <AppExecutionLog :scope="sourceApp" :app-id="appId" :release-no="detail.releaseNo" :tenant-id="tenantId" :offline="detail.type === 'OFFLINE'" />
 
           <h4>集群对象</h4>
           <div v-if="!detail.objects?.length" class="app-rel-drawer__muted">无。</div>

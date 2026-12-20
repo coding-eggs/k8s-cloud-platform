@@ -44,6 +44,12 @@ public class ResourceQuotaDTO extends BaseResources {
     @Schema(description = "该命名空间存在多份 ResourceQuota（只读；平台只管理名为 default 的那份，前端据此告警）")
     private Boolean multiple;
 
+    @Schema(description = "仅包含平台管理的 GPU 键的专用配额（只读）")
+    private Boolean dedicatedGpuQuota;
+
+    @Schema(description = "配额控制器确认的上限，来自 status.hard（只读）")
+    private ResourceQuotaUsedDTO observedHard;
+
     @Schema(description = "资源版本（只读回传）")
     private String resourceVersion;
 

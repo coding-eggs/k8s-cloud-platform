@@ -29,6 +29,7 @@ CREATE TABLE `k8s_cluster` (
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
   `capability` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '集群 API 能力（JSON：group→versions）',
   `cluster_role` varchar(16) NOT NULL DEFAULT 'BUSINESS' COMMENT '集群画像：MANAGEMENT=平台自身所在集群（多装 Thanos 等底座）；BUSINESS=业务集群',
+  `allow_tenant_control_plane_scheduling` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否允许租户配置控制面调度，默认关闭',
   `management_lock` varchar(16) GENERATED ALWAYS AS (if(((`cluster_role` = _utf8mb4'MANAGEMENT') and (`deleted_at` is null)),_utf8mb4'M',NULL)) STORED,
   `object_storage_url` varchar(255) DEFAULT NULL COMMENT '平台访问该集群对象存储(S3)的地址；空 = 按组件安装位置推导集群内地址',
   `image_registry_host` varchar(255) DEFAULT NULL COMMENT '镜像仓库地址 host[:port]（空=平台默认）',
@@ -336,6 +337,28 @@ CREATE TABLE `platform_audit_log` (
   KEY `idx_result` (`result`,`occurred_at`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC COMMENT='平台审计日志（写操作 + 403 被拒请求）';
 
+CREATE TABLE IF NOT EXISTS platform_gpu_validation_run (
+  id varchar(36) NOT NULL PRIMARY KEY,
+  cluster_id varchar(64) NOT NULL,
+  group_key varchar(128) NOT NULL,
+  attempt int NOT NULL,
+  status varchar(16) NOT NULL,
+  created_at bigint NOT NULL,
+  finished_at bigint DEFAULT NULL,
+  representative varchar(253) DEFAULT NULL,
+  job_uid varchar(64) DEFAULT NULL,
+  request_json mediumtext,
+  group_json mediumtext NOT NULL,
+  evidence_json mediumtext,
+  log_text mediumtext,
+  message varchar(1000),
+  cleanup_pending boolean NOT NULL DEFAULT false,
+  recovery_message varchar(1000),
+  race_retries int NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_gpu_attempt (cluster_id,group_key,attempt),
+  KEY idx_gpu_work (cluster_id,status,cleanup_pending)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE `platform_component_operation` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `cluster_id` varchar(64) NOT NULL,
@@ -401,6 +424,7 @@ CREATE TABLE `platform_ingress_port` (
   KEY `idx_ingress_port_app` (`app_id`,`service_key`),
   KEY `idx_ingress_port_ns` (`cluster_id`,`namespace`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='应用网关端口池分配';
+
 
 CREATE TABLE `platform_middleware_expose` (
   `id` bigint NOT NULL AUTO_INCREMENT,
@@ -498,6 +522,8 @@ CREATE TABLE `platform_namespace_request` (
   `status` varchar(24) NOT NULL DEFAULT 'PENDING',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `quota_items_json` text,
+  `gpu_items_json` text,
+  `gpu_namespace_uid` varchar(64),
   `reviewed_at` datetime(3) DEFAULT NULL,
   `execution_error` varchar(1000) DEFAULT NULL,
   `executor` varchar(255) DEFAULT NULL,
@@ -905,6 +931,18 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_calico_bgp_cfg_list', 'API', 'platform-api', '/calico/bgpconfiguration/list', 'POST', 'platform:cluster:manage', '列出 Calico BGPConfiguration'),
   ('perm_calico_bgp_cfg_update', 'API', 'platform-api', '/calico/bgpconfiguration/{name}', 'PUT', 'platform:bgp:config:manage', '更新 BGPConfiguration（仅平台管理员）'),
   ('perm_calico_bgp_cfg_yaml', 'API', 'platform-api', '/calico/bgpconfiguration/{name}/yaml', 'GET', 'platform:cluster:manage', '查看 BGPConfiguration YAML'),
+  ('perm_calico_gnp_list', 'API', 'platform-api', '/calico/globalnetworkpolicy/list', 'POST', 'platform:cluster:manage', '列出全局网络策略'),
+  ('perm_calico_gnp_get', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'GET', 'platform:cluster:manage', '查看全局网络策略'),
+  ('perm_calico_gnp_yaml', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}/yaml', 'GET', 'platform:cluster:manage', '查看全局网络策略 YAML'),
+  ('perm_calico_gnp_create', 'API', 'platform-api', '/calico/globalnetworkpolicy', 'POST', 'platform:cluster:manage', '创建全局网络策略'),
+  ('perm_calico_gnp_update', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'PUT', 'platform:cluster:manage', '修改全局网络策略'),
+  ('perm_calico_gnp_delete', 'API', 'platform-api', '/calico/globalnetworkpolicy/{name}', 'DELETE', 'platform:cluster:manage', '删除全局网络策略'),
+  ('perm_calico_hep_list', 'API', 'platform-api', '/calico/hostendpoint/list', 'POST', 'platform:cluster:manage', '列出主机端点'),
+  ('perm_calico_hep_get', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'GET', 'platform:cluster:manage', '查看主机端点'),
+  ('perm_calico_hep_yaml', 'API', 'platform-api', '/calico/hostendpoint/{name}/yaml', 'GET', 'platform:cluster:manage', '查看主机端点 YAML'),
+  ('perm_calico_hep_create', 'API', 'platform-api', '/calico/hostendpoint', 'POST', 'platform:cluster:manage', '创建主机端点'),
+  ('perm_calico_hep_update', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'PUT', 'platform:cluster:manage', '修改主机端点'),
+  ('perm_calico_hep_delete', 'API', 'platform-api', '/calico/hostendpoint/{name}', 'DELETE', 'platform:cluster:manage', '删除主机端点'),
   ('perm_calico_bgp_filter_create', 'API', 'platform-api', '/calico/bgpfilter', 'POST', 'platform:cluster:manage', '创建 BGPFilter'),
   ('perm_calico_bgp_filter_delete', 'API', 'platform-api', '/calico/bgpfilter/{name}', 'DELETE', 'platform:cluster:manage', '删除 BGPFilter'),
   ('perm_calico_bgp_filter_get', 'API', 'platform-api', '/calico/bgpfilter/{name}', 'GET', 'platform:cluster:manage', '查看 BGPFilter 详情'),
@@ -952,6 +990,15 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_cluster_options', 'API', 'platform-api', '/cluster/options', 'POST', 'platform:allocation:list', '集群下拉选项（窄投影：id/名称/启停；命名空间页选择框用）'),
   ('perm_cluster_overview', 'API', 'platform-api', '/cluster/overview', 'POST', 'platform:cluster:manage', '集群概览快照（总量 + 节点健康/异常 Pod + 存储 + 能力摘要）'),
   ('perm_cluster_provision', 'API', 'platform-api', '/cluster/provision', 'POST', 'platform:cluster:manage', '重新开通集群'),
+  ('perm_cluster_crd_list', 'API', 'platform-api', '/cluster/crds', 'POST', 'platform:cluster:manage', '列出集群 CRD 和转换 Webhook 状态'),
+  ('perm_cluster_crd_instances', 'API', 'platform-api', '/cluster/crds/instances', 'POST', 'platform:cluster:manage', '分页查看自定义资源实例'),
+  ('perm_cluster_crd_yaml', 'API', 'platform-api', '/cluster/crds/yaml', 'POST', 'platform:cluster:manage', '查看 CRD 或实例的脱敏 YAML'),
+  ('perm_cluster_policy_list', 'API', 'platform-api', '/cluster/admission-policies', 'POST', 'platform:cluster:manage', '查看原生准入策略和绑定'),
+  ('perm_cluster_policy_preview', 'API', 'platform-api', '/cluster/admission-policies/preview', 'POST', 'platform:cluster:policy:manage', '预检原生准入策略和绑定'),
+  ('perm_cluster_policy_change', 'API', 'platform-api', '/cluster/admission-policies/change', 'POST', 'platform:cluster:policy:manage', '维护原生准入策略和绑定'),
+  ('perm_cluster_hook_preview', 'API', 'platform-api', '/cluster/admission-webhooks/preview', 'POST', 'platform:cluster:manage', '查看准入 Webhook 配置与影响范围'),
+  ('perm_cluster_hook_change', 'API', 'platform-api', '/cluster/admission-webhooks/change', 'POST', 'platform:cluster:webhook:manage', '维护准入 Webhook'),
+  ('perm_cluster_admission_hooks', 'API', 'platform-api', '/cluster/admission-webhooks', 'POST', 'platform:cluster:manage', '查看集群准入 Webhook 及后端诊断'),
   ('perm_cluster_res_breakdown', 'API', 'platform-api', '/cluster/resource-breakdown', 'POST', 'platform:cluster:manage', '集群资源明细 per-namespace（资源明细 tab 懒加载）'),
   ('perm_cluster_summary', 'API', 'platform-api', '/cluster/summary', 'POST', 'platform:cluster:manage', '集群概览计数卡'),
   ('perm_cluster_toggle', 'API', 'platform-api', '/cluster/toggleEnabled', 'POST', 'platform:cluster:manage', '启用/禁用集群'),
@@ -1119,6 +1166,12 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_page_ops_bgpconf', 'Page', 'platform-api', '/ops/bgpconfigurations', 'VIEW', 'platform:page:ops.bgpconfiguration', '页面·BGP 配置'),
   ('perm_page_ops_bgpconf_detail', 'Page', 'platform-api', '/ops/bgpconfigurations/detail', 'VIEW', 'platform:page:ops.bgpconfiguration.detail', '页面·BGP 配置详情'),
   ('perm_page_ops_bgpconf_edit', 'Page', 'platform-api', '/ops/bgpconfigurations/editor', 'VIEW', 'platform:page:ops.bgpconfiguration.edit', '页面·BGP 配置编辑（需 bgp:config:manage）'),
+  ('perm_page_ops_gnp', 'Page', 'platform-api', '/ops/globalnetworkpolicies', 'VIEW', 'platform:page:ops.globalnetworkpolicy', '页面·全局网络策略'),
+  ('perm_page_ops_gnp_detail', 'Page', 'platform-api', '/ops/globalnetworkpolicies/detail', 'VIEW', 'platform:page:ops.globalnetworkpolicy.detail', '页面·全局网络策略详情'),
+  ('perm_page_ops_gnp_edit', 'Page', 'platform-api', '/ops/globalnetworkpolicies/editor', 'VIEW', 'platform:page:ops.globalnetworkpolicy.edit', '页面·全局网络策略编辑'),
+  ('perm_page_ops_hep', 'Page', 'platform-api', '/ops/hostendpoints', 'VIEW', 'platform:page:ops.hostendpoint', '页面·主机端点'),
+  ('perm_page_ops_hep_detail', 'Page', 'platform-api', '/ops/hostendpoints/detail', 'VIEW', 'platform:page:ops.hostendpoint.detail', '页面·主机端点详情'),
+  ('perm_page_ops_hep_edit', 'Page', 'platform-api', '/ops/hostendpoints/editor', 'VIEW', 'platform:page:ops.hostendpoint.edit', '页面·主机端点编辑'),
   ('perm_page_ops_bgpfilter', 'Page', 'platform-api', '/ops/bgpfilters', 'VIEW', 'platform:page:ops.bgpfilter', '页面·BGP 过滤器'),
   ('perm_page_ops_bgpfilter_detail', 'Page', 'platform-api', '/ops/bgpfilters/detail', 'VIEW', 'platform:page:ops.bgpfilter.detail', '页面·BGP 过滤器详情'),
   ('perm_page_ops_bgpfilter_edit', 'Page', 'platform-api', '/ops/bgpfilters/editor', 'VIEW', 'platform:page:ops.bgpfilter.edit', '页面·BGP 过滤器编辑'),
@@ -1240,6 +1293,7 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_res_node_drain', 'API', 'platform-api', '/nodes/drain', 'POST', 'platform:cluster:manage', '排空节点'),
   ('perm_res_node_events', 'API', 'platform-api', '/nodes/{name}/events', 'GET', 'platform:cluster:manage', '节点事件'),
   ('perm_res_node_get', 'API', 'platform-api', '/nodes/{name}', 'GET', 'platform:cluster:manage', '查看节点详情'),
+  ('perm_node_gpu_inventory', 'API', 'platform-api', '/nodes/gpu-inventory', 'POST', 'platform:cluster:manage', '读取节点和集群 GPU 规格目录'),
   ('perm_res_node_list', 'API', 'platform-api', '/nodes/list', 'POST', 'platform:cluster:manage', '列出节点'),
   ('perm_res_node_metrics_cpu', 'API', 'platform-api', '/nodes/{name}/metrics/cpu', 'POST', 'platform:cluster:manage', '节点 CPU 指标'),
   ('perm_res_node_metrics_current', 'API', 'platform-api', '/nodes/metrics/current', 'POST', 'platform:cluster:manage', '节点当前指标'),
@@ -1423,6 +1477,24 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('13abf3dbcfcf37c6', 'builtin_role_admin', 'perm_route_udp_yaml'),
   ('13af7fdacff9d5e9', 'builtin_role_admin', 'perm_res_wl_list'),
   ('13b5f7f6c2f7e6da', 'builtin_role_admin', 'perm_calico_bgp_peer_list'),
+  ('rp_calico_gnp_list', 'builtin_role_admin', 'perm_calico_gnp_list'),
+  ('rp_calico_gnp_get', 'builtin_role_admin', 'perm_calico_gnp_get'),
+  ('rp_calico_gnp_yaml', 'builtin_role_admin', 'perm_calico_gnp_yaml'),
+  ('rp_calico_gnp_create', 'builtin_role_admin', 'perm_calico_gnp_create'),
+  ('rp_calico_gnp_update', 'builtin_role_admin', 'perm_calico_gnp_update'),
+  ('rp_calico_gnp_delete', 'builtin_role_admin', 'perm_calico_gnp_delete'),
+  ('rp_page_ops_gnp', 'builtin_role_admin', 'perm_page_ops_gnp'),
+  ('rp_page_ops_gnp_detail', 'builtin_role_admin', 'perm_page_ops_gnp_detail'),
+  ('rp_page_ops_gnp_edit', 'builtin_role_admin', 'perm_page_ops_gnp_edit'),
+  ('rp_calico_hep_list', 'builtin_role_admin', 'perm_calico_hep_list'),
+  ('rp_calico_hep_get', 'builtin_role_admin', 'perm_calico_hep_get'),
+  ('rp_calico_hep_yaml', 'builtin_role_admin', 'perm_calico_hep_yaml'),
+  ('rp_calico_hep_create', 'builtin_role_admin', 'perm_calico_hep_create'),
+  ('rp_calico_hep_update', 'builtin_role_admin', 'perm_calico_hep_update'),
+  ('rp_calico_hep_delete', 'builtin_role_admin', 'perm_calico_hep_delete'),
+  ('rp_page_ops_hep', 'builtin_role_admin', 'perm_page_ops_hep'),
+  ('rp_page_ops_hep_detail', 'builtin_role_admin', 'perm_page_ops_hep_detail'),
+  ('rp_page_ops_hep_edit', 'builtin_role_admin', 'perm_page_ops_hep_edit'),
   ('13e773f0d3fa1bee', 'builtin_role_admin', 'perm_page_ops_bgpfilter'),
   ('15a977d2d7dffe35', 'builtin_role_admin', 'perm_mw_catalog'),
   ('15f1fbfcf26f1442', 'builtin_role_admin', 'perm_calico_bgp_cfg_list'),
@@ -1567,6 +1639,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('5ff1fbdcc3cfbe84', 'builtin_role_admin', 'perm_page_ops_bgpconf'),
   ('5ffb73f5d4bb9e3b', 'builtin_role_admin', 'perm_tenant_get'),
   ('5ffb7ff5d4bf1b65', 'builtin_role_admin', 'perm_res_pod_delete'),
+  ('builtin_gpu_inventory','builtin_role_admin','perm_node_gpu_inventory'),
   ('61a7fbd9c71fa550', 'builtin_role_admin', 'perm_res_node_list'),
   ('61ab77d1e7efc8b8', 'builtin_role_admin', 'perm_calico_bgp_filter_list'),
   ('61e3f3dbef778f62', 'builtin_role_admin', 'perm_credential_test'),
@@ -1596,6 +1669,15 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('6ff3fffce6523bb2', 'builtin_role_admin', 'perm_role_perm_list'),
   ('71a37bd5fd6c5b44', 'builtin_role_admin', 'perm_perm_delete'),
   ('71a57ff5d7ef703a', 'builtin_role_admin', 'perm_calico_bgp_filter_yaml'),
+  ('rp_cluster_crd_list', 'builtin_role_admin', 'perm_cluster_crd_list'),
+  ('rp_cluster_crd_instances', 'builtin_role_admin', 'perm_cluster_crd_instances'),
+  ('rp_cluster_crd_yaml', 'builtin_role_admin', 'perm_cluster_crd_yaml'),
+  ('rp_cluster_policy_list', 'builtin_role_admin', 'perm_cluster_policy_list'),
+  ('rp_cluster_policy_preview', 'builtin_role_admin', 'perm_cluster_policy_preview'),
+  ('rp_cluster_policy_change', 'builtin_role_admin', 'perm_cluster_policy_change'),
+  ('rp_cluster_hook_preview', 'builtin_role_admin', 'perm_cluster_hook_preview'),
+  ('rp_cluster_hook_change', 'builtin_role_admin', 'perm_cluster_hook_change'),
+  ('rp_cluster_admission_hooks', 'builtin_role_admin', 'perm_cluster_admission_hooks'),
   ('71e9f3f1f2fbeff4', 'builtin_role_admin', 'perm_cluster_res_breakdown'),
   ('71edf3f9f47fff35', 'builtin_role_admin', 'perm_res_pod_logs'),
   ('71effbf9c677cf69', 'builtin_role_admin', 'perm_pipeline_delete'),
@@ -2457,7 +2539,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('rp_ttov_builtin_role_tenant_member_perm_tov_overview', 'builtin_role_tenant_member', 'perm_tov_overview');
 
 INSERT INTO platform_rbac_template (id,name,description,rules,built_in) VALUES
-  ('builtin_tenant_ns_admin', 'tenant-namespace-admin', '内置模板：命名空间内全量权限（默认）', '{"rules": [{"verbs": ["*"], "apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services", "serviceaccounts", "configmaps", "secrets", "persistentvolumeclaims", "endpoints"]}, {"verbs": ["*"], "apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets", "controllerrevisions"]}, {"verbs": ["*"], "apiGroups": ["batch"], "resources": ["jobs", "cronjobs"]}, {"verbs": ["*"], "apiGroups": ["networking.k8s.io"], "resources": ["ingresses"]}, {"verbs": ["*"], "apiGroups": ["monitoring.coreos.com"], "resources": ["servicemonitors", "podmonitors"]}, {"verbs": ["*"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes", "grpcroutes", "tcproutes", "tlsroutes", "udproutes"]}, {"verbs": ["*"], "apiGroups": ["tekton.dev"], "resources": ["pipelineruns", "taskruns"]}, {"verbs": ["*"], "apiGroups": ["redis.redis.opstreelabs.in"], "resources": ["redis", "redisreplications", "redissentinels", "redisclusters"]}, {"verbs": ["*"], "apiGroups": ["ps.percona.com"], "resources": ["perconaservermysqls"]}, {"verbs": ["*"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkas", "kafkanodepools"]}, {"verbs": ["*"], "apiGroups": ["elasticsearch.k8s.elastic.co"], "resources": ["elasticsearches"]}, {"verbs": ["*"], "apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters", "backups", "scheduledbackups", "poolers"]}, {"verbs": ["*"], "apiGroups": ["rabbitmq.com"], "resources": ["rabbitmqclusters"]}, {"verbs": ["get", "list", "watch"], "apiGroups": [""], "resources": ["events"]}, {"verbs": ["*"], "apiGroups": ["milvus.io"], "resources": ["milvuses", "milvusclusters", "milvusupgrades"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkausers"]}, {"verbs": ["*"], "apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshots"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["listenersets"]}]}', '1');
+  ('builtin_tenant_ns_admin', 'tenant-namespace-admin', '内置模板：命名空间内全量权限（默认）', '{"rules": [{"verbs": ["*"], "apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services", "serviceaccounts", "configmaps", "secrets", "persistentvolumeclaims", "endpoints"]}, {"verbs": ["*"], "apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets", "controllerrevisions"]}, {"verbs": ["*"], "apiGroups": ["batch"], "resources": ["jobs", "cronjobs"]}, {"verbs": ["*"], "apiGroups": ["networking.k8s.io"], "resources": ["ingresses"]}, {"verbs": ["*"], "apiGroups": ["monitoring.coreos.com"], "resources": ["servicemonitors", "podmonitors"]}, {"verbs": ["*"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes", "grpcroutes", "tcproutes", "tlsroutes", "udproutes"]}, {"verbs": ["*"], "apiGroups": ["tekton.dev"], "resources": ["pipelineruns", "taskruns"]}, {"verbs": ["*"], "apiGroups": ["redis.redis.opstreelabs.in"], "resources": ["redis", "redisreplications", "redissentinels", "redisclusters"]}, {"verbs": ["*"], "apiGroups": ["ps.percona.com"], "resources": ["perconaservermysqls"]}, {"verbs": ["*"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkas", "kafkanodepools"]}, {"verbs": ["*"], "apiGroups": ["elasticsearch.k8s.elastic.co"], "resources": ["elasticsearches"]}, {"verbs": ["*"], "apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters", "backups", "scheduledbackups", "poolers"]}, {"verbs": ["*"], "apiGroups": ["rabbitmq.com"], "resources": ["rabbitmqclusters"]}, {"verbs": ["get", "list", "watch"], "apiGroups": [""], "resources": ["events"]}, {"verbs": ["*"], "apiGroups": ["milvus.io"], "resources": ["milvuses", "milvusclusters", "milvusupgrades"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkausers"]}, {"verbs": ["*"], "apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshots"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["listenersets"]}, {"verbs": ["get"], "apiGroups": ["resource.k8s.io"], "resources": ["resourceclaims"]}]}', '1');
 
 INSERT INTO oauth2_registered_client (id,client_id,client_name,client_authentication_methods,authorization_grant_types,redirect_uris,scopes,client_settings,token_settings) VALUES
   ('builtin_platform_web','platform-web-client','Platform Web','none','authorization_code,urn:coding:grant-type:session-renewal',CONCAT(TRIM(TRAILING '/' FROM COALESCE(@platform_origin,'http://localhost:50000')),'/callback'),'openid,profile','{"@class":"java.util.Collections$UnmodifiableMap","oauth2.jwt.type":"JWS","oauth2.jws.alg":"RS256","settings.client.require-authorization-consent":false,"platform.client.builtin":true,"settings.client.require-proof-key":true}','{"@class":"java.util.Collections$UnmodifiableMap","settings.token.reuse-refresh-tokens":false,"settings.token.x509-certificate-bound-access-tokens":false,"settings.token.id-token-signature-algorithm":["org.springframework.security.oauth2.jose.jws.SignatureAlgorithm","RS256"],"settings.token.access-token-time-to-live":["java.time.Duration","PT2H"],"settings.token.access-token-format":{"@class":"org.springframework.security.oauth2.server.authorization.settings.OAuth2TokenFormat","value":"self-contained"},"settings.token.refresh-token-time-to-live":["java.time.Duration","PT24H"],"settings.token.authorization-code-time-to-live":["java.time.Duration","PT5M"],"settings.token.device-code-time-to-live":["java.time.Duration","PT5M"]}');
@@ -2515,6 +2597,35 @@ WHERE p.id IN ('perm_snapshot_overview','perm_snapshot_plan','perm_snapshot_paus
  AND (r.id IN ('builtin_role_admin','builtin_role_tenant_admin')
       OR (r.id='builtin_role_tenant_member' AND p.id='perm_snapshot_overview'));
 
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_gpu_val_list','API','platform-api','/cluster/gpu-validations','POST','platform:cluster:manage','查看当前 GPU 节点池计算验收'),
+ ('perm_gpu_val_retest','API','platform-api','/cluster/gpu-validations/retest','POST','platform:cluster:manage','重新验证当前 GPU 节点池配置'),
+ ('perm_gpu_val_log','API','platform-api','/cluster/gpu-validations/log','POST','platform:cluster:manage','读取集群 GPU 验收日志')
+ON DUPLICATE KEY UPDATE code=VALUES(code);
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('builtin_gpu_val_list','builtin_role_admin','perm_gpu_val_list'),
+ ('builtin_gpu_val_retest','builtin_role_admin','perm_gpu_val_retest'),
+ ('builtin_gpu_val_log','builtin_role_admin','perm_gpu_val_log');
+
+-- 整卡规格目录的 DeviceClass 只读详情和缺失补建，沿用集群管理权限。
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_gpu_dc_detail','API','platform-api','/nodes/gpu-device-class/detail','POST','platform:cluster:manage','查看整卡 DeviceClass 详情和 YAML'),
+ ('perm_gpu_dc_repair','API','platform-api','/nodes/gpu-device-class/repair','POST','platform:cluster:manage','补建缺失的整卡 DeviceClass')
+ON DUPLICATE KEY UPDATE code=VALUES(code);
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('builtin_gpu_dc_detail','builtin_role_admin','perm_gpu_dc_detail'),
+ ('builtin_gpu_dc_repair','builtin_role_admin','perm_gpu_dc_repair');
+
+-- 集群管理员检查并手动清理无依赖的 GPU DeviceClass
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_gpu_dc_check','API','platform-api','/nodes/gpu-device-class/check','POST','platform:cluster:manage','检查整卡 DeviceClass 清理依赖'),
+ ('perm_gpu_dc_delete','API','platform-api','/nodes/gpu-device-class/delete','POST','platform:cluster:manage','删除无依赖的整卡 DeviceClass')
+ON DUPLICATE KEY UPDATE code=VALUES(code);
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('builtin_gpu_dc_check','builtin_role_admin','perm_gpu_dc_check'),
+ ('builtin_gpu_dc_delete','builtin_role_admin','perm_gpu_dc_delete');
+
+
 COMMIT;
 
 SET SESSION sql_mode = @old_sql_mode;
@@ -2522,3 +2633,92 @@ SET SESSION sql_mode = @old_sql_mode;
 SELECT 'admin' AS username, @install_password AS initial_password;
 
 SET @install_password = NULL;
+
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_gpu_quota_list','API','platform-api','/cluster/gpu-quotas','POST','platform:cluster:manage','查看命名空间 GPU 分规格额度'),
+ ('perm_gpu_quota_apply','API','platform-api','/cluster/gpu-quotas/apply','POST','platform:cluster:manage','配置命名空间 GPU 分规格额度')
+ON DUPLICATE KEY UPDATE code=VALUES(code);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('builtin_gpu_quota_list','builtin_role_admin','perm_gpu_quota_list'),
+ ('builtin_gpu_quota_apply','builtin_role_admin','perm_gpu_quota_apply');
+
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description)
+VALUES ('perm_ns_req_gpu','API','platform-api','/namespace-requests/gpu-options','POST','tenant:namespace:request','查看可申请的 GPU 规格及本空间额度'),
+       ('perm_ns_review_gpu','API','platform-api','/namespace-requests/review-gpu','POST','platform:namespace:review','审批时核对 GPU 规格和额度')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT CONCAT('rn_', MD5(CONCAT(rp.role_id, dest.id))),rp.role_id,dest.id
+FROM platform_role_permission rp
+JOIN platform_permission src ON src.id=rp.permission_id
+JOIN platform_permission dest ON dest.service=src.service AND dest.action=src.action
+    AND ((src.resource='/namespace-requests/submit' AND dest.resource='/namespace-requests/gpu-options')
+      OR (src.resource='/namespace-requests/review' AND dest.resource='/namespace-requests/review-gpu'))
+WHERE src.service='platform-api' AND src.action='POST';
+
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_wl_gpu_options','API','platform-api','/workloads/gpu-options','POST','tenant:gpu:preview','读取命名空间获批 GPU 规格'),
+ ('perm_wl_gpu_preview','API','platform-api','/workloads/gpu-preview','POST','tenant:gpu:preview','按规格预览 GPU 调度'),
+ ('perm_wl_diagnostics','API','platform-api','/workloads/{name}/diagnostics','GET','tenant:workload:get','读取工作负载及子对象事件'),
+ ('perm_pod_diagnostics','API','platform-api','/pods/{name}/diagnostics','GET','tenant:pod:get','读取当前 Pod 事件')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT DISTINCT CONCAT('rg_',MD5(CONCAT(rp.role_id,dest.id))),rp.role_id,dest.id
+FROM platform_role_permission rp
+JOIN platform_permission src ON src.id=rp.permission_id
+JOIN platform_permission dest ON dest.service=src.service AND (
+    (src.id='perm_res_wl_get' AND dest.id='perm_wl_diagnostics')
+ OR (src.id='perm_res_pod_get' AND dest.id='perm_pod_diagnostics')
+ OR (src.code IN ('tenant:workload:create','tenant:workload:update','tenant:application:write')
+     AND dest.id IN ('perm_wl_gpu_options','perm_wl_gpu_preview')))
+WHERE src.service='platform-api';
+
+-- 证书入口与签发权限。租户的签发范围由各命名空间的签发策略进一步限制。
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_cluster_cert_page','Page','platform-api','/certificates','VIEW','platform:page:certificate.list','页面·集群证书'),
+ ('perm_cluster_cert_list','API','platform-api','/cluster/certificates','POST','platform:cluster:manage','查询集群证书和签发配置'),
+ ('perm_cluster_cert_usages','API','platform-api','/cluster/certificates/usages','POST','platform:cluster:manage','查看集群证书关联工作负载'),
+ ('perm_cluster_cert_issue','API','platform-api','/cluster/certificates/issue','POST','platform:cluster:manage','申请集群证书'),
+ ('perm_cluster_cert_update','API','platform-api','/cluster/certificates/update','POST','platform:cluster:manage','更新集群证书'),
+ ('perm_cluster_cert_renew','API','platform-api','/cluster/certificates/renew','POST','platform:cluster:manage','续签集群证书'),
+ ('perm_cluster_cert_delete','API','platform-api','/cluster/certificates/delete','POST','platform:cluster:manage','删除集群证书'),
+ ('perm_cluster_cert_issuer','API','platform-api','/cluster/certificates/issuer','POST','platform:cluster:manage','创建证书签发者'),
+ ('perm_cluster_cert_policy','API','platform-api','/cluster/certificates/policy','POST','platform:cluster:manage','设置命名空间证书签发策略'),
+ ('perm_tenant_cert_page','Page','platform-api','/resources/certificates','VIEW','tenant:page:certificate.list','页面·租户证书'),
+ ('perm_tenant_cert_list','API','platform-api','/certificates','POST','tenant:certificate:read','查看租户证书和可用签发策略'),
+ ('perm_tenant_cert_usages','API','platform-api','/certificates/usages','POST','tenant:certificate:read','查看租户证书关联工作负载'),
+ ('perm_cert_mount_options','API','platform-api','/certificates/mount-options','POST','tenant:secret:list','列出可挂载的 TLS 证书'),
+ ('perm_tenant_cert_issue','API','platform-api','/certificates/issue','POST','tenant:certificate:manage','申请租户证书'),
+ ('perm_tenant_cert_update','API','platform-api','/certificates/update','POST','tenant:certificate:manage','更新租户证书'),
+ ('perm_tenant_cert_renew','API','platform-api','/certificates/renew','POST','tenant:certificate:manage','续签租户证书'),
+ ('perm_tenant_cert_delete','API','platform-api','/certificates/delete','POST','tenant:certificate:manage','删除租户证书')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT CONCAT('rp_cert_',MD5(CONCAT(r.id,p.id))),r.id,p.id
+FROM platform_role r CROSS JOIN platform_permission p
+WHERE (r.id='builtin_role_admin' AND p.id IN ('perm_cluster_cert_page','perm_cluster_cert_list','perm_cluster_cert_usages',
+       'perm_cluster_cert_issue','perm_cluster_cert_update','perm_cluster_cert_renew','perm_cluster_cert_delete',
+       'perm_cluster_cert_issuer','perm_cluster_cert_policy'))
+   OR (r.id='builtin_role_tenant_admin' AND p.id IN ('perm_tenant_cert_page','perm_tenant_cert_list','perm_tenant_cert_usages',
+       'perm_tenant_cert_issue','perm_tenant_cert_update','perm_tenant_cert_renew','perm_tenant_cert_delete'));
+
+-- 工作负载编辑器共用挂载候选，平台和租户均沿用原 Secret 列表权限。
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT DISTINCT CONCAT('rp_cert_',MD5(CONCAT(rp.role_id,'perm_cert_mount_options'))),rp.role_id,'perm_cert_mount_options'
+FROM platform_role_permission rp
+JOIN platform_permission src ON src.id=rp.permission_id
+WHERE src.service='platform-api' AND src.domain='API' AND src.deleted_at IS NULL
+  AND src.resource='/secrets/list' AND src.action='POST' AND src.code='tenant:secret:list';
+
+-- 仅向已有 Secret 列表权限的租户角色补只读入口，不从 Secret 写权限推导签发权限。
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id)
+SELECT DISTINCT CONCAT('rp_cert_',MD5(CONCAT(r.id,p.id))),r.id,p.id
+FROM platform_role r
+JOIN platform_role_permission rp ON rp.role_id=r.id
+JOIN platform_permission src ON src.id=rp.permission_id
+JOIN platform_permission p ON p.id IN ('perm_tenant_cert_page','perm_tenant_cert_list','perm_tenant_cert_usages')
+WHERE r.scope='TENANT' AND r.deleted_at IS NULL AND src.deleted_at IS NULL
+  AND src.service='platform-api' AND src.code='tenant:secret:list';

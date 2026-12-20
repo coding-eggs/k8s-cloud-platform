@@ -2,6 +2,7 @@ package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
@@ -18,6 +19,7 @@ import com.coding.common.models.k8s.dto.SeaweedAdminSecretRequestDTO;
 import com.coding.common.models.k8s.dto.TempoObjstoreRequestDTO;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.common.models.k8s.dto.ImageRegistryQueryDTO;
+import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
 import com.coding.common.models.k8s.dto.TlsSecretRequestDTO;
 import com.coding.common.models.k8s.dto.ThanosObjstoreRequestDTO;
 import com.coding.common.models.system.ResponseData;
@@ -25,9 +27,11 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
+import com.coding.k8sserver.components.CalicoHostEndpoints;
 import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
+import com.coding.k8sserver.components.IstioGatewayCertificate;
 import com.coding.k8sserver.components.IstioMonitors;
 import com.coding.k8sserver.components.HarborExternalSecretObjects;
 import com.coding.k8sserver.components.HarborSecretObjects;
@@ -68,6 +72,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 集群域 - 组件安装/升级（S3.6，**PLATFORM 边界**）。
@@ -121,6 +126,13 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return AccessBoundary.PLATFORM;
     }
 
+    @GetMapping("/calico-host-endpoint")
+    @Operation(summary = "读取 Calico 默认 HostEndpoint 自动创建配置")
+    public ResponseData<CalicoHostEndpointStatusDTO> calicoHostEndpoint(@RequestParam String clusterId) {
+        accessResolver.assertClusterAccess(clusterId);
+        return new ResponseData<>(CalicoHostEndpoints.status(clientFactory.getAdminClient(clusterId)));
+    }
+
     @PostMapping("/apply")
     @Operation(summary = "安装/升级组件（helm upgrade --install）",
             description = "先 helm template 硬预检，再执行；每个 release 独立回报成功/失败")
@@ -129,6 +141,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (request.getReleases() == null || request.getReleases().isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "没有要安装的 release");
         }
+        verifyGpuInstall(request);
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
         List<ComponentInstallResultDTO.ReleaseStatusDTO> statuses = new ArrayList<>();
@@ -164,6 +177,9 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
                     rendered = helm.renderFull(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
                             kubeVersion(client), admissionPolicyApiVersions(client));
+                } else if ("gpu-operator".equals(spec.getChartCode())) {
+                    rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
+                            "UPGRADE".equals(request.getAction()));
                 } else {
                     rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace());
                 }
@@ -215,8 +231,15 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 if (!dry.ok()) {
                     st.setMessage("服务端预检警告（不阻断）：" + dry.output());
                 }
+                Optional<CalicoHostEndpoints> hostEndpoints = Optional.empty();
+                if ("calico".equals(request.getComponentCode()) && "tigera-operator".equals(spec.getChartCode())
+                        && ("INSTALL".equals(request.getAction()) || spec.getCalicoHostEndpointAutoCreate() != null)) {
+                    hostEndpoints = CalicoHostEndpoints.prepare(clientFactory.getAdminClient(request.getClusterId()),
+                            chartDir, request.getAction(), spec);
+                }
                 HelmResult applied = helm.apply(kubeconfig, chartDir, valuesFile,
                         spec.getReleaseName(), spec.getNamespace(), labels(request));
+                if (applied.ok()) hostEndpoints.ifPresent(CalicoHostEndpoints::apply);
                 boolean gateway = "istio".equals(request.getComponentCode()) && "istio-gateway".equals(spec.getChartCode());
                 boolean monitoring = "prometheus-operator".equals(request.getComponentCode())
                         && "prometheus-operator".equals(spec.getChartCode());
@@ -551,6 +574,18 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 request.getImageRegistryHost(), request.getImageRegistryProject()));
     }
 
+    @PostMapping("/istio-https")
+    @Operation(summary = "校验或导入 Istio 应用网关 HTTPS 证书")
+    public ResponseData<Void> istioHttps(@RequestBody IstioHttpsRequestDTO request) {
+        accessResolver.assertClusterAccess(request.getClusterId());
+        if (request.getSettings() == null) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "缺少 Istio 应用网关 HTTPS 证书配置");
+        }
+        IstioGatewayCertificate.configure(clientFactory.getAdminClient(request.getClusterId()),
+                request.getSettings(), request.getTlsCert(), request.getTlsKey());
+        return new ResponseData<>();
+    }
+
     @PostMapping("/tls-secret")
     @Operation(summary = "下发 TLS 证书 Secret（幂等 SSA）",
             description = "由 platform-api 在 Harbor 开 HTTPS 之前调用；证书不落 values、不进快照")
@@ -756,28 +791,34 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 .withName(ExternalGatewayObjects.CRD_NAME).get() == null) {
             return new ResponseData<>(false);
         }
-        // merge=true：只把本次的 listener 并进已有 Gateway（组件专用），不整份覆盖 Istio 的端口表
+        boolean merge = Boolean.TRUE.equals(request.getMerge());
+        boolean platformGateway = "istio-system".equals(request.getNamespace()) && "external-gateway".equals(request.getName());
+        var https = request.getIstioHttps();
+        if (https != null && (merge || !platformGateway)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "只有 Istio 组件可配置应用网关 HTTPS 证书");
+        }
         List<Map<String, Object>> specs = ExternalGatewayObjects.listenerSpecs(request.getListeners());
         Map<String, String> allowedLabels = request.getAllowedListenerLabels();
-        if (Boolean.TRUE.equals(request.getMerge())) {
+        if (merge || platformGateway) {
             var existing = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                     .inNamespace(request.getNamespace()).withName(request.getName()).get();
-            Object existingSpec = existing == null ? null
-                    : existing.getAdditionalProperties().get("spec");
-            Object existingListeners = existingSpec instanceof Map<?, ?> m ? m.get("listeners") : null;
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> current = existingListeners instanceof List<?> list
-                    ? (List<Map<String, Object>>) list : List.of();
-            specs = ExternalGatewayObjects.mergeByName(current, specs);
-            // 组件合并只带自己的 listener：现有的 allowedListeners（应用端口池）原样保留，否则会被 SSA 抹掉
-            if (allowedLabels == null || allowedLabels.isEmpty()) {
-                allowedLabels = ExternalGatewayObjects.allowedListenerLabelsOf(existing);
+            specs = ExternalGatewayObjects.reconcileListeners(existing, specs, merge);
+            if (merge) {
+                // Harbor 合并监听时不改变 Istio 组件维护的域名、证书和端口池授权。
+                if (platformGateway) {
+                    https = ExternalGatewayObjects.configuredHttps(existing);
+                }
+                if (allowedLabels == null || allowedLabels.isEmpty()) {
+                    allowedLabels = ExternalGatewayObjects.allowedListenerLabelsOf(existing);
+                }
             }
         }
+        var gateway = ExternalGatewayObjects.buildWithSpecs(request.getNamespace(), request.getName(),
+                request.getServiceName(), specs, allowedLabels);
+        ExternalGatewayObjects.setApplicationHttps(gateway, https);
         client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                 .inNamespace(request.getNamespace())
-                .resource(ExternalGatewayObjects.buildWithSpecs(request.getNamespace(), request.getName(),
-                        request.getServiceName(), specs, allowedLabels))
+                .resource(gateway)
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
         return new ResponseData<>(true);
     }
@@ -919,6 +960,25 @@ public class ComponentInstallController implements AccessBoundaryAware {
             }
         }
         return names;
+    }
+
+    /** Recheck ownership at the Helm write boundary, including callers of the adapter itself. */
+    private void verifyGpuInstall(ComponentInstallRequestDTO request) {
+        boolean gpu = "gpu-operator".equals(request.getComponentCode());
+        for (var spec : request.getReleases()) {
+            if (!gpu && !"gpu-operator".equals(spec.getChartCode())
+                    && !"platform-gpu-operator".equals(spec.getReleaseName())) continue;
+            if (!gpu || request.getReleases().size() != 1 || !"gpu-operator".equals(spec.getChartCode())
+                    || !"gpu-operator".equals(spec.getNamespace()) || !"platform-gpu-operator".equals(spec.getReleaseName())
+                    || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction())))
+                throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
+            var client = clientFactory.getAdminClient(request.getClusterId());
+            var nodes = new com.coding.k8score.operations.core.CoreV1NodeOperations(client,
+                    new com.coding.k8score.converter.impl.core.CoreV1NodeConverter());
+            var live = new com.coding.k8score.operations.core.GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
+            String blocked = com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(live, spec.getValues());
+            if (blocked != null) throw new CloudPlatformException(EnumResponseType.ERROR, blocked);
+        }
     }
 
     private static Map<String, String> labels(ComponentInstallRequestDTO request) {

@@ -45,7 +45,7 @@ class AppReleasePipelineTest {
     private final IngressPortService ports = mock(IngressPortService.class);
     private final IngressListenerSync sync = mock(IngressListenerSync.class);
     private final AppReleasePipeline pipeline =
-            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync);
+            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class));
     private PlatformApplication app;
 
     @BeforeEach
@@ -60,6 +60,11 @@ class AppReleasePipelineTest {
         when(dependencies.notReady(any())).thenReturn(List.of());
         when(dependencies.connectionsOf(any(), anyString(), anyString(), anyString())).thenReturn(Map.of());
         when(ports.currentPool("c1")).thenReturn(POOL);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(2).run();
+            invocation.<Runnable>getArgument(3).run();
+            return null;
+        }).when(sync).syncAllocating(anyString(), anyString(), any(), any());
     }
 
     private static Map<String, Object> svc(String expose) {
@@ -130,6 +135,29 @@ class AppReleasePipelineTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void httpsUsesThePlatformHostAndRendersOnlyThePlainHttpRoute() {
+        var spec = svc("gateway-https");
+        spec.put("gatewayPathPrefix", "/hooks");
+        spec.put("probeType", "tcp");
+        var draft = new LinkedHashMap<>(spec);
+        draft.put("gatewayPathPrefix", "/new");
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", draft)));
+        when(ports.portOf("app1", "api")).thenReturn(20003);
+        pipeline.check(execution(Map.of("api", spec)));
+        verify(ports).lock("c1", "demo", "app1", "api", "HTTPS", POOL);
+        verify(ports).allocate("c1", "demo", "app1", "api", "HTTPS", POOL);
+        var req = pipeline.buildRequest(app, 3, new AppSnapshot(Map.of("api", spec), List.of()));
+        var params = req.getSpec().getNodes().get(0).getParams();
+        assertThat(params).containsEntry("expose", "none")
+                .doesNotContainKeys("nodePort", "gatewayTlsSecret", "gatewayHostname", "gatewayPathPrefix", "protocol");
+        assertThat(params.toString()).doesNotContain("ackcp-cloud-tls");
+        assertThat((Map<String, Object>) params.get("route"))
+                .containsEntry("kind", "http").containsEntry("sectionName", "p20003-https")
+                .doesNotContainKey("hostname").containsEntry("pathPrefix", "/hooks");
+    }
+
+    @Test
     void precheckReallocatesAfterOfflineAndSyncs() {
         PlatformAppExecution e = execution(Map.of("api", svc("gateway-tcp")));
         when(ports.portOf("app1", "api")).thenReturn(null);
@@ -138,7 +166,7 @@ class AppReleasePipelineTest {
         pipeline.check(e);
 
         verify(ports).allocate("c1", "demo", "app1", "api", "TCP", POOL);
-        verify(sync).sync("c1", "demo");
+        verify(sync).syncAllocating(eq("c1"), eq("demo"), any(), any());
     }
 
     @Test
@@ -146,7 +174,7 @@ class AppReleasePipelineTest {
         PlatformAppExecution e = execution(Map.of("api", svc("gateway-http")));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("gateway-http"))));
         doThrow(new CloudPlatformException(EnumResponseType.ERROR, "集群缺少 ListenerSet CRD 或入口 Gateway"))
-                .when(sync).sync("c1", "demo");
+                .when(sync).syncAllocating(eq("c1"), eq("demo"), any(), any());
 
         assertThatThrownBy(() -> pipeline.check(e)).hasMessageContaining("ListenerSet");
     }
@@ -158,7 +186,7 @@ class AppReleasePipelineTest {
         when(ports.currentPool("c1")).thenReturn(null);
 
         assertThatThrownBy(() -> pipeline.check(e)).hasMessageContaining("端口池");
-        verify(sync, never()).sync(anyString(), anyString());
+        verify(sync, never()).syncAllocating(anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -252,7 +280,7 @@ class AppReleasePipelineTest {
 
         pipeline.check(e);
 
-        verify(sync, never()).sync(anyString(), anyString());
+        verify(sync, never()).syncAllocating(anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -288,8 +316,12 @@ class AppReleasePipelineTest {
         when(ports.portOf("app1", "api")).thenReturn(20003);
         Map<String, Object> stable = svc("gateway-http");
         stable.put("replicas", 3);
+        stable.put("gpuSpecId", "a100-80gb");
+        stable.put("gpuCards", 2);
         stable.put("autoscalingEnabled", true);
         Map<String, Object> canaryDesired = new LinkedHashMap<>(stable);
+        canaryDesired.put("gpuSpecId", "geforce-rtx-4090-24gb");
+        canaryDesired.put("gpuCards", 1);
         canaryDesired.put("imageTag", "2");
         Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(stable,
                 new com.coding.platformapi.app.AppCanary.Spec(canaryDesired, 1, 20,
@@ -304,7 +336,8 @@ class AppReleasePipelineTest {
                 .containsEntry("expose", "none").doesNotContainKey("route").doesNotContainKey("nodePort")
                 .doesNotContainKey("canary");
         Map<String, Object> s = nodeOf(req, "api").getParams();
-        assertThat(s).doesNotContainKey("canary");
+        assertThat(s).doesNotContainKey("canary").containsEntry("gpuSpecId", "a100-80gb").containsEntry("gpuCards", 2);
+        assertThat(c).containsEntry("gpuSpecId", "geforce-rtx-4090-24gb").containsEntry("gpuCards", 1);
         Map<String, Object> rc = (Map<String, Object>) ((Map<String, Object>) s.get("route")).get("canary");
         assertThat(rc).containsEntry("weight", 20).containsEntry("service", "shop-api-canary")
                 .containsEntry("header", Map.of("name", "x-canary", "value", "true"));

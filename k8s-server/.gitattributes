@@ -1,2 +1,7 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Helm helpers split DNS names on LF. CRLF leaves a stray CR in rendered arguments.
+/src/main/resources/charts/**/*.tpl text eol=lf
+/src/main/resources/charts/**/*.yaml text eol=lf
+/src/main/resources/charts/**/*.yml text eol=lf

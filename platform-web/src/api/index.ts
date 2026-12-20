@@ -1,4 +1,5 @@
 import http from './http'
+import { canImportIstioPem } from '@/utils/istioHttps'
 import type {
   AppCanaryMetrics,
   AppCanaryRequest,
@@ -32,11 +33,13 @@ import type {
   K8sClusterCapability,
   K8sClusterOption,
   K8sClusterOverview,
+  K8sComponentAction,
   K8sComponentFlag,
   K8sComponentOperation,
   K8sComponentStatus,
   K8sOtelInstall,
   K8sHarborInstall,
+  K8sIstioHttpsInstall,
   K8sRegistryProject,
   K8sSeaweedInstall,
   K8sThanosInstall,
@@ -45,6 +48,15 @@ import type {
   K8sLogEntry,
   K8sLogQuery,
   K8sCalicoInstall,
+  ClusterCrd,
+  CrdInstancePage,
+  WebhookChange,
+  WebhookPreview,
+  WebhookTarget,
+  NativeInventory,
+  NativeChange,
+  NativePreview,
+  AdmissionWebhook,
   K8sNamespaceStatEntry,
   K8sTenantOverview,
   K8sConfigMap,
@@ -71,6 +83,9 @@ import type {
   PipelineSourceRef,
   K8sHttpRoute,
   K8sNode,
+  GpuSpec,
+  GpuDeviceClassDetail, DeviceClassCheck,
+  GpuValidation,
   K8sPvc,
   K8sVolumeSnapshot,
   K8sVolumeSnapshotClass,
@@ -97,6 +112,7 @@ import type {
   K8sUdpRoute,
   K8sIpool,
   K8sIpReservation,
+  CalicoSecurityResource,
   PoolIpamSummary,
   IpamBlockStat,
   IpamIpDetail,
@@ -174,11 +190,13 @@ export const clusterApi = {
     clusterName: string; kubeconfig: string; description?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
+    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/create', payload),
   update: (payload: {
     clusterId: string; clusterName?: string; description?: string; kubeconfig?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
+    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/update', payload),
   toggleEnabled: (clusterId: string, enabled: number) =>
     http.post<never, K8sCluster>('/cluster/toggleEnabled', { clusterId, enabled }),
@@ -187,6 +205,13 @@ export const clusterApi = {
   refreshCapability: (clusterId: string) => http.post<never, void>('/cluster/capability/refresh', { clusterId }),
   getCapability: (clusterId: string) =>
     http.post<never, K8sClusterCapability>('/cluster/capability/get', { clusterId }),
+
+  gpuValidations: (clusterId: string, groupKey?: string) =>
+    http.post<never, GpuValidation[]>('/cluster/gpu-validations', { clusterId, groupKey }),
+  retestGpu: (clusterId: string, groupKey: string) =>
+    http.post<never, GpuValidation>('/cluster/gpu-validations/retest', { clusterId, groupKey }),
+  gpuValidationLog: (clusterId: string, id: string) =>
+    http.post<never, string>('/cluster/gpu-validations/log', { clusterId, id }),
 
   /** 集群组件清单（全量，平台侧；需 platform:cluster:manage） */
   components: (clusterId: string) =>
@@ -204,7 +229,7 @@ export const clusterApi = {
   componentApply: (payload: {
     clusterId: string
     componentCode: string
-    action: 'INSTALL' | 'UPGRADE'
+    action: K8sComponentAction
     targetVersion?: string
     editableValues?: Record<string, unknown>
     /** 平台告警回调地址（仅 platformAlerting 的组件；clusterId 由后端拼） */
@@ -223,9 +248,20 @@ export const clusterApi = {
     seaweed?: K8sSeaweedInstall
     /** Harbor 安装参数（仅 harborRegistry 的组件：访问域名） */
     harbor?: K8sHarborInstall
+    istioHttps?: K8sIstioHttpsInstall
     /** 镜像来源：PLATFORM（默认，平台 Harbor）/ OFFICIAL（上游官方）；harbor 组件永远官方 */
     imageSource?: 'PLATFORM' | 'OFFICIAL'
-  }) => http.post<never, number>('/cluster/components/apply', payload),
+  }) => {
+    const url = '/cluster/components/apply'
+    if (payload.istioHttps && payload.componentCode !== 'istio') {
+      return Promise.reject(new Error('应用网关证书仅可通过 Istio 组件配置'))
+    }
+    if ((payload.istioHttps?.tlsCert || payload.istioHttps?.tlsKey)
+        && !canImportIstioPem(window.isSecureContext, window.location.href, http.getUri({ url }))) {
+      return Promise.reject(new Error('当前连接无法安全导入证书和私钥，请通过 HTTPS 打开管理端'))
+    }
+    return http.post<never, number>(url, payload)
+  },
   /** 内置 chart 的镜像清单（上游地址 + 平台 Harbor 地址） */
   componentImages: (payload: { clusterId: string }) =>
     http.post<never, ComponentImageItem[]>('/cluster/components/images', payload),
@@ -251,6 +287,25 @@ export const clusterApi = {
   /** 概览计数卡：应用 / 中间件 / CI / 告警（无读权限的块为 null）+ 节点与命名空间分类 */
   summary: (clusterId: string) =>
     http.post<never, ScopeSummary>('/cluster/summary', { clusterId }),
+
+  crds: (clusterId: string) =>
+    http.post<never, ClusterCrd[]>('/cluster/crds', { clusterId }),
+  crdInstances: (clusterId: string, crdName: string, namespace?: string, continueToken?: string) =>
+    http.post<never, CrdInstancePage>('/cluster/crds/instances', { clusterId, crdName, namespace, continueToken }),
+  crdYaml: (clusterId: string, crdName: string, name?: string, namespace?: string) =>
+    http.post<never, string>('/cluster/crds/yaml', { clusterId, crdName, name, namespace }),
+  nativeAdmission: (clusterId: string) =>
+    http.post<never, NativeInventory>('/cluster/admission-policies', { clusterId }),
+  previewPolicy: (body: NativeChange) =>
+    http.post<never, NativePreview>('/cluster/admission-policies/preview', body),
+  changePolicy: (body: NativeChange) =>
+    http.post<never, void>('/cluster/admission-policies/change', body),
+  webhookPreview: (body: WebhookTarget) =>
+    http.post<never, WebhookPreview>('/cluster/admission-webhooks/preview', body),
+  changeWebhook: (body: WebhookChange) =>
+    http.post<never, void>('/cluster/admission-webhooks/change', body),
+  admissionWebhooks: (clusterId: string) =>
+    http.post<never, AdmissionWebhook[]>('/cluster/admission-webhooks', { clusterId }),
 
   /** 资源明细 per-namespace（「资源明细」tab 懒加载）；与 overview 同源同一份聚合快照。不可用返回 null。
    *  形状为命名空间切片（NamespaceStatEntry：clusterId + snapshot + quotaState），行数据在 snapshot.stat。 */
@@ -821,6 +876,16 @@ export const podApi = {
 
 /** Node /nodes（集群级，admin；无 create/delete，节点专属动作走独立端点） */
 export const nodeApi = {
+  inventory: (clusterId: string, includeClasses = false) =>
+    http.post<never, { nodes: K8sNode[]; specs: GpuSpec[]; classesKnown?: boolean }>('/nodes/gpu-inventory', null, { params: { clusterId, includeClasses } }),
+  gpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, GpuDeviceClassDetail>('/nodes/gpu-device-class/detail', { clusterId, specId }),
+  checkGpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, DeviceClassCheck>('/nodes/gpu-device-class/check', { clusterId, specId }),
+  deleteGpuDeviceClass: (clusterId: string, specId: string, uid: string, resourceVersion: string) =>
+    http.post<never, void>('/nodes/gpu-device-class/delete', { clusterId, specId, uid, resourceVersion }),
+  repairGpuDeviceClass: (clusterId: string, specId: string) =>
+    http.post<never, void>('/nodes/gpu-device-class/repair', { clusterId, specId }),
   list: (ctx: { clusterId: string; labelSelector?: string }) =>
     http.post<never, K8sNode[]>('/nodes/list', ctx),
   /**
@@ -844,8 +909,8 @@ export const nodeApi = {
     http.post<never, NodeDrainPreview>('/nodes/drain-preview', payload),
   drain: (payload: { clusterId: string; name: string; force?: boolean; deleteEmptyDir?: boolean }) =>
     http.post<never, NodeDrainResult>('/nodes/drain', payload),
-  pods: (name: string, clusterId: string) =>
-    http.get<never, K8sPod[]>(`/nodes/${encodeURIComponent(name)}/pods`, { params: { clusterId } }),
+  pods: (name: string, clusterId: string, target?: { namespace: string; podName: string }) =>
+    http.get<never, K8sPod[]>(`/nodes/${encodeURIComponent(name)}/pods`, { params: { clusterId, ...target } }),
   /** 单节点 Pod 统计（requests / limits 合计 + 状态分桶） */
   podStat: (name: string, clusterId: string) =>
     http.get<never, NodePodStat>(`/nodes/${encodeURIComponent(name)}/podstat`, { params: { clusterId } }),
@@ -861,9 +926,29 @@ export const nodeApi = {
 
 // ==================== 网络 Calico（集群级，admin；/calico/**）====================
 
+function calicoSecurityApi(base: string) {
+  const path = (name: string) => `${base}/${encodeURIComponent(name)}`
+  return {
+    list: (ctx: { clusterId: string; labelSelector?: string }) =>
+      http.post<never, CalicoSecurityResource[]>(`${base}/list`, ctx),
+    get: (name: string, clusterId: string) =>
+      http.get<never, CalicoSecurityResource>(path(name), { params: { clusterId } }),
+    getYaml: (name: string, clusterId: string) =>
+      http.get<never, string>(`${path(name)}/yaml`, { params: { clusterId } }),
+    create: (clusterId: string, body: CalicoSecurityResource) =>
+      http.post<never, CalicoSecurityResource>(base, body, { params: { clusterId } }),
+    update: (name: string, clusterId: string, body: CalicoSecurityResource) =>
+      http.put<never, CalicoSecurityResource>(path(name), body, { params: { clusterId } }),
+    delete: (name: string, clusterId: string, resourceVersion: string) =>
+      http.delete<never, void>(path(name), { params: { clusterId, resourceVersion } }),
+  }
+}
+
 /** Calico IPPool /calico/ippool（list 走 body；get/yaml/create/update/delete 的 clusterId 走 query）。
  * 集群级 CRD：无租户/命名空间维度，只有集群选择。 */
 export const calicoApi = {
+  globalNetworkPolicy: calicoSecurityApi('/calico/globalnetworkpolicy'),
+  hostEndpoint: calicoSecurityApi('/calico/hostendpoint'),
   ippool: {
     list: (ctx: { clusterId: string; labelSelector?: string }) =>
       http.post<never, K8sIpool[]>('/calico/ippool/list', ctx),

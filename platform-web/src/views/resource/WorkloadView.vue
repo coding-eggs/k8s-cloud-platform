@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
+import { admissionError } from '@/utils/admissionDiagnosis'
 import WorkloadScaleDialog from '@/components/workload/WorkloadScaleDialog.vue'
 import { isManaged } from '@/utils/managedResource'
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
@@ -97,6 +99,7 @@ function hpaNameOf(row: K8sWorkload): string | undefined {
 
 async function refresh(): Promise<void> {
   if (!ready.value) return
+  if (!imgVisible.value) rolloutError.value = undefined
   loading.value = true
   try {
     // 终审 Important#2：badge 是次要数据——hpaApi.list 失败不得拖垮主列表（.catch 降级为空集，
@@ -251,29 +254,35 @@ const imgSaving = ref(false)
 const imgForm = reactive({ row: null as K8sWorkload | null, containerName: '', image: '' })
 
 function openImageEdit(row: K8sWorkload, containerName: string, image: string): void {
+  rolloutError.value = undefined
   imgForm.row = row
   imgForm.containerName = containerName
   imgForm.image = image
   imgVisible.value = true
 }
 
+const rolloutError = ref<{ name: string; message: string }>()
+let rolloutId = 0
+watch(ctxParams, () => { rolloutId++; rolloutError.value = undefined })
+
 /** 提交后的观察窗口：5 次 × 2 秒（控制器建 ReplicaSet/Pod 要一拍才出 ReplicaFailure） */
 const ROLLOUT_WATCH_TRIES = 5
 const ROLLOUT_WATCH_INTERVAL_MS = 2000
 
 /**
- * 发版有没有被拒（配额 / 准入）——命中返回原因首行，10 秒内没命中返回 null。
+ * 发版有没有被拒（配额 / 准入）——命中返回完整原因，10 秒内没命中返回 null。
  *
  * <p>不复用 {@link refresh}：那会给整张表打上 loading（窗口 5 次 = 闪 5 下），这里只要列表数据。
  */
-async function watchRolloutFailure(name: string): Promise<string | null> {
+async function watchRolloutFailure(name: string, kind: K8sWorkload['kind'], id: number): Promise<string | null> {
   for (let i = 0; i < ROLLOUT_WATCH_TRIES; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, ROLLOUT_WATCH_INTERVAL_MS))
     try {
+      if (id !== rolloutId) return null
       const ws = await workloadApi.list(ctxParams.value)
-      const reason = ws.find((w) => w.name === name)?.statusReason
+      const reason = ws.find((w) => w.name === name && w.kind === kind)?.statusReason
       if (reason && /ReplicaFailure|FailedCreate/.test(reason)) {
-        return reason.split('\n')[0] ?? reason
+        return reason
       }
     } catch {
       /* 观察失败不打扰用户：发版已提交，下次刷新照样能看到状态 */
@@ -294,6 +303,8 @@ async function submitImage(): Promise<void> {
     ElMessage.warning('镜像不能为空')
     return
   }
+  const id = ++rolloutId
+  rolloutError.value = undefined
   imgSaving.value = true
   try {
     await workloadApi.updateImage(row.name, { ...ctxParams.value, containerName: imgForm.containerName, image })
@@ -302,13 +313,14 @@ async function submitImage(): Promise<void> {
     ElMessage.success(`已提交 ${imgForm.containerName} → ${image}，正在滚动更新`)
     // 控制器是异步的：提交那一刻还没有 ReplicaFailure。补一次观察 ——
     // 被配额/准入拒绝时当场说清楚，别让用户对着「绿着但没生效」的列表发愣（2026-10-26 实报）
-    void watchRolloutFailure(row.name).then((failure) => {
-      if (!failure) return
+    void watchRolloutFailure(row.name, row.kind, id).then((failure) => {
+      if (!failure || id !== rolloutId) return
+      rolloutError.value = { name: row.name, message: failure }
       ElMessage({ type: 'error', duration: 8000, showClose: true,
-        message: `新版本没有起来：${failure}` })
+        message: `新版本没有起来：${failure.split('\n')[0]}` })
     })
-  } catch {
-    /* 拦截器已提示 */
+  } catch (e) {
+    if (id === rolloutId) rolloutError.value = { name: row.name, message: admissionError(e) }
   } finally {
     imgSaving.value = false
   }
@@ -617,6 +629,8 @@ usePaletteAction({
       <el-button v-if="canCreate" type="primary" :disabled="!ready" @click="goEditor(null)">创建工作负载</el-button>
     </PageHeader>
 
+    <AdmissionFailure v-if="rolloutError && !imgVisible" :message="rolloutError.message" :scope="ctxParams"
+      :context="'镜像更新 · ' + rolloutError.name" />
     <div v-if="ready" class="panel table-panel">
       <div class="field-pair">
         <div class="kind-filter ">
@@ -709,6 +723,7 @@ usePaletteAction({
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
             <StatusBadgeTip :label="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).label" :type="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).type" :reason="row.statusReason" />
+            <AdmissionFailure compact :scope="ctxParams" :message="row.statusReason" :terminating="row.terminatingReplicas" :context="row.name" />
           </template>
         </el-table-column>
         <el-table-column label="创建时间" width="160">
@@ -792,6 +807,7 @@ usePaletteAction({
 
     <!-- 改镜像（直接发版：只改这一个容器的 image） -->
     <el-dialog v-model="imgVisible" :title="`改镜像 · ${imgForm.row?.name ?? ''}`" width="760px">
+      <AdmissionFailure v-if="rolloutError" :scope="ctxParams" :message="rolloutError.message" :context="rolloutError.name" />
       <el-form label-width="72px">
         <el-form-item label="容器">
           <code class="res-name">{{ imgForm.containerName }}</code>

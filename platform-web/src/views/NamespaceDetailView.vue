@@ -9,6 +9,9 @@ import EmptyState from '@/components/EmptyState.vue'
 import StatusBadgeTip from '@/components/StatusBadgeTip.vue'
 import KvTags from '@/components/KvTags.vue'
 import NamespaceMetricsPanel from '@/components/namespace/NamespaceMetricsPanel.vue'
+import NamespaceGpuQuota from '@/components/namespace/NamespaceGpuQuota.vue'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import { fmtDate } from '@/utils/format'
 import { formatQuantity } from '@/utils/quantity'
 import YamlBlock from '@/components/YamlBlock.vue'
@@ -27,7 +30,10 @@ const router = useRouter()
 // ---- 平台上下文：集群级，无租户（刻意不用 stores/context.ts 的租户优先单例）----
 // 上下文只来自 URL（从命名空间列表进来时带 clusterId/name）：本页不提供集群下拉，
 // 换集群请回列表重新进入——详情页的语义是「某个集群里的某个命名空间」，不是集群选择器。
-const clusterId = ref((route.query.clusterId as string) || '')
+const clusterId = computed(() => (route.query.clusterId as string) || '')
+const permissions = usePermission()
+const canManageGpu = computed(() => permissions.ready && permissions.platformRoles.length > 0 && permissions.has(apiCodes.clusterManage))
+const gpuQuotaRef = ref<InstanceType<typeof NamespaceGpuQuota> | null>(null)
 const name = computed(() => (route.query.name as string) || '')
 /** 计数卡跳转前把顶栏切到本命名空间（列表页按顶栏取数） */
 const nsScope = computed(() => ({ clusterId: clusterId.value, namespace: name.value }))
@@ -49,7 +55,7 @@ const tabLoading = ref(false)
 const statLoading = ref(false)
 const loadError = ref(false)
 
-const activeTab = ref(route.query.tab === 'quota' ? 'quota' : 'overview')
+const activeTab = ref(route.query.tab === 'quota' || route.query.tab === 'limitrange' ? route.query.tab : 'overview')
 const quotaLoaded = ref(false)
 const statLoaded = ref(false)
 const statError = ref(false)
@@ -74,8 +80,9 @@ async function refresh(): Promise<void> {
   const target = name.value
   loading.value = true
   try {
-    ns.value = await namespaceApi.get(cid, target)
+    const detail = await namespaceApi.get(cid, target)
     if (cid !== clusterId.value || target !== name.value) return
+    ns.value = detail
     // 命名空间本体或上下文变化 → 清空并重置全部懒加载 tab
     quota.value = null
     stat.value = null
@@ -221,6 +228,7 @@ function goBack(): void {
 function refreshAll(): void {
   void refresh()
   void metricsRef.value?.refresh()
+  void gpuQuotaRef.value?.refresh()
 }
 
 function goEditor(tab: 'overview' | 'quota' | 'limitrange'): void {
@@ -361,8 +369,8 @@ const limitSections = computed<LimitSection[]>(() => {
 onMounted(async () => {
   if (ready.value) await refresh()
 })
-// 同一路由之间只变 query 时组件会被复用：靠 name 变化重新拉数据
-watch(name, () => { if (clusterId.value) void refresh() })
+// 同一路由复用时清空旧对象，再按完整命名空间上下文加载。
+watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh() })
 </script>
 
 <template>
@@ -487,7 +495,7 @@ watch(name, () => { if (clusterId.value) void refresh() })
                     </div>
                   </div>
                   <div v-if="quotaLoaded && !quota" class="muted usage-hint">
-                    该命名空间未配置 ResourceQuota（用量不受约束）。
+                    尚未设置常规资源配额。GPU 配额单独管理。
                     <el-button link type="primary" @click="goEditor('quota')">设置配额</el-button>
                   </div>
                 </template>
@@ -509,7 +517,7 @@ watch(name, () => { if (clusterId.value) void refresh() })
             <template v-else-if="quota">
               <el-alert v-if="quota?.multiple === true" :title="MULTIPLE_QUOTA_TIP" type="warning" :closable="false" show-icon class="mb-3" />
               <div class="list-head">
-                <h3 class="info-title">资源配额（default）</h3>
+                <h3 class="info-title">常规资源配额（default）</h3>
                 <el-button size="small" @click="goEditor('quota')">编辑配额</el-button>
               </div>
               <div class="obj-meta muted">
@@ -534,11 +542,13 @@ watch(name, () => { if (clusterId.value) void refresh() })
                 </el-table-column>
               </el-table>
             </template>
-            <EmptyState v-else-if="quotaLoaded" title="未配置" description="该命名空间没有平台管理的 ResourceQuota（对象名 default）。">
+            <EmptyState v-else-if="quotaLoaded" title="未设置常规资源配额" description="CPU、内存等常规配额与下方的 GPU 配额分别设置。">
               <el-button type="primary" @click="goEditor('quota')">设置配额</el-button>
             </EmptyState>
             <div v-else class="muted">加载中…</div>
           </div>
+          <NamespaceGpuQuota v-if="activeTab === 'quota' && canManageGpu && !isProtected"
+            ref="gpuQuotaRef" embedded :key="clusterId + '/' + name" :cluster-id="clusterId" :namespace="name" />
         </el-tab-pane>
 
         <!-- 限制范围 -->

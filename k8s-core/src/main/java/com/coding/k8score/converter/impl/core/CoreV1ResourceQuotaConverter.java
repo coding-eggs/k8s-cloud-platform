@@ -1,5 +1,6 @@
 package com.coding.k8score.converter.impl.core;
 
+import com.coding.k8score.operations.core.GpuNativeQuota;
 import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
 import com.coding.common.models.k8s.dto.ResourceQuotaUsedDTO;
 import com.coding.k8score.converter.CommonConverter;
@@ -52,6 +53,9 @@ public class CoreV1ResourceQuotaConverter implements CommonConverter<ResourceQuo
             return null;
         }
         ResourceQuotaDTO dto = new ResourceQuotaDTO();
+        dto.setDedicatedGpuQuota(GpuNativeQuota.isDedicated(rq));
+        if (rq.getStatus() != null && rq.getStatus().getHard() != null)
+            dto.setObservedHard(usedFrom(rq.getStatus().getHard()));
         if (rq.getMetadata() != null) {
             dto.setName(rq.getMetadata().getName());
             dto.setNamespace(rq.getMetadata().getNamespace());

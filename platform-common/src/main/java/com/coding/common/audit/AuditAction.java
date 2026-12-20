@@ -90,6 +90,8 @@ public final class AuditAction {
 
     // ---- 节点（4 个写端点）----
 
+    public static final String GPU_DEVICE_CLASS_DELETE = "gpu:device-class-delete";
+    public static final String GPU_DEVICE_CLASS_REPAIR = "gpu:device-class-repair";
     public static final String NODE_CORDON = "node:cordon";
 
     public static final String NODE_UNCORDON = "node:uncordon";
@@ -98,9 +100,13 @@ public final class AuditAction {
 
     public static final String NODE_DRAIN = "node:drain";
 
-    // ---- 集群（5 个写端点）----
+    // ---- 集群 ----
 
     public static final String CLUSTER_CREATE = "cluster:create";
+
+    public static final String CLUSTER_POLICY_CHANGE = "cluster:policy:change";
+
+    public static final String CLUSTER_WEBHOOK_CHANGE = "cluster:webhook:change";
 
     public static final String CLUSTER_UPDATE = "cluster:update";
 
@@ -450,6 +456,14 @@ public final class AuditAction {
 
     public static final String SECRET_DELETE = "secret:delete";
 
+    // ---- cert-manager ----
+    public static final String CERTIFICATE_ISSUE = "certificate:issue";
+    public static final String CERTIFICATE_UPDATE = "certificate:update";
+    public static final String CERTIFICATE_RENEW = "certificate:renew";
+    public static final String CERTIFICATE_DELETE = "certificate:delete";
+    public static final String CERTIFICATE_ISSUER_CREATE = "certificate:issuer-create";
+    public static final String CERTIFICATE_POLICY_SET = "certificate:policy-set";
+
 
     // ---- Service ----
     public static final String SERVICE_CREATE = "service:create";
@@ -546,6 +560,14 @@ public final class AuditAction {
 
     public static final String PROMETHEUSRULE_DELETE = "prometheusrule:delete";
 
+
+    // ---- Calico 主机安全 ----
+    public static final String GLOBAL_NETWORK_POLICY_CREATE = "globalnetworkpolicy:create";
+    public static final String GLOBAL_NETWORK_POLICY_UPDATE = "globalnetworkpolicy:update";
+    public static final String GLOBAL_NETWORK_POLICY_DELETE = "globalnetworkpolicy:delete";
+    public static final String HOST_ENDPOINT_CREATE = "hostendpoint:create";
+    public static final String HOST_ENDPOINT_UPDATE = "hostendpoint:update";
+    public static final String HOST_ENDPOINT_DELETE = "hostendpoint:delete";
 
     // ---- Calico IPPool ----
     public static final String IPPOOL_CREATE = "ippool:create";

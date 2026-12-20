@@ -1,0 +1,120 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.components.jwt.PermissionAuthorityNames;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
+import com.coding.common.security.AuthContext;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.util.List;
+import java.util.Set;
+
+@Service
+@RequiredArgsConstructor
+public class CertificateService {
+    private final K8sComponentClient client;
+    private final AuthContext auth;
+    private final NamespaceAccessGuard namespaces;
+
+    public View read(boolean platform, Query body) {
+        checkAccess(platform, false, body);
+        return client.certificates(platform, body);
+    }
+
+    public List<Usage> usages(boolean platform, UsageQuery body) {
+        var granted = checkAccess(platform, false, body);
+        if (!platform && (!granted.contains(PermissionAuthorityNames.perm("tenant:workload:list"))
+                || !granted.contains(PermissionAuthorityNames.perm("tenant:pod:list")))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "查看证书引用需要工作负载和 Pod 列表权限");
+        }
+        return client.certificateUsages(platform, body);
+    }
+
+    public List<Mountable> mountOptions(MountQuery body) {
+        if (!authorities().contains(PermissionAuthorityNames.perm("tenant:secret:list"))) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "缺少 Secret 列表权限");
+        }
+        if (!auth.isPlatformSide()) {
+            String tenantId = auth.hatTenantId();
+            if (!StringUtils.hasText(tenantId)) {
+                throw new CloudPlatformException(EnumResponseType.TOKEN_TENANT_MISSING);
+            }
+            if (StringUtils.hasText(body.tenantId()) && !tenantId.equals(body.tenantId())) {
+                throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
+            }
+        }
+        checkNamespace(body);
+        return client.certificateMountOptions(new MountQuery(body.clusterId(), body.namespace(),
+                auth.effectiveTenantId(body.tenantId())));
+    }
+
+    public Status issue(boolean platform, Issue body) {
+        checkAccess(platform, true, body);
+        return client.issueCertificate(platform, body);
+    }
+
+    public Status update(boolean platform, Issue body) {
+        checkAccess(platform, true, body);
+        return client.updateCertificate(platform, body);
+    }
+
+    public Status renew(boolean platform, Action body) {
+        checkAccess(platform, true, body);
+        return client.renewCertificate(platform, body);
+    }
+
+    public void delete(boolean platform, Action body) {
+        checkAccess(platform, true, body);
+        client.deleteCertificate(platform, body);
+    }
+
+    public Issuer createIssuer(IssuerSetup body) {
+        checkAccess(true, true, body);
+        return client.createCertificateIssuer(body);
+    }
+
+    public void setPolicy(Policy body) {
+        checkAccess(true, true, body);
+        client.setCertificatePolicy(body);
+    }
+
+    private static Set<String> authorities() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new CloudPlatformException(EnumResponseType.USER_UN_LOGIN);
+        }
+        return AuthorityUtils.authorityListToSet(authentication.getAuthorities());
+    }
+
+    private Set<String> checkAccess(boolean platform, boolean write, Scoped body) {
+        var authorities = authorities();
+        if (platform) {
+            if (!authorities.contains(PermissionAuthorityNames.platform("admin"))
+                    || !authorities.contains(PermissionAuthorityNames.perm("platform:cluster:manage"))) {
+                throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "仅具有集群管理权限的平台管理员可管理集群证书");
+            }
+        } else {
+            // 平台身份即使携带租户信息也会使用 admin client，不能从租户入口代签。
+            String permission = write ? "tenant:certificate:manage" : "tenant:certificate:read";
+            if (auth.isPlatformSide() || !StringUtils.hasText(auth.hatTenantId())
+                    || !authorities.contains(PermissionAuthorityNames.perm(permission))) {
+                throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "缺少租户身份或证书权限");
+            }
+        }
+        checkNamespace(body);
+        return authorities;
+    }
+
+    private void checkNamespace(Scoped body) {
+        if (!StringUtils.hasText(body.clusterId()) || !StringUtils.hasText(body.namespace())) {
+            throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "请选择集群和命名空间");
+        }
+        namespaces.assertAccessible(body.clusterId(), body.namespace());
+    }
+}

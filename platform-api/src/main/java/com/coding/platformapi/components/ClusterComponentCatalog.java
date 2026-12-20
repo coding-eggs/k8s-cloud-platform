@@ -88,7 +88,10 @@ public class ClusterComponentCatalog {
             // apiGroup 只是附带信息：CRD 由 helm 下发后不随卸载消失，「装没装」看活的 Deployment
             new ComponentDef("csi-driver-nfs", "NFS CSI 驱动（卷快照）", "snapshot.storage.k8s.io",
                     List.of(new ComponentProbe("kube-system", "deployment", "sig-storage/nfsplugin", "csi-nfs-controller")),
-                    List.of("volume-snapshot")));
+                    List.of("volume-snapshot")),
+            // 全命名空间控制器和 Helm 归属由管理员专用预检读取。
+            new ComponentDef("gpu-operator", "NVIDIA GPU Operator", "nvidia.com",
+                    List.of(), List.of("gpu-operator-management")));
 
     public List<ComponentDef> all() {
         return COMPONENTS;

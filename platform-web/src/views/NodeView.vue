@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import GpuClassCatalog from '@/components/cluster/GpuClassCatalog.vue'
+import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeDrainDialog from '@/components/node/NodeDrainDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import WorkerExpansionDialog from '@/components/cluster/WorkerExpansionDialog.vue'
@@ -9,7 +11,8 @@ import { nodeApi } from '@/api'
 import { nodeMetrics } from '@/api/metrics'
 import { useClusterListSelection } from '@/composables/useClusterListSelection'
 import { useQueryFilter } from '@/composables/useQueryFilter'
-import type { K8sNode, NodeCurrentMetric } from '@/types'
+import { gpuState } from '@/utils/gpu'
+import type { GpuSpec, K8sNode, NodeCurrentMetric } from '@/types'
 import { fmtDate } from '@/utils/format'
 import { humanizeBytes, parseCpuCores, parseMemBytes } from '@/utils/metrics'
 import {MoreFilled, Refresh} from "@element-plus/icons-vue";
@@ -22,6 +25,8 @@ const { clusters, clusterId } = useClusterListSelection()
 // ---- 节点列表 + Pod 聚合 + 当前用量 ----
 const loading = ref(false)
 const nodes = ref<K8sNode[]>([])
+const specs = ref<GpuSpec[]>([])
+const classesKnown = ref(true)
 const statusFilter = useQueryFilter('status')
 const onlyNotReady = computed({
   get: () => statusFilter.value === 'not-ready',
@@ -40,9 +45,12 @@ async function load(): Promise<void> {
   }
   loading.value = true
   try {
-    const list = await nodeApi.list({ clusterId: targetClusterId })
+    const inventory = await nodeApi.inventory(targetClusterId, true)
+    const list = inventory.nodes
     if (request !== loadSequence) return
     nodes.value = list
+    specs.value = inventory.specs
+    classesKnown.value = inventory.classesKnown !== false
     // Pod 聚合（按 nodeName）
     // 当前用量：instance = <internalIp>:9100
     const instances: string[] = []
@@ -61,6 +69,8 @@ async function load(): Promise<void> {
 
 watch(clusterId, () => {
   nodes.value = []
+  specs.value = []
+  classesKnown.value = true
   currents.value = new Map()
   drainVisible.value = false
   void load()
@@ -170,6 +180,20 @@ function openDrain(row: K8sNode) {
       <el-table-column label="内存（req/alloc）" min-width="200">
         <template #default="{ row }">{{ memText(row) }}</template>
       </el-table-column>
+      <el-table-column label="GPU / 预估剩余" min-width="175" v-if="nodes.some(n => n.gpu)">
+        <template #default="{ row }">
+          <template v-if="row.gpu">
+            <div>{{ row.gpu.product || gpuState(row.gpu.discovery) }}</div>
+            <template v-if="row.gpu.mode === 'WHOLE'">
+              <div v-for="(r, key) in (row.gpu.resources as NonNullable<K8sNode['gpu']>['resources'])" :key="key">
+                <span v-if="!row.gpu.specId">{{ r.product }} · </span>{{ r.nominalGb ?? '—' }} GB · 剩余 {{ r.remaining ?? '—' }} 张
+              </div>
+            </template>
+            <small v-else-if="row.gpu.discovery === 'REPORTED'">{{ gpuState(row.gpu.mode) }}</small>
+          </template>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="internalIp" label="IP" min-width="140" />
       <el-table-column label="Pod 数（实际/上限）" min-width="150">
         <template #default="{ row }">{{ podCountText(row) }}</template>
@@ -198,6 +222,13 @@ function openDrain(row: K8sNode) {
         </template>
       </el-table-column>
     </el-table>
+
+    <el-alert v-if="clusterId && !classesKnown" type="warning" :closable="false" show-icon
+              title="无法读取完整的 DeviceClass 列表。暂无设备的规格可能未显示，请检查集群连接和读取权限。" />
+    <GpuClassCatalog v-if="clusterId && specs.length" :key="clusterId" :cluster-id="clusterId"
+                     :specs="specs" @refresh="load" />
+
+    <GpuValidationPanel v-if="clusterId" :cluster-id="clusterId" />
 
     <NodeDrainDialog v-if="drainVisible && drainTarget && clusterId" :key="clusterId + '/' + drainTarget.name"
       :cluster-id="clusterId" :name="drainTarget.name" @close="drainVisible = false" @drained="load" />

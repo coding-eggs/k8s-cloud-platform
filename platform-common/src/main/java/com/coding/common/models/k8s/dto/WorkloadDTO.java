@@ -15,14 +15,22 @@ import java.util.Map;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class WorkloadDTO extends BaseResources {
+    private String uid;
 
     /** 期望副本数（DaemonSet 无此概念，为 null） */
     private Integer replicas;
+
+    /** 详情只读诊断，实际扩容始终重新校验集群中的模板。 */
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY)
+    private String scaleUpBlockedReason;
     /** 更新时仅修改 spec.replicas。 */
     private Boolean replicasOnly;
 
     /** 就绪副本数（仅查询返回） */
     private Integer readyReplicas;
+
+    /** Deployment 状态中实际处于终止过程的副本数量。 */
+    private Integer terminatingReplicas;
 
     /** 状态原因（未完全就绪时的说明，来自 workload.status.conditions；正常时为空） */
     @Schema(description = "状态原因")

@@ -11,6 +11,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { appCanaryApi } from '@/api'
+import { cleanExposure } from '@/utils/appGateway'
 import AppTagInput from './AppTagInput.vue'
 import AppEnvEditor from './AppEnvEditor.vue'
 import AppConfigFilesEditor from './AppConfigFilesEditor.vue'
@@ -21,7 +22,7 @@ import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import {
   cleanCommandLists, cleanConfigFiles, cleanScheduling, configFileProblems, dataMountOf,
-  mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
+  gpuCardsProblem, mountProblems, nodeSelectorProblems, tolerationProblems, volumeProblems,
 } from './desiredFormUtil'
 import type { AppDependencyRow, AppServiceDesired } from '@/types'
 
@@ -35,6 +36,7 @@ const props = defineProps<{
   stable: AppServiceDesired
   /** 修改时：线上灰度版本的期望配置 */
   canaryDesired?: AppServiceDesired | null
+  canaryReplicas?: number
   protocol: 'HTTP' | 'TCP'
   /** 应用线上设置为 L7 网格 */
   l7: boolean
@@ -81,7 +83,7 @@ watch(visible, (v) => {
   tab.value = 'basic'
   c.env = (c.env ?? []).map((e) => ({ ...e }))
   form.value = c
-  replicas.value = 1
+  replicas.value = props.mode === 'edit' ? (props.canaryReplicas ?? 1) : 1
   weight.value = 10
   headerOn.value = props.protocol === 'HTTP'
   headerName.value = 'x-canary'
@@ -104,7 +106,11 @@ const volumesInvalid = computed(() => volumeProblems(form.value, !!perm.isAdmin)
 const { setNamespace } = useResourceContext()
 watch(tab, (v) => { if (v === 'volumes') setNamespace(props.ctx.namespace) })
 const probeOff = computed(() => form.value.probeEnabled === false)
-const exposeText = computed(() => (!props.exposed ? `不对外（${props.protocol}）` : props.protocol === 'HTTP' ? '网关 HTTP' : '网关 TCP'))
+const exposeText = computed(() => {
+  if (!props.exposed) return `不对外（${props.protocol}）`
+  if (props.stable.expose === 'gateway-https') return '网关 HTTPS → HTTP'
+  return props.protocol === 'HTTP' ? '网关 HTTP' : '网关 TCP'
+})
 /** 分流范围说明 */
 const scopeText = computed(() => {
   if (!props.l7) return '应用未开启 L7 网格：只分网关进来的流量，集群内其他服务调用的仍是线上版本。'
@@ -119,6 +125,7 @@ function buildDesired(): AppServiceDesired {
   d.imageRepo = (d.imageRepo ?? '').trim()
   d.imageTag = (d.imageTag ?? '').trim()
   cleanCommandLists(d, base)
+  cleanExposure(d)
   // 调度 / 挂载：空行不提交，否则灰度版本会带上半填的配置（后端同样拒绝）
   cleanScheduling(d)
   for (const k of Object.keys(d)) {
@@ -140,6 +147,12 @@ async function submit(): Promise<void> {
   if (!form.value.imageRepo?.trim() || !form.value.imageTag?.trim()) {
     error.value = '请填写镜像仓库和 tag'
     tab.value = 'basic'
+    return
+  }
+  const gpuError = gpuCardsProblem(form.value)
+  if (gpuError) {
+    error.value = gpuError
+    tab.value = 'resources'
     return
   }
   if (filesInvalid.value) {
@@ -202,6 +215,9 @@ async function submit(): Promise<void> {
             <span><code>{{ form.port }}</code> · {{ exposeText }}</span>
             <span class="app-cny-dlg__tip">与线上一致，不可改</span>
           </el-form-item>
+          <el-form-item v-if="stable.expose === 'gateway-https'" label="网关 HTTPS">
+            <span>沿用平台统一证书和线上路径前缀 {{ stable.gatewayPathPrefix || '/' }}</span>
+          </el-form-item>
           <template v-if="mode === 'start'">
             <el-form-item label="灰度副本数">
               <el-input-number v-model="replicas" :min="1" :max="100" />
@@ -235,14 +251,14 @@ async function submit(): Promise<void> {
       </el-tab-pane>
       <el-tab-pane label="资源与命令" name="resources">
         <el-form label-width="110px" @submit.prevent>
-          <AppResourcesForm :form="form" />
+          <AppResourcesForm :form="form" :ctx="ctx" :replicas="replicas" />
         </el-form>
       </el-tab-pane>
       <el-tab-pane label="调度" name="scheduling">
         <AppSchedulingForm :form="form" :cluster-id="ctx.clusterId" />
       </el-tab-pane>
       <el-tab-pane label="挂载" name="volumes">
-        <AppVolumesForm :form="form" />
+        <AppVolumesForm :form="form" :ctx="ctx" :service-key="serviceKey" />
       </el-tab-pane>
     </el-tabs>
     <el-alert v-if="probeOff" type="warning" :closable="false" show-icon

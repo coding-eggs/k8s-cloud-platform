@@ -1,11 +1,13 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.models.k8s.dto.*;
 import com.coding.platformapi.models.overview.ScopeSummaryView;
 import com.coding.platformapi.services.overview.ScopeSummaryService;
-import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
-import com.coding.common.models.k8s.dto.NamespaceStatEntry;
 import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.k8s.K8sCluster;
+import com.coding.common.audit.AuditTargetResolver;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.platformapi.metrics.MetricsService;
@@ -88,7 +90,7 @@ public class ClusterController {
     }
 
     @PostMapping("/update")
-    @Operation(summary = "更新集群", description = "仅名称/描述")
+    @Operation(summary = "更新集群", description = "更新集群信息及租户控制面调度开关，未传开关时保留原值")
     @Auditable(action = AuditAction.CLUSTER_UPDATE, target = "#request.clusterId")
     public ResponseData<K8sCluster> update(@RequestBody ClusterUpdateRequest request) {
         return new ResponseData<>(clusterService.update(request));
@@ -136,7 +138,7 @@ public class ClusterController {
     @Operation(summary = "集群组件清单（全量：状态 / 版本 / 健康 / 命名空间 / 影响的功能）",
             description = "平台侧展示用。租户侧门控走 /cluster/component-flags —— 那个投影不含版本与命名空间。")
     public ResponseData<List<ComponentStatusDTO>> components(@RequestBody ClusterKeyRequest request) {
-        return new ResponseData<>(componentService.status(request.getClusterId()));
+        return new ResponseData<>(componentService.adminStatus(request.getClusterId()));
     }
 
     @PostMapping("/component-flags")
@@ -149,7 +151,7 @@ public class ClusterController {
 
     @PostMapping("/components/images")
     @Operation(summary = "内置 chart 的镜像清单", description = "上游地址 + 平台 Harbor 地址，供运维核对同步")
-    public ResponseData<List<com.coding.common.models.k8s.dto.ImageListItemDTO>> componentImages(
+    public ResponseData<List<ImageListItemDTO>> componentImages(
             @RequestBody ClusterKeyRequest request) {
         return new ResponseData<>(componentInstallService.imageList(request.getClusterId()));
     }
@@ -220,6 +222,84 @@ public class ClusterController {
         return new ResponseData<>(clusterService.overview(request.getClusterId()));
     }
 
+    @PostMapping("/crds")
+    @Operation(summary = "列出集群 CRD 和转换 Webhook 状态")
+    public ResponseData<List<CrdDTO>> crds(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crds(query));
+    }
+
+    @PostMapping("/crds/instances")
+    @Operation(summary = "分页查看自定义资源实例")
+    public ResponseData<CrdDTO.Page> crdInstances(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crdInstances(query));
+    }
+
+    @PostMapping("/crds/yaml")
+    @Operation(summary = "查看 CRD 或实例的脱敏 YAML")
+    public ResponseData<String> crdYaml(@RequestBody CrdDTO.Query query) {
+        return new ResponseData<>(clusterService.crdYaml(query));
+    }
+
+    @PostMapping("/admission-policies")
+    @Operation(summary = "查询原生准入策略和绑定")
+    public ResponseData<NativeAdmissionDTO> nativeAdmission(@RequestBody ClusterKeyRequest request) {
+        return new ResponseData<>(clusterService.nativeAdmission(request.getClusterId()));
+    }
+
+    @PostMapping("/admission-policies/preview")
+    @Operation(summary = "预检原生准入策略或绑定")
+    public ResponseData<NativeAdmissionDTO.Preview> previewPolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        requireAdmissionAdmin();
+        return new ResponseData<>(clusterService.previewPolicy(request));
+    }
+
+    @PostMapping("/admission-policies/change")
+    @Operation(summary = "提交原生准入策略或绑定变更")
+    @Auditable(action = AuditAction.CLUSTER_POLICY_CHANGE, target = "#request.name")
+    public ResponseData<Void> changePolicy(@RequestBody NativeAdmissionDTO.Request request) {
+        requireAdmissionAdmin();
+        auditAdmission(request.action() + " " + request.kind() + "/" + request.name(),
+                new AuditTargetResolver.Scope(null, request.clusterId(), null));
+        clusterService.changePolicy(request);
+        return new ResponseData<>();
+    }
+
+    private void requireAdmissionAdmin() {
+        var user = auth.current();
+        if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+        }
+    }
+
+    @PostMapping("/admission-webhooks/preview")
+    @Operation(summary = "查看脱敏 Webhook 配置与可能匹配的命名空间")
+    public ResponseData<AdmissionWebhookDTO.Preview> webhookPreview(@RequestBody AdmissionWebhookDTO.Request request) {
+        return new ResponseData<>(clusterService.webhookPreview(request));
+    }
+
+    @PostMapping("/admission-webhooks/change")
+    @Operation(summary = "按资源版本维护单条准入 Webhook")
+    @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#request.configuration")
+    public ResponseData<Void> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
+        requireAdmissionAdmin();
+        var scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
+        String target = request.type() + "/" + request.configuration() + "/" + request.name();
+        auditAdmission(request.action() + " " + target, scope);
+        String change = clusterService.changeWebhook(request);
+        auditAdmission(change + " " + target, scope);
+        return new ResponseData<>();
+    }
+
+    private static void auditAdmission(String value, AuditTargetResolver.Scope scope) {
+        AuditTargetResolver.setResolvedTarget(value.substring(0, Math.min(253, value.length())), scope);
+    }
+
+    @PostMapping("/admission-webhooks")
+    @Operation(summary = "集群准入 Webhook 及后端诊断（只读）")
+    public ResponseData<List<AdmissionWebhookDTO>> admissionWebhooks(@RequestBody ClusterKeyRequest request) {
+        return new ResponseData<>(clusterService.admissionWebhooks(request.getClusterId()));
+    }
+
     @PostMapping("/resource-breakdown")
     @Operation(summary = "集群资源明细（per-namespace）",
             description = "「资源明细」tab 懒加载用；与 /overview 同源同一份集群快照 + 同一批 ns 切片，两边数字一致。"
@@ -265,4 +345,5 @@ public class ClusterController {
     public ResponseData<MetricSeriesResponse> diskMetrics(@RequestBody ClusterMetricsRequest request) {
         return new ResponseData<>(metricsService.clusterDisk(request));
     }
+
 }

@@ -1,6 +1,8 @@
 package com.coding.platformapi.app;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.platformapi.app.AppEnvResolver.AppEnvRow;
 
@@ -53,7 +55,7 @@ public final class AppServiceDesired {
             "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$");
 
     private static final Set<String> CORE = Set.of("imageRepo", "imageTag", "port", "replicas", "env", "configFiles",
-            "expose", "nodePort", "otel", "probeType");
+            "expose", "gatewayPathPrefix", "nodePort", "otel", "probeType", "gpuSpecId", "gpuCards", "gpuUpdateStrategy");
 
     /** 接入 OTel 后由平台写的环境变量：用户同名变量与平台值谁生效不可预期，故接入时拒绝 */
     public static final Set<String> OTEL_RESERVED_ENV = Set.of(
@@ -67,6 +69,7 @@ public final class AppServiceDesired {
     public static final String EXPOSE_NODEPORT = "nodeport";
     /** 网关端口池暴露（HTTP → HTTPRoute，TCP → TCPRoute）；端口锁在分配表里，不进期望配置 */
     public static final String EXPOSE_GATEWAY_HTTP = "gateway-http";
+    public static final String EXPOSE_GATEWAY_HTTPS = "gateway-https";
     public static final String EXPOSE_GATEWAY_TCP = "gateway-tcp";
     /** K8s 默认 service-node-port-range */
     static final int NODE_PORT_MIN = 30000;
@@ -124,6 +127,13 @@ public final class AppServiceDesired {
             throw bad("副本数不能为负");
         }
         out.put("replicas", replicas);
+        var gpu = AppGpuRequest.from(raw);
+        if (gpu != null) {
+            out.put("gpuSpecId", gpu.specId());
+            out.put("gpuCards", gpu.cards());
+            if (gpu.releaseFirst() && !Boolean.TRUE.equals(raw.get("persistenceEnabled")))
+                out.put("gpuUpdateStrategy", "ReleaseFirst");
+        }
         out.put("env", normalizeEnv(raw.get("env")));
         List<Map<String, Object>> files = normalizeConfigFiles(raw.get("configFiles"), dataMountPath(raw, port));
         if (!files.isEmpty()) {
@@ -172,7 +182,7 @@ public final class AppServiceDesired {
     }
 
     /**
-     * 对外暴露：{@code expose} 取 none / nodeport / gateway-http / gateway-tcp（大小写不敏感），
+     * 对外暴露：{@code expose} 取 none / nodeport / gateway-http / gateway-https / gateway-tcp（大小写不敏感），
      * none 与空都不存（否则「没有 vs none」会成待发布改动）。都只对有端口的服务有意义。
      * {@code nodePort} 只属于 NodePort 方式：填了必须在 30000-32767；可空 = 保存时由平台挑一个空闲的写进来
      * （{@code AppNodePortAllocator}，不交给 K8s 随机）。
@@ -180,6 +190,20 @@ public final class AppServiceDesired {
      */
     private static void normalizeExpose(Map<String, Object> raw, Integer port, Map<String, Object> out) {
         String expose = text(raw.get("expose")).toLowerCase();
+        boolean https = EXPOSE_GATEWAY_HTTPS.equals(expose);
+        if (raw.get("gatewayPathPrefix") != null) {
+            if (!https || !(raw.get("gatewayPathPrefix") instanceof String path)) {
+                throw bad("只有网关 HTTPS 可以配置路径前缀，且必须为字符串");
+            }
+            try {
+                String prefix = AppGatewayHttps.pathPrefix(path);
+                if (prefix != null) {
+                    out.put("gatewayPathPrefix", prefix);
+                }
+            } catch (IllegalArgumentException e) {
+                throw bad(e.getMessage());
+            }
+        }
         Integer nodePort = integer(raw.get("nodePort"), "NodePort 端口");
         if (expose.isEmpty() || "none".equals(expose)) {
             if (nodePort != null) {
@@ -187,9 +211,9 @@ public final class AppServiceDesired {
             }
             return;
         }
-        boolean gateway = EXPOSE_GATEWAY_HTTP.equals(expose) || EXPOSE_GATEWAY_TCP.equals(expose);
+        boolean gateway = https || EXPOSE_GATEWAY_HTTP.equals(expose) || EXPOSE_GATEWAY_TCP.equals(expose);
         if (!EXPOSE_NODEPORT.equals(expose) && !gateway) {
-            throw bad("不支持的暴露方式：" + raw.get("expose") + "（可选 NodePort / 网关 HTTP / 网关 TCP）");
+            throw bad("不支持的暴露方式：" + raw.get("expose") + "（可选 NodePort / 网关 HTTP / 网关 HTTPS / 网关 TCP）");
         }
         if (port == null) {
             throw bad("后台进程没有端口，不能对外暴露；请先填写端口");
@@ -295,10 +319,12 @@ public final class AppServiceDesired {
         }
     }
 
-    /** 固定的 NodePort（没暴露或自动分配返回 null） */
-    /** 网关方式的协议：HTTP / TCP；不是网关方式返回 null */
+    /** 网关方式的协议：HTTP / HTTPS / TCP；不是网关方式返回 null */
     public static String gatewayProtocol(Map<String, Object> desired) {
         Object expose = desired == null ? null : desired.get("expose");
+        if (EXPOSE_GATEWAY_HTTPS.equals(expose)) {
+            return "HTTPS";
+        }
         if (EXPOSE_GATEWAY_HTTP.equals(expose)) {
             return "HTTP";
         }
@@ -306,10 +332,13 @@ public final class AppServiceDesired {
     }
 
     /**
-     * 服务协议（内部灰度设计 §4.4，前端 releaseUtil.serviceProtocol 同口径）：网关 TCP 暴露 → TCP；否则 TCP 探针 → TCP；否则 HTTP。
+     * 服务协议（内部灰度设计 §4.4，前端 releaseUtil.serviceProtocol 同口径）：网关 HTTPS 终止 TLS 后为 HTTP；网关 TCP 暴露 → TCP；否则 TCP 探针 → TCP；否则 HTTP。
      */
     public static String serviceProtocol(Map<String, Object> desired) {
         if (desired == null) {
+            return "HTTP";
+        }
+        if (EXPOSE_GATEWAY_HTTPS.equals(desired.get("expose"))) {
             return "HTTP";
         }
         if (EXPOSE_GATEWAY_TCP.equals(desired.get("expose"))) {

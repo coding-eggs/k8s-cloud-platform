@@ -5,6 +5,8 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.BgpConfigurationDTO;
 import com.coding.common.models.k8s.dto.BgpFilterDTO;
 import com.coding.common.models.k8s.dto.BgpPeerDTO;
+import com.coding.common.models.k8s.CalicoPolicyKind;
+import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
 import com.coding.common.models.k8s.dto.CalicoFormOptionDTO;
 import com.coding.common.models.k8s.dto.IpamBlockStatDTO;
 import com.coding.common.models.k8s.dto.IpamIpDetailDTO;
@@ -242,5 +244,30 @@ public class CalicoService {
             log.warn("Calico 派生查询降级（源不可用）: {}", e.getMessage());
             return null;
         }
+    }
+
+    // 主机端点和全局网络策略不经过缓存。k8s-server 会再读取实际资源校验所有权及版本。
+    public List<CalicoPolicyResourceDTO> listPolicies(CalicoPolicyKind type, CalicoPolicyResourceDTO query) {
+        return k8s.listPolicies(type, query);
+    }
+
+    public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
+        return k8s.getPolicy(type, clusterId, name);
+    }
+
+    public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
+        return k8s.policyYaml(type, clusterId, name);
+    }
+
+    public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        return k8s.createPolicy(type, body);
+    }
+
+    public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        return k8s.updatePolicy(type, body);
+    }
+
+    public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
+        k8s.deletePolicy(type, clusterId, name, resourceVersion);
     }
 }

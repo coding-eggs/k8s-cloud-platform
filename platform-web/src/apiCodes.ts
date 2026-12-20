@@ -15,6 +15,8 @@
 export const apiCodes = {
   // ---- 平台族 ----
   /** 集群管理面（/cluster/list、/cluster/capability/refresh、/nodes/**、存储类等） */
+  nativeAdmissionManage: 'platform:cluster:policy:manage',
+  webhookManage: 'platform:cluster:webhook:manage',
   clusterManage: 'platform:cluster:manage',
   /** 平台总览（/overview/platform） */
   overviewView: 'platform:overview:view',
@@ -57,6 +59,11 @@ export const apiCodes = {
   memberManage: 'tenant:member:manage',
   configmapList: 'tenant:configmap:list',
   secretList: 'tenant:secret:list',
+  workloadList: 'tenant:workload:list',
+  serviceList: 'tenant:service:list',
+  podList: 'tenant:pod:list',
+  certificateRead: 'tenant:certificate:read',
+  certificateManage: 'tenant:certificate:manage',
   pvcList: 'tenant:pvc:list',
   /** 创建 PVC（编辑器是列表页内的对话框，没有独立页面码 → 只能挂动词码） */
   pvcCreate: 'tenant:pvc:create',
@@ -74,6 +81,7 @@ export const apiCodes = {
   applicationWrite: 'tenant:application:write',
   applicationRead: 'tenant:application:read',
   /** 中间件写（删除实例 / 账号增删改 / 删除 ES 索引；V2026_11_06_3）—— 成员只读，不持有 */
+  middlewareRead: 'tenant:middleware:read',
   middlewareWrite: 'tenant:middleware:write',
   /** 工作负载写（编辑/伸缩/暂停/ambient 开关共享该动词码）—— ambient 开关与 pause 同挂此码 */
   workloadUpdate: 'tenant:workload:update',

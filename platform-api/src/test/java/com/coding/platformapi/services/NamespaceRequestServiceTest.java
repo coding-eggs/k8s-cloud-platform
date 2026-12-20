@@ -1,5 +1,10 @@
 package com.coding.platformapi.services;
 
+import java.util.Map;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.common.models.k8s.dto.ResourceQuotaUsedDTO;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
 import com.coding.common.security.AuthContext;
@@ -22,7 +27,40 @@ class NamespaceRequestServiceTest {
     private final K8sLifecycleClient k8s = mock(K8sLifecycleClient.class);
     private final NamespaceService namespaces = mock(NamespaceService.class);
     private final NamespaceRequestService service = new NamespaceRequestService(auth, null, allocations,
-            null, namespaces, k8s, null);
+            null, namespaces, k8s, null, null);
+
+    @Test void gpuRequestRetainsServerSnapshotAndUsesAbsoluteTargets() {
+        var view = new GpuRequestOptions("uid", 2, "EFFECTIVE", List.of(
+                new GpuRequestOptions.Option("4090-24","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090-24","DRA",2L,1L,1L,4L),
+                new GpuRequestOptions.Option("a100-80","A100",80L,"deviceclass.resource.kubernetes.io/a100-80","DRA",null,null,null,2L)));
+        var input = List.of(new NamespaceRequest.GpuItem("4090-24",BigDecimal.valueOf(4),2L,null,null,null,null,null,null,0L),
+                new NamespaceRequest.GpuItem("a100-80",BigDecimal.valueOf(2),null,null,null,null,null,null,null,0L));
+        var rows = NamespaceGpuRequests.snapshot(input,view);
+        assertThat(rows).extracting(NamespaceRequest.GpuItem::nominalGb).containsExactly(24L,80L);
+        assertThat(rows.getFirst().used()).isEqualTo(1L);
+        assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(List.of(input.getFirst(),input.getFirst()),view)).hasMessageContaining("重复");
+        var fractional = new NamespaceRequest.GpuItem("4090-24",new BigDecimal("2.5"),2L,null,null,null,null,null,null,0L);
+        assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(List.of(fractional),view)).hasMessageContaining("整数");
+    }
+
+    @Test void approvedFirstGpuRequestWritesNativeLimits() {
+        var client = mock(K8sComponentClient.class);
+        var gpu = new NamespaceGpuRequests(client);
+        var request = new NamespaceRequest(); request.setClusterId("c"); request.setNamespace("ns"); request.setKind("OPEN");
+        var spec = new GpuRequestOptions.Option("rtx","RTX 4090",24L,
+                "deviceclass.resource.kubernetes.io/rtx","DRA",null,null,null,2L);
+        var initial = new GpuRequestOptions(null,0,"NEW",List.of(spec));
+        request.setGpuItems(NamespaceGpuRequests.snapshot(List.of(new NamespaceRequest.GpuItem("rtx",
+                BigDecimal.TWO,null,null,null,null,null,null,null,null)), initial));
+        when(client.gpuOptions(any())).thenReturn(new GpuRequestOptions(
+                "new-uid",0,"UNMANAGED",List.of(spec)));
+        when(client.applyGpuQuotas(any())).thenReturn(new GpuNamespaceQuota.View(
+                "new-uid",1,"EFFECTIVE",null,List.of(new GpuNamespaceQuota.Row(
+                        "rtx","deviceclass.resource.kubernetes.io/rtx","DRA",2L,0L,2L))));
+        gpu.apply(request,"new-uid");
+        var calls = inOrder(client);
+        calls.verify(client).applyGpuQuotas(argThat(change -> change.limits().get("rtx").equals(BigDecimal.TWO)));
+    }
 
     @Test void newApprovalCopiesOnlyRequestedValuesForBothQuotaFormats() {
         var multi = new NamespaceRequest();
@@ -55,6 +93,20 @@ class NamespaceRequestServiceTest {
                 && update.getQuota().getPersistentVolumeClaims() == 4));
         service.applyQuota(request);
         verify(namespaces, times(1)).quotaUpsert(any());
+    }
+
+    @Test void mixedRequestWaitsForObservedCpuQuotaEvenIfDesiredObjectAlreadyMatches() {
+        var r = new NamespaceRequest();
+        r.setGpuItems(List.of(new NamespaceRequest.GpuItem("4090",BigDecimal.ONE,null,null,null,null,null,null,null,null)));
+        r.setClusterId("cluster"); r.setNamespace("demo");
+        r.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods",null,BigDecimal.TEN,BigDecimal.TEN)));
+        var q = new ResourceQuotaDTO(); q.setPods(10);
+        when(namespaces.quotaGet("cluster","demo")).thenReturn(q);
+        assertThatThrownBy(() -> service.applyQuota(r)).isInstanceOf(NamespaceGpuRequests.AwaitingConfirmation.class);
+        var observed = new ResourceQuotaUsedDTO();
+        observed.setPods(10); q.setObservedHard(observed);
+        service.applyQuota(r);
+        verify(namespaces,never()).quotaUpsert(any());
     }
 
     @Test void staleLimitPreventsWritingAnyOfTheRequestedItems() {
@@ -154,5 +206,26 @@ class NamespaceRequestServiceTest {
         verify(allocations, never()).transition(anyString(), anyString(), any());
         service.reclaim(request,true);
         verify(allocations).transition("allocation","DELETING",null);
+    }
+
+    @Test void validatesAbsoluteGpuTargetAtSubmissionApprovalAndExecution() {
+        var client = mock(K8sComponentClient.class);
+        var gpu = new NamespaceGpuRequests(client);
+        var item = new NamespaceRequest.GpuItem("rtx", BigDecimal.valueOf(3), 2L, null,null,null,null,null,null,0L);
+        java.util.function.Function<Long,GpuRequestOptions> supply = total -> new GpuRequestOptions("uid",1,"EFFECTIVE",
+                List.of(new GpuRequestOptions.Option("rtx","RTX",24L,"deviceclass.resource.kubernetes.io/rtx",
+                        "DRA",2L,2L,0L,total)));
+        var input = List.of(item);
+        assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(input,supply.apply(2L))).hasMessageContaining("总量 2 张");
+        assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(input,supply.apply(null))).hasMessageContaining("无法确认");
+        var submitted = NamespaceGpuRequests.snapshot(input,supply.apply(3L));
+        assertThatThrownBy(() -> NamespaceGpuRequests.confirm(submitted,supply.apply(1L))).hasMessageContaining("总量 1 张");
+        var request = new NamespaceRequest();
+        request.setClusterId("c");
+        request.setNamespace("demo");
+        request.setGpuItems(submitted);
+        when(client.gpuOptions(any())).thenReturn(supply.apply(0L));
+        assertThatThrownBy(() -> gpu.apply(request,"uid")).hasMessageContaining("总量 0 张");
+        verify(client,never()).applyGpuQuotas(any());
     }
 }

@@ -1,5 +1,7 @@
 package com.coding.platformapi.models;
 
+import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import lombok.Data;
 
 import java.util.List;
@@ -13,7 +15,11 @@ import java.util.List;
  */
 @Data
 public class ComponentStatusDTO {
+    /** 用于资源关联的 API 组，不参与安装健康度判断。 */
+    private List<String> extensionGroups;
     private String code;
+    private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight;
+    private String gpuBlockReason;
     private String name;
     /** 四态之一，见类注释 */
     private String state;
@@ -75,6 +81,8 @@ public class ComponentStatusDTO {
     private ThanosInstallRequest thanosInstallCurrent;
     /** 安装时是否要填 Calico 的 Pod CIDR / 封装方式 */
     private boolean calicoNetwork;
+    /** 仅管理员视图实时读取，独立于组件探测缓存和历史安装快照。 */
+    private CalicoHostEndpointStatusDTO calicoHostEndpoint;
     /**
      * 镜像能否指向平台 Harbor（{@code false} = 固定走上游官方，安装表单里不给出该选项）。
      *
@@ -82,6 +90,8 @@ public class ComponentStatusDTO {
      * 网络在滚动期间起不来，所以直接不给这个开关 —— 而不是给了再在后台悄悄忽略。
      */
     private boolean imageMirroring = true;
+    /** GPU 组件上次使用的镜像来源，编辑、重试及升级沿用。 */
+    private String imageSourceCurrent;
     /** Calico 默认值（表单预填） */
     private String defaultPodCidr;
     private String defaultEncapsulation;
@@ -114,4 +124,7 @@ public class ComponentStatusDTO {
     private boolean harborRegistry;
     /** **当前生效**的 Harbor 参数（上次成功操作的 {@code __platform.harbor}）；无记录 → null */
     private HarborInstallRequest harborCurrent;
+
+    /** Istio 组件的应用 HTTPS 配置，仅回填域名与 Secret 名。 */
+    private AppGatewayHttps.Settings istioHttpsCurrent;
 }

@@ -408,7 +408,8 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
         </el-card>
 
         <!-- 约束区块：命名空间名 = form.name（创建态即待建名；区块内部对空名不发起请求） -->
-        <QuotaSection ref="quotaRef" :cluster-id="clusterId" :namespace="form.name" />
+        <QuotaSection ref="quotaRef" :cluster-id="clusterId" :namespace="form.name"
+          :show-gpu="!!editing && perm.ready && perm.platformRoles.length > 0 && perm.has(apiCodes.clusterManage)" />
         <LimitRangeSection ref="lrRef" :cluster-id="clusterId" :namespace="form.name" />
 
         <div class="form-actions">

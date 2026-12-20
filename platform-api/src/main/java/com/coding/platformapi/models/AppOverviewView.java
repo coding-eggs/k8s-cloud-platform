@@ -42,11 +42,11 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
     }
 
     /**
-     * 网关端口 + 命名空间 ListenerSet 里对应 listener（{@code p<端口>}）的状态。
+     * 网关端口 + 命名空间 ListenerSet 里对应 listener（HTTPS 为 {@code p<端口>-https}，其余为 {@code p<端口>}）的状态。
      * programmed / conflicted 为 null = 状态未知（集群读不到、或 listener 还没下发）。
      */
     public record Ingress(Integer port, String protocol, Boolean programmed, Boolean conflicted,
-                          String reason, String message) {
+                          String reason, String message, String hostname, String pathPrefix) {
     }
 
     /**

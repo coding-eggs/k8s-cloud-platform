@@ -3,6 +3,7 @@ package com.coding.k8sserver.app;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -33,8 +34,10 @@ public class AppInitService {
 
     private final ManifestApplier manifests;
     private final KubernetesClientFactory clients;
+    private final TenantSchedulingGuard scheduling;
 
-    public AppInitService(ManifestApplier manifests, KubernetesClientFactory clients) {
+    public AppInitService(ManifestApplier manifests, KubernetesClientFactory clients, TenantSchedulingGuard scheduling) {
+        this.scheduling = scheduling;
         this.manifests = manifests;
         this.clients = clients;
     }
@@ -46,6 +49,7 @@ public class AppInitService {
         // 先解析两份清单。只允许创建新对象，不能覆盖同名任务或其他人的脚本。
         Job spec = SERIALIZATION.convertValue(ManifestApplier.parse(AppInitScripts.jobFor(req)).getFirst(), Job.class);
         ConfigMap script = SERIALIZATION.convertValue(ManifestApplier.parse(AppInitScripts.configMapFor(req)).getFirst(), ConfigMap.class);
+        scheduling.enforce(req.getClusterId(), spec.getSpec().getTemplate().getSpec());
         spec.getSpec().setSuspend(true);
         Job job;
         try {

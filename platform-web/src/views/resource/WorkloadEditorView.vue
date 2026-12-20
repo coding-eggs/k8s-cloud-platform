@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import AdmissionFailure from '@/components/AdmissionFailure.vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { admissionError } from '@/utils/admissionDiagnosis'
 import { workloadApi, calicoApi, namespaceApi, clusterApi, gatewayApi, secretApi } from '@/api'
 import type {
   Affinity,
   ContainerDef,
   ContainerPort,
-  NodeSelectorTerm,
   PodSpec,
   PvcTemplate,
   Strategy,
@@ -32,8 +33,15 @@ import PortEditor from '@/components/workload/PortEditor.vue'
 import AffinityEditor from '@/components/workload/AffinityEditor.vue'
 import TolerationEditor from '@/components/workload/TolerationEditor.vue'
 import VolumeEditor from '@/components/workload/VolumeEditor.vue'
+import TlsCertificateMount from '@/components/workload/TlsCertificateMount.vue'
+import type { TlsMountChange } from '@/utils/tlsMount'
 import PvcTemplateEditor from '@/components/workload/PvcTemplateEditor.vue'
+import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
+import ContainerGpuEditor from '@/components/workload/ContainerGpuEditor.vue'
+import { useGpuOptions, useGpuPreview, workloadGpuKey } from '@/composables/useGpuPicker'
+import { gpuPayloadFor, gpuQuantityError, GPU_SPEC_LABEL, podGpuKeys, workloadGpuDemand } from '@/utils/workloadGpu'
+import { workloadForSubmit } from '@/utils/workloadSubmit'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { containsInCidr, expandCidrToIps, isIp } from '@/utils/ipUtil'
@@ -88,6 +96,20 @@ function defaultForm(): WorkloadDetail {
 }
 
 const form = reactive<WorkloadDetail>(defaultForm())
+const originalGpuKey = ref<string>()
+const gpuCatalog = useGpuOptions(state)
+const gpuKeys = computed(() => podGpuKeys(form.podTemplate))
+const hasGpu = computed(() => gpuKeys.value.length > 0)
+const gpuPayload = computed(() => gpuPayloadFor(form.podTemplate, gpuCatalog.options.value))
+const gpuDemand = computed(() => workloadGpuDemand(
+  gpuPayload.value.template, gpuCatalog.options.value.find(o => o.resourceKey === gpuKeys.value[0]),
+  form.kind, form.replicas, !!editing.value && gpuKeys.value[0] === originalGpuKey.value,
+))
+const gpuScheduling = useGpuPreview(gpuCatalog.scope, () => hasGpu.value ? gpuPayload.value.template : null)
+const directBindingError = computed(() => gpuScheduling.preview.value?.directBindingError)
+provide(workloadGpuKey, {
+  form, catalog: gpuCatalog, scheduling: gpuScheduling, demand: gpuDemand, error: computed(() => gpuPayload.value.error),
+})
 
 /** 保证 podTemplate 存在后取 spec（类型上 spec/containers 必在，编辑回填同样保证） */
 function ensureSpec(): PodSpec {
@@ -140,9 +162,8 @@ const pImage = computed<string>({ get: () => ensurePrimary().image ?? '', set: (
 const pWorkingDir = computed<string>({ get: () => ensurePrimary().workingDir ?? '', set: (v) => { ensurePrimary().workingDir = v || null } })
 const pPullPolicy = computed<string | undefined>({ get: () => ensurePrimary().imagePullPolicy ?? undefined, set: (v) => { ensurePrimary().imagePullPolicy = v } })
 const pPorts = computed<ContainerPort[] | undefined>({ get: () => ensurePrimary().ports ?? undefined, set: (v) => { ensurePrimary().ports = v } })
-/** command/args 多值：textarea 按行/逗号切分（与 ContainerEditor 同一做法） */
-const pCommandText = computed<string>({ get: () => ensurePrimary().command?.join('\n') ?? '', set: (t) => { ensurePrimary().command = t.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) } })
-const pArgsText = computed<string>({ get: () => ensurePrimary().args?.join('\n') ?? '', set: (t) => { ensurePrimary().args = t.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) } })
+const pCommand = computed({ get: () => ensurePrimary().command ?? [], set: (v: string[]) => { ensurePrimary().command = v } })
+const pArgs = computed({ get: () => ensurePrimary().args ?? [], set: (v: string[]) => { ensurePrimary().args = v } })
 
 /** C2 跨列表重名检测：把另一侧容器名传入各自 tab 组件 */
 const mainNames = computed<string[]>(() => (form.podTemplate?.spec.containers ?? []).map((c) => c.name))
@@ -554,10 +575,33 @@ const volumeClaimTemplates = computed<PvcTemplate[] | undefined>({
 })
 
 // ---------- volumeNames：spec.volumes ∪ STS volumeClaimTemplates（模板名同样可被容器按名挂载） ----------
+const claimTemplateNames = computed(() => form.kind === 'statefulset'
+  ? (form.volumeClaimTemplates ?? []).map(t => t.name) : [])
 const volumeNames = computed(() => [
   ...(form.podTemplate?.spec.volumes ?? []).map((v) => v.name),
-  ...(form.kind === 'statefulset' ? (form.volumeClaimTemplates ?? []).map((t) => t.name) : []),
+  ...claimTemplateNames.value,
 ])
+
+const tlsContainers = computed(() => {
+  const spec = form.podTemplate?.spec
+  return [
+    ...(spec?.containers ?? []).map((container, i) => ({
+      container, label: (i ? '容器 ' + (i + 1) : '主容器') + (container.name ? ' · ' + container.name : ''),
+    })),
+    ...(spec?.initContainers ?? []).map((container, i) => ({
+      container, label: '初始化容器 ' + (i + 1) + (container.name ? ' · ' + container.name : ''),
+    })),
+  ]
+})
+const tlsTargets = computed(() => tlsContainers.value.map(t => ({ label: t.label, mounts: t.container.volumeMounts })))
+
+function addTlsMount({ index, volume, mount }: TlsMountChange): void {
+  const target = tlsContainers.value[index]
+  if (!target || !ready.value) return
+  if (volume) volumes.value = [...(volumes.value ?? []), volume]
+  target.container.volumeMounts = [...(target.container.volumeMounts ?? []), mount]
+  ElMessage.success('挂载已添加到' + target.label + '，请保存工作负载')
+}
 
 // ---------- kind 切换：清掉各 kind 专属字段，避免提交不一致 body ----------
 watch(
@@ -604,7 +648,10 @@ function normalizeEmpty(v: unknown): unknown {
 }
 
 function applyDetail(d: WorkloadDetail): void {
+  originalGpuKey.value = d.readyReplicas ? podGpuKeys(d.podTemplate)[0] : undefined
   Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
+  // 规格标签由容器的整卡资源派生，清除或删除最后一个用卡容器时也要同步移除。
+  if (form.podTemplate?.labels) delete form.podTemplate.labels[GPU_SPEC_LABEL]
   if (editing.value) {
     originalMesh.dataplane = form.labels?.[LABEL_DATAPLANE_MODE] ?? ''
     originalMesh.waypoint = form.labels?.[LABEL_USE_WAYPOINT] ?? ''
@@ -659,82 +706,14 @@ const formVisible = computed(() => !editing.value || detailState.value === 'load
 // ---------- 提交：本地校验 → 归一化 → 组装 body ----------
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 
-/** NodeSelectorTerm 是否有实际内容（空 term 在 OR 语义下匹配所有节点，会令整个 required 失效） */
-function termHasContent(t: NodeSelectorTerm): boolean {
-  return (t.matchExpressions?.length ?? 0) > 0 || (t.matchFields?.length ?? 0) > 0
-}
-
-/** 提交前归一化：imagePullPolicy '' → null；无 handler（httpGet/tcpSocket/exec）的 probe 壳 → null（A2 兜底）；affinity 剔除空 term（空 nodeSelectorTerm 序列化为 {}，OR 语义下静默废掉整个 required） */
-function normalizeForSubmit(): void {
-  // STS：空壳的保留策略 / ordinals 归一化为 null（避免提交 {} 被 SSA 建出空对象）
-  const pol = form.persistentVolumeClaimRetentionPolicy
-  if (pol && !pol.whenDeleted && !pol.whenScaled) form.persistentVolumeClaimRetentionPolicy = null
-  if (form.ordinals && form.ordinals.start == null) form.ordinals = null
-
-  // 固定 IP：trim 去空；门控不满足（daemonset/多副本）强制置 null，防旧值随行提交
-  const pt0 = form.podTemplate
-  if (pt0?.staticIps) {
-    const kept = pt0.staticIps.map((s) => s.trim()).filter(Boolean)
-    pt0.staticIps = staticIpAllowed.value && kept.length > 0 ? kept : null
-  }
-
-  const spec = form.podTemplate?.spec
-  if (!spec) return
-
-  // 镜像拉取凭据：空名行剔除；全空 → null。不剔的话会提交 {name:""}，K8s 直接拒（"name required"）
-  if (spec.imagePullSecrets) {
-    const kept = spec.imagePullSecrets
-      .map((s) => ({ name: (s.name ?? '').trim() }))
-      .filter((s) => s.name)
-    spec.imagePullSecrets = kept.length > 0 ? kept : null
-  }
-
-  for (const c of [...spec.containers, ...(spec.initContainers ?? [])]) {
-    if (c.imagePullPolicy === '') c.imagePullPolicy = null
-    for (const k of ['livenessProbe', 'readinessProbe', 'startupProbe'] as const) {
-      const p = c[k]
-      if (p && !p.httpGet && !p.tcpSocket && !p.exec) c[k] = null
-    }
-    // 端口默认补的一行可能没填 containerPort → 剔除空端口，全空则置 null（避免提交 {containerPort:null}）
-    if (c.ports && c.ports.length > 0) {
-      const kept = c.ports.filter((p) => p.containerPort != null)
-      c.ports = kept.length > 0 ? kept : null
-    }
-  }
-  const aff = spec.affinity
-  if (!aff) return
-  const na = aff.nodeAffinity
-  if (na) {
-    if (na.required) {
-      const kept = na.required.nodeSelectorTerms.filter(termHasContent)
-      na.required = kept.length > 0 ? { nodeSelectorTerms: kept } : null
-    }
-    if (na.preferred) {
-      const keptPref = na.preferred.filter((p) => termHasContent(p.preference))
-      na.preferred = keptPref.length > 0 ? keptPref : null
-    }
-    if (!na.required && !na.preferred) aff.nodeAffinity = null
-  }
-  const pa = aff.podAntiAffinity
-  if (pa) {
-    if (pa.required && pa.required.length === 0) pa.required = null
-    if (pa.preferred && pa.preferred.length === 0) pa.preferred = null
-    if (!pa.required && !pa.preferred) aff.podAntiAffinity = null
-  }
-  const pf = aff.podAffinity
-  if (pf) {
-    if (pf.required && pf.required.length === 0) pf.required = null
-    if (pf.preferred && pf.preferred.length === 0) pf.preferred = null
-    if (!pf.required && !pf.preferred) aff.podAffinity = null
-  }
-  if (!aff.nodeAffinity && !aff.podAffinity && !aff.podAntiAffinity) spec.affinity = null
-}
-
+const submitFailure = ref('')
+watch(() => [state.clusterId, state.tenantId, state.namespace, form.name, form.kind], () => { submitFailure.value = '' })
 const saving = ref(false)
 
 async function submit(): Promise<void> {
   if (!ready.value || saving.value) return
 
+  submitFailure.value = ''
   // 1) name RFC1123
   const name = form.name.trim()
   if (!name || !RFC1123_RE.test(name)) {
@@ -786,6 +765,18 @@ async function submit(): Promise<void> {
     }
   }
 
+  for (const c of [...mains, ...inits]) {
+    const error = gpuQuantityError(c.resources, gpuKeys.value[0])
+    if (error) { ElMessage.warning('容器「' + (c.name || '未命名') + '」' + error); return }
+  }
+  if (hasGpu.value) {
+    if (gpuPayload.value.error) { ElMessage.warning(gpuPayload.value.error); return }
+    if (gpuDemand.value?.error) { ElMessage.error(gpuDemand.value.error); return }
+    if (spec?.nodeName?.trim()) {
+      ElMessage.warning(directBindingError.value || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。')
+      return
+    }
+  }
   // 6) B4：requests ≤ limits（主容器 + init 容器 tab 列表 → ResourcesEditor.isValid）
   if (!(mainTabsRef.value?.isValid() ?? true) || !(initTabsRef.value?.isValid() ?? true)) {
     ElMessage.warning('资源 requests 不能大于 limits')
@@ -801,13 +792,13 @@ async function submit(): Promise<void> {
     }
   }
 
-  normalizeForSubmit()
-  const body: WorkloadDetail = { ...form, namespace: state.namespace!, kind: form.kind }
-  if (body.kind === 'daemonset') body.replicas = null
+  const body = workloadForSubmit({
+    ...form, namespace: state.namespace!, podTemplate: gpuPayload.value.template,
+  }, staticIpAllowed.value)
 
   saving.value = true
+  const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
   try {
-    const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
     if (editing.value) {
       await workloadApi.update(editing.value, ctx2, body)
       ElMessage.success('保存成功')
@@ -816,8 +807,9 @@ async function submit(): Promise<void> {
       ElMessage.success('创建成功')
     }
     router.push('/resources/workloads')
-  } catch {
-    /* 拦截器已提示 */
+  } catch (e) {
+    if (ctx2.clusterId === state.clusterId && ctx2.tenantId === state.tenantId && body.namespace === state.namespace
+        && name === form.name.trim()) submitFailure.value = admissionError(e)
   } finally {
     saving.value = false
   }
@@ -941,21 +933,18 @@ const contextDesc = computed(() => {
 
 
                   <!-- #6 端口在镜像和命令中间 -->
-                  <el-form-item required>
-                    <template #label>端口 <FieldHelp tip="容器监听的端口，供 Service / 探针按名或按号引用。" /></template>
+                  <el-form-item>
+                    <template #label>端口 <FieldHelp tip="选填。需要声明容器监听端口时添加，供 Service 或探针引用。" /></template>
                     <PortEditor v-model="pPorts" />
                   </el-form-item>
-                  <!-- #4 命令在镜像下；参数与命令同行、在命令左侧 -->
-                  <div class="field-pair">
-                    <el-form-item>
-                      <template #label>Command <FieldHelp tip="覆盖镜像默认的启动命令，每行一个或用逗号分隔。" /></template>
-                      <el-input v-model="pCommandText" type="textarea" :rows="2" placeholder="每行一个（或逗号分隔）" style="width: 360px" />
-                    </el-form-item>
-                    <el-form-item label-width="60px">
-                      <template #label>Args <FieldHelp tip="传给启动命令的参数，每行一个或用逗号分隔。" /></template>
-                      <el-input v-model="pArgsText" type="textarea" :rows="2" placeholder="每行一个（或逗号分隔）" style="width: 360px" />
-                    </el-form-item>
-                  </div>
+                  <el-form-item>
+                    <template #label>Command <FieldHelp tip="覆盖镜像默认的启动命令。可执行文件和选项分别添加，例如 /bin/bash 和 -ec。" /></template>
+                    <StringListEditor v-model="pCommand" placeholder="如 /bin/bash 或 -ec" style="width: min(680px, 100%)" />
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>Args <FieldHelp tip="传给启动命令的参数。使用 shell 的 -c 选项时，整段脚本放在同一项中。" /></template>
+                    <StringListEditor v-model="pArgs" placeholder="单个参数或完整的多行脚本" style="width: min(680px, 100%)" />
+                  </el-form-item>
                   <!-- #7 工作目录在命令 / 参数下面 -->
                   <el-form-item>
                     <template #label>工作目录 <FieldHelp tip="workingDir：容器内进程的工作目录（可选）。" /></template>
@@ -968,6 +957,10 @@ const contextDesc = computed(() => {
                 <el-form-item v-if="form.kind !== 'daemonset'">
                   <template #label>副本 <FieldHelp tip="期望的副本数量。DaemonSet 由节点数决定，不设置此项。" /></template>
                   <el-input-number v-model="replicas" :min="0" :max="64" controls-position="right" />
+                </el-form-item>
+                <el-form-item>
+                  <template #label>主容器 GPU <FieldHelp tip="与「Pod 容器」中第一个容器的 GPU 设置同步。其他容器请在各自的「资源」中设置。" /></template>
+                  <ContainerGpuEditor :container="ensurePrimary()" />
                 </el-form-item>
                 <el-form-item v-if="hasCalico">
                   <template #label>固定 IP<FieldHelp tip="从本命名空间绑定地址池（未绑定则 Calico 默认池）的保留 IP 中为 Pod 指定固定 IP（Calico ipAddrs 注解，支持 IPv4/IPv6 双栈）。仅单副本（replicas=1）的 Deployment/StatefulSet 支持；IPv6 候选仅双栈集群（IPV4_AND_IPV6）提供。请先在「保留 IP」页保留目标 IP。" /></template>
@@ -1109,7 +1102,7 @@ const contextDesc = computed(() => {
           <div v-show="activeModule === 'strategy'" class="module-block">
             <el-card shadow="never" class="sec-card">
               <template #header><span class="sec-title">更新策略</span></template>
-              <StrategyEditor v-model="strategy" :kind="form.kind" />
+              <StrategyEditor v-model="strategy" :kind="form.kind" :has-gpu="hasGpu" :replicas="form.replicas" />
             </el-card>
           </div>
 
@@ -1126,7 +1119,8 @@ const contextDesc = computed(() => {
                   >
                     <el-option v-for="n in nodeCatalog.nodeNames" :key="n" :label="n" :value="n" />
                   </el-select>
-                  <div v-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
+                  <div v-if="nodeName && hasGpu" class="form-tip warn">{{ directBindingError || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。' }}</div>
+                  <div v-else-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
                 </el-form-item>
                 <el-form-item>
                   <template #label>节点选择器（nodeSelector） <FieldHelp tip="按节点标签筛选可调度节点（所有键值须全部匹配）。键 / 值可从集群现有节点标签中选择，也可自行输入。" /></template>
@@ -1147,7 +1141,13 @@ const contextDesc = computed(() => {
           <!-- 模块⑤：存储（volumes 全 kind；pvc 模板仅 statefulset） -->
           <div v-show="activeModule === 'storage'" class="module-block">
             <el-card shadow="never" class="sec-card">
-              <template #header><span class="sec-title">卷 volumes <FieldHelp tip="Pod 级卷定义，供容器按名挂载（emptyDir / configMap / secret / PVC 等）。" /></span></template>
+              <template #header>
+                <div class="sec-head">
+                  <span class="sec-title">卷 volumes <FieldHelp tip="Pod 级卷定义，供容器按名挂载（emptyDir / configMap / secret / PVC 等）。" /></span>
+                  <TlsCertificateMount :context="state" :targets="tlsTargets" :volumes="volumes"
+                                       :reserved-names="claimTemplateNames" :disabled="!ready" @apply="addTlsMount" />
+                </div>
+              </template>
               <VolumeEditor v-model="volumes" />
             </el-card>
             <el-card v-if="form.kind === 'statefulset'" shadow="never" class="sec-card">
@@ -1167,10 +1167,16 @@ const contextDesc = computed(() => {
             </el-card>
           </div>
 
+          <AdmissionFailure :scope="state" :message="submitFailure" :context="'提交工作负载 · ' + form.name" />
           <!-- 操作 -->
           <div class="form-actions">
+            <div v-if="gpuDemand" class="gpu-total" aria-live="polite"
+                 :class="{ 'over-limit': gpuDemand.error, 'low-balance': gpuDemand.warning }">
+              GPU · {{ gpuDemand.summary }}
+              <span v-if="gpuDemand.error || gpuDemand.warning"> · {{ gpuDemand.error || gpuDemand.warning }}</span>
+            </div>
             <el-button @click="goBack">取消 / 返回</el-button>
-            <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+            <el-button type="primary" :loading="saving" :disabled="!!gpuDemand?.error" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           </div>
         </div>
 
@@ -1228,12 +1234,6 @@ const contextDesc = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-/* 一行内多字段：按内容宽度顺位排列（不平分整行） */
-.field-pair {
-  display: flex;
-  gap: 5rem;
-  align-items: flex-start;
 }
 /* PVC 保留策略：whenDeleted / whenScaled 各带 label + 下拉 */
 .retention-row {
@@ -1397,8 +1397,18 @@ const contextDesc = computed(() => {
 .add-row-btn {
   width: auto;
 }
+.gpu-total {
+  flex: 1 1 320px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+.gpu-total.over-limit { color: var(--el-color-danger); }
+.gpu-total.low-balance { color: var(--el-color-warning-dark-2); }
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 4px 0 16px;

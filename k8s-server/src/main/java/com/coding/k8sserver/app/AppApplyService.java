@@ -6,6 +6,7 @@ import com.coding.common.models.app.AppApplyRequestDTO;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
@@ -28,10 +29,15 @@ public class AppApplyService {
     public static final String REPLICAS_HANDOVER_MANAGER = "platform-app-replicas-handover";
     private static final Set<String> SCALABLE_KINDS = Set.of("Deployment", "StatefulSet");
 
+    private final AppGpuRelease gpu;
+    private final TenantSchedulingGuard scheduling;
     private final ManifestApplier manifests;
     private final KubernetesClientFactory clients;
 
-    public AppApplyService(ManifestApplier manifests, KubernetesClientFactory clients) {
+    public AppApplyService(ManifestApplier manifests, KubernetesClientFactory clients, AppGpuRelease gpu,
+                            TenantSchedulingGuard scheduling) {
+        this.gpu = gpu;
+        this.scheduling = scheduling;
         this.manifests = manifests;
         this.clients = clients;
     }
@@ -43,6 +49,15 @@ public class AppApplyService {
         }
         String kubeconfig = kubeconfig(req.getClusterId());
         // 渲染阶段已强制每个对象声明目标命名空间（AppRenderService），这里不需要默认命名空间
+        // 恢复发布可能使用策略变更前渲染的清单，交接副本所有权和写入前必须重新检查。
+        scheduling.validateManifest(req.getClusterId(), manifest);
+        if (manifest.contains(com.coding.k8score.operations.core.GpuQuotaRules.SPEC_LABEL)) {
+            try {
+                gpu.check(req.getClusterId(), manifest, null);
+            } catch (IllegalArgumentException e) {
+                throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+            }
+        }
         handOverReplicas(kubeconfig, manifest);
         HelmResult r = manifests.applyServerSide(kubeconfig, manifest, null);
         if (!r.ok()) {

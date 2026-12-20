@@ -25,7 +25,9 @@ import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
@@ -40,7 +42,7 @@ import java.util.TreeMap;
  * list 返回三种 kind 合并结果；get/delete/yaml 按名跨 kind 查找（deployment → statefulset → daemonset）。
  */
 @Slf4j
-@RequiredArgsConstructor
+@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
 
     public final static String apiVersion = "apps/v1";
@@ -48,6 +50,42 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final KubernetesClient client;
 
     private final WorkloadConverter converter;
+    private final Consumer<PodSpec> enforceScheduling;
+    private final Consumer<PodSpec> validateScale;
+    private final BiConsumer<HasMetadata, HasMetadata> validateUpdate;
+
+    public WorkloadOperations(KubernetesClient client, WorkloadConverter converter) {
+        this(client, converter, spec -> {}, spec -> {}, (old, next) -> {});
+    }
+
+    /** 每次请求绑定已授权集群的策略，不在共享 client 上存放租户上下文。 */
+    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp) {
+        return withSchedulingGuards(enforce, onScaleUp, validateUpdate);
+    }
+
+    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp,
+                                                    BiConsumer<HasMetadata, HasMetadata> onUpdate) {
+        return new WorkloadOperations(client, converter, enforce, onScaleUp, onUpdate);
+    }
+
+    private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
+        enforceTemplate(updated);
+        validateUpdate.accept(existing, updated);
+        return updated;
+    }
+
+    /** 必须在 converter 和历史模板替换之后执行，确保写回的是带有调度限制的最终 Pod 模板。 */
+    private <T extends HasMetadata> T enforceTemplate(T workload) {
+        enforceScheduling.accept(podSpecOf(workload));
+        return workload;
+    }
+
+    /** 仅扩容可能新增副本。旧模板不合规时仍允许用户缩容或停机。 */
+    private void checkScaleUp(HasMetadata live, Integer replicas, int requested) {
+        if (requested > 0 && (replicas == null || requested > replicas)) {
+            validateScale.accept(podSpecOf(live));
+        }
+    }
 
     @Override
     public String apiVersion() {
@@ -106,11 +144,22 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
         Resolved resolved = resolve(namespace, name);
-        return switch (resolved.kind()) {
+        WorkloadDTO result = switch (resolved.kind()) {
             case WorkloadConverter.KIND_DEPLOYMENT -> converter.revert((Deployment) resolved.object());
             case WorkloadConverter.KIND_STATEFULSET -> converter.revert((StatefulSet) resolved.object());
             default -> converter.revert((DaemonSet) resolved.object());
         };
+        if (!(resolved.object() instanceof DaemonSet)) {
+            try {
+                validateScale.accept(podSpecOf(resolved.object()));
+            } catch (CloudPlatformException denied) {
+                result.setScaleUpBlockedReason(denied.getMessage());
+            } catch (io.fabric8.kubernetes.client.KubernetesClientException unavailable) {
+                // 详情仍可读。真正扩容时必须重新校验，无法核实时由写入口拒绝。
+                result.setScaleUpBlockedReason("暂时无法核对节点角色，请刷新或检查集群连接");
+            }
+        }
+        return result;
     }
 
     @Override
@@ -125,7 +174,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 }
                 Deployment created = client.apps().deployments()
                         .inNamespace(namespace)
-                        .resource(converter.convertDeployment(workload))
+                        .resource(enforceTemplate(converter.convertDeployment(workload)))
                         .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
                 return converter.revert(created);
             }
@@ -135,7 +184,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 }
                 StatefulSet created = client.apps().statefulSets()
                         .inNamespace(namespace)
-                        .resource(converter.convertStatefulSet(workload))
+                        .resource(enforceTemplate(converter.convertStatefulSet(workload)))
                         .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
                 return converter.revert(created);
             }
@@ -145,7 +194,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 }
                 DaemonSet created = client.apps().daemonSets()
                         .inNamespace(namespace)
-                        .resource(converter.convertDaemonSet(workload))
+                        .resource(enforceTemplate(converter.convertDaemonSet(workload)))
                         .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
                 return converter.revert(created);
             }
@@ -175,7 +224,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
-                return converter.revert(client.apps().deployments().inNamespace(namespace).resource(updated).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().deployments().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             case WorkloadConverter.KIND_STATEFULSET -> {
                 StatefulSet existing = client.apps().statefulSets().inNamespace(namespace).withName(name).get();
@@ -194,7 +243,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existing.getSpec() != null && StringUtils.hasText(existing.getSpec().getServiceName())) {
                     updated.getSpec().setServiceName(existing.getSpec().getServiceName());
                 }
-                return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(updated).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             default -> {
                 DaemonSet existing = client.apps().daemonSets().inNamespace(namespace).withName(name).get();
@@ -209,7 +258,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
-                return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(updated).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
         }
     }
@@ -226,6 +275,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             var live = resource.get();
             if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             checkOwner.accept(converter.revert(live));
+            checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
         }
         if (WorkloadConverter.KIND_STATEFULSET.equals(request.getKind())) {
@@ -233,6 +283,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             var live = resource.get();
             if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             checkOwner.accept(converter.revert(live));
+            checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
         }
         throw new CloudPlatformException(EnumResponseType.ERROR, "此类型不支持调节副本数");
@@ -277,13 +328,14 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     public WorkloadDTO updateImage(String namespace, String name, String containerName, String image) {
         Resolved resolved = resolve(namespace, name);
+        var previous = Serialization.clone(resolved.object());
         PodSpec spec = podSpecOf(resolved.object());
         if (!setContainerImage(spec, containerName, image)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "工作负载「" + name + "」下没有名为「" + containerName + "」的容器"
                             + "（initContainers 的镜像请在编辑器里改）");
         }
-        return applyAndRevert(resolved);
+        return applyAndRevert(resolved, previous);
     }
 
     /**
@@ -331,8 +383,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     "工作负载「" + name + "」没有版本 " + revision + " 的历史记录"
                             + "（可能已被控制器回收，或被清理策略删除）");
         }
+        var previous = Serialization.clone(resolved.object());
         setTemplate(resolved.object(), target);
-        return applyAndRevert(resolved);
+        return applyAndRevert(resolved, previous);
     }
 
     /** 本命名空间全部 ReplicaSet（Deployment 版本历史用；归属过滤在纯函数里） */
@@ -355,6 +408,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     static List<WorkloadRevisionDTO> deploymentRevisions(List<ReplicaSet> rsList, String deploymentName, String currentRevision) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
+        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
         for (ReplicaSet rs : rsList) {
             if (!ownedBy(rs, WorkloadConverter.KIND_DEPLOYMENT, deploymentName)) {
                 continue;
@@ -363,11 +417,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             if (rev == null) {
                 continue;
             }
+            PodTemplateSpec tpl = templateOf(rs);
+            templates.put(rev, tpl);
             byRevision.put(rev, revision(rev, rs.getMetadata().getName(), rs.getMetadata().getCreationTimestamp(),
-                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), templateOf(rs),
+                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), tpl,
                     String.valueOf(rev).equals(currentRevision)));
         }
-        return newestFirst(byRevision);
+        return newestFirst(byRevision, templates);
     }
 
     /**
@@ -377,17 +433,19 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     static List<WorkloadRevisionDTO> workloadRevisions(List<ControllerRevision> revisions, String workloadName,
                                                        PodTemplateSpec liveTemplate) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
+        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
         for (ControllerRevision cr : revisions) {
             String kind = ownerKindOf(cr, workloadName);
             if (kind == null || cr.getRevision() == null) {
                 continue;
             }
             PodTemplateSpec tpl = templateFromData(cr, kind);
+            templates.put(cr.getRevision(), tpl);
             byRevision.put(cr.getRevision(), revision(cr.getRevision(), cr.getMetadata().getName(),
                     cr.getMetadata().getCreationTimestamp(), annotationOf(cr, CHANGE_CAUSE_ANNOTATION), tpl,
                     tpl != null && tpl.equals(liveTemplate)));
         }
-        return newestFirst(byRevision);
+        return newestFirst(byRevision, templates);
     }
 
     /** 目标版本的 pod 模板（Deployment 路）：版本不存在返回 null。返回的是副本，调用方可直接写回 */
@@ -526,9 +584,41 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return dto;
     }
 
-    /** 新→旧（对话框默认显示最近的在最上面） */
-    private static List<WorkloadRevisionDTO> newestFirst(NavigableMap<Long, WorkloadRevisionDTO> byRevision) {
+    // 只返回差异类别，不能把命令、脚本或环境变量的内容带到历史列表。
+    private static List<WorkloadRevisionDTO> newestFirst(NavigableMap<Long, WorkloadRevisionDTO> byRevision,
+                                                          Map<Long, PodTemplateSpec> templates) {
+        byRevision.forEach((rev, item) -> {
+            if (StringUtils.hasText(item.getChangeCause())) return;
+            Long prior = byRevision.lowerKey(rev);
+            if (prior == null) return;
+            var a = templates.get(prior);
+            var b = templates.get(rev);
+            if (a == null || b == null || a.getSpec() == null || b.getSpec() == null) return;
+            List<String> changes = new ArrayList<>();
+            var previous = containerFields(a, Container::getImage);
+            var current = containerFields(b, Container::getImage);
+            if (!previous.keySet().equals(current.keySet())) {
+                item.setChangeCause("相比 #" + prior + " 变更了容器列表");
+                return;
+            }
+            if (!previous.equals(current)) changes.add("镜像");
+            if (!containerFields(a, Container::getCommand).equals(containerFields(b, Container::getCommand))) changes.add("启动命令");
+            if (!containerFields(a, Container::getArgs).equals(containerFields(b, Container::getArgs))) changes.add("启动参数");
+            if (!containerFields(a, Container::getResources).equals(containerFields(b, Container::getResources))) changes.add("资源配置");
+            if (!changes.isEmpty()) item.setChangeCause("相比 #" + prior + " 变更了" + String.join("、", changes));
+        });
         return new ArrayList<>(byRevision.descendingMap().values());
+    }
+
+    private static Map<String, Object> containerFields(PodTemplateSpec template,
+                                                        java.util.function.Function<Container, ?> read) {
+        Map<String, Object> result = new java.util.HashMap<>();
+        var spec = template.getSpec();
+        if (spec.getInitContainers() != null)
+            spec.getInitContainers().forEach(c -> result.put("init/" + c.getName(), read.apply(c)));
+        if (spec.getContainers() != null)
+            spec.getContainers().forEach(c -> result.put(c.getName(), read.apply(c)));
+        return result;
     }
 
     /** pod 模板：工作负载三种 kind 与 ReplicaSet 都有 {@code spec.template}（RS 的模板 = 那一版的历史内容） */
@@ -565,7 +655,8 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      * 整体提交与线上值的差异就只有我们改的那一处。
      * <p>status 属于服务端/其它控制器，清掉再提交（避免把读到的旧状态当成我们的声明写回去）。
      */
-    private WorkloadDTO applyAndRevert(Resolved resolved) {
+    private WorkloadDTO applyAndRevert(Resolved resolved, HasMetadata previous) {
+        checkedUpdate(previous, resolved.object());
         ObjectMeta meta = metaOf(resolved.object());
         meta.setManagedFields(null);
         // resourceVersion/generation 是服务端与其它控制器的字段：带上 resourceVersion 会让这次 SSA 变成

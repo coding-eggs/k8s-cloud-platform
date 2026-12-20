@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeDrainResultDTO;
 import com.coding.common.models.k8s.dto.NodeEventDTO;
@@ -52,6 +53,18 @@ public class CoreV1NodeOperations {
     }
 
     public List<NodeDTO> list(String labelSelector, String fieldSelector) {
+        var nodes = readNodes(labelSelector, fieldSelector);
+        DraInventory.populate(client, nodes);
+        return nodes;
+    }
+
+    public GpuDeviceClass.Inventory gpuInventory() {
+        var nodes = readNodes(null, null);
+        boolean complete = DraInventory.populate(client, nodes);
+        return GpuDeviceClassOperations.inventory(client, nodes, complete);
+    }
+
+    private List<NodeDTO> readNodes(String labelSelector, String fieldSelector) {
         ListOptions o = new ListOptions();
         if (StringUtils.hasText(labelSelector)) {
             o.setLabelSelector(labelSelector);
@@ -59,12 +72,19 @@ public class CoreV1NodeOperations {
         if (StringUtils.hasText(fieldSelector)) {
             o.setFieldSelector(fieldSelector);
         }
-        return client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        var nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        NfdGpuDiscovery.complete(client, nodes);
+        return nodes;
     }
 
     public NodeDTO get(String name) {
         requireName(name);
-        return converter.revert(client.nodes().withName(name).get());
+        var node = converter.revert(client.nodes().withName(name).get());
+        if (node != null) {
+            NfdGpuDiscovery.complete(client, List.of(node));
+            DraInventory.populateDetail(client, node);
+        }
+        return node;
     }
 
     /**
@@ -238,12 +258,17 @@ public class CoreV1NodeOperations {
 
     /** 集群级 pod 列表按 nodeName 聚合：count + cpu/mem requests 之和。 */
     public List<NodePodStatDTO> listPodStats() {
-        return aggregate(client.pods().inAnyNamespace().list().getItems());
+        var pods = client.pods().inAnyNamespace().list().getItems();
+        var stats = aggregate(pods);
+        GpuPodInventory.observeOperands(client, pods, stats);
+        return stats;
     }
 
     /** 包内可见，便于单测：按 nodeName 聚合 count + cpu/mem requests（不依赖 client）。 */
     List<NodePodStatDTO> aggregate(List<Pod> pods) {
         // [count, cpuMilli, memBytes, cpuLimitMilli, memLimitBytes, running, pending, succeeded]
+        Map<String, Map<String, Set<String>>> bindings = new LinkedHashMap<>();
+        Map<String, Map<String, Long>> devices = new LinkedHashMap<>();
         Map<String, long[]> byNode = new ConcurrentHashMap<>();
         for (Pod pod : pods) {
             if (pod.getSpec() == null || !StringUtils.hasText(pod.getSpec().getNodeName())) {
@@ -254,6 +279,13 @@ public class CoreV1NodeOperations {
             acc[0]++;
             String reason = ClusterAggregationOperations.abnormalReason(pod);
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
+            if (!"Succeeded".equals(phase) && !"Failed".equals(phase)) {
+                var requests = GpuPodInventory.requests(pod);
+                if (!requests.isEmpty()) GpuPodInventory.bindings(pod,
+                        bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
+                var totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
+                requests.forEach((key, count) -> totals.merge(key, count, Long::sum));
+            }
             if ("Pending".equals(reason)) {
                 acc[6]++;
             } else if (reason == null && "Running".equals(phase)) {
@@ -282,6 +314,8 @@ public class CoreV1NodeOperations {
         byNode.forEach((node, a) -> {
             NodePodStatDTO s = new NodePodStatDTO();
             s.setNodeName(node);
+            s.setDeviceRequests(devices.getOrDefault(node, Map.of()));
+            s.setDeviceContainers(bindings.get(node));
             s.setPodCount(a[0]);
             s.setCpuRequestMillicores(a[1]);
             s.setMemRequestBytes(a[2]);

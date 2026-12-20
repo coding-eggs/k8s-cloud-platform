@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { watch } from 'vue'
 import type { ExecAction, HttpGetAction, Lifecycle, LifecycleHandler, SleepAction } from '@/types/workload'
+import StringListEditor from '@/components/StringListEditor.vue'
 import FieldHelp from './FieldHelp.vue'
 
 type LifeAction = 'none' | 'exec' | 'httpGet' | 'sleep'
 type Slot = 'postStart' | 'preStop'
 
 /** 动作类型 / 子字段说明（FieldHelp） */
-const T_EXEC = '在容器内执行命令，每行一个或用逗号分隔；退出码为 0 视为执行成功。'
+const T_EXEC = '在容器内执行命令，可执行文件与各参数分别添加。退出码为 0 视为执行成功。'
 const T_HTTPGET = '向容器发起 HTTP GET 请求，返回 2xx/3xx 状态码视为成功。'
 const T_SLEEP = '休眠指定秒数后继续（常用于 preStop 优雅下线前等待）。'
 const T_SCHEME = '请求使用的协议：HTTP（明文，默认）或 HTTPS（加密）。'
@@ -68,13 +69,7 @@ function setAction(slot: Slot, a: LifeAction): void {
   commit(next)
 }
 
-/** exec command：textarea 按行/逗号切分 → string[] */
-function cmdText(slot: Slot): string {
-  return model.value?.[slot]?.exec?.command.join('\n') ?? ''
-}
-
-function setCmd(slot: Slot, text: string): void {
-  const command = text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean)
+function setCmd(slot: Slot, command: string[]): void {
   const next: Lifecycle = { ...(model.value ?? {}) }
   next[slot] = { exec: { command }, httpGet: null, sleep: null }
   commit(next)
@@ -105,7 +100,8 @@ function setHttpPort(slot: Slot, v: number | null | undefined): void {
       <div v-if="model?.postStart?.exec" class="life-fields">
         <div class="sub-field">
           <span class="sub-label">命令 <FieldHelp :tip="T_EXEC" /></span>
-          <el-input :model-value="cmdText('postStart')" type="textarea" :rows="2" placeholder="命令，每行一个（或逗号分隔）" style="width: 360px; max-width: 100%" @update:model-value="(t: string) => setCmd('postStart', t)" />
+          <StringListEditor :model-value="model?.postStart?.exec?.command ?? []" placeholder="命令或单个参数"
+                            style="width: min(680px, 100%)" @update:model-value="setCmd('postStart', $event)" />
         </div>
       </div>
       <div v-else-if="model?.postStart?.httpGet" class="life-fields">
@@ -146,7 +142,8 @@ function setHttpPort(slot: Slot, v: number | null | undefined): void {
       <div v-if="model?.preStop?.exec" class="life-fields">
         <div class="sub-field">
           <span class="sub-label">命令 <FieldHelp :tip="T_EXEC" /></span>
-          <el-input :model-value="cmdText('preStop')" type="textarea" :rows="2" placeholder="命令，每行一个（或逗号分隔）" style="width: 360px; max-width: 100%" @update:model-value="(t: string) => setCmd('preStop', t)" />
+          <StringListEditor :model-value="model?.preStop?.exec?.command ?? []" placeholder="命令或单个参数"
+                            style="width: min(680px, 100%)" @update:model-value="setCmd('preStop', $event)" />
         </div>
       </div>
       <div v-else-if="model?.preStop?.httpGet" class="life-fields">

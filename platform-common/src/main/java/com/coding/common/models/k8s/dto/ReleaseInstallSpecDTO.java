@@ -32,6 +32,11 @@ public class ReleaseInstallSpecDTO {
     private String imageRegistryHost;
     private String imageRegistryProject;
 
+    /** 仅用于 tigera-operator 的安装后配置，不属于 Helm values。升级未明确修改时为空。 */
+    private Boolean calicoHostEndpointAutoCreate;
+    /** 修改已安装集群的开关时，携带表单读取的 KubeControllersConfiguration 版本。 */
+    private String calicoHostEndpointResourceVersion;
+
     /** {@link #applyMode} 的取值：渲染结果直接落盘，不建 Helm release */
     public static final String APPLY_SERVER_SIDE = "SERVER_SIDE_APPLY";
 }

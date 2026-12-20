@@ -24,8 +24,8 @@ import java.util.stream.Stream;
  * 内置 chart 的镜像清单：遍历 {@code charts/**\/chart/values.yaml}，把每个镜像与它在平台 Harbor 的
  * 对应地址一起列出来。
  *
- * <p>与 {@link ChartImageOverlay} 共用同一套识别口径（{@link ImageCatalog}），所以「清单里列的」
- * 就是「会被改写的」。harbor 组件本身排除（永远官方）。
+ * <p>普通组件与 {@link ChartImageOverlay} 共用 {@link ImageCatalog}。GPU Operator 使用与同步脚本
+ * 共用的精确镜像清单，包含按节点操作系统选择的驱动标签。Harbor 组件自身排除。
  */
 @Component
 public class ChartImageCatalogService {
@@ -38,6 +38,26 @@ public class ChartImageCatalogService {
         this.charts = charts;
     }
 
+    private static Set<String> upstreamImages(Path file, String chart) throws IOException {
+        if (chart.startsWith("components/gpu-operator/")) {
+            // GPUCluster 的 repository 是前缀，driver.version 还会在运行时追加 OS。
+            // 整卡清单已包含随附 NFD 的完整版本，避免对子 chart 再列一次无标签仓库。
+            if (!chart.endsWith("/chart/values.yaml")) return Set.of();
+            Path manifest = file.getParent().resolveSibling("harbor-images.json");
+            var groups = YAML.readValue(Files.readString(manifest),
+                    new TypeReference<Map<String, Map<String, String>>>() { });
+            Set<String> images = new LinkedHashSet<>();
+            groups.values().forEach(group -> images.addAll(group.keySet()));
+            return images;
+        }
+        String content = Files.readString(file);
+        if (content.isBlank()) return Set.of();
+        Map<String, Object> values = YAML.readValue(content, new TypeReference<Map<String, Object>>() { });
+        Set<String> images = new LinkedHashSet<>(ImageCatalog.collect(values));
+        images.addAll(ChartImagePins.images(file.getParent()));
+        return images;
+    }
+
     public List<ImageListItemDTO> list(String host, String project) {
         Path root = charts.root();
         if (!Files.isDirectory(root)) {
@@ -45,7 +65,6 @@ public class ChartImageCatalogService {
                     "内置 chart 目录不存在：" + root);
         }
         List<ImageListItemDTO> out = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
         try (Stream<Path> files = Files.walk(root)) {
             files.filter(p -> "values.yaml".equals(p.getFileName().toString()))
                     .filter(p -> p.toString().replace('\\', '/').contains("/chart/"))
@@ -56,26 +75,7 @@ public class ChartImageCatalogService {
                             return;   // Harbor 的镜像永远走官方
                         }
                         try {
-                            String content = Files.readString(file);
-                            if (content.isBlank()) {
-                                return;
-                            }
-                            Map<String, Object> values = YAML.readValue(content,
-                                    new TypeReference<Map<String, Object>>() { });
-                            for (String image : ImageCatalog.collect(values)) {
-                                if (!seen.add(chart + "|" + image)) {
-                                    continue;
-                                }
-                                String mirrored = host == null || host.isBlank()
-                                        ? image
-                                        : ImageReference.parse(image).mirror(host, project);
-                                out.add(new ImageListItemDTO(chart, image, mirrored));
-                            }
-                            // 镜像只写在模板里的 chart（tekton / seaweedfs）靠兜底表补齐
-                            for (String image : ChartImagePins.images(file.getParent())) {
-                                if (!seen.add(chart + "|" + image)) {
-                                    continue;
-                                }
+                            for (String image : upstreamImages(file, chart)) {
                                 String mirrored = host == null || host.isBlank()
                                         ? image
                                         : ImageReference.parse(image).mirror(host, project);

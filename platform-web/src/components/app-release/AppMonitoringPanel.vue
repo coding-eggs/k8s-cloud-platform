@@ -110,7 +110,7 @@ function refresh() { reload.value++; emit('refreshStatus') }
         <div v-if="alerts.length" class="wide"><span v-for="a in alerts" :key="a.id" class="alert">{{ a.alertname }} · {{ a.severity || '未分级' }}</span></div>
       </section>
       <section><h3>应用入口</h3>
-        <p v-if="!view.workloads.some(w => w.ingress)">当前线上版本没有 HTTP 网关入口，可在服务表查看后台任务与内部服务。</p>
+        <p v-if="!view.workloads.some(w => w.ingress)">当前线上版本没有 HTTP 或 HTTPS 网关入口，可在服务表查看后台任务与内部服务。</p>
         <template v-else><p>每个点统计此前 5 分钟经平台 HTTP 网关进入应用的请求。没有请求时，错误率和 P95 延迟没有可计算的值。</p>
           <div class="charts"><MetricChart v-for="m in httpMetrics" :key="m.key"
             :title="ingressTitle(m)"

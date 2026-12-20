@@ -8,9 +8,11 @@
  */
 import { computed, ref, watch } from 'vue'
 import { appReleaseApi } from '@/api'
+import { ElMessage } from 'element-plus'
 import AppCanaryPanel from './AppCanaryPanel.vue'
 import AppCanaryStartDialog from './AppCanaryStartDialog.vue'
 import { serviceProtocol } from './releaseUtil'
+import { isGatewayExpose } from '@/utils/appGateway'
 import type { AppDependencyRow, AppServiceDesired, AppServiceRow, ApplicationView } from '@/types'
 
 const props = defineProps<{
@@ -40,34 +42,42 @@ const visible = computed({
 const liveDesired = ref<AppServiceDesired | null>(null)
 const loaded = ref(false)
 /** 打开时读一次；线上发布号变了（调整权重 / 改灰度配置成功）再读，修改对话框要最新的灰度版本配置 */
-watch([visible, () => props.liveNo], async ([v], old) => {
+watch([visible, () => props.liveNo, () => props.row?.key], async ([v, , key], old, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
   const reopen = !old || old[0] !== v
   if (reopen) { loaded.value = false; liveDesired.value = null }
-  if (!v || !props.row || !props.liveNo) { loaded.value = v; return }
+  if (!v || !key || !props.liveNo) return
   try {
     const r = await appReleaseApi.get(props.app.id, props.liveNo, props.tenantId)
-    liveDesired.value = r?.snapshot?.services?.[props.row.key] ?? null
+    if (stale) return
+    liveDesired.value = r?.snapshot?.services?.[key] ?? null
   } catch {
+    if (stale) return
     liveDesired.value = null
-  } finally {
-    loaded.value = true
   }
+  if (props.mode === 'start' && !liveDesired.value) {
+    ElMessage.warning('无法读取线上配置，请刷新后重新开启灰度')
+    visible.value = false
+    return
+  }
+  loaded.value = true
 }, { immediate: true })
 
 const ctx = computed(() => ({
-  tenantId: props.tenantId ?? '',
+  tenantId: props.app.tenantId || props.tenantId || '',
   clusterId: props.app.clusterId ?? '',
   namespace: props.app.namespace ?? '',
 }))
 const serviceKeys = computed(() => props.services
   .filter((s) => s.kind === 'SERVICE' && s.key !== props.row?.key).map((s) => s.key))
 const stable = computed<AppServiceDesired>(() => {
-  const d = { ...(liveDesired.value ?? props.row?.desired ?? {}) } as Record<string, unknown>
+  const d = { ...(liveDesired.value ?? {}) } as Record<string, unknown>
   delete d.canary
   return d as unknown as AppServiceDesired
 })
 const protocol = computed<'HTTP' | 'TCP'>(() => serviceProtocol(stable.value))
-const exposed = computed(() => stable.value.expose === 'gateway-http' || stable.value.expose === 'gateway-tcp')
+const exposed = computed(() => isGatewayExpose(stable.value.expose))
 
 /** start 模式：快照读完才弹对话框；对话框关掉 = 整个入口关掉 */
 const startVisible = computed({
