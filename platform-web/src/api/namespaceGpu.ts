@@ -32,7 +32,7 @@ export const gpuMode: Record<string,string> = {
   DRA: 'DRA 整卡', UNAVAILABLE: '暂无节点提供此规格',
 }
 export const gpuState: Record<string,string> = {
-  NEW: '待开通', UNMANAGED: '尚未设置配额', EFFECTIVE: '已生效', PENDING: '等待生效', ERROR: '配额设置异常',
+  NEW: '待开通', UNMANAGED: '尚未设置配额', EFFECTIVE: '配额策略已生效', PENDING: '等待生效', ERROR: '配额设置异常',
 }
 export const gpuOptions = (scope: { allocationId?: string; clusterId?: string }) =>
   http.post<never,GpuOptions>('/namespace-requests/gpu-options', scope)
