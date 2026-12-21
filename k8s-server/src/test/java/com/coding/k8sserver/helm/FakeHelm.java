@@ -62,6 +62,11 @@ public final class FakeHelm {
 
         // 模拟 helm template 的 stdout（用来验证 renderFull 不截断、render 截断 64KB）
         String stdoutFile = System.getenv("FAKE_HELM_STDOUT_FILE");
+        // 首装查询 history 时 Helm 返回非零，随后 list --short 成功且输出为空。
+        if (stdoutFile == null && args.length > 0 && "history".equals(args[0])) {
+            System.err.println("Error: release: not found");
+            System.exit(1);
+        }
         if (stdoutFile != null) {
             System.out.print(Files.readString(Path.of(stdoutFile), StandardCharsets.UTF_8));
         }

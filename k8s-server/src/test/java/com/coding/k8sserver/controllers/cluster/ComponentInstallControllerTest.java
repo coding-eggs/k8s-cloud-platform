@@ -547,6 +547,49 @@ class ComponentInstallControllerTest {
         assertThat(spec.get("listeners")).isEqualTo(ExternalGatewayObjects.listenerSpecs(List.of(harbor, http)));
     }
 
+    @Test
+    void otelBootstrapRunsOnlyForNewInstallAndNeverPrunesCollectorsBeforeTempo() {
+        for (String action : List.of("INSTALL", "EDIT", "UPGRADE")) {
+            boolean installed = !"INSTALL".equals(action);
+            boolean failTempo = "EDIT".equals(action);
+            var helm = mock(HelmRunner.class);
+            var ok = new HelmResult(true, 0, "");
+            var req = request(null, "platform-otel-operator");
+            req.setComponentCode("otel-operator");
+            req.setAction(action);
+            var bootstrap = req.getReleases().getFirst();
+            var complete = request(null, "platform-otel-operator").getReleases().getFirst();
+            for (var spec : List.of(bootstrap, complete)) {
+                spec.setChartCode("otel-operator");
+                spec.setNamespace("opentelemetry-operator-system");
+            }
+            complete.setValues(Map.of("extraObjects", List.of(Map.of("kind", "OpenTelemetryCollector"))));
+            var tempo = request(null, "platform-tempo").getReleases().getFirst();
+            tempo.setChartCode("tempo");
+            req.setReleases(List.of(bootstrap, tempo, complete));
+            when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
+            when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+            when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+            var applied = new java.util.ArrayList<String>();
+            when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+                String name = call.getArgument(3);
+                applied.add(name);
+                return failTempo && name.equals("platform-tempo") ? new HelmResult(false, 1, "failed") : ok;
+            });
+            var result = controller(helm).apply(req).getData();
+            if (failTempo) {
+                assertThat(result.isSuccess()).isFalse();
+                assertThat(applied).containsExactly("platform-tempo");
+            } else if (installed) {
+                assertThat(result.isSuccess()).isTrue();
+                assertThat(applied).containsExactly("platform-tempo", "platform-otel-operator");
+            } else {
+                assertThat(result.isSuccess()).isTrue();
+                assertThat(applied).containsExactly("platform-otel-operator", "platform-tempo", "platform-otel-operator");
+            }
+        }
+    }
+
     private static ComponentInstallRequestDTO request() {
         return request(null, "platform-metrics-server");
     }

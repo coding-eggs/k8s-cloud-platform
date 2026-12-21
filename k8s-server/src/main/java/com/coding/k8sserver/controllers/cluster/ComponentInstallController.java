@@ -167,6 +167,11 @@ public class ComponentInstallController implements AccessBoundaryAware {
             Path valuesFile = null;
             try {
                 authorization.checkCurrent(longhorn);
+                // 首装先装 CRD，最后一遍才包含采集器。已有 release 重放首遍会让 Helm 删除线上采集器。
+                if (isOtelBootstrap(request, spec)
+                        && helm.hasSuccessfulRevision(kubeconfig, spec.getReleaseName(), spec.getNamespace())) {
+                    continue;
+                }
                 var storage = longhorn ? new LonghornLifecycle(clientFactory.getAdminClient(request.getClusterId()), request) : null;
                 if (storage != null && "UNINSTALL".equals(request.getAction())) {
                     var result = storage.uninstall(() -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
@@ -312,6 +317,17 @@ public class ComponentInstallController implements AccessBoundaryAware {
         out.setMessage(firstError);
         out.setReleases(statuses);
         return new ResponseData<>(out);
+    }
+
+    private static boolean isOtelBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec) {
+        var releases = request.getReleases();
+        if (!"otel-operator".equals(request.getComponentCode()) || releases.size() < 2
+                || spec != releases.getFirst() || !"otel-operator".equals(spec.getChartCode())) return false;
+        var last = releases.getLast();
+        return spec.getChartCode().equals(last.getChartCode())
+                && spec.getReleaseName().equals(last.getReleaseName())
+                && spec.getNamespace().equals(last.getNamespace())
+                && last.getValues() != null && last.getValues().containsKey("extraObjects");
     }
 
     /**

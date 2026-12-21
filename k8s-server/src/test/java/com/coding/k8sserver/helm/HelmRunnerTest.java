@@ -56,7 +56,7 @@ class HelmRunnerTest {
         assertThat(r.ok()).isTrue();
         String argv = Files.readString(log);
         // ⭐ 少一个都会导致"看起来成功、实际没装"
-        assertThat(argv).contains("upgrade").contains("--install");
+        assertThat(argv).contains("history", "list", "--short", "upgrade", "--install");
         assertThat(argv).contains("--create-namespace");
         assertThat(argv).contains("kube-system");
         assertThat(argv).contains("platform-metrics-server");
@@ -68,7 +68,7 @@ class HelmRunnerTest {
         assertThat(argv).doesNotContain("--atomic");
         // ⭐ 接管手工 release 残留的 CRD：旧 manager 是 helm/Update，新装用 SSA 会报
         //   "Apply failed with 3 conflicts: conflicts with \"helm\""，必须显式 force
-        assertThat(argv).contains("--force-conflicts");
+        assertThat(Files.readAllLines(log)).containsSequence("--server-side=true", "--force-conflicts");
         assertThat(argv).contains("platform.coding/managed=true");
         assertThat(argv).contains("--timeout");
     }
@@ -93,7 +93,8 @@ class HelmRunnerTest {
         assertThat(r.ok()).isTrue();
         assertThat(r.output()).contains("pending-install").contains("已自动回滚");
         String argv = Files.readString(log);
-        assertThat(argv).contains("rollback").contains("--force-conflicts");
+        assertThat(argv).contains("rollback").doesNotContain("--all");
+        assertThat(argv.substring(0, argv.indexOf("upgrade"))).contains("--server-side=true", "--force-conflicts");
         assertThat(argv.indexOf("rollback")).as("回滚必须在 upgrade 之前")
                 .isLessThan(argv.indexOf("upgrade"));
     }
@@ -103,9 +104,13 @@ class HelmRunnerTest {
         Path log = tmp.resolve("argv.log");
         Path values = tmp.resolve("values.yaml");
         Files.writeString(values, "replicas: 1\n");
-        // 假 helm 的 stdout = 「这个 release 已经有成功部署的版本」
+        // 上次升级失败，之前的部署版本仍然可回滚。
         Path listOut = tmp.resolve("list.txt");
-        Files.writeString(listOut, "platform-metrics-server\n");
+        Files.writeString(listOut, """
+                Warning: sample Kubernetes warning
+                [{"revision":18,"status":"deployed"},{"revision":19,"status":"superseded"},
+                 {"revision":20,"status":"failed"}]
+                """);
 
         HelmResult r = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", listOut.toString()),
                 Duration.ofMinutes(15))
@@ -117,7 +122,34 @@ class HelmRunnerTest {
         String argv = Files.readString(log);
         // 升级失败要回滚到上一个成功版本（--rollback-on-failure 同时把 wait 默认成 watcher）
         assertThat(argv).contains("--rollback-on-failure");
+        assertThat(Files.readAllLines(log)).containsSequence("--server-side=true", "--force-conflicts");
         assertThat(argv).doesNotContain("--wait");
+    }
+
+    @Test
+    void failedFirstAttemptStillNeedsBootstrapAndMustNotUninstallOnRetry() throws Exception {
+        Path log = tmp.resolve("argv.log");
+        Path history = tmp.resolve("failed.json");
+        Files.writeString(history, "[{\"revision\":1,\"status\":\"failed\"}]");
+        var helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
+        assertThat(helm.hasSuccessfulRevision("k", "op", "ns")).isFalse();
+        helm.apply("k", chart(), tmp.resolve("values.yaml"), "op", "ns", Map.of());
+        assertThat(Files.readAllLines(log)).contains("--wait").doesNotContain("--rollback-on-failure");
+    }
+
+    @Test
+    void interruptedRollbackPrefersDeployedRevisionOverNewerSupersededRevision() throws Exception {
+        Path log = tmp.resolve("argv.log");
+        Path history = tmp.resolve("history.json");
+        Files.writeString(history, """
+                [{"revision":17,"status":"pending-rollback"},{"revision":16,"status":"superseded"},
+                 {"revision":15,"status":"deployed"}]
+                """);
+        var helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
+        var result = helm.apply("k", chart(), tmp.resolve("values.yaml"), "platform-kps", "monitor", Map.of());
+        assertThat(result.ok()).isTrue();
+        assertThat(Files.readAllLines(log)).containsSequence("rollback", "platform-kps", "15",
+                "--namespace", "monitor", "--server-side=true", "--force-conflicts");
     }
 
     @Test
@@ -129,7 +161,8 @@ class HelmRunnerTest {
                 .dryRunServer("k", chart(), values, "platform-metrics-server", "kube-system");
 
         assertThat(r.ok()).isTrue();
-        assertThat(Files.readString(tmp.resolve("argv.log"))).contains("--dry-run=server");
+        assertThat(Files.readAllLines(tmp.resolve("argv.log")))
+                .containsSequence("--dry-run=server", "--server-side=true", "--force-conflicts");
     }
 
     @Test

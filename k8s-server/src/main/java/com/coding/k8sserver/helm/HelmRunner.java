@@ -38,6 +38,9 @@ import java.util.concurrent.TimeUnit;
 public class HelmRunner {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    // Helm 4 的 auto 会沿用上次的客户端更新方式（包括 Helm 3 的历史版本）。
+    // force-conflicts 只能与服务端更新一起用，失败自动回滚也会继承这两个参数。
+    private static final List<String> SERVER_APPLY = List.of("--server-side=true", "--force-conflicts");
 
     private final String binary;
     /** 测试注入：非空时命令以这个前缀开头（通常是 java -cp ... FakeHelm） */
@@ -79,6 +82,7 @@ public class HelmRunner {
                 "--namespace", namespace, "--create-namespace",
                 "--values", valuesFile.toString(),
                 "--dry-run=server"));
+        args.addAll(SERVER_APPLY);
         if (gpuRelease(release, namespace)) args.add("--disable-openapi-validation");
         return exec(kubeconfig, args);
     }
@@ -189,16 +193,17 @@ public class HelmRunner {
                             String release, String namespace, InstallOptions options) {
         // 先把「中止/被杀打断」留下的 pending-* 收尾，否则下面这句 upgrade 一律被拒：
         // Error: another operation (install/upgrade/rollback) is in progress
-        String recovered = recoverPendingRelease(kubeconfig, release, namespace);
-        boolean deployed = hasDeployedRevision(kubeconfig, release, namespace);
+        ReleaseHistory history = history(kubeconfig, release, namespace);
+        String recovered = recoverPendingRelease(kubeconfig, release, namespace, history);
+        boolean deployed = recovered != null || history.hasSuccessfulRevision();
         List<String> args = new ArrayList<>(List.of(
                 "upgrade", "--install", release, chartPath.toString(),
                 "--namespace", namespace,
                 "--create-namespace",
                 "--values", valuesFile.toString(),
                 deployed ? "--rollback-on-failure" : "--wait",
-                "--force-conflicts",
                 "--timeout", "10m"));
+        args.addAll(SERVER_APPLY);
         // The GPU Operator pre-upgrade hook updates CRDs before the new GPUCluster is applied.
         if ("gpu-operator".equals(options.labels().get("platform.coding/component")) && gpuRelease(release, namespace))
             args.add("--disable-openapi-validation");
@@ -221,82 +226,72 @@ public class HelmRunner {
                         recovered + "\n" + (result.output() == null ? "" : result.output()));
     }
 
-    /**
-     * 把卡在 {@code pending-*} 的 release 收尾，免得下一次 upgrade 被
-     * {@code another operation (install/upgrade/rollback) is in progress} 拦死。
-     *
-     * <p>pending 是怎么来的：管理员点了「中止」，平台只释放自己的并发锁、**不接管 helm**
-     * （见 {@code ComponentInstallService.abort} 的提示），而被打断的 helm 进程不会把 release
-     * 状态改回去 —— 2026-10-29 metrics-server 就这么卡住，之后几次安装全失败在同一个报错上。
-     *
-     * <p>收尾规则：回滚到**最近一个部署成功过**的版本；一次都没有（首次安装被打断）就回滚到它
-     * 自己那一版，等于把那次安装补完。收尾失败直接抛 —— 让操作记录里写清楚原因，而不是留给
-     * 下一个人对着 "another operation" 发愣。
-     *
-     * @return 收尾说明（会拼进操作日志）；没做事返回 null
-     */
-    private String recoverPendingRelease(String kubeconfig, String release, String namespace) {
-        HelmResult list = exec(kubeconfig, List.of("list", "--namespace", namespace, "--all",
-                "--filter", "^" + release + "$", "-o", "json"));
-        if (!list.ok() || list.output() == null || list.output().isBlank()) {
-            return null;   // 查不到（release 不存在 / helm 出错）：交给后面的 upgrade 自己报
+    private record ReleaseHistory(String state, long latest, long deployed, long superseded) {
+        boolean hasSuccessfulRevision() {
+            return !"uninstalled".equals(state) && (deployed > 0 || superseded > 0);
         }
-        String state;
-        long revision;
+    }
+
+    /** 首装失败时仍需引导 CRD。已部署过的采集器不能被不含 extraObjects 的首遍安装删除。 */
+    public boolean hasSuccessfulRevision(String kubeconfig, String release, String namespace) {
+        return history(kubeconfig, release, namespace).hasSuccessfulRevision();
+    }
+
+    // Helm 4 已移除 list --all。history 也能识别最新操作失败、旧版本仍为 deployed 的情形。
+    private ReleaseHistory history(String kubeconfig, String release, String namespace) {
+        HelmResult result = exec(kubeconfig, List.of("history", release, "--namespace", namespace,
+                "-o", "json"), false);
+        if (!result.ok()) {
+            // 不存在的 release 也会返回非零退出码。再查名确认，不能把查询异常当成首次安装。
+            HelmResult list = exec(kubeconfig, List.of("list", "--namespace", namespace,
+                    "--filter", "^" + release + "$", "--short"));
+            if (list.ok() && list.output().isBlank()) return new ReleaseHistory("", 0, 0, 0);
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "无法查询 " + release + " 的部署历史：" + truncate(result.output()));
+        }
+        String state = "";
+        long latest = 0, deployed = 0, superseded = 0;
+        // CLI 的 stderr 与 stdout 合并，跳过 JSON 之前的 Kubernetes 警告。
+        JsonNode items;
         try {
-            JsonNode items = JSON.readTree(list.output());
-            if (!items.isArray() || items.isEmpty()) {
-                return null;
+            String json = result.output().lines().dropWhile(line -> !line.stripLeading().startsWith("["))
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            items = JSON.readTree(json);
+            if (!items.isArray()) throw new IllegalArgumentException();
+        } catch (RuntimeException e) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "无法识别 " + release + " 的 Helm 历史记录");
+        }
+        for (JsonNode item : items) {
+            long revision = item.path("revision").asLong(0);
+            String status = item.path("status").asString("");
+            if (revision > latest) {
+                latest = revision;
+                state = status;
             }
-            JsonNode me = items.get(0);
-            state = me.path("status").asString("");
-            revision = me.path("revision").asLong(0);
-        } catch (Exception e) {
-            return null;   // 解析不了就别拦着装
+            if ("deployed".equals(status)) deployed = Math.max(deployed, revision);
+            if ("superseded".equals(status)) superseded = Math.max(superseded, revision);
         }
-        if (state == null || !state.startsWith("pending")) {
-            return null;
-        }
-        long target = revision;
-        HelmResult history = exec(kubeconfig, List.of("history", release,
-                "--namespace", namespace, "-o", "json"));
-        if (history.ok() && history.output() != null) {
-            try {
-                long deployed = -1;
-                for (JsonNode node : JSON.readTree(history.output())) {
-                    String s = node.path("status").asString("");
-                    if ("deployed".equals(s) || "superseded".equals(s)) {
-                        deployed = Math.max(deployed, node.path("revision").asLong(0));
-                    }
-                }
-                if (deployed > 0) {
-                    target = deployed;
-                }
-            } catch (Exception ignored) {
-                // 解析失败就退回「回滚到当前版本」
-            }
-        }
-        HelmResult rollback = exec(kubeconfig, List.of("rollback", release, String.valueOf(target),
-                "--namespace", namespace, "--force-conflicts"));
+        return new ReleaseHistory(state, latest, deployed, superseded);
+    }
+
+    /** 被中止的安装会留下 pending 状态，下一次 upgrade 前先恢复。 */
+    private String recoverPendingRelease(String kubeconfig, String release, String namespace, ReleaseHistory history) {
+        String state = history.state();
+        if (!state.startsWith("pending-")) return null;
+        // 回滚失败时，失败的升级也可能被标成 superseded，优先使用实际部署版。
+        long target = history.deployed() > 0 ? history.deployed() : history.superseded();
+        if (target == 0) target = history.latest(); // 首装被中止，补完这一版
+        List<String> args = new ArrayList<>(List.of("rollback", release, String.valueOf(target),
+                "--namespace", namespace));
+        args.addAll(SERVER_APPLY);
+        HelmResult rollback = exec(kubeconfig, args);
         if (!rollback.ok()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "release " + release + " 卡在 " + state + "，自动收尾失败（回滚到 rev " + target
                             + "）：" + rollback.output());
         }
         log.warn("release {} 处于 {}，已自动回滚到 rev {} 再继续安装", release, state, target);
-        return "检测到 " + release + " 卡在 " + state + "（上次操作被中止），已自动回滚到 rev " + target;
-    }
-
-    /**
-     * 这个 release 现在有没有**成功部署过**的版本（决定失败时回滚还是留现场）。
-     *
-     * <p>用 {@code helm list --deployed -q --filter ^name$} 而不是 {@code helm status}：
-     * 只要一个布尔，不必解析 JSON；release 不存在时列表为空，等价于 false。
-     */
-    private boolean hasDeployedRevision(String kubeconfig, String release, String namespace) {
-        HelmResult r = exec(kubeconfig, List.of("list", "--namespace", namespace,
-                "--deployed", "--filter", "^" + release + "$", "--short"));
-        return r.ok() && r.output() != null && !r.output().isBlank();
+        return "检测到 " + release + " 卡在 " + state + "，已自动回滚到 rev " + target;
     }
 
     /** 取 release 实际提交给集群的清单（装后复核用）。 */
@@ -338,7 +333,7 @@ public class HelmRunner {
         return exec(kubeconfig, args, true);
     }
 
-    /** {@code truncateOutput=false} 只给 server-side apply 用：清单必须完整 */
+    /** 完整清单和 Helm 历史 JSON 不能按日志长度截断。 */
     private HelmResult exec(String kubeconfig, List<String> args, boolean truncateOutput) {
         Path kubeconfigFile = null;
         try {
