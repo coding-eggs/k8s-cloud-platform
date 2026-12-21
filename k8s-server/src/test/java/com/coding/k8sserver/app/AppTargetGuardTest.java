@@ -68,6 +68,24 @@ class AppTargetGuardTest {
         verifyNoInteractions(clients);
     }
 
+    @Test void previewAllowsNewObjectsWithoutWritingRowsButNeverAdoptsUnknownOnes() {
+        var manifests = mock(ManifestApplier.class);
+        var targets = new AppTargetGuard(apps, allocations, resources, clients, access, manifests);
+        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        String manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: config, namespace: demo, labels: {platform.coding/app: app}}";
+        var live = ManifestApplier.parse(manifest).getFirst();
+        live.getMetadata().setUid("known");
+        when(client.resource(any(io.fabric8.kubernetes.api.model.GenericKubernetesResource.class)).get())
+                .thenReturn(null, live);
+        when(manifests.preview(client, manifest, "demo")).thenReturn(new com.coding.k8sserver.helm.HelmResult(true, 0, ""));
+        targets.preflight(client, ctx, manifest, true);
+        assertThatThrownBy(() -> targets.preflight(client, ctx, manifest, true)).hasMessageContaining("台账");
+        verify(manifests).preview(client, manifest, "demo");
+        verifyNoMoreInteractions(manifests);
+        verify(resources, times(2)).selectByApp("app");
+        verifyNoMoreInteractions(resources);
+    }
+
     @Test void pendingRevisionMustNotHidePriorUid() {
         var previous = row(1, "known");
         when(resources.selectByApp("app")).thenReturn(List.of(previous, row(2,null)));
@@ -84,6 +102,9 @@ class AppTargetGuardTest {
         live.getMetadata().setUid("replacement");
         when(client.resource(any(io.fabric8.kubernetes.api.model.GenericKubernetesResource.class)).get()).thenReturn(live);
         assertThatThrownBy(() -> guard.preflight(client, ctx, manifest)).hasMessageContaining("同名对象");
+        assertThatThrownBy(() -> guard.retainedRefs(client, ctx, manifest)).hasMessageContaining("同名对象");
+        live.getMetadata().setUid("known");
+        assertThat(guard.retainedRefs(client, ctx, manifest).getFirst().getObjectUid()).isEqualTo("known");
     }
 
     private static PlatformApplicationResource row(int revision, String uid) {

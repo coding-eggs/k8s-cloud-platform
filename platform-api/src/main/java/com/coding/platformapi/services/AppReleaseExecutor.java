@@ -243,8 +243,7 @@ public class AppReleaseExecutor {
     }
 
     private void step(PlatformAppExecution execution, String bearer) {
-        try {
-            authorization.check(bearer, requireApp(execution));
+        try (var ignored = authorization.open(bearer, requireApp(execution))) {
             String stage = execution.getStage();
             execution.setStatus(RUNNING);
             String next = switch (stage == null ? "PRECHECK" : stage) {
@@ -314,6 +313,13 @@ public class AppReleaseExecutor {
         if (error != null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, error);
         }
+        if (request.getRetainedNodes() != null && !request.getRetainedNodes().isEmpty()) {
+            if (rendered.getObjects() == null) throw reject("执行端未返回保留服务清单");
+            var preserved = rendered.getObjects().stream().map(AppObjectRefDTO::getRetainedNode)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            if (!preserved.equals(request.getRetainedNodes()))
+                throw reject("执行端未返回完整的保留服务清单，请核对 k8s-server 版本");
+        }
         if (releases.updateRendered(release.getId(), rendered.getManifest(),
                 JSON.writeValueAsString(rendered.getObjects())) == 0) {
             // 0 行：要么别的副本刚写过（正常），要么条件没命中而行里仍没有清单（必须失败，不能带着空清单往下走）
@@ -373,12 +379,13 @@ public class AppReleaseExecutor {
         request.setClusterId(app.getClusterId());
         request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
+        request.setRetainedNodes(AppSnapshot.parse(release.getSnapshotJson()).retainedNodes());
         request.setSkipKinds(ROUTE_KINDS);   // 路由等工作负载就绪后在 ROUTE 阶段下发：流量不会先打到没就绪的后端
         // 跨命名空间绑定的依赖：凭据 Secret 先复制到应用命名空间，Pod 的 secretKeyRef 才取得到。
         // 只有本次快照里真被引用的依赖才算「必须有」；其余登记着的依赖照建副本，但缺来源时不挡发布。
         dependencies.ensureMirrorSecrets(app, referencedKeys(release));
         applyAndRecord(execution, request);
-        journal.info(execution, "APPLY", "已下发 " + rows.size() + " 个对象到命名空间 " + app.getNamespace()
+        journal.info(execution, "APPLY", "已处理 " + rows.size() + " 个对象到命名空间 " + app.getNamespace()
                 + "，开始等待就绪");
         return "HEALTH";
     }
@@ -419,6 +426,7 @@ public class AppReleaseExecutor {
         request.setClusterId(app.getClusterId());
         request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
+        request.setRetainedNodes(AppSnapshot.parse(release.getSnapshotJson()).retainedNodes());
         request.setOnlyKinds(ROUTE_KINDS);
         applyAndRecord(execution, request);
         journal.info(execution, "ROUTE", "已下发 " + routes + " 个路由");
@@ -433,8 +441,9 @@ public class AppReleaseExecutor {
         PlatformApplication app = requireApp(execution);
         // 路由在 ROUTE 阶段才下发，且 Istio 顶层状态不可信（spec §11）：不参与就绪判定
         List<AppObjectRefDTO> objects = requireObjects(requireRelease(execution)).stream()
-                .filter(o -> !ROUTE_KINDS.contains(o.getKind()))
+                .filter(o -> o.getRetainedNode() == null && !ROUTE_KINDS.contains(o.getKind()))
                 .toList();
+        if (objects.isEmpty()) return "ROUTE";
         AppStatusResultDTO status = null;
         try {
             status = statusOf(app, objects);

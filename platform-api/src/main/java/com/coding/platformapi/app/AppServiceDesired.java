@@ -99,6 +99,10 @@ public final class AppServiceDesired {
 
     /** Only previously persisted copy slots may survive draft validation. */
     public static Map<String, Object> normalize(Map<String, Object> raw, Set<String> retainedSlots) {
+        return normalize(raw, retainedSlots, null);
+    }
+
+    public static Map<String, Object> normalize(Map<String, Object> raw, Set<String> retainedSlots, Integer previousNodePort) {
         if (raw == null) {
             throw bad("服务配置为空");
         }
@@ -140,7 +144,7 @@ public final class AppServiceDesired {
         if (!files.isEmpty()) {
             out.put("configFiles", files);   // 空列表不存：否则「没有 vs 空」会被当成待发布改动
         }
-        normalizeExpose(raw, port, out);
+        normalizeExpose(raw, port, out, previousNodePort);
         normalizeProbeType(raw.get("probeType"), out);
         Map<String, Object> otel = normalizeOtel(raw.get("otel"), dataMountPath(raw, port));
         if (otel != null) {
@@ -189,7 +193,7 @@ public final class AppServiceDesired {
      * （{@code NodePortAllocator}，不交给 K8s 随机）。
      * 网关方式的端口由平台从应用端口池分配（保存时锁定），这里不收。
      */
-    private static void normalizeExpose(Map<String, Object> raw, Integer port, Map<String, Object> out) {
+    private static void normalizeExpose(Map<String, Object> raw, Integer port, Map<String, Object> out, Integer previousNodePort) {
         String expose = text(raw.get("expose")).toLowerCase();
         boolean https = EXPOSE_GATEWAY_HTTPS.equals(expose);
         if (raw.get("gatewayPathPrefix") != null) {
@@ -228,7 +232,7 @@ public final class AppServiceDesired {
         }
         out.put("expose", EXPOSE_NODEPORT);
         if (nodePort != null) {
-            if (nodePort < NODE_PORT_MIN || nodePort > NODE_PORT_MAX) {
+            if (!nodePort.equals(previousNodePort) && (nodePort < NODE_PORT_MIN || nodePort > NODE_PORT_MAX)) {
                 throw bad("NodePort 端口必须在 " + NODE_PORT_MIN + "-" + NODE_PORT_MAX + " 之间，留空由平台分配");
             }
             out.put("nodePort", nodePort);

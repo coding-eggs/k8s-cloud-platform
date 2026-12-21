@@ -121,7 +121,7 @@ export const SVC_FIELDS = Object.keys(SVC_FIELD_LABEL)
  * 各中间件有哪些凭据字段，镜像后端 `MiddlewareService.connInfoOf`（platform-api，约 526-561 行）的
  * `.secret(name, usernameKey, passwordKey)`：键为 null 的字段，`AppEnvResolver` 会判为「没有该字段」。
  * connInfoOf 改了这里要一起改。host / port / address / url 对所有中间件都有。
- * redis、elasticsearch：只有密码；kafka、nacos：没有凭据；其余：用户名 + 密码。
+ * redis 只有密码，MySQL 和 Elasticsearch 使用固定用户名；kafka、nacos：没有凭据；其余：用户名 + 密码。
  */
 export const MIDDLEWARE_CREDENTIALS: Record<string, { username: boolean; password: boolean }> = {
   mysql: { username: true, password: true },
@@ -129,7 +129,7 @@ export const MIDDLEWARE_CREDENTIALS: Record<string, { username: boolean; passwor
   rabbitmq: { username: true, password: true },
   milvus: { username: true, password: true },
   redis: { username: false, password: true },
-  elasticsearch: { username: false, password: true },
+  elasticsearch: { username: true, password: true },
   kafka: { username: false, password: false },
   nacos: { username: false, password: false },
 }

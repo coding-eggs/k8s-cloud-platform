@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
@@ -33,6 +34,8 @@ public class BusinessCredentials {
     private final PlatformMiddlewareInstanceMapper instances;
     private final PlatformAppDependencyMapper dependencies;
     private final ManagedResourceGuard managed;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final tools.jackson.databind.json.JsonMapper json;
 
     public enum Use { PULL, FILE, ENV }
 
@@ -48,11 +51,6 @@ public class BusinessCredentials {
         return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message);
     }
 
-    public static boolean businessAccount(String code) {
-        // 当前连接配置为 MySQL root、ES elastic、Milvus root 或对象存储密钥、RabbitMQ 默认管理账号。
-        return "postgresql".equals(code) || "redis".equals(code);
-    }
-
     private record Key(String namespace, String name) {}
     private record Grant(String sourceNamespace, String sourceName, String targetName) {}
 
@@ -65,7 +63,16 @@ public class BusinessCredentials {
         private final Map<String, Set<String>> signingKeys = new HashMap<>();
         private final Map<Key, String> checked = new HashMap<>();
         private Map<Key, PlatformMiddlewareInstance> middleware;
+        private final Map<Key, Set<String>> connectionKeys = new HashMap<>();
+        private final Map<String, Boolean> verified = new HashMap<>();
         private Set<Grant> grants;
+        private boolean preview;
+        private final Map<Key, Set<String>> available = new HashMap<>();
+
+        public Scope preview() {
+            preview = true;
+            return this;
+        }
 
         private Map<Key, PlatformMiddlewareInstance> middleware() {
             if (middleware == null) {
@@ -73,11 +80,33 @@ public class BusinessCredentials {
                 for (var row : instances.selectByCluster(cluster, null)) {
                     for (boolean auth : List.of(false, true)) {
                         String name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), auth);
-                        if (name != null) middleware.put(new Key(row.getNamespace(), name), row);
+                        if (name != null) middleware.putIfAbsent(new Key(row.getNamespace(), name), row);
                     }
                 }
             }
             return middleware;
+        }
+
+        private boolean current(PlatformMiddlewareInstance row) {
+            if (row.getAllocationId() == null || row.getTenantId() == null
+                    || tenant != null && !tenant.equals(row.getTenantId())) return false;
+            if (app != null && app.namespace().equals(row.getNamespace()))
+                return row.getAllocationId().equals(app.allocationId()); // AppTargetGuard 已核对目标 UID
+            return verified.computeIfAbsent(row.getAllocationId(), id -> {
+                var binding = allocations.selectByTenantClusterNs(row.getTenantId(), cluster, row.getNamespace());
+                if (binding == null || !id.equals(binding.getId()) || binding.getNamespaceUid() == null) return false;
+                var ns = clients.getAdminClient(cluster).namespaces().withName(row.getNamespace()).get();
+                return ns != null && ns.getMetadata().getDeletionTimestamp() == null
+                        && binding.getNamespaceUid().equals(ns.getMetadata().getUid());
+            });
+        }
+
+        private Set<String> keys(Key key, PlatformMiddlewareInstance row) {
+            boolean auth = "milvus".equals(row.getCode()) && row.getSpecJson() != null && !row.getSpecJson().isBlank()
+                    && json.readTree(row.getSpecJson()).path("authEnabled").asBoolean(false);
+            if (!key.name.equals(AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), auth)))
+                return Set.of();
+            return AppDependencySecretRequestDTO.credentialKeys(row.getCode(), auth);
         }
 
         private Set<Grant> grants() {
@@ -86,12 +115,16 @@ public class BusinessCredentials {
             if (app == null) return grants;
             var deps = dependencies.selectByApp(app.appId());
             middleware().forEach((key, row) -> {
-                if (!businessAccount(row.getCode()) || !app.tenantId().equals(row.getTenantId())) return;
+                if (!app.tenantId().equals(row.getTenantId())) return;
                 for (var dep : deps) {
                     if ("MIDDLEWARE".equals(dep.getType()) && row.getId().equals(dep.getInstanceId())) {
                         var target = key.namespace.equals(app.namespace()) ? key.name
                                 : mirrorSecretName(app.appId(), dep.getDepKey(), key.name);
-                        grants.add(new Grant(key.namespace, key.name, target));
+                        var allowed = keys(key, row);
+                        if (!allowed.isEmpty() && current(row)) {
+                            grants.add(new Grant(key.namespace, key.name, target));
+                            connectionKeys.put(new Key(app.namespace(), target), allowed);
+                        }
                     }
                 }
             });
@@ -139,10 +172,15 @@ public class BusinessCredentials {
                 return grants().stream().anyMatch(g -> name.equals(g.targetName)
                         && (g.sourceNamespace + "/" + g.sourceName).equals(source)) ? "DEPENDENCY" : "BLOCKED";
             }
-            var row = middleware().get(new Key(ns, name));
-            if (row != null) return businessAccount(row.getCode()) ? "DEPENDENCY" : "BLOCKED";
-            if (name.startsWith("mwdep-") || name.startsWith("mw-")
-                    || managed.managedBy(labels, meta.getAnnotations(), null) != null
+            var key = new Key(ns, name);
+            var row = middleware().get(key);
+            if (row != null) {
+                var allowed = keys(key, row);
+                if (allowed.isEmpty() || !current(row)) return "BLOCKED";
+                connectionKeys.put(key, allowed);
+                return "DEPENDENCY";
+            }
+            if (managed.managedBy(labels, meta.getAnnotations(), null) != null
                     || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) return "BLOCKED";
             String application = labels.get("platform.coding/app");
             if (application != null) return app != null && app.appId().equals(application) ? "GENERAL" : "BLOCKED";
@@ -150,30 +188,64 @@ public class BusinessCredentials {
         }
 
         public void requireSource(Secret source, String namespace, String name, String target) {
-            if (!"DEPENDENCY".equals(purpose(source)) || !name.equals(source.getMetadata().getName())
+            if (source.getMetadata() == null || source.getMetadata().getDeletionTimestamp() != null
+                    || !"DEPENDENCY".equals(purpose(source)) || !name.equals(source.getMetadata().getName())
                     || !namespace.equals(source.getMetadata().getNamespace())
                     || !grants().contains(new Grant(namespace, name, target)))
-                throw deny("中间件凭据来源或用途不符，请使用该应用获准的业务账号");
+                throw deny("中间件凭据与当前应用的依赖绑定不匹配，请核对实例和命名空间");
         }
 
         public void require(KubernetesClient client, String ns, String name, Use use, String field) {
+            require(client, ns, name, use, field, null);
+        }
+
+        public void require(KubernetesClient client, String ns, String name, Use use, String field, String secretKey) {
             if (name == null || name.isBlank()) throw deny(field + " 缺少 Secret 名称");
             String purpose = checked.computeIfAbsent(new Key(ns, name), key -> {
                 var live = client.secrets().inNamespace(ns).withName(name).get();
+                // 首次发布前，跨空间副本可能尚未创建。只读核实来源，不在预览中创建副本。
+                if (preview && app != null && name.startsWith("mwdep-")) {
+                    var mirror = grants().stream().filter(g -> name.equals(g.targetName) && !ns.equals(g.sourceNamespace))
+                            .findFirst().orElse(null);
+                    if (mirror != null) {
+                        if (live != null && !"DEPENDENCY".equals(purpose(live)))
+                            throw deny(field + " 依赖凭据与已有 Secret 重名：" + name);
+                        var source = clients.getAdminClient(cluster).secrets().inNamespace(mirror.sourceNamespace)
+                                .withName(mirror.sourceName).get();
+                        if (source == null) throw deny(field + " 找不到依赖凭据 " + mirror.sourceName);
+                        requireSource(source, mirror.sourceNamespace, mirror.sourceName, name);
+                        available.put(key, source.getData() == null ? Set.of() : source.getData().keySet());
+                        return "DEPENDENCY";
+                    }
+                }
                 if (live == null || live.getMetadata() == null || live.getMetadata().getDeletionTimestamp() != null)
                     throw deny(field + " 引用的 Secret 不存在或正在删除，请先创建或重新选择");
+                available.put(key, live.getData() == null ? Set.of() : live.getData().keySet());
                 var result = purpose(live);
-                if ("DEPENDENCY".equals(result) && middleware().containsKey(key)
+                if (app != null && "DEPENDENCY".equals(result) && middleware().containsKey(key)
                         && !grants().contains(new Grant(ns, name, name))) return "BLOCKED";
                 return result;
             });
             boolean allowed = switch (purpose) {
-                case "GENERAL", "DEPENDENCY" -> use == Use.FILE || use == Use.ENV;
+                case "GENERAL" -> use == Use.FILE || use == Use.ENV;
+                case "DEPENDENCY" -> {
+                    var key = new Key(ns, name);
+                    var allowedKeys = connectionKeys.getOrDefault(key, Set.of());
+                    // 只含连接键的凭据可整组使用。混有运维键的 Secret 必须明确指定连接键。
+                    yield use != Use.PULL && (secretKey == null
+                            ? !allowedKeys.isEmpty() && allowedKeys.containsAll(available.get(key))
+                            : use == Use.ENV && allowedKeys.contains(secretKey));
+                }
                 case "TLS" -> use == Use.FILE;
                 case "PULL" -> use == Use.PULL;
                 default -> false;
             };
-            if (!allowed) throw deny(field + " 不能使用 Secret " + name + "，请检查凭据用途和应用授权，管理凭据请改用业务账号");
+            if (allowed && secretKey != null && "DEPENDENCY".equals(purpose) && !available.get(new Key(ns, name)).contains(secretKey))
+                throw deny(field + " 引用的 Secret " + name + " 缺少键 " + secretKey);
+            if (!allowed && "DEPENDENCY".equals(purpose))
+                throw deny(field + " 请通过环境变量按键引用中间件连接凭据，可用键为 "
+                        + String.join("、", connectionKeys.getOrDefault(new Key(ns, name), Set.of())));
+            if (!allowed) throw deny(field + " 不能使用 Secret " + name + "，请核对凭据用途和应用依赖绑定");
         }
     }
 }

@@ -527,6 +527,28 @@ class AppReleaseServiceTest {
     }
 
     @Test
+    void releaseWebKeepsUnselectedHostPathServiceOutOfTheWriteSet() {
+        var server = svc("v1");
+        server.put("volumes", List.of(Map.of("name", "movie-data", "type", "hostPath")));
+        live(106, Map.of("web", svc("v1"), "server", server));
+        releases.selectByNo("app1", 106).setManifest("online");
+        when(services.selectByApp("app1")).thenReturn(List.of(row("web", svc("v2"), false), row("server", server, false)));
+        var preview = service.preview("app1", List.of("web"), Map.of(), "t1");
+        assertThat(preview.problems()).isEmpty();
+        var request = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        verify(client).render(request.capture());
+        assertThat(request.getValue().getRetainedNodes()).containsExactly("server");
+        assertThat(request.getValue().getSpec().getNodes()).extracting(n -> n.getKey()).containsExactly("web");
+        assertThat(request.getValue().isPreview()).isTrue();
+        service.create("app1", List.of("web"), Map.of(), null, "bob", "t1");
+        var next = com.coding.platformapi.app.AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services()).containsKeys("web", "server");
+        assertThat(next.publishing()).containsOnlyKeys("web");
+        assertThat(pipeline.problems(app, new com.coding.platformapi.app.AppSnapshot(next.services(), List.of())))
+                .anyMatch(m -> m.contains("hostPath"));
+    }
+
+    @Test
     void releasingTheReferencingServiceAloneCarriesTheNewConnectionInfo() {
         externalDependencyEdited();
         AppReleasePreviewView v = service.preview("app1", List.of("api"), Map.of(), "t1");

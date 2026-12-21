@@ -26,6 +26,19 @@ public class AppDependencySecretRequestDTO {
 
     /** 期望存在的副本；空列表 = 只做清理 */
     private List<Copy> copies;
+    /** 有未查明的依赖时只更新已确认的副本，不能按不完整清单清理。 */
+    private boolean skipPrune;
+
+    public static java.util.Set<String> credentialKeys(String code, boolean milvusAuth) {
+        return switch (code) {
+            case "redis" -> java.util.Set.of("password");
+            case "mysql" -> java.util.Set.of("root");
+            case "elasticsearch" -> java.util.Set.of("elastic");
+            case "postgresql", "rabbitmq" -> java.util.Set.of("username", "password");
+            case "milvus" -> milvusAuth ? java.util.Set.of("username", "password") : java.util.Set.of("accesskey", "secretkey");
+            default -> java.util.Set.of();
+        };
+    }
 
     public static String credentialName(String code, String name, boolean milvusAuth) {
         return switch (code) {

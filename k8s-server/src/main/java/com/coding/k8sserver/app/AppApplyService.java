@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.k8sserver.services.BusinessPodPolicy;
 import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.common.exception.CloudPlatformException;
@@ -47,12 +48,37 @@ public class AppApplyService {
         this.targets = targets;
     }
 
+    public void preview(AppRenderRequestDTO req, KubernetesClient client, String manifest) {
+        String changed = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), new ArrayList<>());
+        if (changed.isBlank()) return;
+        changed = BusinessPodPolicy.manifest(changed, req.getContext(), client, credentials, true);
+        scheduling.validateManifest(req.getClusterId(), changed);
+        targets.preflight(client, req.getContext(), changed, true);
+    }
+
+    private String publishing(String manifest, Set<String> retainedNodes, KubernetesClient client,
+                              AppExecutionContext context, List<AppObjectRefDTO> retained) {
+        if (retainedNodes == null || retainedNodes.isEmpty()) return manifest;
+        List<String> unchanged = new ArrayList<>();
+        List<String> changed = new ArrayList<>();
+        for (var doc : AppRenderService.split(manifest)) {
+            if (retainedNodes.contains(AppRenderService.nodeKey(doc))) unchanged.add(doc);
+            else changed.add(doc);
+        }
+        if (!unchanged.isEmpty())
+            retained.addAll(targets.retainedRefs(client, context, String.join("\n---\n", unchanged)));
+        return String.join("\n---\n", changed);
+    }
+
     public List<AppObjectRefDTO> apply(AppApplyRequestDTO req) {
         String manifest = filter(req.getManifest(), req.getOnlyKinds(), req.getSkipKinds());
         if (manifest.isBlank()) {
             return List.of();   // 过滤后没有对象：什么都不做
         }
         KubernetesClient client = targets.client(req.getContext(), req.getClusterId());
+        var retained = new ArrayList<AppObjectRefDTO>();
+        manifest = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), retained);
+        if (manifest.isBlank()) return retained;
         manifest = BusinessPodPolicy.manifest(manifest, req.getContext(), client, credentials);
         targets.preflight(client, req.getContext(), manifest);
         // 渲染阶段已强制每个对象声明目标命名空间（AppRenderService），这里不需要默认命名空间
@@ -70,7 +96,8 @@ public class AppApplyService {
         if (!r.ok()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用清单写入失败：" + r.output());
         }
-        return targets.appliedRefs(client, req.getContext(), manifest);
+        retained.addAll(targets.appliedRefs(client, req.getContext(), manifest));
+        return retained;
     }
 
     /**

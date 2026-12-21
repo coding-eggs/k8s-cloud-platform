@@ -29,6 +29,18 @@ class AppEnvResolverTest {
     }
 
     @Test
+    void builtInUserIsNotReadFromThePasswordKey() {
+        var info = ConnInfo.of("mysql", "db", 3306).secret("db-sec", null, "root")
+                .extra(Map.of("username", "root")).build();
+        Result result = run(List.of(lit("USER", "${db.username}"), lit("PASSWORD", "${db.password}")), Map.of("db", info), Map.of());
+        assertThat(result.problems()).isEmpty();
+        assertThat(result.env().getFirst().getValue()).isEqualTo("root");
+        assertThat(result.env().getFirst().getSecretName()).isNull();
+        assertThat(result.env().getLast().getSecretKey()).isEqualTo("root");
+        assertThat(result.env().getLast().getValue()).isNull();
+    }
+
+    @Test
     void singleHostRef() {
         Result r = run(List.of(lit("DB_HOST", "${db.host}")), DEPS, Map.of());
         assertThat(r.problems()).isEmpty();

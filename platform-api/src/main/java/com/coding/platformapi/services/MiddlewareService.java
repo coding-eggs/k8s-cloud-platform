@@ -622,14 +622,14 @@ public class MiddlewareService {
                         .secret(credential, null, "password").build();
             };
             case "mysql" -> MiddlewareConnectionDTO.ConnInfo.of("mysql", host(ns, name + "-haproxy"), 3306)
-                    .secret(credential, "root", "root").build();
+                    .secret(credential, null, "root").extra(Map.of("username", "root")).build();
             // Kafka 是集群内 PLAINTEXT，无认证
             case "kafka" -> MiddlewareConnectionDTO.ConnInfo
                     .of("kafka", host(ns, name + "-kafka-bootstrap"), 9092).build();
             case "elasticsearch" -> MiddlewareConnectionDTO.ConnInfo
                     .of("elasticsearch", host(ns, name + "-es-http"), 9200)
                     .secret(credential, null, "elastic")
-                    .extra(Map.of("scheme", tlsEnabled(instance) ? "https" : "http")).build();
+                    .extra(Map.of("scheme", tlsEnabled(instance) ? "https" : "http", "username", "elastic")).build();
             case "postgresql" -> MiddlewareConnectionDTO.ConnInfo
                     .of("postgresql", host(ns, name + "-rw"), 5432)
                     .secret(credential, "username", "password").build();

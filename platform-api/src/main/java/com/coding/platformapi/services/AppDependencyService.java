@@ -173,10 +173,10 @@ public class AppDependencyService {
                 info = EXTERNAL.equals(dep.getType())
                         ? externalInfo(dep) : middlewareInfo(dep, tenantId, appId, appNamespace);
             } catch (CloudPlatformException e) {
-                throw e;
+                throw new CloudPlatformException(e.getCode(), "依赖 " + dep.getDepKey() + " 无法读取连接信息：" + e.getMessage(), e);
             } catch (RuntimeException e) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "依赖 " + dep.getDepKey() + " 的连接信息不可用：" + e.getMessage());
+                        "依赖 " + dep.getDepKey() + " 的连接信息暂时不可用，请稍后重试");
             }
             if (info != null) {
                 out.put(dep.getDepKey(), info);
@@ -272,29 +272,37 @@ public class AppDependencyService {
      *
      * <p>清单覆盖应用的**全部**已绑定依赖：只清「依赖已经不在」的副本，不会因为某次发布没勾某些服务
      * 就把线上还在用的凭据删掉。连「没有跨 ns 依赖」也照常调一次——空清单等于清理，不留孤儿副本。
-     * 实例读不到的依赖跳过；{@code requiredKeys} 里的依赖本次真会被引用，来源 Secret 缺失时由
-     * k8s-server 报错挡住发布，其余依赖只登记副本、缺来源时不挡。
+     * 本次引用的依赖必须解析成功，未引用的只保留副本。清单不完整时跳过清理。
      */
     public void ensureMirrorSecrets(PlatformApplication app, Set<String> requiredKeys) {
         if (app == null) {
             return;
         }
         Set<String> required = requiredKeys == null ? Set.of() : requiredKeys;
+        boolean incomplete = false;
         List<AppDependencySecretRequestDTO.Copy> copies = new ArrayList<>();
         for (PlatformAppDependency dep : dependencies.selectByApp(app.getId())) {
-            if (!MIDDLEWARE.equals(dep.getType()) || dep.getInstanceId() == null || dep.getInstanceId().isBlank()) {
+            if (!MIDDLEWARE.equals(dep.getType())) continue;
+            if (dep.getInstanceId() == null || dep.getInstanceId().isBlank()) {
+                if (required.contains(dep.getDepKey())) throw error("依赖 " + dep.getDepKey() + " 还没有关联实例");
+                incomplete = true;
                 continue;
             }
             MiddlewareConnectionDTO dto;
             try {
                 dto = middleware.connection(dep.getInstanceId(), app.getTenantId());
             } catch (RuntimeException e) {
+                if (required.contains(dep.getDepKey())) throw error("无法读取依赖 " + dep.getDepKey() + " 的连接信息，请核对实例和命名空间归属");
+                incomplete = true;
                 continue;
             }
-            ConnInfo info = dto == null ? null : dto.getInfo();
-            if (info == null || info.getSecretName() == null || info.getSecretName().isBlank()
-                    || dto.getNamespace() == null
-                    || dto.getNamespace().equals(app.getNamespace())) {
+            if (dto == null || dto.getInfo() == null || dto.getNamespace() == null || dto.getNamespace().isBlank()) {
+                if (required.contains(dep.getDepKey())) throw error("依赖 " + dep.getDepKey() + " 缺少连接信息");
+                incomplete = true;
+                continue;
+            }
+            ConnInfo info = dto.getInfo();
+            if (info.getSecretName() == null || info.getSecretName().isBlank() || dto.getNamespace().equals(app.getNamespace())) {
                 continue;
             }
             var copy = AppDependencySecretRequestDTO.Copy.of(dto.getNamespace(), info.getSecretName(),
@@ -303,20 +311,21 @@ public class AppDependencyService {
             copy.setDependencyKey(dep.getDepKey());
             copies.add(copy);
         }
-        syncMirrorSecrets(app, copies);
+        syncMirrorSecrets(app, copies, incomplete);
     }
 
     void clearMirrorSecrets(PlatformApplication app) {
-        syncMirrorSecrets(app, List.of());
+        syncMirrorSecrets(app, List.of(), false);
     }
 
-    private void syncMirrorSecrets(PlatformApplication app, List<AppDependencySecretRequestDTO.Copy> copies) {
+    private void syncMirrorSecrets(PlatformApplication app, List<AppDependencySecretRequestDTO.Copy> copies, boolean incomplete) {
         AppDependencySecretRequestDTO req = new AppDependencySecretRequestDTO();
         req.setClusterId(app.getClusterId());
         req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setCopies(copies);
+        req.setSkipPrune(incomplete);
         client.syncDependencySecrets(req);
     }
 
@@ -773,7 +782,7 @@ public class AppDependencyService {
         if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
             return;
         }
-        try {
+        try (var ignored = executionAuthorization.open(authorization, app)) {
             var current = AppGuard.require(apps, app.getId(), app.getTenantId());
             var dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
             if (dependency == null || !id.equals(dependency.getId())
@@ -781,7 +790,6 @@ public class AppDependencyService {
                     || !java.util.Objects.equals(current.getClusterId(), app.getClusterId())
                     || !java.util.Objects.equals(current.getNamespace(), app.getNamespace()))
                 throw error("应用或依赖已变更，请重新确认初始化目标");
-            executionAuthorization.check(authorization, app);
             AppInitResultDTO result = client.init(dto);
             boolean ok = result != null && result.isOk();
             dependencies.finishInit(id, attempt, ok ? "SUCCESS" : "FAILED", ok ? hash : null, cap(initLog(result)));

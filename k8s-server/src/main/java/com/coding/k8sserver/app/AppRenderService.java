@@ -131,9 +131,34 @@ public class AppRenderService {
             problems.add(problemFrom(v));
         }
         AppRenderResultDTO out = new AppRenderResultDTO();
-        out.setManifest(manifest);
-        out.setObjects(docs.stream().map(d -> refOf(d, req.getNamespace()))
+        var refs = new ArrayList<>(docs.stream().map(d -> refOf(d, req.getNamespace()))
                 .filter(Objects::nonNull).toList());
+        // 未参与本次发布的服务沿用线上原文，不能让它们落入后续的删除差集。
+        if (req.getRetainedNodes() != null && !req.getRetainedNodes().isEmpty()) {
+            var missing = new LinkedHashSet<>(req.getRetainedNodes());
+            for (var doc : split(req.getPreviousManifest())) {
+                String key = nodeKey(doc);
+                if (key.isBlank()) {
+                    problems.add(AppProblemDTO.error(null, "线上对象缺少服务标签，无法安全地局部发布，请勾选全部服务"));
+                    break;
+                }
+                if (!req.getRetainedNodes().contains(key)) continue;
+                var ref = refOf(doc, req.getNamespace());
+                if (ref == null || !req.getNamespace().equals(ref.getNamespace())
+                        || !seen.add(ref.getKind() + "/" + ref.getName())) {
+                    problems.add(AppProblemDTO.error(key, "服务 " + key + " 的线上对象无效或与本次发布重名"));
+                    continue;
+                }
+                if ("Deployment".equals(ref.getKind()) || "StatefulSet".equals(ref.getKind())) missing.remove(key);
+                ref.setRetainedNode(key);
+                refs.add(ref);
+                docs.add(doc);
+            }
+            if (!missing.isEmpty()) problems.add(AppProblemDTO.error(null, "线上清单缺少服务 " + String.join("、", missing)
+                    + "，请一并勾选后重新发布"));
+        }
+        out.setManifest(String.join("\n---\n", docs));
+        out.setObjects(refs);
         out.setProblems(problems);
         return out;
     }
@@ -184,6 +209,10 @@ public class AppRenderService {
     }
 
     /** 文档自己写的 metadata.namespace；没写返回 null（refOf 会回落到请求的命名空间，这里不回落）。 */
+    static String nodeKey(String doc) {
+        return YAML.readTree(doc).path("metadata").path("labels").path("platform.coding/app-node").asString("");
+    }
+
     static String declaredNamespace(String doc) {
         try {
             JsonNode ns = YAML.readTree(doc).path("metadata").path("namespace");

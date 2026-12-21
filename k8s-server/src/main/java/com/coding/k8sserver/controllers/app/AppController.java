@@ -70,8 +70,11 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/render")
     @Operation(summary = "逐节点渲染并合并成一份清单（不写集群）")
     public ResponseData<AppRenderResultDTO> render(@RequestBody AppRenderRequestDTO request) {
-        targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
-        return new ResponseData<>(render.render(request));
+        var client = targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
+        var result = render.render(request);
+        if (request.isPreview() && result.getProblems().stream().noneMatch(p -> "ERROR".equals(p.getSeverity())))
+            apply.preview(request, client, result.getManifest());
+        return new ResponseData<>(result);
     }
 
     @PostMapping("/apply")

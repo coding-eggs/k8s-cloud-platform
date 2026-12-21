@@ -45,12 +45,13 @@ public class AppDependencySecretService {
     private final tools.jackson.databind.json.JsonMapper json;
     private final BusinessCredentials credentials;
 
-    private Set<String> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
-        Set<String> approved = new LinkedHashSet<>();
+    private Map<String, Set<String>> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
+        Map<String, Set<String>> approved = new java.util.LinkedHashMap<>();
         if (copies.isEmpty()) return approved;
         var registered = dependencies.selectByApp(req.getAppId());
         String tenant = req.getContext().tenantId();
         for (var copy : copies) {
+            if (!copy.isRequired()) continue;
             var dep = registered.stream().filter(d -> "MIDDLEWARE".equals(d.getType())
                     && d.getDepKey().equals(copy.getDependencyKey()) && !isBlank(d.getInstanceId()))
                     .findFirst().orElseThrow(AppDependencySecretService::invalidSource);
@@ -68,9 +69,7 @@ public class AppDependencySecretService {
             if (expected == null || !expected.equals(copy.getSourceName())
                     || !AppDependencySecretRequestDTO.mirrorSecretName(req.getAppId(), dep.getDepKey(), expected)
                             .equals(copy.getTargetName())) throw invalidSource();
-            if (BusinessCredentials.businessAccount(instance.getCode())) approved.add(copy.getTargetName());
-            else if (copy.isRequired()) throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
-                    "不能同步中间件管理凭据，请为应用提供独立业务账号");
+            approved.put(copy.getTargetName(), AppDependencySecretRequestDTO.credentialKeys(instance.getCode(), auth));
         }
         return approved;
     }
@@ -95,30 +94,31 @@ public class AppDependencySecretService {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "依赖 Secret 同步参数不完整");
             }
             wanted.add(copy.getTargetName());
+            if (!copy.isRequired()) continue;
             // 旧副本可能仍由运行中的 Pod 使用。禁止新引用和同步，不在无关发布中顺带删除。
-            if (!approved.contains(copy.getTargetName())) continue;
             log.info("同步应用依赖凭据 app={} cluster={} tenant={} from={} to={}", req.getAppId(),
                     req.getClusterId(), req.getContext().tenantId(), copy.getSourceNamespace(), req.getNamespace());
-            copyOne(clients.getAdminClient(req.getClusterId()), client, req.getNamespace(), req.getAppId(), copy, scope);
+            copyOne(clients.getAdminClient(req.getClusterId()), client, req.getNamespace(), req.getAppId(), copy, scope, approved.get(copy.getTargetName()));
         }
-        prune(client, req.getNamespace(), req.getAppId(), wanted);
+        if (!req.isSkipPrune()) prune(client, req.getNamespace(), req.getAppId(), wanted);
     }
 
     private void copyOne(KubernetesClient reader, KubernetesClient client, String namespace, String appId,
-                         AppDependencySecretRequestDTO.Copy copy, BusinessCredentials.Scope scope) {
+                         AppDependencySecretRequestDTO.Copy copy, BusinessCredentials.Scope scope, Set<String> keys) {
         String source = copy.getSourceNamespace() + "/" + copy.getSourceName();
         Secret from = reader.secrets().inNamespace(copy.getSourceNamespace())
                 .withName(copy.getSourceName()).get();
         if (from == null) {
-            if (copy.isRequired()) {
-                throw new CloudPlatformException(EnumResponseType.ERROR, "依赖的凭据 Secret 不存在：" + source);
-            }
-            // 只是登记着、这次不用的依赖（例如实例还在创建、凭据 Secret 还没生成）：不挡发布，
-            // 已有的副本也保留（在 keep 集合里），等来源可用后的下一次发布再同步
-            log.warn("依赖凭据 Secret 还不存在，跳过副本 {} ← {}", copy.getTargetName(), source);
-            return;
+            throw new CloudPlatformException(EnumResponseType.ERROR, "依赖的凭据 Secret 不存在：" + source);
         }
         scope.requireSource(from, copy.getSourceNamespace(), copy.getSourceName(), copy.getTargetName());
+        var data = new java.util.LinkedHashMap<String, String>();
+        for (var key : keys) {
+            if (from.getData() == null || !from.getData().containsKey(key)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "依赖凭据 " + source + " 缺少连接键 " + key);
+            }
+            data.put(key, from.getData().get(key));
+        }
         Secret existing = client.secrets().inNamespace(namespace).withName(copy.getTargetName()).get();
         if (existing != null && !ours(existing, appId)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -133,7 +133,7 @@ public class AppDependencySecretService {
                 .addToAnnotations(SOURCE_ANNOTATION, source)
                 .endMetadata()
                 .withType(from.getType())
-                .withData(from.getData() == null ? Map.of() : from.getData())
+                .withData(data)
                 .build();
         client.secrets().inNamespace(namespace).resource(target)
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();

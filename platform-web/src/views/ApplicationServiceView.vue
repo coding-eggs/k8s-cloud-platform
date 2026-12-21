@@ -10,6 +10,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { nodePortError } from '@/utils/businessResources'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appReleaseApi, appServiceApi, applicationApi, podApi, serviceApi, workloadApi } from '@/api'
 import { useNodeAddresses } from '@/composables/useNodeAddresses'
@@ -210,6 +211,10 @@ const volumesInvalid = computed(() => volumeMessages.value.length > 0)
 const saveBlockedReason = computed(() => {
   if (readonly.value) return '当前只读（灰度中 / 待删除 / 无写权限），配置不能保存'
   if (gatewayError.value) return gatewayError.value
+  if (exposeMode.value === 'nodeport') {
+    const error = nodePortError(nodePortModel.value, original.nodePort)
+    if (error) return error
+  }
   const gpuError = gpuCardsProblem(form.value)
   if (gpuError) return gpuError
   if (filesInvalid.value) return '配置文件有问题，见「配置文件」页签'
@@ -220,7 +225,7 @@ const saveBlockedReason = computed(() => {
 /** 被拦下是哪个页签的问题（红字可点击跳过去）；只读 / 没有改动时为空 */
 const saveBlockedTab = computed<'basic' | 'resources' | 'files' | 'scheduling' | 'volumes' | null>(() => {
   if (readonly.value) return null
-  if (gatewayError.value) return 'basic'
+  if (gatewayError.value || (exposeMode.value === 'nodeport' && nodePortError(nodePortModel.value, original.nodePort))) return 'basic'
   if (gpuCardsProblem(form.value)) return 'resources'
   if (filesInvalid.value) return 'files'
   if (schedulingInvalid.value) return 'scheduling'
@@ -588,8 +593,8 @@ watch([key, appId], () => {
                 <span v-else class="muted">{{ entryPending ? '确认目标入口后由平台分配' : '保存后由平台从网关端口池分配' }}</span>
               </el-form-item>
               <el-form-item v-if="form.port && exposeMode === 'nodeport'" label="NodePort 端口">
-                <el-input-number v-model="nodePortModel" :min="30000" :max="32767" :controls="false" placeholder="留空由平台分配" />
-                <span class="app-svc__tip">30000-32767；留空则保存时由平台挑一个空闲端口填上，之后不变。已被其他服务占用的端口保存时会被拒绝</span>
+                <el-input-number v-model="nodePortModel" :min="1" :max="65535" :controls="false" placeholder="留空由平台分配" />
+                <span class="app-svc__tip">新增或修改端口可选 30000～32767，留空由平台分配。已有端口可以原样保留。</span>
               </el-form-item>
               <el-form-item v-if="entryPending" label="目标入口">
                 <el-button type="primary" plain :loading="saving" :disabled="!!saveBlockedReason" @click="save(true)">

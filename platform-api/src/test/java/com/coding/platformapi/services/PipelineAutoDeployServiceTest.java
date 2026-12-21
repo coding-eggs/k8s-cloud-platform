@@ -91,6 +91,8 @@ class PipelineAutoDeployServiceTest {
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
         when(decoder.decode("opaque")).thenReturn(jwt);
         when(permissions.permissions("alice", "tenant")).thenReturn(List.of("tenant:application:write"));
+        when(permissions.view("alice", "tenant")).thenReturn(new com.coding.common.components.jwt.AuthorizationView(
+                List.of(), List.of("tenant:application:write")));
         when(redis.opsForValue()).thenReturn(values);
         doAnswer(call -> {
             Duration ttl = call.getArgument(2);

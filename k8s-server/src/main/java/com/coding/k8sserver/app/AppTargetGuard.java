@@ -117,6 +117,10 @@ public class AppTargetGuard {
     }
 
     public void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest) {
+        preflight(client, ctx, manifest, false);
+    }
+
+    void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest, boolean previewOnly) {
         var objects = ManifestApplier.parse(manifest);
         for (var obj : objects) {
             var meta = obj.getMetadata();
@@ -127,8 +131,10 @@ public class AppTargetGuard {
         var index = ledger(ctx);
         for (var obj : objects) {
             String name = obj.getMetadata().getName();
-            String uid = expectedUid(index, obj.getKind(), name, obj.getApiVersion());
             var live = client.resource(obj).get();
+            // 预览时新对象尚未入账，只有线上也不存在时才能按新建预检。
+            if (previewOnly && live == null) continue;
+            String uid = expectedUid(index, obj.getKind(), name, obj.getApiVersion());
             if (live != null) requireOwner(ctx, live, uid);
         }
         var preview = manifests.preview(client, manifest, ctx.namespace());
@@ -136,12 +142,23 @@ public class AppTargetGuard {
     }
 
     public List<AppObjectRefDTO> appliedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
+        return refs(client, ctx, manifest, null);
+    }
+
+    List<AppObjectRefDTO> retainedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
+        return refs(client, ctx, manifest, ledger(ctx));
+    }
+
+    private List<AppObjectRefDTO> refs(KubernetesClient client, AppExecutionContext ctx, String manifest,
+                                       Map<ObjectKey, PlatformApplicationResource> existing) {
         return ManifestApplier.parse(manifest).stream().map(obj -> {
+            validate(ctx, obj.getMetadata().getNamespace(), obj.getApiVersion(), obj.getKind(), obj.getMetadata().getName());
+            String uid = existing == null ? null : expectedUid(existing, obj.getKind(), obj.getMetadata().getName(), obj.getApiVersion());
             var live = client.resource(obj).get();
             if (live == null || !StringUtils.hasText(live.getMetadata().getUid())) {
                 throw deny("无法确认已发布资源的 UID：" + obj.getKind());
             }
-            requireOwner(ctx, live, null);
+            requireOwner(ctx, live, uid);
             var ref = new AppObjectRefDTO();
             ref.setNamespace(ctx.namespace());
             ref.setName(obj.getMetadata().getName());

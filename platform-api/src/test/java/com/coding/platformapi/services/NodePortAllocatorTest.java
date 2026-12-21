@@ -73,6 +73,20 @@ class NodePortAllocatorTest {
     }
 
     @Test
+    void onlyTheCurrentServiceCanRetainAnExistingPortOutsideTheNewRange() {
+        when(client.usedNodePorts("c1")).thenReturn(List.of(use("demo", "shop-api", 20001)));
+        var desired = nodeport(20001);
+        assertThat(allocator.assign(app, "api", desired)).isEqualTo(desired);
+        allocator.checkRelease(app, new AppSnapshot(Map.of("api", desired), List.of()));
+        assertThatThrownBy(() -> allocator.assign(app, "api", nodeport(20002))).hasMessageContaining("30000");
+        assertThatThrownBy(() -> allocator.assign(app, "web", desired)).hasMessageContaining("30000");
+        when(client.usedNodePorts("c1")).thenReturn(List.of());
+        when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app1", "api", 20001)));
+        assertThatThrownBy(() -> allocator.checkRelease(app, new AppSnapshot(Map.of("api", desired), List.of())))
+                .hasMessageContaining("30000");
+    }
+
+    @Test
     void emptyNodePortGetsAFreePortInTheSafeRangeWrittenIntoDesired() {
         when(client.usedNodePorts("c1")).thenReturn(List.of(use("x", "a", 30000), use("istio-system", "gw", 20000)));
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app9", "web", 30001)));

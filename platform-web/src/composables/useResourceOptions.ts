@@ -24,6 +24,7 @@ export const resourceOptions = reactive({
   loading: false,
   configMaps: [] as string[],
   secrets: [] as string[],
+  keySecrets: [] as string[],
   fileSecrets: [] as string[],
   pvcs: [] as string[],
   storageClasses: [] as string[],
@@ -61,6 +62,7 @@ async function reload(): Promise<void> {
     if (key !== `${state.tenantId}|${state.clusterId}|${state.namespace}`) return
     resourceOptions.configMaps = cms
     resourceOptions.secrets = secs.filter(s => s.purpose === 'GENERAL').map(s => s.name)
+    resourceOptions.keySecrets = secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'DEPENDENCY').map(s => s.name)
     resourceOptions.fileSecrets = secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'TLS').map(s => s.name)
     resourceOptions.pvcs = pvcs
     resourceOptions.storageClasses = scs

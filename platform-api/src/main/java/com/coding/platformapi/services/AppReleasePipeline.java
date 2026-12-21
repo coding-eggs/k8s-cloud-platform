@@ -87,13 +87,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         if (!notReady.isEmpty()) {
             throw error(String.join("；", notReady));
         }
-        // 后台线程没有提交人的 SecurityContext。调度权限在提交时检查，下发前由 k8s-server 按实际凭据复核。
-        List<String> problems = referenceProblems(app, snapshot);
+        // 后台阶段已经恢复提交人的身份，按当前授权复核本次实际变更。
+        List<String> problems = problems(app, snapshot);
         if (!problems.isEmpty()) {
             throw error(String.join("；", problems));
         }
         // 在下发任何路由之前：端口到位、ListenerSet 同步好（缺 CRD / 没开端口池在这里就拦下）
-        nodePorts.checkRelease(app, snapshot);
         reconcileIngress(app, snapshot);
     }
 
@@ -107,7 +106,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
      */
     private void reconcileIngress(PlatformApplication app, AppSnapshot snapshot) {
         Map<String, String> wanted = new LinkedHashMap<>();
-        snapshot.services().forEach((key, desired) -> {
+        snapshot.publishing().forEach((key, desired) -> {
             String protocol = AppServiceDesired.gatewayProtocol(desired);
             if (protocol != null) {
                 wanted.put(key, protocol);
@@ -209,7 +208,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         List<AppNodeDTO> nodes = new ArrayList<>();
         Map<String, List<AppInjectDTO>> inject = new LinkedHashMap<>();
         List<String> problems = new ArrayList<>();
-        for (Map.Entry<String, Map<String, Object>> e : snapshot.services().entrySet()) {
+        for (Map.Entry<String, Map<String, Object>> e : snapshot.publishing().entrySet()) {
             String key = e.getKey();
             Map<String, Object> desired = e.getValue();
             AppCanary.Spec canary = AppCanary.of(desired);
@@ -272,6 +271,14 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         req.setAppId(app.getId());
         req.setAppSlug(app.getSlug());
         req.setRevision(releaseNo);
+        req.setPreview(preview);
+        if (!snapshot.retained().isEmpty()) {
+            var online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
+            if (online == null || online.getManifest() == null || online.getManifest().isBlank())
+                throw error("无法读取线上版本清单，请刷新后重新发布");
+            req.setRetainedNodes(snapshot.retainedNodes());
+            req.setPreviousManifest(online.getManifest());
+        }
         req.setSpec(spec);
         req.setInjectByNode(inject);
         return req;
@@ -361,8 +368,8 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     /** 发布、回滚、复制晋级和灰度共用此入口，按最终快照复核所有可能重建的 Pod 模板。 */
     public List<String> problems(PlatformApplication app, AppSnapshot snapshot) {
         try {
-            controlPlane.assertAllowed(app.getClusterId(), snapshot.services());
-            for (var desired : snapshot.services().values()) {
+            controlPlane.assertAllowed(app.getClusterId(), snapshot.publishing());
+            for (var desired : snapshot.publishing().values()) {
                 volumes.assertAllowed(desired);
                 var canary = AppCanary.of(desired);
                 if (canary != null) volumes.assertAllowed(canary.desired());
@@ -383,7 +390,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
             return List.of(e.getMessage());
         }
         List<String> out = new ArrayList<>();
-        for (Map.Entry<String, Map<String, Object>> e : snapshot.services().entrySet()) {
+        for (Map.Entry<String, Map<String, Object>> e : snapshot.publishing().entrySet()) {
             AppCanary.Spec canary = AppCanary.of(e.getValue());
             List<Map<String, Object>> versions = canary == null ? List.of(e.getValue())
                     : List.of(e.getValue(), canary.desired());
@@ -457,7 +464,11 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     /** 快照内服务的环境变量与配置文件引用到的依赖（就绪检查与连接信息都只针对它们）。 */
     static List<PlatformAppDependency> referencedDependencies(AppSnapshot snapshot) {
         Set<String> refs = new java.util.HashSet<>();
-        snapshot.services().values().forEach(d -> refs.addAll(AppServiceDesired.references(d)));
+        snapshot.publishing().values().forEach(d -> {
+            refs.addAll(AppServiceDesired.references(d));
+            var canary = AppCanary.of(d);
+            if (canary != null) refs.addAll(AppServiceDesired.references(canary.desired()));
+        });
         return snapshot.dependencies().stream().filter(d -> refs.contains(d.getDepKey())).toList();
     }
 

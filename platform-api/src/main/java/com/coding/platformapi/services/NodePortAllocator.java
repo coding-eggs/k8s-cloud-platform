@@ -77,11 +77,14 @@ public class NodePortAllocator {
         if (!AppServiceDesired.EXPOSE_NODEPORT.equals(desired.get("expose"))) {
             return desired;
         }
-        Set<Integer> used = usedByOthers(app.getClusterId(), app.getNamespace(),
-                AppObjectNames.objectName(app.getSlug(), key), app.getId(), key);
+        var reservations = reservations(app.getClusterId());
+        var name = AppObjectNames.objectName(app.getSlug(), key);
+        Set<Integer> used = new HashSet<>();
+        for (var r : reservations)
+            if (!r.matches(app.getNamespace(), name, app.getId(), key)) used.add(r.port());
         Integer wanted = desired.get("nodePort") instanceof Number n ? n.intValue() : null;
         if (wanted != null) {
-            BusinessResourcePolicy.checkNodePort(wanted, false);
+            BusinessResourcePolicy.checkNodePort(wanted, retained(reservations, app, name, wanted));
             if (used.contains(wanted)) {
                 throw error("NodePort 端口 " + wanted + " 已被集群里其他服务占用，请换一个或留空由平台分配");
             }
@@ -137,20 +140,26 @@ public class NodePortAllocator {
     /** 历史版本和自动发布不一定重新经过保存。整份快照只查一次集群及台账。 */
     public void checkRelease(PlatformApplication app, AppSnapshot snapshot) {
         List<Reservation> reservations = null;
-        for (var entry : snapshot.services().entrySet()) {
+        for (var entry : snapshot.publishing().entrySet()) {
             if (!AppServiceDesired.EXPOSE_NODEPORT.equals(entry.getValue().get("expose"))) continue;
             String key = entry.getKey();
             Integer port = AppServiceDesired.nodePort(entry.getValue());
             if (port == null) throw error("服务 " + key + " 尚未分配 NodePort，请先保存端口配置");
-            BusinessResourcePolicy.checkNodePort(port, false);
             if (reservations == null) reservations = reservations(app.getClusterId());
             String name = AppObjectNames.objectName(app.getSlug(), key);
+            BusinessResourcePolicy.checkNodePort(port, retained(reservations, app, name, port));
             if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key)))
                 throw error("服务 " + key + " 的 NodePort " + port + " 已被其他服务占用或预留，请更换端口");
         }
     }
 
     /** 线上对象按命名空间和名称识别，未发布的预留按应用或中间件实例及端点识别。 */
+    // 范围外的旧端口仅允许线上同一 Service 原样保留，草稿预留不算。
+    private static boolean retained(List<Reservation> reservations, PlatformApplication app, String name, int port) {
+        return reservations.stream().anyMatch(r -> r.port() == port && name.equals(r.service())
+                && app.getNamespace().equals(r.namespace()));
+    }
+
     private record Reservation(int port, String namespace, String service, String owner, String key) {
         boolean matches(String ns, String name, String id, String endpoint) {
             return (name != null && name.equals(service) && java.util.Objects.equals(ns, namespace))

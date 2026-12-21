@@ -20,7 +20,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.json.JsonMapper;
@@ -85,6 +85,8 @@ public class PipelineAutoDeployService {
     private final CredentialService credentials;
     private final PermissionClosureService permissions;
     private final AuthContext auth;
+    @org.springframework.beans.factory.annotation.Value("${jwt.data-key:data}")
+    private String dataKey = "data";
     private final JwtDecoder decoder;
     private final StringRedisTemplate redis;
     private final AtomicBoolean scanning = new AtomicBoolean();
@@ -233,7 +235,7 @@ public class PipelineAutoDeployService {
 
         var previous = SecurityContextHolder.getContext();
         var context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new JwtAuthenticationToken(jwt));
+        context.setAuthentication(new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt));
         SecurityContextHolder.setContext(context);
         try {
             authorize(run);

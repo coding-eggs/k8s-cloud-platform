@@ -10,6 +10,9 @@ import java.util.Map;
 public class AppRenderRequestDTO {
 
     private AppExecutionContext context;
+    private java.util.Set<String> retainedNodes;
+    private String previousManifest;
+    private boolean preview;
     private String clusterId;
 
     private String namespace;

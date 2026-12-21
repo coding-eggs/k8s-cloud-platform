@@ -252,7 +252,9 @@ public final class AppEnvResolver {
             case "port" -> c.getPort() == null ? null : new Resolved(String.valueOf(c.getPort()), null, null);
             case "address" -> c.getHost() == null ? null : new Resolved(address(c), null, null);
             case "url" -> c.getHost() == null ? null : new Resolved(url(c), null, null);
-            case "username" -> hasSecret && c.getUsernameKey() != null
+            case "username" -> c.getExtra() != null && c.getExtra().get("username") != null
+                    ? new Resolved(c.getExtra().get("username"), null, null)
+                    : hasSecret && c.getUsernameKey() != null
                     ? new Resolved(null, c.getSecretName(), c.getUsernameKey()) : null;
             case "password" -> hasSecret && c.getPasswordKey() != null
                     ? new Resolved(null, c.getSecretName(), c.getPasswordKey()) : null;

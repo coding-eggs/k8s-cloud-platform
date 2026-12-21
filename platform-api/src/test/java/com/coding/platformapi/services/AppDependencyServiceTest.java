@@ -472,6 +472,18 @@ class AppDependencyServiceTest {
     }
 
     @Test
+    void incompleteLookupNeverPrunesOtherMirrorsAndRequiredDependencyFails() {
+        when(deps.selectByApp("app1")).thenReturn(List.of(depRow("db", "BOUND", "mwi_1")));
+        when(middleware.connection("mwi_1", "t1")).thenThrow(new IllegalStateException());
+        assertThatThrownBy(() -> service.ensureMirrorSecrets(app, java.util.Set.of("db"))).hasMessageContaining("db");
+        verify(client, never()).syncDependencySecrets(any());
+        service.ensureMirrorSecrets(app, java.util.Set.of());
+        var cap = ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
+        verify(client).syncDependencySecrets(cap.capture());
+        assertThat(cap.getValue().isSkipPrune()).isTrue();
+    }
+
+    @Test
     void ensureMirrorSecretsCopiesOnlyCrossNamespaceCredentials() {
         PlatformAppDependency sameNs = depRow("db", "BOUND", "mwi_1");
         PlatformAppDependency crossNs = depRow("cache", "BOUND", "mwi_2");

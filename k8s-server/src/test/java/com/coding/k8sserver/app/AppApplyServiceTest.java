@@ -242,6 +242,34 @@ class AppApplyServiceTest {
     }
 
     @Test
+    void retainedDeploymentIsNeitherRevalidatedAsNewNorWritten() {
+        var req = mixed();
+        req.setRetainedNodes(java.util.Set.of("server"));
+        req.setManifest("""
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: demo-server, namespace: demo, labels: {platform.coding/app-node: server}}
+                spec: {template: {spec: {volumes: [{name: data, hostPath: {path: /movie}}]}}}
+                ---
+                apiVersion: v1
+                kind: ConfigMap
+                metadata: {name: demo-web-env, namespace: demo, labels: {platform.coding/app-node: web}}
+                """);
+        var sent = new ArrayList<String>();
+        var guard = mock(AppTargetGuard.class);
+        var existing = ref("Deployment", "demo-server");
+        existing.setObjectUid("uid-1");
+        org.mockito.Mockito.when(guard.retainedRefs(org.mockito.Mockito.any(), org.mockito.Mockito.eq(req.getContext()),
+                org.mockito.Mockito.contains("demo-server"))).thenReturn(List.of(existing));
+        var service = new AppApplyService(recording(sent), guard, null, mock(TenantSchedulingGuard.class),
+                mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+        assertThat(service.apply(req)).containsExactly(existing);
+        assertThat(sent).singleElement().asString().contains("demo-web-env").doesNotContain("demo-server", "hostPath");
+        req.setRetainedNodes(java.util.Set.of());
+        assertThatThrownBy(() -> service.apply(req)).hasMessageContaining("hostPath");
+    }
+
+    @Test
     void skipKindsDropsRoutesFromTheManifest() {
         List<String> sent = new ArrayList<>();
         AppApplyRequestDTO req = mixed();

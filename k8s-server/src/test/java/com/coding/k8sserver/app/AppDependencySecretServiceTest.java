@@ -103,7 +103,7 @@ class AppDependencySecretServiceTest {
     void sourceSecret(String data) {
         Resource<Secret> source = mock(Resource.class);
         when(sourceNs.withName("cache-credentials")).thenReturn(source);
-        when(source.get()).thenReturn(new SecretBuilder().withData(Map.of("password", data)).build());
+        when(source.get()).thenReturn(new SecretBuilder().withData(Map.of("password", data, "operator-only", "eA==")).build());
     }
 
     @Test
@@ -118,7 +118,9 @@ class AppDependencySecretServiceTest {
 
         service.sync(req(copy()));
 
-        verify(targetNs).resource(any(Secret.class));
+        var target = org.mockito.ArgumentCaptor.forClass(Secret.class);
+        verify(targetNs).resource(target.capture());
+        org.assertj.core.api.Assertions.assertThat(target.getValue().getData()).containsOnlyKeys("password");
         verify(targetResource).serverSideApply();
         verify(staleResource).delete();
     }
@@ -167,6 +169,17 @@ class AppDependencySecretServiceTest {
         assertThatThrownBy(() -> service.sync(req(copy())))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("不能覆盖");
+    }
+
+    @Test
+    void partialLookupPreservesOldCopiesAndIgnoresUnusedDependencies() {
+        var copy = copy();
+        copy.setRequired(false);
+        var request = req(copy);
+        request.setSkipPrune(true);
+        service.sync(request);
+        verify(secrets, never()).inNamespace("middleware");
+        verify(listed, never()).list();
     }
 
     @Test

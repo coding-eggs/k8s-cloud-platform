@@ -75,7 +75,7 @@ function remove(i: number): void {
       </template>
       <template v-else-if="v.valueFrom?.secretKeyRef">
         <el-select v-model="v.valueFrom.secretKeyRef.name" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 160px">
-          <el-option v-for="n in options.secrets" :key="n" :label="n" :value="n" />
+          <el-option v-for="n in options.keySecrets" :key="n" :label="n" :value="n" />
         </el-select>
         <el-input v-model="v.valueFrom.secretKeyRef.key" placeholder="键" style="width: 120px" />
         <span><FieldHelp tip="默认不可选即：不存在该资源 POD 无法启动。可选即：无论该资源是否存在都不影响 POD 启动" /></span><el-switch v-model="v.valueFrom.secretKeyRef.optional" active-text="可选" />

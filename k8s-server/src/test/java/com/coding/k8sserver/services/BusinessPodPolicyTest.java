@@ -1,5 +1,8 @@
 package com.coding.k8sserver.services;
 
+import io.fabric8.kubernetes.client.dsl.ServiceResource;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -37,8 +40,9 @@ class BusinessPodPolicyTest {
     private final CertificateIssuers issuers = mock();
     private final PlatformMiddlewareInstanceMapper instances = mock();
     private final PlatformAppDependencyMapper dependencies = mock();
+    private final PlatformTenantNamespaceMapper allocations = mock();
     private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, mock(CertificateAccess.class), instances, dependencies,
-            new ManagedResourceGuard("platform-system"));
+            new ManagedResourceGuard("platform-system"), allocations, tools.jackson.databind.json.JsonMapper.builder().build());
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
     private Secret secret(String name, String type) {
@@ -123,6 +127,8 @@ class BusinessPodPolicyTest {
         row.setName("cache");
         row.setTenantId("t");
         row.setNamespace("store");
+        row.setAllocationId("source");
+        bind("store", "source");
         row.setCode("redis");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
         var dep = new PlatformAppDependency();
@@ -131,6 +137,20 @@ class BusinessPodPolicyTest {
         dep.setInstanceId("id");
         when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
         String target = "mwdep-app-redis-cache-credentials";
+        // 首发预览尚无副本，只核对源端键，不创建 Secret。
+        NonNamespaceOperation<Secret, SecretList, Resource<Secret>> store = mock();
+        Resource<Secret> source = mock();
+        Resource<Secret> empty = mock();
+        when(client.secrets().inNamespace("store")).thenReturn(store);
+        when(store.withName("cache-credentials")).thenReturn(source);
+        when(source.get()).thenReturn(new SecretBuilder().withNewMetadata().withName("cache-credentials")
+                .withNamespace("store").endMetadata().withType("Opaque").addToData("password", "eA==").build());
+        when(namespace.withName(target)).thenReturn(empty);
+        policy.scope("cluster", app).preview().require(client,"ns",target,BusinessCredentials.Use.ENV,"env","password");
+        verify(empty).get();
+        verifyNoMoreInteractions(empty);
+        assertThatThrownBy(() -> policy.scope("cluster", app).require(client,"ns",target,BusinessCredentials.Use.ENV,"env","password"))
+                .hasMessageContaining("不存在");
         var copy = secret(target, "Opaque");
         copy.getMetadata().getLabels().put("platform.coding/managed-by", "app-dependency-secret");
         copy.getMetadata().getLabels().put("platform.coding/app-id", "app");
@@ -139,8 +159,76 @@ class BusinessPodPolicyTest {
         assertThat(policy.scope("cluster", null).purpose(copy)).isEqualTo("BLOCKED");
         when(dependencies.selectByApp("app")).thenReturn(List.of());
         assertThat(policy.scope("cluster", app).purpose(copy)).isEqualTo("BLOCKED");
-        for (String code : List.of("mysql", "elasticsearch", "milvus", "rabbitmq"))
-            assertThat(BusinessCredentials.businessAccount(code)).isFalse();
+    }
+
+    private void bind(String ns, String id) {
+        var binding = new PlatformTenantNamespace();
+        binding.setId(id);
+        binding.setNamespaceUid("uid");
+        when(allocations.selectByTenantClusterNs("t", "cluster", ns)).thenReturn(binding);
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = mock();
+        Resource<Namespace> namespace = mock();
+        when(clients.getAdminClient("cluster")).thenReturn(client);
+        when(client.namespaces()).thenReturn(namespaces);
+        when(namespaces.withName(ns)).thenReturn(namespace);
+        when(namespace.get()).thenReturn(
+                new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build());
+    }
+
+    @Test void applicationAndInitCanUseTheBoundInstancesConnectionKeys() {
+        var row = new PlatformMiddlewareInstance();
+        row.setId("instance");
+        row.setTenantId("t");
+        row.setNamespace("ns");
+        row.setAllocationId("alloc");
+        row.setName("mw-example");
+        var dep = new PlatformAppDependency();
+        dep.setType("MIDDLEWARE");
+        dep.setInstanceId("instance");
+        dep.setDepKey("db");
+        when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
+        when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
+        for (var entry : java.util.Map.of("mysql","root", "elasticsearch","elastic", "rabbitmq","password",
+                "redis","password", "postgresql","username", "milvus","password").entrySet()) {
+            row.setCode(entry.getKey());
+            row.setSpecJson("{\"authEnabled\":true}");
+            var name = com.coding.common.models.app.AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), true);
+            var live = secret(name, "Opaque");
+            live.setData(java.util.Map.of(entry.getValue(), "dGVzdA==", "operator","eA=="));
+            var scope = policy.scope("cluster", app);
+            var spec = Serialization.unmarshal("containers: [{name: api, env: [{name: DB, valueFrom: {secretKeyRef: {name: "
+                    + name + ", key: " + entry.getValue() + "}}}]}]", PodSpec.class);
+            BusinessPodPolicy.enforce(spec, "ns", client, scope);
+            assertThatThrownBy(() -> scope.require(client,"ns",name,BusinessCredentials.Use.ENV,"env","operator"))
+                    .hasMessageContaining("按键");
+            assertThatThrownBy(() -> scope.require(client,"ns",name,BusinessCredentials.Use.ENV,"envFrom"))
+                    .hasMessageContaining("按键");
+            row.setAllocationId("stale");
+            assertThatThrownBy(() -> BusinessPodPolicy.enforce(spec, "ns", client, policy.scope("cluster", app)))
+                    .isInstanceOf(CloudPlatformException.class);
+            row.setAllocationId("alloc");
+            when(dependencies.selectByApp("app")).thenReturn(List.of());
+            assertThatThrownBy(() -> BusinessPodPolicy.enforce(spec, "ns", client, policy.scope("cluster", app)))
+                    .isInstanceOf(CloudPlatformException.class);
+            when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
+        }
+    }
+
+    @Test void workloadMayUseItsOwnConnectionAndOrdinaryMwNamesAreNotReserved() {
+        var row = new PlatformMiddlewareInstance();
+        row.setName("mw-es");
+        row.setNamespace("ns");
+        row.setTenantId("t");
+        row.setCode("elasticsearch");
+        row.setAllocationId("alloc");
+        bind("ns", "alloc");
+        when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
+        var scope = policy.namespaceScope("cluster", "t");
+        assertThat(scope.purpose(secret("mw-config", "Opaque"))).isEqualTo("GENERAL");
+        var live = secret("mw-es-es-elastic-user", "Opaque");
+        live.setData(java.util.Map.of("elastic", "eA=="));
+        scope.require(client, "ns", "mw-es-es-elastic-user", BusinessCredentials.Use.ENV, "env", "elastic");
+        assertThat(policy.namespaceScope("cluster", "other").purpose(live)).isEqualTo("BLOCKED");
     }
 
     @Test void restrictsDirectVolumesIncludingReplayedTemplatesButNotPvc() {
@@ -156,8 +244,31 @@ class BusinessPodPolicyTest {
                 .getVolumes()).hasSize(1);
     }
 
+    @Test void retainsOldNodePortOnlyForTheLiveServiceOwnedByThisApp() {
+        MixedOperation<Service, ServiceList, ServiceResource<Service>> services = mock();
+        NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> space = mock();
+        ServiceResource<Service> service = mock();
+        when(client.services()).thenReturn(services);
+        when(services.inNamespace("ns")).thenReturn(space);
+        when(space.withName("demo")).thenReturn(service);
+        var live = new ServiceBuilder().withNewMetadata().withName("demo").withNamespace("ns")
+                .addToLabels("platform.coding/app", "app").endMetadata()
+                .withNewSpec().withType("NodePort").addNewPort().withPort(80).withNodePort(20000)
+                .endPort().endSpec().build();
+        when(service.get()).thenReturn(live);
+        String yaml = "apiVersion: v1\nkind: Service\nmetadata: {name: demo, namespace: ns}\n"
+                + "spec: {type: NodePort, ports: [{port: 80, nodePort: 20000}]}";
+        BusinessPodPolicy.manifest(yaml, app, client, policy);
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml.replace("20000", "20001"), app, client, policy))
+                .hasMessageContaining("30000");
+        live.getMetadata().getLabels().put("platform.coding/app", "other");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).hasMessageContaining("30000");
+        when(service.get()).thenReturn(null);
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).hasMessageContaining("30000");
+    }
+
     @Test void rejectsExternalServiceInApplicationHistory() {
-        for (var field : List.of("type: LoadBalancer", "externalIPs: [192.0.2.1]", "type: NodePort, ports: [{port: 80, nodePort: 20000}]")) {
+        for (var field : List.of("type: LoadBalancer", "externalIPs: [192.0.2.1]")) {
             String yaml = "apiVersion: v1\nkind: Service\nmetadata: {name: demo, namespace: ns}\nspec: {" + field + "}";
             assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).isInstanceOf(CloudPlatformException.class);
         }

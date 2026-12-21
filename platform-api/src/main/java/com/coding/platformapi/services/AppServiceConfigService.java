@@ -166,7 +166,7 @@ public class AppServiceConfigService {
             throw conflict();
         }
         Map<String, Object> before = AppSnapshot.parseMap(row.getDesiredJson());
-        Map<String, Object> desired = AppServiceDesired.normalize(req.getDesired(), AppCopyBindings.retainedResourceSlots(before));
+        Map<String, Object> desired = AppServiceDesired.normalize(req.getDesired(), AppCopyBindings.retainedResourceSlots(before), AppServiceDesired.nodePort(before));
         AppCopyBindings.discardUnusedStorageSlot(desired);
         if (!AppCopyBindings.hasUnboundPullSecret(desired)) {
             desired = withPlatformPullSecret(desired);

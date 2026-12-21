@@ -79,6 +79,28 @@ class AppRenderServiceTest {
     }
 
     @Test
+    void retainsOriginalDocumentsAndRejectsMissingService(@TempDir Path tempDir) throws Exception {
+        var request = request(node("web", "SERVICE"));
+        request.setPreviousManifest("""
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: demo-api, namespace: demo, labels: {platform.coding/app-node: api}}
+                ---
+                apiVersion: v1
+                kind: ConfigMap
+                metadata: {name: demo-api-env, namespace: demo, labels: {platform.coding/app-node: api}}
+                """);
+        request.setRetainedNodes(java.util.Set.of("api"));
+        var renderer = service(tempDir);
+        var result = renderer.render(request);
+        assertThat(result.getProblems()).isEmpty();
+        assertThat(result.getObjects()).filteredOn(o -> "api".equals(o.getRetainedNode())).hasSize(2);
+        assertThat(result.getManifest()).contains("demo-api-env", "demo-web");
+        request.setRetainedNodes(java.util.Set.of("missing"));
+        assertThat(renderer.render(request).getProblems()).anyMatch(p -> p.getMessage().contains("missing"));
+    }
+
+    @Test
     void rendersAndListsObjects(@TempDir Path tempDir) throws Exception {
         AppRenderResultDTO r = service(tempDir).render(request(node("web", "SERVICE")));
 

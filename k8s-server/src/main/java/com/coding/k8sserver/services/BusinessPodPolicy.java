@@ -61,7 +61,7 @@ public final class BusinessPodPolicy {
             for (var env : container.getEnv()) {
                 if (env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null)
                     scope.require(client, namespace, env.getValueFrom().getSecretKeyRef().getName(), ENV,
-                            path + ".env[" + env.getName() + "]");
+                            path + ".env[" + env.getName() + "]", env.getValueFrom().getSecretKeyRef().getKey());
             }
             for (var from : container.getEnvFrom()) {
                 if (from.getSecretRef() != null)
@@ -73,9 +73,15 @@ public final class BusinessPodPolicy {
     /** 旧发布清单缺少该字段时只补这一项，保留未建模字段及原有文档顺序。 */
     public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
                                   BusinessCredentials credentials) {
+        return manifest(yaml, app, client, credentials, false);
+    }
+
+    public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
+                                  BusinessCredentials credentials, boolean preview) {
         var objects = ManifestApplier.parse(yaml);
         boolean changed = false;
         var scope = credentials.scope(app.clusterId(), app);
+        if (preview) scope.preview();
         for (var obj : objects) {
             if ("Secret".equals(obj.getKind())) throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
             if ("Service".equals(obj.getKind())) {
@@ -86,7 +92,16 @@ public final class BusinessPodPolicy {
                     if ("NodePort".equals(spec.getType())) {
                         for (var p : spec.getPorts()) {
                             if (p.getNodePort() == null) throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
-                            BusinessResourcePolicy.checkNodePort(p.getNodePort(), false);
+                            int port = p.getNodePort();
+                            if (port < BusinessResourcePolicy.NODE_PORT_MIN || port > BusinessResourcePolicy.NODE_PORT_MAX) {
+                                String name = svc.getMetadata().getName();
+                                var live = client.services().inNamespace(app.namespace()).withName(name).get();
+                                boolean retained = live != null && live.getMetadata().getLabels() != null
+                                        && app.appId().equals(live.getMetadata().getLabels().get("platform.coding/app"))
+                                        && live.getSpec() != null && "NodePort".equals(live.getSpec().getType())
+                                        && live.getSpec().getPorts().stream().anyMatch(old -> p.getNodePort().equals(old.getNodePort()));
+                                BusinessResourcePolicy.checkNodePort(port, retained);
+                            }
                         }
                     }
                 }

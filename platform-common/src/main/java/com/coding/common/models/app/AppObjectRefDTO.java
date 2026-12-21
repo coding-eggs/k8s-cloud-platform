@@ -15,4 +15,5 @@ public class AppObjectRefDTO {
     private String name;
 
     private String objectUid;
+    private String retainedNode;
 }

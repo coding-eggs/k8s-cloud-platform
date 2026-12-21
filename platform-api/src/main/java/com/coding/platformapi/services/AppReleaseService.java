@@ -142,6 +142,7 @@ public class AppReleaseService {
         if (plan.errors.isEmpty() && plan.required.isEmpty() && !plan.selected.isEmpty()) {
             problems.addAll(gate.problems());
             problems.addAll(pipeline.problems(app, plan.next));
+            problems.addAll(dependencies.notReady(AppReleasePipeline.referencedDependencies(plan.next)));
             if (problems.isEmpty()) {
                 try {
                     int nextNo = nextReleaseNo(app.getId());
@@ -155,7 +156,7 @@ public class AppReleaseService {
                     added = after.stream().filter(x -> !before.contains(x)).toList();
                     removed = before.stream().filter(x -> !after.contains(x)).toList();
                 } catch (RuntimeException e) {
-                    problems.add("渲染失败：" + e.getMessage());
+                    problems.add("发布预检失败：" + e.getMessage());
                 }
             }
         }
@@ -932,7 +933,7 @@ public class AppReleaseService {
             Map<String, Object> desired = new LinkedHashMap<>(current);
             desired.put("imageTag", tag.trim());
             // 自动部署也经过校验，但不把新版表单的其他默认值写回旧的线上服务。
-            var normalized = AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current));
+            var normalized = AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
             if (!automatic) desired = normalized;
             var source = buildSources.get(row.getServiceKey());
             if (source != null) desired.put("buildSource", source);
@@ -1038,8 +1039,20 @@ public class AppReleaseService {
         if (!selected.isEmpty() && next.isEmpty()) {
             errors.add("发布后应用至少要保留一个服务");
         }
+        // 应用设置影响所有服务。其余发布原样保留未勾选服务，服务端口变化时也更新引用它的服务。
+        Set<String> retained = new LinkedHashSet<>();
+        if (!selected.contains(AppSettings.KEY) && app.getLiveReleaseNo() != null && app.getLiveReleaseNo() > 0) {
+            var online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
+            if (online != null && online.getManifest() != null && !online.getManifest().isBlank()) {
+                retained.addAll(next.keySet());
+                retained.removeAll(selected);
+                retained.removeIf(key -> AppServiceDesired.references(next.get(key)).stream().anyMatch(ref ->
+                        live.services().containsKey(ref) && (!next.containsKey(ref)
+                                || !Objects.equals(AppServiceDesired.port(live.services().get(ref)), AppServiceDesired.port(next.get(ref))))));
+            }
+        }
         AppSnapshot snapshot = new AppSnapshot(next, currentDeps,
-                selected.contains(AppSettings.KEY) ? settings : live.app());
+                selected.contains(AppSettings.KEY) ? settings : live.app(), Set.copyOf(retained));
         errors.addAll(copyBindings.releaseProblems(copyPending, app, snapshot, selected));
         // 从应用选择或采用镜像时没有显式的运行引用。只查本次真正更换的、已锁定摘要的镜像。
         Map<String, String> pinned = new LinkedHashMap<>();

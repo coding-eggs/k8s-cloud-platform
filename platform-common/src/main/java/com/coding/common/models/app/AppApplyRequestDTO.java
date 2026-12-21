@@ -9,6 +9,7 @@ import java.util.Set;
 public class AppApplyRequestDTO {
 
     private AppExecutionContext context;
+    private java.util.Set<String> retainedNodes;
     private String clusterId;
 
     private String manifest;

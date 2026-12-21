@@ -1,5 +1,6 @@
 package com.coding.platformapi.app;
 
+import java.util.Set;
 import com.coding.data.models.system.PlatformAppDependency;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -18,7 +19,28 @@ import java.util.TreeMap;
  * 外部依赖只留连接地址和 Secret 名/键（{@link #scrubExternal} 白名单之外的字段一律丢掉）。
  */
 public record AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies,
-                          Map<String, Object> app) {
+                          Map<String, Object> app, Set<String> retained) {
+
+    public AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies,
+                       Map<String, Object> app) {
+        this(services, dependencies, app, Set.of());
+    }
+
+    /** 保留完整快照用于回滚和计算删除差集，只有本次要写入的服务参与渲染和发布校验。 */
+    public Map<String, Map<String, Object>> publishing() {
+        if (retained.isEmpty()) return services;
+        var publishing = new LinkedHashMap<>(services);
+        publishing.keySet().removeAll(retained);
+        return publishing;
+    }
+
+    public Set<String> retainedNodes() {
+        var nodes = new java.util.LinkedHashSet<>(retained);
+        for (String key : retained) {
+            if (AppCanary.of(services.get(key)) != null) nodes.add(AppCanary.nodeKey(key));
+        }
+        return nodes;
+    }
 
     public static final ObjectMapper JSON = JsonMapper.builder().build();
 
@@ -72,12 +94,19 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         if (a != null && a.isObject()) {
             app = JSON.convertValue(a, Map.class);
         }
-        return new AppSnapshot(services, deps, app);
+        var retained = new java.util.LinkedHashSet<String>();
+        if (root.path("retained").isArray()) {
+            for (var key : root.path("retained")) {
+                if (services.containsKey(key.asString())) retained.add(key.asString());
+            }
+        }
+        return new AppSnapshot(services, deps, app, Set.copyOf(retained));
     }
 
     public String toJson() {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("services", new TreeMap<>(services));
+        if (!retained.isEmpty()) root.put("retained", new java.util.TreeSet<>(retained));
         List<Map<String, Object>> deps = new ArrayList<>();
         for (PlatformAppDependency dep : dependencies) {
             Map<String, Object> m = new LinkedHashMap<>();
