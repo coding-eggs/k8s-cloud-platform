@@ -19,9 +19,6 @@ mybatis:
     map-underscore-to-camel-case: true
 
 management:
-  health:
-    redis:
-      enabled: false # optional authorization cache; database fallback remains available
   endpoints:
     web:
       exposure:
@@ -40,14 +37,6 @@ knife4j:
     language: zh_cn
 
 spring:
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:20001}
-      password: ${REDIS_PASSWORD:}
-      database: ${REDIS_DATABASE:1}
-      timeout: 2s
-      connect-timeout: 2s
   # 集群探活（ClusterAvailabilityProber）会在不可达集群上各占一次 connect 超时；
   # 默认单线程调度池会把 PipelineRunTicker（30s）一起拖住，所以给到 2
   task:

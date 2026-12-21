@@ -2,7 +2,7 @@ package com.coding.k8sserver.controllers.namespace;
 
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import com.coding.common.components.jwt.PermissionAuthorityNames;
+import com.coding.k8sserver.components.ExecutionIdentity;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
@@ -31,11 +31,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class SecretController extends AbstractNamespacedResourceController<SecretDTO> {
 
     private final BusinessCredentials credentials;
+    private final ExecutionIdentity identity;
 
     public SecretController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver,
-                            BusinessCredentials credentials) {
+                            BusinessCredentials credentials, ExecutionIdentity identity) {
         super(operationsFactory, accessResolver);
         this.credentials = credentials;
+        this.identity = identity;
     }
 
     @Override
@@ -49,8 +51,7 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
                                           @RequestParam String clusterId, @RequestParam String namespace) {
         var ctx = resolve(tenantId, clusterId, namespace);
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || auth.getAuthorities().stream().noneMatch(authority ->
-                PermissionAuthorityNames.perm("tenant:secret:reveal").equals(authority.getAuthority())))
+        if (identity.recheck(auth, "tenant:secret:reveal") == null)
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "没有查看 Secret 原值的权限");
         return new ResponseData<>(ops(ctx, clusterId).reveal(namespace, name));
     }

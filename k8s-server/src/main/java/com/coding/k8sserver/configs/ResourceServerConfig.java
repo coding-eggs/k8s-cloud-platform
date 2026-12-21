@@ -1,16 +1,10 @@
 
 package com.coding.k8sserver.configs;
 
-import org.springframework.context.annotation.Primary;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import com.coding.common.components.cache.RedisJsonCache;
-import com.coding.common.components.jwt.CachedPermissionClosureResolver;
+import com.coding.k8sserver.components.ExecutionIdentity;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.*;
 import com.coding.common.components.jwt.ComponentAuthorization;
-import com.coding.common.components.jwt.JwtPermissionResolver;
-import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.components.jwt.PlatformJwtValidators;
 import com.coding.common.components.jwt.QueryParameterBearerTokenResolver;
 import com.coding.common.exception.EnumResponseType;
@@ -68,8 +62,7 @@ public class ResourceServerConfig {
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, Properties properties,
 										   BoundaryAuthorizationManager boundaryAuthorizationManager,
-                                           JwtPermissionResolver permissionResolver,
-										   @Value("${jwt.data-key:data}") String dataKey) {
+										   ExecutionIdentity identity) {
 
 		http
 				.headers(header -> header
@@ -95,11 +88,8 @@ public class ResourceServerConfig {
 				.oauth2ResourceServer(ors -> {
 					//WS 握手无法带 Authorization 头，允许 token 走 query（access_token）
 					ors.bearerTokenResolver(new QueryParameterBearerTokenResolver());
-					//权限码解析器传 noop：本层判权只用 PLATFORM_SCOPE（见上方 boundaryAuthorizationManager）
-					//+ 命名空间分配表，**不消费 PERM:**，也不该为此去查业务库（k8s-server 零业务逻辑）。
-					//显式写在这里而不是靠默认值 —— 契约要看得见：本服务没有权限码语义。
-					ors.jwt(jwt -> jwt.jwtAuthenticationConverter(
-							new PlatformJwtAuthenticationConverter(dataKey, permissionResolver)));
+					// 普通请求只识别执行身份。终端和 Secret 原值等敏感操作在入口单独复核。
+					ors.jwt(jwt -> jwt.jwtAuthenticationConverter(identity::convert));
 				});
 
 		return http.build();
@@ -213,17 +203,6 @@ public class ResourceServerConfig {
     PermissionClosureService permissionClosureService(PlatformUserMapper users, PlatformUserRoleMapper roles,
             PlatformUserTenantRoleMapper tenantRoles, PlatformPermissionMapper permissions) {
         return new PermissionClosureService(users, roles, tenantRoles, permissions);
-    }
-
-    /** Deployments without a shared Redis endpoint use the same resolver directly against the DB. */
-    @Bean
-    @Primary
-    @ConditionalOnProperty(name = "REDIS_HOST")
-    JwtPermissionResolver cachedPermissions(PermissionClosureService permissions, StringRedisTemplate redis,
-            tools.jackson.databind.json.JsonMapper mapper,
-            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttl) {
-        return new CachedPermissionClosureResolver(permissions, new RedisJsonCache(redis, mapper),
-                java.time.Duration.ofSeconds(ttl));
     }
 
     @Bean

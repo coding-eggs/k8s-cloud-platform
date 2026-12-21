@@ -110,14 +110,16 @@ Spring 调度器在应用上下文刷新时立即提交首轮后台探活。HTTP
 
 ## 3. 访问控制模型（本模块最重要的部分）
 
-`k8s-server` 的 `SecurityFilterChain` **始终要求认证**（JWT 校验：无 token / 过期 / 签名不对 = 401，这部分从未放松）。授权判定只有**一个点**：`BoundaryAuthorizationManager`。
+Gateway 和 API 校验当前业务权限。`k8s-server` 验证 JWT，按签名中的用户、租户和平台角色选择执行身份。普通请求不加载权限列表，也不连接 Redis。`BoundaryAuthorizationManager` 检查端点边界，`ResourceAccessResolver` 核对目标资源和凭据。
 
-执行端可通过 `REDIS_HOST` 启用共享授权缓存。端口、密码和逻辑库需与 API、Gateway 保持一致。未配置时直接查库，缓存故障时回源。各 Helm Release 开始前直接复核当前操作者权限。
+Pod 终端握手和查看 Secret 原值时，执行端按令牌中的用户和视图查库复核权限，忽略令牌自带的权限码。各 Helm Release 开始前仍会复核操作者权限。已建立的终端由 API 持续复查。
+
+**部署要求**　限制用户请求只能经 Gateway 和 API 到达执行端。角色变更由上游按当前授权拦截。普通请求若绕过上游直连，执行端无法单凭 JWT 识别已撤销的角色。新授予平台角色后，需刷新令牌才能使用新身份。
 
 ### 3.1 `AccessBoundary` —— 边界是**端点自己声明**的属性
 | 声明 | 含义 | 谁在用 |
 |------|------|--------|
-| **`PLATFORM`** | 仅允许当前平台视图且仍有平台角色的账号。切入租户后使用租户 SA，即使旧令牌仍有平台角色也不能调用本类端点 | 集群级资源基类的默认值；`ResourceQuota`/`LimitRange`；`NodeController`；Calico 派生查询；生命周期动作；`MeshController`；`GatewayClassController` |
+| **`PLATFORM`** | 要求平台视图且签名中有平台角色。切入租户后使用租户 SA，即使旧令牌仍有平台角色也不能调用本类端点 | 集群级资源基类的默认值；`ResourceQuota`/`LimitRange`；`NodeController`；Calico 派生查询；生命周期动作；`MeshController`；`GatewayClassController` |
 | **`TENANT`** | 本层不额外要求平台身份，边界在 handler 内由 `ResourceAccessResolver` 做 | 命名空间级资源基类的默认值；`PodExecWebSocketHandler` |
 | **`UPSTREAM`** | 本层**不做**边界判定，收窄责任在上游服务层 | **当前仅 `PersistentVolumeController`** |
 
@@ -147,7 +149,7 @@ Spring 调度器在应用上下文刷新时立即提交首轮后台探活。HTTP
 
 ### 3.4 四层边界总览
 ```
-① platform-api 权限表         ← 细粒度"能不能做这件事"只在这一处判（未认证/无分配表概念）
+① Gateway 和 platform-api    ← 检查当前身份和业务权限
         │  (JWT 原样透传到 k8s-server)
         ▼
 ② k8s-server 端点边界         ← BoundaryAuthorizationManager：读 handler 的 AccessBoundary

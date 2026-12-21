@@ -1,0 +1,66 @@
+package com.coding.k8sserver.components;
+
+import com.coding.common.components.jwt.PermissionAuthorityNames;
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.stereotype.Component;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import static com.coding.common.components.jwt.PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX;
+import static com.coding.common.components.jwt.PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY;
+
+/** Gateway 和 API 校验业务授权。执行端从已验签的身份中选择访问边界，忽略内嵌权限。 */
+@Component
+public final class ExecutionIdentity {
+    private final String dataKey;
+    private final PlatformJwtAuthenticationConverter currentAccess;
+
+    public ExecutionIdentity(@Value("${jwt.data-key:data}") String dataKey, PermissionClosureService permissions) {
+        this.dataKey = dataKey;
+        this.currentAccess = new PlatformJwtAuthenticationConverter(dataKey, permissions);
+    }
+
+    public JwtAuthenticationToken convert(Jwt jwt) {
+        if (!(jwt.getClaim(dataKey) instanceof Map<?, ?> data)
+                || !(data.get("username") instanceof String username) || username.isBlank())
+            throw new InvalidBearerTokenException("缺少用户身份");
+
+        var authorities = new HashSet<GrantedAuthority>();
+        if (data.get("tenantInfo") != null) {
+            if (!(data.get("tenantInfo") instanceof Map<?, ?> tenant)
+                    || !(tenant.get("tenantId") instanceof String id) || id.isBlank())
+                throw new InvalidBearerTokenException("租户身份无效");
+            // 即使签名中有平台角色，切入租户也只能使用该租户的 SA。
+        } else if (data.get("platformRoles") instanceof List<?> roles) {
+            for (Object role : roles) {
+                if (!(role instanceof String code) || code.isBlank())
+                    throw new InvalidBearerTokenException("平台角色无效");
+                authorities.add(new SimpleGrantedAuthority(PLATFORM_AUTHORITY_PREFIX + code));
+            }
+            if (!authorities.isEmpty()) authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
+        }
+        return new JwtAuthenticationToken(jwt, authorities, username);
+    }
+
+    /** 用原始签名身份复核敏感操作，保留当前代管标记供终端审计使用。 */
+    public Authentication recheck(Authentication auth, String permission) {
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) return null;
+        try {
+            var current = currentAccess.convert(jwt);
+            var required = new SimpleGrantedAuthority(PermissionAuthorityNames.perm(permission));
+            return current.getAuthorities().contains(required) ? current : null;
+        } catch (InvalidBearerTokenException denied) {
+            return null;
+        }
+    }
+}
