@@ -8,19 +8,20 @@
  * <p>构建缓存、待重试工作区、CI 能力探测都是**命名空间级**的，2026-11-14 起挪到编辑器页；
  * 这里点「运行」时按该行位置现探一次能力，不可用就给出原因、不弹运行对话框。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, Loading, VideoPlay } from '@element-plus/icons-vue'
 import { pipelineApi } from '@/api'
-import type { Pipeline, PipelineActivity, PipelineCanvas, PipelineCacheStatus, PipelineRetryWorkspaces } from '@/types'
+import type { Pipeline, PipelineActivity, PipelineCanvas, PipelineCacheStatus } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
 import PipelineRunDialog from '@/components/pipeline/PipelineRunDialog.vue'
 import { activityByPipeline, lastBuildSummary, type ActivityBadge } from '@/components/pipeline/pipelineActivity'
-import { fmtBytes, fmtDate } from '@/utils/format'
+import RetryWorkspaceStatus from '@/components/pipeline/RetryWorkspaceStatus.vue'
+import { createRetryWorkspaces, type RetryWorkspaces } from '@/components/pipeline/retryWorkspaces'
 
 const route = useRoute()
 const router = useRouter()
@@ -100,7 +101,7 @@ async function load() {
     if (current === generation) loading.value = false
   }
   // 两列命名空间级状态**不阻塞表格**：行先画出来，这两格各自填（见 loadNamespaceState）
-  void loadNamespaceState()
+  loadNamespaceState()
 }
 
 /** 只刷新任务，不重新探测各集群的缓存和工作区。即使当前空闲也能发现别人发起的运行。 */
@@ -181,9 +182,8 @@ async function openRun(row: Pipeline) {
  */
 interface NsState {
   cache: PipelineCacheStatus | null
-  workspaces: PipelineRetryWorkspaces | null
+  workspaces: RetryWorkspaces
   loading: boolean
-  clearing: boolean
 }
 
 const nsStates = ref<Record<string, NsState>>({})
@@ -198,45 +198,29 @@ function nsOf(row: Pipeline): NsState | undefined {
   return nsStates.value[nsKey(row.clusterId, row.namespace)]
 }
 
-function patchNs(key: string, patch: Partial<NsState>) {
-  const cur = nsStates.value[key] ?? { cache: null, workspaces: null, loading: false, clearing: false }
-  nsStates.value = { ...nsStates.value, [key]: { ...cur, ...patch } }
-}
-
-async function loadNamespaceState() {
-  const pairs = new Map<string, { clusterId: string; namespace: string }>()
-  for (const r of rows.value) {
-    if (!r.clusterId || !r.namespace) continue
-    pairs.set(nsKey(r.clusterId, r.namespace), { clusterId: r.clusterId, namespace: r.namespace })
-  }
+function loadNamespaceState() {
+  const tenant = tenantId.value
   const next: Record<string, NsState> = {}
-  for (const key of pairs.keys()) {
-    next[key] = { cache: null, workspaces: null, loading: true, clearing: false }
+  for (const { clusterId, namespace } of rows.value) {
+    if (!clusterId || !namespace) continue
+    const key = nsKey(clusterId, namespace)
+    if (next[key]) continue
+    const state = reactive<NsState>({
+      cache: null, loading: true,
+      workspaces: createRetryWorkspaces(pipelineApi, clusterId, namespace, tenant),
+    })
+    next[key] = state
+    void state.workspaces.refresh()
+    // 捕获本次的状态对象，切换租户或手动刷新后，旧请求不会写入新列表。
+    void pipelineApi.capability(clusterId, tenant, namespace)
+      .then(cap => { state.cache = cap?.cache ?? null })
+      .catch(() => { state.cache = null })
+      .finally(() => { state.loading = false })
   }
   nsStates.value = next
-  await Promise.all([...pairs.entries()].map(([key, p]) =>
-    refreshNamespace(key, p.clusterId, p.namespace)))
 }
 
-async function refreshNamespace(key: string, clusterId: string, namespace: string) {
-  patchNs(key, { loading: true })
-  try {
-    const cap = await pipelineApi.capability(clusterId, tenantId.value, namespace)
-    patchNs(key, { cache: cap?.cache ?? null })
-  } catch {
-    // 探不到就说不知道（集群可能离线）—— 不是错误，这一格留「—」
-  }
-  try {
-    const ws = await pipelineApi.retryWorkspaces(clusterId, namespace, tenantId.value)
-    patchNs(key, { workspaces: ws })
-  } catch {
-    // 同上
-  } finally {
-    patchNs(key, { loading: false })
-  }
-}
-
-// ---- 两列的文案（模板里不直接摸索引，省得每处都判空） ----
+// ---- 两列的文案 ----
 
 /** 构建缓存那格：`已启用 10Gi` / `未启用`；null = 没探到 */
 function cacheText(row: Pipeline): string | null {
@@ -262,60 +246,8 @@ function cacheTip(row: Pipeline): string {
   ].filter(Boolean).join('\n')
 }
 
-/** 待重试工作区那格：`2 块 / 3.5 GiB` / `无`；null = 没探到 */
-function wsText(row: Pipeline): string | null {
-  const w = nsOf(row)?.workspaces
-  if (!w) return null
-  return w.count > 0 ? `${w.count} 块 / ${fmtBytes(w.totalBytes)}` : '无'
-}
-
-function wsCount(row: Pipeline): number {
-  return nsOf(row)?.workspaces?.count ?? 0
-}
-
-/** 明细放进 tooltip：哪几次运行还占着工作区、各多大、保留到什么时候 */
-function wsTip(row: Pipeline): string {
-  const w = nsOf(row)?.workspaces
-  if (!w) return '没探到（集群可能离线）'
-  if (!w.count) return '没有待重试的工作区（只有失败的运行会留下）'
-  return w.items.map((i) =>
-    `${i.runName ?? i.name} · ${fmtBytes(i.sizeBytes)}`
-    + (i.retainUntil ? ` · 保留至 ${fmtDate(i.retainUntil)}` : '')).join('\n')
-}
-
 function nsLoading(row: Pipeline): boolean {
   return nsOf(row)?.loading === true
-}
-
-function nsClearing(row: Pipeline): boolean {
-  return nsOf(row)?.clearing === true
-}
-
-/**
- * 清掉这个命名空间的待重试工作区。
- *
- * <p>**不可恢复**：清掉之后那些失败运行不能再从断点继续，只能整条重跑 —— 所以确认框
- * 把这句话原样说出来，而不是只问「确定吗」。
- */
-async function clearWorkspaces(row: Pipeline) {
-  if (!row.clusterId || !row.namespace) return
-  const key = nsKey(row.clusterId, row.namespace)
-  if (nsStates.value[key]?.clearing) return
-  await ElMessageBox.confirm(
-    `清理「${row.namespace}」里全部待重试工作区？清掉之后，那些运行不能再从断点继续，只能整条重跑。`,
-    '确认清理',
-    { type: 'warning', confirmButtonText: '清理', cancelButtonText: '算了' },
-  )
-  patchNs(key, { clearing: true })
-  try {
-    await pipelineApi.clearRetryWorkspaces(row.clusterId, row.namespace, tenantId.value)
-    ElMessage.success('已清理')
-    await refreshNamespace(key, row.clusterId, row.namespace)
-  } catch {
-    // 拦截器已提示
-  } finally {
-    patchNs(key, { clearing: false })
-  }
 }
 
 async function remove(row: Pipeline) {
@@ -405,23 +337,10 @@ usePaletteAction({
           <span v-else class="dim-cell">{{ nsLoading(row) ? '探测中…' : '—' }}</span>
         </template>
       </el-table-column>
-      <!-- 待重试工作区是**要经常清**的那一个：量少但会攒，所以清除按钮直接放在格子里 -->
       <el-table-column label="待重试工作区" width="200">
         <template #default="{ row }">
-          <span v-if="wsText(row)" class="ws-cell" :title="wsTip(row)">
-            <span :class="{ dim: wsCount(row) === 0 }">{{ wsText(row) }}</span>
-            <el-button
-              v-if="canManage && wsCount(row) > 0"
-              link
-              type="warning"
-              size="small"
-              :loading="nsClearing(row)"
-              @click="clearWorkspaces(row)"
-            >
-              清除
-            </el-button>
-          </span>
-          <span v-else class="dim-cell">{{ nsLoading(row) ? '探测中…' : '—' }}</span>
+          <RetryWorkspaceStatus v-if="nsOf(row)" :source="nsOf(row)!.workspaces" />
+          <span v-else class="dim-cell">—</span>
         </template>
       </el-table-column>
       <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
@@ -519,15 +438,6 @@ usePaletteAction({
 /* ---- 命名空间级的两列 ---- */
 .dim-cell {
   font-size: 12px;
-  color: var(--text-3);
-}
-.ws-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-.dim {
   color: var(--text-3);
 }
 </style>

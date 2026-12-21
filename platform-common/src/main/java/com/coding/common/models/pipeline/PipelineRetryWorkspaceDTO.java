@@ -8,7 +8,8 @@ package com.coding.common.models.pipeline;
  * @param createdAt    PVC 创建时间
  * @param retainUntil  保留到什么时候（注解原文，RFC3339 UTC）
  * @param sizeBytes    请求容量（基础单位：字节）
+ * @param deleting     Kubernetes 已受理删除，不能再续跑或重复清理
  */
 public record PipelineRetryWorkspaceDTO(String name, String runName, String createdAt,
-                                        String retainUntil, long sizeBytes) {
+                                        String retainUntil, long sizeBytes, boolean deleting) {
 }

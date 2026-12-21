@@ -34,11 +34,11 @@ class PipelineRetryDtosTest {
     void theWorkspaceListSerializesCountAndBytes() {
         var out = new PipelineRetryWorkspacesDTO(1, 1073741824L,
                 List.of(new PipelineRetryWorkspaceDTO("ws-1", "run-1",
-                        "2026-10-20T00:00:00Z", "2026-10-21T00:00:00Z", 1073741824L)));
+                        "2026-10-20T00:00:00Z", "2026-10-21T00:00:00Z", 1073741824L, false)), 2);
 
         String json = JSON.writeValueAsString(out);
 
-        assertThat(json).contains("\"count\":1").contains("\"totalBytes\":1073741824")
+        assertThat(json).contains("\"count\":1").contains("\"totalBytes\":1073741824").contains("\"deletingCount\":2")
                 .contains("\"name\":\"ws-1\"").contains("\"retainUntil\":\"2026-10-21T00:00:00Z\"");
     }
 }

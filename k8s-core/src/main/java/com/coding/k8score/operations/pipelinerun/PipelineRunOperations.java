@@ -640,9 +640,9 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         }
         PersistentVolumeClaim existing = client.persistentVolumeClaims().inNamespace(namespace)
                 .withName(claimName).get();
-        assertWorkspaceUsable(existing != null, reuse, claimName);
+        assertWorkspaceUsable(existing, reuse, claimName);
         if (existing != null) {
-            refreshWorkspaceRetention(namespace, claimName);
+            refreshWorkspaceRetention(namespace, claimName, existing);
             return false;
         }
         PersistentVolumeClaim pvc = new PersistentVolumeClaim();
@@ -670,10 +670,19 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
      * 沿用而卷不在 = 工作区已过期（保留窗口过了或被人清了）。**不能在这里补一块空的**：
      * 重试会「成功」但产物全缺 —— 这是最隐蔽的一种假成功。
      */
-    static void assertWorkspaceUsable(boolean exists, boolean reuse, String claimName) {
-        if (reuse && !exists) {
+    static void assertWorkspaceUsable(PersistentVolumeClaim pvc, boolean reuse, String claimName) {
+        if (reuse && pvc == null) {
             throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                     "工作区已过期或已被清理（" + claimName + "），这次运行不能从断点继续，请整条重跑");
+        }
+        if (pvc == null) return;
+        if (!reuse || !isWorkspacePvc(pvc)) {
+            throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
+                    "同名存储卷已存在，无法用作本次流水线工作区：" + claimName);
+        }
+        if (pvc.getMetadata().getDeletionTimestamp() != null) {
+            throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
+                    "工作区正在清理，不能从断点继续，请重新运行整条流水线");
         }
     }
 
@@ -681,11 +690,20 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
     public void refreshWorkspaceRetention(String namespace, String claimName) {
         PersistentVolumeClaim pvc = client.persistentVolumeClaims().inNamespace(namespace)
                 .withName(claimName).get();
-        if (pvc == null || !isWorkspacePvc(pvc)) {
+        if (!isWorkspacePvc(pvc) || pvc.getMetadata().getDeletionTimestamp() != null) {
             return;
         }
+        refreshWorkspaceRetention(namespace, claimName, pvc);
+    }
+
+    private void refreshWorkspaceRetention(String namespace, String claimName, PersistentVolumeClaim pvc) {
         client.persistentVolumeClaims().inNamespace(namespace).withName(claimName)
                 .edit(p -> {
+                    assertWorkspaceUsable(p, true, claimName);
+                    if (!java.util.Objects.equals(pvc.getMetadata().getUid(), p.getMetadata().getUid())) {
+                        throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
+                                "工作区已被替换，请重新运行整条流水线");
+                    }
                     Map<String, String> ann = p.getMetadata().getAnnotations() == null
                             ? new HashMap<>() : new HashMap<>(p.getMetadata().getAnnotations());
                     ann.put(RETAIN_UNTIL_ANNOTATION, Instant.now().plus(workspaceRetention).toString());
@@ -698,7 +716,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
     public void deleteWorkspacePvc(String namespace, String claimName) {
         PersistentVolumeClaim pvc = client.persistentVolumeClaims().inNamespace(namespace)
                 .withName(claimName).get();
-        if (pvc == null) {
+        if (pvc == null || pvc.getMetadata().getDeletionTimestamp() != null) {
             return;
         }
         if (!isWorkspacePvc(pvc)) {

@@ -52,6 +52,7 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
         if (pvc.getMetadata() != null) {
             dto.setName(pvc.getMetadata().getName());
             dto.setUid(pvc.getMetadata().getUid());
+            dto.setDeletionTimestamp(pvc.getMetadata().getDeletionTimestamp());
             dto.setNamespace(pvc.getMetadata().getNamespace());
             dto.setLabels(pvc.getMetadata().getLabels());
             dto.setOwnerReferences(MetaUtil.ownerRefs(pvc.getMetadata()));

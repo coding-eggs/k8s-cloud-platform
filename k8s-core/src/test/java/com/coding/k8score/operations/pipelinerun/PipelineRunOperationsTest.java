@@ -432,14 +432,20 @@ class PipelineRunOperationsTest {
     void reusingAMissingWorkspaceIsRefusedInsteadOfSowingAnEmptyOne() {
         // ⭐ 沿用而卷没了 = 工作区过期。重建一块空的会让重试「成功」却产物全缺 ——
         //    这是本批最隐蔽的一种假成功。
-        assertThatThrownBy(() -> PipelineRunOperations.assertWorkspaceUsable(false, true, "ws-x"))
+        assertThatThrownBy(() -> PipelineRunOperations.assertWorkspaceUsable(null, true, "ws-x"))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("工作区")
                 .hasMessageContaining("过期");
 
         // 首跑缺卷是正常的（本次要新建）；沿用且卷在：放行
-        PipelineRunOperations.assertWorkspaceUsable(false, false, "ws-x");
-        PipelineRunOperations.assertWorkspaceUsable(true, true, "ws-x");
+        PipelineRunOperations.assertWorkspaceUsable(null, false, "ws-x");
+        var pvc = new io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder()
+                .withNewMetadata().withName("ws-x").addToLabels("platform.pipeline/role", "workspace")
+                .endMetadata().build();
+        PipelineRunOperations.assertWorkspaceUsable(pvc, true, "ws-x");
+        pvc.getMetadata().setDeletionTimestamp("2026-12-21T15:41:41Z");
+        assertThatThrownBy(() -> PipelineRunOperations.assertWorkspaceUsable(pvc, true, "ws-x"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("正在清理");
     }
 
     @Test

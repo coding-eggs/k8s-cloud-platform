@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.common.models.pipeline.PipelineRetryPlanDTO;
+import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
@@ -83,14 +84,32 @@ class PipelineRunServiceRetryTest {
 
     @Test
     void thePlanOnlyLetsYouStartAtBreakpoints() {
-        parentIs(parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED"));
+        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        parentIs(row);
+        when(k8s.retryWorkspace("c1", "t1", "ns1", row.getWorkspacePvc()))
+                .thenReturn(new PipelineRetryWorkspaceDTO(row.getWorkspacePvc(), row.getRunName(),
+                        null, null, 1024, false));
 
-        PipelineRetryPlanDTO plan = svc.retryPlan("my-app-20261020123456-aaaa");
+        PipelineRetryPlanDTO plan = svc.retryPlan("my-app-20261020123456-aaaa", "t1");
 
         assertThat(plan.retryable()).isTrue();
         assertThat(plan.retryableNodes()).containsExactly("b");
         assertThat(plan.runNodeIds()).containsExactly("b", "c");
         assertThat(plan.blocked()).containsEntry("c", "上游 b 没有成功，请从它开始重试");
+    }
+
+    @Test
+    void deletedOrTerminatingWorkspaceDisablesBreakpoints() {
+        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        row.setTenantId("t1");
+        parentIs(row);
+        assertThat(svc.retryPlan(row.getRunName(), "t1").reason()).contains("已释放");
+        when(k8s.retryWorkspace("c1", "t1", "ns1", row.getWorkspacePvc()))
+                .thenReturn(new PipelineRetryWorkspaceDTO(row.getWorkspacePvc(), row.getRunName(),
+                        null, null, 1024, true));
+        var plan = svc.retryPlan(row.getRunName(), "t1");
+        assertThat(plan.retryable()).isFalse();
+        assertThat(plan.reason()).contains("正在清理");
     }
 
     @Test
@@ -133,7 +152,7 @@ class PipelineRunServiceRetryTest {
     void aSucceededRunCannotBeRetried() {
         parentIs(parent("SUCCEEDED", "git=SUCCEEDED,a=SUCCEEDED,b=SUCCEEDED,c=SUCCEEDED"));
 
-        PipelineRetryPlanDTO plan = svc.retryPlan("my-app-20261020123456-aaaa");
+        PipelineRetryPlanDTO plan = svc.retryPlan("my-app-20261020123456-aaaa", "t1");
 
         assertThat(plan.retryable()).isFalse();
         assertThat(plan.reason()).contains("工作区");
@@ -145,7 +164,7 @@ class PipelineRunServiceRetryTest {
         row.setWorkspacePvc(null);
         parentIs(row);
 
-        assertThat(svc.retryPlan("my-app-20261020123456-aaaa").retryable()).isFalse();
+        assertThat(svc.retryPlan("my-app-20261020123456-aaaa", "t1").retryable()).isFalse();
     }
 
     @Test

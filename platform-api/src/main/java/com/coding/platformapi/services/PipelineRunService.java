@@ -8,6 +8,8 @@ import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.page.PageResult;
 import com.coding.common.models.pipeline.PipelineRunLogDTO;
 import com.coding.common.models.pipeline.PipelineRetryPlanDTO;
+import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
+import com.coding.common.models.pipeline.PipelineRetryWorkspacesDTO;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
 import com.coding.common.utils.ULIDGenerator;
 import com.github.pagehelper.PageHelper;
@@ -249,9 +251,14 @@ public class PipelineRunService {
     /**
      * 重试计划（只读）。**前端据此决定按钮与对话框内容** —— 断点规则不在这里重算。
      */
-    public PipelineRetryPlanDTO retryPlan(String runName) {
+    public PipelineRetryPlanDTO retryPlan(String runName, String tenantId) {
         PlatformPipelineRun row = requireRun(runName);
         String blockedReason = retryBlockedReason(row);
+        if (blockedReason == null) {
+            var workspace = k8s.retryWorkspace(row.getClusterId(), tenantId, row.getNamespace(), row.getWorkspacePvc());
+            if (workspace == null) blockedReason = "工作区已释放，请重新运行整条流水线";
+            else if (workspace.deleting()) blockedReason = "工作区正在清理，请重新运行整条流水线";
+        }
         if (blockedReason != null) {
             return new PipelineRetryPlanDTO(false, blockedReason, List.of(), List.of(), List.of(), Map.of());
         }
@@ -410,38 +417,25 @@ public class PipelineRunService {
     }
 
     /** 本命名空间里保留中的工作区（给列表页那一行）。 */
-    public com.coding.common.models.pipeline.PipelineRetryWorkspacesDTO retryWorkspaces(
+    public PipelineRetryWorkspacesDTO retryWorkspaces(
             String clusterId, String namespace, String tenantId) {
         access.assertAccessible(clusterId, namespace);
-        List<com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO> free =
-                orphanWorkspaces(clusterId, namespace, tenantId);
-        long total = free.stream()
-                .mapToLong(com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO::sizeBytes).sum();
-        return new com.coding.common.models.pipeline.PipelineRetryWorkspacesDTO(free.size(), total, free);
+        // 先读卷再核对运行。新任务先落库再建卷，重试链上的运行还会共享同一个卷。
+        var workspaces = k8s.listRetryWorkspaces(clusterId, tenantId, namespace);
+        Set<String> inUse = new LinkedHashSet<>(runMapper.selectRunningWorkspacePvcs(clusterId, namespace));
+        List<PipelineRetryWorkspaceDTO> free = workspaces.stream()
+                .filter(item -> !item.deleting() && !inUse.contains(item.name()))
+                .toList();
+        int deleting = (int) workspaces.stream().filter(PipelineRetryWorkspaceDTO::deleting).count();
+        long total = free.stream().mapToLong(PipelineRetryWorkspaceDTO::sizeBytes).sum();
+        return new PipelineRetryWorkspacesDTO(free.size(), total, free, deleting);
     }
 
     /** 清掉全部待重试工作区。⚠️ 清掉之后那些运行就**不能**再从断点继续了。 */
     public void clearRetryWorkspaces(String clusterId, String namespace, String tenantId) {
-        access.assertAccessible(clusterId, namespace);
-        for (com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO item
-                : orphanWorkspaces(clusterId, namespace, tenantId)) {
+        for (var item : retryWorkspaces(clusterId, namespace, tenantId).items()) {
             k8s.deleteRetryWorkspace(clusterId, tenantId, namespace, item.name());
         }
-    }
-
-    /**
-     * 命名空间里**没有运行正在用**的工作区卷。
-     *
-     * <p>⚠️ 工作区在运行**创建时**就存在并带平台标签 —— 不排除在途运行的话，
-     * 列表会显示「待重试工作区：1 块」，而「全部清理」会把正在跑的那条运行的工作区删掉。
-     * 唯一可靠的判据在库里（PVC 的 phase 看不出来）。
-     */
-    private List<com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO> orphanWorkspaces(
-            String clusterId, String namespace, String tenantId) {
-        Set<String> inUse = new LinkedHashSet<>(runMapper.selectRunningWorkspacePvcs(clusterId, namespace));
-        return k8s.listRetryWorkspaces(clusterId, tenantId, namespace).stream()
-                .filter(item -> !inUse.contains(item.name()))
-                .toList();
     }
 
     /**

@@ -64,6 +64,16 @@ class CoreV1PvcConverterTest {
     }
 
     @Test
+    void aBoundWorkspaceCanAlreadyBeDeleting() {
+        var claim = new PersistentVolumeClaimBuilder()
+                .withNewMetadata().withDeletionTimestamp("2026-12-21T15:41:41Z").endMetadata()
+                .withNewStatus().withPhase("Bound").endStatus().build();
+        var dto = converter.revert(claim);
+        assertThat(dto.getPhase()).isEqualTo("Bound");
+        assertThat(dto.getDeletionTimestamp()).isEqualTo("2026-12-21T15:41:41Z");
+    }
+
+    @Test
     void annotationsSurviveTheRoundTripBecauseTheWorkspaceReaperReadsItsTtlFromThem() {
         // ⭐ 工作区回收器只认 PVC 上的 `platform.pipeline/retain-until` 注解。
         //    revert 不映射 annotations 的话，回收器拿到的永远是 null → **一块过期卷都删不掉**，

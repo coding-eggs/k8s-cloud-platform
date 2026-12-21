@@ -329,7 +329,7 @@ public class PipelineController {
     @Operation(summary = "一次运行的重试计划",
             description = "哪些节点能点、点了会跑哪些、每个不可点节点的原因。前端据此决定按钮与确认框")
     public ResponseData<PipelineRetryPlanDTO> retryPlan(@RequestBody RetryPlanRequest request) {
-        return new ResponseData<>(runService.retryPlan(request.runName()));
+        return new ResponseData<>(runService.retryPlan(request.runName(), auth.effectiveTenantId(request.tenantId())));
     }
 
     /** 工作区端点的入参（与缓存清理同形）。 */

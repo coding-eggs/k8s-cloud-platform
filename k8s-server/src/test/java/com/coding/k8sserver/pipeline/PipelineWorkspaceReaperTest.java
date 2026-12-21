@@ -32,6 +32,13 @@ class PipelineWorkspaceReaperTest {
     }
 
     @Test
+    void aTerminatingWorkspaceIsNotDeletedAgain() {
+        var deleting = pvc("deleting", "2026-10-20T11:59:59Z");
+        deleting.setDeletionTimestamp("2026-10-20T11:59:30Z");
+        assertThat(PipelineWorkspaceReaper.expired(NOW, List.of(deleting))).isEmpty();
+    }
+
+    @Test
     void aWorkspaceWithoutAParsableDeadlineIsLeftAlone() {
         // 看不懂就不删 —— 猜错一次就是删掉一块别人正在等着的卷
         assertThat(PipelineWorkspaceReaper.expired(NOW, List.of(

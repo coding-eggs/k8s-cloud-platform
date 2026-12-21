@@ -3314,6 +3314,8 @@ export interface PipelineRetryWorkspaces {
   count: number
   totalBytes: number
   items: PipelineRetryWorkspace[]
+  /** 删除请求已受理，等待 Kubernetes 释放的卷，不计入上面的数量与容量。 */
+  deletingCount?: number
 }
 
 /**

@@ -86,6 +86,7 @@ public class PipelineWorkspaceReaper {
         }
         List<PersistentVolumeClaimDTO> out = new ArrayList<>();
         for (PersistentVolumeClaimDTO pvc : pvcs) {
+            if (pvc.getDeletionTimestamp() != null) continue;
             Object raw = pvc.getAnnotations() == null ? null : pvc.getAnnotations().get(RETAIN_UNTIL);
             if (raw == null) {
                 continue;

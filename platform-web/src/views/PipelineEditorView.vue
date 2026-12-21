@@ -23,12 +23,13 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import { pipelineApi, resourceContextApi } from '@/api'
 import type { PipelineCanvas, PipelineCanvasNode, PipelineConnection, PipelineNodeType,
-  PipelineRetryWorkspaces, PipelineRunControlPatch } from '@/types'
+  PipelineRunControlPatch } from '@/types'
 import { usePipelineNodeTypes } from '@/composables/usePipelineNodeTypes'
 import { usePipelineCapability } from '@/composables/usePipelineCapability'
 import { usePermission } from '@/stores/permission'
 import { useApplicationContext } from '@/composables/useApplicationContext'
-import { fmtBytes } from '@/utils/format'
+import RetryWorkspaceStatus from '@/components/pipeline/RetryWorkspaceStatus.vue'
+import { createRetryWorkspaces } from '@/components/pipeline/retryWorkspaces'
 import { apiCodes } from '@/apiCodes'
 import YamlBlock from '@/components/YamlBlock.vue'
 import PipelineNodeVue from '@/components/pipeline/PipelineNodeVue.vue'
@@ -204,41 +205,11 @@ async function doClearCache(): Promise<void> {
   }
 }
 
-const retryWs = ref<PipelineRetryWorkspaces | null>(null)
-
-async function loadRetryWorkspaces(): Promise<void> {
-  if (!form.value.clusterId || !form.value.namespace) {
-    retryWs.value = null
-    return
-  }
-  try {
-    retryWs.value = await pipelineApi.retryWorkspaces(
-      form.value.clusterId, form.value.namespace, effectiveTenantId.value)
-  } catch {
-    retryWs.value = null
-  }
-}
-
-async function doClearRetryWorkspaces(): Promise<void> {
-  await ElMessageBox.confirm(
-    `清理「${form.value.namespace}」里全部待重试工作区？清掉之后，那些运行不能再从断点继续，只能整条重跑。`,
-    '确认清理',
-    { type: 'warning', confirmButtonText: '清理', cancelButtonText: '算了' },
-  )
-  try {
-    await pipelineApi.clearRetryWorkspaces(
-      form.value.clusterId, form.value.namespace, effectiveTenantId.value)
-    ElMessage.success('已清理')
-    await loadRetryWorkspaces()
-  } catch {
-    /* 拦截器已提示 */
-  }
-}
-
-/** 位置变了（新建时选目标 / 载入已有流水线）：待重试工作区跟着换 */
-watch([capClusterId, capNamespace], () => {
-  void loadRetryWorkspaces()
-})
+// 通过地址直接进入编辑器时，集群和命名空间可能已经就绪，因此首次也要查询。
+const workspaces = computed(() => capClusterId.value && capNamespace.value
+  ? createRetryWorkspaces(pipelineApi, capClusterId.value, capNamespace.value, effectiveTenantId.value)
+  : null)
+watch(workspaces, source => { void source?.refresh() }, { immediate: true })
 
 /** 画布上的节点（后端形状），用于保存与预览 */
 function toCanvasNodes(): PipelineCanvasNode[] {
@@ -748,11 +719,7 @@ async function removePipeline() {
                  :type="cacheStatus?.ready ? 'success' : 'info'" @click="showCache = true">
         {{ cacheLabel }}
       </el-button>
-      <!-- 待重试工作区：失败运行留下的卷；清掉之后那些运行不能再从断点继续 -->
-      <span v-if="capClusterId && capNamespace && retryWs && retryWs.count > 0" class="retry-ws">
-        待重试工作区 {{ retryWs.count }} 块 / {{ fmtBytes(retryWs.totalBytes) }}
-        <el-button link type="warning" size="small" @click="doClearRetryWorkspaces">全部清理</el-button>
-      </span>
+      <RetryWorkspaceStatus v-if="workspaces" :source="workspaces" editor />
       <div class="spacer" />
       <el-button @click="doPreview">预览 YAML</el-button>
       <el-button v-if="canManage" :loading="saving" @click="save()">保存</el-button>
@@ -941,11 +908,6 @@ async function removePipeline() {
 .loc {
   font-size: 12px;
   color: var(--text-3);
-}
-.retry-ws {
-  font-size: 12px;
-  color: var(--text-3);
-  white-space: nowrap;
 }
 /* 构建缓存对话框里的几行（键值对齐 + 卷名等宽） */
 .cache-row {

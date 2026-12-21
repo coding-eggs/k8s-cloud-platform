@@ -1,6 +1,8 @@
 package com.coding.platformapi.k8s;
 
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
+import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.pipeline.PipelineCanvasRequest;
@@ -113,28 +115,39 @@ public class K8sPipelineClient {
     }
 
     /** 待重试工作区：本命名空间里带平台工作区标签的 PVC（窄投影）。 */
-    public List<com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO> listRetryWorkspaces(
+    public List<PipelineRetryWorkspaceDTO> listRetryWorkspaces(
             String clusterId, String tenantId, String namespace) {
-        com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO query =
-                new com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO();
+        return k8s.list(workspaceQuery(clusterId, tenantId, namespace)).stream()
+                .map(K8sPipelineClient::retryWorkspaceOf).toList();
+    }
+
+    public PipelineRetryWorkspaceDTO retryWorkspace(String clusterId, String tenantId, String namespace, String name) {
+        var query = workspaceQuery(clusterId, tenantId, namespace);
+        query.setFieldSelector("metadata.name=" + name);
+        return k8s.list(query).stream().filter(p -> name.equals(p.getName()))
+                .findFirst().map(K8sPipelineClient::retryWorkspaceOf).orElse(null);
+    }
+
+    private static PersistentVolumeClaimDTO workspaceQuery(String clusterId, String tenantId, String namespace) {
+        var query = new PersistentVolumeClaimDTO();
         query.setClusterId(clusterId);
         query.setTenantId(tenantId);
         query.setNamespace(namespace);
         query.setLabelSelector("platform.pipeline/role=workspace");
-        return k8s.list(query).stream().map(K8sPipelineClient::retryWorkspaceOf).toList();
+        return query;
     }
 
     /** PVC → 窄投影。⚠️ 注解缺失时 `retainUntil` 必须是 null，不能是字符串 `"null"`。 */
-    private static com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO retryWorkspaceOf(
-            com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO p) {
+    private static PipelineRetryWorkspaceDTO retryWorkspaceOf(PersistentVolumeClaimDTO p) {
         Object raw = p.getAnnotations() == null ? null
                 : p.getAnnotations().get("platform.pipeline/retain-until");
-        return new com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO(
+        return new PipelineRetryWorkspaceDTO(
                 p.getName(),
                 p.getLabels() == null ? null : p.getLabels().get("platform.pipeline/run"),
                 p.getCreationTime(),
                 raw == null ? null : String.valueOf(raw),
-                p.getStorage() == null ? 0L : p.getStorage().longValue());
+                p.getStorage() == null ? 0L : p.getStorage().longValue(),
+                p.getDeletionTimestamp() != null);
     }
 
     /** 删一块待重试工作区（按 PVC 名）。 */

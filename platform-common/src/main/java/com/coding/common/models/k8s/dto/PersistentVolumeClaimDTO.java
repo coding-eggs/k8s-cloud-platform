@@ -55,6 +55,9 @@ public class PersistentVolumeClaimDTO extends BaseResources {
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
     private String creationTime;
 
+    /** 仅查询返回。PVC 删除期间 phase 仍可能为 Bound。 */
+    private String deletionTimestamp;
+
     @Override
     public String getApiPath() {
         return "/pvcs";
