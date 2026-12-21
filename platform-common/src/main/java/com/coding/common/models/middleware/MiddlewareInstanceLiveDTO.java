@@ -36,6 +36,9 @@ public class MiddlewareInstanceLiveDTO {
     /** 同一实例的其它 CR（如 ES 勾选的 Kibana CR） */
     private List<CrView> relatedCrs;
 
+    /** 无法确认是否存在的可选组件。编辑时不能将读取失败当作未部署。 */
+    private List<String> unreadableRelatedKinds;
+
     /** 主 CR 的 status.conditions（DEGRADED 时看这里） */
     private List<ConditionView> conditions;
 

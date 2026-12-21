@@ -143,15 +143,15 @@ class ElasticsearchMiddlewareAdapterTest {
         var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(5);
-        // Kibana context 也在 contexts() 里：扩容时对它必须是 no-op，否则会把 ES 的 nodeSets 逻辑套上去
+        // 即便直接传入 Kibana，也不能把 ES 的扩容参数写进去。
         adapter.applyScale(live, ElasticsearchMiddlewareAdapter.KIBANA, scale);
-        assertThat(spec(live)).doesNotContainKey("count");
+        assertThat(nodeSet(live)).containsEntry("count", 3);
     }
 
     @Test
-    void contextsCoverElasticsearchAndKibana() {
-        assertThat(adapter.contexts()).extracting(c -> c.getKind())
-                .containsExactly("Elasticsearch", "Kibana");
+    void kibanaIsAnOptionalAccessoryOfElasticsearch() {
+        assertThat(adapter.contexts()).extracting(c -> c.getKind()).containsExactly("Elasticsearch");
+        assertThat(adapter.accessoryContexts()).extracting(c -> c.getKind()).containsExactly("Kibana");
     }
 
     @Test

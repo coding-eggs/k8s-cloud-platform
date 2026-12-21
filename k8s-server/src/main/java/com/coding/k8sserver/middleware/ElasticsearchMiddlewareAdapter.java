@@ -405,7 +405,12 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
 
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
-        return List.of(CRD, KIBANA);
+        return List.of(CRD);
+    }
+
+    @Override
+    public List<CustomResourceDefinitionContext> accessoryContexts() {
+        return List.of(KIBANA);
     }
 
     @Override

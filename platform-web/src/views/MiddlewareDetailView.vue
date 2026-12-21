@@ -13,6 +13,7 @@ import { middlewareApi } from '@/api'
 import YamlBlock from '@/components/YamlBlock.vue'
 import MiddlewareMetricsPanel from '@/components/middleware/MiddlewareMetricsPanel.vue'
 import MiddlewareExposePanel from '@/components/middleware/MiddlewareExposePanel.vue'
+import { kibanaChange, kibanaStatus } from '@/components/middleware/kibana'
 import { useMiddlewareTenant } from '@/components/middleware/middlewareTenant'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
@@ -440,8 +441,8 @@ const editForm = ref<{
   ik: boolean
   /** 业务指标：单向开启（已开启时开关置灰） */
   metricsEnabled: boolean
-  /** Kibana（仅 ES）：**双向**开关，与现状不一致时才提交 */
-  kibana: boolean
+  /** null 表示无法确认部署状态，保存时不改动 Kibana。 */
+  kibana: boolean | null
 }>({
   displayName: '',
   replicas: null,
@@ -453,7 +454,7 @@ const editForm = ref<{
   memoryLimitUnit: 'Mi',
   ik: false,
   metricsEnabled: false,
-  kibana: false,
+  kibana: null,
 })
 
 /**
@@ -465,17 +466,7 @@ const ikInstalled = computed(() =>
 )
 const supportsIk = computed(() => instance.value?.code === 'elasticsearch')
 const supportsKibana = computed(() => instance.value?.code === 'elasticsearch')
-/**
- * Kibana 是否已部署：以集群里的附属 CR 为准（live.relatedCrs 里有 Kibana）——
- * 编辑里可以关也可以再开，所以台账的 spec.kibana 只作为读不到实时对象时的兜底。
- */
-const kibanaInstalled = computed(() => {
-  const crs = detail.value?.live?.relatedCrs
-  if (Array.isArray(crs) && crs.length > 0) {
-    return crs.some((c) => c.kind === 'Kibana')
-  }
-  return detail.value?.spec?.kibana === true
-})
+const kibanaInstalled = computed(() => supportsKibana.value ? kibanaStatus(live.value) : null)
 /** 业务指标是否已开启（只看台账：开启成功后会回写 spec_json） */
 const metricsInstalled = computed(() => detail.value?.spec?.metricsEnabled === true)
 
@@ -521,9 +512,8 @@ function openEdit(): void {
 
 async function submitEdit(): Promise<void> {
   if (!instance.value) return
-  // Kibana 可双向：只有跟现状不一致才提交（避免每次保存都去碰一遍附属 CR）
-  const kibanaChanged = supportsKibana.value && editForm.value.kibana !== kibanaInstalled.value
-  if (kibanaChanged && !editForm.value.kibana) {
+  const kibana = kibanaChange(kibanaInstalled.value, editForm.value.kibana)
+  if (kibana === false) {
     try {
       await ElMessageBox.confirm(
         `关闭后将删除 Kibana 附属实例（它的 Pod 会被回收）；Elasticsearch 本身与数据都不受影响。`,
@@ -545,7 +535,7 @@ async function submitEdit(): Promise<void> {
     }
     // 业务指标是单向开启：已开启就不再发；Nacos 也走这个通道（只带 metricsEnabled）
     const enableMetrics = editForm.value.metricsEnabled && !metricsInstalled.value
-    if (canScale.value || enableMetrics || kibanaChanged) {
+    if (canScale.value || enableMetrics || kibana !== undefined) {
       const cpuReq = editForm.value.cpuRequest
       const cpuLim = editForm.value.cpuLimit
       await middlewareApi.scale({
@@ -560,7 +550,7 @@ async function submitEdit(): Promise<void> {
           ? `${editForm.value.memoryLimit}${editForm.value.memoryLimitUnit}` : undefined,
         // IK 是单向的：只有「从没装过」才发；已装的不再发（开关也置灰）
         ik: editForm.value.ik && !ikInstalled.value ? true : undefined,
-        kibana: kibanaChanged ? editForm.value.kibana : undefined,
+        kibana,
         metricsEnabled: enableMetrics ? true : undefined,
         tenantId: tenantId.value,
       })
@@ -1032,11 +1022,16 @@ watch(tenantId, () => void load())
           </div>
         </el-form-item>
         <el-form-item v-if="supportsKibana" label="Kibana">
-          <el-switch v-model="editForm.kibana" active-text="部署 Kibana 控制台" />
-          <div class="mw-form-help">
-            Kibana 只是 ES 的可视化控制台：关掉会删除 Kibana 实例（Elasticsearch 与数据不受影响），
-            再打开会按当前 ES 版本补建。
-          </div>
+          <template v-if="editForm.kibana === null || kibanaInstalled === null">
+            <span class="mw-msg">暂时无法确认 Kibana 是否已部署</span>
+            <div class="mw-form-help">仍可调整 Elasticsearch 规格，保存时会保留 Kibana 现状。</div>
+          </template>
+          <template v-else>
+            <el-switch v-model="editForm.kibana" active-text="部署 Kibana 控制台" />
+            <div class="mw-form-help">
+              关闭会删除 Kibana 实例，Elasticsearch 和数据不受影响。重新开启时将按当前 Elasticsearch 版本部署。
+            </div>
+          </template>
         </el-form-item>
         <template v-if="canScale">
           <el-form-item label="节点数">

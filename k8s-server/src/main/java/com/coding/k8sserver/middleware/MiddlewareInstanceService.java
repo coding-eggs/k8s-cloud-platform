@@ -25,6 +25,7 @@ import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -84,8 +85,7 @@ public class MiddlewareInstanceService {
         List<String> warnings = new ArrayList<>();
         out.setWarnings(warnings);
 
-        // 一个实例可能有多个 CR（Redis 哨兵两个、Kafka 两个、ES 勾了 Kibana 也是两个）：
-        // 适配器 contexts 里第一个能找到的是主 CR，其余作为「附属 CR」展示
+        // Redis 哨兵、Kafka 等可能有多个实例 CR。主对象的读取错误仍交给调用方处理。
         GenericKubernetesResource live = null;
         List<MiddlewareInstanceLiveDTO.CrView> related = new ArrayList<>();
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
@@ -100,6 +100,26 @@ public class MiddlewareInstanceService {
                 related.add(toCrView(found));
             }
         }
+        List<String> unreadable = new ArrayList<>();
+        for (var crd : adapter.accessoryContexts()) {
+            try {
+                var found = client.genericKubernetesResources(crd)
+                        .inNamespace(req.getNamespace()).withName(req.getName()).get();
+                if (found != null) {
+                    related.add(toCrView(found));
+                }
+            } catch (RuntimeException e) {
+                unreadable.add(crd.getKind());
+                if (e instanceof KubernetesClientException kce && kce.getCode() == 403) {
+                    warnings.add("无权查看 " + crd.getKind() + "，无法确认是否已部署。请联系管理员检查 RBAC 模板中 "
+                            + crd.getGroup() + "/" + crd.getPlural() + " 的 get 权限。");
+                } else {
+                    warnings.add(crd.getKind() + " 读取失败，无法确认是否已部署。请稍后刷新重试。");
+                    log.warn("读取附属资源 {}/{} {} 失败", req.getNamespace(), req.getName(), crd.getKind(), e);
+                }
+            }
+        }
+        out.setUnreadableRelatedKinds(unreadable);
         out.setRelatedCrs(related);
         out.setConditions(conditionsOf(live));
         if (live != null) {
@@ -556,6 +576,9 @@ public class MiddlewareInstanceService {
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
             deleteQuietly(client, crd, req.getNamespace(), req.getName());
         }
+        for (var crd : adapter.accessoryContexts()) {
+            deleteQuietly(client, crd, req.getNamespace(), req.getName());
+        }
         // 采集资源跟随实例（keepPvc 只影响数据卷）
         deleteMetricsResourcesQuietly(client, req.getNamespace(), req.getName());
         if (!req.isKeepPvc()) {
@@ -931,7 +954,6 @@ public class MiddlewareInstanceService {
             return;
         }
         if (!monitoringAvailable(client)) {
-            log.info("集群没有 ServiceMonitor CRD，跳过 {} 的采集资源", req.getName());
             return;
         }
         List<MiddlewareAdapter.CrSpec> made = new ArrayList<>();
@@ -975,10 +997,17 @@ public class MiddlewareInstanceService {
         }
     }
 
-    private static boolean monitoringAvailable(KubernetesClient client) {        try {
-            return client.apiextensions().v1().customResourceDefinitions()
-                    .withName("servicemonitors.monitoring.coreos.com").get() != null;
+    // 租户 SA 可管理命名空间内的 ServiceMonitor，但通常无权读取集群级 CRD。
+    private static boolean monitoringAvailable(KubernetesClient client) {
+        var monitor = MetricsResources.SERVICE_MONITOR;
+        try {
+            var api = client.getApiResources(monitor.getGroup() + "/" + monitor.getVersion());
+            return api != null && api.getResources() != null && api.getResources().stream()
+                    .anyMatch(r -> monitor.getPlural().equals(r.getName()));
         } catch (RuntimeException e) {
+            if (!(e instanceof KubernetesClientException kce && kce.getCode() == 404)) {
+                log.warn("无法查询 ServiceMonitor API，跳过本次采集资源配置。{}", e.getMessage());
+            }
             return false;
         }
     }

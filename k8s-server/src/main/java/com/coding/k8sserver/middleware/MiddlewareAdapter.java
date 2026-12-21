@@ -24,8 +24,13 @@ public interface MiddlewareAdapter {
     /** 创建实例需要落下的全部 CR（哨兵是 RedisReplication + RedisSentinel 两个）。 */
     List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req);
 
-    /** 本适配器可能创建的 CRD（删除/状态/扩容时按名字逐个找）。 */
+    /** 参与实例查找和规格变更的 CRD，包含 Redis 等中间件的不同部署形态。 */
     List<CustomResourceDefinitionContext> contexts();
+
+    /** 与实例同名、独立启停的可选组件。随实例展示和清理，不能替代主 CR 或参与普通扩缩容。 */
+    default List<CustomResourceDefinitionContext> accessoryContexts() {
+        return List.of();
+    }
 
     /** 扩容：对线上 CR 就地改副本/资源；不支持的形态直接拒绝。 */
     void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,

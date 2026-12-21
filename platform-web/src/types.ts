@@ -3493,6 +3493,8 @@ export interface MiddlewareInstanceLive {
   workloads: { kind: string; name: string; apiVersion?: string | null; desiredReplicas?: number | null; readyReplicas?: number | null; images?: string | null; createdAt?: string | null }[]
   secrets: { name: string; type?: string | null; keys?: string | null; createdAt?: string | null }[]
   relatedCrs: { kind: string; name: string; apiVersion?: string | null; createdAt?: string | null; yaml?: string | null }[]
+  /** 未能读取的附属资源类型，无法据此判断是否已部署。 */
+  unreadableRelatedKinds?: string[] | null
   conditions: { type?: string | null; status?: string | null; reason?: string | null; message?: string | null; lastTransitionTime?: string | null }[]
   events: { type?: string | null; reason?: string | null; message?: string | null; object?: string | null; count?: number | null; lastTimestamp?: string | null }[]
   warnings?: string[] | null
