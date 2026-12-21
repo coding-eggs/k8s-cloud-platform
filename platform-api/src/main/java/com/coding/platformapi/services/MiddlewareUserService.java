@@ -50,11 +50,13 @@ public class MiddlewareUserService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PlatformMiddlewareInstanceMapper instances;
+    private final MiddlewareOwnership ownership;
     private final K8sMiddlewareClient client;
     private final JsonMapper jsonMapper;
 
     public MiddlewareUserService(PlatformMiddlewareInstanceMapper instances, K8sMiddlewareClient client,
-                                 JsonMapper jsonMapper) {
+                                 JsonMapper jsonMapper, MiddlewareOwnership ownership) {
+        this.ownership = ownership;
         this.instances = instances;
         this.client = client;
         this.jsonMapper = jsonMapper;
@@ -150,6 +152,7 @@ public class MiddlewareUserService {
         if (tenantId != null && !tenantId.equals(instance.getTenantId())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无权操作该实例");
         }
+        ownership.check(instance);
         return instance;
     }
 

@@ -52,13 +52,12 @@ function buildUrl(): string {
     namespace: props.namespace,
     name: props.name,
   })
-  if (props.scope === 'cluster') {
-    q.set('scope', 'cluster')
-  } else if (props.tenantId) {
+  const endpoint = props.scope === 'cluster' ? '/ws/cluster/pod/exec' : '/ws/pod/exec'
+  if (props.scope !== 'cluster' && props.tenantId) {
     q.set('tenantId', props.tenantId)
   }
   if (props.container) q.set('container', props.container)
-  return `${proto}://${location.host}/api/ws/pod/exec?${q.toString()}`
+  return `${proto}://${location.host}/api${endpoint}?${q.toString()}`
 }
 
 function send(obj: Record<string, unknown>): void {

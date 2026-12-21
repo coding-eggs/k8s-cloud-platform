@@ -1,5 +1,8 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.exception.EnumResponseType;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.SecretDTO;
@@ -47,6 +50,16 @@ public class SecretController {
         return new ResponseData<>(secretService.get(name, tenantId, clusterId, namespace));
     }
 
+    @PostMapping("/{name}/reveal")
+    @Operation(summary = "查看业务 Secret 原值")
+    @Auditable(action = AuditAction.SECRET_REVEAL)
+    public ResponseData<SecretDTO> reveal(@PathVariable String name, @RequestParam String tenantId,
+                                          @RequestParam String clusterId, @RequestParam String namespace,
+                                          jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return new ResponseData<>(secretService.reveal(name, tenantId, clusterId, namespace));
+    }
+
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 Secret YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -82,4 +95,10 @@ public class SecretController {
         return new ResponseData<>();
     }
 
+
+    // JSON 解析异常可能携带原始凭据，禁止打印请求片段或返回异常值。
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseData<Void> invalidSecret() {
+        return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(), "Secret 请求格式不正确", null);
+    }
 }

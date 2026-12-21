@@ -38,8 +38,10 @@ class ResourceAccessResolverTest {
 
     private final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
     private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
+    private final com.coding.data.mapper.auth.PlatformTenantNamespaceMapper allocations = mock();
+    private final com.coding.k8score.factory.KubernetesClientFactory clients = mock(org.mockito.Mockito.RETURNS_DEEP_STUBS);
     private final ResourceAccessResolver resolver =
-            new ResourceAccessResolver(tenants, clusters, JsonMapper.builder().build());
+            new ResourceAccessResolver(tenants, clusters, JsonMapper.builder().build(), allocations, clients);
 
     @BeforeEach
     void aRegisteredCluster() {
@@ -99,6 +101,8 @@ class ResourceAccessResolverTest {
             assertThat(resolver.allowsControlPlaneScheduling("default")).isFalse();
             assertThat(resolver.allowsControlPlaneScheduling("enabled")).isTrue();
             SecurityContextHolder.getContext().setAuthentication(platformToken("t1"));
+            assertThat(resolver.allowsControlPlaneScheduling("default")).isFalse();
+            SecurityContextHolder.getContext().setAuthentication(platformToken(null));
             assertThat(resolver.allowsControlPlaneScheduling("admin")).isTrue();
             verify(clusters, never()).selectAllowTenantControlPlaneScheduling("admin");
         } finally {
@@ -109,51 +113,45 @@ class ResourceAccessResolverTest {
     // ---------- ① 平台身份优先 ----------
 
     @Test
-    void aPlatformAdminWearingATenantHatStillGetsTheAdminClient() {
-        // ⭐ 这是与旧语义的反转点：旧代码「即使 token 同时带 admin authority，也以 token 租户为准」
-        //    → 管理员切到租户视图后用的是租户 SA，租户把 RoleBinding 改坏时管理员也被锁在外面。
-        when(tenants.hasNamespaceAccess(anyString(), anyString(), anyString())).thenReturn(false);
-
-        AccessContext ctx = resolver.resolveNamespacedAccess(platformToken("t1"), null, "c1", "ns-a");
-
-        assertThat(ctx.adminMode()).as("平台身份优先：戴帽子也必须走 admin client").isTrue();
-        assertThat(ctx.tenantId()).as("帽子仍是归属标注").isEqualTo("t1");
-        verify(tenants, never()).hasNamespaceAccess(anyString(), anyString(), anyString());
+    void selectedTenantAlwaysUsesItsOwnAllocationAndServiceAccount() {
+        when(tenants.hasNamespaceAccess("t1","c1","ns-a")).thenReturn(true);
+        var auth = platformToken("t1");
+        var ctx = resolver.resolveNamespacedAccess(auth, null, "c1", "ns-a");
+        assertThat(ctx.adminMode()).isFalse();
+        assertThat(ctx.tenantId()).isEqualTo("t1");
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth, "t2", "c1", "ns-a"))
+                .isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth, null, "c1", "other"))
+                .isInstanceOf(CloudPlatformException.class);
     }
 
-    @Test
-    void aPlatformAdminWithoutAHatDoesNotNeedAnAllocationRow() {
-        // 未分配给任何租户的 ns（kube-system 之类）也必须能管 —— 这正是「代管」的含义
-        when(tenants.hasNamespaceAccess(anyString(), anyString(), anyString())).thenReturn(false);
-
-        AccessContext ctx = resolver.resolveNamespacedAccess(platformToken(null), "t9", "c1", "kube-system");
-
-        assertThat(ctx.adminMode()).isTrue();
-        assertThat(ctx.tenantId()).isEqualTo("t9");
-        verify(tenants, never()).hasNamespaceAccess(anyString(), anyString(), anyString());
+    @Test void unassignedRequiresNoClaimedTenant() {
+        assertThat(resolver.resolveNamespacedAccess(platformToken(null), null, "c1","demo").tenantId()).isNull();
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(platformToken(null),"t9","c1","demo"))
+                .isInstanceOf(CloudPlatformException.class);
     }
 
-    @Test
-    void theNamespaceOwnerIsFilledInWhenNobodySaysWhoItIsFor() {
-        when(tenants.selectTenantIdByClusterAndNs("c1", "ns-a")).thenReturn("t1");
-
-        AccessContext ctx = resolver.resolveNamespacedAccess(platformToken(null), null, "c1", "ns-a");
-
-        assertThat(ctx.adminMode()).isTrue();
-        assertThat(ctx.tenantId()).as("没人说替谁做时就按归属表反查").isEqualTo("t1");
+    @Test void platformVerifiesDatabaseOwnershipAndLiveUid() {
+        var a = new com.coding.data.models.auth.PlatformTenantNamespace();
+        a.setTenantId("t1");
+        a.setId("a");
+        a.setNamespaceUid("uid");
+        when(allocations.selectByClusterAndNs("c1","demo")).thenReturn(List.of(a));
+        var live = new io.fabric8.kubernetes.api.model.NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build();
+        io.fabric8.kubernetes.client.dsl.Resource<io.fabric8.kubernetes.api.model.Namespace> ns = mock();
+        when(clients.getAdminClient("c1").namespaces().withName("demo")).thenReturn(ns);
+        when(ns.get()).thenReturn(live);
+        var auth = platformToken(null);
+        assertThat(resolver.resolveNamespacedAccess(auth,null,"c1","demo")).isEqualTo(new AccessContext("t1",true));
+        assertThat(resolver.resolveNamespacedAccess(auth,"t1","c1","demo").tenantId()).isEqualTo("t1");
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth,"t2","c1","demo")).isInstanceOf(CloudPlatformException.class);
+        live.getMetadata().setUid("other");
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth,null,"c1","demo")).isInstanceOf(CloudPlatformException.class);
+        when(allocations.selectByClusterAndNs("c1","demo")).thenReturn(List.of(a,a));
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth,null,"c1","demo")).isInstanceOf(CloudPlatformException.class);
+        when(allocations.selectByClusterAndNs("c1","demo")).thenThrow(new IllegalStateException("db"));
+        assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth,null,"c1","demo")).hasMessage("db");
     }
-
-    @Test
-    void anUnownedNamespaceIsLegitimateForAPlatformAdmin() {
-        when(tenants.selectTenantIdByClusterAndNs("c1", "kube-system")).thenReturn(null);
-
-        AccessContext ctx = resolver.resolveNamespacedAccess(platformToken(null), null, "c1", "kube-system");
-
-        assertThat(ctx.adminMode()).isTrue();
-        assertThat(ctx.tenantId()).as("没有归属是合法状态，不是错误").isNull();
-    }
-
-    // ---------- ② 租户路径一点不能松 ----------
 
     @Test
     void aTenantStillNeedsAnAllocationRow() {

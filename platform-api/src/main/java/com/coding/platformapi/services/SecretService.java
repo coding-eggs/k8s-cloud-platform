@@ -25,6 +25,10 @@ public class SecretService {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    public SecretDTO reveal(String name, String tenantId, String clusterId, String namespace) {
+        return k8s.revealSecret(dto(name, tenantId, clusterId, namespace));
+    }
+
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }

@@ -1,10 +1,12 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ServiceDTO;
+import com.coding.common.security.BusinessResourcePolicy;
+import com.coding.common.security.ServicePortPolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
-import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.platformapi.app.AppObjectNames;
 import com.coding.platformapi.app.AppServiceDesired;
@@ -38,10 +40,10 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-public class AppNodePortAllocator {
+public class NodePortAllocator {
 
-    static final int MIN = 30000;
-    static final int MAX = 32767;
+    static final int MIN = BusinessResourcePolicy.NODE_PORT_MIN;
+    static final int MAX = BusinessResourcePolicy.NODE_PORT_MAX;
 
     private final K8sAppClient client;
     private final PlatformAppServiceMapper services;
@@ -49,12 +51,12 @@ public class AppNodePortAllocator {
     private final Random random;
 
     @Autowired
-    public AppNodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
+    public NodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
                                 com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware) {
         this(client, services, middleware, new SecureRandom());
     }
 
-    AppNodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
+    NodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
                          com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware, Random random) {
         this.client = client;
         this.services = services;
@@ -79,6 +81,7 @@ public class AppNodePortAllocator {
                 AppObjectNames.objectName(app.getSlug(), key), app.getId(), key);
         Integer wanted = desired.get("nodePort") instanceof Number n ? n.intValue() : null;
         if (wanted != null) {
+            BusinessResourcePolicy.checkNodePort(wanted, false);
             if (used.contains(wanted)) {
                 throw error("NodePort 端口 " + wanted + " 已被集群里其他服务占用，请换一个或留空由平台分配");
             }
@@ -87,6 +90,35 @@ public class AppNodePortAllocator {
         Map<String, Object> out = new LinkedHashMap<>(desired);
         out.put("nodePort", pick(used, random));
         return out;
+    }
+
+    /** 独立 Service 没有草稿台账。先预留全部手填端口，再分配空白项。 */
+    public void assignService(ServiceDTO body, ServiceDTO live) {
+        if (ServicePortPolicy.needsPorts(body)) {
+            for (var p : ServicePortPolicy.ports(body)) {
+                if (p != null && p.getNodePort() == null) p.setNodePort(ServicePortPolicy.previous(live, p));
+            }
+        }
+        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null && live != null)
+            body.setHealthCheckNodePort(live.getHealthCheckNodePort());
+        var explicit = ServicePortPolicy.validate(body, live, true);
+        if (explicit.isEmpty() && !ServicePortPolicy.needsPorts(body) && !ServicePortPolicy.needsHealthPort(body)) return;
+
+        Set<Integer> used = usedByOthers(body.getClusterId(), body.getNamespace(),
+                live == null ? null : body.getName(), null, null);
+        for (int port : explicit) {
+            if (!used.add(port)) throw error("NodePort " + port + " 已被其他服务占用或预留，请更换端口");
+        }
+        if (ServicePortPolicy.needsPorts(body)) {
+            for (var p : ServicePortPolicy.ports(body)) {
+                if (p.getNodePort() == null) {
+                    p.setNodePort(pick(used, random));
+                    used.add(p.getNodePort());
+                }
+            }
+        }
+        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null)
+            body.setHealthCheckNodePort(pick(used, random));
     }
 
     static int pick(Set<Integer> used, Random random) {
@@ -102,45 +134,59 @@ public class AppNodePortAllocator {
         return free.get(random.nextInt(free.size()));
     }
 
-    /**
-     * 集群全部 Service 的 nodePort ∪ 应用服务已保存的 ∪ 中间件端点已分配的；
-     * 自己的 Service（namespace/selfService）和自己的台账行（ownerId/key）不算。
-     * 应用 id（app_）与实例 id（mwi_）前缀不同，一组 (ownerId, key) 不会同时命中两张表。
-     */
-    private Set<Integer> usedByOthers(String clusterId, String namespace, String selfService, String ownerId,
-                                      String key) {
+    /** 历史版本和自动发布不一定重新经过保存。整份快照只查一次集群及台账。 */
+    public void checkRelease(PlatformApplication app, AppSnapshot snapshot) {
+        List<Reservation> reservations = null;
+        for (var entry : snapshot.services().entrySet()) {
+            if (!AppServiceDesired.EXPOSE_NODEPORT.equals(entry.getValue().get("expose"))) continue;
+            String key = entry.getKey();
+            Integer port = AppServiceDesired.nodePort(entry.getValue());
+            if (port == null) throw error("服务 " + key + " 尚未分配 NodePort，请先保存端口配置");
+            BusinessResourcePolicy.checkNodePort(port, false);
+            if (reservations == null) reservations = reservations(app.getClusterId());
+            String name = AppObjectNames.objectName(app.getSlug(), key);
+            if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key)))
+                throw error("服务 " + key + " 的 NodePort " + port + " 已被其他服务占用或预留，请更换端口");
+        }
+    }
+
+    /** 线上对象按命名空间和名称识别，未发布的预留按应用或中间件实例及端点识别。 */
+    private record Reservation(int port, String namespace, String service, String owner, String key) {
+        boolean matches(String ns, String name, String id, String endpoint) {
+            return (name != null && name.equals(service) && java.util.Objects.equals(ns, namespace))
+                    || (id != null && id.equals(owner) && java.util.Objects.equals(endpoint, key));
+        }
+    }
+
+    private Set<Integer> usedByOthers(String clusterId, String namespace, String selfService, String ownerId, String key) {
         Set<Integer> used = new HashSet<>();
+        for (var r : reservations(clusterId)) {
+            if (!r.matches(namespace, selfService, ownerId, key)) used.add(r.port());
+        }
+        return used;
+    }
+
+    private List<Reservation> reservations(String clusterId) {
+        List<Reservation> out = new ArrayList<>();
         List<NodePortUseDTO> live;
         try {
             live = client.usedNodePorts(clusterId);
         } catch (RuntimeException e) {
             log.warn("读取集群 {} 已占用的 nodePort 失败：{}", clusterId, e.getMessage());
-            throw error("读取集群已占用的 NodePort 端口失败，请稍后重试");
+            throw error("读取集群已占用的 NodePort 失败，请稍后重试");
         }
-        for (NodePortUseDTO u : live) {
-            boolean mine = namespace.equals(u.getNamespace()) && selfService.equals(u.getName());
-            if (!mine && u.getNodePort() != null) {
-                used.add(u.getNodePort());
-            }
+        if (live == null) throw error("读取集群已占用的 NodePort 失败，请稍后重试");
+        for (var u : live) {
+            if (u.getNodePort() != null) out.add(new Reservation(u.getNodePort(), u.getNamespace(), u.getName(), null, null));
         }
-        for (PlatformAppService s : services.selectNodePortServicesInCluster(clusterId)) {
-            if (ownerId.equals(s.getAppId()) && key.equals(s.getServiceKey())) {
-                continue;
-            }
+        for (var s : services.selectNodePortServicesInCluster(clusterId)) {
             Integer p = AppServiceDesired.nodePort(AppSnapshot.parseMap(s.getDesiredJson()));
-            if (p != null) {
-                used.add(p);
-            }
+            if (p != null) out.add(new Reservation(p, null, null, s.getAppId(), s.getServiceKey()));
         }
         for (var m : middleware.selectNodePortsInCluster(clusterId)) {
-            if (ownerId.equals(m.getInstanceId()) && key.equals(m.getEndpointKey())) {
-                continue;
-            }
-            if (m.getNodePort() != null) {
-                used.add(m.getNodePort());
-            }
+            if (m.getNodePort() != null) out.add(new Reservation(m.getNodePort(), null, null, m.getInstanceId(), m.getEndpointKey()));
         }
-        return used;
+        return out;
     }
 
     private static CloudPlatformException error(String message) {

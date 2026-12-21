@@ -16,6 +16,32 @@
   <sql id="Base_Column_List">
     id, tenant_id, cluster_id, `namespace`, role_template_id, create_time, expires_at, namespace_uid, lifecycle, lifecycle_error
   </sql>
+  <!-- 业务可见范围。所有引用此片段的查询使用 n 作为分配表别名，由数据库统一判定到期边界。 -->
+  <sql id="ActiveAllocation">
+    n.lifecycle = 'ACTIVE'
+    and (n.expires_at is null or n.expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000.0)
+    and exists (select 1 from platform_tenant t
+                where t.id = n.tenant_id and t.status = 1 and t.deleted_at is null)
+    and exists (select 1 from k8s_cluster c
+                where c.cluster_id = n.cluster_id and c.enabled = 1 and c.deleted_at is null)
+  </sql>
+  <sql id="ActiveRows">
+    select <include refid="Base_Column_List" /> from platform_tenant_namespace n
+    where <include refid="ActiveAllocation" />
+  </sql>
+  <select id="listActiveByTenant" resultMap="AllocationListMap">
+    select n.*, kc.cluster_name from platform_tenant_namespace n
+    join k8s_cluster kc on kc.cluster_id = n.cluster_id
+    where <include refid="ActiveAllocation" /> and n.tenant_id = #{tenantId}
+    order by n.cluster_id, n.namespace
+  </select>
+  <select id="listActiveByCluster" resultMap="BaseResultMap">
+    <include refid="ActiveRows" /> and n.cluster_id = #{clusterId}
+    order by n.tenant_id, n.namespace
+  </select>
+  <select id="listAllActive" resultMap="BaseResultMap">
+    <include refid="ActiveRows" /> order by n.tenant_id, n.cluster_id, n.namespace
+  </select>
   <select id="selectByPrimaryKey" parameterType="java.lang.String" resultMap="BaseResultMap">
     select
     <include refid="Base_Column_List" />
@@ -23,13 +49,8 @@
     where id = #{id,jdbcType=VARCHAR}
   </select>
   <select id="selectByTenantClusterNs" resultMap="BaseResultMap">
-    select
-    <include refid="Base_Column_List" />
-    from platform_tenant_namespace
-    where tenant_id = #{tenantId,jdbcType=VARCHAR}
-      and cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and `namespace` = #{namespace,jdbcType=VARCHAR}
-      and lifecycle='ACTIVE' and (expires_at is null or expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)
+    <include refid="ActiveRows" /> and n.tenant_id = #{tenantId} and n.cluster_id = #{clusterId}
+    and n.namespace = #{namespace}
   </select>
   <select id="listByTenant" resultMap="BaseResultMap">
     select
@@ -63,13 +84,8 @@
     order by tenant_id, cluster_id, `namespace`
   </select>
   <select id="listByTenantAndCluster" resultMap="BaseResultMap">
-    select
-    <include refid="Base_Column_List" />
-    from platform_tenant_namespace
-    where tenant_id = #{tenantId,jdbcType=VARCHAR}
-      and cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and lifecycle='ACTIVE' and (expires_at is null or expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)
-    order by `namespace`
+    <include refid="ActiveRows" /> and n.tenant_id = #{tenantId} and n.cluster_id = #{clusterId}
+    order by n.namespace
   </select>
   <select id="selectByClusterAndNs" resultMap="BaseResultMap">
     select
@@ -80,9 +96,9 @@
     order by tenant_id
   </select>
   <insert id="insert" parameterType="com.coding.data.models.auth.PlatformTenantNamespace">
-    insert into platform_tenant_namespace (id, tenant_id, cluster_id, `namespace`, role_template_id, expires_at, namespace_uid)
+    insert into platform_tenant_namespace (id, tenant_id, cluster_id, `namespace`, role_template_id, expires_at, namespace_uid, lifecycle, lifecycle_attempt_at)
     values (#{id,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
-      #{namespace,jdbcType=VARCHAR}, #{roleTemplateId,jdbcType=VARCHAR}, #{expiresAt,jdbcType=BIGINT}, #{namespaceUid,jdbcType=VARCHAR})
+      #{namespace,jdbcType=VARCHAR}, #{roleTemplateId,jdbcType=VARCHAR}, #{expiresAt,jdbcType=BIGINT}, #{namespaceUid,jdbcType=VARCHAR}, COALESCE(#{lifecycle},'ACTIVE'), COALESCE(#{lifecycleAttemptAt}, UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0))
   </insert>
   <delete id="deleteByPrimaryKey" parameterType="java.lang.String">
     delete from platform_tenant_namespace
@@ -92,4 +108,99 @@
     select count(1) from platform_tenant_namespace
     where role_template_id = #{roleTemplateId,jdbcType=VARCHAR}
   </select>
+  <!-- 同一份影响清单用于展示、提交、后台删除前和数据库清理前复核。 -->
+  <sql id="inSpace">cluster_id=#{clusterId} AND namespace=#{namespace}</sql>
+  <sql id="ownedApp">
+    a.cluster_id=#{clusterId} AND a.namespace=#{namespace} AND a.tenant_id=#{tenantId}
+    AND a.allocation_id=#{id} AND a.namespace_uid=#{namespaceUid}
+  </sql>
+  <sql id="ownedInstance">
+    m.cluster_id=#{clusterId} AND m.namespace=#{namespace} AND m.tenant_id=#{tenantId} AND m.allocation_id=#{id}
+  </sql>
+  <sql id="portOwners">
+    LEFT JOIN platform_application a ON g.owner_kind='APP' AND a.id=g.app_id AND <include refid="ownedApp"/>
+    LEFT JOIN platform_middleware_instance m ON g.owner_kind='MIDDLEWARE' AND m.id=g.app_id AND <include refid="ownedInstance"/>
+  </sql>
+  <select id="impact" resultType="com.coding.data.mapper.auth.PlatformTenantNamespaceMapper$Impact">
+    SELECT CASE WHEN (<include refid="ownedApp"/>) AND e.id IS NULL THEN '应用' ELSE 'BLOCK' END category,
+      CONCAT(a.name,CASE WHEN e.id IS NOT NULL THEN '（发布还未结束）' ELSE CASE WHEN (<include refid="ownedApp"/>) THEN '' ELSE '（应用归属待确认）' END END) detail
+      FROM platform_application a LEFT JOIN platform_app_execution e ON e.active_key=a.id
+      WHERE a.cluster_id=#{clusterId} AND a.namespace=#{namespace} AND a.deleted_at IS NULL
+    UNION ALL
+    SELECT CASE WHEN (<include refid="ownedInstance"/>) AND o.id IS NULL THEN '中间件' ELSE 'BLOCK' END,
+      CONCAT(m.display_name,' / ',m.name,CASE WHEN o.id IS NOT NULL THEN '（中间件操作未结束）' ELSE CASE WHEN (<include refid="ownedInstance"/>) THEN '' ELSE '（中间件归属待确认）' END END)
+      FROM platform_middleware_instance m LEFT JOIN platform_middleware_operation o ON o.instance_id=m.id AND o.status IN ('PENDING','RUNNING')
+      WHERE m.cluster_id=#{clusterId} AND m.namespace=#{namespace} AND m.deleted_at IS NULL
+    UNION ALL
+    SELECT DISTINCT 'BLOCK',CONCAT(consumer.namespace,' / ',consumer.name,' 仍在使用中间件 ',m.name)
+      FROM platform_middleware_instance m JOIN (
+        SELECT app_id,ref_id AS instance_id FROM platform_application_reference WHERE ref_type='MIDDLEWARE_INSTANCE'
+        UNION SELECT app_id,instance_id FROM platform_app_dependency WHERE instance_id IS NOT NULL
+      ) refs ON refs.instance_id=m.id JOIN platform_application consumer ON consumer.id=refs.app_id
+      WHERE <include refid="ownedInstance"/> AND m.deleted_at IS NULL AND consumer.deleted_at IS NULL
+        AND (consumer.cluster_id!=#{clusterId} OR consumer.namespace!=#{namespace})
+    UNION ALL
+    SELECT CASE WHEN a.id IS NULL AND m.id IS NULL THEN 'BLOCK' ELSE '网关端口' END,
+      CONCAT(g.protocol,' / ',g.port,' · ',g.service_key,CASE WHEN a.id IS NULL AND m.id IS NULL THEN '（端口归属待确认）' ELSE '' END)
+      FROM platform_ingress_port g <include refid="portOwners"/>
+      WHERE g.cluster_id=#{clusterId} AND g.namespace=#{namespace} AND g.status='ACTIVE'
+    UNION ALL
+    SELECT '网关路由',CONCAT(r.kind,' / ',r.name)
+      FROM platform_application a JOIN platform_application_resource r ON r.app_id=a.id AND r.revision=a.live_release_no
+      WHERE <include refid="ownedApp"/> AND a.deleted_at IS NULL AND r.namespace=#{namespace}
+        AND r.kind IN ('HTTPRoute','TCPRoute','GRPCRoute','TLSRoute')
+    UNION ALL
+    SELECT DISTINCT CASE WHEN p.allocation_id=#{id} AND r.id IS NULL THEN '流水线' ELSE 'BLOCK' END,
+      CONCAT(p.name,CASE WHEN r.id IS NOT NULL THEN '（流水线执行或发布中）' ELSE CASE WHEN p.allocation_id=#{id} THEN '' ELSE '（流水线归属待确认）' END END)
+      FROM platform_pipeline p LEFT JOIN platform_pipeline_run r ON r.pipeline_id=p.id
+        AND (r.status='RUNNING' OR r.deploy_status IN ('WAITING','DEPLOYING'))
+      WHERE p.cluster_id=#{clusterId} AND p.namespace=#{namespace}
+    UNION ALL
+    SELECT '快照计划',CONCAT(pvc_name,' · ',local_time) FROM platform_snapshot_plan
+      WHERE allocation_id=#{id} AND tenant_id=#{tenantId} AND <include refid="inSpace"/>
+    UNION ALL
+    SELECT 'BLOCK',CONCAT('快照任务尚未结束 · ',snapshot_name) FROM platform_snapshot_run
+      WHERE allocation_id=#{id} AND (state='PENDING' OR cleanup_pending=true)
+    UNION ALL
+    SELECT CASE WHEN status='PROVISIONING' THEN 'BLOCK' ELSE '未完成申请' END,CONCAT(CASE kind WHEN 'RENEW' THEN '续期' WHEN 'EXPAND' THEN '扩容' WHEN 'OPEN' THEN '开通' ELSE kind END,' · ',id,CASE WHEN status='PROVISIONING' THEN '（审批执行中）' ELSE '' END)
+      FROM platform_namespace_request WHERE (allocation_id=#{id} OR id=#{id}) AND tenant_id=#{tenantId}
+      AND status IN ('PENDING','PROVISIONING','EXEC_FAILED')
+    ORDER BY category,detail
+  </select>
+
+  <select id="adoptionConflicts" resultType="string">
+    SELECT CONCAT('应用 ',name) FROM platform_application WHERE <include refid="inSpace"/> AND deleted_at IS NULL
+    UNION ALL SELECT CONCAT('中间件 ',name) FROM platform_middleware_instance WHERE <include refid="inSpace"/> AND deleted_at IS NULL
+    UNION ALL SELECT CONCAT('流水线 ',name) FROM platform_pipeline WHERE <include refid="inSpace"/>
+    UNION ALL SELECT CONCAT('网关端口 ',port) FROM platform_ingress_port WHERE <include refid="inSpace"/> AND status='ACTIVE'
+    UNION ALL SELECT CONCAT('快照计划 ',pvc_name) FROM platform_snapshot_plan WHERE <include refid="inSpace"/> AND platform_scope=false
+  </select>
+  <update id="releasePorts">
+    UPDATE platform_ingress_port g SET status='RELEASED',released_at=NOW(),updated_at=NOW()
+    WHERE g.cluster_id=#{clusterId} AND g.namespace=#{namespace} AND g.status='ACTIVE'
+      AND ((g.owner_kind='APP' AND EXISTS(SELECT 1 FROM platform_application a WHERE a.id=g.app_id AND <include refid="ownedApp"/>))
+       OR (g.owner_kind='MIDDLEWARE' AND EXISTS(SELECT 1 FROM platform_middleware_instance m WHERE m.id=g.app_id AND <include refid="ownedInstance"/>)))
+  </update>
+  <delete id="removeReferences">
+    DELETE FROM platform_application_reference WHERE app_id IN (SELECT a.id FROM platform_application a WHERE <include refid="ownedApp"/>)
+  </delete>
+  <delete id="removeExposures">
+    DELETE FROM platform_middleware_expose WHERE instance_id IN (SELECT m.id FROM platform_middleware_instance m WHERE <include refid="ownedInstance"/>)
+  </delete>
+  <update id="retirePipelineRuns">
+    UPDATE platform_pipeline_run SET namespace_retired=true
+    WHERE namespace_retired=false AND <include refid="inSpace"/> AND pipeline_id IN (
+      SELECT id FROM platform_pipeline WHERE allocation_id=#{id} AND <include refid="inSpace"/>
+    )
+  </update>
+  <delete id="removePipelines">
+    DELETE FROM platform_pipeline WHERE allocation_id=#{id} AND <include refid="inSpace"/>
+  </delete>
+  <delete id="removePlans">
+    DELETE FROM platform_snapshot_plan WHERE allocation_id=#{id} AND tenant_id=#{tenantId} AND <include refid="inSpace"/>
+  </delete>
+  <update id="closeRequests">
+    UPDATE platform_namespace_request SET status='EXEC_CLOSED',execution_error='原命名空间已回收',reason='原命名空间已回收'
+      WHERE (allocation_id=#{id} OR id=#{id}) AND tenant_id=#{tenantId} AND status IN ('PENDING','EXEC_FAILED')
+  </update>
 </mapper>

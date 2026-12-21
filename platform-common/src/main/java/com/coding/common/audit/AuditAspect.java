@@ -63,24 +63,22 @@ public class AuditAspect {
     @Around("@annotation(auditable)")
     public Object around(ProceedingJoinPoint pjp, Auditable auditable) throws Throwable {
         long start = System.currentTimeMillis();
-        Object result;
-        try {
-            result = pjp.proceed();
-        } catch (Throwable t) {
-            recordQuietly(pjp, auditable, AuditResult.FAILED, t, start);
-            throw t;
+        var attrs = RequestContextHolder.getRequestAttributes();
+        String requestId = attrs instanceof ServletRequestAttributes servlet ?
+                servlet.getRequest().getHeader(AuditHeaders.REQUEST) : null;
+        try (var ignored = AuditTrail.open(requestId, null)) {
+            Object result;
+            try {
+                result = pjp.proceed();
+            } catch (Throwable t) {
+                recordQuietly(pjp, auditable, AuditResult.FAILED, t, start);
+                throw t;
+            }
+            recordQuietly(pjp, auditable, AuditResult.SUCCESS, null, start);
+            return result;
         }
-        recordQuietly(pjp, auditable, AuditResult.SUCCESS, null, start);
-        return result;
     }
 
-    /**
-     * 记录本身再包一层 fail-open。
-     *
-     * <p>为什么不能只靠 {@link AuditRecorder#record} 里的 try/catch：那样「审计失败不影响业务」
-     * 这条契约就完全寄存在另一个类里 —— 谁把那个 try/catch 去掉，本切面会静默地开始破坏业务
-     * （成功路径的记录调用一旦抛出，业务返回值就丢了）。包在这里，契约才是本地的。
-     */
     private void recordQuietly(ProceedingJoinPoint pjp, Auditable auditable,
                                AuditResult result, Throwable error, long start) {
         try {
@@ -110,16 +108,20 @@ public class AuditAspect {
 
         AuditTargetResolver.Scope scope = resolvedTarget != null ? resolvedTarget.scope()
                 : targetResolver.resolveScope(pjp, auditable.scope());
-        // tenantId：参数里的优先（代操作时那是「被操作的租户」），退而取 token 租户帽（spec §5.6）
-        r.setTenantId(scope.tenantId() != null ? scope.tenantId() : authContext.hatTenantId());
+        String hat = authContext.hatTenantId();
+        // 请求参数中的租户不能作为已核实的代管身份。
+        r.setTenantId(hat != null ? hat : resolvedTarget != null ? scope.tenantId() : null);
         r.setClusterId(scope.clusterId());
         r.setNamespace(scope.namespace());
 
+        AuditTrail.apply(r);
+        AuditTrail.mode(r, SecurityContextHolder.getContext().getAuthentication(), hat);
         if (error instanceof CloudPlatformException cpe) {
             r.setErrorCode(String.valueOf(cpe.getCode()));
-            r.setErrorMsg(cpe.getMsg());
+            r.setErrorMsg(auditable.action().matches("(?i).*(secret|credential|token|password|exec|cert).*")
+                    ? "敏感操作失败" : truncate(cpe.getMsg(),512));
         } else if (error != null) {
-            r.setErrorMsg(truncate(error.getClass().getSimpleName() + ": " + error.getMessage(), 512));
+            r.setErrorMsg(error.getClass().getSimpleName());
         }
 
         // 切在本层，请求上下文照例存在；但非 HTTP 线程（将来的定时任务）取不到时留空，绝不抛（spec §5.2）

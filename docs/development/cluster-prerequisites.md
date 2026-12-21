@@ -384,7 +384,9 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 写入前核对 [Kubespray kubelet 模板](https://github.com/kubernetes-sigs/kubespray/blob/v2.32.0/roles/kubernetes/node/templates/kubelet.env.v1beta1.j2#L14)和最终变量。无法识别内核、已有标签冲突或更高优先级变量覆盖保护时停止写入。直接执行 `kubeadm join` 不经过此步骤。
 
-上述标签控制 Operator 的部署范围。标准 WSL2 内核存在 /dev/dxg 且 nvidia-smi 确认恰好一张 NVIDIA GPU 时，扩容包还会设置 platform.coding.com/gpu-discovery=wsl-dxg，供兼容插件选点。扩容包不发布设备容量，也不安装宿主机 Toolkit。遇到 CDI 路径提示时，核对[宿主机 hook 路径](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#复用宿主机-toolkit-时检查-cdi-路径)，入群后分别检查节点就绪、设备注册与整卡验收。混合集群扩容前按[镜像同步手册](image-registry.md#同步-nvidia-gpu-operator)为 Linux 节点准备所需的驱动镜像，Toolkit 和 CDI 由节点维护方准备。
+上述标签控制 Operator 的部署范围。标准 WSL2 内核存在 /dev/dxg 且 nvidia-smi 确认恰好一张 NVIDIA GPU 时，扩容包还会设置 platform.coding.com/gpu-discovery=wsl-dxg，供兼容插件选点。扩容包不发布设备容量，也不安装宿主机 Toolkit。WSL2 节点需提前准备[宿主机 Toolkit 和 CDI 配置](../../k8s-server/src/main/resources/charts/components/gpu-operator/README.md#cdi-与宿主机-toolkit)。入群后分别检查节点就绪、设备注册与整卡验收。
+
+混合集群扩容前按[镜像同步手册](image-registry.md#同步-nvidia-gpu-operator)为原生 Linux 节点准备所需的驱动镜像。容器运行时需启用 CDI。官方 DRA 驱动默认自带 CDI hook，无需为此单独安装完整的 Toolkit。
 
 ### 5.1 从快照恢复新卷
 
@@ -425,6 +427,6 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 ### 7.1 验证 Istio 入口的来源 IP
 
-从两个已知地址向同一入口发送带不同标记的普通 GET 请求，客户端记录本地源地址，不预设转发头。对照网关访问日志与后端日志中的请求标记、对端地址和 `X-Forwarded-For`。若两个客户端均显示为同一个入口地址，该链路不能靠这个地址区分来源。还要用目标集群实际回调路径验证，控制面节点独占也不能证明请求由特定进程发出。
+从两个已知地址向同一入口发送带不同标记的普通 GET 请求，客户端记录本地源地址，不预设转发头。对照网关访问日志与后端日志中的请求标记、对端地址和 `X-Forwarded-For`。若两个客户端均显示为同一个入口地址，该链路不能靠这个地址区分来源。按实际业务入口和路由重复验证。即使能看到客户端 IP，也不能仅凭地址确定发起请求的进程。
 
 检查入口 Service 的 `externalTrafficPolicy` 和网关 Pod 的分布。[Kubernetes NodePort](https://kubernetes.io/docs/tutorials/services/source-ip/#source-ip-for-services-with-type-nodeport) 使用 `Cluster` 时可能改写源地址。若需验证 `Local`，优先在单独的测试 Service 上验证。没有本地网关端点的节点无法通过该入口转发。涉及上游代理时，按 [Istio 入口来源地址说明](https://istio.io/latest/docs/tasks/security/authorization/authz-ingress/) 核对信任的代理链。

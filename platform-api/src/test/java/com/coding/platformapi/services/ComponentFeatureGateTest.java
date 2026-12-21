@@ -246,7 +246,7 @@ class ComponentFeatureGateTest {
     class Service {
         private final K8sClient k8s = mock(K8sClient.class);
         private final ComponentFeatureGuard guard = unavailableGuard();
-        private final ServiceService svc = new ServiceService(k8s, guard);
+        private final ServiceService svc = new ServiceService(k8s, guard, mock(NodePortAllocator.class));
 
         @Test
         void create_with_waypoint_is_rejected() {

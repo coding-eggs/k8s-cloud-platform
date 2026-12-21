@@ -70,7 +70,7 @@ class MiddlewareServiceTest {
             instances, operations, operators, client, catalog,
             JsonMapper.builder().build(), k8s, allocations, cache, metricsService,
             objectStorage, components, referenceGuard, imageRegistry,
-            org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService);
+            org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
 
     @BeforeEach
     void noImageRegistryByDefault() {
@@ -81,6 +81,7 @@ class MiddlewareServiceTest {
 
     @BeforeEach
     void opsGetIds() {
+        when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(new PlatformTenantNamespace());
         // 缓存打桩成直通：测试里不关心 Redis
         org.mockito.Mockito.when(cache.get(anyString(), any(), any(), any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(3)).get());
@@ -290,11 +291,12 @@ class MiddlewareServiceTest {
     void formOptionsFilterNamespacesByTenantAndReadStorageClasses() {
         PlatformTenantNamespace mine = new PlatformTenantNamespace();
         mine.setTenantId("t1");
+        mine.setClusterId("c1");
         mine.setNamespace("demo");
         PlatformTenantNamespace other = new PlatformTenantNamespace();
         other.setTenantId("t2");
         other.setNamespace("other-ns");
-        when(allocations.listByCluster("c1")).thenReturn(List.of(mine, other));
+        when(allocations.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(mine, other));
         StorageClassDTO sc = new StorageClassDTO();
         sc.setName("nfs-client");
         when(k8s.list(any())).thenReturn(List.of(sc));
@@ -307,7 +309,7 @@ class MiddlewareServiceTest {
 
     @Test
     void formOptionsDegradesWhenStorageClassReadFails() {
-        when(allocations.listByCluster("c1")).thenReturn(List.of());
+        when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
         when(k8s.list(any())).thenThrow(new RuntimeException("cluster down"));
 
         assertThat(service.formOptions("c1", null).getStorageClasses()).isEmpty();
@@ -478,7 +480,7 @@ class MiddlewareServiceTest {
     void operationsAreScopedToTheInstanceOwner() {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         i.setTenantId("t1");
-        when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t2")).thenReturn(i);
 
         assertThatThrownBy(() -> service.operations("mwi_1", "t2", null, null))
                 .hasMessageContaining("无权操作该实例");
@@ -573,7 +575,7 @@ class MiddlewareServiceTest {
     void connectionIsScopedToTheInstancesTenant() {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         i.setTenantId("t1");
-        when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t2")).thenReturn(i);
 
         assertThatThrownBy(() -> service.connection("mwi_1", "t2"))
                 .hasMessageContaining("无权操作该实例");
@@ -600,10 +602,11 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance mine = new PlatformMiddlewareInstance();
         mine.setCode("redis");
         mine.setTenantId("t1");
+        mine.setClusterId("c1");
         PlatformMiddlewareInstance other = new PlatformMiddlewareInstance();
         other.setCode("redis");
         other.setTenantId("t2");
-        when(instances.selectByCluster("c1", null)).thenReturn(List.of(mine, other));
+        when(instances.selectByTenant("t1", null)).thenReturn(List.of(mine, other));
 
         var items = service.catalog("c1", "t1");
 
@@ -700,10 +703,11 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance mine = new PlatformMiddlewareInstance();
         mine.setId("mwi_1");
         mine.setTenantId("t1");
+        mine.setClusterId("c1");
         PlatformMiddlewareInstance other = new PlatformMiddlewareInstance();
         other.setId("mwi_2");
         other.setTenantId("t2");
-        when(instances.selectByCluster("c1", null)).thenReturn(List.of(mine, other));
+        when(instances.selectByTenant("t1", null)).thenReturn(List.of(mine, other));
 
         assertThat(service.list("c1", null, "t1", null))
                 .extracting(PlatformMiddlewareInstance::getId).containsExactly("mwi_1");
@@ -714,12 +718,14 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance movie = new PlatformMiddlewareInstance();
         movie.setId("mwi_1");
         movie.setTenantId("t1");
+        movie.setClusterId("c1");
         movie.setNamespace("movie");
         PlatformMiddlewareInstance demo = new PlatformMiddlewareInstance();
         demo.setId("mwi_2");
         demo.setTenantId("t1");
+        demo.setClusterId("c1");
         demo.setNamespace("demo");
-        when(instances.selectByCluster("c1", null)).thenReturn(List.of(movie, demo));
+        when(instances.selectByTenant("t1", null)).thenReturn(List.of(movie, demo));
 
         // 顶栏的命名空间层：选了就只看这个 ns，清空 = 该集群下全部
         assertThat(service.list("c1", null, "t1", "demo"))
@@ -729,11 +735,21 @@ class MiddlewareServiceTest {
     }
 
     @Test
+    void inactiveAllocationBlocksInstanceAndNewRequestsBeforeCallingCluster() {
+        when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(null);
+        assertThatThrownBy(() -> service.create(createRequest(), "operator", "t1"))
+                .hasMessageContaining("命名空间");
+        assertThatThrownBy(() -> service.get("mwi_1", "t1")).isInstanceOf(CloudPlatformException.class);
+        verify(instances, never()).selectByPrimaryKey("mwi_1");
+        verify(client, never()).create(anyString(), any());
+    }
+
+    @Test
     void getRejectsAnotherTenantsInstance() {
         PlatformMiddlewareInstance other = new PlatformMiddlewareInstance();
         other.setId("mwi_2");
         other.setTenantId("t2");
-        when(instances.selectByPrimaryKey("mwi_2")).thenReturn(other);
+        when(instances.selectAccessibleById("mwi_2", "t1")).thenReturn(other);
 
         assertThatThrownBy(() -> service.get("mwi_2", "t1"))
                 .hasMessageContaining("无权");
@@ -887,6 +903,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setSpecJson("{\"authEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.changePassword(anyString(), any())).thenReturn(true);
 
         MiddlewarePasswordChangeRequest req = new MiddlewarePasswordChangeRequest();
@@ -909,6 +926,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setSpecJson("{\"authEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.changePassword(anyString(), any())).thenReturn(true);
 
         MiddlewarePasswordChangeRequest req = new MiddlewarePasswordChangeRequest();
@@ -928,6 +946,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setSpecJson("{\"authEnabled\":false}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
 
         MiddlewarePasswordChangeRequest req = new MiddlewarePasswordChangeRequest();
         req.setInstanceId("mwi_1");
@@ -943,6 +962,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance redis = instance("redis", "SENTINEL");
         redis.setTenantId("t1");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(redis);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(redis);
         MiddlewarePasswordChangeRequest req = new MiddlewarePasswordChangeRequest();
         req.setInstanceId("mwi_1");
         assertThatThrownBy(() -> service.changePassword(req, "t1"))
@@ -952,6 +972,7 @@ class MiddlewareServiceTest {
         milvus.setTenantId("t1");
         milvus.setSpecJson("{\"authEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(milvus);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(milvus);
         req.setNewPassword("short");
         assertThatThrownBy(() -> service.changePassword(req, "t1"))
                 .hasMessageContaining("8~72");
@@ -960,7 +981,7 @@ class MiddlewareServiceTest {
 
     @Test
     void formOptionsReportsObjectStorageAvailability() {
-        when(allocations.listByCluster("c1")).thenReturn(List.of());
+        when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
         when(components.seaweedInstalled("c1")).thenReturn(true);
 
         assertThat(service.formOptions("c1", null).isObjectStorageAvailable()).isTrue();
@@ -1099,6 +1120,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setSpecJson("{\"objectStorageType\":\"PLATFORM\",\"objectStorageBucketId\":\"obk_1\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.delete(anyString(), any())).thenReturn(true);
 
         var req = new MiddlewareDeleteRequest();
@@ -1117,6 +1139,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setAppId("app1");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of("app1", "商城"));
 
         var req = new MiddlewareDeleteRequest();
@@ -1133,6 +1156,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setAppId("app_deleted");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of());
         when(client.delete(anyString(), any())).thenReturn(true);
 
@@ -1159,6 +1183,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setAppId("app1");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.delete(anyString(), any())).thenReturn(true);
 
         service.deleteForApp("mwi_1", "app1", "alice", "t1");
@@ -1177,8 +1202,9 @@ class MiddlewareServiceTest {
     void listShowsTheSourceApplicationName() {
         PlatformMiddlewareInstance fromApp = instance("redis", "STANDALONE");
         fromApp.setTenantId("t1");
+        fromApp.setClusterId("c1");
         fromApp.setAppId("app1");
-        when(instances.selectByCluster("c1", null)).thenReturn(List.of(fromApp));
+        when(instances.selectByTenant("t1", null)).thenReturn(List.of(fromApp));
         when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of("app1", "商城"));
 
         assertThat(service.list("c1", null, "t1", null)).singleElement()
@@ -1191,6 +1217,7 @@ class MiddlewareServiceTest {
         i.setTenantId("t1");
         i.setSpecJson("{\"objectStorageType\":\"PLATFORM\",\"objectStorageBucketId\":\"obk_1\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.delete(anyString(), any())).thenReturn(true);
 
         var req = new MiddlewareDeleteRequest();

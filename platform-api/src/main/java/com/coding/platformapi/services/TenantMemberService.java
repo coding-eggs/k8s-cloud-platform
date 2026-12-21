@@ -51,17 +51,9 @@ public class TenantMemberService {
     private final PlatformUserMapper userMapper;
     private final PlatformUserRoleMapper userRoleMapper;
     private final K8sLifecycleClient adminClient;
+    private final AuthorizationInvalidation invalidation;
 
-    /**
-     * 平台侧身份不得**新增**为租户成员、也不得**新授予**租户角色（spec 2026-10-31 §3.2）。
-     *
-     * <p>为什么：平台用户的权限不来自租户角色 —— admin 的平台角色本身就持有全部 {@code tenant:*} 码。
-     * 把他加进成员表只会让"这个租户有哪些人"变脏，而且租户管理员还能反过来给平台用户授/撤租户角色，
-     * 语义完全倒挂。
-     *
-     * <p>⚠️ 只挡**新增**（{@code alreadyLinked} 为真 = 历史数据，幂等路径不报错）：
-     * 已有的历史行一律保留 —— 撤销平台角色后要能回到原状态，删掉就等于把降级做成不可逆。
-     */
+    /** 持有平台角色时可直接进入启用的租户。保留历史成员关系，不再新增成员或租户角色。 */
     private void rejectPlatformSideWhenNew(String userId, boolean alreadyLinked, String action) {
         if (alreadyLinked) {
             return;
@@ -126,6 +118,7 @@ public class TenantMemberService {
         r.setCreatedAt(new Date());
         try {
             utrMapper.insert(r);
+            invalidation.user(userId, tenantId);
         } catch (DuplicateKeyException e) {
             // 并发重复授予 → 幂等
         }
@@ -147,6 +140,7 @@ public class TenantMemberService {
     @Transactional
     public void revokeRole(String tenantId, String userId, String roleId) {
         utrMapper.delete(userId, tenantId, roleId);
+        invalidation.user(userId, tenantId);
     }
 
     /** 移除成员：级联删其租户角色。同上，不再拦"最后一个管理员"。 */
@@ -154,6 +148,7 @@ public class TenantMemberService {
     public void removeMember(String tenantId, String userId) {
         utrMapper.deleteByUserAndTenant(userId, tenantId);
         utMapper.deleteByUserAndTenant(userId, tenantId);
+        invalidation.user(userId, tenantId);
     }
 
     /** 成员列表：per member 角色 id + 用户信息反查；持 tenant-admin → owner=true。 */

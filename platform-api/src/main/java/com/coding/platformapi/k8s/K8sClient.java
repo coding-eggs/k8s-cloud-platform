@@ -1,5 +1,6 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.models.k8s.dto.SecretDTO;
 import com.coding.common.models.k8s.BaseResources;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpMethod;
@@ -78,6 +79,11 @@ public class K8sClient {
     public <T extends BaseResources> void delete(T dto) {
         gateway.exchange(HttpMethod.DELETE, namedPath(dto), queryOf(dto, true), null,
                 gateway.responseType(Void.class));
+    }
+
+    public SecretDTO revealSecret(SecretDTO dto) {
+        return gateway.exchange(HttpMethod.POST, namedPath(dto) + "/reveal", queryOf(dto, true), null,
+                gateway.responseType(SecretDTO.class));
     }
 
     private String namedPath(BaseResources dto) {

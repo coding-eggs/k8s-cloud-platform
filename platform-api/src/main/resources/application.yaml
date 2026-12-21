@@ -72,6 +72,7 @@ platform:
     max-upload-mb: ${OBJECT_STORAGE_MAX_UPLOAD_MB:100}
   alert:
     webhook:
+      gateway-urls: ${ALERT_GATEWAY_URLS:}
       # Alertmanager 的 webhook receiver 打到 /alert/webhook 时带的共享密钥（Bearer，带不带前缀都认）。
       # ⚠️ 必须配 —— 留空应用**拒启**（fail-closed）。一个"忘了配就等于全开"的入站端点不该存在。
       # 集群侧对应 AlertmanagerConfig 里 alertmanager 的 http_config.authorization.credentials。

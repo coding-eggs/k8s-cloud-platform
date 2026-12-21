@@ -39,25 +39,19 @@ public class K8sProvisioningService {
      */
     public void ensureRoleBinding(String clusterId, String tenantId, String namespace, String serviceAccount, String templateName) {
         RoleBindingDTO dto = buildRoleBinding(clusterId, tenantId, namespace, serviceAccount, templateName);
-        if (resourceClient.get(dto) != null) {
+        var existing = resourceClient.get(dto);
+        if (existing != null) {
+            var role = existing.getRoleRef();
+            var subjects = existing.getSubjects();
+            if (role == null || !"ClusterRole".equals(role.getKind()) || !"rbac.authorization.k8s.io".equals(role.getApiGroup())
+                    || !dto.getRoleRef().getName().equals(role.getName()) || subjects == null || subjects.size() != 1
+                    || !dto.getName().equals(subjects.getFirst().getName()) || !"ServiceAccount".equals(subjects.getFirst().getKind())
+                    || !SystemConstant.SYSTEM_NAMESPACE.equals(subjects.getFirst().getNamespace())
+                    || (subjects.getFirst().getApiGroup() != null && !subjects.getFirst().getApiGroup().isEmpty()))
+                throw new IllegalStateException("同名 RoleBinding 与目标租户或角色不一致");
             return;
         }
         resourceClient.create(dto);
-    }
-
-    /**
-     * 删分配对应的 RoleBinding（不存在则跳过；经 /rolebindings 通用端点）
-     */
-    public void deleteRoleBindingIfExists(String clusterId, String tenantId, String namespace, String serviceAccount) {
-        RoleBindingDTO dto = new RoleBindingDTO();
-        dto.setClusterId(clusterId);
-        dto.setTenantId(tenantId);
-        dto.setNamespace(namespace);
-        dto.setName(K8sNaming.tenantServiceAccount(serviceAccount));
-        if (resourceClient.get(dto) == null) {
-            return;
-        }
-        resourceClient.delete(dto);
     }
 
     /**

@@ -23,6 +23,12 @@ import java.util.Date;
  */
 @Data
 public class PlatformAuditLog {
+    private String viewType;
+    private String accessMode;
+    private String executionIdentity;
+    private String requestId;
+    private String executionId;
+
 
     private Long id;
 

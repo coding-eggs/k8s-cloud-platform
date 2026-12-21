@@ -170,18 +170,17 @@ class TempoTraceClientTest {
     }
 
     @Test
-    void tenantScopesAreCompressedIntoOneRegexPerCluster() {
-        // 每个命名空间写一对 (cluster && namespace) 会把 query 顶到 2KB，Tempo 3.1 直接 400；
-        // 同一集群的命名空间压成 =~ "a|b|c"（TraceQL 的 =~ 是全匹配，不会子串误命中）
+    void tenantScopesMatchExactAllocationTuples() {
         server.expect(request -> {
                     String query = java.net.URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
                             java.nio.charset.StandardCharsets.UTF_8);
                     assertThat(query)
                             .contains("(resource.cluster.name = \"coding-cluster\""
-                                    + " && resource.k8s.namespace.name =~ \"movie-ns|shared\")")
-                            .contains("resource.k8s.namespace.name =~ \"solo\"")
-                            .doesNotContain("resource.k8s.namespace.name = \"shared\"");
+                                    + " && resource.k8s.namespace.name = \"movie-ns\""
+                                    + " && resource.platform.allocation.id = \"alloc-movie-ns\")")
+                            .contains("resource.platform.allocation.id = \"alloc-shared\"")
+                            .contains("resource.platform.allocation.id = \"alloc-solo\"");
                 })
                 .andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));
 
@@ -189,46 +188,47 @@ class TempoTraceClientTest {
         req.setStart(1000L);
         req.setEnd(2000L);
         client.search(req, java.util.List.of(
-                new TraceScope("coding-cluster", "movie-ns"),
-                new TraceScope("coding-cluster", "shared"),
-                new TraceScope("other-cluster", "solo")));
+                new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"),
+                new TraceScope("coding-cluster", "shared", "alloc-shared"),
+                new TraceScope("other-cluster", "solo", "alloc-solo")));
 
         server.verify();
     }
 
     @Test
     void aLargeTenantScopeIsSplitIntoSeveralTempoQueriesAndMerged() {
-        // 60 个长命名空间 → 单条 query 超预算 → 切批。两批结果按 traceID 去重、按开始时间倒序
+        // 12 个长命名空间 → 单条 query 超预算 → 切批。两批结果按 traceID 去重、按开始时间倒序
         String suffix = "x".repeat(24);
-        java.util.List<TraceScope> scopes = java.util.stream.IntStream.range(0, 48)
-                .mapToObj(i -> new TraceScope("coding-cluster", String.format("ns-%02d-%s", i, suffix)))
+        java.util.List<TraceScope> scopes = java.util.stream.IntStream.range(0, 12)
+                .mapToObj(i -> new TraceScope("coding-cluster", String.format("ns-%02d-%s", i, suffix), "a" + i))
                 .toList();
 
         server.expect(request -> {
                     String query = java.net.URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
                             java.nio.charset.StandardCharsets.UTF_8);
-                    assertThat(query).contains("ns-00-").doesNotContain("ns-47-");
+                    assertThat(query).contains("ns-00-").doesNotContain("ns-11-");
                 })
                 .andRespond(withSuccess("""
-                        {"traces":[{"traceID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startTimeUnixNano":"100"},
-                        {"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","startTimeUnixNano":"200"}]}
+                        {"traces":[{"traceID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","rootServiceName":"hidden","spanSet":{"spans":[{"startTimeUnixNano":"100"}]}},
+                        {"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rootServiceName":"hidden","spanSet":{"spans":[{"startTimeUnixNano":"200"}]}}]}
                         """, MediaType.APPLICATION_JSON));
         server.expect(request -> {
                     String query = java.net.URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
                             java.nio.charset.StandardCharsets.UTF_8);
-                    assertThat(query).contains("ns-47-");
+                    assertThat(query).contains("ns-11-");
                 })
                 .andRespond(withSuccess("""
-                        {"traces":[{"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","startTimeUnixNano":"200"},
-                        {"traceID":"cccccccccccccccccccccccccccccccc","startTimeUnixNano":"300"}]}
+                        {"traces":[{"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rootServiceName":"hidden","spanSet":{"spans":[{"startTimeUnixNano":"200"}]}},
+                        {"traceID":"cccccccccccccccccccccccccccccccc","rootServiceName":"hidden","spanSet":{"spans":[{"startTimeUnixNano":"300"}]}}]}
                         """, MediaType.APPLICATION_JSON));
 
         TraceSearchRequest req = new TraceSearchRequest();
         req.setStart(1000L);
         req.setEnd(2000L);
         var out = client.search(req, scopes);
+        assertThat(out).allMatch(row -> row.getRootService() == null);
 
         assertThat(out).extracting(TraceSummaryDTO::getTraceId).containsExactly(
                 "cccccccccccccccccccccccccccccccc",
@@ -243,12 +243,12 @@ class TempoTraceClientTest {
                     String query = java.net.URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
                             java.nio.charset.StandardCharsets.UTF_8);
-                    assertThat(query).contains("resource.k8s.namespace.name =~ \"movie-ns\"");
+                    assertThat(query).contains("resource.k8s.namespace.name = \"movie-ns\"");
                 })
                 .andRespond(withSuccess("{\"tagValues\":[]}", MediaType.APPLICATION_JSON));
 
         client.serviceNames("coding-cluster", 1000L, 2000L,
-                java.util.List.of(new TraceScope("coding-cluster", "movie-ns")));
+                java.util.List.of(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns")));
 
         server.verify();
     }

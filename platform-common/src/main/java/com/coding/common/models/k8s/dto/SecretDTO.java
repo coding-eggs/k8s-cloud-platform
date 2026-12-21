@@ -18,8 +18,14 @@ public class SecretDTO extends BaseResources {
     /** Secret 类型（Opaque / tls / kubernetes.io/dockerconfigjson …），缺省 Opaque；创建后不可变 */
     private String type = "Opaque";
 
-    /** key-value 数据（明文）。写入映射到 K8s stringData（write-only，apiserver 编码进 data）；读取时由 base64 的 data 解码回明文 */
+    /** 写入只提交新增、替换的键。仅独立查看接口返回原值。 */
+    @lombok.ToString.Exclude
     private Map<String, String> data = new LinkedHashMap<>();
+    private java.util.List<String> removedKeys;
+    private java.util.List<String> keys;
+    private Integer keyCount;
+    private String resourceVersion;
+    private String purpose;
 
     /** 不可变：true 后 data 不可再修改（仅可改标签等 metadata）；一旦为 true 无法改回 false */
     private Boolean immutable;

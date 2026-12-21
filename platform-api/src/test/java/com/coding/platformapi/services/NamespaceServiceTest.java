@@ -166,7 +166,7 @@ class NamespaceServiceTest {
         when(allocationMapper.listByCluster("c1")).thenReturn(List.of(a));
         assertThatThrownBy(() -> svc.delete("c1", "app"))
                 .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("取消分配");
+                .hasMessageContaining("命名空间回收");
         verify(k8s, never()).delete(any(NamespaceDTO.class));
     }
 

@@ -137,7 +137,7 @@ public class PipelineService {
             location.setNamespace(namespace);
             pairs = List.of(location);
         } else if (!isBlank(tenantId)) {
-            pairs = allocations.listByTenant(tenantId).stream()
+            pairs = allocations.listActiveByTenant(tenantId).stream()
                     .filter(a -> a.getClusterId() != null && a.getNamespace() != null)
                     .filter(a -> isBlank(clusterId) || clusterId.equals(a.getClusterId()))
                     .toList();

@@ -31,7 +31,7 @@ import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
 import GpuValidationPanel from './GpuValidationPanel.vue'
 import GpuOperatorPreflightPanel from './GpuOperatorPreflightPanel.vue'
-import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuWslBlock, ownershipLabels } from '@/utils/gpuOperator'
+import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gpuNodeSummary, offlineGpuNodes, gpuWslBlock, ownershipLabels } from '@/utils/gpuOperator'
 import HarborStorageFields from './HarborStorageFields.vue'
 import IstioHttpsFields from './IstioHttpsFields.vue'
 import { takeIstioHttpsOnce } from '@/utils/istioHttps'
@@ -179,6 +179,7 @@ interface ApplyDialog {
    */
   initial: Record<string, string>
   /** 该组件装完是否要下发告警联动（Prometheus）：显示回调地址输入框 */
+  alertGateways: string[]
   showWebhook: boolean
   webhookUrl: string
   /** 打开时的预填值：没改就不提交，后端会沿用上次成功操作里记的地址 */
@@ -611,7 +612,7 @@ function logicalTempoBucket(bucket?: string | null): string {
 const applyDialog = ref<ApplyDialog>({
   visible: false, code: '', name: '', action: 'INSTALL',
   version: '', versions: [], chartVersion: '', fields: [], values: {}, jsonText: {}, portRows: {}, initial: {},
-  showWebhook: false, webhookUrl: '', initialWebhook: '',
+  alertGateways: [], showWebhook: false, webhookUrl: '', initialWebhook: '',
   showThanos: false, thanosUrl: '', initialThanos: '',
   showThanosInstall: false, thanos: { ...EMPTY_THANOS },
   initialThanosInstall: JSON.stringify(EMPTY_THANOS),
@@ -750,9 +751,9 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   if (action === 'UPGRADE' && !versions.length) return
   const editing = action === 'EDIT'
   // 编辑表单预填**当前生效**的地址（上次成功操作的快照）；安装表单预填平台默认值
-  const webhookInitial = (editing
-    ? row.alertWebhookUrl ?? row.defaultAlertWebhookUrl
-    : row.defaultAlertWebhookUrl) ?? ''
+  const alertGateways = row.alertGatewayUrls ?? []
+  const webhookInitial = editing && row.alertWebhookUrl && alertGateways.includes(row.alertWebhookUrl)
+    ? row.alertWebhookUrl : row.defaultAlertWebhookUrl ?? ''
   const thanosInitial = (editing
     ? row.thanosReceiveUrl ?? row.defaultThanosReceiveUrl
     : row.defaultThanosReceiveUrl) ?? ''
@@ -890,9 +891,10 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     fields, values, jsonText, portRows, initial,
     istioHttpsCurrent: row.code === 'istio' && row.istioHttpsCurrent
       ? { hostname: row.istioHttpsCurrent.hostname, secretName: row.istioHttpsCurrent.secretName } : undefined,
+    alertGateways,
     showWebhook: !!row.platformAlerting,
     webhookUrl: webhookInitial,
-    initialWebhook: webhookInitial.trim(),
+    initialWebhook: row.alertWebhookUrl?.trim() ?? '',
     showThanos: !!row.thanosRemoteWrite,
     thanosUrl: thanosInitial,
     initialThanos: thanosInitial.trim(),
@@ -1006,6 +1008,10 @@ async function loadStorageClassOptions(): Promise<void> {
 
 function confirmApply(): void {
   const d = applyDialog.value
+  if (d.showWebhook && !d.alertGateways.includes(d.webhookUrl)) {
+    ElMessage.error(d.alertGateways.length ? '请选择当前集群可访问的告警网关' : '请先配置平台告警网关 ALERT_GATEWAY_URLS')
+    return
+  }
   if (gpuApplyBlock.value) {
     ElMessage.error(gpuApplyBlock.value)
     return
@@ -1434,7 +1440,7 @@ function copyImage(text: string): void {
       <el-button size="small" @click="gpuValidationOpen = true">CUDA 验收</el-button>
       <el-button size="small" @click="openImages">镜像清单</el-button>
       <el-button size="small" :loading="loading" :disabled="!canRefresh" @click="emit('refresh')">
-        重新探测
+        重新探测并保存版本
       </el-button>
     </div>
 
@@ -1560,7 +1566,8 @@ function copyImage(text: string): void {
           </template>
           <template v-if="row.code === 'gpu-operator'">
             <div class="cc-guide">Operator 来源 · {{ ownershipLabels[row.gpuPreflight?.operatorOwnership as keyof typeof ownershipLabels] ?? '未知' }}</div>
-            <div class="cc-guide">发现 {{ row.gpuPreflight?.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ row.gpuPreflight?.reportedGpuNodes ?? '未知' }} 个已上报</div>
+            <div class="cc-guide">{{ gpuNodeSummary(row.gpuPreflight) }}</div>
+            <div v-if="offlineGpuNodes(row.gpuPreflight)" class="cc-issue">{{ offlineGpuNodes(row.gpuPreflight) }}</div>
             <div v-if="gpuHelmBlock(row)" class="cc-guide">{{ gpuHelmBlock(row) }}</div>
           </template>
           <div v-else-if="row.code === 'calico' && row.calicoHostEndpoint" class="cc-guide"
@@ -2512,10 +2519,17 @@ function copyImage(text: string): void {
       <div v-if="applyDialog.showWebhook" class="cc-form-row">
         <span class="cc-form-label">平台告警回调地址</span>
         <div class="cc-form-control">
-          <el-input v-model="applyDialog.webhookUrl"
-                    placeholder="http://<平台地址>:8081/alert/webhook" spellcheck="false" />
-          <div class="cc-form-hint">
-            集群里的 Alertmanager 需要能访问到；后端会自动追加 ?clusterId=…
+          <el-select v-model="applyDialog.webhookUrl" placeholder="选择当前集群可访问的网关">
+            <el-option v-for="url in applyDialog.alertGateways" :key="url" :value="url" :label="url" />
+          </el-select>
+          <div v-if="!applyDialog.alertGateways.length" class="cc-form-hint">
+            请在 platform-api 配置 ALERT_GATEWAY_URLS，登记网关的 /api/alert/webhook 地址。
+          </div>
+          <div v-else class="cc-form-hint">
+            Alertmanager 通过网关发送告警。请选择集群能访问的地址，平台会自动附加集群 ID。
+            <span v-if="applyDialog.initialWebhook && !applyDialog.alertGateways.includes(applyDialog.initialWebhook)">
+              原回调地址未登记，本次升级将切换到所选网关。
+            </span>
           </div>
         </div>
       </div>

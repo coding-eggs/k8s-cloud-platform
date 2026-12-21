@@ -1,5 +1,9 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.security.NamespaceOwnership;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -18,33 +22,7 @@ import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-/**
- * 资源访问统一解析（命名空间域 + 集群域边界）。
- * <p>
- * 双模身份（<b>平台身份优先</b>，2026-10-31 起）：
- * <ul>
- *   <li><b>平台侧身份</b>（token 的 {@code data.platformRoles} 非空，见 {@link #isPlatformSide}）：
- *       一律走 admin client。有没有 {@code tenantInfo}（"租户帽子"）<b>不影响</b> client 的选择，
- *       帽子只作归属标注。边界只有一条：clusterId 必须是平台已登记的集群 ——
- *       <b>不查分配表</b>：能不能碰一个 ns 由身份决定，不由那张归属表决定</li>
- *   <li>租户 token（带 tenantInfo claim，且无平台侧身份）：tenantId 以签名字段为唯一来源，
- *       客户端不可伪造；显式参数若传入必须与 token 一致，否则 TENANT_MISMATCH；
- *       <b>必须过分配表三元组</b>，client = 租户 SA</li>
- * </ul>
- * 边界校验：
- * <ul>
- *   <li>命名空间域：<b>租户路径</b>校验分配表三元组 (tenantId, clusterId, namespace)；
- *       平台路径只校验集群可达</li>
- *   <li>集群域：clusterId 必须是平台已登记的集群</li>
- * </ul>
- * client 选择由 {@link AccessContext#adminMode()} 决定：租户→tenant client（最小权限，K8s RBAC 第二道闸），
- * admin→admin client。
- *
- * <p><b>本类与 {@code BoundaryAuthorizationManager} 的分工</b>：后者只回答"这个端点能不能被这个调用方碰"
- * （读 controller 的 {@link AccessBoundary} 声明，PLATFORM 端点要求 PLATFORM_SCOPE）；
- * 本类回答"这个调用方能碰哪些 namespace、该用谁的凭据"。授权（细粒度"能不能做这件事"）不在这里，
- * 在 platform-api 的权限表。
- */
+/** 租户视图始终校验有效分配并使用租户 SA。平台视图按当前授权选择管理客户端。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -55,6 +33,8 @@ public class ResourceAccessResolver {
     private final K8sClusterMapper k8sClusterMapper;
 
     private final JsonMapper jsonMapper;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final KubernetesClientFactory clients;
 
     /**解析结果：生效租户 + 是否 admin 模式（决定 client 选择） */
     public record AccessContext(String tenantId, boolean adminMode) {
@@ -81,17 +61,18 @@ public class ResourceAccessResolver {
     public AccessContext resolveNamespacedAccess(Authentication auth, String explicitTenantId, String clusterId, String namespace) {
         String tokenTenantId = tokenTenantIdFrom(auth);
 
-        //① 平台身份优先（2026-10-31）：只要 token 带 PLATFORM_SCOPE 就用 admin client，
-        //  **戴不戴租户帽子都一样**。旧顺序是「有帽子就以租户为准」，那让管理员切到租户视图后
-        //  降级成租户 SA —— 租户把角色模板改坏、RoleBinding 误删时管理员也被一起锁在外面，
-        //  而"进去把它修好"恰恰是管理员存在的意义。
-        //  帽子此时只作**归属标注**（审计 / 列表展示用），不参与授权判定。
-        //  平台侧也不再查分配表：能不能碰一个 ns 由身份决定，不由那张归属表决定。
-        if (isPlatformSide(auth)) {
+        // Tenant selection is binding, including for a platform operator visiting a non-member tenant.
+        if (tokenTenantId == null && isPlatformSide(auth)) {
             assertClusterAccess(clusterId);
-            String tenantId = StringUtils.hasText(tokenTenantId) ? tokenTenantId
-                    : StringUtils.hasText(explicitTenantId) ? explicitTenantId
-                    : platformTenantMapper.selectTenantIdByClusterAndNs(clusterId, namespace);
+            if (!StringUtils.hasText(namespace)) throw NamespaceOwnership.mismatch();
+            var owner = NamespaceOwnership.verify(allocations.selectByClusterAndNs(clusterId, namespace),
+                    explicitTenantId, () -> AuditTrail.verifying(() -> {
+                        var live = clients.getAdminClient(clusterId).namespaces().withName(namespace).get();
+                        return live == null || live.getMetadata().getDeletionTimestamp() != null
+                                ? null : live.getMetadata().getUid();
+                    }));
+            String tenantId = owner == null ? null : owner.getTenantId();
+            AuditTrail.target(tenantId, clusterId, namespace);
             return new AccessContext(tenantId, true);
         }
 
@@ -104,6 +85,7 @@ public class ResourceAccessResolver {
             throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
         }
         assertNamespacedAccess(tokenTenantId, clusterId, namespace);
+        AuditTrail.target(tokenTenantId, clusterId, namespace);
         return new AccessContext(tokenTenantId, false);
     }
 
@@ -130,9 +112,31 @@ public class ResourceAccessResolver {
     }
 
     /** 高风险集群变更仅允许内置平台管理员执行。 */
-    public void assertClusterAdmin(String clusterId) {
-        assertClusterAccess(clusterId);
+    public void assertApplicationTenant(String tenantId) {
         var auth = SecurityContextHolder.getContext().getAuthentication();
+        String current = tokenTenantIdFrom(auth);
+        if (!StringUtils.hasText(current)) {
+            assertPlatformSide(auth);
+        } else if (!current.equals(tenantId)) {
+            throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
+        }
+    }
+
+    public void assertClusterAdmin(String clusterId) {
+        assertClusterAdmin(SecurityContextHolder.getContext().getAuthentication(), clusterId);
+    }
+
+    public String requireTenantScope(Authentication auth, String requested, String clusterId, String namespace) {
+        String tenant = tokenTenantIdFrom(auth);
+        if (!StringUtils.hasText(tenant) || (StringUtils.hasText(requested) && !tenant.equals(requested))) {
+            throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
+        }
+        assertNamespacedAccess(tenant, clusterId, namespace);
+        return tenant;
+    }
+
+    public void assertClusterAdmin(Authentication auth, String clusterId) {
+        assertClusterAccess(clusterId);
         assertPlatformSide(auth);
         if (auth.getAuthorities().stream().noneMatch(a ->
                 (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()))) {
@@ -147,75 +151,37 @@ public class ResourceAccessResolver {
         }
     }
 
-    /**
-     * 中间件实例用的"租户优先、平台兜底"解析。
-     *
-     * <ul>
-     *   <li>带租户上下文（token 的 tenantInfo 或显式 tenantId）→ 走
-     *       {@link #resolveNamespacedAccess}：<b>平台侧身份仍得 admin client</b>；
-     *       只有真正的租户才走分配表 + 租户 client（见该方法的两条分支）；</li>
-     *   <li>平台管理员且没有指定租户（平台视图）→ 走 {@link #resolvePlatformNamespacedAccess}：
-     *       同样不做分配表校验、用 admin client。这与「分配表只管租户」一致（spec §2.2）。</li>
-     * </ul>
-     */
+    /** 选中租户时使用租户 SA，平台视图才允许通过平台入口代管。 */
     public AccessContext resolveNamespacedAccessOrPlatform(String explicitTenantId, String clusterId,
                                                            String namespace) {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (tokenTenantIdFrom(auth) != null || StringUtils.hasText(explicitTenantId)) {
-            return resolveNamespacedAccess(auth, explicitTenantId, clusterId, namespace);
-        }
-        if (!StringUtils.hasText(namespace)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "缺少命名空间参数");
-        }
-        return resolvePlatformNamespacedAccess(clusterId);
+        return resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
     }
 
-    /**
-     * 平台级命名空间访问解析：<b>不做分配表校验</b>，只校验集群已登记，返回无租户身份的 admin 模式。     * <p>
-     * 两种用法：① 命名空间自身的约束资源（ResourceQuota / LimitRange）—— 这类对象由平台在
-     * 「尚未分配给任何租户」的命名空间上创建；② 平台视图里**没有指定租户**的代操作。
-     * 两者都不该被归属表拦住。
-     * <p>
-     * <b>谁能进入此模式</b>：调用方必须是平台侧身份（{@link #assertPlatformSide}）；对应的
-     * {@code ResourceQuotaController} / {@code LimitRangeController} 还声明了
-     * {@link AccessBoundary#PLATFORM}，由 {@code BoundaryAuthorizationManager} 在过滤器链上再要求一次
-     * {@code PLATFORM_SCOPE}。两处是同一条判据的两个位置（前者与 HTTP 入口无关，后者覆盖整个端点），
-     * 有意保留 —— 历史上前者完全缺失，只靠"路径挂在 {@code /admin/**} 下"隐式保证。
-     */
+    /** 仅用于全空间列表等没有单个目标的操作。 */
     public AccessContext resolvePlatformNamespacedAccess(String clusterId) {
         assertPlatformSide(SecurityContextHolder.getContext().getAuthentication());
         assertClusterAccess(clusterId);
         return new AccessContext(null, true);
     }
 
-    /**
-     * 要求调用方是平台侧身份：token 的 {@code data.platformRoles} 非空（签发期已按
-     * {@code platform_role.scope='PLATFORM'} 过滤，所以租户成员恒为空）。
-     * <p>
-     * 这是"谁能拿到 admin client"的唯一守门点，与端点声明无关 —— 因此即使在过滤器链之外
-     * （WS worker 线程、内部调用）也成立。
-     */
+    /** 只有当前平台视图可以请求管理员客户端。 */
     private void assertPlatformSide(Authentication auth) {
         if (auth == null || !auth.isAuthenticated()) {
             throw new CloudPlatformException(EnumResponseType.USER_UN_LOGIN);
         }
         if (!isPlatformSide(auth)) {
-            log.warn("Blocked: user={} 无平台侧身份（data.platformRoles 为空），不得进入 admin 代操作模式",
+            log.warn("Blocked: user={} 没有当前平台视图授权，不得进入 admin 代操作模式",
                     auth.getName());
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
         }
     }
 
-    /**
-     * 是不是平台侧身份（= token 的 {@code data.platformRoles} 非空，签发期已按 {@code scope='PLATFORM'} 过滤）。
-     *
-     * <p>抽出来是因为它现在有<b>两个</b>用途：断言（保留原语义）与分叉（平台身份优先）。
-     * 判据仍然只有这一处 —— 分开写两份迟早漂移，而这是「谁能拿到 admin client」的唯一依据。
-     */
+    /** 实时平台授权仅在未选择租户时生效。 */
     private boolean isPlatformSide(Authentication auth) {
         return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
-                .anyMatch(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY::equals);
+                .anyMatch(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY::equals)
+                && tokenTenantIdFrom(auth) == null;
     }
 
     /**从给定 Authentication 的 JWT data claim 提取租户身份；admin token / 无 claim → null（走 admin 模式）。
@@ -227,12 +193,11 @@ public class ResourceAccessResolver {
         try {
             TokenUserInfo userInfo = jsonMapper.convertValue(jwt.getClaim("data"), new TypeReference<>() {});
             UserTenantInfo tenantInfo = userInfo != null ? userInfo.getTenantInfo() : null;
-            return tenantInfo != null && StringUtils.hasText(tenantInfo.getTenantId())
-                    ? tenantInfo.getTenantId() : null;
+            if (tenantInfo == null) return null;
+            if (StringUtils.hasText(tenantInfo.getTenantId())) return tenantInfo.getTenantId();
         } catch (Exception e) {
-            log.debug("token 无租户 claim，按 admin 模式处理: {}", e.getMessage());
-            return null;
+            log.warn("租户身份解析失败，拒绝请求");
         }
+        throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
     }
-
 }

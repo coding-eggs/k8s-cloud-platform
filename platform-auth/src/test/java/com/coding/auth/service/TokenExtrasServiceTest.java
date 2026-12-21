@@ -97,6 +97,7 @@ class TokenExtrasServiceTest {
     private PlatformUser user(String id) {
         PlatformUser u = new PlatformUser();
         u.setId(id);
+        u.setStatus((byte)1);
         return u;
     }
 }

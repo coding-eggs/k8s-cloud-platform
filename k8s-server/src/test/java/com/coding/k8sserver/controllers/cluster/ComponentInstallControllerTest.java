@@ -475,7 +475,7 @@ class ComponentInstallControllerTest {
         when(bundle.chartDir("tigera-operator", "v3.33.0"))
                 .thenReturn(Path.of("src/main/resources/charts/components/tigera-operator/v3.33.0/chart"));
         return new ComponentInstallController(helm, manifests, bundle, factory,
-                mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class));
+                mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class), org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class));
     }
 
     @Test

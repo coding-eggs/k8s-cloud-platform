@@ -513,8 +513,8 @@ class AppServiceDesiredTest {
         assertThat(mounts).hasSize(3);
         assertThat(mounts.get(0)).containsEntry("readOnly", false).doesNotContainKey("subPath");
         assertThat(mounts.get(1)).containsEntry("readOnly", true).containsEntry("subPath", "a/b");
-        assertThat(AppServiceDesired.usesHostPath(out)).isTrue();
-        assertThat(AppServiceDesired.usesHostPath(base())).isFalse();
+        assertThat(AppServiceDesired.usesRestrictedVolume(out)).isTrue();
+        assertThat(AppServiceDesired.usesRestrictedVolume(base())).isFalse();
     }
 
     @Test

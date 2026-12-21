@@ -92,17 +92,17 @@ class AppReleaseServiceTest {
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
                 mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
                 mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class), middleware, client, mock(AppCopyBindings.class),
-                Runnable::run);
+                Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
         imageUpdates = mock(AppImageUpdates.class);
         componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)));
+                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
-                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class), mock(AppHostPathGuard.class));
+                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class), mock(AppVolumeGuard.class));
         service = new AppReleaseService(apps, services, depRows, releases, executions, dependencies,
                 pipeline, executor, credentials, new AppExecutionLease("test-instance"), client, imageUpdates,
                 mock(PlatformTransactionManager.class),
@@ -116,6 +116,7 @@ class AppReleaseServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectAccessibleById("app1", "t1")).thenReturn(app);
         when(apps.selectByIdForUpdate("app1")).thenReturn(app);
         when(depRows.selectByApp("app1")).thenReturn(List.of());
         when(services.selectByApp("app1")).thenReturn(List.of());

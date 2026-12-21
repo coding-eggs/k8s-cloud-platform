@@ -140,11 +140,13 @@ class WorkloadGpuServiceTest {
     @Test void createAndPreviewReturnTheValidationReasonInTheHttpResponse() throws Exception {
         var access = mock(ResourceAccessResolver.class);
         var gpu = mock(WorkloadGpuService.class);
+        when(access.resolveNamespacedAccess(null, "cluster", "space"))
+                .thenReturn(new ResourceAccessResolver.AccessContext(null, true));
         var invalid = new IllegalArgumentException("容器 train 的 GPU request 必须等于 limit");
         doThrow(invalid).when(gpu).validate(any(),eq("cluster"));
         doThrow(invalid).when(gpu).preview(any());
         var mvc = MockMvcBuilders.standaloneSetup(
-                new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class)))
+                new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         for (var path : List.of("/workloads","/workloads/gpu-preview")) {
             mvc.perform(post(path)
@@ -157,17 +159,22 @@ class WorkloadGpuServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void workloadPolicyUsesAuthorizedClusterEvenWhenBodySpecifiesAnotherCluster() {
+    void workloadPolicyRejectsConflictingClusterAndUsesAuthorizedClusterForGuards() {
         var access = mock(ResourceAccessResolver.class);
         when(access.resolveNamespacedAccess("tenant", "cluster", "space"))
                 .thenReturn(new ResourceAccessResolver.AccessContext("tenant", false));
         var factory = mock(KubernetesOperationsFactory.class);
         var ops = mock(WorkloadOperations.class);
         when(factory.getWorkloadOperation("cluster", "tenant", false)).thenReturn(ops);
+        when(ops.withPodGuard(any())).thenReturn(ops);
         when(ops.withSchedulingGuards(any(), any(), any())).thenReturn(ops);
-        var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling);
+        var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling, org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
         var body = workload(SKU, KEY, BigDecimal.ONE);
         body.setClusterId("other-cluster");
+        assertThatThrownBy(() -> controller.create("tenant", "cluster", body))
+                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class);
+        org.mockito.Mockito.verifyNoInteractions(factory, ops);
+        body.setClusterId("cluster");
         when(ops.create(body)).thenReturn(body);
         controller.create("tenant", "cluster", body);
 
@@ -184,7 +191,7 @@ class WorkloadGpuServiceTest {
     @Test void namespaceAccessIsResolvedBeforeClusterReads() {
         var access = mock(ResourceAccessResolver.class);
         var gpu = mock(WorkloadGpuService.class);
-        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class));
+        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
         doThrow(new IllegalArgumentException("denied")).when(access).resolveNamespacedAccess("tenant","cluster","space");
         var body = workload(SKU,KEY,BigDecimal.ONE);
         assertThatThrownBy(() -> controller.gpuPreview(body)).hasMessage("denied");

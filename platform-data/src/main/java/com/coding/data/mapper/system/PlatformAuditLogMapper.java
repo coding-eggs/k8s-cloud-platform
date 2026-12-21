@@ -19,6 +19,8 @@ public interface PlatformAuditLogMapper {
 
     int insert(PlatformAuditLog record);
 
+    PlatformAuditLog latestSubmission(@Param("executionId") String executionId);
+
     List<PlatformAuditLog> query(PlatformAuditLogQuery query);
 
     /** 闭开区间 [from, to)，任一为 null 则该侧不限；返回删除行数 */

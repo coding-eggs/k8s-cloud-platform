@@ -12,6 +12,10 @@ import java.util.Date;
  */
 @Data
 public class AuditQueryRequest {
+    private String accessMode;
+    private String requestId;
+    private String executionId;
+
 
     private Date from;
 

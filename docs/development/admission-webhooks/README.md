@@ -36,7 +36,7 @@ flowchart TD
 
 **为什么要分两步？** 另一个变更回调可能在你之后修改对象。必须始终成立的规则，应在验证阶段检查最终结果。不能依赖多个变更回调的固定执行顺序，也不能假设验证回调知道某个标签是谁添加的。
 
-只有简单的字段约束时，可以先看 [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)，用 CEL 表达式在 API Server 内完成验证。需要查询外部数据库或执行项目的配额事务时，再考虑自定义 Webhook。
+只有简单的字段约束时，可以先看 [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)，用 CEL 表达式在 API Server 内完成验证。如果校验需要实时查询外部规则，例如核对镜像是否在企业批准清单中，再考虑自定义 Webhook。
 
 参考 [Kubernetes 准入控制器](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) 和 [Webhook 设计实践](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/)。
 
@@ -126,7 +126,7 @@ python webhook.py
 
 以下命令在本目录的 Bash 中执行，Windows 可用 WSL。只在独立测试集群练习。需要能创建命名空间、部署工作负载和注册集群级 Webhook，且已安装 cert-manager 及 cainjector。API Server 要能访问目标 Service 的后端。没有这些条件时，完成离线练习和第 5 节源码阅读即可。
 
-**实验的写入范围**包括两个专用命名空间和两项集群级 Webhook 配置。匹配范围仅为 `admission-lab` 中新建的 Pod。示例服务只处理标签、无数据写入、未认证调用方，适用于短期教学。不要把它接到生产配额接口。
+**实验的写入范围**包括两个专用命名空间和两项集群级 Webhook 配置。匹配范围仅为 `admission-lab` 中新建的 Pod。示例服务只处理标签、无数据写入、未认证调用方，适用于短期教学。请勿将示例服务用于生产环境。
 
 ### 3.1 确认目标并启动 HTTPS 服务
 
@@ -169,7 +169,7 @@ kubectl -n admission-lab-system get endpointslices -l kubernetes.io/service-name
 | `clientConfig.service` | API Server 调用哪个命名空间的哪个 Service、端口和路径 |
 | `admissionReviewVersions` | 双方约定使用 v1 版回调协议 |
 | `cert-manager.io/inject-ca-from` | cainjector 从服务证书关联的 CA 填充 `caBundle` |
-| `sideEffects: None` | 两条练习路径均无外部写操作。真实预占服务须按实际行为声明 |
+| `sideEffects: None` | 示例服务仅返回补丁或校验结果，不写入外部系统 |
 | `timeoutSeconds: 3` | 单次回调最多等待 3 秒。短超时有助于控制 API 请求延迟 |
 | `failurePolicy: Fail` | 回调不可用时拒绝匹配请求，便于观察故障。改为 Ignore 也不会绕过明确的业务拒绝 |
 | `reinvocationPolicy: IfNeeded` | 仅变更回调使用。其他插件改了对象后可能重入，不保证恰好两次 |
@@ -265,7 +265,7 @@ clientConfig:
 ```
 
 ```yaml
-# 集中式示意，实际项目按平台登记的集群 ID 生成路径
+# 集中式服务示例，路径中的 cluster-a 仅用于路由，不能证明调用方身份
 clientConfig:
   url: https://admission.example.org/validate/cluster-a
   # 使用私有 CA 时还要填写 caBundle
@@ -281,13 +281,13 @@ clientConfig:
 | `x509: certificate signed by unknown authority` | 证书链未获信任 | 检查 Webhook 的 caBundle 或系统受信根是否能验证实际服务端证书链 |
 | `certificate is valid for ...` | 服务名与证书 SAN 不匹配 | Service 模式核对 `<service>.<namespace>.svc`，URL 模式核对主机名 |
 | `context deadline exceeded` | 网络受阻或处理超时 | 查控制面到回调端口、网络策略、服务日志和数据库耗时 |
-| `failed calling webhook` 且 HTTP 403 | 服务拒绝了回调本身 | 核对实际 TCP 对端、集群 ID 和允许的源地址，检查是否经过共享代理或 SNAT |
+| `failed calling webhook` 且 HTTP 403 | 服务拒绝了回调本身 | 检查服务端认证与授权日志。若限制来源地址，核对实际 TCP 对端以及代理或 SNAT 的影响 |
 | `denied the request` 并带字段提示 | 回调给出了有效业务拒绝 | 查请求字段和具体规则。把 Fail 改为 Ignore 也不会放行 |
 | 预期回调却直接通过 | 规则未命中或故障被忽略 | 检查上下文、命名空间、操作、子资源、CEL 条件、failurePolicy，确认使用 server dry-run |
 
 ### 上线前自查
 
 - **边界**　明确要匹配的操作和子资源。不要让 Webhook 故障阻塞它自身、证书组件或系统组件恢复。用户可改的标签不能单独承担强制授权。
-- **故障策略**　变更回调失效时，只有最终验证仍能守住约束才考虑 Ignore。强制配额验证采用 Fail 时，要准备高可用副本、故障告警和受控恢复步骤。
-- **一致性**　变更要幂等，校验覆盖实际写入路径。涉及预占时要处理并发、重试、dry-run、写入失败、删除和命名空间重建。
+- **故障策略**　变更回调失效时，只有最终验证仍能守住约束才考虑 Ignore。验证回调采用 Fail 时，要准备高可用副本、故障告警和受控恢复步骤。
+- **一致性**　变更要幂等，校验覆盖实际写入路径。重复调用时不要覆盖用户已有的合法标签。分别用服务端 dry-run 和实际创建检查最终结果。
 - **发布顺序**　先服务和证书，再小范围注册，验证允许、拒绝、非目标请求和故障恢复，最后扩大范围。卸载时先处理仍在执行的策略和注册配置，再移除服务，避免留下指向空地址的回调。

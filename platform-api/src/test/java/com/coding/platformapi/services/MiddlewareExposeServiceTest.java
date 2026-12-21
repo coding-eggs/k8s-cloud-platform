@@ -36,7 +36,7 @@ class MiddlewareExposeServiceTest {
     private PlatformMiddlewareExposeMapper rows;
     private IngressPortService ports;
     private IngressListenerSync listeners;
-    private AppNodePortAllocator nodePorts;
+    private NodePortAllocator nodePorts;
     private K8sMiddlewareClient client;
     private K8sAppClient appClient;
     private ComponentFeatureGuard guard;
@@ -49,11 +49,11 @@ class MiddlewareExposeServiceTest {
         rows = mock(PlatformMiddlewareExposeMapper.class);
         ports = mock(IngressPortService.class);
         listeners = mock(IngressListenerSync.class);
-        nodePorts = mock(AppNodePortAllocator.class);
+        nodePorts = mock(NodePortAllocator.class);
         client = mock(K8sMiddlewareClient.class);
         appClient = mock(K8sAppClient.class);
         guard = mock(ComponentFeatureGuard.class);
-        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient, guard);
+        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient, guard, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
         mysql = new PlatformMiddlewareInstance();
         mysql.setId("mwi_1");
         mysql.setTenantId("t1");
@@ -62,6 +62,7 @@ class MiddlewareExposeServiceTest {
         mysql.setName("orders");
         mysql.setCode("mysql");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(mysql);
+        when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(mysql);
         when(rows.selectByInstance("mwi_1")).thenReturn(List.of());
         // syncReleasing：先 apply（这里什么都不做）再执行 release 回调
         doAnswer(inv -> {

@@ -33,7 +33,7 @@ public class AppGpuRelease {
     private record Scope(String namespace, String specId) {}
 
     /** Validate declared steady-state demand. Kubernetes accounts for live Pods, including rolling updates. */
-    void check(String cluster, String manifest, View renderedQuota) {
+    void check(String cluster, String tenant, String manifest, View renderedQuota) {
         var views = new HashMap<String,View>();
         var needs = new HashMap<Scope,Long>();
         var objects = ManifestApplier.parse(manifest);
@@ -61,7 +61,7 @@ public class AppGpuRelease {
             int replicas = spec.get("replicas") instanceof Number n ? n.intValue()
                     : hpaMinimum.getOrDefault(ns + "/" + name, 1);
             if ("Deployment".equals(obj.getKind()) && !spec.containsKey("strategy"))
-                checkDefaultRollout(cluster, ns, name, template, row, cards, replicas);
+                checkDefaultRollout(cluster, tenant, ns, name, template, row, cards, replicas);
             long sum = needs.merge(new Scope(ns, specId), (long) cards * replicas, Math::addExact);
             if (sum > row.hard())
                 throw new IllegalArgumentException(name + " 的 GPU 规格 " + specId + " 获批上限为 "
@@ -72,13 +72,13 @@ public class AppGpuRelease {
     // The default Deployment strategy rounds 25% unavailable down to zero for 1–3 replicas.
     // Only reject a confirmed replacement. Creation, scale-only changes and retries of the same
     // template must remain possible even when the previous replica uses the full allowance.
-    private void checkDefaultRollout(String cluster, String ns, String name, PodTemplateSpec next,
+    private void checkDefaultRollout(String cluster, String tenant, String ns, String name, PodTemplateSpec next,
                                      Row row, int cards, int replicas) {
         if (!GpuRollout.needsExtraPod(null, replicas) || row.used() == null || row.used() == 0) return;
         boolean quotaShort = row.remaining() < cards;
         boolean supplyShort = row.allocatable() != null && row.allocatable() < row.used() + cards;
         if (!quotaShort && !supplyShort) return;
-        var live = clients.getAdminClient(cluster).apps().deployments().inNamespace(ns).withName(name).get();
+        var live = clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
         if (live == null || live.getSpec() == null || live.getStatus() == null
                 || !Objects.equals(live.getSpec().getReplicas(), replicas)
                 || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) return;

@@ -69,7 +69,7 @@ Kubernetes API Server ── K8s RBAC（第二道闸）
 - **RBAC 模板**：模板 CRUD，模板规则序列化为 JSON 存储
 
 ### 2.3 权限体系（表驱动，本模块独有）
-- **权限点管理**：`platform_permission` 表的 CRUD + **热加载**（DB 提交后原子换表，运行时不重启即生效）
+- **权限点管理**：`platform_permission` 表的 CRUD + **热加载**（事务提交后刷新本地规则并通知全部网关，未送达时由网关定时重载补偿）
 - **角色管理**：自定义角色 CRUD + 权限勾选全量重存；可分配权限集合由后端 `/role/permission/assignable` 下发，**前端不得自行按前缀过滤**
 - **用户管理**：用户 CRUD + 平台域角色授予
 - **当前用户上下文**：`/user/me`（含服务端可信算出的权限闭包）、`/user/my-tenants`
@@ -191,7 +191,8 @@ platform-api/src/main/java/com/coding/platformapi/
 | 前缀 | 内容 |
 |------|------|
 | `/cluster` | 集群 create / list / options / get / update / toggleEnabled / delete / provision / capability **refresh·get** |
-| `/tenant` | 租户 CRUD / provision / namespace **allocate·list·deallocate** / member **add·remove·role/grant·role/revoke·list** |
+| `/tenant` | 租户 CRUD / provision / namespace **allocate·list** / member **add·remove·role/grant·role/revoke·list** |
+| `/namespace-requests` | 已分配空间先 `preview`，再选择 `stop`、`restore` 或 `delete`。删除支持未到期和永久分配，需确认完整空间名、UID、状态和有效期，后台完成回收后释放分配 |
 | `/user` | **me** / **my-tenants** / create / list / get / platformRole **grant·revoke·list** |
 | `/role` | list / create / delete / permission **save·list·assignable** |
 | `/permission` | list / create / update / delete / reload |

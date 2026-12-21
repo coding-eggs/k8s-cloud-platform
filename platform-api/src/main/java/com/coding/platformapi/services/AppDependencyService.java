@@ -90,6 +90,7 @@ public class AppDependencyService {
     private final MiddlewareService middleware;
     private final K8sAppClient client;
     private final Executor initExecutor;
+    private final AppExecutionAuthorization executionAuthorization;
     private final AppCopyBindings copyBindings;
     /**
      * 销毁时要关的线程池：注入的 Executor 是 ExecutorService 就关（生产路径由 newInitPool 创建，归本 bean 所有）；
@@ -102,9 +103,9 @@ public class AppDependencyService {
                                 PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
                                 PlatformAppExecutionMapper executions, PlatformMiddlewareInstanceMapper instances,
                                 PlatformApplicationReferenceMapper references, MiddlewareService middleware,
-                                K8sAppClient client, AppCopyBindings copyBindings) {
+                                K8sAppClient client, AppCopyBindings copyBindings, AppExecutionAuthorization executionAuthorization) {
         this(apps, services, dependencies, releases, executions, instances, references, middleware, client, copyBindings,
-                newInitPool());
+                newInitPool(), executionAuthorization);
     }
 
     /** 全局并发上限 4、排队 16，再多直接拒绝：每个初始化最长占一个线程 10 分钟。 */
@@ -129,7 +130,8 @@ public class AppDependencyService {
                          PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,
                          PlatformAppExecutionMapper executions, PlatformMiddlewareInstanceMapper instances,
                          PlatformApplicationReferenceMapper references, MiddlewareService middleware,
-                         K8sAppClient client, AppCopyBindings copyBindings, Executor initExecutor) {
+                         K8sAppClient client, AppCopyBindings copyBindings, Executor initExecutor, AppExecutionAuthorization executionAuthorization) {
+        this.executionAuthorization = executionAuthorization;
         this.copyBindings = copyBindings;
         this.apps = apps;
         this.services = services;
@@ -149,8 +151,8 @@ public class AppDependencyService {
     }
 
     public Map<String, ConnInfo> connections(String appId, String tenantId) {
-        PlatformApplication app = apps.selectById(appId);
-        return connectionsOf(list(appId), tenantId, appId, app == null ? null : app.getNamespace());
+        PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        return connectionsOf(list(appId), tenantId, appId, app.getNamespace());
     }
 
     /**
@@ -262,13 +264,7 @@ public class AppDependencyService {
      * 不能出现在 Secret 名里，换成 {@code -}。
      */
     static String mirrorSecretName(String appId, String depKey, String sourceName) {
-        String app = appId == null || appId.isBlank()
-                ? "app" : appId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9.-]", "-");
-        String name = "mwdep-" + app + "-" + depKey + "-" + sourceName;
-        if (name.length() <= 253) {
-            return name;
-        }
-        return "mwdep-" + app + "-" + depKey + "-" + sha256(sourceName).substring(0, 12);
+        return AppDependencySecretRequestDTO.mirrorSecretName(appId, depKey, sourceName);
     }
 
     /**
@@ -301,12 +297,23 @@ public class AppDependencyService {
                     || dto.getNamespace().equals(app.getNamespace())) {
                 continue;
             }
-            copies.add(AppDependencySecretRequestDTO.Copy.of(dto.getNamespace(), info.getSecretName(),
+            var copy = AppDependencySecretRequestDTO.Copy.of(dto.getNamespace(), info.getSecretName(),
                     mirrorSecretName(app.getId(), dep.getDepKey(), info.getSecretName()),
-                    required.contains(dep.getDepKey())));
+                    required.contains(dep.getDepKey()));
+            copy.setDependencyKey(dep.getDepKey());
+            copies.add(copy);
         }
+        syncMirrorSecrets(app, copies);
+    }
+
+    void clearMirrorSecrets(PlatformApplication app) {
+        syncMirrorSecrets(app, List.of());
+    }
+
+    private void syncMirrorSecrets(PlatformApplication app, List<AppDependencySecretRequestDTO.Copy> copies) {
         AppDependencySecretRequestDTO req = new AppDependencySecretRequestDTO();
         req.setClusterId(app.getClusterId());
+        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setCopies(copies);
@@ -367,7 +374,7 @@ public class AppDependencyService {
     private AppOverviewView.DependencyRow addBound(PlatformApplication app, String key, AppDependencyRequest req) {
         String instanceId = req.getInstanceId();
         PlatformMiddlewareInstance inst = instanceId == null || instanceId.isBlank()
-                ? null : instances.selectByPrimaryKey(instanceId);
+                ? null : instances.selectAccessibleById(instanceId, app.getTenantId());
         if (inst == null || inst.getDeletedAt() != null) {
             throw error("要绑定的中间件实例不存在");
         }
@@ -750,7 +757,7 @@ public class AppDependencyService {
         }
         try {
             initExecutor.execute(() -> K8sServerGateway.runAs(authorization,
-                    () -> runInit(row.getId(), queued, dto, hash)));
+                    () -> runInit(authorization, row, app, queued, dto, hash)));
         } catch (RejectedExecutionException e) {
             dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务过多，未能提交");
             throw error("当前初始化任务过多，请稍后再试");
@@ -760,12 +767,21 @@ public class AppDependencyService {
         }
     }
 
-    private void runInit(Long id, String queued, AppInitRequestDTO dto, String hash) {
+    private void runInit(String authorization, PlatformAppDependency original, PlatformApplication app, String queued, AppInitRequestDTO dto, String hash) {
+        Long id = original.getId();
         String attempt = UUID.randomUUID().toString();
         if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
             return;
         }
         try {
+            var current = AppGuard.require(apps, app.getId(), app.getTenantId());
+            var dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
+            if (dependency == null || !id.equals(dependency.getId())
+                    || !java.util.Objects.equals(original.getInstanceId(), dependency.getInstanceId())
+                    || !java.util.Objects.equals(current.getClusterId(), app.getClusterId())
+                    || !java.util.Objects.equals(current.getNamespace(), app.getNamespace()))
+                throw error("应用或依赖已变更，请重新确认初始化目标");
+            executionAuthorization.check(authorization, app);
             AppInitResultDTO result = client.init(dto);
             boolean ok = result != null && result.isOk();
             dependencies.finishInit(id, attempt, ok ? "SUCCESS" : "FAILED", ok ? hash : null, cap(initLog(result)));
@@ -788,6 +804,7 @@ public class AppDependencyService {
                                                String payload, ConnInfo info, String indexPath) {
         AppInitRequestDTO dto = new AppInitRequestDTO();
         dto.setClusterId(app.getClusterId());
+        dto.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         dto.setNamespace(app.getNamespace());
         dto.setJobName(jobName(app.getSlug(), row.getDepKey()));
         dto.setCode(code);

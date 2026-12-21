@@ -367,14 +367,14 @@ onMounted(async () => {
             <span class="trace-svc">{{ row.rootService || '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="入口 Span" min-width="350">
+        <el-table-column :label="filters.tenantId ? '匹配的 Span' : '入口 Span'" min-width="350">
           <template #default="{ row }">
             <el-tooltip :content="row.rootName || '—'" placement="top" :show-after="400">
               <span class="trace-op">{{ row.rootName || '—' }}</span>
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="耗时" width="140">
+        <el-table-column :label="filters.tenantId ? 'Span 耗时' : '耗时'" width="140">
           <template #default="{ row }">
             <div class="trace-dur-cell" :class="durationClass(row.durationMs)">
               <span class="trace-dur-val">{{ fmtDuration(row.durationMs) }}</span>
@@ -382,9 +382,10 @@ onMounted(async () => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="服务 / Span" width="140">
+        <el-table-column :label="filters.tenantId ? '匹配数量' : '服务 / Span'" width="140">
           <template #default="{ row }">
-            <span class="trace-counts">{{ row.serviceCount ?? '—' }} 服务 · {{ row.spanCount ?? '—' }} span</span>
+            <span v-if="filters.tenantId" class="trace-counts">{{ row.spanCount ?? '—' }} 个 Span</span>
+            <span v-else class="trace-counts">{{ row.serviceCount ?? '—' }} 服务 · {{ row.spanCount ?? '—' }} span</span>
           </template>
         </el-table-column>
         <el-table-column label="Trace ID" min-width="300">

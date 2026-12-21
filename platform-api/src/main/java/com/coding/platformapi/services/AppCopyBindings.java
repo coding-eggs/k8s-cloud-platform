@@ -42,7 +42,7 @@ public class AppCopyBindings {
     private final PlatformAppServiceMapper services;
     private final PlatformAppDependencyMapper dependencies;
     private final PlatformMiddlewareInstanceMapper instances;
-    private final AppHostPathGuard hostPaths;
+    private final AppVolumeGuard volumeGuard;
 
     private static final String PREFIX = "@copy-"; // Invalid Kubernetes resource name, even if sent to another renderer.
     private static final Pattern NAME = Pattern.compile("[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*");
@@ -63,7 +63,10 @@ public class AppCopyBindings {
             draft.remove("nodePort");
             draft.remove("buildSource");
             if (needsEntry(draft)) entryPorts.add(key);
-            if (AppServiceDesired.usesHostPath(draft)) hostPathChecks.add(key);
+            if (AppServiceDesired.usesRestrictedVolume(draft)) {
+                volumeGuard.assertAllowed(draft);
+                hostPathChecks.add(key); // 保持已持久化的复制清单字段名兼容
+            }
             if (!usesStorageClass(draft)) draft.remove("storageClass");
             for (var field : AppCopyResources.fields(draft)) {
                 String token = PREFIX + UUID.randomUUID();
@@ -240,7 +243,7 @@ public class AppCopyBindings {
             if (desired == null) continue;
             addRequired(items, key, desired, pending, bound);
             try {
-                if (pending.hostPathChecks().contains(key)) hostPaths.assertAllowed(desired);
+                if (pending.hostPathChecks().contains(key)) volumeGuard.assertAllowed(desired);
             } catch (CloudPlatformException e) {
                 problems.add("服务 " + key + "：" + e.getMessage());
             }

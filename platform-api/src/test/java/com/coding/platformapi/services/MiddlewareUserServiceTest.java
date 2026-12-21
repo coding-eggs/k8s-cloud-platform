@@ -32,7 +32,7 @@ class MiddlewareUserServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new MiddlewareUserService(instances, client, JsonMapper.builder().build());
+        service = new MiddlewareUserService(instances, client, JsonMapper.builder().build(), org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
     }
 
     @Test

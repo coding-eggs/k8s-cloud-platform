@@ -5,7 +5,6 @@ import org.springframework.util.AntPathMatcher;
 /**
  * 豁免权限校验的路径清单（Ant 风格）。**只属于 platform-api**：其它服务（如 auth 的 /internal/**）没有豁免，
  * 每个端点都必须有权限行。
- * /ws/** 为 pod-exec WebSocket 转发路径（handler 注册在 RequestMapping 之外），有意豁免。
  * springdoc 文档端点：knife4j 引入的 springdoc 是真实 @RestController，会出现在
  * RequestMappingHandlerMapping 里被 Task 11 交叉校验枚举；/v3/api-docs.yaml、
  * /v3/api-docs.yaml/{group}、/swagger-ui.html 是字面路径/独立 pattern，
@@ -38,8 +37,7 @@ public final class ExemptPaths {
             "/user/me", "/user/my-tenants", "/callback", "/error",
             "/actuator/**", "/doc.html", "/swagger-ui/**", "/swagger-ui.html",
             "/v3/api-docs/**", "/v3/api-docs.yaml", "/v3/api-docs.yaml/**",
-            "/favicon.ico",
-            "/ws/**"
+            "/favicon.ico"
     };
 
     private static final AntPathMatcher M = new AntPathMatcher();

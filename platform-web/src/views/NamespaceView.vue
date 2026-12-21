@@ -11,14 +11,15 @@ import EmptyState from '@/components/EmptyState.vue'
 import { fmtDate } from '@/utils/format'
 
 import NamespaceRecoveryDialog from '@/components/tenant/NamespaceRecoveryDialog.vue'
+import { canDestroyNamespace, namespaceStates } from '@/utils/namespaceRecovery'
 import { usePermission } from '@/stores/permission'
 
 const perm = usePermission()
 const recoveryDialog = ref<InstanceType<typeof NamespaceRecoveryDialog>>()
-function openRecovery(row: NamespaceView, action: 'stop' | 'restore') {
+function openRecovery(row: NamespaceView, action: 'stop' | 'restore' | 'delete') {
   if (!row.allocationId) return
   void recoveryDialog.value?.open({
-    id: row.allocationId, lifecycle: row.allocationLifecycle, namespace: row.name, tenantName: row.allocatedTenantName ?? undefined,
+    id: row.allocationId, lifecycle: row.allocationLifecycle, expiresAt: row.allocationExpiresAt, namespace: row.name, tenantName: row.allocatedTenantName ?? undefined,
     clusterId: clusterId.value, clusterName: clusters.value.find(c => c.clusterId === clusterId.value)?.clusterName,
   }, action)
 }
@@ -69,15 +70,28 @@ function goEdit(row: NamespaceView): void {
 
 // ---------- 行操作约束（禁用 + tooltip 说明原因） ----------
 function canDelete(row: NamespaceView): boolean {
-  return row.editable && !row.allocatedTenantName
+  return !loading.value && !deleteHint(row)
 }
 function deleteHint(row: NamespaceView): string {
   if (!row.editable) return '受保护的系统命名空间不可删除'
-  if (row.allocatedTenantName) return `该命名空间已分配给租户「${row.allocatedTenantName}」，请先取消分配`
-  return ''
+  if (row.phase !== 'Active') return '命名空间当前不可删除'
+  if (row.allocationId) {
+    if (!canDestroyNamespace(perm, row.allocationLifecycle)) {
+      return ['STOPPING', 'DELETING', 'RESTORING'].includes(row.allocationLifecycle ?? '')
+        ? '正在处理，请等待操作完成' : '需在平台视图拥有回收和删除空间权限'
+    }
+    return ''
+  }
+  if (row.allocatedTenantName) return '分配信息不完整，请刷新'
+  return perm.has('platform:allocation:manage') ? '' : '无权删除未分配空间'
 }
 
 async function onDelete(row: NamespaceView): Promise<void> {
+  if (!canDelete(row)) return
+  if (row.allocationId) {
+    openRecovery(row, 'delete')
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确认删除命名空间「${row.name}」？非受保护系统命名空间且未分配给任何租户的可删除。`,
@@ -169,10 +183,10 @@ usePaletteAction({
         <el-table-column v-if="perm.has('platform:namespace:reclaim')" label="资源回收" width="120" fixed="right">
           <template #default="{row}">
             <el-button v-if="row.editable && row.allocationId && row.phase === 'Active' && ['ACTIVE','EXPIRED'].includes(row.allocationLifecycle)"
-              type="warning" plain size="small" :disabled="loading" @click="openRecovery(row,'stop')">回收资源</el-button>
+              type="warning" plain size="small" :disabled="loading" @click="openRecovery(row,'stop')">停止业务</el-button>
             <el-button v-else-if="row.editable && row.allocationLifecycle === 'STOPPED' && (!row.allocationExpiresAt || row.allocationExpiresAt > Date.now())"
               size="small" :disabled="loading" @click="openRecovery(row,'restore')">恢复空间</el-button>
-            <span v-else>{{ ({STOPPING:'回收中',STOPPED:'已回收',RESTORING:'恢复中',DELETING:'删除中'} as Record<string,string>)[row.allocationLifecycle] || '—' }}</span>
+            <span v-else>{{ namespaceStates[row.allocationLifecycle] || '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column width="64" fixed="right">

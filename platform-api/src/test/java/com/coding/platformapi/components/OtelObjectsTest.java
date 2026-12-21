@@ -10,15 +10,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OtelObjectsTest {
 
     @Test
-    void itBuildsThreeInstrumentationsAndOneGateway() {
+    void itBuildsInstrumentationCollectorsAndGatewayRbac() {
         var objects = OtelObjects.build(true, 1, "plaintext");
-        assertThat(objects).hasSize(5);
+        assertThat(objects).hasSize(7);
         assertThat(objects.stream()
                 .map(o -> String.valueOf(((Map<?, ?>) o.get("metadata")).get("name")))
                 .toList())
                 .containsExactly("platform-instrumentation", "platform-instrumentation-logs",
                         "platform-instrumentation-all", "platform-otel-gateway",
-                        "platform-otel-sidecar");
+                        "platform-otel-sidecar", "platform-otel-gateway-metadata",
+                        "platform-otel-gateway-metadata");
     }
 
     @Test
@@ -103,6 +104,10 @@ class OtelObjectsTest {
     void theGatewayStampsClusterNameOnAllSignals() {
         String gateway = OtelObjects.build(true, 1, "plaintext").get(3).toString();
         assertThat(gateway).contains("resource=").contains("cluster.name").contains("${cluster.name}");
+        assertThat(gateway).contains("platform.ackcp.cloud/allocation-id", "from=namespace",
+                "platform.allocation.id", "action=delete", "from=connection", "name=k8s.pod.uid");
+        assertThat(OtelObjects.gatewayRbac().toString()).contains("namespaces", "platform-otel-gateway-collector")
+                .doesNotContain("secrets");
         assertThat(gateway).contains("processors=[memory_limiter, resource, k8sattributes, batch]");
     }
 

@@ -2,6 +2,9 @@ package com.coding.platformapi.components;
 
 import com.coding.common.components.jwt.QueryParameterBearerTokenResolver;
 import jakarta.annotation.PreDestroy;
+import com.coding.common.components.permission.PodTerminalRoute;
+import com.coding.platformapi.components.PodExecHandshakeInterceptor.Target;
+import org.springframework.scheduling.annotation.Scheduled;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -26,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Pod exec WS 中继：前端 ⇄ platform-api ⇄ k8s-server /ws/pod/exec。
  * <p>
  * 浏览器侧握手只能走 query（浏览器 WS 不能自定义请求头），token 取 query access_token，经既有 JWT 安全链。
- * 建立后其余 query（clusterId/namespace/name/container/tenantId/scope…）原样透传给上游，
+ * 按已授权的入口连接上游，剔除 access_token 和旧 scope 参数，
  * **但 access_token 不跟着去** —— 见下。
  *
  * <p><b>为什么上游那一跳必须把 token 挪到 Authorization 头</b>（2026-10-09 修）：
@@ -45,6 +48,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
+    private final Map<String, WebSocketSession> browsers = new ConcurrentHashMap<>();
+    private final PodExecHandshakeInterceptor authorization;
     private final StandardWebSocketClient wsClient = new StandardWebSocketClient();
 
     private final JsonMapper jsonMapper;
@@ -55,32 +60,38 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
     @Value("${k8s.server.url:http://127.0.0.1:8080}")
     private String k8sServerUrl;
 
-    public PodExecRelayHandler(JsonMapper jsonMapper) {
+    public PodExecRelayHandler(JsonMapper jsonMapper, PodExecHandshakeInterceptor authorization) {
+        this.authorization = authorization;
         this.jsonMapper = jsonMapper;
     }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        String token = tokenOf(session.getUri());
-        if (token == null) {
+        Target target = (Target) session.getAttributes().get("terminalTarget");
+        String token = (String) session.getAttributes().remove("terminalBearer");
+        if (target == null || token == null) {
             //⚠️ 不打 session.getUri()：浏览器那次握手的 URL 里就带着 access_token，打日志即泄露
             log.warn("exec 中继拒绝：缺少 access_token（session={}）", session.getId());
             closeQuietly(session, CloseStatus.POLICY_VIOLATION);
             return;
         }
-        String upstreamUrl = upstreamUrl(session.getUri());
+        browsers.put(session.getId(), session);
+        log.info("终端握手通过 session={} {}", session.getId(), target);
+        String upstreamUrl = buildUpstreamUrl(k8sServerUrl, session.getUri(), target.route());
         WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
         headers.add(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        headers.set(com.coding.common.audit.AuditHeaders.REQUEST, com.coding.common.audit.AuditTrail.validId(
+                session.getHandshakeHeaders().getFirst(com.coding.common.audit.AuditHeaders.REQUEST)));
         wsClient.execute(new RelayUpstreamHandler(session), headers, URI.create(upstreamUrl))
                 .whenComplete((upstream, err) -> {
                     if (err != null || upstream == null) {
-                        log.error("exec 中继连接 k8s-server 失败: {}", upstreamUrl, err);
+                        log.warn("终端中继连接失败 session={}", session.getId());
                         sendJson(session, Map.of("type", "error", "message", "exec 通道建立失败"));
                         closeQuietly(session, CloseStatus.SERVER_ERROR);
                         return;
                     }
                     registerUpstream(session.getId(), upstream);
-                    log.debug("exec 中继已建立: {} → {}", session.getId(), upstreamUrl);
+                    if (!session.isOpen()) closeUpstream(session.getId(), CloseStatus.GOING_AWAY);
                 });
     }
 
@@ -112,6 +123,8 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        browsers.remove(session.getId());
+        log.info("终端关闭 session={} status={} {}", session.getId(), status.getCode(), session.getAttributes().get("terminalTarget"));
         closeUpstream(session.getId(), status);
     }
 
@@ -173,40 +186,38 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
     /**上游地址：k8s.server.url(http→ws) + /ws/pod/exec + 浏览器原始 query **去掉 access_token**
      *（token 走 Authorization 头，理由见类注释）。其余参数保持原样，交给 k8s-server 解析。 */
-    private String upstreamUrl(URI browserUri) {
-        return buildUpstreamUrl(k8sServerUrl, browserUri);
+    @Scheduled(fixedDelay = 15000)
+    public void recheckTerminals() {
+        var round = new java.util.HashMap<PodExecHandshakeInterceptor.Identity, com.coding.common.components.jwt.AuthorizationView>();
+        browsers.forEach((id, session) -> {
+            try {
+                if (session.isOpen() && authorization.allowed((Target) session.getAttributes().get("terminalTarget"), round)) return;
+            } catch (RuntimeException failure) {
+                log.warn("终端权限复查失败 session={}", id);
+            }
+            closeUpstream(id, CloseStatus.POLICY_VIOLATION);
+            closeQuietly(session, CloseStatus.POLICY_VIOLATION);
+            browsers.remove(id, session);
+        });
     }
 
-    /**纯函数形态：便于单测（不依赖 Spring 注入）。 */
-    static String buildUpstreamUrl(String k8sServerUrl, URI browserUri) {
+    static String buildUpstreamUrl(String k8sServerUrl, URI browserUri, PodTerminalRoute route) {
         String base = k8sServerUrl.startsWith("https://")
                 ? "wss://" + k8sServerUrl.substring(8)
                 : "ws://" + k8sServerUrl.replaceFirst("^http://", "");
         String rest = queryWithoutToken(browserUri == null ? null : browserUri.getRawQuery());
-        return rest.isEmpty() ? base + "/ws/pod/exec" : base + "/ws/pod/exec?" + rest;
+        return base + route.path() + (rest.isEmpty() ? "" : "?" + rest);
     }
 
-    /**浏览器握手 URL 里的 access_token 值；JWT 字符集本不会被百分号编码，这里仍解码一次作防御。 */
-    static String tokenOf(URI uri) {
-        String rawQuery = uri == null ? null : uri.getRawQuery();
-        if (rawQuery == null) return null;
-        for (String pair : rawQuery.split("&")) {
-            int eq = pair.indexOf('=');
-            if (eq > 0 && QueryParameterBearerTokenResolver.QUERY_PARAM.equals(pair.substring(0, eq))) {
-                String v = pair.substring(eq + 1);
-                return v.isEmpty() ? null : URLDecoder.decode(v, StandardCharsets.UTF_8);
-            }
-        }
-        return null;
-    }
-
-    /**剔除 access_token 这一对，其余原样拼回（不重新编码，避免动到 k8s-server 侧已按 raw 解析的值）。 */
+    /** 认证令牌走请求头，客户端传入的旧 scope 字段不再转发。 */
     static String queryWithoutToken(String rawQuery) {
         if (rawQuery == null || rawQuery.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         for (String pair : rawQuery.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq > 0 && QueryParameterBearerTokenResolver.QUERY_PARAM.equals(pair.substring(0, eq))) continue;
+            if (eq <= 0) continue;
+            String key = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
+            if ("scope".equals(key) || QueryParameterBearerTokenResolver.QUERY_PARAM.equals(key)) continue;
             if (pair.isEmpty()) continue;
             if (sb.length() > 0) sb.append('&');
             sb.append(pair);

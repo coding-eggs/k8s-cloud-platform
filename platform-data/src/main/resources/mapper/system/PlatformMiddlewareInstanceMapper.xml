@@ -14,6 +14,7 @@
     <result column="spec_json"    jdbcType="LONGVARCHAR" property="specJson" />
     <result column="status"       jdbcType="VARCHAR"   property="status" />
     <result column="message"      jdbcType="VARCHAR"   property="message" />
+    <result column="allocation_id" property="allocationId" />
     <result column="tenant_id"    jdbcType="VARCHAR"   property="tenantId" />
     <result column="app_id"       jdbcType="VARCHAR"   property="appId" />
     <result column="app_node_id"  jdbcType="VARCHAR"   property="appNodeId" />
@@ -24,15 +25,18 @@
   </resultMap>
 
   <sql id="Base_Column_List">
-    id, cluster_id, `namespace`, code, `mode`, `name`, display_name, `version`, spec_json,
+    id, allocation_id, cluster_id, `namespace`, code, `mode`, `name`, display_name, `version`, spec_json,
     `status`, message, tenant_id, app_id, app_node_id, created_by, created_at, updated_at, deleted_at
   </sql>
 
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformMiddlewareInstance">
-    insert into platform_middleware_instance (id, cluster_id, `namespace`, code, `mode`, `name`,
+    insert into platform_middleware_instance (allocation_id, id, cluster_id, `namespace`, code, `mode`, `name`,
       display_name, `version`, spec_json, `status`, message, tenant_id, app_id, app_node_id,
       created_by, created_at, updated_at, deleted_at)
-    values (#{id,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR}, #{namespace,jdbcType=VARCHAR},
+    values ((select n.id from platform_tenant_namespace n where n.cluster_id=#{clusterId}
+      and n.namespace=#{namespace} and n.tenant_id=#{tenantId} and n.lifecycle='ACTIVE'
+      and (n.expires_at is null or n.expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0)),
+      #{id,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR}, #{namespace,jdbcType=VARCHAR},
       #{code,jdbcType=VARCHAR}, #{mode,jdbcType=VARCHAR}, #{name,jdbcType=VARCHAR},
       #{displayName,jdbcType=VARCHAR}, #{version,jdbcType=VARCHAR}, #{specJson,jdbcType=LONGVARCHAR},
       #{status,jdbcType=VARCHAR}, #{message,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR},
@@ -52,6 +56,18 @@
     </set>
     where id = #{id,jdbcType=VARCHAR}
   </update>
+
+  <sql id="VisibleToTenant">
+    a.tenant_id = #{tenantId}
+    and exists (select 1 from platform_tenant_namespace n
+        where n.tenant_id = a.tenant_id and n.cluster_id = a.cluster_id and n.namespace = a.namespace and n.id = a.allocation_id
+          and <include refid="com.coding.data.mapper.auth.PlatformTenantNamespaceMapper.ActiveAllocation" />)
+  </sql>
+  <select id="selectAccessibleById" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" />
+    from platform_middleware_instance a where a.id = #{id} and a.deleted_at is null
+      and <include refid="VisibleToTenant" />
+  </select>
 
   <select id="selectByPrimaryKey" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
@@ -83,9 +99,8 @@
   <!-- 租户级：跨集群（列表页不挂顶栏） -->
   <select id="selectByTenant" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
-    from platform_middleware_instance
-    where tenant_id = #{tenantId,jdbcType=VARCHAR}
-      and deleted_at is null
+    from platform_middleware_instance a
+    where a.deleted_at is null and <include refid="VisibleToTenant" />
     <if test="code != null and code != ''">
       and code = #{code,jdbcType=VARCHAR}
     </if>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { restrictedVolumeMessage } from '@/utils/businessResources'
 import { reactive, watch } from 'vue'
 import type { VolumeDef } from '@/types/workload'
 import DownwardAPIFilesEditor from './DownwardAPIFilesEditor.vue'
@@ -7,10 +8,13 @@ import StringMapEditor from './StringMapEditor.vue'
 import FieldHelp from "@/components/workload/FieldHelp.vue";
 import { ensureModelList } from './modelList'
 import { useResourceOptions } from '@/composables/useResourceOptions'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import { configMapApi, secretApi } from '@/api'
 import { useResourceContext } from '@/stores/context'
 
 const { options } = useResourceOptions()
+const perm = usePermission()
 const { state } = useResourceContext()
 
 type VolumeType = VolumeDef['type']
@@ -26,9 +30,9 @@ const T_CONFIGMAP = '把 ConfigMap 中的键值以文件形式挂载进容器，
 const T_SECRET = '把 Secret（密码、token、TLS 证书等敏感数据）以文件形式注入容器。相比 ConfigMap 更受保护，建议配合 readOnly 与最小化 items。'
 const T_PVC = '挂载已有 PVC 指向的持久化存储卷；数据独立于 Pod 生命周期，Pod 重建或漂移后数据保留。需先在集群中创建好对应的 PVC。'
 const T_HOSTPATH = '直接挂载宿主机上的文件/目录进容器，可访问节点本地资源（日志、设备文件等）。依赖具体节点、不具备可移植性，且权限较高有安全风险，慎用。type 用于校验路径类型（如 Directory、File）。'
-const T_PROJECTED = '把多个来源（ServiceAccountToken、ConfigMap、Secret、DownwardAPI、ClusterTrustBundle、PodCertificate）合并投影到同一目录；常用来集中挂载 token/配置，避免为每个来源单独建卷。'
+const T_PROJECTED = '把多个来源（ConfigMap、Secret、DownwardAPI、ClusterTrustBundle、PodCertificate）合并投影到同一目录；常用来集中挂载配置，避免为每个来源单独建卷。'
 const T_DOWNWARDAPI = '把 Pod 自身的元数据（标签、注解、IP、资源限额等）以文件形式注入容器，无需调用 API 即可读取自身信息。fieldRef 读字段，resourceFieldRef 读资源量。'
-const T_CSI = '通过 CSI（Container Storage Interface）驱动挂载第三方存储；具体挂载逻辑由集群中安装的 CSI 驱动实现。driver 指定驱动名，volumeAttributes 传驱动自定义参数，nodePublishSecretRef 可选地提供节点侧凭证。'
+const T_CSI = '通过 CSI（Container Storage Interface）驱动挂载第三方存储；具体挂载逻辑由集群中安装的 CSI 驱动实现。driver 指定驱动名，volumeAttributes 传驱动自定义参数，需要节点凭据时请使用已配置的 PVC。'
 const T_NFS = '挂载 NFS 网络共享目录，跨节点共享读写，适合无状态共享文件场景；性能受网络影响，readOnly 可设为只读。'
 /** items 映射按钮说明（configMap / secret 共用） */
 const T_ITEMS = '把源对象中的指定 key 映射为容器内的单个文件：key=源里的键，path=容器内文件名，mode=文件权限（八进制，如 600）。不添加则默认整个对象的所有 key 各生成一个文件。'
@@ -85,8 +89,9 @@ async function loadSecKeys(name: string): Promise<void> {
   const k = resourceKey(name)
   if (secKeyCache[k] !== undefined) return
   try {
+    if (!perm.has(apiCodes.secretGet)) return
     const s = await secretApi.get(name, ctx3())
-    secKeyCache[k] = Object.keys(s.data ?? {})
+    secKeyCache[k] = s.keys ?? []
   } catch { secKeyCache[k] = [] }
 }
 /** 模板取 key 选项（命名空间未就绪或尚未拉取 → 空数组，下拉仍可手填） */
@@ -195,17 +200,18 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
           <el-radio value="configMap">ConfigMap<FieldHelp :tip="T_CONFIGMAP" /></el-radio>
           <el-radio value="secret">Secret<FieldHelp :tip="T_SECRET" /></el-radio>
           <el-radio value="persistentVolumeClaim">PersistentVolumeClaim<FieldHelp :tip="T_PVC" /></el-radio>
-          <el-radio value="hostPath">HostPath<FieldHelp :tip="T_HOSTPATH" /></el-radio>
+          <el-radio v-if="perm.canManageRestrictedResources || v.type === 'hostPath'" :disabled="!perm.canManageRestrictedResources" value="hostPath">HostPath<FieldHelp :tip="T_HOSTPATH" /></el-radio>
           <el-radio value="projected">Projected<FieldHelp :tip="T_PROJECTED" /></el-radio>
           <el-radio value="downwardAPI">DownwardAPI<FieldHelp :tip="T_DOWNWARDAPI" /></el-radio>
-          <el-radio value="csi">CSI<FieldHelp :tip="T_CSI" /></el-radio>
-          <el-radio value="nfs">NFS<FieldHelp :tip="T_NFS" /></el-radio>
+          <el-radio v-if="perm.canManageRestrictedResources || v.type === 'csi'" :disabled="!perm.canManageRestrictedResources" value="csi">CSI<FieldHelp :tip="T_CSI" /></el-radio>
+          <el-radio v-if="perm.canManageRestrictedResources || v.type === 'nfs'" :disabled="!perm.canManageRestrictedResources" value="nfs">NFS<FieldHelp :tip="T_NFS" /></el-radio>
         </el-radio-group>
         <el-button link type="danger" @click="remove(i)">删除</el-button>
       </div>
 
-      <!-- emptyDir -->
-      <div v-if="v.emptyDir" class="vol-fields">
+      <el-alert v-if="restrictedVolumeMessage(v.type, perm.canManageRestrictedResources)"
+        :title="restrictedVolumeMessage(v.type, perm.canManageRestrictedResources)" type="warning" :closable="false" />
+      <div v-else-if="v.emptyDir" class="vol-fields">
         <div class="vol-field">
           <span class="vol-label">介质 <FieldHelp :tip="T_MEDIUM" /></span>
           <el-select v-model="v.emptyDir.medium" style="width: 160px">
@@ -254,7 +260,7 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
           <div class="vol-field">
             <span class="vol-label">Secret <FieldHelp :tip="T_SECRET_NAME" /></span>
             <el-select v-model="v.secret.secretName" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 200px" @change="(n: string) => loadSecKeys(n)">
-              <el-option v-for="n in options.secrets" :key="n" :label="n" :value="n" />
+              <el-option v-for="n in options.fileSecrets" :key="n" :label="n" :value="n" />
             </el-select>
           </div>
         </div>
@@ -332,11 +338,9 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
             <span class="vol-label">只读 <FieldHelp :tip="T_READONLY" /></span>
             <el-checkbox v-model="v.csi.readOnly">readOnly</el-checkbox>
           </div>
-          <div class="vol-field">
-            <span class="vol-label">节点凭证 <FieldHelp tip="nodePublishSecretRef：可选，提供节点侧挂载所需的 secret 名称。" /></span>
-            <el-select v-model="v.csi.nodePublishSecretRef!.name" filterable allow-create default-first-option clearable placeholder="secret 名称（可选）" style="width: 200px">
-              <el-option v-for="n in options.secrets" :key="n" :label="n" :value="n" />
-            </el-select>
+          <div v-if="v.csi.nodePublishSecretRef?.name" class="vol-field">
+            普通业务禁止向 CSI 驱动传入凭据，请移除原有引用或使用 PVC。
+            <el-button link type="danger" @click="v.csi.nodePublishSecretRef = null">移除引用</el-button>
           </div>
         </div>
         <div class="ktp-list">

@@ -77,6 +77,44 @@ class ClusterServiceTest {
             capabilityService, statService,
             new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
 
+    @Test
+    void savesOnlyVerifiedFactsAndKeepsManualValuesAndMoreRecentResults() {
+        var cluster = new K8sCluster();
+        cluster.setConnectionRevision(4);
+        cluster.setVersion("v1.35.7");
+        cluster.setProbedVersionsJson("""
+                {"istioVersion":{"value":"1.31.3","sampledAt":10},
+                 "containerRuntime":{"value":"containerd","sampledAt":30}}
+                """);
+        when(clusterMapper.lockProbedVersions("c")).thenReturn(cluster);
+        when(adminClient.environment("c")).thenReturn(new com.coding.common.models.k8s.dto.ClusterEnvironment("v1.37.4","docker"));
+        var calico = new com.coding.platformapi.models.ComponentStatusDTO();
+        calico.setCode("calico");
+        calico.setState(ClusterComponentService.UNHEALTHY);
+        calico.setVersion("v3.30.3");
+        var istio = new com.coding.platformapi.models.ComponentStatusDTO();
+        istio.setCode("istio");
+        istio.setState(ClusterComponentService.UNKNOWN);
+        when(clusterMapper.saveProbedVersions(org.mockito.ArgumentMatchers.eq("c"),
+                org.mockito.ArgumentMatchers.eq(4L), anyString())).thenAnswer(inv -> {
+            cluster.setProbedVersionsJson(inv.getArgument(2));
+            return 1;
+        });
+        assertThat(svc.saveProbedVersions("c",4,20,List.of(calico,istio))).containsExactly("version","calicoVersion");
+        when(clusterMapper.listAll()).thenReturn(List.of(cluster));
+        var result = svc.list().getFirst();
+        assertThat(result.getVersion()).isEqualTo("v1.35.7");
+        assertThat(result.getProbedVersions().get("version").value()).isEqualTo("v1.37.4");
+        assertThat(result.getProbedVersions().get("istioVersion").value()).isEqualTo("1.31.3");
+        assertThat(result.getProbedVersions().get("containerRuntime").value()).isEqualTo("containerd");
+        when(adminClient.environment("c")).thenThrow(new IllegalStateException("offline"));
+        assertThat(svc.saveProbedVersions("c",4,31,List.of(istio))).isEmpty();
+        istio.setState(ClusterComponentService.NOT_INSTALLED);
+        assertThat(svc.saveProbedVersions("c",3,32,List.of(istio))).isEmpty();
+        assertThat(svc.saveProbedVersions("c",4,33,List.of(istio))).containsExactly("istioVersion");
+        assertThat(svc.list().getFirst().getProbedVersions().get("istioVersion").value()).isNull();
+    }
+
     private static RedisJsonCache inMemoryCache(Map<String, String> store) {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         @SuppressWarnings("unchecked")

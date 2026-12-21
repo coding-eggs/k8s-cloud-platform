@@ -15,6 +15,7 @@ import java.util.List;
 @Data
 public class AppDependencySecretRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     /** 应用所在的命名空间（副本落在这里） */
@@ -26,10 +27,42 @@ public class AppDependencySecretRequestDTO {
     /** 期望存在的副本；空列表 = 只做清理 */
     private List<Copy> copies;
 
+    public static String credentialName(String code, String name, boolean milvusAuth) {
+        return switch (code) {
+            case "redis" -> name + "-credentials";
+            case "mysql" -> name + "-secrets";
+            case "elasticsearch" -> name + "-es-elastic-user";
+            case "postgresql" -> name + "-app";
+            case "rabbitmq" -> name + "-default-user";
+            case "milvus" -> name + (milvusAuth ? "-milvus-auth" : "-milvus-storage");
+            default -> null;
+        };
+    }
+
+    public static String mirrorSecretName(String appId, String depKey, String sourceName) {
+        String app = appId == null || appId.isBlank()
+                ? "app" : appId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9.-]", "-");
+        String name = "mwdep-" + app + "-" + depKey + "-" + sourceName;
+        if (name.length() <= 253) {
+            return name;
+        }
+        return "mwdep-" + app + "-" + depKey + "-" + shortHash(sourceName);
+    }
+
+    private static String shortHash(String name) {
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(sha.digest(name.getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 6);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** 一份副本：把 {@code sourceNamespace/sourceName} 复制成应用命名空间里的 {@code targetName}。 */
     @Data
     public static class Copy {
 
+        private String dependencyKey;
         private String sourceNamespace;
 
         private String sourceName;

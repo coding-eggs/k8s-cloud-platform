@@ -35,6 +35,23 @@ public class NamespaceAdminController implements AccessBoundaryAware {
     private final K8sProvisioningService provisioning;
 
     private final CertificateAllocationGuard caGuard;
+    private final com.coding.k8sserver.services.NamespaceRecoveryWorker recovery;
+
+    private final com.coding.k8sserver.services.NamespaceAllocationLabels allocationLabels;
+
+    @PostMapping("/allocation-label")
+    public ResponseData<Void> label(@org.springframework.web.bind.annotation.RequestParam String allocationId) {
+        allocationLabels.ensure(allocationId);
+        return new ResponseData<>();
+    }
+
+    public record Retry(String allocationId, String lifecycle) {}
+
+    @PostMapping("/recovery-retry")
+    public ResponseData<Void> retry(@RequestBody Retry request) {
+        recovery.retry(request.allocationId(), request.lifecycle());
+        return new ResponseData<>();
+    }
 
     @PostMapping("/check-ca-storage")
     public ResponseData<Void> checkCaStorage(@RequestBody AdminNamespaceKeyRequest req) {

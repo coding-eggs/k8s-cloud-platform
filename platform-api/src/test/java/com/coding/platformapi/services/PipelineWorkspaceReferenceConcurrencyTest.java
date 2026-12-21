@@ -28,7 +28,7 @@ class PipelineWorkspaceReferenceConcurrencyTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         var db = new JdbcTemplate(ds);
         db.execute("""
-                create table platform_pipeline_run (
+                create table platform_pipeline_run (namespace_retired boolean default false,
                   id varchar primary key, run_name varchar unique, pipeline_id varchar, cluster_id varchar,
                   namespace varchar, canvas_json text, status varchar, reason varchar, triggered_by varchar,
                   parent_run_id varchar, attempt_no int, retry_from_node varchar, masked_nodes_json text,

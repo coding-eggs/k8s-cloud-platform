@@ -6,6 +6,7 @@ import { MoreFilled } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { clusterApi } from '@/api'
 import type { K8sCluster } from '@/types'
+import { clusterVersion, probeMessage } from '@/utils/clusterVersions'
 import { fmtDate } from '@/utils/format'
 import { controlPlaneSchedulingChange } from '@/utils/controlPlaneScheduling'
 import ClusterComparisonDialog from '@/components/cluster/ClusterComparisonDialog.vue'
@@ -206,6 +207,19 @@ async function onProvision(row: K8sCluster): Promise<void> {
 }
 
 const refreshingId = ref('')
+async function onProbe(row: K8sCluster) {
+  if (refreshingId.value) return
+  refreshingId.value = row.clusterId
+  try {
+    const saved = await clusterApi.refreshComponents(row.clusterId)
+    ElMessage(probeMessage(saved ?? []))
+    await load()
+  } catch {
+    // 由请求拦截器显示错误
+  } finally {
+    refreshingId.value = ''
+  }
+}
 async function onRefreshCapability(row: K8sCluster): Promise<void> {
   refreshingId.value = row.clusterId
   try {
@@ -248,6 +262,7 @@ function onCommand(cmd: string, row: K8sCluster): void {
     case 'view': goDetail(row); break
     case 'edit': openEdit(row); break
     case 'provision': void onProvision(row); break
+    case 'probe': void onProbe(row); break
     case 'refresh': void onRefreshCapability(row); break
     case 'delete': void onDelete(row); break
   }
@@ -298,7 +313,13 @@ usePaletteAction({
           <el-switch v-else :model-value="row.enabled === 1" @change="(v: boolean) => onToggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column prop="version" label="登记版本" width="120" />
+      <el-table-column label="Kubernetes 版本" min-width="155">
+        <template #default="{ row }">
+          <el-tooltip :content="clusterVersion(row, 'version').tip">
+            <span>{{ clusterVersion(row, 'version').value ?? '—' }}</span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="集群角色" width="110">
         <template #default="{ row }">
           <el-tag size="small" :type="row.clusterRole === 'MANAGEMENT' ? 'warning' : 'info'">
@@ -313,7 +334,7 @@ usePaletteAction({
       <el-table-column width="64" fixed="right">
         <template #default="{ row }">
           <el-dropdown trigger="click" @command="(cmd: string) => onCommand(cmd, row)">
-            <el-button link type="primary" :icon="MoreFilled" />
+            <el-button link type="primary" :icon="MoreFilled" :loading="refreshingId === row.clusterId" />
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="view">
@@ -325,8 +346,11 @@ usePaletteAction({
                 <el-dropdown-item command="provision">
                   <el-button link type="warning">重新开通</el-button>
                 </el-dropdown-item>
-                <el-dropdown-item command="refresh">
-                  <el-button link type="success" :loading="refreshingId === row.clusterId">刷新能力</el-button>
+                <el-dropdown-item command="probe" :disabled="row.enabled !== 1 || !!refreshingId">
+                  重新探测并保存版本
+                </el-dropdown-item>
+                <el-dropdown-item command="refresh" :disabled="!!refreshingId">
+                  <el-button link type="success">刷新能力</el-button>
                 </el-dropdown-item>
                 <el-dropdown-item divided command="delete">
                   <el-button link type="danger">删除</el-button>
@@ -358,7 +382,7 @@ usePaletteAction({
           <el-input v-model="form.description" type="textarea" :rows="2" />
         </el-form-item>
 
-        <el-divider content-position="left">组件版本</el-divider>
+        <el-divider content-position="left">手工登记（优先展示探测结果）</el-divider>
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="集群版本">

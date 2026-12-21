@@ -57,8 +57,8 @@ class CoreV1SecretOperationsTest {
         var source = secret("cert-manager");
         var ops = operations(source);
         for (var dto : List.of(ops.get("demo", "web-tls"), ops.list("demo", null, null).getFirst())) {
-            assertThat(dto.getData()).containsOnlyKeys("tls.key", "tls.crt", "extra");
-            assertThat(dto.getData().values()).containsOnly("******");
+            assertThat(dto.getKeyCount()).isEqualTo(3);
+            assertThat(dto.getData()).isEmpty();
             assertThat(dto.getAnnotations()).containsOnlyKeys(CERT).containsEntry(CERT, "web-certificate");
             assertThat(dto.getLabels()).containsEntry(OWNER, "cert-manager");
         }
@@ -77,18 +77,43 @@ class CoreV1SecretOperationsTest {
         source.getMetadata().setAnnotations(null);
         source.setData(Map.of("unexpected", "not valid base64"));
         var dto = new CoreV1SecretConverter().revert(source);
-        assertThat(dto.getData()).containsEntry("unexpected", "******");
+        assertThat(dto.getKeys()).containsExactly("extra", "unexpected");
         assertThat(dto.getAnnotations()).isNullOrEmpty();
     }
 
-    @Test void unrelatedSecretsRetainDecodedDataAndYamlWithoutMutatingTheClientObject() {
+    @Test void ordinarySecretRequiresExplicitReveal() {
         var source = secret("other");
-        var ops = operations(source);
+        source.setType("Opaque");
+        var ops = operations(source).withPolicy(s -> "GENERAL");
+        assertThat(ops.list("demo", null, null).getFirst().getKeys()).isNull();
         var dto = ops.get("demo", "web-tls");
-        assertThat(dto.getData()).containsEntry("tls.key", "private-key").containsEntry("tls.crt", "cert");
-        assertThat(dto.getAnnotations()).containsEntry("custom", "sensitive-note");
-        assertThat(ops.yaml("demo", "web-tls")).contains(PRIVATE, "plaintext-value", APPLIED)
-                .doesNotContain("managedFields");
-        assertThat(source.getMetadata().getManagedFields()).hasSize(1);
+        assertThat(dto.getKeys()).containsExactly("extra", "tls.crt", "tls.key");
+        assertThat(dto.getData()).isEmpty();
+        assertThat(dto.getAnnotations()).doesNotContainKeys("custom", APPLIED);
+        assertThat(ops.yaml("demo", "web-tls")).doesNotContain(PRIVATE, "plaintext-value", APPLIED, "managedFields");
+        assertThat(ops.reveal("demo", "web-tls").getData()).containsEntry("tls.key", "private-key");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> operations(source).reveal("demo", "web-tls"))
+                .hasMessageContaining("不允许");
+    }
+
+    @Test void mergePreservesUnspecifiedBinaryDataAndRejectsStaleOrMaskedWrites() {
+        var source = secret("other");
+        source.getMetadata().setResourceVersion("5");
+        source.setData(Map.of("bin", "/w==", "remove", PRIVATE));
+        var input = new com.coding.common.models.k8s.dto.SecretDTO();
+        input.setResourceVersion("5");
+        input.setType(source.getType());
+        input.setRemovedKeys(List.of("remove"));
+        input.setData(Map.of("changed", "new"));
+        var updated = CoreV1SecretOperations.merge(source, input);
+        assertThat(updated.getData()).containsOnlyKeys("bin").containsEntry("bin", "/w==");
+        assertThat(updated.getStringData()).containsOnlyKeys("changed");
+        input.setResourceVersion("4");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
+                .hasMessageContaining("刷新");
+        input.setResourceVersion("5");
+        input.setData(Map.of("changed", "******"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
+                .hasMessageContaining("掩码");
     }
 }

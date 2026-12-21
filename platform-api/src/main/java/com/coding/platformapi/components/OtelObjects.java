@@ -9,7 +9,7 @@ import java.util.Map;
  * OTel 采集栈的 CR 对象（S3.6 的 {@code extraObjects}）。
  *
  * <p>这里生成的是**第二遍 operator release** 要下发的对象：3 个 Instrumentation +
- * 1 个 collector gateway。第一遍只装 CRD + operator（否则 Helm Build 阶段找不到 CRD）。
+ * 网关和 sidecar 两个 Collector，以及网关只读权限和绑定。第一遍只装 CRD + operator（否则 Helm Build 阶段找不到 CRD）。
  *
  * <p>字符串里保留平台占位符（{@code ${temp...}}、{@code ${otel.*}}、{@code ${cluster.name}}），
  * 由 {@link ValueTemplate} 在落库前解析；collector 自己的 {@code ${env:...}} 含冒号，
@@ -56,13 +56,15 @@ public final class OtelObjects {
      */
     public static List<Map<String, Object>> build(boolean logsEnabled, int gatewayReplicas,
                                                   String tempoTlsMode, GatewayResources resources) {
-        return List.of(
+        List<Map<String, Object>> objects = new ArrayList<>(List.of(
                 instrumentation("platform-instrumentation", true, false),
                 instrumentation("platform-instrumentation-logs", false, true),
                 instrumentation("platform-instrumentation-all", true, true),
                 gateway(logsEnabled, gatewayReplicas, tempoTlsMode,
                         resources == null ? GatewayResources.DEFAULT : resources),
-                sidecar());
+                sidecar()));
+        objects.addAll(gatewayRbac());
+        return List.copyOf(objects);
     }
 
     /**
@@ -92,7 +94,7 @@ public final class OtelObjects {
                                 Map.of("key", "k8s.pod.uid", "value", "${env:K8S_POD_UID}",
                                         "action", "upsert"))),
                         // 不再在 sidecar 里跑 k8sattributes：sidecar 用 Pod 的 SA，未必有 list pods 权限；
-                        // gateway 收到同 Pod IP 的 OTLP 后会用 from: connection 补齐 deployment
+                        // gateway 同时核对来源 IP 和 Pod UID 后，补齐工作负载与空间分配信息
                         "batch", Map.of("timeout", "5s")),
                 "exporters", Map.of("otlp", Map.of(
                         "endpoint", GATEWAY_SERVICE + "." + NAMESPACE + ".svc:4317",
@@ -146,7 +148,10 @@ public final class OtelObjects {
         spec.put("sampler", tracing
                 ? Map.of("type", "parentbased_traceidratio", "argument", "${otel.sampling}")
                 : Map.of("type", "always_off"));
-        spec.put("resource", Map.of("resourceAttributes", Map.of("cluster.name", "${cluster.name}")));
+        env.add(Map.of("name", "PLATFORM_POD_UID", "valueFrom",
+                Map.of("fieldRef", Map.of("fieldPath", "metadata.uid"))));
+        spec.put("resource", Map.of("resourceAttributes", Map.of(
+                "cluster.name", "${cluster.name}", "k8s.pod.uid", "$(PLATFORM_POD_UID)")));
         spec.put("java", logs
                 ? Map.of("env", List.of(
                         Map.of("name", "OTEL_INSTRUMENTATION_LOGBACK_APPENDER_ENABLED", "value", "true"),
@@ -159,6 +164,23 @@ public final class OtelObjects {
                 "kind", "Instrumentation",
                 "metadata", Map.of("name", name, "namespace", NAMESPACE),
                 "spec", spec);
+    }
+
+    /** 仅授权网关 Collector 查询元数据，应用和 sidecar 不需要集群读权限。 */
+    static List<Map<String, Object>> gatewayRbac() {
+        String role = GATEWAY + "-metadata";
+        String group = "rbac.authorization.k8s.io";
+        return List.of(
+                Map.of("apiVersion", group + "/v1", "kind", "ClusterRole", "metadata", Map.of("name", role),
+                        "rules", List.of(
+                                Map.of("apiGroups", List.of(""), "resources", List.of("pods", "namespaces", "nodes"),
+                                        "verbs", List.of("get", "list", "watch")),
+                                Map.of("apiGroups", List.of("apps"), "resources", List.of("replicasets"),
+                                        "verbs", List.of("get", "list", "watch")))),
+                Map.of("apiVersion", group + "/v1", "kind", "ClusterRoleBinding", "metadata", Map.of("name", role),
+                        "roleRef", Map.of("apiGroup", group, "kind", "ClusterRole", "name", role),
+                        "subjects", List.of(Map.of("kind", "ServiceAccount", "name", GATEWAY_SERVICE,
+                                "namespace", NAMESPACE))));
     }
 
     private static Map<String, Object> gateway(boolean logsEnabled, int replicas, String tempoTlsMode,
@@ -217,18 +239,24 @@ public final class OtelObjects {
                         "limit_percentage", 80,
                         "spike_limit_percentage", 20),
                 // 应用 span 由 Instrumentation 带 cluster.name；网格 span 没有 —— 在 gateway 统一补
-                "resource", Map.of("attributes", List.of(Map.of(
-                        "key", "cluster.name", "value", "${cluster.name}", "action", "upsert"))),
+                "resource", Map.of("attributes", List.of(
+                        Map.of("key", "cluster.name", "value", "${cluster.name}", "action", "upsert"),
+                        Map.of("key", "k8s.namespace.name", "action", "delete"),
+                        Map.of("key", "k8s.pod.ip", "action", "delete"),
+                        Map.of("key", "platform.allocation.id", "action", "delete"))),
                 "k8sattributes", Map.of(
                         "auth_type", "serviceAccount",
+                        "wait_for_metadata", true,
                         "extract", Map.of("metadata", List.of(
-                                "k8s.namespace.name", "k8s.pod.name",
+                                "k8s.namespace.name", "k8s.pod.name", "k8s.pod.uid",
                                 "k8s.deployment.name", "k8s.statefulset.name",
-                                "k8s.daemonset.name", "k8s.job.name", "k8s.node.name")),
-                        "pod_association", List.of(
-                                Map.of("sources", List.of(Map.of(
-                                        "from", "resource_attribute", "name", "k8s.pod.ip"))),
-                                Map.of("sources", List.of(Map.of("from", "connection"))))),
+                                "k8s.daemonset.name", "k8s.job.name", "k8s.node.name"),
+                                "labels", List.of(Map.of("from", "namespace", "tag_name", "platform.allocation.id",
+                                        "key", com.coding.common.security.NamespaceOwnership.LABEL))),
+                        // 同一条规则要求连接来源和 Pod UID 同时匹配，不能回退到业务自报的 IP。
+                        "pod_association", List.of(Map.of("sources", List.of(
+                                Map.of("from", "connection"),
+                                Map.of("from", "resource_attribute", "name", "k8s.pod.uid"))))),
                 "batch", Map.of("timeout", "5s", "send_batch_size", 8192)));
         config.put("exporters", exporters);
         config.put("service", Map.of("pipelines", pipelines));

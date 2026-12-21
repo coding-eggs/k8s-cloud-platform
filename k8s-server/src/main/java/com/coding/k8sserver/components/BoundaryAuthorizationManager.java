@@ -89,7 +89,7 @@ public class BoundaryAuthorizationManager implements AuthorizationManager<Reques
                 .map(GrantedAuthority::getAuthority)
                 .anyMatch(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY::equals);
         if (!platformSide) {
-            log.warn("[K8S] Blocked: 调用方 {} 无平台侧身份（data.platformRoles 为空），"
+            log.warn("[K8S] Blocked: 调用方 {} 无平台侧身份（未获得当前平台视图授权），"
                             + "访问平台侧端点 {} {}", auth.getName(),
                     ctx.getRequest().getMethod(), ctx.getRequest().getRequestURI());
         }

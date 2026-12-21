@@ -111,4 +111,8 @@ public class InternalSliceConfig {
             throw new IllegalStateException(e);
         }
     }
+    @org.springframework.context.annotation.Bean
+    com.coding.common.components.jwt.JwtPermissionResolver permissionResolver() {
+        return com.coding.common.components.jwt.JwtPermissionResolver.noop();
+    }
 }

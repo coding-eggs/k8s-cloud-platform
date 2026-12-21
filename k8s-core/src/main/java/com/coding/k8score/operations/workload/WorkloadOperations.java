@@ -50,12 +50,17 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final KubernetesClient client;
 
     private final WorkloadConverter converter;
+    @FunctionalInterface
+    public interface PodGuard {
+        void enforce(KubernetesClient client, String namespace, PodSpec spec, boolean scaleOnly);
+    }
+    private final PodGuard podGuard;
     private final Consumer<PodSpec> enforceScheduling;
     private final Consumer<PodSpec> validateScale;
     private final BiConsumer<HasMetadata, HasMetadata> validateUpdate;
 
     public WorkloadOperations(KubernetesClient client, WorkloadConverter converter) {
-        this(client, converter, spec -> {}, spec -> {}, (old, next) -> {});
+        this(client, converter, (c, ns, spec, scale) -> {}, spec -> {}, spec -> {}, (old, next) -> {});
     }
 
     /** 每次请求绑定已授权集群的策略，不在共享 client 上存放租户上下文。 */
@@ -65,7 +70,11 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
 
     public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp,
                                                     BiConsumer<HasMetadata, HasMetadata> onUpdate) {
-        return new WorkloadOperations(client, converter, enforce, onScaleUp, onUpdate);
+        return new WorkloadOperations(client, converter, podGuard, enforce, onScaleUp, onUpdate);
+    }
+
+    public WorkloadOperations withPodGuard(PodGuard guard) {
+        return new WorkloadOperations(client, converter, guard, enforceScheduling, validateScale, validateUpdate);
     }
 
     private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
@@ -76,6 +85,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
 
     /** 必须在 converter 和历史模板替换之后执行，确保写回的是带有调度限制的最终 Pod 模板。 */
     private <T extends HasMetadata> T enforceTemplate(T workload) {
+        podGuard.enforce(client, workload.getMetadata().getNamespace(), podSpecOf(workload), false);
         enforceScheduling.accept(podSpecOf(workload));
         return workload;
     }
@@ -83,6 +93,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     /** 仅扩容可能新增副本。旧模板不合规时仍允许用户缩容或停机。 */
     private void checkScaleUp(HasMetadata live, Integer replicas, int requested) {
         if (requested > 0 && (replicas == null || requested > replicas)) {
+            podGuard.enforce(client, live.getMetadata().getNamespace(), podSpecOf(live), true);
             validateScale.accept(podSpecOf(live));
         }
     }

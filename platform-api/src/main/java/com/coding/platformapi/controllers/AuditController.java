@@ -67,6 +67,9 @@ public class AuditController {
         q.setNamespace(req.getNamespace());
         q.setResult(req.getResult());
         q.setAction(req.getAction());
+        q.setAccessMode(req.getAccessMode());
+        q.setRequestId(req.getRequestId());
+        q.setExecutionId(req.getExecutionId());
         q.setCursorOccurredAt(req.getCursorOccurredAt());
         q.setCursorId(req.getCursorId());
         q.setLimit(req.getLimit());

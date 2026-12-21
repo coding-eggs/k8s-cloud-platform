@@ -287,7 +287,21 @@ public class CertificateIssuers {
         }
     }
 
+    public java.util.Set<String> signingKeys(KubernetesClient client, String ns) {
+        CertificateRules.namespace(ns);
+        var names = new java.util.HashSet<String>();
+        collectSigningKeys(client, ns, ISSUER, names);
+        if (clusterResourceNamespace.equals(ns)) collectSigningKeys(client, null, CLUSTER, names);
+        collectSigningKeys(client, ns, CERTIFICATE, names);
+        return names;
+    }
+
     private boolean referencesCa(KubernetesClient client, String ns, ResourceDefinitionContext type) {
+        return collectSigningKeys(client, ns, type, new java.util.HashSet<>());
+    }
+
+    private boolean collectSigningKeys(KubernetesClient client, String ns, ResourceDefinitionContext type,
+                                       java.util.Set<String> names) {
         try {
             var resources = client.genericKubernetesResources(type);
             var result = ns == null ? resources.list() : resources.inNamespace(ns).list();
@@ -295,10 +309,16 @@ public class CertificateIssuers {
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank())) {
                 throw invalid("无法完整核对 CA 签发资源，请稍后重试");
             }
-            return result.getItems().stream().anyMatch(item ->
-                    item.get("spec", "ca", "secretName") != null || Boolean.TRUE.equals(item.get("spec", "isCA"))
-                    || (item.getMetadata() != null && item.getMetadata().getLabels() != null
-                        && item.getMetadata().getLabels().containsKey(BOOTSTRAP)));
+            boolean found = false;
+            for (var item : result.getItems()) {
+                String name = item.get("spec", "ca", "secretName");
+                if (name != null) names.add(name);
+                boolean ca = Boolean.TRUE.equals(item.get("spec", "isCA")) || (item.getMetadata() != null
+                        && item.getMetadata().getLabels() != null && item.getMetadata().getLabels().containsKey(BOOTSTRAP));
+                if (ca && item.get("spec", "secretName") instanceof String secret) names.add(secret);
+                found |= ca || name != null;
+            }
+            return found;
         } catch (KubernetesClientException ex) {
             if (ex.getCode() == 404) return false;
             throw invalid("无法核对 CA 签发资源，请检查集群连接和 cert-manager 访问权限");

@@ -13,6 +13,7 @@ import java.util.List;
 @Data
 public class AppPruneRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private List<AppObjectRefDTO> objects;

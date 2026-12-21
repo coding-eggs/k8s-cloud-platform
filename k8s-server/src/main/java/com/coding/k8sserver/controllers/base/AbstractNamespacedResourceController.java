@@ -140,7 +140,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     public ResponseData<T> create(@RequestParam(required = false) String tenantId,
                                   @RequestParam String clusterId,
                                   @RequestBody T body) {
-        AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
+        AccessContext ctx = resolveWrite(tenantId, clusterId, body);
         beforeCreate(body, clusterId);
         T item = ops(ctx, clusterId).create(body);
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
@@ -180,7 +180,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                                   @RequestParam(required = false) String tenantId,
                                   @RequestParam String clusterId,
                                   @RequestBody T body) {
-        AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
+        AccessContext ctx = resolveWrite(tenantId, clusterId, body);
         // 挡住"路径是用户资源、body.name 是受管资源"的绕过：两者必须一致
         if (body.getName() != null && !body.getName().isBlank() && !body.getName().equals(name)) {
             throw new com.coding.common.exception.CloudPlatformException(
@@ -219,10 +219,21 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     }
 
     /**按 {@link #accessBoundary()} 选择解析入口：TENANT → 分配表边界；PLATFORM → 仅集群可达性 */
+    private AccessContext resolveWrite(String tenantId, String clusterId, T body) {
+        var supplied = body.getTenantId();
+        if ((org.springframework.util.StringUtils.hasText(supplied) && org.springframework.util.StringUtils.hasText(tenantId)
+                && !supplied.equals(tenantId)) || (org.springframework.util.StringUtils.hasText(body.getClusterId())
+                && !clusterId.equals(body.getClusterId())))
+            throw com.coding.common.security.NamespaceOwnership.mismatch();
+        var ctx = resolve(org.springframework.util.StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
+        body.setTenantId(ctx.tenantId());
+        body.setClusterId(clusterId);
+        return ctx;
+    }
+
     protected AccessContext resolve(String explicitTenantId, String clusterId, String namespace) {
-        return accessBoundary() == AccessBoundary.PLATFORM
-                ? accessResolver.resolvePlatformNamespacedAccess(clusterId)
-                : accessResolver.resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
+        if (accessBoundary() == AccessBoundary.PLATFORM) accessResolver.resolvePlatformNamespacedAccess(clusterId);
+        return accessResolver.resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
     }
 
     /**租户模式→tenant client（最小权限）；admin 模式（含 PLATFORM 边界）→admin client */

@@ -87,7 +87,7 @@ public class CertificateAccess {
         return data != null && data.get("username") instanceof String u ? u : jwt.getSubject();
     }
 
-    private Scope target(String cluster, String ns, String tenantId) {
+    Scope target(String cluster, String ns, String tenantId) {
         var rows = allocations.selectByClusterAndNs(cluster, ns);
         var row = rows.size() == 1 ? rows.getFirst() : null;
         if (row != null && (!"ACTIVE".equals(row.getLifecycle()) ||

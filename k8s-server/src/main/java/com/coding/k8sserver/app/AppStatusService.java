@@ -62,7 +62,7 @@ public class AppStatusService {
 
     public AppStatusResultDTO status(AppStatusRequestDTO req) {
         List<AppObjectStatusDTO> out = new ArrayList<>();
-        KubernetesClient client = clients.getAdminClient(req.getClusterId());
+        KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         for (AppObjectRefDTO ref : req.getObjects()) {
             out.add(stateOf(client, ref));
         }

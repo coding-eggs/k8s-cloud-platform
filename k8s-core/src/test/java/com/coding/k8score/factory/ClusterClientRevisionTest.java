@@ -26,7 +26,18 @@ class ClusterClientRevisionTest {
         var factory = spy(new KubernetesClientFactory());
         ReflectionTestUtils.setField(factory, "k8sClusterMapper", store);
         doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createAdminClient(any());
-        doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createTenantClient(any(), any());
+        var tenants = mock(com.coding.data.mapper.auth.PlatformTenantMapper.class);
+        var tenant = new com.coding.data.models.auth.PlatformTenant();
+        tenant.setId("t");
+        tenant.setServiceAccount("tenant");
+        tenant.setStatus((byte) 1);
+        when(tenants.selectByPrimaryKey(any())).thenReturn(tenant);
+        ReflectionTestUtils.setField(factory, "tenantMapper", tenants);
+        doAnswer(invocation -> {
+            java.util.Map<String, java.time.Instant> expiry = invocation.getArgument(3);
+            expiry.put("t", java.time.Instant.MAX);
+            return mock(KubernetesClient.class);
+        }).when(factory).createTenantClient(any(), any(), any(), any());
         return factory;
     }
 

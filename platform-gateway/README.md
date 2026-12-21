@@ -58,7 +58,7 @@
    ⚠️ `427753eb` 的 api **没有** context-path `/api`：这一步网关要设 `API_CONTEXT_PATH=`（空串）。
 4. **nginx 切 `PLATFORM_GATEWAY_URL`**（platform-web 镜像的运行时变量，默认 `http://platform-gateway:8090`，**不要以 `/` 结尾**——
    nginx 原样转发 `/api/**`，带了 `/` 会把前缀剥掉）→ 重新登录 → 跑 §6 验收。
-5. **配 NetworkPolicy**（§4）：api 入站只放网关；auth 入站放 nginx + 网关。
+5. **按 §4 切换告警投递，再启用 NetworkPolicy**。
 6. **确认 5 生效之后**，再部署本分支最新的 api 构建（含 Task 12：只校验登录；context-path=`/api`），
    **紧接着**把网关的 `API_CONTEXT_PATH` 去掉（回默认 `/api`）并重启网关。两步之间 api 路由会 404 几秒（api 单副本，本来就会断）。
    Alertmanager 若直连 api 推告警，webhook 地址同步改为带 `/api`。
@@ -67,53 +67,34 @@
 auth 的 `/internal/**` 不能只靠 NetworkPolicy 隔离：auth 的协议端点（登录、`/oauth2/**`）仍要 nginx 可达。
 所以 `/internal/` 靠 **nginx 对 `/auth/internal/` 回 404**（nginx 不转发该前缀）+ 网络上只有网关能直连 auth。
 
-## 4. NetworkPolicy 示例
+## 4. 通过 Calico 限制平台服务入站来源
 
-按 Pod label 放行（label 按实际部署改；命名空间同为平台所在 ns）：
+以下步骤由平台管理员执行。脚本仅生成 Kubernetes NetworkPolicy 清单，发布服务不会自动下发策略。
 
-```yaml
-# api：只收网关（Alertmanager 若直连 api 推告警，再放它的来源）
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: platform-api-ingress
-spec:
-  podSelector:
-    matchLabels: { app: platform-api }
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels: { app: platform-gateway }
-      ports:
-        - { protocol: TCP, port: 8081 }
-    # - from:                                   # 可选：Alertmanager 直连 /alert/webhook
-    #     - namespaceSelector:
-    #         matchLabels: { kubernetes.io/metadata.name: monitoring }
-    #   ports:
-    #     - { protocol: TCP, port: 8081 }
----
-# auth：nginx（协议端点）+ 网关（/internal/**）
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: platform-auth-ingress
-spec:
-  podSelector:
-    matchLabels: { app: platform-auth }
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels: { app: platform-web }
-        - podSelector:
-            matchLabels: { app: platform-gateway }
-      ports:
-        - { protocol: TCP, port: 9527 }
+1. 先检查平台及监控空间的 Pod 标签、实际监听端口、探活、监控抓取、后台任务和现有策略。只有平台维护者可以在这两个空间创建工作负载或修改受信标签，包括通过应用、流水线和代操作入口。不能保证这一点时先收紧写权限。核对叠加生效的其他放行策略，保留修改前的清单。
+2. 在 platform-api 配置环境变量 `ALERT_GATEWAY_URLS`。填写完整网关地址，多项用英文逗号分隔。例如同集群可用 `http://platform-gateway.platform-system.svc:8090/api/alert/webhook`，实际以 Service 名和端口为准。远端集群选择可达的 HTTPS 入口，经 Web 代理转到 Gateway。逐集群更新 Prometheus 组件，核对快照和 Alertmanager 实际配置。确认告警经 Gateway 到达 API、集群标识正确且错误密钥被拒绝。API 回环自测不覆盖这条链路。
+3. 同一平台应用下的五个工作负载按实际的 `platform.coding/app` 和 `platform.coding/app-node` 填写。下例用 Bash，在仓库根目录执行。每个变量都应来自已核对的 Pod 标签。
+
+```bash
+kubectl get pods -n platform-system -L platform.coding/app,platform.coding/app-node
+kubectl get pods -n monitor -l app.kubernetes.io/name=alertmanager
+python3 platform-gateway/deploy/platform_ingress.py --app-id "$APP_ID" \
+  --web "$WEB_KEY" --gateway "$GATEWAY_KEY" --api "$API_KEY" \
+  --auth "$AUTH_KEY" --k8s-server "$SERVER_KEY" > platform-ingress.json
+kubectl apply --dry-run=server -f platform-ingress.json
+kubectl diff -f platform-ingress.json
 ```
 
-⚠️ api / k8s-server 也要拉 auth 的 JWKS（`/auth/oauth2/jwks`）：若它们与 auth 不同节点池或启用了更严的默认拒绝，
-把 `app: platform-api`、`app: k8s-server` 也加进 auth 的 `from`。
+| 目标 Pod 和 TCP 端口 | 允许来源 |
+| --- | --- |
+| Gateway 8090 | Web、monitor 空间的 Alertmanager |
+| API 8081 | Gateway |
+| k8s-server 8080 | API |
+| Auth 9527 | Web、Gateway、API、k8s-server |
+
+可用 `--namespace`、`--monitor` 调整空间。分应用部署、自定义端口、其他合法入口和监控端口需按实际拓扑调整清单。逐项核对目标与来源选择器命中的 Pod 集合，不能仅凭 dry-run 成功判断。Auth 的管理接口和 JWKS 共用 9527，允许读取公钥的服务也能连接管理接口。两套 Web 代理均须拒绝 `/auth/internal/`，Auth 仍校验 JWT。
+
+4. 在维护窗口执行 `kubectl apply -f platform-ingress.json`。验证登录、JWKS、告警、终端、探活及采集。普通业务 Pod 直连 API、Auth 和执行端须失败。核对已有的网络策略、服务网格和代理是否改变实际来源。回滚时恢复原有同名策略，仅删除本次新建的策略。回退告警地址前先恢复对应网络路径。
 
 ## 5. 长连接
 
@@ -144,9 +125,9 @@ api 中继直接回 `{"type":"pong"}`、**不转发给 k8s-server**；前端 60s
 - [ ] 无权用户调有行接口 → 403，审计页出现一条网关写的 DENIED（requestPath 无 query）
 - [ ] OAuth 客户端页增删改、重置密钥、停用全部可用，审计页出现 auth 写的 SUCCESS 记录
 - [ ] 非管理员调 `/api/jwks/generate` → 403；直接访问 `/auth/jwk/generate` 与 `/auth/internal/jwk/generate` → 404
-- [ ] 终端静默 40 分钟后仍可输入（跨过 nginx 1800s 也不断 —— 心跳在跑）
+- [ ] 凭据有效期内终端静默 40 分钟后仍可输入。撤权或凭据过期后，终端在下一次权限复核时断开
 - [ ] 终端里粘贴 300KB 文本不断开
 - [ ] 下载 100MB 对象：进度立刻开始走，网关内存无明显上涨
 - [ ] 终端打开时滚动重启网关 → 终端提示断开，点「重新连接」恢复
 - [ ] 权限点管理页新增一行 → 60s 内网关按新行判定
-- [ ] Alertmanager 告警推送仍能进来（`/alert/webhook`）
+- [ ] Alertmanager 经网关 `/api/alert/webhook` 投递成功，错误密钥被 API 拒绝

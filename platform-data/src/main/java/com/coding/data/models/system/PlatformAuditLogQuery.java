@@ -15,6 +15,10 @@ import java.util.Date;
  */
 @Data
 public class PlatformAuditLogQuery {
+    private String accessMode;
+    private String requestId;
+    private String executionId;
+
 
     // ---- 筛选（全部可选） ----
 

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.ServiceDTO;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
@@ -19,6 +20,16 @@ public class ServiceController extends AbstractNamespacedResourceController<Serv
 
     public ServiceController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver) {
         super(operationsFactory, accessResolver);
+    }
+
+    @Override
+    protected void beforeCreate(ServiceDTO body, String clusterId) {
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+    }
+
+    @Override
+    protected void beforeUpdate(ServiceDTO body, String clusterId) {
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
     }
 
     @Override

@@ -7,10 +7,8 @@ import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.ClusterRoleDTO;
 import com.coding.common.models.k8s.dto.ImagePullSecretRefDTO;
 import com.coding.common.models.k8s.dto.PolicyRuleDTO;
-import com.coding.common.models.k8s.dto.RoleBindingDTO;
 import com.coding.common.models.k8s.dto.RulesPayload;
 import com.coding.common.models.k8s.dto.ServiceAccountDTO;
-import com.coding.common.models.k8s.dto.admin.AdminAllocationRef;
 import com.coding.common.models.k8s.dto.admin.AdminCleanupRequest;
 import com.coding.common.utils.K8sNaming;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
@@ -173,8 +171,33 @@ public class K8sProvisioningService {
 
     public com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         var client = clientFactory.getAdminClient(clusterId);
-        String uid = namespaceUid(clusterId, namespace);
-        if (uid == null) throw new IllegalStateException("命名空间不存在");
+        var live = client.namespaces().withName(namespace).get();
+        if (live == null || live.getMetadata().getDeletionTimestamp() != null)
+            throw new IllegalStateException("命名空间不存在或正在删除");
+        var meta = live.getMetadata();
+        String uid = meta.getUid();
+        if (uid == null || uid.isBlank()) throw new IllegalStateException("无法核对空间 UID");
+        List<String> ownership = new ArrayList<>();
+        if (meta.getAnnotations().containsKey("platform.coding/namespace-request")
+                || meta.getLabels().containsKey("platform.ackcp.cloud/allocation-id"))
+            ownership.add("空间带有原申请或原分配标识");
+        for (var binding : client.rbac().roleBindings().inNamespace(namespace).list().getItems()) {
+            if (binding.getMetadata().getName().startsWith("tn-") || binding.getSubjects().stream().anyMatch(s ->
+                    "ServiceAccount".equals(s.getKind()) && SystemConstant.SYSTEM_NAMESPACE.equals(s.getNamespace())
+                    && s.getName().startsWith("tn-")))
+                ownership.add("已有租户角色绑定 " + binding.getMetadata().getName());
+        }
+        List<String> endpoints = new ArrayList<>();
+        for (var svc : client.services().inNamespace(namespace).list().getItems()) {
+            if (svc.getSpec() == null) continue;
+            for (var port : svc.getSpec().getPorts()) {
+                if (port.getNodePort() != null)
+                    endpoints.add(svc.getMetadata().getName() + " · NodePort " + port.getNodePort());
+            }
+            if ("LoadBalancer".equals(svc.getSpec().getType())) endpoints.add(svc.getMetadata().getName() + " · LoadBalancer");
+        }
+        for (var ingress : client.network().v1().ingresses().inNamespace(namespace).list().getItems())
+            endpoints.add("Ingress/" + ingress.getMetadata().getName());
         List<String> volumes = new ArrayList<>();
         for (var claim : client.persistentVolumeClaims().inNamespace(namespace).list().getItems()) {
             var name = claim.getSpec().getVolumeName();
@@ -182,9 +205,26 @@ public class K8sProvisioningService {
             volumes.add(claim.getMetadata().getName() + " · " + (pv == null ? "未绑定或策略未知" : pv.getSpec().getPersistentVolumeReclaimPolicy()));
         }
         var pods = client.pods().inNamespace(namespace).list().getItems();
-        var workloads = pods.stream().flatMap(p -> p.getMetadata().getOwnerReferences().stream())
-                .map(o -> o.getKind() + "/" + o.getName()).distinct().sorted().toList();
-        return new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview(uid, pods.size(), volumes, workloads);
+        // 停止业务后没有 Pod，仍需展示保留的控制器和零副本工作负载。
+        var workloads = new java.util.TreeSet<String>();
+        var apps = client.apps();
+        var batch = client.batch().v1();
+        apps.deployments().inNamespace(namespace).list().getItems().forEach(
+                obj -> workloads.add("Deployment/" + obj.getMetadata().getName()));
+        apps.statefulSets().inNamespace(namespace).list().getItems().forEach(
+                obj -> workloads.add("StatefulSet/" + obj.getMetadata().getName()));
+        apps.daemonSets().inNamespace(namespace).list().getItems().forEach(
+                obj -> workloads.add("DaemonSet/" + obj.getMetadata().getName()));
+        batch.cronjobs().inNamespace(namespace).list().getItems().forEach(
+                obj -> workloads.add("CronJob/" + obj.getMetadata().getName()));
+        batch.jobs().inNamespace(namespace).list().getItems().forEach(
+                obj -> workloads.add("Job/" + obj.getMetadata().getName()));
+        pods.stream().flatMap(p -> p.getMetadata().getOwnerReferences().stream())
+                .map(owner -> owner.getKind() + "/" + owner.getName()).forEach(workloads::add);
+        if (!uid.equals(namespaceUid(clusterId, namespace)))
+            throw new IllegalStateException("命名空间在预览期间已变更，请刷新后重试");
+        return new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview(
+                uid, pods.size(), volumes, List.copyOf(workloads), endpoints, ownership, Map.of());
     }
 
     /**
@@ -292,32 +332,9 @@ public class K8sProvisioningService {
         }
     }
 
-    /**
-     * 删除分配对应的 RoleBinding（不删 ns）。仅供租户清理流程内部使用；
-     * 单点 CRUD 走 /rolebindings 通用端点。
-     */
-    private void deallocateNamespace(String clusterId, String namespace, String serviceAccount) {
-        NamespacedOperations<RoleBindingDTO> ops = operationsFactory.getAdminNamespacedOperation(
-                ResourceType.ROLE_BINDING, clusterId);
-        ops.delete(namespace, K8sNaming.tenantServiceAccount(serviceAccount));
-    }
-
-    /**
-     * 租户 K8s 侧批量清理（best-effort）：各分配 ns 的 RoleBinding + 指定集群的 SA，
-     * 并清除对应租户 client 缓存（SA 删除后旧 token client 已不可用）
-     */
+    /** 租户删除前已完成空间回收，此处仅处理 SA 和连接缓存。 */
     public void cleanupTenant(AdminCleanupRequest req) {
         Set<String> touchedClusters = new HashSet<>();
-        if (req.getRoleBindings() != null) {
-            for (AdminAllocationRef ref : req.getRoleBindings()) {
-                touchedClusters.add(ref.getClusterId());
-                try {
-                    deallocateNamespace(ref.getClusterId(), ref.getNamespace(), req.getServiceAccount());
-                } catch (Exception e) {
-                    log.warn("删除集群 {} ns {} 的 RoleBinding 失败：{}", ref.getClusterId(), ref.getNamespace(), e.getMessage());
-                }
-            }
-        }
         if (req.getSaClusterIds() != null) {
             for (String clusterId : req.getSaClusterIds()) {
                 touchedClusters.add(clusterId);

@@ -88,6 +88,12 @@ public class HelmRunner {
     }
 
     /** 客户端渲染校验（不连集群）—— 模板/values 错误在这一步硬失败 */
+    public HelmResult renderLocal(Path chartDir, Path valuesFile, String namespace) {
+        // Explicit empty config prevents fallback to a developer's default kubeconfig.
+        return exec("apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\n",
+                renderArgs(chartDir, valuesFile, namespace, false));
+    }
+
     public HelmResult render(String kubeconfig, Path chartDir, Path valuesFile, String namespace) {
         return render(kubeconfig, chartDir, valuesFile, namespace, false);
     }

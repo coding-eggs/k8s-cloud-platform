@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { clusterApi, namespaceApi, templateApi, tenantApi } from '@/api'
 import type { K8sCluster, NamespaceAllocation, PlatformTenant, RbacTemplate } from '@/types'
 
@@ -25,13 +25,6 @@ const defaultTemplate = computed(() => templates.value.find((t) => t.builtIn ===
 // 命名空间下拉：集群内已有命名空间（选中集群后拉取）；新名字经 allow-create 手填，提交时仍走命名规范校验
 const nsOptions = ref<string[]>([])
 const nsLoading = ref(false)
-// const SYSTEM_NAMESPACES = [
-//     'kube-system', 'kube-public', 'kube-node-lease'
-// ]
-const SYSTEM_NAMESPACES = [
-    ""
-]
-
 async function loadNsOptions(): Promise<void> {
   if (!form.clusterId) {
     nsOptions.value = []
@@ -84,13 +77,30 @@ async function submit(): Promise<void> {
   }
   saving.value = true
   try {
-    await tenantApi.namespaceAllocate({
-      tenantId: form.tenantId,
-      clusterId: form.clusterId,
-      namespace: ns,
-      roleTemplateId: form.roleTemplateId || undefined,
-      expiresAt: expiresAt.value?.getTime(),
-    })
+    const request = {
+      tenantId: form.tenantId, clusterId: form.clusterId, namespace: ns,
+      roleTemplateId: form.roleTemplateId || undefined, expiresAt: expiresAt.value?.getTime(),
+    }
+    const preview = await tenantApi.namespacePreview(request)
+    if (preview.conflicts.length) {
+      await ElMessageBox.alert(preview.conflicts.join('、'), '无法分配，请先核实原有资源和归属', { type: 'error' })
+      return
+    }
+    if (preview.uid) {
+      const tenant = enabledTenants.value.find(t => t.id === request.tenantId)?.name ?? request.tenantId
+      const cluster = enabledClusters.value.find(c => c.clusterId === request.clusterId)?.clusterName ?? request.clusterId
+      await ElMessageBox.prompt([
+        `将把 ${cluster} 中已有的 ${ns} 分配给租户 ${tenant}。该租户将能访问现有资源。`,
+        `Pod ${preview.pods} 个，工作负载 ${preview.workloads.join('、') || '无'}`,
+        `PVC ${preview.volumes.join('、') || '无'}`,
+        `服务入口 ${preview.endpoints.join('、') || '无'}`,
+        '请核实数据和凭据归属，输入完整命名空间名称确认。',
+      ].join('\n'), '确认接管已有命名空间', {
+        type: 'warning', inputValidator: value => value === ns || '请输入完整命名空间名称',
+        confirmButtonText: '确认分配', cancelButtonText: '取消',
+      })
+    }
+    await tenantApi.namespaceAllocate({ ...request, expectedUid: preview.uid, confirmation: preview.uid ? ns : undefined })
     ElMessage.success('分配成功：命名空间 / ClusterRole / RoleBinding 已就绪')
     visible.value = false
     emit('success')
@@ -135,12 +145,11 @@ async function submit(): Promise<void> {
             :key="n"
             :label="n"
             :value="n"
-            :disabled="SYSTEM_NAMESPACES.includes(n)"
           />
         </el-select>
         <div class="form-tip">
-          已有命名空间可直接选择；<b>已分配给其他租户的不再列出</b>（一个命名空间只能归属一个租户）。
-          新名字不存在时自动创建（打 managed-by 标签）
+          已有空间将在提交时核对资源归属，并要求确认名称。
+          新空间将自动创建。
         </div>
       </el-form-item>
       <el-form-item label="有效期"><el-date-picker v-model="expiresAt" type="datetime" placeholder="留空为长期使用" /></el-form-item>

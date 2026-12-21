@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { GpuOperatorPreflight, K8sComponentStatus, K8sEditableField } from '../../types.ts'
-import { componentFieldStart, gpuCdiLabel, gpuRuntimeSummary, gpuFeatureLabel, gpuKubeletSummary, gpuHelmBlock, gpuRuntimeTargets, gpuWslBlock, canRecordGpuReuse } from '../gpuOperator.ts'
+import { gpuNodeSummary, gpuAvailability, offlineGpuNodes, componentFieldStart, gpuCdiLabel, gpuRuntimeSummary, gpuFeatureLabel, gpuKubeletSummary, gpuHelmBlock, gpuRuntimeTargets, gpuWslBlock, canRecordGpuReuse } from '../gpuOperator.ts'
 
 type GpuNode = GpuOperatorPreflight['nodes'][number]
 const pending = { name: 'node1', discovery: 'PENDING', runtime: 'docker://29.8.1', resourceKeys: [] }
@@ -10,6 +10,17 @@ const wsl = {
   kernelVersion: '6.6.87.2-microsoft-standard-WSL2', skipDriver: true,
 }
 const linux = { name: 'linux-gpu', discovery: 'DISCOVERED', runtime: 'containerd://1.7.1', resourceKeys: [] }
+test('离线节点保留上报记录，在线可用数为零，旧接口缺失字段时保持未知', () => {
+  const offline: GpuNode = { ...wsl, availability: 'OFFLINE' }
+  const probe = { discoveredGpuNodes: 1, reportedGpuNodes: 1, availableGpuNodes: 0, nodes: [offline] } as GpuOperatorPreflight
+  assert.equal(gpuAvailability(offline), '节点离线')
+  assert.equal(offlineGpuNodes(probe), 'GPU 节点 wsl-gpu 离线')
+  assert.equal(offlineGpuNodes({ ...probe, nodes: [{ ...offline, discovery: 'ABSENT' }] }), '')
+  assert.equal(gpuNodeSummary(probe), 'GPU 节点：发现 1 · 已上报 1 · 在线可用 0')
+  assert.match(gpuNodeSummary({ ...probe, availableGpuNodes: undefined }), /在线可用 未知/)
+  assert.equal(gpuAvailability({ ...wsl, availability: 'CORDONED' }), '已暂停调度')
+})
+
 test('DRA operator checks discovery and ownership before reuse', () => {
   const row = { code: 'gpu-operator', gpuPreflight: {
     draAvailable: true, allocationConflict: false, unknownScopes: [], controllers: [],

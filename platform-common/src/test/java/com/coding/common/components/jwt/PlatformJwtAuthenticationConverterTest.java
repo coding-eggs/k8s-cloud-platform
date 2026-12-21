@@ -38,18 +38,18 @@ class PlatformJwtAuthenticationConverterTest {
     }
 
     @Test
-    void expands_permissions_to_PERM_authorities() {
-        var data = new LinkedHashMap<String, Object>();
-        data.put("platformRoles", List.of("admin"));
-        data.put("permissions", List.of("platform:tenant:read", "tenant:member:manage"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken) converter("data").convert(jwt(data));
-
-        assertThat(authorities(tok))
-                .contains("PLATFORM:admin", "PERM:platform:tenant:read", "PERM:tenant:member:manage");
+    void effectiveRolesComeOnlyFromCurrentView() {
+        var resolver = org.mockito.Mockito.mock(JwtPermissionResolver.class);
+        org.mockito.Mockito.when(resolver.view("alice", null)).thenReturn(
+                new AuthorizationView(List.of("auditor"), List.of("platform:tenant:read")),
+                new AuthorizationView(List.of(), List.of()));
+        var convert = new PlatformJwtAuthenticationConverter("data", resolver);
+        var old = jwt(Map.of("username","alice","platformRoles",List.of("admin"),"permissions",List.of("platform:write")));
+        assertThat(authorities((JwtAuthenticationToken) convert.convert(old)))
+                .containsExactlyInAnyOrder("PLATFORM:auditor", "PLATFORM_SCOPE", "PERM:platform:tenant:read");
+        assertThat(authorities((JwtAuthenticationToken) convert.convert(old))).isEmpty();
     }
 
-    /** 常态路径：claim 无 permissions → 调解析器，并把 (username, tenantId) 传对。 */
     @Test
     void resolves_permissions_when_claim_absent() {
         var asked = new ArrayList<String>();
@@ -87,52 +87,19 @@ class PlatformJwtAuthenticationConverterTest {
 
     /** claim 存在时**不得**再解析（回滚开关打开期间行为必须与改动前逐字一致）。 */
     @Test
-    void claim_wins_and_resolver_is_not_consulted() {
-        var blown = (JwtPermissionResolver) (username, tenantId) -> {
-            throw new AssertionError("claim 已在，不该解析");
-        };
-        var data = new LinkedHashMap<String, Object>();
-        data.put("username", "alice");
-        data.put("permissions", List.of("platform:tenant:read"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken)
-                new PlatformJwtAuthenticationConverter("data", blown).convert(jwt(data));
-
-        assertThat(authorities(tok)).contains("PERM:platform:tenant:read");
+    void lookupFailureOrInvalidMembershipRejectsOldJwt() {
+        var resolver = org.mockito.Mockito.mock(JwtPermissionResolver.class);
+        org.mockito.Mockito.when(resolver.view("alice","t1")).thenReturn(null).thenThrow(new IllegalStateException());
+        var converter = new PlatformJwtAuthenticationConverter("data", resolver);
+        var old = jwt(Map.of("username","alice","tenantInfo",Map.of("tenantId","t1"),"platformRoles",List.of("admin")));
+        for (int i=0; i<2; i++) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> converter.convert(old))
+                    .isInstanceOf(org.springframework.security.oauth2.server.resource.InvalidBearerTokenException.class);
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> converter.convert(jwt(Map.of("tenantInfo", Map.of()))))
+                .isInstanceOf(org.springframework.security.oauth2.server.resource.InvalidBearerTokenException.class);
     }
 
-    /** 解析抛异常 = 没有权限码（fail-closed），但不能让认证链整体失败（否则 DB 抖动会让全站 401）。 */
-    @Test
-    void resolver_failure_is_fail_closed_not_fatal() {
-        var dead = (JwtPermissionResolver) (username, tenantId) -> {
-            throw new IllegalStateException("db down");
-        };
-        var data = new LinkedHashMap<String, Object>();
-        data.put("username", "alice");
-        data.put("platformRoles", List.of("admin"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken)
-                new PlatformJwtAuthenticationConverter("data", dead).convert(jwt(data));
-
-        assertThat(authorities(tok))
-                .contains("PLATFORM:admin", PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY)
-                .noneMatch(a -> a.startsWith("PERM:"));
-    }
-
-    /** 解析器返回 null 也不能 NPE（接口约定返回空集合，实现方仍可能犯懒）。 */
-    @Test
-    void null_from_resolver_is_treated_as_empty() {
-        var lazy = (JwtPermissionResolver) (username, tenantId) -> null;
-        var data = new LinkedHashMap<String, Object>();
-        data.put("platformRoles", List.of("admin"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken)
-                new PlatformJwtAuthenticationConverter("data", lazy).convert(jwt(data));
-
-        assertThat(authorities(tok)).noneMatch(a -> a.startsWith("PERM:"));
-    }
-
-    /** claim 无 username 时回退到 sub（老 token / 异构 token 的兜底）。 */
     @Test
     void resolver_falls_back_to_subject_when_username_missing() {
         var asked = new ArrayList<String>();
@@ -148,28 +115,11 @@ class PlatformJwtAuthenticationConverterTest {
 
     /** 空白权限码不生成 authority（claim 路径的既有行为，别被重构改掉）。 */
     @Test
-    void blank_permission_codes_are_skipped() {
-        var data = new LinkedHashMap<String, Object>();
-        data.put("permissions", List.of("  ", "", "tenant:workload:list"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken) converter("data").convert(jwt(data));
-
-        assertThat(authorities(tok)).containsExactly("PERM:tenant:workload:list");
+    void ignoresEmbeddedGrantsEvenWhenNoResolverGrantsExist() {
+        var old = jwt(Map.of("permissions",List.of("tenant:write"),"platformRoles",List.of("admin")));
+        assertThat(authorities((JwtAuthenticationToken) converter("data").convert(old))).isEmpty();
     }
 
-    /** 平台侧标记：持有任意 PLATFORM-scope 角色码（不限于内置 admin）即成立 —— 这是 k8s-server
-     *  替代 `PLATFORM:admin` 的判据，所以"自定义平台角色也成立"必须有测试钉住。 */
-    @Test
-    void marks_platform_side_for_any_platform_scoped_role_code() {
-        var data = new LinkedHashMap<String, Object>();
-        data.put("platformRoles", List.of("audit-reader"));
-
-        JwtAuthenticationToken tok = (JwtAuthenticationToken) converter("data").convert(jwt(data));
-
-        assertThat(authorities(tok)).contains(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY);
-    }
-
-    /** 租户成员：platformRoles 为空（签发期已按 scope='PLATFORM' 过滤）→ 不得出现平台侧标记。 */
     @Test
     void tenant_member_has_no_platform_side_mark() {
         var data = new LinkedHashMap<String, Object>();

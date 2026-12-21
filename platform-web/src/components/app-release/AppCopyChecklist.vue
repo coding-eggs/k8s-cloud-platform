@@ -40,8 +40,9 @@ async function openBinding(item: AppCopyItem) {
     if (item.kind === 'CONFIG_MAP' && perm.has(apiCodes.configmapList)) names = (await configMapApi.list(ctx)).map(c => c.name)
     if (item.kind === 'STORAGE_CLASS' && perm.has(apiCodes.clusterManage)) names = (await storageClassApi.list(ctx)).map(s => s.name)
     if ((item.kind === 'SECRET' || item.kind === 'IMAGE_PULL_SECRET') && perm.has(apiCodes.secretList)) {
-      names = (await secretApi.list(ctx)).filter(s => item.kind === 'SECRET' ||
-        s.type === 'kubernetes.io/dockerconfigjson' || s.type === 'kubernetes.io/dockercfg').map(s => s.name)
+      names = (await secretApi.list(ctx)).filter(s => item.kind === 'SECRET'
+        ? s.purpose === 'GENERAL' || s.purpose === 'TLS'
+        : s.purpose === 'PULL').map(s => s.name)
     }
     if (binding.value === item) options.value = names.sort()
   } catch (e) {

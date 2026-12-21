@@ -120,6 +120,7 @@ public final class AppInitScripts {
                       labels:
                         platform.coding/managed: "true"
                     spec:
+                      automountServiceAccountToken: false
                       restartPolicy: Never
                       containers:
                         - name: init

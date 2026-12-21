@@ -34,7 +34,7 @@ import java.util.Map;
  * </pre>
  *
  * <p>租户隔离：请求里带租户时按 {@code platform_tenant_namespace} 的分配行收窄成
- * 「集群名 + 命名空间」的 OR 条件；租户用户由 controller 强制注入自己的租户，不能越权。
+ * 「集群名 + 命名空间 + 分配 ID」的 OR 条件；租户用户由 controller 强制注入自己的租户，不能越权。
  */
 @Service
 public class LogQueryService {
@@ -163,15 +163,16 @@ public class LogQueryService {
         return Map.of("bool", Map.of("should", should, "minimum_should_match", 1));
     }
 
-    /** 租户 → 分配表里的 (集群, 命名空间) 对，OR 成一棵 bool */
+    /** 租户 → 分配表里的 (集群, 命名空间, 分配 ID) 组合，OR 成一棵 bool */
     private Map<String, Object> tenantFilter(String tenantId) {
-        List<PlatformTenantNamespace> rows = allocations.listByTenant(tenantId);
+        List<PlatformTenantNamespace> rows = allocations.listActiveByTenant(tenantId);
         if (rows.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "该租户没有分配任何命名空间，无法查询日志");
+                    "该租户当前没有可访问的命名空间，无法查询日志");
         }
         List<Object> should = new ArrayList<>();
         for (PlatformTenantNamespace row : rows) {
+            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) continue;
             String clusterName;
             try {
                 clusterName = clusters.requireName(row.getClusterId());
@@ -180,11 +181,12 @@ public class LogQueryService {
             }
             should.add(Map.of("bool", Map.of("filter", List.of(
                     term("Resource.cluster.name.keyword", clusterName),
-                    term("Resource.k8s.namespace.name.keyword", row.getNamespace())))));
+                    term("Resource.k8s.namespace.name.keyword", row.getNamespace()),
+                    term("Resource.platform.allocation.id.keyword", row.getId())))));
         }
         if (should.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "该租户的集群都不存在，无法查询日志");
+                    "该租户当前没有可访问的集群，无法查询日志");
         }
         return Map.of("bool", Map.of("should", should, "minimum_should_match", 1));
     }

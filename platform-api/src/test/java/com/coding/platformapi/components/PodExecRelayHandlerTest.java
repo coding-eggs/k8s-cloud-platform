@@ -20,11 +20,11 @@ class PodExecRelayHandlerTest {
     @Test
     void upstream_url_drops_access_token_and_keeps_other_params() {
         URI browser = URI.create("ws://localhost:8081/api/ws/pod/exec"
-                + "?access_token=" + TOKEN + "&clusterId=c1&namespace=default&name=web-0&container=app&scope=cluster");
-        String upstream = PodExecRelayHandler.buildUpstreamUrl("http://127.0.0.1:8080", browser);
+                + "?access_token=" + TOKEN + "&clusterId=c1&namespace=default&name=web-0&container=app");
+        String upstream = PodExecRelayHandler.buildUpstreamUrl("http://127.0.0.1:8080", browser, com.coding.common.components.permission.PodTerminalRoute.TENANT);
 
         assertThat(upstream)
-                .startsWith("ws://127.0.0.1:8080/ws/pod/exec?clusterId=c1&namespace=default&name=web-0&container=app&scope=cluster")
+                .startsWith("ws://127.0.0.1:8080/ws/pod/exec?clusterId=c1&namespace=default&name=web-0&container=app")
                 .doesNotContain("access_token")
                 .doesNotContain(TOKEN);
     }
@@ -32,30 +32,26 @@ class PodExecRelayHandlerTest {
     @Test
     void upstream_url_tolerates_token_in_any_position_and_empty_query() {
         URI tokenLast = URI.create("ws://h/ws/pod/exec?clusterId=c1&access_token=" + TOKEN);
-        assertThat(PodExecRelayHandler.buildUpstreamUrl("http://k8s:8080", tokenLast))
+        assertThat(PodExecRelayHandler.buildUpstreamUrl("http://k8s:8080", tokenLast, com.coding.common.components.permission.PodTerminalRoute.TENANT))
                 .isEqualTo("ws://k8s:8080/ws/pod/exec?clusterId=c1");
 
         URI noQuery = URI.create("ws://h/ws/pod/exec");
-        assertThat(PodExecRelayHandler.buildUpstreamUrl("http://k8s:8080", noQuery))
+        assertThat(PodExecRelayHandler.buildUpstreamUrl("http://k8s:8080", noQuery, com.coding.common.components.permission.PodTerminalRoute.TENANT))
                 .isEqualTo("ws://k8s:8080/ws/pod/exec");
     }
 
     @Test
     void https_base_maps_to_wss() {
         URI browser = URI.create("wss://h/ws/pod/exec?access_token=" + TOKEN + "&namespace=ns");
-        assertThat(PodExecRelayHandler.buildUpstreamUrl("https://k8s.internal:8443", browser))
+        assertThat(PodExecRelayHandler.buildUpstreamUrl("https://k8s.internal:8443", browser, com.coding.common.components.permission.PodTerminalRoute.TENANT))
                 .isEqualTo("wss://k8s.internal:8443/ws/pod/exec?namespace=ns");
     }
 
     @Test
-    void token_of_reads_value_and_returns_null_when_missing_or_blank() {
-        URI uri = URI.create("ws://h/ws/pod/exec?access_token=" + TOKEN + "&namespace=ns");
-        assertThat(PodExecRelayHandler.tokenOf(uri)).isEqualTo(TOKEN);
-
-        assertThat(PodExecRelayHandler.tokenOf(URI.create("ws://h/ws/pod/exec?namespace=ns"))).isNull();
-        assertThat(PodExecRelayHandler.tokenOf(URI.create("ws://h/ws/pod/exec?access_token="))).isNull();
-        assertThat(PodExecRelayHandler.tokenOf(URI.create("ws://h/ws/pod/exec"))).isNull();
-        // 相似参数名不得误命中
-        assertThat(PodExecRelayHandler.tokenOf(URI.create("ws://h/ws/pod/exec?xaccess_token=abc"))).isNull();
+    void usesAuthorizedRouteAndStripsLegacyScopeAndEncodedToken() {
+        URI browser = URI.create("ws://localhost/api/ws/pod/exec?scope=cluster&%61ccess_token=x&namespace=demo");
+        assertThat(PodExecRelayHandler.buildUpstreamUrl("https://server", browser,
+                com.coding.common.components.permission.PodTerminalRoute.CLUSTER))
+                .isEqualTo("wss://server/ws/cluster/pod/exec?namespace=demo");
     }
 }

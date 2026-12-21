@@ -37,6 +37,7 @@ import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
 import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
+import { clusterVersion, probeMessage, type VersionField } from '@/utils/clusterVersions'
 import { clusterConnectionStatus, fmtAge, fmtDate, podPhaseType } from '@/utils/format'
 import { formatMetricValue, humanizeBytes } from '@/utils/metrics'
 import CountCard from '@/components/overview/CountCard.vue'
@@ -198,8 +199,8 @@ async function onApply(p: {
       if (targetCluster === clusterId.value) {
         inventory.hooks.refreshIfUsed()
         inventory.crds.refreshIfUsed()
+        await refreshVersions(false)
       }
-      await components.refresh()
     } else {
       ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看详情）`)
     }
@@ -221,25 +222,20 @@ async function onAbandon(id: number): Promise<void> {
   }
 }
 
-/** 概览里的 Istio/Calico 显示**实测版本**；人工登记值降为 tooltip（spec §6.2 ②） */
-function probedVersionOf(code: string): string | null {
-  return components.statusOf(code)?.version ?? null
+function versionInfo(field: VersionField) {
+  return clusterVersion(cluster.value!, field, components.statuses.value, overview.value)
 }
-function registeredVersionTip(code: string, registered?: string | null): string {
-  const s = components.statusOf(code)
-  // 已确认没装：此时显示的是登记值，措辞不能是"尚未探测到"
-  if (s?.state === 'NOT_INSTALLED') return '探测确认未安装 —— 这里显示的是登记值'
-  const probed = s?.version ?? null
-  if (!probed) return '尚未探测到实测版本，暂显示登记值'
-  if (registered && normVersion(registered) !== normVersion(probed)) {
-    return `登记值 ${registered} 与实测 ${probed} 不一致（升级过集群？）`
-  }
-  return registered ? `登记值 ${registered}` : '登记时未填写'
+
+async function refreshVersions(notify = true) {
+  const target = clusterId.value
+  const saved = await components.refresh()
+  if (!saved || target !== clusterId.value) return
+  const updated = await clusterApi.get(target)
+  if (target !== clusterId.value) return
+  cluster.value = updated
+  if (notify) ElMessage(probeMessage(saved))
 }
-/** 比较版本时忽略前导 v（实测 tag 是 v3.30.3，登记值常写 3.30.3）—— 否则 tooltip 会稳定误报不一致 */
-function normVersion(v: string): string {
-  return v.trim().replace(/^v/i, '')
-}
+
 /** 概览一行摘要（spec §6.2 ①）：与组件 tab 同一个数据源，不再各说一套 */
 const overviewComponentSummary = computed(() => {
   const all = components.statuses.value
@@ -266,7 +262,9 @@ async function refresh(): Promise<void> {
   overview.value = null // 刷新期间不留旧快照：宁可显示「—」，也不显示上一轮的数
   summary.value = null
   try {
-    cluster.value = await clusterApi.get(target)
+    const loaded = await clusterApi.get(target)
+    if (target !== clusterId.value) return
+    cluster.value = loaded
   } catch {
     if (target === clusterId.value) loadError.value = true
     loading.value = false
@@ -715,9 +713,18 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
                     <StatusBadgeTip :label="connectionStatus.label" :type="connectionStatus.type" />
                   </div>
                   <div class="info-row"><span class="k">管理状态</span><el-tag size="small" :type="cluster.enabled === 1 ? 'success' : 'info'">{{ cluster.enabled === 1 ? '已启用' : '已禁用' }}</el-tag></div>
-                  <div class="info-row"><span class="k">实测版本</span><code class="mono v">{{ overview?.serverVersion || '暂无数据' }}</code></div>
-                  <div class="info-row"><span class="k">登记版本</span><code class="mono v">{{ cluster.version || '—' }}</code></div>
-                  <div class="info-row"><span class="k">容器运行时</span><code class="mono v">{{ cluster.containerRuntime ?? '—' }}</code></div>
+                  <div class="info-row">
+                    <span class="k">Kubernetes</span>
+                    <el-tooltip :content="versionInfo('version').tip">
+                      <code class="mono v">{{ versionInfo('version').value ?? '—' }}</code>
+                    </el-tooltip>
+                  </div>
+                  <div class="info-row">
+                    <span class="k">容器运行时</span>
+                    <el-tooltip :content="versionInfo('containerRuntime').tip">
+                      <code class="mono v">{{ versionInfo('containerRuntime').value ?? '—' }}</code>
+                    </el-tooltip>
+                  </div>
                   <div class="info-row"><span class="k">IP 栈</span><span class="v">{{ cluster.ipStack ?? '—' }}</span></div>
                   <div class="info-row"><span class="k">描述</span><span class="v">{{ cluster.description ?? '—' }}</span></div>
                   <div class="info-row"><span class="k">Prometheus</span><span class="v">{{ cluster.prometheusUrl ?? '—' }}</span></div>
@@ -736,14 +743,14 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
                        同一个 Istio 出现两个版本号比不做这个 tab 更糟。 -->
                   <div class="info-row">
                     <span class="k">Istio</span>
-                    <el-tooltip :content="registeredVersionTip('istio', cluster.istioVersion)" placement="top">
-                      <code class="mono v">{{ probedVersionOf('istio') ?? cluster.istioVersion ?? '—' }}</code>
+                    <el-tooltip :content="versionInfo('istioVersion').tip" placement="top">
+                      <code class="mono v">{{ versionInfo('istioVersion').value ?? '—' }}</code>
                     </el-tooltip>
                   </div>
                   <div class="info-row">
                     <span class="k">Calico</span>
-                    <el-tooltip :content="registeredVersionTip('calico', cluster.calicoVersion)" placement="top">
-                      <code class="mono v">{{ probedVersionOf('calico') ?? cluster.calicoVersion ?? '—' }}</code>
+                    <el-tooltip :content="versionInfo('calicoVersion').tip" placement="top">
+                      <code class="mono v">{{ versionInfo('calicoVersion').value ?? '—' }}</code>
                     </el-tooltip>
                   </div>
                   <!-- 7 个能力 tag 收敛成一行摘要 + 跳转（spec §6.2 ①）：同一个事实不再两个渲染点 -->
@@ -938,7 +945,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
           <ClusterComponentsPanel
             :cluster-id="clusterId"
             :statuses="components.statuses.value"
-            :loading="components.statusesLoading.value"
+            :loading="components.statusesLoading.value || components.refreshing.value"
             :can-refresh="components.canManage.value"
             :operations="operations.latest.value"
             :applying="applying"
@@ -946,7 +953,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :load-nodes="() => nodeApi.list({ clusterId })"
             :load-secret-options="loadComponentSecrets"
             @extensions="showComponentExtensions"
-            @refresh="components.refresh()"
+            @refresh="refreshVersions()"
             @apply="onApply"
             @abandon="onAbandon"
           />

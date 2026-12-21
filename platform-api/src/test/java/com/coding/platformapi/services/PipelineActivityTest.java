@@ -49,7 +49,7 @@ class PipelineActivityTest {
                     description varchar, canvas_json text, created_by varchar, created_at timestamp, updated_at timestamp)
                 """);
         db.execute("""
-                create table platform_pipeline_run (
+                create table platform_pipeline_run (namespace_retired boolean default false,
                     pipeline_id varchar, cluster_id varchar, namespace varchar, run_name varchar primary key,
                     status varchar, deploy_status varchar, created_at int, id varchar,
                     source_json text, canvas_json text, masked_nodes_json text)
@@ -162,7 +162,7 @@ class PipelineActivityTest {
                 {"tenantId":"requested","activityOnly":true}
                 """, PipelineDTO.class);
         when(auth.effectiveTenantId("requested")).thenReturn("tenant");
-        when(allocations.listByTenant("tenant")).thenReturn(List.of(
+        when(allocations.listActiveByTenant("tenant")).thenReturn(List.of(
                 pair("c1", "dev"), pair("c1", "dev"), pair("c2", "prod")));
         // 即便没有画布列，轮询仍应能独立完成。
         db.execute("alter table platform_pipeline drop column canvas_json");
@@ -177,7 +177,7 @@ class PipelineActivityTest {
             assertThat(row.getWaitingDeployCount()).isEqualTo(1L);
             assertThat(row.getActiveRunName()).isEqualTo("one-pending");
         });
-        when(allocations.listByTenant("tenant")).thenReturn(List.of());
+        when(allocations.listActiveByTenant("tenant")).thenReturn(List.of());
         assertThat(service.list(query)).isEmpty();
         assertThat(pipelines.listActivity(List.of())).isEmpty();
         verifyNoInteractions(clusters, k8s);
@@ -187,7 +187,7 @@ class PipelineActivityTest {
     void fullListAndPollingRespectTheSameScopeAndAnExplicitNamespaceStillRequiresAccess() {
         var query = new PipelineDTO();
         when(auth.effectiveTenantId(null)).thenReturn("tenant");
-        when(allocations.listByTenant("tenant")).thenReturn(List.of(pair("c2", "dev")));
+        when(allocations.listActiveByTenant("tenant")).thenReturn(List.of(pair("c2", "dev")));
         assertThat(service.list(query)).extracting(PipelineDTO::getId).containsExactly("c");
         query.setActivityOnly(true);
         assertThat(service.list(query)).singleElement().satisfies(row -> {

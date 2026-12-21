@@ -45,7 +45,7 @@ class AppReleasePipelineTest {
     private final IngressPortService ports = mock(IngressPortService.class);
     private final IngressListenerSync sync = mock(IngressListenerSync.class);
     private final AppReleasePipeline pipeline =
-            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class));
+            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
     private PlatformApplication app;
 
     @BeforeEach

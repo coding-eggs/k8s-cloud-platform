@@ -116,7 +116,7 @@ async function loadSecrets(): Promise<void> {
       clusterId: state.clusterId,
       namespace: state.namespace,
     })
-    secretOptions.value = (list ?? []).map((s) => s.name).filter(Boolean).sort()
+    secretOptions.value = (list ?? []).filter(s => s.purpose === 'TLS').map((s) => s.name).filter(Boolean).sort()
   } catch {
     secretOptions.value = [] // 拿不到就退化成手输（allow-create）
   }

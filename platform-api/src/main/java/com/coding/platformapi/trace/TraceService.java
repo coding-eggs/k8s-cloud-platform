@@ -18,11 +18,11 @@ import java.util.Set;
  *
  * <p>trace 整体没有命名空间，但**每条 span 有**：{@code resource.cluster.name} 由 gateway 统一盖，
  * {@code resource.k8s.namespace.name} 由 k8sattributes 从 Pod 提取。所以租户可见范围 =
- * 分配表里 (集群, 命名空间) 的集合：
+ * 分配表里 (集群, 命名空间, 分配 ID) 的集合：
  * <ul>
  *   <li>列表 / 服务候选：把集合拼进 TraceQL，由 Tempo 服务端过滤；</li>
  *   <li>详情：Tempo 的 trace-by-ID 只按 ID 返回整条 trace、没有 span 级投影，所以拉回后
- *       在平台侧按 span 的 (cluster, namespace) 过滤；过滤后为空按「不存在」处理，
+ *       在平台侧按 span 的 (cluster, namespace, allocationId) 过滤；过滤后为空按「不存在」处理，
  *       不暴露「这条 trace 存在但你看不到」。</li>
  * </ul>
  *
@@ -76,7 +76,8 @@ public class TraceService {
         }
         for (TraceScope scope : scopes) {
             if (scope.clusterName().equals(span.getClusterName())
-                    && scope.namespace().equals(span.getNamespace())) {
+                    && scope.namespace().equals(span.getNamespace())
+                    && scope.allocationId().equals(span.getAllocationId())) {
                 return true;
             }
         }
@@ -88,22 +89,23 @@ public class TraceService {
         if (!StringUtils.hasText(tenantId)) {
             return List.of();
         }
-        List<PlatformTenantNamespace> rows = allocations.listByTenant(tenantId);
+        List<PlatformTenantNamespace> rows = allocations.listActiveByTenant(tenantId);
         if (rows == null || rows.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "该租户没有分配任何命名空间，无法查询链路");
+                    "该租户当前没有可访问的命名空间，无法查询链路");
         }
         Set<TraceScope> out = new LinkedHashSet<>();
         for (PlatformTenantNamespace row : rows) {
+            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) continue;
             try {
-                out.add(new TraceScope(clusters.requireName(row.getClusterId()), row.getNamespace()));
+                out.add(new TraceScope(clusters.requireName(row.getClusterId()), row.getNamespace(), row.getId()));
             } catch (Exception e) {
                 // 集群已删除：分配行还在，跳过
             }
         }
         if (out.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "该租户的集群都不存在，无法查询链路");
+                    "该租户当前没有可访问的集群，无法查询链路");
         }
         return new ArrayList<>(out);
     }

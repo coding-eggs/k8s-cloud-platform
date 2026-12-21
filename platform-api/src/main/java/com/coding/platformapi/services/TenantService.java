@@ -2,14 +2,12 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
-import com.coding.common.models.k8s.dto.admin.AdminAllocationRef;
 import com.coding.common.models.k8s.dto.admin.AdminCleanupRequest;
 import com.coding.common.utils.K8sNaming;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenant;
-import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.TenantCreateRequest;
@@ -43,6 +41,7 @@ public class TenantService {
     /** 租户启用后把拉取凭据补铺到它各集群的命名空间（spec 2026-10-31 §6.6） */
     private final RegistryPullSecretService pullSecrets;
     private final TransactionTemplate transaction;
+    private final AuthorizationInvalidation invalidation;
 
     public PlatformTenant create(TenantCreateRequest req) {
         if (!StringUtils.hasText(req.getName())) {
@@ -106,6 +105,7 @@ public class TenantService {
         }
         upd.setUpdatedAt(new Date());
         tenantMapper.updateByPrimaryKeySelective(upd);
+        if (upd.getStatus() != null || upd.getDeletedAt() != null) invalidation.tenant(upd.getId());
 
         // 停用/启用租户 → Harbor 凭据开关跟随（停用后流水线选不到）
         if (req.getStatus() != null) {
@@ -134,33 +134,31 @@ public class TenantService {
         return tenantMapper.selectByPrimaryKey(req.getId());
     }
 
-    /**
-     * 软删除 + best-effort 清理各集群 SA / RoleBinding（经 k8s-server，含其 client 缓存清理）
-     */
     public void delete(TenantKeyRequest req) {
-        PlatformTenant tenant = require(req.getId());
-        Date now = new Date();
-        PlatformTenant upd = new PlatformTenant();
-        upd.setId(tenant.getId());
-        upd.setDeletedAt(now);
-        upd.setUpdatedAt(now);
-        tenantMapper.updateByPrimaryKeySelective(upd);
-
-        List<PlatformTenantNamespace> allocations = allocationMapper.listByTenant(tenant.getId());
+        PlatformTenant tenant = transaction.execute(tx -> {
+            if (tenantMapper.lockExisting(req.getId()) == null)
+                throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
+            var current = require(req.getId());
+            var spaces = allocationMapper.listByTenant(current.getId());
+            if (!spaces.isEmpty()) {
+                String names = spaces.stream().map(r -> r.getClusterId() + "/" + r.getNamespace())
+                        .collect(java.util.stream.Collectors.joining("、"));
+                throw new CloudPlatformException(EnumResponseType.ERROR, "请先完成命名空间回收：" + names);
+            }
+            Date now = new Date();
+            PlatformTenant upd = new PlatformTenant();
+            upd.setId(current.getId());
+            upd.setDeletedAt(now);
+            upd.setUpdatedAt(now);
+            tenantMapper.updateByPrimaryKeySelective(upd);
+            return current;
+        });
+        invalidation.tenant(tenant.getId());
         Set<String> saClusterIds = new HashSet<>();
-        allocations.forEach(a -> saClusterIds.add(a.getClusterId()));
         provisioning.enabledClusters().forEach(c -> saClusterIds.add(c.getClusterId()));
         AdminCleanupRequest cleanup = new AdminCleanupRequest();
         cleanup.setTenantId(tenant.getId());
         cleanup.setServiceAccount(tenant.getServiceAccount());
-        if (!allocations.isEmpty()) {
-            cleanup.setRoleBindings(allocations.stream().map(a -> {
-                AdminAllocationRef ref = new AdminAllocationRef();
-                ref.setClusterId(a.getClusterId());
-                ref.setNamespace(a.getNamespace());
-                return ref;
-            }).toList());
-        }
         cleanup.setSaClusterIds(List.copyOf(saClusterIds));
         adminClient.cleanupTenant(cleanup);
         try {

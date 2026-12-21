@@ -204,7 +204,7 @@ public class NamespaceService {
         boolean allocated = allocationMapper.listByCluster(clusterId).stream()
                 .anyMatch(a -> a.getNamespace().equals(namespace));
         if (allocated) {
-            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "该命名空间仍分配给租户，请先取消分配再删除");
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "该空间已分配给租户，请通过命名空间回收流程预览并确认删除");
         }
         k8s.delete(dto(clusterId, namespace));
         log.info("集群 {} 删除命名空间 {}", clusterId, namespace);
@@ -309,9 +309,13 @@ public class NamespaceService {
     }
 
     /** 平台级写操作前置：集群存在 + 命名空间存在 + 非受保护系统 ns（默认全纳管，黑名单挡写） */
+    boolean protectedNamespace(String namespace) {
+        return com.coding.common.security.NamespaceProtection.protectedSpace(namespace, protection.getProtectedNamespaces());
+    }
+
     void assertTenantNamespaceName(String namespace) {
-        if (protection.isProtected(namespace) || namespace.startsWith("kube-") || "default".equals(namespace))
-            throw new IllegalArgumentException("受保护的命名空间不可申请");
+        if (protectedNamespace(namespace))
+            throw new IllegalArgumentException("受保护的命名空间不可申请或回收");
     }
 
     void requireEditable(String clusterId, String namespace) {
@@ -460,7 +464,7 @@ public class NamespaceService {
         }
         Map<String, String> out = new java.util.LinkedHashMap<>();
         labels.forEach((k, v) -> {
-            if (k != null && !k.startsWith(RESERVED_INGRESS_LABEL_PREFIX)) {
+            if (k != null && !k.startsWith(RESERVED_INGRESS_LABEL_PREFIX) && !com.coding.common.security.NamespaceOwnership.LABEL.equals(k)) {
                 out.put(k, v);
             }
         });

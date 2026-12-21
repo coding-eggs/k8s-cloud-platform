@@ -12,7 +12,7 @@ package com.coding.k8sserver.components;
 public enum AccessBoundary {
 
     /**
-     * 只允许平台侧调用：要求 token 持有 {@code PLATFORM_SCOPE} authority（= {@code data.platformRoles} 非空，
+     * 只允许平台侧调用：要求 token 持有 {@code PLATFORM_SCOPE} authority（当前平台角色有效且未切入租户，
      * 即持有任意 PLATFORM-scope 角色）。<b>与 token 有无 {@code tenantInfo} 无关</b> —— 详见
      * {@link AccessBoundaryAware} 里"为什么不能只看 tenantInfo"。
      */

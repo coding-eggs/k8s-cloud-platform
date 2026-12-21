@@ -45,8 +45,6 @@ public class TempoTraceClient {
      */
     private static final int MAX_SCOPE_QUERY_CHARS = 1400;
 
-    /** 一条范围条件里最多塞多少个命名空间（控制单段正则的长度） */
-    private static final int MAX_NAMESPACES_PER_CLAUSE = 24;
 
     private final RestClient restClient;
     private final String baseUrl;
@@ -77,14 +75,7 @@ public class TempoTraceClient {
     }
 
     /**
-     * @param scopes 租户可见范围（{@code empty} = 平台管理员，不加条件）；非空时按集群压成
-     *               {@code cluster && namespace =~ "a|b|c"} 交给 Tempo 服务端过滤。
-     *
-     *               <p>⚠️ 不能展开成 {@code (cluster && namespace="a") || (cluster && namespace="b") ...}：
-     *               21 个命名空间的租户会拼出 2KB+ 的 TraceQL，Tempo 3.1 的解析器在这种长度上会
-     *               直接回 {@code 400 … parse error … unexpected $end}（2026-10-30 实报，压成
-     *               590 字符的正则写法就正常）。范围再大时按 {@link #MAX_SCOPE_QUERY_CHARS}
-     *               切批，多次查询在平台侧合并。
+     * @param scopes 按集群、空间、分配 ID 整组匹配，超长条件分批查询。空集合仅用于平台视图。
      */
     public List<TraceSummaryDTO> search(TraceSearchRequest req, List<TraceScope> scopes) {
         TraceSearchRequest r = req == null ? new TraceSearchRequest() : req;
@@ -100,7 +91,9 @@ public class TempoTraceClient {
                 r.getErrorsOnly(), r.getMinDurationMs(), scopes);
         List<TraceSummaryDTO> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        boolean tenant = scopes != null && !scopes.isEmpty();
         for (String q : queries) {
+            if (tenant) q += " | select(resource.service.name, name)";
             URI uri = UriComponentsBuilder.fromUriString(baseUrl)
                     .path("/api/search")
                     .queryParam("q", q)
@@ -113,6 +106,18 @@ public class TempoTraceClient {
                 String traceId = text(t.path("traceID"));
                 if (traceId != null && !seen.add(traceId)) {
                     continue; // 切批后同一条 trace 可能被两批都命中
+                }
+                if (tenant) {
+                    // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
+                    JsonNode set = t.path("spanSets").path(0);
+                    if (set.isMissingNode()) set = t.path("spanSet");
+                    JsonNode match = set.path("spans").path(0);
+                    Map<String, String> fields = attributes(match.path("attributes"));
+                    out.add(new TraceSummaryDTO(traceId, fields.get("resource.service.name"),
+                            fields.get("name"), text(match.path("startTimeUnixNano")),
+                            match.has("durationNanos") ? match.path("durationNanos").asLong() / 1_000_000 : null,
+                            null, set.has("matched") ? set.path("matched").asInt() : null));
+                    continue;
                 }
                 out.add(new TraceSummaryDTO(
                         traceId,
@@ -242,7 +247,7 @@ public class TempoTraceClient {
             }
             for (JsonNode scope : scopes) {
                 for (JsonNode s : scope.path("spans")) {
-                    spans.add(span(s, service, cluster, namespace));
+                    spans.add(span(s, service, cluster, namespace, resource.get("platform.allocation.id")));
                 }
             }
         }
@@ -288,14 +293,14 @@ public class TempoTraceClient {
         }
     }
 
-    private static SpanDTO span(JsonNode s, String service, String cluster, String namespace) {
+    private static SpanDTO span(JsonNode s, String service, String cluster, String namespace, String allocationId) {
         long start = parseLong(textOrNumber(s.path("startTimeUnixNano")));
         long end = parseLong(textOrNumber(s.path("endTimeUnixNano")));
         return new SpanDTO(
                 text(s.path("spanId")),
                 text(s.path("parentSpanId")),
                 text(s.path("name")),
-                service, cluster, namespace,
+                service, cluster, namespace, allocationId,
                 String.valueOf(start), String.valueOf(end),
                 end >= start ? (end - start) / 1_000_000 : 0L,
                 text(s.path("status").path("code")),
@@ -338,11 +343,7 @@ public class TempoTraceClient {
     }
 
     /**
-     * 租户范围作为**一个**条件加入（按集群压成 {@code namespace =~ "a|b|c"}），与集群/命名空间/服务/
-     * 错误/耗时条件之间仍是 AND —— 租户即使用别人的集群名筛，也只会得到空结果。
-     *
-     * <p>范围大到超过 {@link #MAX_SCOPE_QUERY_CHARS} 时返回多个 query（调用方逐批查询再合并）：
-     * Tempo 3.1 的 TraceQL 解析器在 2KB 左右会 400（见 {@code search} 的注释）。
+     * 租户范围与其他筛选条件取交集。Tempo 限制单次 TraceQL 长度，超长时拆分。
      */
     private static List<String> traceQlVariants(String cluster, String namespace, String service,
                                                 Boolean errorsOnly, Integer minDurationMs,
@@ -394,41 +395,11 @@ public class TempoTraceClient {
         return "{ " + (base.isEmpty() ? scope : base + " && " + scope) + " }";
     }
 
-    /**
-     * 租户范围 → TraceQL 片段。**同一集群的命名空间合成一条正则**（TraceQL 的 {@code =~} 是全匹配，
-     * 不存在子串误命中的问题），避免每个命名空间都写一对 {@code (cluster && namespace)}。
-     * 单个集群的命名空间再多也按 {@link #MAX_NAMESPACES_PER_CLAUSE} 再切，控制单段长度。
-     */
     private static List<String> scopeClauses(List<TraceScope> scopes) {
-        if (scopes == null || scopes.isEmpty()) {
-            return List.of();
-        }
-        Map<String, List<String>> byCluster = new LinkedHashMap<>();
-        for (TraceScope scope : scopes) {
-            byCluster.computeIfAbsent(scope.clusterName(), k -> new ArrayList<>()).add(scope.namespace());
-        }
-        List<String> clauses = new ArrayList<>();
-        for (Map.Entry<String, List<String>> entry : byCluster.entrySet()) {
-            List<String> names = entry.getValue();
-            for (int i = 0; i < names.size(); i += MAX_NAMESPACES_PER_CLAUSE) {
-                List<String> slice = names.subList(i, Math.min(i + MAX_NAMESPACES_PER_CLAUSE, names.size()));
-                StringBuilder regex = new StringBuilder();
-                for (String name : slice) {
-                    if (regex.length() > 0) {
-                        regex.append('|');
-                    }
-                    regex.append(regexEscape(name));
-                }
-                clauses.add("(resource.cluster.name = \"" + escape(entry.getKey())
-                        + "\" && resource.k8s.namespace.name =~ \"" + regex + "\")");
-            }
-        }
-        return clauses;
-    }
-
-    /** 命名空间是 DNS 标签，本不需要转义；这里仍按正则元字符转义，避免将来放宽命名规则时出错 */
-    private static String regexEscape(String value) {
-        return value.replaceAll("([\\\\.^$|?*+()\\[\\]{}])", "\\\\$1");
+        if (scopes == null) return List.of();
+        return scopes.stream().map(scope -> "(resource.cluster.name = \"" + escape(scope.clusterName())
+                + "\" && resource.k8s.namespace.name = \"" + escape(scope.namespace())
+                + "\" && resource.platform.allocation.id = \"" + escape(scope.allocationId()) + "\")").toList();
     }
 
     private static String escape(String value) {

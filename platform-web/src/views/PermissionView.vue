@@ -10,7 +10,7 @@
  * 纯子串搜索做不到这一点 —— `/workloads/{name}` 这类模式也要能命中 `/workloads/list`。
  *
  * <p>读 `/permission/catalog|match` = platform:role:read；写 create/update/delete/reload = platform:role:manage。
- * 写操作后失效共享缓存并重拉目录；后端提交后已热加载运行时规则。
+ * 写操作后失效共享缓存并重拉目录；后端提交后通知网关刷新接口规则。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
@@ -174,12 +174,10 @@ async function submit(): Promise<void> {
       code,
       description: form.description.trim() || undefined,
     }
-    if (isEdit.value) {
-      await permissionApi.update({ id: form.id, ...payload })
-    } else {
-      await permissionApi.create(payload)
-    }
-    ElMessage.success('已保存，授权规则已实时生效')
+    const result = isEdit.value
+      ? await permissionApi.update({ id: form.id, ...payload })
+      : (await permissionApi.create(payload)).refresh
+    reportRefresh('已保存', result)
     dialogVisible.value = false
     activeDomain.value = form.domain
     keyword.value = '' // 清掉搜索，确保刚保存的组可见
@@ -205,8 +203,7 @@ async function onDelete(group: PermissionGroup, rule: PermissionRuleView): Promi
     return
   }
   try {
-    await permissionApi.delete(rule.id)
-    ElMessage.success('已删除，授权规则已实时生效')
+    reportRefresh('已删除', await permissionApi.delete(rule.id))
     invalidatePermissionCaches()
     await refresh()
   } catch {
@@ -214,12 +211,17 @@ async function onDelete(group: PermissionGroup, rule: PermissionRuleView): Promi
   }
 }
 
+function reportRefresh(action: string, result: import('@/api').RuleRefresh) {
+  if (result === 'NOT_REQUIRED') ElMessage.success(action)
+  else if (result === 'NOTIFIED') ElMessage.success(action + '，已通知网关刷新权限规则')
+  else ElMessage.warning(action + '，网关刷新通知未送达，请等待定时刷新或手动重载')
+}
+
 const reloading = ref(false)
 async function onReload(): Promise<void> {
   reloading.value = true
   try {
-    await permissionApi.reload()
-    ElMessage.success('运行时规则已与数据库对齐')
+    reportRefresh('已重载本地规则', await permissionApi.reload())
     invalidatePermissionCaches()
     await refresh()
   } catch {

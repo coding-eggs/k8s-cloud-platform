@@ -50,7 +50,7 @@ class ResourceContextServiceTest {
     private void givenTwoTenants() {
         when(tenantMapper.listAll()).thenReturn(List.of(tenant("t1", "alpha"), tenant("t2", "beta")));
         when(clusterMapper.listAll()).thenReturn(List.of(cluster("c1")));
-        when(allocationMapper.listAll()).thenReturn(List.of(
+        when(allocationMapper.listAllActive()).thenReturn(List.of(
                 alloc("t1", "c1", "ns-a"), alloc("t2", "c1", "ns-b")));
     }
 
@@ -65,6 +65,7 @@ class ResourceContextServiceTest {
     @Test
     void tenant_hat_only_returns_own_tenant() {
         givenTwoTenants();
+        when(allocationMapper.listActiveByTenant("t2")).thenReturn(List.of(alloc("t2", "c1", "ns-b")));
         ResourceContextDTO dto = svc.build("t2");
         assertThat(dto.getTenants()).extracting(ResourceContextDTO.TenantNode::getTenantId)
                 .containsExactly("t2");

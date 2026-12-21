@@ -28,7 +28,8 @@ class TenantCreationTest {
                 + "status TINYINT, created_at TIMESTAMP, updated_at TIMESTAMP, deleted_at TIMESTAMP)");
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
-        factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantMapper.xml"));
+        factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
+                new ClassPathResource("mapper/auth/PlatformTenantMapper.xml"));
         var tenants = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformTenantMapper.class);
         var users = mock(PlatformUserMapper.class);
         var roles = mock(PlatformUserRoleMapper.class);
@@ -37,10 +38,11 @@ class TenantCreationTest {
         when(users.selectByPrimaryKey("platform-user")).thenReturn(owner);
         when(roles.selectRoleCodesByUser("platform-user")).thenReturn(List.of("admin"));
         var members = new TenantMemberService(mock(PlatformUserTenantMapper.class), mock(PlatformUserTenantRoleMapper.class),
-                mock(PlatformRoleMapper.class), users, roles, mock(com.coding.platformapi.k8s.K8sLifecycleClient.class));
-        var service = new TenantService(tenants, mock(PlatformTenantNamespaceMapper.class), mock(K8sProvisioningService.class),
+                mock(PlatformRoleMapper.class), users, roles, mock(com.coding.platformapi.k8s.K8sLifecycleClient.class), org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
+        var spaces = mock(PlatformTenantNamespaceMapper.class);
+        var service = new TenantService(tenants, spaces, mock(K8sProvisioningService.class),
                 mock(K8sLifecycleClient.class), members, mock(HarborRegistryService.class), mock(RegistryPullSecretService.class),
-                new TransactionTemplate(new DataSourceTransactionManager(ds)));
+                new TransactionTemplate(new DataSourceTransactionManager(ds)), org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
         var req = new TenantCreateRequest();
         req.setName("test");
         req.setServiceAccount("test");
@@ -52,6 +54,16 @@ class TenantCreationTest {
         assertThatThrownBy(() -> service.create(req)).isInstanceOf(CloudPlatformException.class).hasMessageContaining("负责人不存在");
         assertThat(tenants.selectByServiceAccount("test")).isNull();
         req.setOwnerUserId(null);
-        assertThat(service.create(req).getId()).isEqualTo(tenants.selectByServiceAccount("test").getId());
+        var tenant = service.create(req);
+        assertThat(tenant.getId()).isEqualTo(tenants.selectByServiceAccount("test").getId());
+        var row = new com.coding.data.models.auth.PlatformTenantNamespace();
+        row.setClusterId("cluster");
+        row.setNamespace("demo");
+        row.setLifecycle("DELETING");
+        when(spaces.listByTenant(tenant.getId())).thenReturn(java.util.List.of(row));
+        var key = new com.coding.platformapi.models.TenantKeyRequest();
+        key.setId(tenant.getId());
+        assertThatThrownBy(() -> service.delete(key)).hasMessageContaining("cluster/demo");
+        assertThat(tenants.selectByServiceAccount("test")).isNotNull();
     }
 }

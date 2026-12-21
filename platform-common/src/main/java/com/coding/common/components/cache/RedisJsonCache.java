@@ -1,5 +1,6 @@
 package com.coding.common.components.cache;
 
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.RedisStringCommands;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -44,6 +46,47 @@ public class RedisJsonCache {
 
     private final StringRedisTemplate redis;
     private final JsonMapper jsonMapper;
+
+    private static final DefaultRedisScript<Long> COMPLETE_LOAD = new DefaultRedisScript<>("""
+            if redis.call('get',KEYS[1]) ~= ARGV[1] then return 0 end
+            if ARGV[2] == '' then return redis.call('del',KEYS[1]) end
+            redis.call('set',KEYS[1],ARGV[2],'KEEPTTL')
+            return 1
+            """, Long.class);
+
+    /** Reserve the key before reading the DB. A concurrent eviction also cancels this fill. */
+    public <T> T guardedGet(String key, Duration ttl, TypeReference<T> type, Supplier<T> loader) {
+        if (ttl.isNegative() || ttl.isZero()) return loader.get();
+        String full = PREFIX + key;
+        String marker = null;
+        boolean acquired = false;
+        try {
+            String value = redis.opsForValue().get(full);
+            if (value != null && !value.startsWith("loading:")) return jsonMapper.readValue(value, type);
+            if (value == null) {
+                marker = "loading:" + UUID.randomUUID();
+                acquired = Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(full, marker, ttl));
+            }
+        } catch (RuntimeException e) {
+            log.warn("权限缓存读取失败，回源数据库", e);
+        }
+        if (!acquired) return loader.get();
+        T result = null;
+        try {
+            result = loader.get();
+            return result;
+        } finally {
+            try {
+                redis.execute(COMPLETE_LOAD, List.of(full), marker, result == null ? "" : jsonMapper.writeValueAsString(result));
+            } catch (RuntimeException e) {
+                log.warn("权限缓存写入失败，等待占位键到期", e);
+            }
+        }
+    }
+
+    public void evict(Collection<String> keys) {
+        if (!keys.isEmpty()) redis.delete(keys.stream().map(key -> PREFIX + key).toList());
+    }
 
     /**
      * @param key    逻辑键（本类自动加前缀）；务必把**所有**影响结果的维度编进键（如 tenantId、集群 id）

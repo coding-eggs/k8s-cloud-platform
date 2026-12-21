@@ -343,6 +343,7 @@ public class AppReleaseService {
                 try {
                     releases.insert(release);
                     executions.insert(execution);
+                    com.coding.common.audit.AuditTrail.execution(execution.getId());
                 } catch (DuplicateKeyException e) {
                     throw error("该应用已有进行中的发布，或发布号冲突，请刷新后重试");
                 }
@@ -1118,6 +1119,7 @@ public class AppReleaseService {
         try {
             AppStatusRequestDTO req = new AppStatusRequestDTO();
             req.setClusterId(app.getClusterId());
+            req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
             req.setObjects(objects);
             AppStatusResultDTO result = client.status(req);
             if (result != null && result.getObjects() != null) {

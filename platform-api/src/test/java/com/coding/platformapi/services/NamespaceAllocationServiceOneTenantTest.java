@@ -129,4 +129,84 @@ class NamespaceAllocationServiceOneTenantTest {
         verify(allocationMapper,never()).insert(any());
         org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
+
+    @Test void protectedNamespaceDoesNotTrustAMutableDisplayName() {
+        var tenant = tenant("t1","default");
+        tenant.setServiceAccount("business");
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(namespaceService.protectedNamespace("default")).thenReturn(true);
+        var request = req("t1","default");
+        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
+        tenant.setServiceAccount("default");
+        tenant.setName("renamed");
+        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isEmpty();
+        request.setExpiresAt(System.currentTimeMillis() + 60000);
+        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
+    }
+
+    @Test void adoptionRequiresCurrentUidAndExplicitConfirmation() {
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1","dev"));
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
+        when(adminClient.namespaceUid("c1","demo")).thenReturn("current");
+        when(adminClient.recoveryPreview("c1","demo")).thenReturn(
+                new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview("current",1,List.of(),List.of()));
+        var request = req("t1","demo");
+        request.setExpectedUid("old");
+        request.setConfirmation("demo");
+        assertThatThrownBy(() -> svc.create(request)).hasMessageContaining("重新核对");
+        request.setExpectedUid("current");
+        when(allocationMapper.adoptionConflicts(any())).thenReturn(List.of("原租户应用"));
+        assertThatThrownBy(() -> svc.create(request)).hasMessageContaining("原租户应用");
+        verify(allocationMapper,never()).insert(any());
+    }
+
+    @Test void manualRetryGrantsOnlyAfterRecheckingTheOriginalAllocation() {
+        var tenant = tenant("t1","dev");
+        tenant.setServiceAccount("dev");
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant);
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.selectByPrimaryKey("tpl")).thenReturn(builtIn());
+        var row = new PlatformTenantNamespace();
+        row.setId("alloc");
+        row.setTenantId("t1");
+        row.setClusterId("c1");
+        row.setNamespace("demo");
+        row.setRoleTemplateId("tpl");
+        row.setNamespaceUid("uid");
+        row.setLifecycle("ALLOCATION_FAILED");
+        when(allocationMapper.selectByPrimaryKey("alloc")).thenReturn(row);
+        when(allocationMapper.selectByClusterAndNs("c1","demo")).thenReturn(List.of(row));
+        when(adminClient.namespaceUid("c1","demo")).thenReturn("uid");
+        when(allocationMapper.claimRetry(org.mockito.ArgumentMatchers.eq("alloc"),org.mockito.ArgumentMatchers.anyLong()))
+                .thenAnswer(call -> {
+                    row.setLifecycle("ALLOCATING");
+                    row.setLifecycleAttemptAt(call.getArgument(1));
+                    return 1;
+                });
+        when(allocationMapper.lock("alloc")).thenReturn(row);
+        when(allocationMapper.finishAllocation(org.mockito.ArgumentMatchers.eq("alloc"),org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.eq("ACTIVE"),org.mockito.ArgumentMatchers.isNull())).thenReturn(1);
+        org.assertj.core.api.Assertions.assertThat(svc.retry("alloc").getLifecycle()).isEqualTo("ACTIVE");
+        var order = org.mockito.Mockito.inOrder(allocationMapper,provisioning);
+        order.verify(allocationMapper).lock("alloc");
+        order.verify(provisioning).ensureRoleBinding("c1","t1","demo","dev","ns-admin");
+        order.verify(allocationMapper).finishAllocation("alloc",row.getLifecycleAttemptAt(),"ACTIVE",null);
+        verify(allocationMapper,never()).insert(any());
+    }
+
+    @Test void failedSetupKeepsTheOriginalAllocationForRetry() {
+        when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1","dev"));
+        when(tenantMapper.lockEnabled("t1")).thenReturn("t1");
+        when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
+        when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
+        when(adminClient.ensureRequestedNamespace("c1","demo","request",null)).thenReturn("uid");
+        when(adminClient.namespaceUid("c1","demo")).thenReturn("replacement");
+        assertThatThrownBy(() -> svc.createForRequest(req("t1","demo"),"request")).hasMessageContaining("重建");
+        verify(allocationMapper).finishAllocation(org.mockito.ArgumentMatchers.eq("request"), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.eq("ALLOCATION_FAILED"),any());
+        verify(allocationMapper,never()).deleteByPrimaryKey(any());
+        org.mockito.Mockito.verifyNoInteractions(provisioning);
+    }
 }

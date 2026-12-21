@@ -1,3 +1,4 @@
+import { restrictedVolumeMessage } from '@/utils/businessResources'
 /**
  * 服务期望配置表单的共用小工具（服务配置页与灰度对话框共用）。
  *
@@ -128,7 +129,8 @@ function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: bool
   if (!DNS_LABEL.test(name) || name.length > 63) return '卷名需为小写字母 / 数字 / 连字符（至多 63 位）'
   if (list.some((o, j) => j !== i && (o.name ?? '').trim() === name)) return '卷名重复'
   if (!VOLUME_TYPES.includes(v.type)) return '请选择卷类型'
-  if (v.type === 'hostPath' && !isAdmin) return 'hostPath 只允许平台管理员使用'
+  const restriction = restrictedVolumeMessage(v.type, isAdmin)
+  if (restriction) return restriction
   switch (v.type) {
     case 'emptyDir': {
       const size = v.emptyDir?.sizeLimit

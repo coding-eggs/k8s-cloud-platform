@@ -1,0 +1,69 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.components.cache.RedisJsonCache;
+import com.coding.common.components.jwt.CachedPermissionClosureResolver;
+import com.coding.data.mapper.auth.AuthorizationTargetMapper;
+import com.coding.data.mapper.auth.AuthorizationTargetMapper.Target;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public class AuthorizationInvalidation {
+    private final AuthorizationTargetMapper targets;
+    private final RedisJsonCache cache;
+
+    void account(String username, List<String> tenants) {
+        var keys = new java.util.ArrayList<String>();
+        keys.add(CachedPermissionClosureResolver.key(username, null));
+        tenants.forEach(id -> keys.add(CachedPermissionClosureResolver.key(username, id)));
+        schedule(keys);
+    }
+
+    void user(String userId, String tenantId) {
+        var username = targets.username(userId);
+        if (username != null) schedule(List.of(CachedPermissionClosureResolver.key(username, tenantId)));
+    }
+
+    void tenant(String id) {
+        var keys = new java.util.ArrayList<>(keysOf(targets.members(id)));
+        keys.add(CachedPermissionClosureResolver.tenantKey(id));
+        schedule(keys);
+    }
+
+    void role(String id) { schedule(keysOf(targets.holders(id, null))); }
+    void permission(String id) { schedule(keysOf(targets.holders(null, id))); }
+
+    private static List<String> keysOf(List<Target> affected) {
+        return affected.stream().map(t -> CachedPermissionClosureResolver.key(t.username(), t.tenantId()))
+                .distinct().toList();
+    }
+
+    private void schedule(List<String> keys) {
+        if (keys.isEmpty()) return;
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            evict(keys, true);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() { evict(keys, true); }
+        });
+    }
+
+    private void evict(List<String> keys, boolean retry) {
+        try {
+            cache.evict(keys);
+        } catch (RuntimeException failure) {
+            log.error("授权缓存失效失败 count={} retry={}", keys.size(), retry, failure);
+            if (retry) CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> evict(keys, false));
+        }
+    }
+}

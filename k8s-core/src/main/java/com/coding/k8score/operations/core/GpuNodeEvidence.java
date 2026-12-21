@@ -33,12 +33,15 @@ final class GpuNodeEvidence {
         var plugins = runningPlugins(orEmpty(pods), orEmpty(daemonSets));
         int discovered = 0;
         int reported = 0;
+        int available = 0;
         for (var node : nodes) {
             var gpu = node.getGpu();
             String discovery = gpu == null ? "ABSENT" : gpu.getDiscovery();
             if ("DISCOVERED".equals(discovery) || "REPORTED".equals(discovery)) discovered++;
             if (gpu != null && gpu.getResources().values().stream().anyMatch(resource ->
                     positive(resource.getCapacity()) || positive(resource.getAllocatable()))) reported++;
+            String availability = availability(node);
+            if ("AVAILABLE".equals(availability)) available++;
             var operands = stats.get(node.getName()).getGpuOperands();
             if (gpu != null && operands != null) {
                 observe(gpu.getDriver(), operands.get("driver"));
@@ -50,10 +53,23 @@ final class GpuNodeEvidence {
                     gpu == null ? null : gpu.getToolkit(), node.getLabels() != null
                     && "false".equals(node.getLabels().get("nvidia.com/gpu.deploy.driver")),
                     plugin == null ? null : plugin.version(), plugin == null ? null : plugin.imageId(),
-                    NfdGpuDiscovery.wslGpuHint(node)));
+                    NfdGpuDiscovery.wslGpuHint(node), availability));
         }
         result.setDiscoveredGpuNodes(discovered);
         result.setReportedGpuNodes(reported);
+        result.setAvailableGpuNodes(available);
+    }
+
+    static String availability(NodeDTO node) {
+        if ((node.getTaints() != null && node.getTaints().stream().anyMatch(t ->
+                "node.kubernetes.io/unreachable".equals(t.getKey())))
+                || ("Unknown".equals(node.getStatus()) && node.getConditions() != null && node.getConditions().stream()
+                .anyMatch(c -> "Ready".equals(c.getType()) && "NodeStatusUnknown".equals(c.getReason())))) return "OFFLINE";
+        if (!"True".equals(node.getStatus())) return "False".equals(node.getStatus()) ? "NOT_READY" : "UNKNOWN";
+        if (Boolean.TRUE.equals(node.getUnschedulable())) return "CORDONED";
+        if (node.getGpu() == null || node.getGpu().getResources().isEmpty()) return "NO_REPORT";
+        return node.getGpu().getResources().values().stream().anyMatch(r -> positive(r.getAllocatable()))
+                ? "AVAILABLE" : "NO_CAPACITY";
     }
 
     private record Plugin(String version, String imageId) {}

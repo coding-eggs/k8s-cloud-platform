@@ -61,6 +61,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ClusterComponentService {
+    @org.springframework.beans.factory.annotation.Value("${platform.alert.webhook.gateway-urls:}")
+    private String alertGatewayUrls;
 
     public static final String HEALTHY = "INSTALLED_HEALTHY";
     public static final String UNHEALTHY = "INSTALLED_UNHEALTHY";
@@ -216,8 +218,12 @@ public class ClusterComponentService {
      * <b>没有 evict</b>，这是有意的（TTL-only，见 memory「别做手工失效」）。本类恰好受得了这条约束：
      * 失效点只有这一个，写成"探完覆写"即可。
      */
-    public void refresh(String clusterId) {
-        cache.setMany(Map.of(KEY_PREFIX + clusterId, probe(clusterId)), TTL);
+    public List<String> refresh(String clusterId) {
+        long sampledAt = System.currentTimeMillis();
+        long revision = clusterService.probeRevision(clusterId);
+        var statuses = probe(clusterId);
+        cache.setMany(Map.of(KEY_PREFIX + clusterId, statuses), TTL);
+        return clusterService.saveProbedVersions(clusterId, revision, sampledAt, statuses);
     }
 
     // ---------- 派生 ----------
@@ -757,6 +763,11 @@ public class ClusterComponentService {
         s.setReleases(releases(recipe));
         s.setEditableFields(editableFields(recipe));
         s.setPlatformAlerting(recipe != null && recipe.platformAlerting());
+        if (s.isPlatformAlerting()) {
+            var endpoints = AlertGateway.endpoints(alertGatewayUrls);
+            s.setAlertGatewayUrls(endpoints);
+            if (endpoints.size() == 1) s.setDefaultAlertWebhookUrl(endpoints.getFirst());
+        }
         boolean thanosRemoteWrite = recipe != null && recipe.thanosRemoteWrite();
         s.setThanosRemoteWrite(thanosRemoteWrite);
         // 表单预填只来自画像默认值（管理集群 = 集群内 receive）；业务集群的跨集群入口由用户填

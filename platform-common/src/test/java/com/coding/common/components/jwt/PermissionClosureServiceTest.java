@@ -58,6 +58,7 @@ class PermissionClosureServiceTest {
     @Test
     void null_tenant_means_platform_family_only() {
         userExists("admin", "u1");
+        when(userRoleMapper.selectRoleCodesByUser("u1")).thenReturn(List.of("admin"));
         when(userRoleMapper.selectRoleIdsByUser("u1")).thenReturn(List.of("r_plat"));
         when(permissionMapper.selectPermissionCodesByRoleIds(List.of("r_plat")))
                 .thenReturn(List.of("platform:cluster:manage", "platform:role:read"));
@@ -69,9 +70,10 @@ class PermissionClosureServiceTest {
 
     /** 带租户上下文：平台族 ∪ 该租户内角色，去重保序（平台族在前）。 */
     @Test
-    void tenant_context_merges_both_families() {
+    void tenant_context_requires_membership_and_excludes_platform_grants() {
         userExists("alice", "u2");
-        when(userRoleMapper.selectRoleIdsByUser("u2")).thenReturn(List.of("r_plat"));
+        assertThat(svc.view("alice", "t1")).isNull();
+        when(userTenantRoleMapper.activeMember("u2", "t1")).thenReturn(true);
         when(permissionMapper.selectPermissionCodesByRoleIds(List.of("r_plat")))
                 .thenReturn(List.of("platform:role:read"));
         when(userTenantRoleMapper.selectRoleIdsByUserAndTenant("u2", "t1")).thenReturn(List.of("r_tenant"));
@@ -79,12 +81,13 @@ class PermissionClosureServiceTest {
                 .thenReturn(List.of("tenant:workload:list", "platform:role:read"));
 
         assertThat(svc.permissions("alice", "t1"))
-                .containsExactly("platform:role:read", "tenant:workload:list");
+                .containsExactly("tenant:workload:list");
+        verifyNoInteractions(userRoleMapper);
     }
 
     /** 空字符串租户与 null 同义（别把 "" 当成一个真租户去查）。 */
     @Test
-    void blank_tenant_is_same_as_null() {
+    void blank_tenant_does_not_select_platform() {
         userExists("alice", "u2");
         when(userRoleMapper.selectRoleIdsByUser("u2")).thenReturn(List.of());
 
@@ -117,5 +120,18 @@ class PermissionClosureServiceTest {
         assertThat(svc.permissions("  ", "t1")).isEmpty();
         assertThat(svc.permissions(null, null)).isEmpty();
         verifyNoInteractions(userMapper, userRoleMapper, userTenantRoleMapper, permissionMapper);
+    }
+    @Test void nonMemberMayDelegateOnlyTenantCodesWhileBothRoleAndTenantAreActive() {
+        userExists("alice", "u");
+        when(userTenantRoleMapper.enabledTenant("movie")).thenReturn(true);
+        when(userRoleMapper.selectRoleCodesByUser("u")).thenReturn(List.of("admin"), List.of());
+        when(userRoleMapper.selectRoleIdsByUser("u")).thenReturn(List.of("r"));
+        when(permissionMapper.selectPermissionCodesByRoleIds(List.of("r")))
+                .thenReturn(List.of("tenant:application:write", "platform:cluster:manage"));
+        assertThat(svc.view("alice","disabled")).isNull();
+        var delegated = svc.view("alice","movie");
+        assertThat(delegated.platformRoles()).isEmpty();
+        assertThat(delegated.permissions()).containsExactly("tenant:application:write");
+        assertThat(svc.view("alice","movie")).isNull();
     }
 }

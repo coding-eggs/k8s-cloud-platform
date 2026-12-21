@@ -76,6 +76,7 @@ public class MiddlewareService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PlatformMiddlewareInstanceMapper instances;
+    private final MiddlewareOwnership ownership;
     private final PlatformMiddlewareOperationMapper operations;
     private final PlatformMiddlewareOperatorMapper operators;
     private final K8sMiddlewareClient client;
@@ -114,7 +115,8 @@ public class MiddlewareService {
                              ApplicationReferenceGuard referenceGuard,
                              com.coding.platformapi.images.ImageRegistryService imageRegistry,
                              MiddlewareExposeService expose,
-                             ClusterService clusters) {
+                             ClusterService clusters, MiddlewareOwnership ownership) {
+        this.ownership = ownership;
         this.expose = expose;
         this.instances = instances;
         this.operations = operations;
@@ -148,7 +150,7 @@ public class MiddlewareService {
                 new tools.jackson.core.type.TypeReference<List<MiddlewareOperatorStatusDTO>>() {
                 },
                 () -> client.operatorStatus(statusRequest(clusterId)));
-        List<PlatformMiddlewareInstance> all = instances.selectByCluster(clusterId, null);
+        List<PlatformMiddlewareInstance> all = visibleInstances(clusterId, null, tenantId);
 
         return catalog.items().stream().map(item -> {
             MiddlewareCatalogItemDTO dto = new MiddlewareCatalogItemDTO();
@@ -185,7 +187,9 @@ public class MiddlewareService {
     public MiddlewareFormOptionsDTO formOptions(String clusterId, String tenantId) {
         requireCluster(clusterId);
         MiddlewareFormOptionsDTO out = new MiddlewareFormOptionsDTO();
-        out.setNamespaces(allocations.listByCluster(clusterId).stream()
+        var spaces = tenantId == null ? allocations.listActiveByCluster(clusterId)
+                : allocations.listByTenantAndCluster(tenantId, clusterId);
+        out.setNamespaces(spaces.stream()
                 .filter(a -> tenantId == null || tenantId.equals(a.getTenantId()))
                 .map(PlatformTenantNamespace::getNamespace)
                 .filter(Objects::nonNull)
@@ -229,33 +233,20 @@ public class MiddlewareService {
 
     // ==================== 实例 ====================
 
-    /**
-     * 实例列表。三种口径：
-     * <ol>
-     *   <li>给了 clusterId → 该集群（原行为；应用依赖、集群详情等调用方仍这么用）；</li>
-     *   <li>没给集群、有租户 → **租户级**：跨集群列出该租户的全部实例（列表页不挂顶栏）；</li>
-     *   <li>没给集群、也没有租户（平台侧未戴帽）→ 全部租户。</li>
-     * </ol>
-     */
-    public List<PlatformMiddlewareInstance> list(String clusterId, String code, String tenantId, String namespace) {
-        List<PlatformMiddlewareInstance> rows;
-        if (!isBlank(clusterId)) {
-            rows = instances.selectByCluster(clusterId, code).stream()
-                    .filter(i -> tenantId == null || tenantId.equals(i.getTenantId()))
-                    .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
-                    .toList();
-        } else if (!isBlank(tenantId)) {
-            rows = instances.selectByTenant(tenantId, code).stream()
-                    .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
-                    .toList();
-        } else {
-            rows = instances.selectAll(code).stream()
-                    .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
-                    .toList();
+    /** 租户只查询有效分配中的实例，平台管理视图可核对所有未删除实例。 */
+    private List<PlatformMiddlewareInstance> visibleInstances(String clusterId, String code, String tenantId) {
+        if (tenantId == null) {
+            return isBlank(clusterId) ? instances.selectAll(code) : instances.selectByCluster(clusterId, code);
         }
-        // 台账里的状态是"提交时"的快照；列表按 k8s 实时状态覆盖（不写库，读失败则保留台账值）。
-        // 按 (集群, code, namespace) 分组批量查，避免每行一次往返。
-        // ⚠️ 分组必须带 clusterId：跨集群后不同集群的同名命名空间会被并成一组，回查会拿错集群。
+        return instances.selectByTenant(tenantId, code).stream()
+                .filter(i -> tenantId.equals(i.getTenantId()) && (isBlank(clusterId) || clusterId.equals(i.getClusterId())))
+                .toList();
+    }
+
+    public List<PlatformMiddlewareInstance> list(String clusterId, String code, String tenantId, String namespace) {
+        List<PlatformMiddlewareInstance> rows = visibleInstances(clusterId, code, tenantId).stream()
+                .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
+                .toList();
         rows.stream()
                 .collect(java.util.stream.Collectors.groupingBy(
                         r -> r.getClusterId() + "|" + r.getCode() + "|" + r.getNamespace(),
@@ -368,7 +359,8 @@ public class MiddlewareService {
     }
 
     public PlatformMiddlewareInstance get(String instanceId, String tenantId) {
-        PlatformMiddlewareInstance app = instances.selectByPrimaryKey(instanceId);
+        PlatformMiddlewareInstance app = tenantId == null ? instances.selectByPrimaryKey(instanceId)
+                : instances.selectAccessibleById(instanceId, tenantId);
         if (app == null || app.getDeletedAt() != null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
@@ -377,6 +369,9 @@ public class MiddlewareService {
     }
 
     public Long create(MiddlewareCreateRequest req, String operator, String tenantId) {
+        if (tenantId != null && allocations.selectByTenantClusterNs(tenantId, req.getClusterId(), req.getNamespace()) == null) {
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "该命名空间未分配、已到期或正在回收");
+        }
         var item = catalog.require(req.getCode());
         var mode = catalog.requireMode(item, req.getMode());
         if (req.getReplicas() != null && req.getReplicas() < mode.minReplicas()) {
@@ -387,6 +382,7 @@ public class MiddlewareService {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请选择集群与命名空间");
         }
         // 版本只能从平台声明的清单里选（表单是下拉，接口也要挡，否则绕过前端就能写任意 tag）
+        if (tenantId == null) tenantId = ownership.owner(req.getClusterId(), req.getNamespace());
         if (!item.versions().isEmpty()) {
             String version = isBlank(req.getVersion()) ? item.versions().get(0) : req.getVersion().trim();
             if (!catalog.supportsVersion(item, version)) {
@@ -611,37 +607,40 @@ public class MiddlewareService {
     private MiddlewareConnectionDTO.ConnInfo connInfoOf(PlatformMiddlewareInstance instance) {
         String ns = instance.getNamespace();
         String name = instance.getName();
+        String credential = com.coding.common.models.app.AppDependencySecretRequestDTO.credentialName(
+                instance.getCode(), name, "milvus".equals(instance.getCode())
+                        && Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled")));
         return switch (instance.getCode()) {
             case "redis" -> switch (instance.getMode() == null ? "" : instance.getMode()) {
                 case "SENTINEL" -> MiddlewareConnectionDTO.ConnInfo
                         .of("redis", host(ns, name + "-master"), 6379)
-                        .secret(name + "-credentials", null, "password").build();
+                        .secret(credential, null, "password").build();
                 case "CLUSTER" -> MiddlewareConnectionDTO.ConnInfo
                         .of("redis", host(ns, name + "-leader"), 6379)
-                        .secret(name + "-credentials", null, "password").build();
+                        .secret(credential, null, "password").build();
                 default -> MiddlewareConnectionDTO.ConnInfo.of("redis", host(ns, name), 6379)
-                        .secret(name + "-credentials", null, "password").build();
+                        .secret(credential, null, "password").build();
             };
             case "mysql" -> MiddlewareConnectionDTO.ConnInfo.of("mysql", host(ns, name + "-haproxy"), 3306)
-                    .secret(name + "-secrets", "root", "root").build();
+                    .secret(credential, "root", "root").build();
             // Kafka 是集群内 PLAINTEXT，无认证
             case "kafka" -> MiddlewareConnectionDTO.ConnInfo
                     .of("kafka", host(ns, name + "-kafka-bootstrap"), 9092).build();
             case "elasticsearch" -> MiddlewareConnectionDTO.ConnInfo
                     .of("elasticsearch", host(ns, name + "-es-http"), 9200)
-                    .secret(name + "-es-elastic-user", null, "elastic")
+                    .secret(credential, null, "elastic")
                     .extra(Map.of("scheme", tlsEnabled(instance) ? "https" : "http")).build();
             case "postgresql" -> MiddlewareConnectionDTO.ConnInfo
                     .of("postgresql", host(ns, name + "-rw"), 5432)
-                    .secret(name + "-app", "username", "password").build();
+                    .secret(credential, "username", "password").build();
             case "rabbitmq" -> MiddlewareConnectionDTO.ConnInfo.of("rabbitmq", host(ns, name), 5672)
-                    .secret(name + "-default-user", "username", "password").build();
+                    .secret(credential, "username", "password").build();
             case "nacos" -> MiddlewareConnectionDTO.ConnInfo.of("nacos", host(ns, "nacos-cs"), 8848).build();
             case "milvus" -> {
                 // 开了鉴权就是 root 口令；没开时唯一凭据是对象存储的 AK/SK
                 boolean auth = Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled"));
                 yield MiddlewareConnectionDTO.ConnInfo.of("milvus", host(ns, name + "-milvus"), 19530)
-                        .secret(auth ? name + "-milvus-auth" : name + "-milvus-storage",
+                        .secret(credential,
                                 auth ? "username" : "accesskey",
                                 auth ? "password" : "secretkey")
                         .build();
@@ -1098,7 +1097,7 @@ public class MiddlewareService {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
         if (tenantId != null) {
-            PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(op.getInstanceId());
+            PlatformMiddlewareInstance instance = instances.selectAccessibleById(op.getInstanceId(), tenantId);
             if (instance == null || !tenantId.equals(instance.getTenantId())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "无权查看该操作");
             }
@@ -1166,6 +1165,7 @@ public class MiddlewareService {
         if (tenantId != null && !tenantId.equals(instance.getTenantId())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无权操作该实例");
         }
+        ownership.check(instance);
     }
 
     /** 缺 clusterId 时给明确错误，而不是让 k8s 调用抛出去变成「服务端异常」。 */

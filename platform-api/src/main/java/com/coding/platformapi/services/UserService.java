@@ -43,6 +43,7 @@ public class UserService {
     private final PlatformUserTenantRoleMapper userTenantRoleMapper;
     private final AuthContext auth;
     private final K8sLifecycleClient adminClient;
+    private final AuthorizationInvalidation invalidation;
 
     /** 内置平台管理员角色 code：「最后一个可用管理员」护栏按它数人 */
     private static final String ADMIN_ROLE_CODE = "admin";
@@ -88,6 +89,7 @@ public class UserService {
             assertNotLastAdmin(u, "禁用");
         }
         userMapper.updateProfile(u.getId(), trimToNull(req.getDisplayName()), trimToNull(req.getEmail()), status);
+        if (req.getStatus() != null) invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
     }
 
     /**
@@ -99,6 +101,7 @@ public class UserService {
         PlatformUser u = requireUser(userId);
         assertNotSelf(u, "删除");
         assertNotLastAdmin(u, "删除");
+        invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
         userMapper.softDelete(u.getId());
         userRoleMapper.deleteByUser(u.getId());
         userTenantMapper.deleteByUser(u.getId());
@@ -169,18 +172,11 @@ public class UserService {
         } catch (DuplicateKeyException e) {
             // 已授予 → 幂等返回
         }
+        invalidation.user(userId, null);
         return tenantMembershipNotice(userId);
     }
 
-    /**
-     * "他还是这些租户的成员"的提示。
-     *
-     * <p>为什么值得说：授了平台角色之后，这些成员关系**对权限不再有任何增量**（平台角色已持有全部
-     * {@code tenant:*} 码，切租户也不再需要成员资格），但它们在成员列表里仍然看得见 ——
-     * 不说一句的话，运维会以为"升级没生效"。
-     *
-     * <p>**只提示，不删除**：撤销平台角色后他应当回到原状态，删掉等于把降级做成不可逆。
-     */
+    /** 已有成员关系保留，用户切入这些租户时按成员角色授权。 */
     private List<String> tenantMembershipNotice(String userId) {
         List<PlatformTenant> tenants = tenantMapper.listTenantsByUser(userId);
         if (tenants == null || tenants.isEmpty()) {
@@ -192,8 +188,7 @@ public class UserService {
         if (!StringUtils.hasText(names)) {
             return List.of();
         }
-        return List.of("该用户同时是「" + names + "」的成员。平台身份已覆盖全部权限，"
-                + "这些成员关系只影响他能切进哪些租户的视图（不再需要它们）。");
+        return List.of("该用户同时是「" + names + "」的成员。切入这些租户后只使用对应的租户角色权限。");
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -203,6 +198,7 @@ public class UserService {
         var tenants = admin ? userTenantMapper.selectTenantIdsByUser(userId).stream().sorted().toList() : List.<String>of();
         tenants.forEach(userTenantMapper::lockTenant);
         int removed = userRoleMapper.deleteByUserAndRole(userId, roleId);
+        if (removed > 0) invalidation.user(userId, null);
         if (removed > 0 && admin && !userRoleMapper.selectRoleCodesByUser(userId).contains(ADMIN_ROLE_CODE)) {
             for (String tenant : tenants) {
                 if (userTenantMapper.hasAllocations(tenant)) adminClient.checkCaMembership(tenant);

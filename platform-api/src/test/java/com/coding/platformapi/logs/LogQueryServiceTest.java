@@ -122,7 +122,9 @@ class LogQueryServiceTest {
         row.setTenantId("t1");
         row.setClusterId("c1");
         row.setNamespace("movie-ns");
-        when(allocations.listByTenant("t1")).thenReturn(List.of(row));
+        row.setId("alloc-movie");
+        row.setNamespaceUid("uid-movie");
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(row));
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
         when(es.search(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(emptyHits());
 
@@ -138,19 +140,20 @@ class LogQueryServiceTest {
         verify(es).search(anyString(), body.capture());
         String json = JSON.writeValueAsString(body.getValue());
         assertThat(json).contains("coding-cluster").contains("movie-ns")
+                .contains("Resource.platform.allocation.id.keyword", "alloc-movie")
                 .doesNotContain("someone-else");
     }
 
     @Test
     void aTenantWithoutAllocationsIsRejected() {
-        when(allocations.listByTenant("t9")).thenReturn(List.of());
+        when(allocations.listActiveByTenant("t9")).thenReturn(List.of());
 
         LogQueryRequest req = new LogQueryRequest();
         req.setStartMillis(1792386000000L);
         req.setEndMillis(1792389600000L);
 
         assertThatThrownBy(() -> svc.search(req, "t9"))
-                .hasMessageContaining("没有分配任何命名空间");
+                .hasMessageContaining("当前没有可访问的命名空间");
     }
 
     @Test

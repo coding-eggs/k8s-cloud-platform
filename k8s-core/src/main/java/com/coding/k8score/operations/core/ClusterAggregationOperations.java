@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.ClusterTotalDTO;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.models.k8s.dto.NodeHealthDTO;
+import com.coding.common.models.k8s.dto.ClusterEnvironment;
 import com.coding.common.models.k8s.dto.ResourceCapacityDTO;
 import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.common.models.k8s.dto.UnhealthyWorkloadDTO;
@@ -116,6 +117,39 @@ public class ClusterAggregationOperations {
 
     private final KubernetesClient client;
 
+    /** 主动探测只读取版本和节点，避免为保存登记信息遍历全群 Pod 和存储。 */
+    public ClusterEnvironment environment() {
+        String runtimes = null;
+        try {
+            runtimes = runtimeTypes(client.nodes().list().getItems());
+        } catch (RuntimeException unavailable) {
+            log.debug("未能读取节点运行时", unavailable);
+        }
+        return new ClusterEnvironment(serverVersion(), runtimes);
+    }
+
+    private String serverVersion() {
+        try {
+            var version = client.getKubernetesVersion();
+            return version == null ? null : version.getGitVersion();
+        } catch (RuntimeException unavailable) {
+            log.debug("未能读取 API Server 版本", unavailable);
+            return null;
+        }
+    }
+
+    static String runtimeTypes(List<Node> nodes) {
+        var types = new java.util.TreeSet<String>();
+        for (Node node : orEmpty(nodes)) {
+            var info = node.getStatus() == null ? null : node.getStatus().getNodeInfo();
+            String runtime = info == null ? null : info.getContainerRuntimeVersion();
+            // 缺少节点信息时不能把混合集群误存为单一运行时。
+            if (runtime == null || !runtime.matches("[a-zA-Z0-9._-]+://.+")) return null;
+            types.add(runtime.substring(0, runtime.indexOf(':')));
+        }
+        return types.isEmpty() ? null : String.join("、", types);
+    }
+
     public ClusterAggregationOperations(KubernetesClient client) {
         this.client = client;
     }
@@ -138,12 +172,7 @@ public class ClusterAggregationOperations {
                 client.nodes().list().getItems());
         long start = System.nanoTime();
         ClusterAggregateDTO out = aggregate(objects);
-        try {
-            var version = client.getKubernetesVersion();
-            if (version != null) out.setServerVersion(version.getGitVersion());
-        } catch (RuntimeException unavailable) {
-            log.debug("未能读取 API Server 版本，保留资源概览", unavailable);
-        }
+        out.setServerVersion(serverVersion());
         warnIfSlow(objects, (System.nanoTime() - start) / 1_000_000);
         return out;
     }
@@ -256,6 +285,7 @@ public class ClusterAggregationOperations {
         out.setUnhealthyWorkloads(sortAndCapWorkloads(unhealthy));
         out.setUnhealthyWorkloadTotal(byNs.values().stream().mapToInt(NamespaceSnapshotDTO::getUnhealthyWorkloadCount).sum());
         out.setNodeHealth(nodeHealth);
+        out.setContainerRuntime(runtimeTypes(objects.nodes()));
         out.setNodeCapacity(nodeCapacity);
         out.setStorage(storage);
         return out;

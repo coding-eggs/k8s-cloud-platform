@@ -224,7 +224,7 @@ export const clusterApi = {
     http.post<never, Record<string, K8sComponentFlag>>('/cluster/component-flags', { clusterId }),
   /** 重新探测（探完覆写缓存；写操作，需 platform:cluster:manage） */
   refreshComponents: (clusterId: string) =>
-    http.post<never, void>('/cluster/components/refresh', { clusterId }),
+    http.post<never, string[]>('/cluster/components/refresh', { clusterId }),
   longhornPreflight: (payload: {
     clusterId: string
     plan: import('@/types').LonghornPlan
@@ -344,7 +344,12 @@ export const tenantApi = {
   provision: (id: string) => http.post<never, PlatformTenant>('/tenant/provision', { id }),
 
   // ---- 命名空间分配 ----
+  namespacePreview: (payload: { tenantId: string; clusterId: string; namespace: string; expiresAt?: number }) =>
+    http.post<never, { uid?: string; pods: number; workloads: string[]; volumes: string[]; endpoints: string[]; conflicts: string[] }>(
+      '/tenant/namespace/allocation-preview', payload),
   namespaceAllocate: (payload: {
+    expectedUid?: string
+    confirmation?: string
     expiresAt?: number
     tenantId: string
     clusterId: string
@@ -353,9 +358,6 @@ export const tenantApi = {
   }) => http.post<never, NamespaceAllocation>('/tenant/namespace/allocate', payload),
   namespaceList: (payload?: { tenantId?: string; clusterId?: string }) =>
     http.post<never, NamespaceAllocation[]>('/tenant/namespace/list', payload ?? {}),
-  namespaceDeallocate: (payload: { tenantId: string; clusterId: string; namespace: string }) =>
-    http.post<never, void>('/tenant/namespace/deallocate', payload),
-
   // ---- 租户成员/角色（自管/代管一致收口：自管须携带与 token 一致的 tenantId，代管必传；后端 TenantContextResolver 裁决） ----
   memberList: (tenantId: string) =>
     http.post<never, TenantMemberView[]>('/tenant/member/list', { tenantId }),
@@ -511,6 +513,7 @@ export const roleApi = {
 
 /** 权限点管理 /permission（list = platform:role:read；写操作 = platform:role:manage。
  * code 不唯一 —— 一行 = 一个 URL 规则，前端按 code 聚合；后端写前裸端点校验 + 提交后热加载即时生效） */
+export type RuleRefresh = 'NOT_REQUIRED' | 'NOTIFIED' | 'PENDING'
 export const permissionApi = {
   list: () => http.post<never, PlatformPermission[]>('/permission/list'),
   /** 分组目录：同 code 的规则行聚成一组（服务端已按 domain→code、resource→action 排好序） */
@@ -519,11 +522,11 @@ export const permissionApi = {
   match: (payload: { method: string; path: string }) =>
     http.post<never, PermissionMatchResult>('/permission/match', payload),
   create: (payload: { domain: string; resource: string; action: string; code: string; description?: string }) =>
-    http.post<never, PlatformPermission>('/permission/create', payload),
+    http.post<never, PlatformPermission & { refresh: RuleRefresh }>('/permission/create', payload),
   update: (payload: { id: string; domain: string; resource: string; action: string; code: string; description?: string }) =>
-    http.post<never, void>('/permission/update', payload),
-  delete: (id: string) => http.post<never, void>('/permission/delete', { id }),
-  reload: () => http.post<never, void>('/permission/reload'),
+    http.post<never, RuleRefresh>('/permission/update', payload),
+  delete: (id: string) => http.post<never, RuleRefresh>('/permission/delete', { id }),
+  reload: () => http.post<never, RuleRefresh>('/permission/reload'),
 }
 
 /** 资源管理 - ConfigMap /configmaps（参考实现；list/create/update 上下文走 body，get/yaml/delete 走 query） */
@@ -567,7 +570,11 @@ function makeResourceApi<T>(base: string) {
 }
 
 /** Secret /secrets */
-export const secretApi = makeResourceApi<K8sSecret>('secrets')
+export const secretApi = {
+  ...makeResourceApi<K8sSecret>('secrets'),
+  reveal: (name: string, ctx: Ctx3) =>
+    http.post<never, K8sSecret>(`/secrets/${encodeURIComponent(name)}/reveal`, null, { params: ctx }),
+}
 
 /** Service /services */
 export const serviceApi = makeResourceApi<K8sService>('services')

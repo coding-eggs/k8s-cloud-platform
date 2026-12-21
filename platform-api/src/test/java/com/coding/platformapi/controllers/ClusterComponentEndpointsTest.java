@@ -69,9 +69,12 @@ class ClusterComponentEndpointsTest {
 
     @Test
     void theRefreshPathDelegates() throws Exception {
+        when(svc.refresh("c1")).thenReturn(List.of("version", "containerRuntime"));
         mvc().perform(post("/cluster/components/refresh").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0]").value("version"))
+                .andExpect(jsonPath("$.data[1]").value("containerRuntime"));
 
         verify(svc).refresh("c1");
     }

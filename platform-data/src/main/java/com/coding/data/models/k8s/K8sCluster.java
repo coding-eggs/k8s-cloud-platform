@@ -47,6 +47,12 @@ public class K8sCluster {
      */
     private String containerRuntime;
 
+    /** 手工登记与实测独立存储。仅向管理员返回解析后的快照。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String probedVersionsJson;
+    private java.util.Map<String, Observation> probedVersions;
+    public record Observation(String value, long sampledAt) {}
+
     /**
      * Prometheus 地址（仅记录，本监控功能不用）
      */

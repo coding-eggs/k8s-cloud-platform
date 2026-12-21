@@ -1,5 +1,6 @@
 package com.coding.platformapi.services.validation;
 
+import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.*;
@@ -27,6 +28,13 @@ public class WorkloadValidator {
         String kind = dto.getKind() != null ? dto.getKind().trim().toLowerCase() : "";
         if (!VALID_KINDS.contains(kind)) throw err("不支持的工作负载类型: " + dto.getKind());
         PodSpecDTO spec = podSpecOf(dto);
+        if (spec.getVolumes() != null) for (VolumeDTO volume : spec.getVolumes()) {
+            if (volume == null) throw err("卷定义不能为空");
+            BusinessResourcePolicy.checkVolume(volume.getName(), volume.getType());
+            if (volume.getHostPath() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
+            if (volume.getNfs() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
+            if (volume.getCsi() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
+        }
 
         validateA(spec, kind, dto);   // A 互斥/条件（含忽略类字段就地置 null）
         validateB(spec, kind, dto);   // B 取值约束（含 B4 严格 quantity）

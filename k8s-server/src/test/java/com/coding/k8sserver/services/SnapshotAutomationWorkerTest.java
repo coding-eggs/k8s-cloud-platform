@@ -46,9 +46,9 @@ class SnapshotAutomationWorkerTest {
         assertThat(plan.getNextAt()).isGreaterThan(now);
     }
 
-    @Test void revokedOwnerFailsBeforeUsingAnyClusterCredentials() {
+    @Test void revokedVerifierFailsBeforeUsingAnyClusterCredentials() {
         var run=new SnapshotRun();
-        run.setId("run"); run.setPlanId("plan"); run.setKind("SNAPSHOT"); run.setState("PENDING");
+        run.setId("run"); run.setPlanId("plan"); run.setKind("VERIFY"); run.setState("PENDING");
         run.setAllocationId("allocation"); run.setOwnerName("old");
         var plan=new SnapshotPlan(); plan.setChannel("pager");
         when(rows.lockPlan("plan")).thenReturn(plan);
@@ -63,6 +63,30 @@ class SnapshotAutomationWorkerTest {
         assertThat(run.getMessage()).contains("权限");
         assertThat(run.getNoticeState()).isEqualTo("PENDING");
         verifyNoInteractions(clients);
+    }
+
+    @Test void scheduledBackupContinuesForOriginalActiveAllocationAfterOwnerLeaves() {
+        var run=new SnapshotRun();
+        run.setId("r"); run.setPlanId("p"); run.setKind("SNAPSHOT"); run.setState("PENDING");
+        run.setAllocationId("a"); run.setOwnerName("departed");
+        var plan=new SnapshotPlan(); plan.setAllocationId("a");
+        when(rows.lockRun("r")).thenReturn(run);
+        when(rows.lockPlan("p")).thenReturn(plan);
+        var allocation=new PlatformTenantNamespace();
+        allocation.setTenantId("t"); allocation.setLifecycle("ACTIVE");
+        allocation.setClusterId("c"); allocation.setNamespace("ns"); allocation.setNamespaceUid("uid");
+        when(allocations.lock("a")).thenReturn(allocation);
+        var tenant=new PlatformTenant(); tenant.setStatus((byte)1);
+        when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
+        KubernetesClient admin=mock(RETURNS_DEEP_STUBS);
+        when(clients.getAdminClient("c")).thenReturn(admin);
+        Resource<Namespace> ns=mock();
+        when(admin.namespaces().withName("ns")).thenReturn(ns);
+        when(ns.get()).thenReturn(new NamespaceBuilder()
+                .withNewMetadata().withUid("uid").endMetadata().build());
+        worker.advance("r",100L);
+        assertThat(run.getNamespaceUid()).isEqualTo("uid");
+        assertThat(run.getState()).isEqualTo("PENDING");
     }
 
     @Test void rotationDefersVerificationAndRetriesAnAcceptedDelete() {

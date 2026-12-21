@@ -19,7 +19,7 @@ public class AppEventsService {
     public AppEventsService(KubernetesClientFactory clients) { this.clients = clients; }
 
     public List<AppEventDTO> events(AppEventsRequestDTO req) {
-        var client = clients.getAdminClient(req.getClusterId());
+        var client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         String ns = req.getNamespace();
         var selector = Map.of(APP_LABEL, req.getAppId());
         Map<String,String> byUid = new HashMap<>();

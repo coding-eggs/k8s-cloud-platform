@@ -86,6 +86,20 @@ import static org.mockito.Mockito.when;
  * 纯聚合方法用 mock client 只为满足构造器；不 mock 任何链（见 {@code ops(objects)}）。
  */
 class ClusterAggregationOperationsTest {
+    @Test
+    void runtimeSummaryRequiresCompleteEvidenceAndDeduplicatesVersions() {
+        var a = new NodeBuilder().withNewStatus().withNewNodeInfo().withContainerRuntimeVersion("containerd://2.4.3")
+                .endNodeInfo().endStatus().build();
+        var b = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("containerd://2.2.1")
+                .endNodeInfo().endStatus().build();
+        var c = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("docker://29.0")
+                .endNodeInfo().endStatus().build();
+        assertThat(ClusterAggregationOperations.runtimeTypes(List.of(a, b))).isEqualTo("containerd");
+        assertThat(ClusterAggregationOperations.runtimeTypes(List.of(c, b, a))).isEqualTo("containerd、docker");
+        assertThat(ClusterAggregationOperations.runtimeTypes(List.of(a, new NodeBuilder().build()))).isNull();
+        assertThat(ClusterAggregationOperations.runtimeTypes(List.of())).isNull();
+    }
+
 
     /** 计算 ageSeconds 的基准时刻 */
     private static final long NOW = 1_760_054_400L; // 2025-10-10T00:00:00Z

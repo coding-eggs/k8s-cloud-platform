@@ -10,6 +10,10 @@ import java.util.List;
 @Repository
 public interface PlatformApplicationResourceMapper {
 
+    int bindUid(@Param("appId") String appId, @Param("revision") int revision,
+                @Param("kind") String kind, @Param("namespace") String namespace,
+                @Param("name") String name, @Param("uid") String uid);
+
     int batchInsert(@Param("rows") List<PlatformApplicationResource> rows);
 
     List<PlatformApplicationResource> selectByRevision(@Param("appId") String appId,

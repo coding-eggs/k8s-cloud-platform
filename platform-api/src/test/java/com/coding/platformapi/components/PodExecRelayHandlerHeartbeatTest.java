@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
  */
 class PodExecRelayHandlerHeartbeatTest {
 
-    private final PodExecRelayHandler handler = new PodExecRelayHandler(JsonMapper.builder().build());
+    private final PodExecRelayHandler handler = new PodExecRelayHandler(JsonMapper.builder().build(), org.mockito.Mockito.mock(PodExecHandshakeInterceptor.class));
     private final WebSocketSession browser = mock(WebSocketSession.class);
     private final WebSocketSession upstream = mock(WebSocketSession.class);
 

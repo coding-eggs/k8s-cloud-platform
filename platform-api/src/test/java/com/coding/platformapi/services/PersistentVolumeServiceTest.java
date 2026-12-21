@@ -58,7 +58,7 @@ class PersistentVolumeServiceTest {
             a.setNamespace(clusterNamespacePairs[i + 1]);
             rows.add(a);
         }
-        when(allocationMapper.listByTenant(tenantId)).thenReturn(rows);
+        when(allocationMapper.listByTenantAndCluster(tenantId, "c1")).thenReturn(rows);
     }
 
     // ---------- list ----------
@@ -74,7 +74,7 @@ class PersistentVolumeServiceTest {
         assertThat(svc.list(query())).extracting(PersistentVolumeDTO::getName)
                 .containsExactly("pv-a", "pv-b", "pv-free");
         // 管理员路径不做分配表查询
-        verify(allocationMapper, never()).listByTenant(anyString());
+        verify(allocationMapper, never()).listByTenantAndCluster(anyString(), anyString());
     }
 
     @Test

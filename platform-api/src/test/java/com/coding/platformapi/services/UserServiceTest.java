@@ -33,7 +33,7 @@ class UserServiceTest {
             mock(com.coding.data.mapper.auth.PlatformUserTenantRoleMapper.class);
     com.coding.common.security.AuthContext auth = mock(com.coding.common.security.AuthContext.class);
     private final com.coding.platformapi.k8s.K8sLifecycleClient adminClient = mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
-    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient);
+    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
 
     private PlatformUser user(String id, String username, int status) {
         var u = new PlatformUser();

@@ -6,7 +6,6 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.models.AllocationCreateRequest;
-import com.coding.platformapi.models.AllocationDeleteRequest;
 import com.coding.platformapi.models.AllocationQueryRequest;
 import com.coding.platformapi.models.MemberAddRequest;
 import com.coding.platformapi.models.MemberRemoveRequest;
@@ -93,8 +92,21 @@ public class TenantController {
 
     // ==================== 命名空间分配（给租户分配命名空间） ====================
 
+    @PostMapping("/namespace/allocation-preview")
+    public ResponseData<NamespaceAllocationService.Adoption> previewAllocation(@RequestBody AllocationCreateRequest request) {
+        return new ResponseData<>(allocationService.preview(request));
+    }
+
+    public record RetryAllocation(String id) {}
+
+    @PostMapping("/namespace/retry")
+    @Auditable(action="namespace:retry-allocation",target="#request.id")
+    public ResponseData<PlatformTenantNamespace> retryAllocation(@RequestBody RetryAllocation request) {
+        return new ResponseData<>(allocationService.retry(request.id()));
+    }
+
     @PostMapping("/namespace/allocate")
-    @Operation(summary = "分配命名空间", description = "先写分配记录（RoleBinding 端点边界前提），再执行 K8s 侧开通：ensure ns → sync 模板 ClusterRole → ensure SA → 建 RoleBinding，任一步失败回滚分配行；roleTemplateId 缺省用内置模板")
+    @Operation(summary = "分配命名空间", description = "已有空间需确认名称和 UID。授权完成后开放访问，失败保留原分配供重试。")
     @Auditable(action = AuditAction.TENANT_NAMESPACE_ALLOCATE, target = "#request.namespace")
     public ResponseData<PlatformTenantNamespace> allocateNamespace(@RequestBody AllocationCreateRequest request) {
         return new ResponseData<>(allocationService.create(request));
@@ -107,14 +119,6 @@ public class TenantController {
             request = new AllocationQueryRequest();
         }
         return new ResponseData<>(allocationService.list(request));
-    }
-
-    @PostMapping("/namespace/deallocate")
-    @Operation(summary = "取消命名空间分配", description = "删 RoleBinding + 物理删分配行；不删命名空间本身")
-    @Auditable(action = AuditAction.TENANT_NAMESPACE_DEALLOCATE, target = "#request.namespace")
-    public ResponseData<Void> deallocateNamespace(@RequestBody AllocationDeleteRequest request) {
-        allocationService.delete(request);
-        return new ResponseData<>();
     }
 
     // ==================== 租户成员/角色管理（自管/代管一致收口） ====================

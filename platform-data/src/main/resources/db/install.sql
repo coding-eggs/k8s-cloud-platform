@@ -10,6 +10,7 @@ SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_BACKSLASH_ESCAPES,NO_ENGINE_SUBSTIT
 
 CREATE TABLE `k8s_cluster` (
   `connection_revision` bigint NOT NULL DEFAULT 1,
+  `probed_versions` JSON NULL COMMENT '集群版本与运行时逐项探测快照',
   `cluster_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '集群id',
   `cluster_name` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '集群名称',
   `kubeconfig` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '.kube/config 文件',
@@ -265,6 +266,8 @@ CREATE TABLE `platform_application` (
   `cluster_id` varchar(64) NOT NULL,
   `namespace` varchar(128) NOT NULL,
   `name` varchar(128) NOT NULL,
+  `allocation_id` varchar(64) DEFAULT NULL,
+  `namespace_uid` varchar(64) DEFAULT NULL,
   `slug` varchar(64) NOT NULL COMMENT 'K8s 对象名前缀',
   `display_name` varchar(128) DEFAULT NULL,
   `description` varchar(512) DEFAULT NULL,
@@ -313,6 +316,13 @@ CREATE TABLE `platform_application_resource` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='应用创建的资源台账（prune 与反查）';
 
 CREATE TABLE `platform_audit_log` (
+  view_type VARCHAR(16) DEFAULT NULL,
+  access_mode VARCHAR(32) DEFAULT NULL,
+  execution_identity VARCHAR(128) DEFAULT NULL,
+  request_id VARCHAR(36) DEFAULT NULL,
+  execution_id VARCHAR(64) DEFAULT NULL,
+  KEY idx_audit_execution (execution_id, occurred_at),
+  KEY idx_audit_request (request_id),
   `id` bigint NOT NULL AUTO_INCREMENT,
   `occurred_at` datetime(3) NOT NULL COMMENT '发生时刻（毫秒）',
   `actor_username` varchar(64) NOT NULL COMMENT '操作者账号；取不到身份时记字面量 unknown（不记 NULL）',
@@ -440,6 +450,7 @@ CREATE TABLE `platform_middleware_expose` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='中间件端点对外暴露方式';
 
 CREATE TABLE `platform_middleware_instance` (
+  allocation_id varchar(64) DEFAULT NULL,
   `id` varchar(64) NOT NULL,
   `cluster_id` varchar(64) NOT NULL,
   `namespace` varchar(128) NOT NULL,
@@ -612,6 +623,7 @@ CREATE TABLE `platform_permission` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC;
 
 CREATE TABLE `platform_pipeline` (
+  allocation_id varchar(64) DEFAULT NULL,
   `id` varchar(64) NOT NULL COMMENT 'ULIDGenerator',
   `cluster_id` varchar(64) NOT NULL,
   `namespace` varchar(253) NOT NULL COMMENT '命名空间级资源 —— 跟 Deployment/Service 一样',
@@ -626,6 +638,7 @@ CREATE TABLE `platform_pipeline` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC COMMENT='流水线（画布 JSON 是唯一真相源）';
 
 CREATE TABLE `platform_pipeline_run` (
+  namespace_retired boolean NOT NULL DEFAULT false,
   `id` varchar(64) NOT NULL,
   `pipeline_id` varchar(64) NOT NULL,
   `cluster_id` varchar(64) NOT NULL,
@@ -754,6 +767,7 @@ CREATE TABLE `platform_tenant` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC;
 
 CREATE TABLE `platform_tenant_namespace` (
+  lifecycle_attempt_at bigint DEFAULT NULL,
   `id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `tenant_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `namespace` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
@@ -883,8 +897,10 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_alert_self_test', 'API', 'platform-api', '/alert/self-test', 'POST', 'platform:alert:test', '告警链路自检（投一条测试告警给自己）'),
   ('perm_alloc_list', 'API', 'platform-api', '/tenant/namespace/list', 'POST', 'platform:allocation:list', '分配列表'),
   ('perm_alloc_list_self', 'API', 'platform-api', '/tenant/namespace/list', 'POST', 'tenant:overview:view', '看本租户分配'),
+  ('perm_ns_recovery_retry','API','platform-api','/namespace-requests/retry','POST','platform:namespace:reclaim','重试原回收任务'),
+  ('perm_alloc_preview','API','platform-api','/tenant/namespace/allocation-preview','POST','platform:allocation:manage','检查已有空间归属'),
+  ('perm_alloc_retry','API','platform-api','/tenant/namespace/retry','POST','platform:allocation:manage','重试手动分配'),
   ('perm_alloc_manage', 'API', 'platform-api', '/tenant/namespace/allocate', 'POST', 'platform:allocation:manage', '分配命名空间'),
-  ('perm_alloc_manage_del', 'API', 'platform-api', '/tenant/namespace/deallocate', 'POST', 'platform:allocation:manage', '取消分配'),
   ('perm_app_canary_abort', 'API', 'platform-api', '/application/canary/abort', 'POST', 'tenant:application:write', '灰度回退'),
   ('perm_app_canary_metrics', 'API', 'platform-api', '/application/canary/metrics', 'POST', 'tenant:application:read', '灰度指标对比'),
   ('perm_app_canary_promote', 'API', 'platform-api', '/application/canary/promote', 'POST', 'tenant:application:write', '灰度全量'),
@@ -1551,7 +1567,6 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('31e7f3dceff7e375', 'builtin_role_admin', 'perm_page_route_tcp'),
   ('31e97bfec473d052', 'builtin_role_admin', 'perm_res_cm_list'),
   ('31eb73f1f7fe016f', 'builtin_role_admin', 'perm_os_objects_delete'),
-  ('33a377fad7bfa40d', 'builtin_role_admin', 'perm_alloc_manage_del'),
   ('33a3fff8c6ff3e27', 'builtin_role_admin', 'perm_cluster_metrics_disk'),
   ('33f773fcd67d901e', 'builtin_role_admin', 'perm_res_sec_yaml'),
   ('35b3f7ffe7efe592', 'builtin_role_admin', 'perm_res_pvc_list'),
@@ -1650,6 +1665,9 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('63af77f1cb2decb9', 'builtin_role_admin', 'perm_alert_delete'),
   ('63e37bd9fbd72e2f', 'builtin_role_admin', 'perm_page_ops_ippool_detail'),
   ('63eb7ffdd73da14f', 'builtin_role_admin', 'perm_alloc_manage'),
+  ('rp_admin_alloc_preview', 'builtin_role_admin', 'perm_alloc_preview'),
+  ('rp_admin_alloc_retry', 'builtin_role_admin', 'perm_alloc_retry'),
+  ('rp_admin_ns_recovery_retry', 'builtin_role_admin', 'perm_ns_recovery_retry'),
   ('63edffd2e3af1fba', 'builtin_role_admin', 'perm_alert_list_platform'),
   ('65ab7fd9e7efb853', 'builtin_role_admin', 'perm_page_mesh_hr_edit'),
   ('65adfbdddbfe9038', 'builtin_role_admin', 'perm_mesh_hr_list'),
@@ -2724,3 +2742,27 @@ JOIN platform_permission src ON src.id=rp.permission_id
 JOIN platform_permission p ON p.id IN ('perm_tenant_cert_page','perm_tenant_cert_list','perm_tenant_cert_usages')
 WHERE r.scope='TENANT' AND r.deleted_at IS NULL AND src.deleted_at IS NULL
   AND src.service='platform-api' AND src.code='tenant:secret:list';
+
+-- 网关及 API 在部署新版本前需要同时看到两条 GET 权限。
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_tenant_pod_exec','API','platform-api','/ws/pod/exec','GET','tenant:pod:exec','进入本租户容器终端及下载文件'),
+ ('perm_platform_pod_exec','API','platform-api','/ws/cluster/pod/exec','GET','platform:pod:exec','平台管理员跨命名空间进入容器终端')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
+
+INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
+ ('rp_tenant_admin_pod_exec','builtin_role_tenant_admin','perm_tenant_pod_exec'),
+ ('rp_admin_pod_exec','builtin_role_admin','perm_platform_pod_exec');
+
+-- 只更新内置模板。升级后重新同步集群上的模板 ClusterRole。
+UPDATE platform_rbac_template
+SET rules = JSON_ARRAY_APPEND(rules, '$.rules', JSON_OBJECT('apiGroups', JSON_ARRAY('autoscaling'),
+    'resources', JSON_ARRAY('horizontalpodautoscalers'),
+    'verbs', JSON_ARRAY('get','list','watch','create','patch','update','delete')))
+WHERE id='builtin_tenant_ns_admin' AND built_in=1
+  AND NOT JSON_CONTAINS(rules, JSON_OBJECT('apiGroups', JSON_ARRAY('autoscaling'),
+    'resources', JSON_ARRAY('horizontalpodautoscalers')), '$.rules');
+
+-- 独立授权，默认不授予任何角色。
+INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES
+ ('perm_res_sec_reveal','API','platform-api','/secrets/{name}/reveal','POST','tenant:secret:reveal','查看业务 Secret 原值')
+ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);

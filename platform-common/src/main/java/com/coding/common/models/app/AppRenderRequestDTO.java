@@ -9,6 +9,7 @@ import java.util.Map;
 @Data
 public class AppRenderRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private String namespace;

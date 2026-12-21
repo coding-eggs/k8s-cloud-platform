@@ -32,6 +32,7 @@ public class PlatformTenantNamespace implements Serializable {
     private String namespaceUid;
     private String lifecycle;
     private String lifecycleError;
+    private Long lifecycleAttemptAt;
 
     private static final long serialVersionUID = 1L;
 }

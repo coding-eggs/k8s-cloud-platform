@@ -41,6 +41,7 @@ spec:
         {{- end }}
       {{- end }}
     spec:
+      automountServiceAccountToken: false
       {{- with .Values.workload.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}

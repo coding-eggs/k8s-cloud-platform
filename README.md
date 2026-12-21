@@ -563,7 +563,7 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 | [分布式锁](docs/development/distributed-lock.md) | 公共 Redisson 组件、业务键、事务边界与并发验证 |
 | [2026 年 12 月平台功能与验收记录](docs/development/2026-12-platform-changes.md) | 本次开发的功能入口、安装与多副本验证记录 |
 | [docs/development/image-registry.md](docs/development/image-registry.md) | 常规复制规则、[GPU Operator 定向同步](docs/development/image-registry.md#同步-nvidia-gpu-operator)、[Calico 扩容预拉](docs/development/image-registry.md#扩容前同步-calico-v3303)与证书轮换 |
-| [GPU 节点接入](k8s-server/src/main/resources/charts/components/gpu-operator/README.md) | [WSL 扩容](docs/development/cluster-prerequisites.md#wsl-worker-registration)、[DRA 分规格配额](docs/superpowers/specs/2026-12-10-nvidia-gpu-management-design.md)和[准入 Webhook 实战](docs/development/admission-webhooks/README.md) |
+| [GPU 节点接入](k8s-server/src/main/resources/charts/components/gpu-operator/README.md) | [WSL 扩容](docs/development/cluster-prerequisites.md#wsl-worker-registration)、[DRA 分规格配额](docs/superpowers/specs/2026-12-10-nvidia-gpu-management-design.md)和[整卡实施与验收](docs/superpowers/plans/2026-12-10-nvidia-gpu-management.md) |
 | [docs/development/resource-protection.md](docs/development/resource-protection.md) | 受管资源保护（组件/中间件实例不可误删） |
 | [k8s-server/README.md](k8s-server/README.md) | 执行面设计原则、端点边界、模块协作 |
 | [platform-api/README.md](platform-api/README.md) | 管理面服务、接口授权边界和启动检查 |

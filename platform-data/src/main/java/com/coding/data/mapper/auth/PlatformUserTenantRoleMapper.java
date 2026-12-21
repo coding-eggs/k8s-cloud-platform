@@ -8,6 +8,18 @@ import java.util.List;
 
 @Repository
 public interface PlatformUserTenantRoleMapper {
+    @org.apache.ibatis.annotations.Select("""
+            SELECT EXISTS(SELECT 1 FROM platform_user_tenant m
+            JOIN platform_tenant t ON t.id=m.tenant_id AND t.deleted_at IS NULL AND t.status=1
+            WHERE m.user_id=#{userId} AND m.tenant_id=#{tenantId})
+            """)
+    boolean activeMember(@Param("userId") String userId, @Param("tenantId") String tenantId);
+
+
+    @org.apache.ibatis.annotations.Select("""
+            SELECT EXISTS(SELECT 1 FROM platform_tenant WHERE id=#{tenantId} AND status=1 AND deleted_at IS NULL)
+            """)
+    boolean enabledTenant(String tenantId);
 
     int insert(PlatformUserTenantRole record);
 

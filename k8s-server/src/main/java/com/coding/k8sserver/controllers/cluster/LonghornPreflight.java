@@ -2,6 +2,7 @@ package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.LonghornPlan;
+import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import static com.coding.common.models.k8s.dto.LonghornPlan.*;
 
 /** 只有管理员主动预检和安装/升级时才建短命 Pod。只读宿主机，不安装软件、不创建目录。 */
+@lombok.extern.slf4j.Slf4j
 final class LonghornPreflight {
     private static final String PROBE_NS = "kube-system";
     private static final String SCRIPT = """
@@ -86,9 +88,10 @@ final class LonghornPreflight {
                     String reason = blocked(n);
                     if (reason != null) return new Result(name, false, reason);
                     boolean existing = LonghornLifecycle.owned(n);
-                    return check(client, name, pod(name, plan.diskPath(), image, existing));
+                    return check(client, name, plan.diskPath(), pod(name, plan.diskPath(), image, existing));
                 } catch (Exception e) {
-                    return new Result(name, false, "预检失败：" + e.getMessage());
+                    log.warn("Longhorn 节点 {} 预检失败", name, e);
+                    return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
                 }
             })).toList();
             for (var check : checks) results.add(check.get());
@@ -101,19 +104,65 @@ final class LonghornPreflight {
         return new Report(results);
     }
 
-    private static Result check(KubernetesClient client, String name, Pod pod) {
+    private static String mountFailure(KubernetesClient client, Pod created, String diskPath) {
+        String uid = created.getMetadata().getUid();
+        try {
+            var events = client.v1().events().inNamespace(PROBE_NS).withField("involvedObject.uid", uid).list();
+            return mountFailure(events.getItems(), uid, diskPath);
+        } catch (RuntimeException unavailable) {
+            // 事件查询权限不足时，仍可根据容器退出状态完成预检。
+            return null;
+        }
+    }
+
+    static String mountFailure(List<Event> events, String uid, String path) {
+        for (var event : events) {
+            if (!"FailedMount".equals(event.getReason()) || event.getInvolvedObject() == null
+                    || !uid.equals(event.getInvolvedObject().getUid())) continue;
+            String msg = String.valueOf(event.getMessage());
+            if (!msg.contains("volume \"disk\"") && !msg.contains(path)) continue;
+            if (msg.contains("does not exist") || msg.contains("no such file or directory"))
+                return "数据盘挂载点 " + path + " 不存在，请先挂载独立磁盘或修改挂载路径";
+            if (msg.contains("not a directory")) return "数据盘路径 " + path + " 不是目录，请检查挂载路径";
+            return "无法挂载数据盘 " + path + "，请检查挂载状态和目录权限";
+        }
+        return null;
+    }
+
+    private static Result check(KubernetesClient client, String name, String diskPath, Pod pod) {
         var pods = client.pods().inNamespace(PROBE_NS);
         var created = pods.resource(pod).create();
         var resource = pods.withName(created.getMetadata().getName());
         try {
-            var done = resource.waitUntilCondition(p -> p != null && p.getStatus() != null
-                    && ("Succeeded".equals(p.getStatus().getPhase()) || "Failed".equals(p.getStatus().getPhase())
-                    || p.getStatus().getContainerStatuses().stream().anyMatch(c -> c.getState().getWaiting() != null
-                    && "ImagePullBackOff".equals(c.getState().getWaiting().getReason()))), 70, TimeUnit.SECONDS);
-            var status = done.getStatus();
-            if ("DeadlineExceeded".equals(status.getReason())) return new Result(name, false, "请检查挂载目录是否存在，以及预检镜像能否拉取");
-            if ("Pending".equals(status.getPhase())) return new Result(name, false, "无法拉取预检镜像 " + pod.getSpec().getContainers().getFirst().getImage());
-            return new Result(name, "Succeeded".equals(status.getPhase()), resource.getLog().strip());
+            // 挂载失败时容器根本不会启动，Pod 可能一直 Pending。按 UID 查事件，避免等到超时。
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
+            int delay = 1;
+            while (true) {
+                var current = resource.get();
+                if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid()))
+                    return new Result(name, false, "预检 Pod 已被移除，请重新检查");
+                var status = current.getStatus();
+                if (status != null && "Succeeded".equals(status.getPhase()))
+                    return new Result(name, true, resource.getLog().strip());
+                if (status != null && status.getContainerStatuses().stream().anyMatch(c -> c.getState() != null
+                        && c.getState().getWaiting() != null && List.of("ErrImagePull", "ImagePullBackOff", "InvalidImageName")
+                        .contains(String.valueOf(c.getState().getWaiting().getReason()))))
+                    return new Result(name, false, "无法拉取预检镜像 " + pod.getSpec().getContainers().getFirst().getImage()
+                            + "，请检查镜像是否已同步及节点的仓库访问权限");
+                if (status == null || !"Running".equals(status.getPhase())) {
+                    String reason = mountFailure(client, created, diskPath);
+                    if (reason != null) return new Result(name, false, reason);
+                }
+                if (status != null && "Failed".equals(status.getPhase()) && !"DeadlineExceeded".equals(status.getReason()))
+                    return new Result(name, false, resource.getLog().strip());
+                if (System.nanoTime() >= deadline || (status != null && "DeadlineExceeded".equals(status.getReason())))
+                    return new Result(name, false, "预检超时，请检查数据盘挂载点和预检镜像拉取情况");
+                TimeUnit.SECONDS.sleep(delay);
+                delay = Math.min(5, delay * 2);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Result(name, false, "预检已中断，请重试");
         } finally {
             pods.resource(created).delete();
         }

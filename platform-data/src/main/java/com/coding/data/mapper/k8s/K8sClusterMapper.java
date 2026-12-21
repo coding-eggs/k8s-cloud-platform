@@ -19,6 +19,11 @@ public interface K8sClusterMapper {
 
     K8sCluster selectConnectionState(@Param("clusterId") String clusterId);
 
+    K8sCluster lockProbedVersions(@Param("clusterId") String clusterId);
+
+    int saveProbedVersions(@Param("clusterId") String clusterId, @Param("revision") long revision,
+                           @Param("snapshot") String snapshot);
+
     int updateByPrimaryKeySelective(K8sCluster record);
 
     int updateByPrimaryKey(K8sCluster record);

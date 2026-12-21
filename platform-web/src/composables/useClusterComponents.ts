@@ -82,12 +82,19 @@ export function useClusterComponents(clusterId: Ref<string | null | undefined>) 
   }
 
   /** 重新探测：后端探完覆写缓存，然后回读两个投影 */
-  async function refresh(): Promise<void> {
+  const refreshing = ref(false)
+  async function refresh(): Promise<string[] | undefined> {
     const id = clusterId.value
-    if (!id || !canManage()) return
-    await clusterApi.refreshComponents(id)
-    // ⚠️ 曾经要过 statuses 的视图（哪怕首屏失败了）必须重拉，否则「重新探测」不作用于当前视图
-    await Promise.all([load(), statusesRequested ? loadStatuses() : Promise.resolve()])
+    if (!id || !canManage() || refreshing.value) return
+    refreshing.value = true
+    try {
+      const saved = await clusterApi.refreshComponents(id)
+      if (id !== clusterId.value) return
+      await Promise.all([load(), statusesRequested ? loadStatuses() : Promise.resolve()])
+      if (id === clusterId.value) return saved ?? []
+    } finally {
+      refreshing.value = false
+    }
   }
 
   function available(code: string): boolean { return flags.value[code]?.available ?? false }
@@ -122,6 +129,6 @@ export function useClusterComponents(clusterId: Ref<string | null | undefined>) 
     canRead: computed(canRead),
     /** 全量投影与「重新探测」需要 platform:cluster:manage */
     canManage: computed(canManage),
-    load, loadStatuses, refresh,
+    load, loadStatuses, refresh, refreshing,
   }
 }

@@ -72,6 +72,18 @@ public class ManifestApplier {
     private static final KubernetesSerialization SERIALIZATION = new KubernetesSerialization();
 
     /** 写入清单（server-side apply，平台 fieldManager + forceConflicts）。 */
+    public HelmResult applyServerSide(KubernetesClient client, String manifest, String namespace) {
+        return apply(client, manifest, namespace, false, ServerSideApply.FIELD_MANAGER);
+    }
+
+    public HelmResult applyServerSide(KubernetesClient client, String manifest, String namespace, String manager) {
+        return apply(client, manifest, namespace, false, manager);
+    }
+
+    public HelmResult preview(KubernetesClient client, String manifest, String namespace) {
+        return apply(client, manifest, namespace, true, ServerSideApply.FIELD_MANAGER);
+    }
+
     public HelmResult applyServerSide(String kubeconfig, String manifest, String defaultNamespace) {
         return apply(kubeconfig, manifest, defaultNamespace, false, ServerSideApply.FIELD_MANAGER);
     }
@@ -83,14 +95,18 @@ public class ManifestApplier {
 
     /** 线上对象的 {@code spec.replicas}；对象不存在或没有该字段返回 null。 */
     public Integer liveReplicas(String kubeconfig, String apiVersion, String kind, String namespace, String name) {
-        try (KubernetesClient client = open(kubeconfig)) {
-            GenericKubernetesResource live = client.genericKubernetesResources(apiVersion, kind)
-                    .inNamespace(namespace).withName(name).get();
-            if (live == null || !(live.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)) {
-                return null;
-            }
-            return spec.get("replicas") instanceof Number n ? n.intValue() : null;
+        try (KubernetesClient owned = open(kubeconfig)) {
+            return liveReplicas(owned, apiVersion, kind, namespace, name);
         }
+    }
+
+    public Integer liveReplicas(KubernetesClient client, String apiVersion, String kind, String namespace, String name) {
+        GenericKubernetesResource live = client.genericKubernetesResources(apiVersion, kind)
+                .inNamespace(namespace).withName(name).get();
+        if (live == null || !(live.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)) {
+            return null;
+        }
+        return spec.get("replicas") instanceof Number n ? n.intValue() : null;
     }
 
     /**
@@ -104,6 +120,15 @@ public class ManifestApplier {
 
     private HelmResult apply(String kubeconfig, String manifest, String defaultNamespace, boolean dryRun,
                              String fieldManager) {
+        try (KubernetesClient owned = open(kubeconfig)) {
+            return apply(owned, manifest, defaultNamespace, dryRun, fieldManager);
+        } catch (RuntimeException e) {
+            return new HelmResult(false, -1, "无法打开集群连接：" + message(e));
+        }
+    }
+
+    private HelmResult apply(KubernetesClient client, String manifest, String defaultNamespace, boolean dryRun,
+                             String fieldManager) {
         List<GenericKubernetesResource> objects;
         try {
             objects = parse(manifest);
@@ -112,7 +137,7 @@ public class ManifestApplier {
         }
         List<String> applied = new ArrayList<>();
         List<String> errors = new ArrayList<>();
-        try (KubernetesClient client = open(kubeconfig)) {
+        try {
             for (GenericKubernetesResource obj : objects) {
                 String id = idOf(obj);
                 try {
@@ -135,6 +160,14 @@ public class ManifestApplier {
 
     /** 删除清单里列出的对象；不存在的对象不算失败（等价 kubectl delete --ignore-not-found）。 */
     public HelmResult deleteManifest(String kubeconfig, String manifest, String defaultNamespace) {
+        try (KubernetesClient owned = open(kubeconfig)) {
+            return deleteManifest(owned, manifest, defaultNamespace);
+        } catch (RuntimeException e) {
+            return new HelmResult(false, -1, "无法打开集群连接：" + message(e));
+        }
+    }
+
+    public HelmResult deleteManifest(KubernetesClient client, String manifest, String defaultNamespace) {
         List<GenericKubernetesResource> objects;
         try {
             objects = parse(manifest);
@@ -143,7 +176,7 @@ public class ManifestApplier {
         }
         List<String> errors = new ArrayList<>();
         int deleted = 0;
-        try (KubernetesClient client = open(kubeconfig)) {
+        try {
             for (GenericKubernetesResource obj : objects) {
                 try {
                     // 不存在时 fabric8 返回空列表、不抛 —— 天然就是 ignore-not-found
@@ -187,7 +220,15 @@ public class ManifestApplier {
      * Job 失败时要干等到超时）；超时 → ok=false。
      */
     public HelmResult waitJob(String kubeconfig, String job, String namespace, Duration timeout) {
-        try (KubernetesClient client = open(kubeconfig)) {
+        try (KubernetesClient owned = open(kubeconfig)) {
+            return waitJob(owned, job, namespace, timeout);
+        } catch (RuntimeException e) {
+            return new HelmResult(false, -1, "无法打开集群连接：" + message(e));
+        }
+    }
+
+    public HelmResult waitJob(KubernetesClient client, String job, String namespace, Duration timeout) {
+        try {
             Job done = client.batch().v1().jobs().inNamespace(namespace).withName(job)
                     .waitUntilCondition(j -> hasCondition(j, "Complete") || hasCondition(j, "Failed"),
                             timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -204,7 +245,15 @@ public class ManifestApplier {
 
     /** Job 最新一个 Pod 的日志尾 100 行（初始化失败时给人看）；取不到返回空串，不抛。 */
     public String jobLogs(String kubeconfig, String job, String namespace) {
-        try (KubernetesClient client = open(kubeconfig)) {
+        try (KubernetesClient owned = open(kubeconfig)) {
+            return jobLogs(owned, job, namespace);
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    public String jobLogs(KubernetesClient client, String job, String namespace) {
+        try {
             List<Pod> pods = client.pods().inNamespace(namespace).withLabel("job-name", job).list().getItems();
             return pods.stream()
                     .max(Comparator.comparing(p -> String.valueOf(p.getMetadata().getCreationTimestamp())))

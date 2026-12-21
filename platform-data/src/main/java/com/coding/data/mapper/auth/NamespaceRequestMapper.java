@@ -6,15 +6,17 @@ import java.util.List;
 
 public interface NamespaceRequestMapper {
     record RecoveryRow(String id, String tenantId, String tenantName, String clusterId, String clusterName,
-                       String namespace, Long expiresAt, String lifecycle, String lifecycleError) {}
+                       String namespace, Long expiresAt, String lifecycle, String lifecycleError, Long lifecycleAttemptAt, boolean requested) {}
 
     @Select("""
         SELECT a.id, a.tenant_id, t.name AS tenant_name, a.cluster_id, c.cluster_name,
-               a.namespace, a.expires_at, a.lifecycle, a.lifecycle_error
+               a.namespace, a.expires_at, a.lifecycle, a.lifecycle_error, a.lifecycle_attempt_at,
+               EXISTS(SELECT 1 FROM platform_namespace_request q WHERE q.id=a.id) AS requested
         FROM platform_tenant_namespace a
         LEFT JOIN platform_tenant t ON t.id=a.tenant_id
         LEFT JOIN k8s_cluster c ON c.cluster_id=a.cluster_id
-        WHERE a.lifecycle IN ('EXPIRED','STOPPING','STOPPED','DELETING')
+        WHERE a.lifecycle IN ('EXPIRED','STOPPING','STOPPED','DELETING','RESTORING','ALLOCATION_FAILED','ALLOCATING')
+           OR (a.lifecycle='ACTIVE' AND a.expires_at <= UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0)
         ORDER BY CASE WHEN a.lifecycle='EXPIRED' THEN 0 ELSE 1 END, a.expires_at, a.id
         """)
     List<RecoveryRow> recoveryQueue();
@@ -25,7 +27,7 @@ public interface NamespaceRequestMapper {
     List<ClusterChoice> clusterChoices();
     @Select("""
         <script>SELECT * FROM platform_tenant_namespace WHERE lifecycle='ACTIVE'
-        AND expires_at BETWEEN UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AND UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000+604800000
+        AND expires_at BETWEEN UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0 AND UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0+604800000
         <if test="tenant != null">AND tenant_id=#{tenant}</if> ORDER BY expires_at</script>
         """)
     List<com.coding.data.models.auth.PlatformTenantNamespace> soon(@Param("tenant") String tenant);

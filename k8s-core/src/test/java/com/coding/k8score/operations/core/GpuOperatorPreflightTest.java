@@ -224,6 +224,38 @@ class GpuOperatorPreflightTest {
         assertThat(result.getNodes().getLast().getDriver().getObserved()).isEqualTo("UNKNOWN");
     }
 
+    @Test void reportedDeviceSurvivesNodeOutageButAvailabilityDoesNot() {
+        var node = new NodeDTO();
+        node.setName("wsl");
+        var gpu = new com.coding.common.models.k8s.dto.NodeGpuDTO();
+        gpu.setDiscovery("REPORTED");
+        var resource = new com.coding.common.models.k8s.dto.NodeGpuDTO.Resource();
+        resource.setCapacity(1L);
+        resource.setAllocatable(1L);
+        gpu.getResources().put("rtx", resource);
+        node.setGpu(gpu);
+        node.setStatus("Unknown");
+        var taint = new com.coding.common.models.k8s.dto.NodeTaintDTO();
+        taint.setKey("node.kubernetes.io/unreachable");
+        node.setTaints(List.of(taint));
+        var probe = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        GpuNodeEvidence.collectNodes(probe, List.of(node), List.of(), List.of());
+        assertThat(probe.getDiscoveredGpuNodes()).isOne();
+        assertThat(probe.getReportedGpuNodes()).isOne();
+        assertThat(probe.getAvailableGpuNodes()).isZero();
+        assertThat(probe.getNodes().getFirst().getAvailability()).isEqualTo("OFFLINE");
+        node.setTaints(List.of());
+        node.setStatus("False");
+        assertThat(GpuNodeEvidence.availability(node)).isEqualTo("NOT_READY");
+        node.setStatus("True");
+        node.setUnschedulable(true);
+        assertThat(GpuNodeEvidence.availability(node)).isEqualTo("CORDONED");
+        node.setUnschedulable(false);
+        assertThat(GpuNodeEvidence.availability(node)).isEqualTo("AVAILABLE");
+        resource.setAllocatable(0L);
+        assertThat(GpuNodeEvidence.availability(node)).isEqualTo("NO_CAPACITY");
+    }
+
     @Test void detectsConflictingAllocationBeforeInstallation() {
         var ds = new DaemonSetBuilder().withNewMetadata().withName("conflict").withNamespace(NS).endMetadata()
                 .withNewSpec().withNewTemplate().withNewSpec().addNewContainer().withName("conflict")

@@ -55,10 +55,15 @@ class CertificateControllerTest {
     private final TenantCertificateController tenant = new TenantCertificateController(service);
 
     private void login(List<String> roles, String tenantId, String... permissions) {
-        var jwt = Jwt.withTokenValue("test").header("alg", "none").subject("alice")
-                .claim("data", Map.of("username", "alice", "platformRoles", roles,
-                        "tenantInfo", tenantId.isBlank() ? Map.of() : Map.of("tenantId", tenantId))).build();
-        var converter = new PlatformJwtAuthenticationConverter("data", (user, id) -> List.of(permissions));
+        var data = new java.util.HashMap<String,Object>();
+        data.put("username","alice");
+        data.put("platformRoles",roles);
+        if (!tenantId.isBlank()) data.put("tenantInfo", Map.of("tenantId",tenantId));
+        var jwt = Jwt.withTokenValue("test").header("alg","none").subject("alice").claim("data",data).build();
+        var resolver = org.mockito.Mockito.mock(com.coding.common.components.jwt.JwtPermissionResolver.class);
+        org.mockito.Mockito.when(resolver.view("alice",tenantId.isBlank() ? null : tenantId))
+                .thenReturn(new com.coding.common.components.jwt.AuthorizationView(roles,List.of(permissions)));
+        var converter = new PlatformJwtAuthenticationConverter("data", resolver);
         SecurityContextHolder.getContext().setAuthentication(converter.convert(jwt));
     }
 
@@ -82,10 +87,10 @@ class CertificateControllerTest {
         assertThatThrownBy(() -> tenant.issue(ISSUE)).isInstanceOf(CloudPlatformException.class);
         login(List.of(), "", "tenant:certificate:read");
         assertThatThrownBy(() -> tenant.read(QUERY)).isInstanceOf(CloudPlatformException.class);
-        verifyNoInteractions(allocations);
+        verify(allocations).selectByTenantClusterNs("t", "c", "demo");
         login(List.of(), "t", "tenant:certificate:manage");
         assertThatThrownBy(() -> tenant.issue(ISSUE)).hasMessageContaining("无权访问该命名空间");
-        verify(allocations).selectByTenantClusterNs("t", "c", "demo");
+        verify(allocations, org.mockito.Mockito.times(2)).selectByTenantClusterNs("t", "c", "demo");
         verifyNoInteractions(gateway);
     }
 

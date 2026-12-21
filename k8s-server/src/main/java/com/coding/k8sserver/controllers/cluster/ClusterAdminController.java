@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.ClusterEnvironment;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -52,6 +53,13 @@ public class ClusterAdminController implements AccessBoundaryAware {
         AdminProbeResult result = new AdminProbeResult();
         result.setVersion(provisioning.probeKubeconfig(req.getKubeconfig()));
         return new ResponseData<>(result);
+    }
+
+    @PostMapping("/environment")
+    @Operation(summary = "探测 Kubernetes 版本和容器运行时")
+    public ResponseData<ClusterEnvironment> environment(@RequestBody AdminClusterKeyRequest req) {
+        accessResolver.assertClusterAccess(req.getClusterId());
+        return new ResponseData<>(operationsFactory.getClusterAggregationOperation(req.getClusterId()).environment());
     }
 
     @PostMapping("/crds")

@@ -29,6 +29,9 @@ public class TokenUserInfo {
      * 平台域角色 code 列表（如 admin），与租户域 tenantInfo 并列、互不推导
      */
     private List<String> platformRoles;
+    /** Navigation only. Populated by /user/me, never used for authorization. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean canSwitchToPlatform;
 
     /** 当前上下文权限点 code 闭包（平台族角色 + 若有租户上下文再并租户族角色）。
      *  ⚠️ 2026-10-09 起**不再写进 token**（太长且有保鲜期）—— token 里该字段为空，

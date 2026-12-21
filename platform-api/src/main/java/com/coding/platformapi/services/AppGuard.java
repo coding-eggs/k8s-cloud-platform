@@ -5,18 +5,26 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.models.system.PlatformApplication;
 
-/** 应用归属校验。tenantId 非空 = 租户轨，必须等于台账归属；null = 管理员轨（权限码已在上层判过）。 */
+/** 应用归属校验。租户视图核对有效分配 ID 和空间 UID。平台视图由上层校验管理权限。 */
 final class AppGuard {
 
     private AppGuard() {
     }
 
     static PlatformApplication require(PlatformApplicationMapper apps, String appId, String tenantId) {
-        PlatformApplication row = appId == null ? null : apps.selectById(appId);
+        PlatformApplication row = appId == null ? null : tenantId == null
+                ? apps.selectById(appId) : apps.selectAccessibleById(appId, tenantId);
         if (row == null || row.getDeletedAt() != null
                 || (tenantId != null && !tenantId.equals(row.getTenantId()))) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
         }
+        checkOwnership(apps, row, tenantId);
         return row;
+    }
+
+    static void checkOwnership(PlatformApplicationMapper apps, PlatformApplication row, String tenantId) {
+        if (tenantId == null && apps.ownershipConflict(row))
+            throw com.coding.common.security.NamespaceOwnership.mismatch();
+        com.coding.common.audit.AuditTrail.target(row.getTenantId(),row.getClusterId(),row.getNamespace());
     }
 }

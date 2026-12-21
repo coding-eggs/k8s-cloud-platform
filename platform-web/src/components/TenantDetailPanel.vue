@@ -26,6 +26,8 @@ import type { K8sCluster, NamespaceAllocation, PlatformRole, PlatformUser, RbacT
 import { fmtDate } from '@/utils/format'
 import AllocateNamespaceDialog from '@/components/AllocateNamespaceDialog.vue'
 import TenantOverviewPanel from '@/components/tenant/TenantOverviewPanel.vue'
+import NamespaceRecoveryDialog from '@/components/tenant/NamespaceRecoveryDialog.vue'
+import { canDestroyNamespace, hasNamespaceDestroyPermission, namespaceStates } from '@/utils/namespaceRecovery'
 import NamespaceRequests from '@/components/tenant/NamespaceRequests.vue'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
@@ -96,23 +98,11 @@ async function loadAllocations(): Promise<void> {
   }
 }
 
-async function onDeallocate(row: NamespaceAllocation): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `确认取消租户「${props.tenantName}」在集群「${clusterNameMap.value.get(row.clusterId) ?? row.clusterId}」的命名空间 ${row.namespace} 分配？（删 RoleBinding，不删命名空间）`,
-      '提示',
-      { type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await tenantApi.namespaceDeallocate({ tenantId: row.tenantId, clusterId: row.clusterId, namespace: row.namespace })
-    ElMessage.success('已取消分配')
-    await loadAllocations()
-  } catch {
-    /* 拦截器提示 */
-  }
+const recoveryDialog = ref<InstanceType<typeof NamespaceRecoveryDialog>>()
+function openDeletion(row: NamespaceAllocation): void {
+  if (!props.delegate || !canDestroyNamespace(perm, row.lifecycle)) return
+  void recoveryDialog.value?.open({ ...row, tenantName: props.tenantName,
+    clusterName: clusterNameMap.value.get(row.clusterId) }, 'delete')
 }
 
 // ==================== 成员与角色 tab ====================
@@ -348,9 +338,14 @@ watch(activeTab, (t) => {
           <el-table-column label="分配时间" width="160">
             <template #default="{ row }">{{ fmtDate(row.createTime) }}</template>
           </el-table-column>
-          <el-table-column v-if="can('platform:allocation:manage')" label="操作" width="110" fixed="right">
+          <el-table-column label="状态" min-width="100">
+            <template #default="{ row }">{{ namespaceStates[row.lifecycle] || row.lifecycle || '—' }}</template>
+          </el-table-column>
+          <el-table-column v-if="delegate && hasNamespaceDestroyPermission(perm)" label="操作" width="140" fixed="right">
             <template #default="{ row }">
-              <el-button link type="danger" @click="onDeallocate(row)">取消分配</el-button>
+              <el-button v-if="canDestroyNamespace(perm, row.lifecycle)" link type="danger" :disabled="allocLoading"
+                @click="openDeletion(row)">删除命名空间</el-button>
+              <span v-else>—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -446,6 +441,7 @@ watch(activeTab, (t) => {
       </el-tab-pane>
     </el-tabs>
 
+    <NamespaceRecoveryDialog v-if="delegate" :key="tenantId" ref="recoveryDialog" @saved="loadAllocations" />
     <AllocateNamespaceDialog v-model="allocDialogVisible" :tenant-id="tenantId" append-to-body @success="onAllocated" />
 
     <!-- 添加成员：搜索平台用户（用户名/邮箱/显示名 客户端过滤，排除已在成员） -->

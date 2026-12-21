@@ -19,6 +19,8 @@ public class PlatformApplication {
     private String clusterId;
 
     private String namespace;
+    private String allocationId;
+    private String namespaceUid;
 
     private String name;
 

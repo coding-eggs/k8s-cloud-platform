@@ -56,10 +56,15 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     private final IngressPortService ports;
     private final IngressListenerSync listeners;
     private final AppControlPlaneGuard controlPlane;
+    private final AppVolumeGuard volumes;
+    private final NodePortAllocator nodePorts;
 
     public AppReleasePipeline(PlatformApplicationMapper apps, PlatformAppReleaseMapper releases,
                               AppDependencyService dependencies, PlatformAppServiceMapper services,
-                              IngressPortService ports, IngressListenerSync listeners, AppControlPlaneGuard controlPlane) {
+                              IngressPortService ports, IngressListenerSync listeners, AppControlPlaneGuard controlPlane,
+                              AppVolumeGuard volumes, NodePortAllocator nodePorts) {
+        this.volumes = volumes;
+        this.nodePorts = nodePorts;
         this.controlPlane = controlPlane;
         this.apps = apps;
         this.releases = releases;
@@ -88,6 +93,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
             throw error(String.join("；", problems));
         }
         // 在下发任何路由之前：端口到位、ListenerSet 同步好（缺 CRD / 没开端口池在这里就拦下）
+        nodePorts.checkRelease(app, snapshot);
         reconcileIngress(app, snapshot);
     }
 
@@ -261,6 +267,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
 
         AppRenderRequestDTO req = new AppRenderRequestDTO();
         req.setClusterId(app.getClusterId());
+        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setAppSlug(app.getSlug());
@@ -355,6 +362,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     public List<String> problems(PlatformApplication app, AppSnapshot snapshot) {
         try {
             controlPlane.assertAllowed(app.getClusterId(), snapshot.services());
+            for (var desired : snapshot.services().values()) {
+                volumes.assertAllowed(desired);
+                var canary = AppCanary.of(desired);
+                if (canary != null) volumes.assertAllowed(canary.desired());
+            }
+            nodePorts.checkRelease(app, snapshot);
         } catch (CloudPlatformException denied) {
             return List.of(denied.getMessage());
         }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.app;
 
+import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.AppGpuRequest;
@@ -72,8 +73,8 @@ public final class AppServiceDesired {
     public static final String EXPOSE_GATEWAY_HTTPS = "gateway-https";
     public static final String EXPOSE_GATEWAY_TCP = "gateway-tcp";
     /** K8s 默认 service-node-port-range */
-    static final int NODE_PORT_MIN = 30000;
-    static final int NODE_PORT_MAX = 32767;
+    static final int NODE_PORT_MIN = BusinessResourcePolicy.NODE_PORT_MIN;
+    static final int NODE_PORT_MAX = BusinessResourcePolicy.NODE_PORT_MAX;
 
     /** 配置文件内容可引用的字段：都解析成普通值。username / password 是 Secret 位置，进不了 ConfigMap。 */
     public static final List<String> FILE_REF_FIELDS = List.of("host", "port", "address", "url");
@@ -185,7 +186,7 @@ public final class AppServiceDesired {
      * 对外暴露：{@code expose} 取 none / nodeport / gateway-http / gateway-https / gateway-tcp（大小写不敏感），
      * none 与空都不存（否则「没有 vs none」会成待发布改动）。都只对有端口的服务有意义。
      * {@code nodePort} 只属于 NodePort 方式：填了必须在 30000-32767；可空 = 保存时由平台挑一个空闲的写进来
-     * （{@code AppNodePortAllocator}，不交给 K8s 随机）。
+     * （{@code NodePortAllocator}，不交给 K8s 随机）。
      * 网关方式的端口由平台从应用端口池分配（保存时锁定），这里不收。
      */
     private static void normalizeExpose(Map<String, Object> raw, Integer port, Map<String, Object> out) {
@@ -618,13 +619,13 @@ public final class AppServiceDesired {
         }
     }
 
-    /** desired 里是否用了 hostPath（只有平台管理员能保存）；纯函数，便于单测。 */
-    public static boolean usesHostPath(Map<String, Object> desired) {
+    /** desired 里是否包含须由平台管理员代管的卷；纯函数，便于单测。 */
+    public static boolean usesRestrictedVolume(Map<String, Object> desired) {
         if (desired == null || !(desired.get("volumes") instanceof List<?> list)) {
             return false;
         }
         return list.stream().anyMatch(v -> v instanceof Map<?, ?> m
-                && VOLUME_HOST_PATH.equals(String.valueOf(m.get("type"))));
+                && BusinessResourcePolicy.RESTRICTED_VOLUMES.contains(String.valueOf(m.get("type"))));
     }
 
     private static Map<String, String> normalizeNodeSelector(Object raw) {

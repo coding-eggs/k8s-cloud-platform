@@ -92,8 +92,11 @@ class ComponentInstallServiceTest {
     }
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
-        return new ComponentInstallService(mapper, client, catalog, clusterService, components,
-                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners);
+        var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
+                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners, org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "alertGatewayUrls",
+                "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,http://prev:8090/api/alert/webhook");
+        return service;
     }
 
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
@@ -1065,12 +1068,12 @@ class ComponentInstallServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://10.0.0.5:8081/alert/webhook"), "admin");
+                "http://gateway:8090/api/alert/webhook"), "admin");
 
         verify(client, timeout(5000)).applyPlatformAlerting(
                 org.mockito.ArgumentMatchers.eq("c1"),
                 org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("http://10.0.0.5:8081/alert/webhook?clusterId=c1"),
+                org.mockito.ArgumentMatchers.eq("http://gateway:8090/api/alert/webhook?clusterId=c1"),
                 org.mockito.ArgumentMatchers.eq("sd"));
         verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
@@ -1097,7 +1100,7 @@ class ComponentInstallServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://10.0.0.5:8081/alert/webhook"), "admin");
+                "http://gateway:8090/api/alert/webhook"), "admin");
 
         verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("告警联动")));
@@ -1122,12 +1125,12 @@ class ComponentInstallServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://10.1.2.3:9000/hook"), "admin");
+                "https://gateway.example/api/alert/webhook"), "admin");
 
         verify(client, timeout(5000)).applyPlatformAlerting(
                 org.mockito.ArgumentMatchers.eq("c1"),
                 org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("http://10.1.2.3:9000/hook?clusterId=c1"),
+                org.mockito.ArgumentMatchers.eq("https://gateway.example/api/alert/webhook?clusterId=c1"),
                 org.mockito.ArgumentMatchers.eq("sd"));
     }
 
@@ -1209,7 +1212,7 @@ class ComponentInstallServiceTest {
         last.setId(1L);
         last.setToVersion("92.10.1");
         last.setValuesSnapshot("{\"platform-kps\":{}, \"__platform\":{"
-                + "\"alertWebhookUrl\":\"http://prev:8081/alert/webhook\","
+                + "\"alertWebhookUrl\":\"http://prev:8090/api/alert/webhook\","
                 + "\"thanosReceiveUrl\":\"http://prev-thanos:19291/receive\"}}");
         when(mapper.selectLatestSuccess("c1", "prometheus-operator")).thenReturn(last);
         com.coding.platformapi.components.ComponentRecipeCatalog catalog =
@@ -1229,7 +1232,7 @@ class ComponentInstallServiceTest {
         verify(client, timeout(5000)).applyPlatformAlerting(
                 org.mockito.ArgumentMatchers.eq("c1"),
                 org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("http://prev:8081/alert/webhook?clusterId=c1"),
+                org.mockito.ArgumentMatchers.eq("http://prev:8090/api/alert/webhook?clusterId=c1"),
                 org.mockito.ArgumentMatchers.eq("sd"));
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
@@ -1443,7 +1446,7 @@ class ComponentInstallServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://10.0.0.5:8081/alert/webhook", null,
+                "http://gateway:8090/api/alert/webhook", null,
                 new com.coding.platformapi.models.ThanosInstallRequest(
                         "monitor", "minio-creds", "minio.default.svc:9000", "thanos", true)), "admin");
 
@@ -1470,7 +1473,7 @@ class ComponentInstallServiceTest {
 
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest(
                 "c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://10.0.0.5:8081/alert/webhook"), "admin"))
+                "http://gateway:8090/api/alert/webhook"), "admin"))
                 .hasMessageContaining("凭证 Secret");
         verify(mapper, never()).insert(any());
     }
@@ -1896,8 +1899,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> extra =
                 (List<Map<String, Object>>) dto.get(1).getValues().get("extraObjects");
-        assertThat(extra).hasSize(5);
-        assertThat(extra.toString()).contains("platform-instrumentation")
+        assertThat(extra).hasSize(7);
+        assertThat(extra.toString()).contains("platform-instrumentation", "ClusterRoleBinding",
+                "platform.ackcp.cloud/allocation-id", "platform-otel-gateway-collector")
                 .contains("platform-otel-gateway").contains("platform-otel-sidecar").contains("4318");
     }
 

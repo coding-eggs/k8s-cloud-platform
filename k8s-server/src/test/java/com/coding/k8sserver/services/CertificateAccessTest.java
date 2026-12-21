@@ -46,7 +46,7 @@ class CertificateAccessTest {
     private final PlatformTenantNamespace allocation = new PlatformTenantNamespace();
     private final PlatformUser user = new PlatformUser();
     private final CertificateAccess access = new CertificateAccess(clients,
-            new ResourceAccessResolver(tenants, clusters, JsonMapper.builder().build()),
+            new ResourceAccessResolver(tenants, clusters, JsonMapper.builder().build(), allocations, clients),
             allocations, users, roles, tenantRoles, rights);
 
     @BeforeEach void setup() {
@@ -64,7 +64,7 @@ class CertificateAccessTest {
 
     @AfterEach void tearDown() { SecurityContextHolder.clearContext(); }
 
-    private static void authenticate(String tenant, String... platformRoles) {
+    private void authenticate(String tenant, String... platformRoles) {
         var data = new LinkedHashMap<String,Object>();
         data.put("username", "alice");
         data.put("platformRoles", List.of(platformRoles));
@@ -72,11 +72,16 @@ class CertificateAccessTest {
         data.put("permissions", List.of(READ, WRITE, ADMIN));
         if (tenant != null) data.put("tenantInfo", Map.of("tenantId", tenant));
         var jwt = Jwt.withTokenValue("test").subject("subject").header("alg", "none").claim("data", data).build();
+        when(roles.selectRoleCodesByUser("uid")).thenReturn(List.of(platformRoles));
+        var resolver = mock(com.coding.common.components.jwt.JwtPermissionResolver.class);
+        when(resolver.view("alice",tenant)).thenReturn(new com.coding.common.components.jwt.AuthorizationView(
+                List.of(platformRoles), List.of()));
         SecurityContextHolder.getContext().setAuthentication(
-                new PlatformJwtAuthenticationConverter("data", null).convert(jwt));
+                new PlatformJwtAuthenticationConverter("data", resolver).convert(jwt));
     }
 
     private void tenant(String... permissions) {
+        when(tenantRoles.activeMember("uid", "t1")).thenReturn(true);
         authenticate("t1");
         allocation.setId("allocation");
         allocation.setTenantId("t1");
@@ -176,11 +181,10 @@ class CertificateAccessTest {
         verifyNoInteractions(tenantRoles);
     }
 
-    @Test void platformAdminWearingTenantHatCannotEnterTenantPathOrBorrowTenantRights() {
+    @Test void platformAdminInTenantViewUsesOnlyTenantRights() {
         tenant(READ, WRITE, ADMIN);
         authenticate("t1", "admin");
-        denied(true, true);
+        assertThat(access.resolve(QUERY, true, true).tenant()).isTrue();
         denied(false, true);
-        verifyNoInteractions(clients, tenantRoles);
     }
 }

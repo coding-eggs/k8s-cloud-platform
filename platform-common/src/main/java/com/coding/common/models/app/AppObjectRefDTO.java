@@ -13,4 +13,6 @@ public class AppObjectRefDTO {
     private String namespace;
 
     private String name;
+
+    private String objectUid;
 }

@@ -1,0 +1,103 @@
+package com.coding.common.audit;
+
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
+import com.coding.data.models.system.PlatformAuditLog;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
+import org.springframework.security.core.Authentication;
+
+/** 仅在当前请求或任务内收集执行证据，不参与授权。 */
+public final class AuditTrail implements AutoCloseable {
+    private static final ThreadLocal<AuditTrail> CURRENT = new ThreadLocal<>();
+    private final AuditTrail previous;
+    private final BiConsumer<String,String> publish;
+    private final String request;
+    private String tenant, cluster, namespace, identity, execution;
+
+    private AuditTrail(String request, BiConsumer<String,String> publish) {
+        this.previous = CURRENT.get();
+        this.request = validId(request);
+        this.publish = publish;
+        CURRENT.set(this);
+    }
+
+    public static AuditTrail open(String request, BiConsumer<String,String> publish) {
+        return new AuditTrail(request, publish);
+    }
+
+    public static String validId(String id) {
+        if (id != null && id.length() == 36) {
+            try { return UUID.fromString(id).toString(); } catch (IllegalArgumentException ignored) { }
+        }
+        return UUID.randomUUID().toString();
+    }
+
+    public static String requestId() { return CURRENT.get() == null ? null : CURRENT.get().request; }
+    public static String executionId() { return CURRENT.get() == null ? null : CURRENT.get().execution; }
+
+    public static void execution(Long id) {
+        var s = CURRENT.get();
+        if (s != null && id != null) s.execution = id.toString();
+    }
+
+    public static <T> T verifying(Supplier<T> check) {
+        var s = CURRENT.get();
+        if (s == null) return check.get();
+        CURRENT.remove();
+        try { return check.get(); } finally { CURRENT.set(s); }
+    }
+
+    public static void target(String tenant, String cluster, String ns) {
+        var s = CURRENT.get();
+        if (s == null || cluster == null || ns == null || s.cluster != null) return;
+        s.tenant = tenant;
+        s.cluster = cluster;
+        s.namespace = ns;
+        if (s.publish != null) s.publish.accept(AuditHeaders.TARGET, (tenant == null ? "" : tenant) + "/" + cluster + "/" + ns);
+    }
+
+    public static void acceptTarget(String target) {
+        if (target == null) return;
+        String[] parts = target.split("/", -1);
+        if (parts.length == 3 && !parts[1].isBlank() && !parts[2].isBlank())
+            target(parts[0].isEmpty() ? null : parts[0],parts[1],parts[2]);
+    }
+
+    public static void identity(String value) {
+        var s = CURRENT.get();
+        if (s == null || value == null || !value.matches("ADMIN|MULTIPLE|SA:[a-z0-9.-]{1,63}")) return;
+        s.identity = s.identity == null || value.equals(s.identity) ? value : "MULTIPLE";
+        if (s.publish != null) s.publish.accept(AuditHeaders.IDENTITY, s.identity);
+    }
+
+    public static void mode(PlatformAuditLog row, Authentication auth, String hat) {
+        if (hat != null) {
+            row.setViewType("TENANT");
+            boolean delegated = auth != null && auth.getAuthorities().stream()
+                    .anyMatch(a -> PlatformJwtAuthenticationConverter.DELEGATED_VIEW.equals(a.getAuthority()));
+            row.setAccessMode(delegated ? "TENANT_DELEGATED" : "TENANT_MEMBER");
+        } else if (auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY.equals(a.getAuthority()))) {
+            row.setViewType("PLATFORM");
+            row.setAccessMode(row.getTenantId() == null ? "PLATFORM" : "PLATFORM_DELEGATED");
+        }
+    }
+
+    public static void apply(PlatformAuditLog row) {
+        var s = CURRENT.get();
+        if (s == null) return;
+        row.setRequestId(s.request);
+        row.setExecutionId(s.execution);
+        row.setExecutionIdentity(s.identity == null ? "NONE" : s.identity);
+        if (s.cluster != null) {
+            row.setTenantId(s.tenant);
+            row.setClusterId(s.cluster);
+            row.setNamespace(s.namespace);
+        }
+    }
+
+    @Override public void close() {
+        if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
+    }
+}

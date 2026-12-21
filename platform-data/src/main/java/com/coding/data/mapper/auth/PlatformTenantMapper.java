@@ -9,6 +9,12 @@ import java.util.List;
 
 @Repository
 public interface PlatformTenantMapper {
+    @org.apache.ibatis.annotations.Select("SELECT id FROM platform_tenant WHERE id=#{id} AND deleted_at IS NULL AND status=1 FOR UPDATE")
+    String lockEnabled(String id);
+
+    @org.apache.ibatis.annotations.Select("SELECT id FROM platform_tenant WHERE id=#{id} AND deleted_at IS NULL FOR UPDATE")
+    String lockExisting(String id);
+
     int deleteByPrimaryKey(String id);
 
     int insert(PlatformTenant record);

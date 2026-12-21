@@ -74,8 +74,8 @@ async function inspect() {
 
 function checkedPlan() {
   if (!valid()) return
-  if (checking.value || results.value.some(r => !r.passed)) {
-    ElMessage.warning('请等待节点预检完成，处理未通过的项目后重新预检')
+  if (checking.value || error.value || results.value.some(r => !r.passed)) {
+    ElMessage.warning(checking.value ? '请等待节点预检完成' : '请处理预检问题并重新检查节点')
     return
   }
   return { ...plan.value, nodes: [...plan.value.nodes] }

@@ -198,7 +198,7 @@ const schedulingMessages = computed(() => [
   ...tolerationProblems(form.value).map((m, i) => m && `容忍第 ${i + 1} 行：${m}`),
 ].filter((m): m is string => !!m))
 const volumeMessages = computed(() => [
-  ...volumeProblems(form.value, !!perm.isAdmin, copySlots.value).map((m, i) => m && `卷 ${form.value.volumes?.[i]?.name?.trim() || `#${i + 1}`}：${m}`),
+  ...volumeProblems(form.value, perm.canManageRestrictedResources, copySlots.value).map((m, i) => m && `卷 ${form.value.volumes?.[i]?.name?.trim() || `#${i + 1}`}：${m}`),
   ...mountProblems(form.value).map((m, i) => m && `挂载点第 ${i + 1} 行：${m}`),
 ].filter((m): m is string => !!m))
 const schedulingInvalid = computed(() => schedulingMessages.value.length > 0)

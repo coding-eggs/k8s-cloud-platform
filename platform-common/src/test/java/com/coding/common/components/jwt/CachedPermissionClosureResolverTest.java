@@ -44,24 +44,24 @@ class CachedPermissionClosureResolverTest {
     /** 平台视图与各租户上下文是不同闭包：键必须区分，别让切租户拿到上一个租户的权限。 */
     @Test
     void cache_key_distinguishes_tenant_and_platform_view() {
-        when(closureService.permissions("alice", null)).thenReturn(List.of("platform:role:read"));
-        when(closureService.permissions("alice", "t1")).thenReturn(List.of("tenant:workload:list"));
+        when(closureService.directView("alice", null)).thenReturn(new AuthorizationView(List.of(), List.of("platform:role:read")));
+        when(closureService.directView("alice", "t1")).thenReturn(new AuthorizationView(List.of(), List.of("tenant:workload:list")));
 
         assertThat(resolver.resolve("alice", null)).containsExactly("platform:role:read");
         assertThat(resolver.resolve("alice", "t1")).containsExactly("tenant:workload:list");
 
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
-        verify(valueOps, org.mockito.Mockito.times(2)).set(keys.capture(), anyString(), any(Duration.class));
+        verify(valueOps, org.mockito.Mockito.times(2)).get(keys.capture());
         assertThat(keys.getAllValues()).doesNotHaveDuplicates();
         assertThat(keys.getAllValues().get(1)).contains("alice");
-        verify(closureService).permissions("alice", null);
-        verify(closureService).permissions("alice", "t1");
+        verify(closureService).directView("alice", null);
+        verify(closureService).directView("alice", "t1");
     }
 
     /** 命中缓存：不再查库。 */
     @Test
     void hit_skips_db() {
-        when(valueOps.get(anyString())).thenReturn("[\"tenant:workload:list\"]");
+        when(valueOps.get(anyString())).thenReturn("{\"requiresDelegation\":false,\"platformRoles\":[],\"permissions\":[\"tenant:workload:list\"]}");
 
         assertThat(resolver.resolve("alice", "t1")).containsExactly("tenant:workload:list");
         verifyNoInteractions(closureService);
@@ -70,9 +70,10 @@ class CachedPermissionClosureResolverTest {
     /** 查库抛异常 → 空（fail-closed），不向上抛（否则一次 DB 抖动会让整条认证链失败）。 */
     @Test
     void db_failure_is_fail_closed() {
-        when(closureService.permissions(anyString(), any())).thenThrow(new IllegalStateException("db down"));
+        when(closureService.directView(anyString(), any())).thenThrow(new IllegalStateException("db down"));
 
-        assertThat(resolver.resolve("alice", "t1")).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     /** 空白用户名不查库也不碰缓存（脏 token 不该触发任何查询）。 */
@@ -83,5 +84,20 @@ class CachedPermissionClosureResolverTest {
 
         verifyNoInteractions(closureService);
         verify(valueOps, never()).get(anyString());
+    }
+    @Test void redisFailureFallsBackToCurrentDatabaseState() {
+        when(valueOps.get(anyString())).thenThrow(new IllegalStateException("offline"));
+        var view = new AuthorizationView(List.of("auditor"), List.of("platform:read"));
+        when(closureService.directView("alice", null)).thenReturn(view);
+        assertThat(resolver.view("alice", null)).isEqualTo(view);
+    }
+    @Test void delegatedSessionCannotKeepRevokedPlatformRightsInTenantCache() {
+        when(closureService.directView("alice","movie")).thenReturn(new AuthorizationView(List.of(), List.of(), true));
+        when(closureService.enabledTenant("movie")).thenReturn(true);
+        when(closureService.directView("alice",null)).thenReturn(
+                new AuthorizationView(List.of("admin"),List.of("platform:write", "tenant:read")),
+                new AuthorizationView(List.of(),List.of()));
+        assertThat(resolver.resolve("alice","movie")).containsExactly("tenant:read");
+        assertThat(resolver.view("alice","movie")).isNull();
     }
 }

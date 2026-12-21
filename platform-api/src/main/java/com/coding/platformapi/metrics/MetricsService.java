@@ -63,13 +63,13 @@ public class MetricsService {
     // ===== Pod 维度（占位符：cluster, ns, pod[, 方向]）=====
 
     public MetricSeriesResponse podCpu(WorkloadMetricsRequest req) {
-        String sql = String.format(MetricQuery.POD_CPU_USED.sql(), clusterName(req.getClusterId()), req.getNamespace(), req.getName());
+        String sql = String.format(MetricQuery.POD_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
     public MetricSeriesResponse podMemory(WorkloadMetricsRequest req) {
         String sql = String.format(MetricQuery.POD_MEMORY_USED.sql(),
-                clusterName(req.getClusterId()), req.getNamespace(), req.getName());
+                clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
@@ -77,16 +77,16 @@ public class MetricsService {
         String c = clusterName(req.getClusterId());
         // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = receive|transmit → RX / TX（netns 在 pod 级，container="POD"）
         return new MetricSeriesResponse("字节/秒", List.of(
-                toSeries("RX", query(String.format(MetricQuery.POD_NETWORK_RECEIVE.sql(), c, req.getNamespace(), req.getName()), req)),
-                toSeries("TX", query(String.format(MetricQuery.POD_NETWORK_TRANSMIT.sql(), c, req.getNamespace(), req.getName()), req))));
+                toSeries("RX", query(String.format(MetricQuery.POD_NETWORK_RECEIVE.sql(), c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req)),
+                toSeries("TX", query(String.format(MetricQuery.POD_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req))));
     }
 
     public MetricSeriesResponse podDisk(WorkloadMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = reads|writes → 读 / 写
         return new MetricSeriesResponse("字节/秒", List.of(
-                toSeries("读", query(String.format(MetricQuery.POD_DISK_READ.sql(),  c, req.getNamespace(), req.getName()), req)),
-                toSeries("写", query(String.format(MetricQuery.POD_DISK_WRITE.sql(),  c, req.getNamespace(), req.getName()), req))));
+                toSeries("读", query(String.format(MetricQuery.POD_DISK_READ.sql(),  c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req)),
+                toSeries("写", query(String.format(MetricQuery.POD_DISK_WRITE.sql(),  c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req))));
     }
 
     // ===== 工作负载维度（占位符 = owner_kind, owner_name[正则]；网络/磁盘再前置一个方向）=====
@@ -95,21 +95,21 @@ public class MetricsService {
 
     public MetricSeriesResponse workloadCpu(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
-        String sql = String.format(MetricQuery.WORKLOAD_CPU_USED.sql(), o.kind(), o.nameRegex());
+        String sql = workloadSql(MetricQuery.WORKLOAD_CPU_USED, req, o);
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
     public MetricSeriesResponse workloadMemory(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
-        String sql = String.format(MetricQuery.WORKLOAD_MEMORY_USED.sql(), o.kind(), o.nameRegex());
+        String sql = workloadSql(MetricQuery.WORKLOAD_MEMORY_USED, req, o);
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
     public MetricSeriesResponse workloadNetwork(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
         // 方向 %s = receive|transmit（netns 在 pod 级，container="POD"），后两位 owner_kind/owner_name
-        String rx = String.format(MetricQuery.WORKLOAD_NETWORK_RECEIVE.sql(), o.kind(), o.nameRegex());
-        String tx = String.format(MetricQuery.WORKLOAD_NETWORK_TRANSMIT.sql(),  o.kind(), o.nameRegex());
+        String rx = workloadSql(MetricQuery.WORKLOAD_NETWORK_RECEIVE, req, o);
+        String tx = workloadSql(MetricQuery.WORKLOAD_NETWORK_TRANSMIT, req, o);
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", query(rx, req)),
                 toSeries("TX", query(tx, req))));
@@ -117,8 +117,8 @@ public class MetricsService {
 
     public MetricSeriesResponse workloadDisk(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
-        String read = String.format(MetricQuery.WORKLOAD_DISK_READ.sql(), o.kind(), o.nameRegex());
-        String write = String.format(MetricQuery.WORKLOAD_DISK_WRITE.sql(), o.kind(), o.nameRegex());
+        String read = workloadSql(MetricQuery.WORKLOAD_DISK_READ, req, o);
+        String write = workloadSql(MetricQuery.WORKLOAD_DISK_WRITE, req, o);
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("读", query(read, req)),
                 toSeries("写", query(write, req))));
@@ -252,27 +252,27 @@ public class MetricsService {
     // ===== 命名空间维度（占位符 = clusterName, namespace；跨该 ns 全部 pod 聚合）=====
 
     public MetricSeriesResponse namespaceCpu(NamespaceMetricsRequest req) {
-        String sql = String.format(MetricQuery.NAMESPACE_CPU_USED.sql(), clusterName(req.getClusterId()), req.getNamespace());
+        String sql = String.format(MetricQuery.NAMESPACE_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
     public MetricSeriesResponse namespaceMemory(NamespaceMetricsRequest req) {
-        String sql = String.format(MetricQuery.NAMESPACE_MEMORY_USED.sql(), clusterName(req.getClusterId()), req.getNamespace());
+        String sql = String.format(MetricQuery.NAMESPACE_MEMORY_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
     public MetricSeriesResponse namespaceNetwork(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         return new MetricSeriesResponse("字节/秒", List.of(
-                toSeries("RX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_RECEIVE.sql(), c, req.getNamespace()), req)),
-                toSeries("TX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_TRANSMIT.sql(), c, req.getNamespace()), req))));
+                toSeries("RX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_RECEIVE.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req)),
+                toSeries("TX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req))));
     }
 
     public MetricSeriesResponse namespaceDisk(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         return new MetricSeriesResponse("字节/秒", List.of(
-                toSeries("读", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_READ.sql(), c, req.getNamespace()), req)),
-                toSeries("写", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_WRITE.sql(), c, req.getNamespace()), req))));
+                toSeries("读", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_READ.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req)),
+                toSeries("写", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_WRITE.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req))));
     }
 
     // ===== 集群维度（占位符 = clusterName；无 ns 过滤 = 全集群聚合）=====
@@ -406,30 +406,32 @@ public class MetricsService {
         // 过滤片段拼在花括号内部，故有值时以 `,` 开头；空串 = 不过滤。
         // 命名空间**两端都滤**：只滤一端会漏掉"从别处进来"的边。
         String filters = StringUtils.hasText(namespace)
-                ? ",source_workload_namespace=\"" + namespace + "\",destination_workload_namespace=\"" + namespace + "\""
+                ? ",source_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\",destination_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\""
                 : "";
         String span = window + "s";
+        var scopedExecutor = new org.springframework.security.concurrent.DelegatingSecurityContextExecutor(
+                java.util.concurrent.ForkJoinPool.commonPool());
 
         CompletableFuture<List<PromResult<MeshEdgeLabels>>> edgesF = CompletableFuture.supplyAsync(() ->
                 client.query(String.format(MetricQuery.MESH_TOPOLOGY_EDGES.sql(), cluster, filters, span),
-                        null, MeshEdgeLabels.class));
+                        null, MeshEdgeLabels.class), scopedExecutor);
         CompletableFuture<List<PromResult<MeshErrorLabels>>> errorsF = CompletableFuture.supplyAsync(() ->
                 client.query(String.format(MetricQuery.MESH_TOPOLOGY_ERRORS.sql(), cluster, filters, span),
-                        null, MeshErrorLabels.class));
+                        null, MeshErrorLabels.class), scopedExecutor);
         CompletableFuture<List<PromResult<MeshLatencyLabels>>> latencyF = CompletableFuture.supplyAsync(() ->
                         client.query(String.format(MetricQuery.MESH_TOPOLOGY_LATENCY.sql(), cluster, filters, span),
-                                null, MeshLatencyLabels.class))
+                                null, MeshLatencyLabels.class), scopedExecutor)
                 .exceptionally(e -> {
                     log.warn("拓扑延迟查询失败，p95 一律判为无样本", e);
                     return List.of();
                 });
         CompletableFuture<List<PromResult<MetricLabels>>> sentinelF = CompletableFuture.supplyAsync(() ->
                 client.query(String.format(MetricQuery.MESH_TOPOLOGY_SCRAPED.sql(), cluster),
-                        null, MetricLabels.class));
+                        null, MetricLabels.class), scopedExecutor);
         // L4 与 L7 同一个 DTO 收（by 出来的四个标签完全一样）；失败也不算整体失败 —— 少一层信息而已
         CompletableFuture<List<PromResult<MeshEdgeLabels>>> l4EdgesF = CompletableFuture.supplyAsync(() ->
                         client.query(String.format(MetricQuery.MESH_TOPOLOGY_L4_EDGES.sql(), cluster, filters, span),
-                                null, MeshEdgeLabels.class))
+                                null, MeshEdgeLabels.class), scopedExecutor)
                 .exceptionally(e -> {
                     log.warn("拓扑 L4 查询失败，图里只会有 L7 边", e);
                     return List.of();
@@ -438,7 +440,7 @@ public class MetricsService {
         // 失败只是退回"中转边照画"，不算整体失败
         CompletableFuture<List<PromResult<WaypointPodLabels>>> waypointsF = CompletableFuture.supplyAsync(() ->
                         client.query(String.format(MetricQuery.MESH_TOPOLOGY_WAYPOINTS.sql(), cluster, span),
-                                null, WaypointPodLabels.class))
+                                null, WaypointPodLabels.class), scopedExecutor)
                 .exceptionally(e -> {
                     log.warn("拓扑 waypoint 名单查询失败，waypoint 中转边不会被剔除", e);
                     return List.of();
@@ -688,6 +690,12 @@ public class MetricsService {
     // ===== 工作负载 pod-owner 解析（CPU/MEMORY/NETWORK 共用：Deployment→ReplicaSet 归并）=====
 
     /** kube_pod_owner 查询参数：owner_kind + owner_name 正则。 */
+    private String workloadSql(MetricQuery query, WorkloadMetricsRequest req, Owner owner) {
+        return query.sql().formatted(AppMonitorQueries.literal(clusterName(req.getClusterId())),
+                AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(owner.kind()),
+                AppMonitorQueries.literal(owner.nameRegex()));
+    }
+
     private record Owner(String kind, String nameRegex) { }
 
     /**

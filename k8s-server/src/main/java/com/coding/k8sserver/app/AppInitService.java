@@ -1,5 +1,7 @@
 package com.coding.k8sserver.app;
 
+import com.coding.k8sserver.services.BusinessPodPolicy;
+import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -34,21 +36,24 @@ public class AppInitService {
 
     private final ManifestApplier manifests;
     private final KubernetesClientFactory clients;
+    private final BusinessCredentials credentials;
     private final TenantSchedulingGuard scheduling;
 
-    public AppInitService(ManifestApplier manifests, KubernetesClientFactory clients, TenantSchedulingGuard scheduling) {
+    public AppInitService(ManifestApplier manifests, KubernetesClientFactory clients, TenantSchedulingGuard scheduling, BusinessCredentials credentials) {
+        this.credentials = credentials;
         this.scheduling = scheduling;
         this.manifests = manifests;
         this.clients = clients;
     }
 
     public AppInitResultDTO run(AppInitRequestDTO req) {
-        String kubeconfig = clients.adminKubeconfig(req.getClusterId());
 
-        KubernetesClient client = clients.getAdminClient(req.getClusterId());
+        KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         // 先解析两份清单。只允许创建新对象，不能覆盖同名任务或其他人的脚本。
         Job spec = SERIALIZATION.convertValue(ManifestApplier.parse(AppInitScripts.jobFor(req)).getFirst(), Job.class);
         ConfigMap script = SERIALIZATION.convertValue(ManifestApplier.parse(AppInitScripts.configMapFor(req)).getFirst(), ConfigMap.class);
+        BusinessPodPolicy.enforce(spec.getSpec().getTemplate().getSpec(), req.getNamespace(), client,
+                credentials.scope(req.getClusterId(), req.getContext()));
         scheduling.enforce(req.getClusterId(), spec.getSpec().getTemplate().getSpec());
         spec.getSpec().setSuspend(true);
         Job job;
@@ -73,9 +78,9 @@ public class AppInitService {
             return failure(created == null ? "初始化配置创建失败" : "初始化任务启动失败，请核实执行状态", e);
         }
 
-        HelmResult waited = manifests.waitJob(kubeconfig, req.getJobName(), req.getNamespace(), JOB_TIMEOUT);
+        HelmResult waited = manifests.waitJob(client, req.getJobName(), req.getNamespace(), JOB_TIMEOUT);
         try {
-            String logs = manifests.jobLogs(kubeconfig, req.getJobName(), req.getNamespace());
+            String logs = manifests.jobLogs(client, req.getJobName(), req.getNamespace());
             return waited.ok()
                     ? result(true, "初始化完成", logs)
                     : result(false, "初始化失败：" + waited.output(), logs);

@@ -33,7 +33,7 @@ class AppCopyBindingsTest {
     private final PlatformAppServiceMapper services = mock(PlatformAppServiceMapper.class);
     private final PlatformAppDependencyMapper dependencies = mock(PlatformAppDependencyMapper.class);
     private final PlatformMiddlewareInstanceMapper instances = mock(PlatformMiddlewareInstanceMapper.class);
-    private final AppHostPathGuard guard = mock(AppHostPathGuard.class);
+    private final AppVolumeGuard guard = mock(AppVolumeGuard.class);
     private final AppCopyBindings bindings = new AppCopyBindings(copies, apps, services, dependencies, instances, guard);
     private final PlatformAppCopy copy = new PlatformAppCopy();
     private final PlatformApplication target = new PlatformApplication();
@@ -55,6 +55,7 @@ class AppCopyBindingsTest {
         target.setTenantId("tenant");
         target.setSettingsJson(AppSnapshot.JSON.writeValueAsString(draft.settings()));
         when(apps.selectById("prod")).thenReturn(target);
+        when(apps.selectAccessibleById("prod", "tenant")).thenReturn(target);
         web.setServiceKey("web");
         web.setVersion(5);
         web.setDesiredJson(AppSnapshot.JSON.writeValueAsString(draft.services().get("web")));
@@ -178,11 +179,11 @@ class AppCopyBindingsTest {
         assertThat(bindings.pendingEntry("prod", "web", draft)).isTrue();
         var next = new AppSnapshot(Map.of("web", draft), List.of());
         bindings.releaseProblems(bindings.pendingForRelease("prod"), target, next, List.of("web"));
-        verify(guard).assertAllowed(draft);
+        verify(guard, org.mockito.Mockito.times(2)).assertAllowed(draft);
         bindings.savedService("prod", "web", true);
         assertThat(bindings.pendingEntry("prod","web",draft)).isFalse();
         assertThat(bindings.releaseProblems(bindings.pendingForRelease("prod"), target, next, List.of("web"))).isEmpty();
-        verify(guard).assertAllowed(draft);
+        verify(guard, org.mockito.Mockito.times(2)).assertAllowed(draft);
     }
 
     @Test

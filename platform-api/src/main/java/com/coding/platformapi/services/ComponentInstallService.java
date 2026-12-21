@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -147,12 +148,16 @@ public class ComponentInstallService {
     /** 应用端口池：缩小池子前查「新范围之外还在用的端口」 */
     private final IngressPortService ingressPorts;
     private final IngressListenerSync ingressListeners;
+    private final ComponentAuthorization authorizationCheck;
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     /** 与 /alert/webhook 的共享密钥；下发到集群 Secret 前会剥掉 Bearer 前缀 */
     @Value("${platform.alert.webhook.token:}")
     private String alertWebhookToken;
+
+    @Value("${platform.alert.webhook.gateway-urls:}")
+    private String alertGatewayUrls;
 
     public Long apply(ComponentApplyRequest req, String operator) {
         String profile = clusterService.requireProfile(req.getClusterId());
@@ -191,12 +196,8 @@ public class ComponentInstallService {
         Map<String, Object> previousPlatform = platformInputsOf(baseline);
         // 失败记录只用于预填。未提交时仅继承已生效的 HTTPS 设置，不能意外激活失败的证书配置。
         IstioHttps istioHttps = resolveIstioHttps(req, last == null ? null : istioHttpsOf(previousPlatform));
-        String alertWebhookUrl = resolveAlertWebhookUrl(
-                req.getAlertWebhookUrl(), asString(previousPlatform.get("alertWebhookUrl")));
-        if (recipe.platformAlerting() && (alertWebhookUrl == null || alertWebhookUrl.isBlank())) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "请填写平台告警回调地址（集群里的 Alertmanager 需要能访问到平台）");
-        }
+        String alertWebhookUrl = recipe.platformAlerting() ? AlertGateway.resolve(alertGatewayUrls,
+                req.getAlertWebhookUrl(), asString(previousPlatform.get("alertWebhookUrl"))) : null;
         String thanosUrl = resolveThanosReceiveUrl(
                 req.getThanosReceiveUrl(), asString(previousPlatform.get("thanosReceiveUrl")),
                 recipe.thanosReceiveDefault());
@@ -395,7 +396,7 @@ public class ComponentInstallService {
         // worker 线程没有请求上下文：把发起人的 Authorization 显式带进去（否则 k8s-server 401）
         String authorization = K8sServerGateway.currentAuthorization();
         executor.submit(() -> K8sServerGateway.runAs(authorization,
-                () -> run(id, req.getClusterId(), req.getComponentCode(), op.getAction(),
+                () -> run(authorization, id, req.getClusterId(), req.getComponentCode(), op.getAction(),
                         List.copyOf(releasesToApply), recipe.platformAlerting(), alertWebhookUrl, thanos, calico, otel,
                         seaweed, harbor, istioHttps,
                         resolvedOtel == null ? null : resolvedOtel.tempoPlatform(),
@@ -2182,7 +2183,7 @@ public class ComponentInstallService {
         return requested;
     }
 
-    private void run(Long id, String clusterId, String componentCode, String action,
+    private void run(String authorization, Long id, String clusterId, String componentCode, String action,
                      List<ReleaseSpec> releases, boolean platformAlerting, String alertWebhookUrl,
                      ThanosInstallRequest thanos, CalicoInstallRequest calico, OtelInstallRequest otel,
                      SeaweedInstallRequest seaweed, HarborInstallRequest harbor, IstioHttps istioHttps,
@@ -2194,6 +2195,7 @@ public class ComponentInstallService {
         running.setStatus(RUNNING);
         mapper.updateById(running);
         try {
+            authorizationCheck.checkBearer(authorization, "longhorn".equals(componentCode));
             // Tempo 的凭证 Secret / collector 的 ES Secret 必须在 helm 之前就位（Pod 会挂载/引用它）
             if (otel != null && otel.getTempoStorage() != null) {
                 TempoStorageConfig s = otel.getTempoStorage();
@@ -2254,6 +2256,7 @@ public class ComponentInstallService {
                             redisExternal ? harbor.getRedisPassword() : null);
                 }
             }
+            authorizationCheck.checkBearer(authorization, "longhorn".equals(componentCode));
             ComponentInstallResultDTO result =
                     client.applyComponent(clusterId, componentCode, action, toDtos(releases, registryForRun, calico));
             // 告警联动在写 SUCCESS 之前做：失败则整条操作记 FAILED（消息里说明组件本身已装好）
@@ -2474,13 +2477,6 @@ public class ComponentInstallService {
                 base + separator + "clusterId=" + clusterId, token);
     }
 
-    /** 表单值优先，其次上次成功里的值，最后平台配置；只做 trim */
-    private String resolveAlertWebhookUrl(String requested, String previous) {
-        String value = firstNonBlank(requested, previous);
-        return value == null ? null : value.trim();
-    }
-
-    /** Thanos 的部署命名空间（Pod 只能挂本 ns 的 Secret）：取 recipe 里那个 release 的 ns */
     private static String thanosReleaseNamespace(List<ReleaseSpec> releases) {
         return releases.stream()
                 .filter(r -> r.releaseName().equals("platform-thanos"))

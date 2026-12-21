@@ -1,0 +1,41 @@
+package com.coding.platformapi.services;
+
+import com.coding.common.audit.AuditTrail;
+import com.coding.common.security.AuthContext;
+import com.coding.common.security.NamespaceOwnership;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
+import com.coding.platformapi.k8s.K8sLifecycleClient;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+@Component
+@RequiredArgsConstructor
+public class MiddlewareOwnership {
+    private final PlatformTenantNamespaceMapper allocations;
+    private final K8sLifecycleClient lifecycle;
+    private final AuthContext auth;
+
+    String owner(String cluster, String namespace) {
+        var row = NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster,namespace), null,
+                () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster,namespace)));
+        if (row != null && allocations.selectByTenantClusterNs(row.getTenantId(),cluster,namespace) == null)
+            throw NamespaceOwnership.mismatch();
+        AuditTrail.target(row == null ? null : row.getTenantId(),cluster,namespace);
+        return row == null ? null : row.getTenantId();
+    }
+
+    void check(PlatformMiddlewareInstance m) {
+        String cluster = m.getClusterId(), ns = m.getNamespace();
+        var tenant = auth.hatTenantId();
+        var row = tenant == null
+                ? NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster, ns), m.getTenantId(),
+                    () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster, ns)))
+                : allocations.selectByTenantClusterNs(tenant, cluster, ns);
+        if (row == null ? tenant != null || m.getTenantId() != null || m.getAllocationId() != null
+                : !Objects.equals(row.getTenantId(),m.getTenantId()) || !row.getId().equals(m.getAllocationId()))
+            throw NamespaceOwnership.mismatch();
+        AuditTrail.target(m.getTenantId(),cluster,ns);
+    }
+}

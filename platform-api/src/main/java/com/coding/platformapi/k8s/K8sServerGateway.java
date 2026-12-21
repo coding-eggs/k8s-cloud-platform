@@ -1,5 +1,7 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.audit.AuditHeaders;
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
@@ -146,6 +148,7 @@ public class K8sServerGateway {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
+            if (path.startsWith("/secrets")) throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 接口调用失败");
             if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
                 // 序列化或上游异常可能包含 PEM，禁止将异常详情转给日志和操作记录。
                 throw new CloudPlatformException(EnumResponseType.ERROR, "调用 Istio HTTPS 证书接口失败");
@@ -180,8 +183,14 @@ public class K8sServerGateway {
     }
 
     /** 解析 ResponseData 信封：code≠200 抛 CloudPlatformException，成功返回 data */
+    private static void captureExecution(HttpHeaders headers) {
+        AuditTrail.acceptTarget(headers.getFirst(AuditHeaders.TARGET));
+        AuditTrail.identity(headers.getFirst(AuditHeaders.IDENTITY));
+    }
+
     private <T> T readResponse(String path, org.springframework.http.client.ClientHttpResponse response,
                                JavaType respType) throws IOException {
+        captureExecution(response.getHeaders());
         int status = response.getStatusCode().value();
         ResponsePreviewStream in = new ResponsePreviewStream(response.getBody());
         ResponseData<T> resp;
@@ -196,6 +205,9 @@ public class K8sServerGateway {
                 log.error("k8s-server {} 返回空响应，HTTP {}", path, status);
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "k8s-server 返回空响应 (HTTP " + status + ")");
+            }
+            if (path.startsWith("/secrets")) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 接口响应解析失败");
             }
             if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "Istio HTTPS 证书接口响应解析失败");
@@ -242,6 +254,7 @@ public class K8sServerGateway {
                     .uri(uri)
                     .headers(this::passThroughAuthorization)
                     .exchange((request, response) -> {
+                        captureExecution(response.getHeaders());
                         int status = response.getStatusCode().value();
                         MediaType contentType = response.getHeaders().getContentType();
                         boolean json = contentType != null && contentType.isCompatibleWith(MediaType.APPLICATION_JSON);
@@ -329,6 +342,8 @@ public class K8sServerGateway {
     }
 
     private void passThroughAuthorization(HttpHeaders headers) {
+        if (AuditTrail.requestId() != null) headers.set(AuditHeaders.REQUEST,AuditTrail.requestId());
+        if (AuditTrail.executionId() != null) headers.set(AuditHeaders.EXECUTION,AuditTrail.executionId());
         String authorization = DELEGATED_AUTHORIZATION.get();
         if (authorization == null) {
             authorization = currentAuthorization();

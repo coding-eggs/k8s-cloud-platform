@@ -1,26 +1,20 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.security.ServicePortPolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.ServiceDTO;
 import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.operations.NamespacedOperations;
-import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.Service;
-import io.fabric8.kubernetes.api.model.ServicePort;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.dsl.base.PatchContext;
-import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /**
  * corev1 Service 操作（模式同 CoreV1ConfigMapOperations）
@@ -90,79 +84,40 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         if (checkExist(namespace, name)) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
         }
-        Service in = converter.convert(service);
-
-        Service created = client.services()
-                .inNamespace(namespace)
-                .resource(in)
-                .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
-        return converter.revert(created);
+        ServicePortPolicy.validate(service, null, false);
+        return converter.revert(client.services().inNamespace(namespace)
+                .resource(converter.convert(service)).create());
     }
 
     @Override
     public ServiceDTO update(ServiceDTO service) {
-        String namespace = service.getNamespace();
-        String name = service.getName();
-        if (!checkExist(namespace, name)) {
-            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
-        }
-        Service in = converter.convert(service);
-        replaceStalePortsIfAny(namespace, name, in.getSpec() == null ? null : in.getSpec().getPorts());
-        Service updated = client.services()
-                .inNamespace(namespace)
-                .resource(in)
-                .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
-        return converter.revert(updated);
+        var services = client.services().inNamespace(service.getNamespace());
+        Service live = services.withName(service.getName()).get();
+        if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        ServicePortPolicy.validate(service, converter.revert(live), false);
+        Service next = prepareUpdate(live, converter.convert(service));
+        return converter.revert(services.resource(next)
+                .lockResourceVersion(live.getMetadata().getResourceVersion()).update());
     }
 
-    /**
-     * {@code spec.ports} 在 apiserver 里是按 {@code port} 合并的 map list
-     * （{@code x-kubernetes-list-type: map, listMapKeys: [port]}）。SSA 的「省略即删除」
-     * <b>只对本 manager 拥有的条目生效</b> —— 别的 manager 写下的条目不会被删掉。
-     *
-     * <p>而本平台的 {@link #create} 走的是普通 POST（fabric8 的 {@code create()} 不会在 URL 上带
-     * {@code fieldManager}，见 {@code OperationSupport.handleCreate}），manager 落成
-     * {@code fabric8-kubernetes-client}；Helm / kubectl 建的 Service 同理。于是把端口的
-     * {@code port} 改号时，旧条目留在原地、新条目被加上，同一个 Service 出现两条同 nodePort、
-     * 同名的端口，apiserver 报 {@code duplicate nodePort: {TCP 25358}} 或
-     * {@code spec.ports[1].name: Duplicate value: "redis"}（2026-10-31 / 11-01 实测）。
-     *
-     * <p><b>不能靠「先按线上值 apply 一次把条目收归自己」</b>——试过了，无效：SSA 的 force 只在
-     * <b>值冲突</b>时才转移归属；apply 的值和线上完全一样时对方仍然拥有该条目，条目就不会被后续
-     * apply 删掉（本集群实测 managedFields 里 {@code fabric8-kubernetes-client} 依旧持有
-     * {@code k:{"port":3306}}）。
-     *
-     * <p>所以改用 JSON merge patch：<b>merge patch 对数组是原子替换</b>，不看 field manager，
-     * 一次就把 ports 换成期望的那几条。只替换 {@code spec.ports}，spec 里其它字段（含本 DTO 没建模的）
-     * 与 metadata 原样保留。只在确实存在陈旧条目时才多打这一次，日常编辑没有额外开销。
-     */
-    private void replaceStalePortsIfAny(String namespace, String name, List<ServicePort> desired) {
-        if (desired == null || desired.isEmpty()) {
-            return; // ExternalName 等无端口场景：不碰线上端口
+    /** 一次提交类型、外部 IP 和完整端口列表，避免预先删除旧端口后再因校验失败中断。 */
+    static Service prepareUpdate(Service live, Service desired) {
+        var spec = desired.getSpec();
+        var old = live.getSpec();
+        if (!"ExternalName".equals(spec.getType()) && !"ExternalName".equals(old.getType())) {
+            if (!StringUtils.hasText(spec.getClusterIP())) spec.setClusterIP(old.getClusterIP());
+            if (spec.getClusterIPs() == null || spec.getClusterIPs().isEmpty()) spec.setClusterIPs(old.getClusterIPs());
+            if (spec.getIpFamilies() == null || spec.getIpFamilies().isEmpty()) spec.setIpFamilies(old.getIpFamilies());
+            if (spec.getIpFamilyPolicy() == null) spec.setIpFamilyPolicy(old.getIpFamilyPolicy());
         }
-        Service live = client.services().inNamespace(namespace).withName(name).get();
-        if (live == null || live.getSpec() == null) {
-            return;
+        if ("LoadBalancer".equals(spec.getType()) && "LoadBalancer".equals(old.getType())) {
+            spec.setLoadBalancerIP(old.getLoadBalancerIP());
         }
-        List<ServicePort> livePorts = live.getSpec().getPorts();
-        if (livePorts == null || livePorts.isEmpty() || !hasStalePorts(livePorts, desired)) {
-            return;
-        }
-        Map<String, Object> patch = Map.of("spec", Map.of("ports", desired));
-        client.services().inNamespace(namespace).withName(name)
-                .patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
-    }
-
-    /**
-     * 线上端口里是否存在本次不再提交的条目。map list 的合并键是 {@code port} 本身
-     * （不含协议），所以按端口号比。
-     */
-    static boolean hasStalePorts(List<ServicePort> live, List<ServicePort> desired) {
-        Set<Integer> wanted = new HashSet<>();
-        if (desired != null) {
-            desired.forEach(p -> wanted.add(p.getPort()));
-        }
-        return live.stream().anyMatch(p -> !wanted.contains(p.getPort()));
+        var labels = desired.getMetadata().getLabels();
+        desired.setMetadata(live.getMetadata());
+        desired.getMetadata().setManagedFields(null);
+        desired.getMetadata().setLabels(labels);
+        return desired;
     }
 
     public boolean checkExist(String namespace, String name) {

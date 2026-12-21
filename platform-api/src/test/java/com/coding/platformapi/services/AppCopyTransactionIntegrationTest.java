@@ -42,6 +42,7 @@ class AppCopyTransactionIntegrationTest {
         db = new JdbcTemplate(ds);
         db.execute("""
                 CREATE TABLE platform_application (
+                  allocation_id VARCHAR, namespace_uid VARCHAR,
                   id VARCHAR PRIMARY KEY, tenant_id VARCHAR, cluster_id VARCHAR, namespace VARCHAR,
                   name VARCHAR, slug VARCHAR, display_name VARCHAR, description VARCHAR, status VARCHAR,
                   live_release_no INT DEFAULT 0, settings_json TEXT, settings_version INT DEFAULT 0,
@@ -70,14 +71,14 @@ class AppCopyTransactionIntegrationTest {
         db.execute("CREATE TABLE k8s_cluster(cluster_id VARCHAR PRIMARY KEY, enabled INT, deleted_at TIMESTAMP)");
         db.execute("""
                 CREATE TABLE platform_tenant_namespace(id VARCHAR PRIMARY KEY, tenant_id VARCHAR, cluster_id VARCHAR,
-                   namespace VARCHAR, lifecycle VARCHAR, expires_at BIGINT)
+                   namespace VARCHAR, lifecycle VARCHAR, expires_at BIGINT, namespace_uid VARCHAR)
                 """);
         db.execute("INSERT INTO platform_tenant VALUES ('tenant',1,NULL)");
-        db.execute("INSERT INTO k8s_cluster VALUES ('b',1,NULL)");
-        db.execute("INSERT INTO platform_tenant_namespace VALUES ('allocation','tenant','b','prod','ACTIVE',NULL)");
+        db.execute("INSERT INTO k8s_cluster VALUES ('a',1,NULL), ('b',1,NULL)");
+        db.execute("INSERT INTO platform_tenant_namespace VALUES ('allocation','tenant','b','prod','ACTIVE',NULL,'ns-uid')");
         db.execute("""
-                INSERT INTO platform_application(id,tenant_id,cluster_id,namespace,name,slug,status,live_release_no)
-                VALUES ('test-app','tenant','a','test','orders','orders','READY',7)
+                INSERT INTO platform_application(id,tenant_id,cluster_id,namespace,allocation_id,namespace_uid,name,slug,status,live_release_no)
+                VALUES ('test-app','tenant','a','test','source','source-uid','orders','orders','READY',7)
                 """);
         db.update("INSERT INTO platform_app_release(app_id,release_no,type,status,snapshot_json) VALUES ('test-app',7,'NORMAL','DEPLOYED',?)", """
                 {"services":{"api":{"imageRepo":"repo/api","imageTag":"%s","replicas":3}},
@@ -87,13 +88,15 @@ class AppCopyTransactionIntegrationTest {
                 INSERT INTO platform_app_service(app_id,service_key,desired_json)
                 VALUES ('test-app','api','{"imageRepo":"repo/api","imageTag":"draft-v2"}')
                 """);
+        db.execute("INSERT INTO platform_tenant_namespace VALUES ('source','tenant','a','test','ACTIVE',NULL,'source-uid')");
         var config = new Configuration();
         config.setMapUnderscoreToCamelCase(true);
         config.addMapper(PlatformAppCopyMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
-        factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
+        factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
+                new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppReleaseMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppServiceMapper.xml"));
         var session = new SqlSessionTemplate(factory.getObject());
@@ -101,7 +104,7 @@ class AppCopyTransactionIntegrationTest {
         var services = session.getMapper(PlatformAppServiceMapper.class);
         var copies = session.getMapper(PlatformAppCopyMapper.class);
         var bindings = new AppCopyBindings(copies, apps, services, mock(PlatformAppDependencyMapper.class),
-                mock(PlatformMiddlewareInstanceMapper.class), mock(AppHostPathGuard.class));
+                mock(PlatformMiddlewareInstanceMapper.class), mock(AppVolumeGuard.class));
         var impl = new AppCopyService(apps, session.getMapper(PlatformAppReleaseMapper.class), services, copies, bindings,
                 mock(AppControlPlaneGuard.class));
         var transactions = new TransactionInterceptor();
@@ -129,6 +132,8 @@ class AppCopyTransactionIntegrationTest {
         assertThat(db.queryForObject("SELECT count(*) FROM platform_application WHERE cluster_id='b' AND status='DRAFT' AND live_release_no=0", Integer.class)).isOne();
         String desired = db.queryForObject("SELECT desired_json FROM platform_app_service WHERE app_id=?", String.class, target);
         assertThat(AppSnapshot.parseMap(desired)).containsEntry("imageTag", LIVE_TAG).containsEntry("replicas", 3);
+        assertThat(db.queryForObject("SELECT allocation_id FROM platform_application WHERE id=?", String.class, target)).isEqualTo("allocation");
+        assertThat(db.queryForObject("SELECT namespace_uid FROM platform_application WHERE id=?", String.class, target)).isEqualTo("ns-uid");
         String settings = db.queryForObject("SELECT settings_json FROM platform_application WHERE id=?", String.class, target);
         assertThat(AppSnapshot.parseMap(settings)).containsEntry("tracing", true);
         assertThat(db.queryForObject("SELECT count(*) FROM platform_app_release WHERE app_id=?", Integer.class, target)).isZero();
@@ -137,8 +142,8 @@ class AppCopyTransactionIntegrationTest {
     @Test
     void copiesFromTwoSourcesCannotReserveTheSameWorkloadConcurrently() throws Exception {
         db.execute("""
-                INSERT INTO platform_application(id,tenant_id,cluster_id,namespace,name,slug,status,live_release_no)
-                VALUES ('second-source','tenant','a','test','other','other','READY',1)
+                INSERT INTO platform_application(id,tenant_id,cluster_id,namespace,allocation_id,namespace_uid,name,slug,status,live_release_no)
+                VALUES ('second-source','tenant','a','test','source','source-uid','other','other','READY',1)
                 """);
         db.update("INSERT INTO platform_app_release(app_id,release_no,type,status,snapshot_json) VALUES ('second-source',1,'NORMAL','DEPLOYED',?)", """
                 {"services":{"prod-api":{"imageRepo":"repo/other","imageTag":"v1"}}}

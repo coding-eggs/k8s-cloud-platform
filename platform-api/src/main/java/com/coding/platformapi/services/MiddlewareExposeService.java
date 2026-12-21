@@ -39,18 +39,20 @@ public class MiddlewareExposeService {
     static final String NONE = "NONE";
 
     private final PlatformMiddlewareInstanceMapper instances;
+    private final MiddlewareOwnership ownership;
     private final PlatformMiddlewareExposeMapper rows;
     private final IngressPortService ports;
     private final IngressListenerSync listeners;
-    private final AppNodePortAllocator nodePorts;
+    private final NodePortAllocator nodePorts;
     private final K8sMiddlewareClient client;
     private final K8sAppClient appClient;
     private final ComponentFeatureGuard guard;
 
     public MiddlewareExposeService(PlatformMiddlewareInstanceMapper instances, PlatformMiddlewareExposeMapper rows,
                                    IngressPortService ports, IngressListenerSync listeners,
-                                   AppNodePortAllocator nodePorts, K8sMiddlewareClient client,
-                                   K8sAppClient appClient, ComponentFeatureGuard guard) {
+                                   NodePortAllocator nodePorts, K8sMiddlewareClient client,
+                                   K8sAppClient appClient, ComponentFeatureGuard guard, MiddlewareOwnership ownership) {
+        this.ownership = ownership;
         this.instances = instances;
         this.rows = rows;
         this.ports = ports;
@@ -270,13 +272,15 @@ public class MiddlewareExposeService {
     }
 
     private PlatformMiddlewareInstance require(String instanceId, String tenantId) {
-        PlatformMiddlewareInstance instance = instanceId == null ? null : instances.selectByPrimaryKey(instanceId);
+        PlatformMiddlewareInstance instance = instanceId == null ? null : tenantId == null
+                ? instances.selectByPrimaryKey(instanceId) : instances.selectAccessibleById(instanceId, tenantId);
         if (instance == null || instance.getDeletedAt() != null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
         if (tenantId != null && !tenantId.equals(instance.getTenantId())) {
             throw error("无权操作该实例");
         }
+        ownership.check(instance);
         return instance;
     }
 

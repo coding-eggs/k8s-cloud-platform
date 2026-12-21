@@ -1,8 +1,12 @@
 package com.coding.k8sserver.app;
 
+import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.data.mapper.system.PlatformAppDependencyMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.Secret;
@@ -22,24 +26,57 @@ import java.util.Set;
  * <p>为什么需要复制：K8s 的 {@code secretKeyRef} 不能跨命名空间，而实例可能建在租户的另一个
  * 命名空间里。复制由 platform-api 在发布 / 初始化前触发（它知道依赖名，决定副本名）。
  *
- * <p>只做事实与边界：读来源、落一份带平台标签的副本、清掉本应用不再需要的副本。副本名、命名与
- * 归属标签的约定都在 platform-api 一侧，这里不重复推算。
+ * 仅允许读取本应用已关联的同租户实例凭据。写入和清理使用应用租户身份。
  */
 @Slf4j
 @Service
+@lombok.RequiredArgsConstructor
 public class AppDependencySecretService {
 
-    /** 副本的归属标签：清理只认这一组，用户自建的 Secret 不会被删，也不会被覆盖。 */
     static final String MANAGED_BY_LABEL = "platform.coding/managed-by";
     static final String MANAGED_BY_VALUE = "app-dependency-secret";
     static final String APP_ID_LABEL = "platform.coding/app-id";
-    /** 记来源，排查时能看出这份副本是哪个 ns / Secret 抄来的。 */
     static final String SOURCE_ANNOTATION = "platform.coding/dependency-source";
 
     private final KubernetesClientFactory clients;
+    private final PlatformAppDependencyMapper dependencies;
+    private final PlatformMiddlewareInstanceMapper instances;
+    private final PlatformTenantMapper tenants;
+    private final tools.jackson.databind.json.JsonMapper json;
+    private final BusinessCredentials credentials;
 
-    public AppDependencySecretService(KubernetesClientFactory clients) {
-        this.clients = clients;
+    private Set<String> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
+        Set<String> approved = new LinkedHashSet<>();
+        if (copies.isEmpty()) return approved;
+        var registered = dependencies.selectByApp(req.getAppId());
+        String tenant = req.getContext().tenantId();
+        for (var copy : copies) {
+            var dep = registered.stream().filter(d -> "MIDDLEWARE".equals(d.getType())
+                    && d.getDepKey().equals(copy.getDependencyKey()) && !isBlank(d.getInstanceId()))
+                    .findFirst().orElseThrow(AppDependencySecretService::invalidSource);
+            var instance = instances.selectByPrimaryKey(dep.getInstanceId());
+            if (instance == null || instance.getDeletedAt() != null || !tenant.equals(instance.getTenantId())
+                    || !req.getClusterId().equals(instance.getClusterId()) || isBlank(instance.getNamespace())
+                    || !instance.getNamespace().equals(copy.getSourceNamespace())
+                    || req.getNamespace().equals(copy.getSourceNamespace())
+                    || !tenants.hasNamespaceAccess(tenant, req.getClusterId(), instance.getNamespace())) {
+                throw invalidSource();
+            }
+            boolean auth = "milvus".equals(instance.getCode()) && !isBlank(instance.getSpecJson())
+                    && json.readTree(instance.getSpecJson()).path("authEnabled").asBoolean(false);
+            String expected = AppDependencySecretRequestDTO.credentialName(instance.getCode(), instance.getName(), auth);
+            if (expected == null || !expected.equals(copy.getSourceName())
+                    || !AppDependencySecretRequestDTO.mirrorSecretName(req.getAppId(), dep.getDepKey(), expected)
+                            .equals(copy.getTargetName())) throw invalidSource();
+            if (BusinessCredentials.businessAccount(instance.getCode())) approved.add(copy.getTargetName());
+            else if (copy.isRequired()) throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
+                    "不能同步中间件管理凭据，请为应用提供独立业务账号");
+        }
+        return approved;
+    }
+
+    private static CloudPlatformException invalidSource() {
+        return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "依赖实例或凭据来源与应用登记不符");
     }
 
     public void sync(AppDependencySecretRequestDTO req) {
@@ -48,7 +85,9 @@ public class AppDependencySecretService {
         }
         List<AppDependencySecretRequestDTO.Copy> copies = req.getCopies() == null
                 ? List.of() : req.getCopies();
-        KubernetesClient client = clients.getAdminClient(req.getClusterId());
+        var approved = verifySources(req, copies);
+        var scope = credentials.scope(req.getClusterId(), req.getContext());
+        KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         Set<String> wanted = new LinkedHashSet<>();
         for (AppDependencySecretRequestDTO.Copy copy : copies) {
             if (isBlank(copy.getSourceNamespace()) || isBlank(copy.getSourceName())
@@ -56,15 +95,19 @@ public class AppDependencySecretService {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "依赖 Secret 同步参数不完整");
             }
             wanted.add(copy.getTargetName());
-            copyOne(client, req.getNamespace(), req.getAppId(), copy);
+            // 旧副本可能仍由运行中的 Pod 使用。禁止新引用和同步，不在无关发布中顺带删除。
+            if (!approved.contains(copy.getTargetName())) continue;
+            log.info("同步应用依赖凭据 app={} cluster={} tenant={} from={} to={}", req.getAppId(),
+                    req.getClusterId(), req.getContext().tenantId(), copy.getSourceNamespace(), req.getNamespace());
+            copyOne(clients.getAdminClient(req.getClusterId()), client, req.getNamespace(), req.getAppId(), copy, scope);
         }
         prune(client, req.getNamespace(), req.getAppId(), wanted);
     }
 
-    private void copyOne(KubernetesClient client, String namespace, String appId,
-                         AppDependencySecretRequestDTO.Copy copy) {
+    private void copyOne(KubernetesClient reader, KubernetesClient client, String namespace, String appId,
+                         AppDependencySecretRequestDTO.Copy copy, BusinessCredentials.Scope scope) {
         String source = copy.getSourceNamespace() + "/" + copy.getSourceName();
-        Secret from = client.secrets().inNamespace(copy.getSourceNamespace())
+        Secret from = reader.secrets().inNamespace(copy.getSourceNamespace())
                 .withName(copy.getSourceName()).get();
         if (from == null) {
             if (copy.isRequired()) {
@@ -75,6 +118,7 @@ public class AppDependencySecretService {
             log.warn("依赖凭据 Secret 还不存在，跳过副本 {} ← {}", copy.getTargetName(), source);
             return;
         }
+        scope.requireSource(from, copy.getSourceNamespace(), copy.getSourceName(), copy.getTargetName());
         Secret existing = client.secrets().inNamespace(namespace).withName(copy.getTargetName()).get();
         if (existing != null && !ours(existing, appId)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

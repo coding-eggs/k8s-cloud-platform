@@ -16,6 +16,8 @@ public interface PlatformMiddlewareInstanceMapper {
 
     PlatformMiddlewareInstance selectByPrimaryKey(@Param("id") String id);
 
+    PlatformMiddlewareInstance selectAccessibleById(@Param("id") String id, @Param("tenantId") String tenantId);
+
     /** code 为空 = 该集群全部 */
     /** 应用画布建的实例：按「应用 + 节点」找最近一条（重试时旧失败行已软删） */
     PlatformMiddlewareInstance selectLatestByAppNode(@Param("appId") String appId,

@@ -8,6 +8,7 @@ import java.util.List;
 @Data
 public class AppStatusRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private List<AppObjectRefDTO> objects;

@@ -19,6 +19,12 @@
     id, app_id, revision, api_version, kind, `namespace`, `name`, node_key, object_uid, created_at
   </sql>
 
+  <update id="bindUid">
+    update platform_application_resource set object_uid=#{uid}
+     where app_id=#{appId} and revision=#{revision} and kind=#{kind}
+       and namespace=#{namespace} and name=#{name} and (object_uid is null or object_uid=#{uid})
+  </update>
+
   <insert id="batchInsert">
     insert into platform_application_resource
       (app_id, revision, api_version, kind, `namespace`, `name`, node_key, object_uid, created_at)

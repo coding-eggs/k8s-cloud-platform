@@ -18,6 +18,7 @@ import java.util.Set;
  * 只看到整旧或整新快照，不会新旧混合；AntPathMatcher 线程安全，无需加锁。
  */
 public final class PermissionRegistry {
+    public static final String RELOAD_CHANNEL = "platform:rbac:api-rules:reload";
 
     /** 一条规则：所属服务 + HTTP 方法 + Ant 风格路径 + 权限 code。 */
     public record Rule(String service, String method, String pattern, String code) {

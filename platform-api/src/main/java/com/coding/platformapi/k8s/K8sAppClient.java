@@ -34,9 +34,9 @@ public class K8sAppClient {
                 gateway.responseType(AppRenderResultDTO.class));
     }
 
-    public void apply(AppApplyRequestDTO body) {
-        gateway.exchange(HttpMethod.POST, "/application/apply", Map.of(), body,
-                gateway.responseType(Void.class));
+    public List<com.coding.common.models.app.AppObjectRefDTO> apply(AppApplyRequestDTO body) {
+        return gateway.exchange(HttpMethod.POST, "/application/apply", Map.of(), body,
+                gateway.listResponseType(com.coding.common.models.app.AppObjectRefDTO.class));
     }
 
     public Integer prune(AppPruneRequestDTO body) {
@@ -81,7 +81,7 @@ public class K8sAppClient {
         List<com.coding.common.models.app.NodePortUseDTO> out = gateway.exchange(HttpMethod.GET,
                 "/application/node-ports", Map.of("clusterId", clusterId), null,
                 gateway.listResponseType(com.coding.common.models.app.NodePortUseDTO.class));
-        return out == null ? List.of() : out;
+        return java.util.Objects.requireNonNull(out, "未返回 NodePort 占用情况");
     }
 
     /** 下发/删除命名空间的应用端口池 ListenerSet；ListenerSet CRD 缺失返回 false。 */

@@ -24,7 +24,7 @@
 |---|---|---|---|
 | 1 | `platform-otel-operator` | `opentelemetry-operator-system` | 第一遍：CRD + operator |
 | 2 | `platform-tempo` | `monitor` | Tempo（S3/MinIO） |
-| 3 | `platform-otel-operator` | `opentelemetry-operator-system` | 第二遍：`extraObjects` 下发 Instrumentation + gateway + sidecar |
+| 3 | `platform-otel-operator` | `opentelemetry-operator-system` | 第二遍下发 Instrumentation、gateway、sidecar 和网关读取元数据的 ClusterRole 及绑定 |
 
 ### BUSINESS
 
@@ -166,7 +166,10 @@ logstash_format: { enabled: true, prefix_separator: "-", date_format: "%Y.%m.%d"
   "no pipeline" 错误）。应用指标统一由 Prometheus + ServiceMonitor 采集；
 - sidecar：文件日志用，只有工作负载显式开启时注入；卷 `platform-otel-logs`（emptyDir）；
   采哪个文件由 Pod 注解 `platform.coding/otel-log-file` 经 downward API 注入 `OTEL_FILELOG_INCLUDE`；
-  sidecar 不跑 k8sattributes（Pod SA 权限不够），由 gateway 按 Pod IP 补齐。
+  sidecar 通过 Downward API 携带 Pod UID。网关先清除业务自报的空间名称、分配 ID 和 Pod IP，
+  再按连接来源与 Pod UID 同时匹配 Pod，从 Namespace 的 platform.ackcp.cloud/allocation-id 读取归属。
+  业务 Pod 的 SA 无需读取集群元数据。经过代理、丢失源地址或缺少 UID 时，租户无法查询这些数据。
+  组件升级后应检查已注入的应用是否携带 k8s.pod.uid，必要时滚动更新。
 
 ### 6.4 安装后平台做的动作
 

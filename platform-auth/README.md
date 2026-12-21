@@ -179,15 +179,15 @@ SPA 侧逻辑已落地在 `platform-web/src/auth/oauth.ts`：`renewAccessToken()
 | 字段 | 含义 | 谁在用 |
 |------|------|--------|
 | `username` / `displayName` / `email` / `status` | 用户基本信息 | 前端展示、`/user/me` |
-| `platformRoles` | **平台域角色 code 列表**（如 `admin`）。签发期按 `platform_role.scope='PLATFORM'` 过滤，**租户成员恒为空** | `platform-api` / `k8s-server` 据此判定"平台侧身份"（`PLATFORM_SCOPE`） |
+| `platformRoles` | 签发时的平台角色，进入租户后为空 | 各服务按当前账号与视图复核权限，不使用令牌中的历史角色授权 |
 | `tenantInfo` | **租户上下文**（仅 session-renewal 携带 `tenant_id` 时非 null，其它 grant 恒为 null） | 决定走租户模式还是管理员代管模式 |
-| `permissions` | **当前上下文的权限点 code 闭包** = 平台族角色权限 ∪（有租户上下文时）该租户内角色权限 | `platform-api` 的表驱动授权按 code 匹配 authority |
+| `permissions` | 兼容旧令牌的可选字段 | 实际权限取自当前授权，前端通过 `/user/me` 获取 |
 
 查库逻辑集中在 `TokenExtrasService`（平台角色 code / 租户成员资格校验 / 权限闭包），避免把多个 mapper 塞进 customizer。
 
 > **`token_exchange` 的平台侧定制已退役**：曾经对 `token_exchange` grant 额外从请求参数取 `tenant_id` 并注入租户 claim，该逻辑已随"租户上下文只由 session-renewal 表达"的收敛而移除。当前租户上下文的**唯一来源**是 session-renewal grant 的 `tenant_id` 参数；`token_exchange` 若仍被客户端注册，走的是 SAS 默认行为、不带平台租户语义。
 
-> **权限闭包是"签发时刻"的快照**：改角色/权限后，**已签发的 token 不会自动更新** —— 要么等 token 过期，要么靠 session-renewal 重签（这也是"access_token TTL 要设小"的另一条理由）。
+> 持有平台角色的用户可直接切入任意启用租户。已是成员时使用该租户角色，非成员仅使用平台角色明确授予的租户业务权限。两者都不能从租户视图调用平台专用接口。
 
 ---
 

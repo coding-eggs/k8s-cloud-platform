@@ -89,7 +89,9 @@ class ExpansionUsageTest {
         });
         server.start();
         try {
-            var client = new ThanosQueryClient("http://127.0.0.1:" + server.getAddress().getPort());
+            var scope = org.mockito.Mockito.mock(TenantMetricScope.class);
+            org.mockito.Mockito.when(scope.restrict(org.mockito.ArgumentMatchers.anyString())).thenAnswer(i -> i.getArgument(0));
+            var client = new ThanosQueryClient("http://127.0.0.1:" + server.getAddress().getPort(), scope);
             var rows = client.queryCompleteRange("up", 1, 2, 1, ExpansionUsage.Labels.class);
             assertTrue(form.get().contains("partial_response=false"));
             assertTrue(form.get().contains("dedup=true"));

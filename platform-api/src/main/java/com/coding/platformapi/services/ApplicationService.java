@@ -110,7 +110,9 @@ public class ApplicationService {
         row.setCreatedAt(new Date());
         row.setUpdatedAt(new Date());
         try {
-            apps.insert(row);
+            if (apps.insert(row) != 1) {
+                throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "命名空间分配已失效或尚未确认 UID");
+            }
         } catch (DuplicateKeyException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "该命名空间下已有同名应用或相同的工作负载名称前缀，请更换应用名：" + row.getName());
@@ -132,6 +134,7 @@ public class ApplicationService {
         PlatformApplication app = require(appId, tenantId);
         AppEventsRequestDTO req = new AppEventsRequestDTO();
         req.setClusterId(app.getClusterId());
+        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setLimit(limit);
@@ -202,13 +205,12 @@ public class ApplicationService {
      * 所以旧画布建的应用也能在这里删干净。
      */
     public void delete(ApplicationDeleteRequest req, String operator, String tenantId) {
-        PlatformApplication row = apps.selectById(req.getAppId());
+        PlatformApplication row = tenantId == null ? apps.selectById(req.getAppId())
+                : AppGuard.require(apps, req.getAppId(), tenantId);
         if (row == null || row.getDeletedAt() != null) {
             return;
         }
-        if (tenantId != null && !tenantId.equals(row.getTenantId())) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
-        }
+        if (tenantId == null) AppGuard.checkOwnership(apps,row,null);
         if (appExecutions.selectActiveByApp(req.getAppId()) != null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用有进行中的发布，不能删除");
         }
@@ -216,10 +218,13 @@ public class ApplicationService {
         if (!stale.isEmpty()) {
             AppPruneRequestDTO prune = new AppPruneRequestDTO();
             prune.setClusterId(row.getClusterId());
+            prune.setContext(com.coding.common.models.app.AppExecutionContext.from(row));
             prune.setObjects(stale);
             prune.setDeletePvc(false);
             client.prune(prune);
         }
+        // 执行端必须能核实未删除的应用归属。清理失败时保留台账和依赖关系以便重试。
+        appDependencies.clearMirrorSecrets(row);
         apps.softDelete(req.getAppId(), new Date());
         // 网关端口：对象已清掉，端口释放并同步命名空间 ListenerSet（失败只记日志：下次该命名空间发布会补齐）
         try {
@@ -233,21 +238,14 @@ public class ApplicationService {
         // 依赖：CREATED 实例保留并转交中间件模块（删应用不静默删数据），引用行与依赖行清掉，
         // 否则实例会被一个已删除的应用永远占着、实例页也删不掉
         appDependencies.detachForAppDelete(req.getAppId());
-        // 跨命名空间依赖的凭据副本：依赖行刚清掉，按应用标签把 mwdep-* 副本一并清干净。
-        // 失败只记日志——应用已经删了，残留的副本不影响结果，下次该命名空间上的发布也不会再用到它
-        try {
-            appDependencies.ensureMirrorSecrets(row, java.util.Set.of());
-        } catch (RuntimeException e) {
-            log.warn("删除应用 {} 后清理依赖凭据副本失败：{}", req.getAppId(), e.getMessage());
-        }
     }
 
     /** 新建应用表单的可选项：命名空间与中间件商店同源（分配表），避免两处口径不一致。 */
     public ApplicationOptionsView options(String clusterId, String tenantId) {
         ApplicationOptionsView out = new ApplicationOptionsView();
         List<PlatformTenantNamespace> rows = isBlank(clusterId)
-                ? (tenantId == null ? allocations.listAll() : allocations.listByTenant(tenantId))
-                : allocations.listByCluster(clusterId);
+                ? (tenantId == null ? allocations.listAllActive() : allocations.listActiveByTenant(tenantId))
+                : allocations.listActiveByCluster(clusterId);
         Map<String, String> names = clusterNames(true);
         long now = System.currentTimeMillis();
         List<PlatformTenantNamespace> mine = rows.stream()
@@ -291,14 +289,7 @@ public class ApplicationService {
 
     /** tenantId 非空 = 租户轨，必须等于台账归属；null = 管理员轨（权限码已在上层判过）。 */
     PlatformApplication require(String appId, String tenantId) {
-        PlatformApplication row = apps.selectById(appId);
-        if (row == null || row.getDeletedAt() != null) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
-        }
-        if (tenantId != null && !tenantId.equals(row.getTenantId())) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
-        }
-        return row;
+        return AppGuard.require(apps, appId, tenantId);
     }
 
     static ApplicationView view(PlatformApplication row) {

@@ -95,6 +95,7 @@ class ApplicationServiceTest {
 
     @Test
     void createPersistsSlugAndDraftStatus() {
+        when(apps.insert(any())).thenReturn(1);
         service.create(req(), "admin", "t1");
 
         ArgumentCaptor<PlatformApplication> cap = ArgumentCaptor.forClass(PlatformApplication.class);
@@ -137,6 +138,7 @@ class ApplicationServiceTest {
     @Test
     void getHidesOtherTenantsApplications() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
 
         assertThatThrownBy(() -> service.get("app_1", "someone-else"))
                 .hasMessageContaining("不存在或已删除");
@@ -145,6 +147,7 @@ class ApplicationServiceTest {
     @Test
     void deletePrunesOwnedObjectsButKeepsData() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(resources.selectByApp("app_1")).thenReturn(List.of(
                 resource("Service", "demo-app-web"),
                 resource("PersistentVolumeClaim", "demo-app-web-data")));
@@ -163,6 +166,7 @@ class ApplicationServiceTest {
     @Test
     void deleteDetachesDependenciesAndRefusesDuringActiveRelease() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(appExecutions.selectActiveByApp("app_1"))
                 .thenReturn(new com.coding.data.models.system.PlatformAppExecution());
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
@@ -180,6 +184,7 @@ class ApplicationServiceTest {
         PlatformApplication app = row();
         app.setLiveReleaseNo(1);
         when(apps.selectById("app_1")).thenReturn(app);
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(app);
         when(resources.selectByApp("app_1")).thenReturn(List.of(resource("Deployment", "demo-app-web")));
 
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
@@ -187,8 +192,10 @@ class ApplicationServiceTest {
         service.delete(req, "admin", "t1");
 
         verify(client).prune(any());
-        verify(apps).softDelete(eq("app_1"), any());
-        verify(appDependencies).detachForAppDelete("app_1");
+        var order = org.mockito.Mockito.inOrder(appDependencies, apps);
+        order.verify(appDependencies).clearMirrorSecrets(any());
+        order.verify(apps).softDelete(eq("app_1"), any());
+        order.verify(appDependencies).detachForAppDelete("app_1");
     }
 
     private IngressPortService ports;
@@ -197,6 +204,7 @@ class ApplicationServiceTest {
     @Test
     void deleteReleasesGatewayPortsAndSyncs() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(resources.selectByApp("app_1")).thenReturn(List.of());
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
         req.setAppId("app_1");
@@ -217,6 +225,7 @@ class ApplicationServiceTest {
     void deleteReleasesGatewayPortsEvenWhenSyncFails() {
         // 应用没了，端口不能永远挂在它名下：同步失败也释放（listener 残留由下次该命名空间同步摘掉）
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(resources.selectByApp("app_1")).thenReturn(List.of());
         org.mockito.Mockito.doThrow(new RuntimeException("集群不可达"))
                 .when(listeners).syncReleasing(any(), any(), any(), any());
@@ -245,7 +254,7 @@ class ApplicationServiceTest {
 
     @Test
     void optionsWithoutClusterListEveryAllocatedClusterNamespacePairOfTheTenant() {
-        when(allocations.listByTenant("t1")).thenReturn(List.of(
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(
                 alloc("t1", "c2", "web"), alloc("t1", "c1", "movie"), alloc("t1", "c1", "api"),
                 alloc("t1", "c1", "movie"), alloc("t1", "deleted-cluster", "old")));
 
@@ -262,7 +271,7 @@ class ApplicationServiceTest {
         expired.setExpiresAt(1L);
         var stopping = alloc("t1", "c1", "stopping");
         stopping.setLifecycle("STOPPING");
-        when(allocations.listByTenant("t1")).thenReturn(List.of(expired, stopping,
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(expired, stopping,
                 alloc("t1", "c1", "usable"), alloc("t1", "c2", "disabled")));
         when(clusterService.options()).thenReturn(List.of(
                 new ClusterService.ClusterOption("c1", "one", 1, null),
@@ -275,6 +284,7 @@ class ApplicationServiceTest {
     @Test
     void eventsFillServiceKeyByObjectNamePrefixLongestFirst() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(appServices.selectByApp("app_1")).thenReturn(List.of(serviceRow("api"), serviceRow("api-v2")));
 
         AppEventDTO v2 = event("Warning", "demo-app-api-v2-5f6d-abc");
@@ -291,6 +301,7 @@ class ApplicationServiceTest {
     @Test
     void eventsCanFilterToWarningsOnly() {
         when(apps.selectById("app_1")).thenReturn(row());
+        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(appServices.selectByApp("app_1")).thenReturn(List.of(serviceRow("api")));
         when(client.events(any())).thenReturn(List.of(
                 event("Warning", "demo-app-api-1"), event("Normal", "demo-app-api-2")));

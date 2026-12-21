@@ -166,6 +166,10 @@ public class PrometheusRuleService {
             for (PrometheusRuleDTO.Rule r : g.getRules()) {
                 boolean hasAlert = StringUtils.hasText(r.getAlert());
                 boolean hasRecord = StringUtils.hasText(r.getRecord());
+                if (hasRecord && com.coding.platformapi.metrics.AllocationMetrics.reserved(r.getRecord().trim())) {
+                    throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
+                            "该指标名称已用于平台监控，请为记录规则指定其他名称");
+                }
                 if (hasAlert == hasRecord) {
                     throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
                             "组「" + g.getName() + "」里有一条规则 alert 与 record "

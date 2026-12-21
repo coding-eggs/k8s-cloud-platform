@@ -54,7 +54,7 @@ final class GpuComponent {
     static String summary(GpuOperatorPreflightDTO p) {
         long ready = p.getControllers().stream().filter(c -> Boolean.TRUE.equals(c.getReady())).count();
         return "控制器 " + p.getControllers().size() + " 个，就绪 " + ready + " 个，已发现 GPU 节点 " + count(p.getDiscoveredGpuNodes())
-                + "，已上报设备节点 " + count(p.getReportedGpuNodes())
+                + "，已上报设备节点 " + count(p.getReportedGpuNodes()) + "，在线可用节点 " + count(p.getAvailableGpuNodes())
                 + "；已观测到 Operator 驱动就绪的节点 " + p.getNodes().stream().filter(n -> n.getDriver() != null
                         && "OPERATOR".equals(n.getDriver().getObserved())).count()
                 + "；按标签跳过驱动 " + p.getNodes().stream().filter(n -> Boolean.TRUE.equals(n.getSkipDriver())).count()

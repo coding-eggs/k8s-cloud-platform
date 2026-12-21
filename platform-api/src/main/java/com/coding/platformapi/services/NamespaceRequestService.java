@@ -78,7 +78,8 @@ public class NamespaceRequestService {
         if (auth.hatTenantId() == null) throw new IllegalArgumentException("需要租户身份");
         return requests.clusterChoices();
     }
-    public record Recovery(String allocationId, String uid, String confirmation) {}
+    public record Recovery(String allocationId, String uid, String confirmation,
+                           String lifecycle, Long expiresAt) {}
 
     @Transactional
     public void submit(NamespaceRequest r) {
@@ -463,8 +464,9 @@ public class NamespaceRequestService {
     public NamespaceRecoveryPreview preview(Recovery request) {
         requireAdmin();
         var row = allocations.selectByPrimaryKey(request.allocationId());
-        if (row == null || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle()))
-            throw new IllegalArgumentException("该分配尚未进入待回收状态");
+        if (auth.hatTenantId() != null) throw new IllegalArgumentException("请切换到平台视图操作");
+        if (row == null || row.getLifecycle() == null || !Set.of("ACTIVE","EXPIRED","STOPPED","ALLOCATION_FAILED").contains(row.getLifecycle()))
+            throw new IllegalArgumentException("该分配不存在或正在处理，请刷新后重试");
         if (Set.of("default","platform-system").contains(row.getNamespace())) throw new IllegalArgumentException("系统空间受保护");
         if (allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace()).stream()
                 .anyMatch(other -> !row.getId().equals(other.getId())))
@@ -472,9 +474,26 @@ public class NamespaceRequestService {
         namespaces.assertTenantNamespaceName(row.getNamespace());
         namespaces.requireEditable(row.getClusterId(), row.getNamespace());
         var preview = lifecycle.recoveryPreview(row.getClusterId(), row.getNamespace());
-        boolean legacy = "ACTIVE".equals(row.getLifecycle()) && row.getExpiresAt() == null && row.getNamespaceUid() == null;
-        if (preview.uid() == null || preview.uid().isBlank() || (!legacy && !preview.uid().equals(row.getNamespaceUid()))) throw new IllegalArgumentException("空间 UID 已改变");
-        return preview;
+        if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank())
+            throw new IllegalArgumentException("历史分配缺少空间 UID，请先核实归属并补齐 UID");
+        if (!row.getNamespaceUid().equals(preview.uid())) throw new IllegalArgumentException("空间 UID 已改变");
+        var resources = allocations.impact(row).stream().collect(java.util.stream.Collectors.groupingBy(
+                PlatformTenantNamespaceMapper.Impact::category, java.util.LinkedHashMap::new,
+                java.util.stream.Collectors.mapping(PlatformTenantNamespaceMapper.Impact::detail, java.util.stream.Collectors.toList())));
+        return new NamespaceRecoveryPreview(preview.uid(), preview.pods(), preview.volumes(), preview.workloads(),
+                preview.endpoints(), preview.ownershipWarnings(), resources);
+    }
+
+    public void retry(Recovery request) {
+        requireAdmin();
+        if (auth.hatTenantId() != null) throw new IllegalArgumentException("请切换到平台视图操作");
+        var row = allocations.selectByPrimaryKey(request.allocationId());
+        if (row == null || row.getLifecycle() == null || !row.getLifecycle().equals(request.lifecycle())
+                || !(Set.of("STOPPING","RESTORING","DELETING").contains(row.getLifecycle())
+                     || ("ACTIVE".equals(row.getLifecycle()) && expired(row))))
+            throw new IllegalArgumentException("该任务已完成或状态变化，请刷新");
+        namespaces.assertTenantNamespaceName(row.getNamespace());
+        lifecycle.retryRecovery(row.getId(),row.getLifecycle());
     }
 
     @Transactional
@@ -494,13 +513,21 @@ public class NamespaceRequestService {
         var row = allocations.lock(request.allocationId());
         if (row == null) throw new IllegalArgumentException("分配不存在");
         var preview = preview(request);
-        if (delete && (!expired(row) || !Set.of("EXPIRED","STOPPED").contains(row.getLifecycle())))
-            throw new IllegalArgumentException("仅可删除已到期并进入回收状态的空间");
+        if (!delete && "ALLOCATION_FAILED".equals(row.getLifecycle()))
+            throw new IllegalArgumentException("分配未完成，请重试分配或确认删除");
+        if (delete) {
+            // 页面打开后可能已续期或恢复。确认只适用于当时看到的这一次分配。
+            if (!Objects.equals(request.lifecycle(), row.getLifecycle())
+                    || !Objects.equals(request.expiresAt(), row.getExpiresAt()))
+                throw new IllegalArgumentException("空间状态或有效期已变化，请刷新后重新确认删除");
+            var blockers = preview.resources().get("BLOCK");
+            if (blockers != null && !blockers.isEmpty())
+                throw new IllegalArgumentException("暂时无法删除：" + String.join("、", blockers));
+        }
         boolean manual = "ACTIVE".equals(row.getLifecycle());
         if (!preview.uid().equals(request.uid()) || ((delete || manual) && !row.getNamespace().equals(request.confirmation())))
             throw new IllegalArgumentException("请重新预览并确认空间");
         if (!delete && "STOPPED".equals(row.getLifecycle())) return;
-        if (manual && row.getNamespaceUid() == null) allocations.bindUid(row.getId(), preview.uid());
         allocations.transition(row.getId(), delete ? "DELETING" : "STOPPING", null);
     }
 }

@@ -137,20 +137,22 @@ public class PermissionService {
         return row;
     }
 
-    public void update(PermissionPointRequest req) {
+    public boolean update(PermissionPointRequest req) {
         validateFields(req);
         PlatformPermission existing = requireOwnRow(req.getId());
         PlatformPermission merged = toRow(existing.getId(), existing.getCreatedAt(), req);
         assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), existing.getId(), merged));
         writer.update(merged);
         applyToRuntime();
+        return "API".equals(existing.getDomain()) || "API".equals(merged.getDomain());
     }
 
-    public void delete(String id) {
-        requireOwnRow(id);
+    public boolean delete(String id) {
+        var existing = requireOwnRow(id);
         assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), id, null));
         writer.softDelete(id);
         applyToRuntime();
+        return "API".equals(existing.getDomain());
     }
 
     /** 显式重载（D3）：SQL 直接改库后把运行时对齐——重读 DB → 裸端点校验 → 换表。 */

@@ -1,6 +1,7 @@
 package com.coding.platformapi.k8s;
 
 import com.coding.common.models.k8s.dto.CrdDTO;
+import com.coding.common.models.k8s.dto.ClusterEnvironment;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -32,6 +33,13 @@ import java.util.Map;
 public class K8sLifecycleClient {
 
     private final K8sServerGateway gateway;
+
+    public ClusterEnvironment environment(String clusterId) {
+        var req = new AdminClusterKeyRequest();
+        req.setClusterId(clusterId);
+        return gateway.exchange(HttpMethod.POST, "/cluster/environment", null, req,
+                gateway.responseType(ClusterEnvironment.class));
+    }
 
     public List<CrdDTO> crds(CrdDTO.Query query) {
         return gateway.exchange(HttpMethod.POST, "/cluster/crds", null, query,
@@ -180,6 +188,16 @@ public class K8sLifecycleClient {
     public void checkCaMembership(String tenantId) {
         gateway.exchange(HttpMethod.POST, "/namespace/check-ca-membership", java.util.Map.of("tenantId", tenantId),
                 null, gateway.responseType(Void.class));
+    }
+
+    public void ensureAllocationLabel(String id) {
+        gateway.exchange(HttpMethod.POST, "/namespace/allocation-label", java.util.Map.of("allocationId",id),
+                null, gateway.responseType(Void.class));
+    }
+
+    public void retryRecovery(String allocationId, String lifecycle) {
+        gateway.exchange(HttpMethod.POST, "/namespace/recovery-retry", null,
+                java.util.Map.of("allocationId",allocationId,"lifecycle",lifecycle), gateway.responseType(Void.class));
     }
 
     public String namespaceUid(String clusterId, String namespace) {

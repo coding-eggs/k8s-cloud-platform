@@ -67,6 +67,7 @@ public class ComponentStatusDTO {
      * 用户可在安装表单里改；clusterId 永远由后端拼。
      */
     private String defaultAlertWebhookUrl;
+    private java.util.List<String> alertGatewayUrls;
     /**
      * **当前生效**的告警回调地址（上次成功操作的 {@code __platform} 快照）。
      * 编辑表单用它预填 —— 用户要能看到现在用的是哪个地址；无记录 → null。

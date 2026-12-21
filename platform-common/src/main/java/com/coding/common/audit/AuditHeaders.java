@@ -10,5 +10,10 @@ public final class AuditHeaders {
      */
     public static final String ORIGINAL_PATH = "X-Platform-Original-Path";
 
+    public static final String REQUEST = "X-Platform-Request-Id";
+    public static final String EXECUTION = "X-Platform-Execution-Id";
+    public static final String IDENTITY = "X-Platform-Execution-Identity";
+    public static final String TARGET = "X-Platform-Verified-Target";
+
     private AuditHeaders() {}
 }

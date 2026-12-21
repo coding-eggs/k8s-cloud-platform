@@ -68,7 +68,7 @@ class PermissionServiceTest {
         db.add(row("p1", "API", "/tenant/create", "POST", "platform:tenant:provision"));
         db.add(row("p2", "API", "/role/list", "POST", "platform:role:read"));
         registry = new PermissionRegistry(rulesOf(db)); // 模拟启动加载的表
-        svc = new PermissionService(mapper, new PermissionRowWriter(mapper), registry, handlerMapping);
+        svc = new PermissionService(mapper, new PermissionRowWriter(mapper, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class)), registry, handlerMapping);
     }
 
     // ---------- 字段校验（先于任何写入） ----------

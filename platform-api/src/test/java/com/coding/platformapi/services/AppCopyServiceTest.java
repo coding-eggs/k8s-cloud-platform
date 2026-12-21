@@ -41,11 +41,19 @@ class AppCopyServiceTest {
         source.setStatus("READY");
         source.setLiveReleaseNo(2);
         when(apps.selectByIdForUpdate("test")).thenReturn(source);
+        when(apps.selectAccessibleById("test", "tenant")).thenReturn(source);
         when(copies.lockTargetAllocation("tenant", "cluster-b", "production")).thenReturn("allocation");
         release.setStatus("DEPLOYED");
         release.setType("NORMAL");
         release.setSnapshotJson("{\"services\":{\"api\":{\"imageTag\":\"v2\"}}}");
         when(releases.selectByNo("test", 2)).thenReturn(release);
+    }
+
+    @Test
+    void copyRejectsAnExpiredSourceEvenWhenTargetIsAvailable() {
+        when(apps.selectAccessibleById("test", "tenant")).thenReturn(null);
+        assertThatThrownBy(() -> copy.create(request, "tenant", "alice")).hasMessageContaining("来源应用");
+        verifyNoInteractions(services, releases, bindings);
     }
 
     @Test
@@ -97,6 +105,7 @@ class AppCopyServiceTest {
         draft.setNamespace("production");
         draft.setName("store");
         when(apps.selectById("draft")).thenReturn(draft);
+        when(apps.selectAccessibleById("draft", "tenant")).thenReturn(draft);
         source.setLiveReleaseNo(3);
         assertThat(copy.create(request, "tenant", "alice").getId()).isEqualTo("draft");
         AppCopyRequest different = new AppCopyRequest("test", "tenant", 2, "cluster-b", "production", "other", "retry-123");

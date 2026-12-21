@@ -75,11 +75,14 @@ class PipelineAutoDeployServiceTest {
                 {"autoDeploy":{"nodeId":"push","appId":"app","serviceKey":"api"}}
                 """);
         app.setId("app");
+        app.setAllocationId("original");
+        app.setNamespaceUid("uid");
         app.setTenantId("tenant");
         app.setClusterId("c");
         app.setNamespace("ns");
         when(runs.selectById("r")).thenReturn(run);
         when(apps.selectById("app")).thenReturn(app);
+        when(apps.selectAccessibleById("app", "tenant")).thenReturn(app);
         when(credentials.endpointOnlyRef("harbor", null, "tenant"))
                 .thenReturn(new PipelineConnectionRef("harbor", "https://registry:8443/", null, null, "proj"));
         when(releases.checkAutomaticTargets(app, Map.of("api", "registry:8443/proj/api"))).thenReturn(3);
@@ -205,10 +208,21 @@ class PipelineAutoDeployServiceTest {
         SecurityContextHolder.clearContext();
         run.setStatus("SUCCEEDED");
         service.advance(run);
-        verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("FAILED"), contains("发布权限"), isNull());
+        verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("SKIPPED"), contains("发布权限"), isNull());
         verify(redis).delete(KEY);
         verify(releases, never()).createAutomatic(any(), any(), any(), any(), any());
         assertThat(auth.current()).isNull();
+    }
+
+    @Test
+    void namespaceRecreationDuringBuildSkipsRelease() {
+        service.prepare(run, target);
+        app.setNamespaceUid("replacement");
+        run.setStatus("SUCCEEDED");
+        service.advance(run);
+        verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("SKIPPED"), contains("分配已变更"), isNull());
+        verify(releases, never()).createAutomatic(any(), any(), any(), any(), any());
+        verify(redis).delete(KEY);
     }
 
     @Test
@@ -227,7 +241,7 @@ class PipelineAutoDeployServiceTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         var db = new JdbcTemplate(ds);
         db.execute("""
-                create table platform_pipeline_run (id varchar primary key, run_name varchar, status varchar,
+                create table platform_pipeline_run (namespace_retired boolean default false,id varchar primary key, run_name varchar, status varchar,
                   deploy_status varchar, deploy_execution_id bigint, deploy_message varchar, created_at timestamp)
                 """);
         db.execute("""

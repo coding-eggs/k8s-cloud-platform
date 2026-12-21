@@ -1,22 +1,4 @@
 <script setup lang="ts">
-/**
- * 顶栏「当前视图 / 租户」切换器（自管轨，spec §4.4/§4.5）：
- * 数据源 POST /user/my-tenants（登录即端点，只返回**我所属**的租户）；选择 → switchTenant 重签含租户上下文的 token。
- * - 「平台视图」= base token（tenantId null），**仅平台管理员可见**（2026-10-08 起）：非管理员没有平台视图，
- *   只在自己所属的租户之间切换（bootstrap 已保证他们进来就落在某个租户里）；
- * - status≠1 的禁用租户置灰不可选（强切服务端会 invalid_grant，前端先挡住）；
- * - 切换失败（invalid_grant=无权进入/会话失效等）→ 回落 base token 这一确定态；非管理员那一刻没有上下文，
- *   但随后的整页重载会重跑 bootstrap，把他放回第一个可用租户。
- * - **换视图（平台↔租户）一律落到该视图的默认页（/overview）**：管理员切到平台视图后平台角色持有的
- *   租户族码仍在闭包里，路由守卫不会拦「当前页不属于这个视图」，不主动走开就会停在上一视图的页面上。
- *   租户间切换通常保留当前页。应用详情和服务配置携带原租户的应用 ID，切换后回到应用列表。
- * admin 代管轨用 ContextSelector 筛选器（不碰 token），与本组件并存互不干扰；
- * 我的租户为 0 个时整组隐藏（管理员常态停在平台视图；非管理员则确实无处可去）。
- *
- * 形态：不是 el-select。这里回答的是「我现在以什么身份在看」，不是「从表单里选一个值」，
- * 所以做成 scope chip（标识方块 + 名称 + caret）+ 自定义浮层，与顶栏其余控件同一套语言。
- * 无切换余地时（非管理员且只有一个租户）退化为静态标签，不给一个点了没反应的控件。
- */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -43,11 +25,11 @@ const currentId = computed(() => perm.currentTenant?.tenantId ?? '')
 const isPlatformView = computed(() => perm.currentTenant == null)
 
 /** 有切换余地才给交互：管理员总能回平台视图；非管理员只有多于一个租户时才有意义 */
-const canSwitch = computed(() => perm.isAdmin || tenants.value.length > 1)
+const canSwitch = computed(() => perm.canSwitchToPlatform || tenants.value.length > 1)
 
 /** 非管理员在 base token 的极短瞬间（bootstrap 尚未落进租户）不谎称「平台视图」 */
 const displayName = computed(() => {
-  if (isPlatformView.value) return perm.isAdmin ? '平台视图' : '选择租户'
+  if (isPlatformView.value) return perm.canSwitchToPlatform ? '平台视图' : '选择租户'
   return perm.currentTenant?.tenantName ?? perm.currentTenant?.tenantId ?? ''
 })
 
@@ -84,7 +66,7 @@ async function onSwitch(value: string): Promise<void> {
   switching.value = true
   try {
     if (value === '') {
-      // 只有平台管理员能走到这里（浮层里该选项对非管理员不渲染）
+      // 切回平台视图是显式操作，后端重新签发凭据
       if (await switchTenant(null)) {
         // 切视图必须离开当前页：管理员切到平台视图后，平台角色持有的租户族码仍在闭包里，
         // 守卫不会认为 /pipelines 越权 —— 不主动走开就会停在一个「不属于这个视图」的页面上。
@@ -103,25 +85,15 @@ async function onSwitch(value: string): Promise<void> {
       leaveTo(`已进入租户「${target.name}」`, beforeTenant, target.id)
       return
     }
-    // 进入失败（invalid_grant=被移出/租户禁用 / 网络 / 签发与上下文不一致的竞态残余）：
-    // 统一显式 switchTenant(null) 兜回平台视图——ok=false 时切换是零写入（旧上下文仍在），
-    // ok=true 但状态对不上时拿到的 token 不可信；两种都回到「平台视图 + base token」这一确定态（spec §4.3）。
-    const fell = await switchTenant(null)
-    await perm.load()
-    const message = fell ? `无权进入租户「${target.name}」，已回落平台视图` : '切换失败，请稍后重试'
-    // 上下文实际变了（原本在租户里）→ 页面数据是旧视角，必须离开；离开租户 = 换视图 → 回总览
-    if (fell && beforeTenant !== '') {
-      leaveTo(message, beforeTenant, '', true)
-    } else {
-      ElMessage.warning(message)
-    }
+    ElMessage.warning('暂时无法进入该租户，请确认成员资格并重新选择视图')
+    await loadTenants()
   } finally {
     switching.value = false
   }
 }
 
 /**
- * 上下文变更（切换成功 / 回落）→ 整页离开：token 变了，但资源上下文 store（/context 的
+ * 上下文变更（切换成功）→ 整页离开：token 变了，但资源上下文 store（/context 的
  * 租户→集群→ns 树）与各页已加载数据仍是旧 token 视角（base/admin 全量 vs 成员限定）。
  * 整页导航是最小且正确的复位方式——守卫会 await bootstrap（O(1) 空转）后各页用新 token 重拉。
  *
@@ -179,8 +151,8 @@ onMounted(() => {
     </template>
 
     <div class="scope-menu">
-      <!-- 平台视图只属于平台管理员：非管理员没有这个选项，只能在自己所属的租户之间切换 -->
-      <template v-if="perm.isAdmin">
+      <!-- 仅持有有效平台角色的用户可切回平台视图 -->
+      <template v-if="perm.canSwitchToPlatform">
         <button
           type="button"
           class="scope-item"

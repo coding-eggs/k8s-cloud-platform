@@ -46,7 +46,13 @@ public class PlatformRouteLocatorConfig {
                         ServerWebExchangeUtils.addOriginalRequestUrl(exchange, req.getURI());
                         // 覆写（不是追加）：客户端自带的同名头不能冒充；不含 query（WS 的 access_token 在 query 里）
                         ServerHttpRequest forwarded = req.mutate().path(forward)
-                                .headers(h -> h.set(AuditHeaders.ORIGINAL_PATH, external)).build();
+                                .headers(h -> {
+                                    h.set(AuditHeaders.ORIGINAL_PATH, external);
+                                    h.set(AuditHeaders.REQUEST, java.util.UUID.randomUUID().toString());
+                                    h.remove(AuditHeaders.EXECUTION);
+                                    h.remove(AuditHeaders.IDENTITY);
+                                    h.remove(AuditHeaders.TARGET);
+                                }).build();
                         return chain.filter(exchange.mutate().request(forwarded).build());
                     }))
                     .uri(r.uri()));

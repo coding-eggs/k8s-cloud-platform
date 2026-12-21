@@ -42,7 +42,7 @@ public class InternalApiSecurityConfig {
     @Bean
     @Order(1)
     public SecurityFilterChain internalSecurityFilterChain(HttpSecurity http,
-                                                           JWKSource<SecurityContext> jwkSource,
+                                                           JWKSource<SecurityContext> jwkSource, JwtPermissionResolver permissions,
                                                            @Value("${platform.internal.jwt.audiences:}") String audiences,
                                                            @Value("${jwt.data-key:data}") String dataKey) throws Exception {
         NimbusJwtDecoder decoder = new NimbusJwtDecoder(processor(jwkSource));
@@ -60,7 +60,7 @@ public class InternalApiSecurityConfig {
                         .authenticationEntryPoint((request, response, ex) -> unauthorized(response))
                         // 只要身份（审计记 actor），不需要权限闭包
                         .jwt(j -> j.decoder(decoder).jwtAuthenticationConverter(
-                                new PlatformJwtAuthenticationConverter(dataKey, JwtPermissionResolver.noop()))));
+                                new PlatformJwtAuthenticationConverter(dataKey, permissions))));
         return http.build();
     }
 

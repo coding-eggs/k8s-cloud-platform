@@ -66,7 +66,7 @@ class AppDependencyServiceTest {
         middleware = mock(MiddlewareService.class);
         client = mock(K8sAppClient.class);
         service = new AppDependencyService(apps, services, deps, releases, executions, instances, refs,
-                middleware, client, mock(AppCopyBindings.class), Runnable::run);
+                middleware, client, mock(AppCopyBindings.class), Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -75,6 +75,7 @@ class AppDependencyServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectAccessibleById("app1", "t1")).thenReturn(app);
         when(deps.updateById(any())).thenReturn(1);
     }
 
@@ -205,7 +206,7 @@ class AppDependencyServiceTest {
 
     @Test
     void bindWritesBoundRowAndReference() {
-        when(instances.selectByPrimaryKey("mwi_9")).thenReturn(instance("mwi_9", "t1", "demo", null));
+        when(instances.selectAccessibleById("mwi_9", "t1")).thenReturn(instance("mwi_9", "t1", "demo", null));
 
         service.add(bindReq("db", "mwi_9"), "alice", "t1");
 
@@ -225,7 +226,7 @@ class AppDependencyServiceTest {
         PlatformMiddlewareInstance deleted = instance("d", "t1", "demo", null);
         deleted.setDeletedAt(new java.util.Date());
         for (PlatformMiddlewareInstance i : List.of(otherTenant, otherCluster, deleted)) {
-            when(instances.selectByPrimaryKey(i.getId())).thenReturn(i);
+            when(instances.selectAccessibleById(i.getId(), "t1")).thenReturn(i);
             assertThatThrownBy(() -> service.add(bindReq("db", i.getId()), "alice", "t1"))
                     .as(i.getId()).isInstanceOf(CloudPlatformException.class);
         }
@@ -233,9 +234,18 @@ class AppDependencyServiceTest {
     }
 
     @Test
+    void bindRefusesAnInstanceOutsideTheActiveAllocation() {
+        when(instances.selectByPrimaryKey("old")).thenReturn(instance("old", "t1", "expired", null));
+        assertThatThrownBy(() -> service.add(bindReq("db", "old"), "alice", "t1"))
+                .isInstanceOf(CloudPlatformException.class);
+        verify(instances).selectAccessibleById("old", "t1");
+        verify(deps, never()).insert(any());
+    }
+
+    @Test
     void bindCrossNamespaceIsAllowed() {
         // 实例建在租户的另一个命名空间：凭据 Secret 由平台复制过去，绑定本身不再拦
-        when(instances.selectByPrimaryKey("mwi_9")).thenReturn(instance("mwi_9", "t1", "middleware", null));
+        when(instances.selectAccessibleById("mwi_9", "t1")).thenReturn(instance("mwi_9", "t1", "middleware", null));
 
         service.add(bindReq("db", "mwi_9"), "alice", "t1");
 
@@ -251,7 +261,7 @@ class AppDependencyServiceTest {
         existing.setDepKey("db0");
         existing.setInstanceId("mwi_9");
         when(deps.selectByApp("app1")).thenReturn(List.of(existing));
-        when(instances.selectByPrimaryKey("mwi_9")).thenReturn(instance("mwi_9", "t1", "demo", null));
+        when(instances.selectAccessibleById("mwi_9", "t1")).thenReturn(instance("mwi_9", "t1", "demo", null));
 
         assertThatThrownBy(() -> service.add(bindReq("db", "mwi_9"), "alice", "t1"))
                 .hasMessageContaining("db0");
@@ -896,7 +906,7 @@ class AppDependencyServiceTest {
 
     @Test
     void addedBoundDependencyReportsItsRealStatusNotCreating() {
-        when(instances.selectByPrimaryKey("mwi_9")).thenReturn(instance("mwi_9", "t1", "demo", null));
+        when(instances.selectAccessibleById("mwi_9", "t1")).thenReturn(instance("mwi_9", "t1", "demo", null));
         when(middleware.statusOf("mwi_9")).thenReturn("READY");
 
         assertThat(service.add(bindReq("db", "mwi_9"), "alice", "t1").status()).isEqualTo("READY");
@@ -906,6 +916,7 @@ class AppDependencyServiceTest {
     void dependencyRowCarriesMiddlewareCodeAndExternalHasNone() {
         PlatformMiddlewareInstance redis = instance("mwi_9", "t1", "demo", null);
         redis.setCode("redis");
+        when(instances.selectAccessibleById("mwi_9", "t1")).thenReturn(redis);
         when(instances.selectByPrimaryKey("mwi_9")).thenReturn(redis);
         when(middleware.statusOf("mwi_9")).thenReturn("READY");
 
@@ -989,7 +1000,7 @@ class AppDependencyServiceTest {
         AppDependencyService busy = new AppDependencyService(apps, services, deps, releases, executions, instances,
                 refs, middleware, client, mock(AppCopyBindings.class), r -> {
                     throw new java.util.concurrent.RejectedExecutionException("full");
-                });
+                }, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
 
         assertThatThrownBy(() -> busy.init(initReq(null), "alice", "t1")).hasMessageContaining("过多");
         var queued = ArgumentCaptor.forClass(String.class);
@@ -1002,7 +1013,7 @@ class AppDependencyServiceTest {
     void ownedPoolIsShutDownOnClose() {
         java.util.concurrent.ExecutorService pool = mock(java.util.concurrent.ExecutorService.class);
         new AppDependencyService(apps, services, deps, releases, executions, instances, refs, middleware, client, mock(AppCopyBindings.class),
-                pool).shutdown();
+                pool, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class)).shutdown();
         verify(pool).shutdownNow();
     }
 }

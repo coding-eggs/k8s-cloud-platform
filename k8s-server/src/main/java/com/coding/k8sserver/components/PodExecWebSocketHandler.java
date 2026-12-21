@@ -1,9 +1,14 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.audit.AuditAction;
+import com.coding.common.audit.AuditHeaders;
+import com.coding.common.audit.AuditTrail;
+import com.coding.data.models.system.PlatformAuditLog;
+import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.k8score.factory.KubernetesClientFactory;
-import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
+import com.coding.common.components.permission.PodTerminalRoute;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import jakarta.annotation.PreDestroy;
@@ -29,10 +34,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Pod exec 终端 WebSocket（/ws/pod/exec）。
- * <p>
- * 握手经既有 JWT 安全链（authenticated，token 可走 query access_token）；连接建立后经
- * {@link ResourceAccessResolver} 做双模身份解析 + 分配表边界校验（租户 token→tenant client，admin→admin client）。
+ * Pod exec 终端 WebSocket。中继通过 Authorization 请求头传递用户 JWT。
+ * 由注册的路径决定租户或集群身份，禁止按查询参数提升权限。
  * 文本帧 JSON 协议：
  * <ul>
  *   <li>C→S: {"type":"input","data":"..."} / {"type":"resize","cols":N,"rows":M}</li>
@@ -43,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@code BoundaryAuthorizationManager}，而它的 handler 是
  * {@code WebSocketHttpRequestHandler}（包装本对象）——该管理器会拆包后读本声明。
  * 不声明则握手被 403（fail-closed）。边界本身仍在 handler 内做（见
- * {@link ResourceAccessResolver#resolveNamespacedAccess} 的显式身份重载）。
+ * {@link ResourceAccessResolver#requireTenantScope} 和集群管理员检查）。
  */
 @Slf4j
 @Component
@@ -57,6 +60,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     private final KubernetesClientFactory clientFactory;
     private final ResourceAccessResolver accessResolver;
     private final JsonMapper jsonMapper;
+    private final PlatformAuditLogMapper audits;
 
     private record ExecState(ExecWatch watch, StdinStream stdin, AtomicBoolean closed, WebSocketSession session,
                              String tenantId, String clusterId, String namespace) {
@@ -72,6 +76,26 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        var row = new PlatformAuditLog();
+        row.setOccurredAt(new java.util.Date());
+        row.setResult("FAILED");
+        row.setAction(AuditAction.TERMINAL_CONNECT);
+        row.setActorUsername("unknown");
+        var auth = (Authentication) session.getAttributes().get(ATTR_AUTH);
+        var route = (PodTerminalRoute) session.getAttributes().get("terminalRoute");
+        if (auth != null) row.setActorUsername(auth.getName());
+        try (var ignored = AuditTrail.open(session.getHandshakeHeaders().getFirst(AuditHeaders.REQUEST), null)) {
+            try {
+                connect(session,row,auth,route);
+            } finally {
+                AuditTrail.apply(row);
+                AuditTrail.mode(row, auth, route == PodTerminalRoute.TENANT ? "current" : null);
+                try { audits.insert(row); } catch (Exception e) { log.warn("终端审计记录失败",e); }
+            }
+        }
+    }
+
+    private void connect(WebSocketSession session, PlatformAuditLog row, Authentication auth, PodTerminalRoute route) {
         String tenantId;
         String clusterId;
         String namespace;
@@ -81,7 +105,6 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         int rows;
         try {
             Map<String, String> q = queryParams(session.getUri());
-            //tenantId 可选：租户 token 从 claim 取；admin token 必须显式传（代操作）
             tenantId = q.get("tenantId");
             clusterId = require(q, "clusterId");
             namespace = require(q, "namespace");
@@ -90,20 +113,22 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             cols = parseInt(q.get("cols"), 80);
             rows = parseInt(q.get("rows"), 24);
 
-            Authentication auth = (Authentication) session.getAttributes().get(ATTR_AUTH);
-            //scope=cluster：节点详情等集群域场景（admin-only，边界=集群注册表），直接走 admin client；
-            //否则命名空间域双模解析（租户 token→tenant client，admin 代操作→admin client）。
+            row.setTargetName(name);
+            row.setClusterId(clusterId);
+            row.setNamespace(namespace);
+            if (q.get("download") != null) row.setAction(AuditAction.TERMINAL_DOWNLOAD);
             KubernetesClient client;
             String checkedTenant = null;
-            if ("cluster".equalsIgnoreCase(q.get("scope"))) {
-                accessResolver.assertClusterAccess(clusterId);
+            if (route == PodTerminalRoute.CLUSTER) {
+                accessResolver.assertClusterAdmin(auth, clusterId);
+                accessResolver.resolveNamespacedAccess(auth, tenantId, clusterId, namespace);
                 client = clientFactory.getAdminClient(clusterId);
+            } else if (route == PodTerminalRoute.TENANT) {
+                checkedTenant = accessResolver.requireTenantScope(auth, tenantId, clusterId, namespace);
+                AuditTrail.target(checkedTenant,clusterId,namespace);
+                client = clientFactory.getTenantClient(clusterId, checkedTenant);
             } else {
-                AccessContext ctx = accessResolver.resolveNamespacedAccess(auth, tenantId, clusterId, namespace);
-                if (!ctx.adminMode()) checkedTenant = ctx.tenantId();
-                client = ctx.adminMode()
-                        ? clientFactory.getAdminClient(clusterId)
-                        : clientFactory.getTenantClient(clusterId, ctx.tenantId());
+                throw new CloudPlatformException(com.coding.common.exception.EnumResponseType.NON_AUTH_ENTRY_POINT);
             }
 
             var pod = client.pods().inNamespace(namespace).withName(name)
@@ -150,6 +175,10 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 watch = pod.readingInput(stdin).writingOutput(sink).writingError(sink)
                         .withTTY().exec("sh", "-c", shellCmd);
             }
+            row.setResult("SUCCESS");
+            log.info("Pod 终端已打开 session={} user={} route={} tenant={} cluster={} ns={} pod={} container={} action={}",
+                    session.getId(), auth.getName(), route, checkedTenant, clusterId, namespace, name, container,
+                    file == null ? "exec" : "download");
             states.put(session.getId(), new ExecState(watch, stdin, closed, session, checkedTenant, clusterId, namespace));
             if (file == null && cols > 0 && rows > 0) {
                 watch.resize(cols, rows);
@@ -159,11 +188,12 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 cleanup(session.getId());
             });
         } catch (CloudPlatformException e) {
-            log.warn("Pod exec 拒绝：{}/{} {}", session.getRemoteAddress(), session.getUri(), e.getMessage());
+            row.setResult("DENIED");
+            log.warn("Pod exec 拒绝：{}/{} {}", session.getRemoteAddress(), session.getId(), e.getMessage());
             sendJson(session, Map.of("type", "error", "message", e.getMessage() == null ? "边界校验失败" : e.getMessage()), new AtomicBoolean(false));
             closeQuietly(session, CloseStatus.POLICY_VIOLATION);
         } catch (Exception e) {
-            log.error("Pod exec 建立失败：{}", session.getUri(), e);
+            log.error("Pod exec 建立失败：{}", session.getId(), e);
             sendJson(session, Map.of("type", "error", "message", "exec 建立失败: " + e.getMessage()), new AtomicBoolean(false));
             closeQuietly(session, CloseStatus.SERVER_ERROR);
         }

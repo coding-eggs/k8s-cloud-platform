@@ -94,7 +94,9 @@ public class SnapshotAutomationWorker {
                 return;
             }
             requireScope(allocation,run,verifying,now);
-            if (!verifying && plan==null) throw new IllegalStateException("快照计划不存在");
+            if (!verifying && (!"SNAPSHOT".equals(run.getKind()) || plan==null
+                    || plan.getAllocationId()==null || !plan.getAllocationId().equals(run.getAllocationId())))
+                throw new IllegalStateException("快照计划不存在或空间分配已变更");
             var admin=clients.getAdminClient(allocation.getClusterId());
             String observed=namespaceUid(admin,allocation);
             if (observed==null || (allocation.getNamespaceUid()!=null && !allocation.getNamespaceUid().equals(observed))
@@ -169,8 +171,9 @@ public class SnapshotAutomationWorker {
         var tenant=tenants.selectByPrimaryKey(row.getTenantId());
         if (tenant==null || !Objects.equals(tenant.getStatus(),(byte)1))
             throw new InactiveScope("租户已停用");
-        String permission=verifying ? "tenant:volumesnapshot:verify" : "tenant:volumesnapshot:plan";
-        if (!rights.permissions(run.getOwnerName(),run.isPlatformScope() ? null : row.getTenantId()).contains(permission))
+        // Scheduled backups belong to an active plan. Manual verification is delegated by its creator.
+        if (verifying && !rights.permissions(run.getOwnerName(),run.isPlatformScope() ? null : row.getTenantId())
+                .contains("tenant:volumesnapshot:verify"))
             throw new InactiveScope("创建人已失去当前空间的操作权限");
     }
 

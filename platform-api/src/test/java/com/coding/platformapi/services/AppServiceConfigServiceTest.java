@@ -49,8 +49,8 @@ class AppServiceConfigServiceTest {
     private com.coding.platformapi.registry.HarborInstallLocator harbor;
     private IngressPortService ports;
     private IngressListenerSync listeners;
-    private AppNodePortAllocator nodePorts;
-    private AppHostPathGuard guard;
+    private NodePortAllocator nodePorts;
+    private AppVolumeGuard guard;
     private final AuthContext auth = mock(AuthContext.class);
     private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
     private AppCopyBindings bindings;
@@ -67,9 +67,9 @@ class AppServiceConfigServiceTest {
         gate = mock(AppFeatureGate.class);
         ports = mock(IngressPortService.class);
         listeners = mock(IngressListenerSync.class);
-        nodePorts = mock(AppNodePortAllocator.class);
+        nodePorts = mock(NodePortAllocator.class);
         when(nodePorts.assign(any(), any(), any())).thenAnswer(inv -> inv.getArgument(2));
-        guard = mock(AppHostPathGuard.class);
+        guard = mock(AppVolumeGuard.class);
         bindings = mock(AppCopyBindings.class);
         service = new AppServiceConfigService(apps, services, deps, releases, executions, harbor, gate,
                 ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth, clusters));
@@ -81,6 +81,7 @@ class AppServiceConfigServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectAccessibleById("app1", "t1")).thenReturn(app);
     }
 
     static Map<String, Object> web(String tag) {

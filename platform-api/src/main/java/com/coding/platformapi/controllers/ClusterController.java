@@ -159,10 +159,9 @@ public class ClusterController {
 
     @PostMapping("/components/refresh")
     @Auditable(action = AuditAction.CLUSTER_REFRESH_COMPONENTS, target = "#request.clusterId")
-    @Operation(summary = "重新探测集群组件（探完覆写缓存）")
-    public ResponseData<Void> refreshComponents(@RequestBody ClusterKeyRequest request) {
-        componentService.refresh(request.getClusterId());
-        return new ResponseData<>(null);
+    @Operation(summary = "重新探测集群组件，返回已保存的版本和运行时字段")
+    public ResponseData<List<String>> refreshComponents(@RequestBody ClusterKeyRequest request) {
+        return new ResponseData<>(componentService.refresh(request.getClusterId()));
     }
 
     // ===== 组件生命周期（S3.6 批①）：安装 / 升级 =====

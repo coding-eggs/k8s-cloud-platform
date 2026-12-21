@@ -5,6 +5,7 @@
  *   - 令牌端点 {issuer}/oauth2/token
  */
 
+import { ElMessage } from 'element-plus'
 import { sha256 } from './sha256'
 
 const ISSUER = import.meta.env.VITE_OAUTH_ISSUER
@@ -393,39 +394,17 @@ function commitRenewedTokenIfUnchanged(token: string, tenant: TenantContext | nu
   commitRenewedToken(token, tenant)
 }
 
-/**
- * 续期遇 invalid_grant ⇒ 当前租户上下文已不可续签（被移出 / 租户禁用 / 租户被禁用）。
- * 按 spec §4.3 清 current_tenant 回落平台视图，并立即补签一个 base token：
- * 失败时旧 token 仍在原处（本就是租户 token），不重签就会让 UI 停在
- * 「旧租户权限 + 平台视图」的中间态最长 10min（下个 keepalive tick 才纠正）。
- * 已进入 null 上下文时不再进入本函数（getCurrentTenant() 为假），无递归风险。
- */
-function dropTenantContextOnInvalidGrant(outcome: Extract<RenewalOutcome, { ok: false }>): void {
-  if (!outcome.invalidGrant || !getCurrentTenant()) return
-  const epoch = switchEpoch
-  setCurrentTenant(null)
-  notifyTokenChanged() // 切换器先反映「平台视图」（权限暂仍是旧租户闭包，base token 落地即收敛）
-  void requestRenewalToken(null).then((r) => {
-    if (r.ok) {
-      commitRenewedTokenIfUnchanged(r.token, null, epoch) // 期间用户手动切换过 → 不覆盖
-      scheduleRenew()
-    }
-  })
-}
-
-/**
- * 用会话 Cookie（根凭证）续期 access_token，不重走授权码。
- * 成功写回 localStorage 并返回 true；会话已失效则返回 false（调用方应引导重新登录）。
- * 必须携带当前租户 tenant_id：不带 = auth server 签发无租户上下文的 base token，
- * 到期静默把用户踢出当前租户（spec §4.3 的头号静默坑）。
- */
-export async function renewAccessToken(): Promise<boolean> {
+// A revoked view must not silently turn into a platform session.
+async function renewAccessToken(): Promise<boolean> {
   const epoch = switchEpoch
   const tenant = getCurrentTenant()
   const r = await requestRenewalToken(tenant?.tenantId)
   if (!r.ok) {
     // 期间用户已手动切换成功 → 这次失败基于旧视角，忽略即可（新上下文下个 tick 自然续）
-    if (epoch === switchEpoch) dropTenantContextOnInvalidGrant(r)
+    if (epoch === switchEpoch && r.invalidGrant) {
+      if (tenant) ElMessage.warning('当前租户已不可用，请重新登录并选择有权访问的视图')
+      onRootCredentialGone()
+    }
     return false
   }
   commitRenewedTokenIfUnchanged(r.token, tenant, epoch)

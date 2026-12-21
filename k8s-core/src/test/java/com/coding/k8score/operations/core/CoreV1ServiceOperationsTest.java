@@ -1,21 +1,14 @@
 package com.coding.k8score.operations.core;
 
 import com.coding.k8score.converter.impl.core.CoreV1ServiceConverter;
-import io.fabric8.kubernetes.api.model.ServicePort;
-import io.fabric8.kubernetes.api.model.ServicePortBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-/**
- * {@code spec.ports} 是 apiserver 里按 {@code port} 合并的 map list（{@code listMapKeys: [port]}）。
- * SSA 的「省略即删除」只对本 manager 拥有的条目生效，所以改端口号会留下旧条目 ——
- * 判定「有没有陈旧条目」是这条修复的开关，单独钉住。
- */
 class CoreV1ServiceOperationsTest {
 
     private final KubernetesClient client = mock(KubernetesClient.class);
@@ -28,24 +21,22 @@ class CoreV1ServiceOperationsTest {
 
     /** 6379 → 16379：旧条目没人删，会和新条目同 nodePort（2026-10-31 的 duplicate nodePort）。 */
     @Test
-    void renaming_a_port_leaves_a_stale_entry() {
-        assertThat(CoreV1ServiceOperations.hasStalePorts(ports(6379), ports(16379))).isTrue();
-    }
-
-    @Test
-    void unchanged_ports_are_not_stale() {
-        assertThat(CoreV1ServiceOperations.hasStalePorts(ports(6379), ports(6379))).isFalse();
-    }
-
-    @Test
-    void removing_one_of_two_ports_is_stale_only_for_the_removed_one() {
-        assertThat(CoreV1ServiceOperations.hasStalePorts(ports(6379, 16379), ports(16379))).isTrue();
-        assertThat(CoreV1ServiceOperations.hasStalePorts(ports(6379, 16379), ports(16379, 6379))).isFalse();
-    }
-
-    private static List<ServicePort> ports(int... numbers) {
-        return java.util.Arrays.stream(numbers)
-                .mapToObj(p -> new ServicePortBuilder().withPort(p).build())
-                .toList();
+    void removingExposureReplacesAllPortsAndKeepsAssignedAddressesAndMetadata() {
+        var live = new ServiceBuilder().withNewMetadata().withName("svc").withResourceVersion("42")
+                .addToAnnotations("owner", "team").endMetadata()
+                .withNewSpec().withType("LoadBalancer").withClusterIP("10.1.1.1").withClusterIPs("10.1.1.1")
+                .withExternalIPs("192.0.2.1").withHealthCheckNodePort(31400)
+                .addNewPort().withPort(6379).withNodePort(31401).endPort().endSpec().build();
+        var next = new ServiceBuilder().withNewMetadata().withName("svc").endMetadata()
+                .withNewSpec().withType("ClusterIP").addNewPort().withPort(16379).endPort().endSpec().build();
+        var updated = CoreV1ServiceOperations.prepareUpdate(live, next);
+        assertThat(updated.getMetadata().getResourceVersion()).isEqualTo("42");
+        assertThat(updated.getMetadata().getAnnotations()).containsEntry("owner", "team");
+        var spec = updated.getSpec();
+        assertThat(spec.getClusterIPs()).containsExactly("10.1.1.1");
+        assertThat(spec.getPorts()).extracting(p -> p.getPort()).containsExactly(16379);
+        assertThat(spec.getPorts().getFirst().getNodePort()).isNull();
+        assertThat(spec.getExternalIPs()).isNullOrEmpty();
+        assertThat(spec.getHealthCheckNodePort()).isNull();
     }
 }

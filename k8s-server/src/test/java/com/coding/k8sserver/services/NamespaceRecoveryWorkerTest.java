@@ -27,6 +27,7 @@ class NamespaceRecoveryWorkerTest {
         var namespaceOperations = client.namespaces();
         doReturn(namespace).when(namespaceOperations).withName("demo");
         when(clients.getAdminClient("c")).thenReturn(client);
+        when(allocations.selectByClusterAndNs("c","demo")).thenReturn(java.util.List.of(row));
         var tenant = new PlatformTenant();
         tenant.setServiceAccount("tenant-a");
         when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
@@ -83,11 +84,43 @@ class NamespaceRecoveryWorkerTest {
         var ns = live("original");
         ns.getMetadata().setDeletionTimestamp("2026-11-19T00:00:00Z");
         when(namespace.get()).thenReturn(ns,null);
+        when(allocations.deleteByPrimaryKey("a")).thenReturn(1);
         worker.advance(row);
         verify(allocations, never()).deleteByPrimaryKey(anyString());
         worker.advance(row);
         verify(allocations).retireApplications(row);
         verify(allocations).retireMiddleware(row);
         verify(allocations).deleteByPrimaryKey("a");
+    }
+
+    @Test void conflictingCreationMarkerStopsDeletionEvenForTheSameUid() {
+        var row = allocation("DELETING");
+        var ns = live("original");
+        ns.getMetadata().getAnnotations().put("platform.coding/namespace-request","another");
+        when(namespace.get()).thenReturn(ns);
+        assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("原申请标识");
+        verify(client, never()).rbac();
+        verify(allocations, never()).deleteByPrimaryKey(anyString());
+    }
+
+    @Test void protectedSpaceIsBlockedEvenIfAlreadyQueued() {
+        var row = allocation("DELETING");
+        row.setNamespace("tekton-pipelines");
+        assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("保护");
+        verifyNoInteractions(allocations);
+    }
+
+    @Test void bindingMustHaveExactlyOneExpectedServiceAccountAndRole() {
+        var binding = new io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder()
+                .withNewMetadata().withName("tn-demo").endMetadata()
+                .withNewRoleRef().withName("admin").withKind("ClusterRole").withApiGroup("rbac.authorization.k8s.io").endRoleRef()
+                .addNewSubject().withKind("ServiceAccount").withName("tn-demo").withNamespace("platform-system").endSubject()
+                .build();
+        NamespaceRecoveryWorker.requireBinding(binding,"tn-demo","admin");
+        binding.getSubjects().add(binding.getSubjects().getFirst());
+        assertThatThrownBy(() -> NamespaceRecoveryWorker.requireBinding(binding,"tn-demo","admin")).hasMessageContaining("主体");
+        binding.getSubjects().removeLast();
+        binding.getRoleRef().setKind("Role");
+        assertThatThrownBy(() -> NamespaceRecoveryWorker.requireBinding(binding,"tn-demo","admin")).hasMessageContaining("角色");
     }
 }

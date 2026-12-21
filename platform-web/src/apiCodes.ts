@@ -39,6 +39,8 @@ export const apiCodes = {
    *  与 list 的 tenant:xxx:list 是**两套独立授权** —— 全局视图会回带所有命名空间的对象
    *  （含不属于任何租户的命名空间），是显式的数据面扩张，可单独授予/收回。 */
   configmapListAll: 'platform:configmap:list-all',
+  podExec: 'tenant:pod:exec',
+  platformPodExec: 'platform:pod:exec',
   podListAll: 'platform:pod:list-all',
   /** 跨全部命名空间列出 ListenerSet（平台视角；V2026_11_08_2） */
   listenerSetListAll: 'platform:listenerset:list-all',
@@ -59,6 +61,12 @@ export const apiCodes = {
   memberManage: 'tenant:member:manage',
   configmapList: 'tenant:configmap:list',
   secretList: 'tenant:secret:list',
+  secretGet: 'tenant:secret:get',
+  secretYaml: 'tenant:secret:yaml',
+  secretReveal: 'tenant:secret:reveal',
+  secretUpdate: 'tenant:secret:update',
+  secretDelete: 'tenant:secret:delete',
+  secretCreate: 'tenant:secret:create',
   workloadList: 'tenant:workload:list',
   serviceList: 'tenant:service:list',
   podList: 'tenant:pod:list',

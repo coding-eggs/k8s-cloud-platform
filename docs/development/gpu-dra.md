@@ -101,7 +101,7 @@ sudo containerd config dump | grep -E 'enable_cdi|cdi_spec_dirs|disabled_plugins
 | GPU Operator 与 NVIDIA DRA 驱动 | 维护 GPU 组件，发布设备，准备和释放设备 | GPUCluster、驱动 Pod、ResourceSlice、插件日志 |
 | Kubernetes 与容器运行时 | 执行原生配额、设备调度、自动申请与容器注入 | ResourceQuota、ResourceClaim、Pod、控制器事件 |
 
-每个业务集群独立维护设备、类别、额度和申请。两套集群里同名的 `movie` 分别审批、分别计量。管理平台通过已有集群连接操作目标集群。**业务 Pod 创建不依赖回调管理平台，也不需要单独为 GPU 开放跨集群入口。** 管理平台短时不可用会影响新的平台操作和状态展示，已写入集群的规则继续由集群执行。
+每个业务集群独立维护设备、类别、额度和申请。两套集群里同名的 `movie` 分别审批、分别计量。管理平台通过已有集群连接操作目标集群。**业务 Pod 由所在集群的 API Server 执行配额检查，由该集群的调度器分配设备。** 管理平台短时不可用会影响新的平台操作和状态展示，已写入集群的规则继续由集群执行。
 
 ### 使用范围
 

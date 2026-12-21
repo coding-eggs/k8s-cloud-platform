@@ -1,0 +1,67 @@
+package com.coding.platformapi.metrics;
+
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** 处理服务端固定的指标模板。租户选择器始终在 range、rate 和聚合之前限定分配范围。 */
+@Component
+@RequiredArgsConstructor
+public class TenantMetricScope {
+    private final AuthContext auth;
+    private final PlatformTenantNamespaceMapper allocations;
+    private static final String WAYPOINT = "{__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\",";
+    private static final Pattern TOKEN = Pattern.compile(
+            "\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'|([a-zA-Z_:][a-zA-Z0-9_:]*)?\\{");
+
+    public String restrict(String query) {
+        String tenant = auth.hatTenantId();
+        if (!StringUtils.hasText(tenant)) {
+            if (auth.isPlatformSide()) return query;
+            throw new IllegalStateException("无法确认监控查询身份");
+        }
+        List<String> scopes = allocations.listActiveByTenant(tenant).stream()
+                .filter(a -> StringUtils.hasText(a.getNamespaceUid()) && StringUtils.hasText(a.getClusterName())
+                        && StringUtils.hasText(a.getNamespace()) && StringUtils.hasText(a.getId()))
+                .map(a -> a.getClusterName() + "/" + a.getNamespace() + "/" + a.getId())
+                .distinct().toList();
+        if (scopes.isEmpty()) throw new IllegalStateException("没有可查询的有效空间分配");
+        return restrict(query, AppMonitorQueries.names(scopes));
+    }
+
+    static String restrict(String query, String scopes) {
+        boolean topology = query.contains("source_workload, destination_workload")
+                || query.contains(WAYPOINT) || query.startsWith("count(istio_build{");
+        String match = "platform_scope=~\"" + scopes + "\",";
+        if (topology) match += "platform_source_scope=~\"" + scopes + "\",";
+        Matcher m = TOKEN.matcher(query);
+        StringBuilder out = new StringBuilder();
+        boolean scoped = false;
+        while (m.find()) {
+            if (!m.group().endsWith("{")) continue;
+            String name = m.group(1);
+            String selector;
+            if (name == null && query.startsWith(WAYPOINT, m.start())) {
+                // 原模板为两个指标共用的匿名选择器。
+                selector = "{" + match;
+            } else if ("istio_build".equals(name) && topology) {
+                selector = "platform_edge:istio_requests_total{" + match;
+            } else if (name != null && (topology ? AllocationMetrics.EDGES : AllocationMetrics.METRICS).contains(name)) {
+                selector = (topology ? "platform_edge:" : "platform_alloc:") + name + "{" + match;
+            } else {
+                throw new IllegalArgumentException("指标未配置租户分配规则");
+            }
+            m.appendReplacement(out, Matcher.quoteReplacement(selector));
+            scoped = true;
+        }
+        if (!scoped) throw new IllegalArgumentException("监控模板缺少资源选择器");
+        return m.appendTail(out).toString().replace("__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\"",
+                "__name__=~\"platform_edge:istio_requests_total|platform_edge:istio_tcp_sent_bytes_total\"");
+    }
+}

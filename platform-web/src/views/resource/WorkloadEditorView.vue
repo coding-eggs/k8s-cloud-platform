@@ -21,6 +21,7 @@ import { useResourceContext } from '@/stores/context'
 import { useImageSuggest } from '@/composables/useImageSuggest'
 import type { K8sIpReservation } from '@/types'
 import { useNodeCatalog } from '@/stores/nodeCatalog'
+import { restrictedVolumeMessage } from '@/utils/businessResources'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import PageHeader from '@/components/PageHeader.vue'
@@ -553,7 +554,7 @@ async function loadPullSecretOptions(): Promise<void> {
       namespace: state.namespace,
     })
     pullSecretOptions.value = (list ?? [])
-      .filter((s) => s.type === 'kubernetes.io/dockerconfigjson' || s.type === 'kubernetes.io/dockercfg')
+      .filter((s) => s.purpose === 'PULL')
       .map((s) => s.name)
       .sort()
   } catch {
@@ -722,6 +723,25 @@ async function submit(): Promise<void> {
   }
 
   const spec = form.podTemplate?.spec
+  if (spec?.serviceAccountName && spec.serviceAccountName !== 'default') {
+    ElMessage.warning('该工作负载使用专用 ServiceAccount，请先联系管理员核对原有权限。')
+    return
+  }
+  for (const volume of spec?.volumes ?? []) {
+    const restriction = restrictedVolumeMessage(volume.type, perm.canManageRestrictedResources)
+    if (restriction) {
+      ElMessage.warning(`卷 ${volume.name}：${restriction}`)
+      return
+    }
+  }
+  if (spec?.volumes?.some(v => v.projected?.sources?.some(source => source.serviceAccountToken))) {
+    ElMessage.warning('普通业务不能投射 ServiceAccount 令牌，请在挂载配置中移除该来源。')
+    return
+  }
+  if (spec?.volumes?.some(v => v.csi?.nodePublishSecretRef?.name)) {
+    ElMessage.warning('普通业务不能向 CSI 驱动传递凭据，请移除节点凭证或使用 PVC。')
+    return
+  }
   const mains = spec?.containers ?? []
   const inits = spec?.initContainers ?? []
 

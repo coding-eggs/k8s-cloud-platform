@@ -24,7 +24,7 @@ class AppRenderServiceTest {
     private static HelmRunner fakeHelm(Path tempDir) {
         return new HelmRunner("true", List.of(), Map.of(), tempDir, Duration.ofSeconds(5)) {
             @Override
-            public HelmResult render(String kubeconfig, Path chartDir, Path valuesFile, String namespace) {
+            public HelmResult renderLocal(Path chartDir, Path valuesFile, String namespace) {
                 return new HelmResult(true, 0, """
                         apiVersion: apps/v1
                         kind: Deployment
@@ -75,7 +75,7 @@ class AppRenderServiceTest {
                 """);
         var guard = org.mockito.Mockito.mock(com.coding.k8sserver.components.TenantSchedulingGuard.class);
         org.mockito.Mockito.when(guard.forApplication(org.mockito.ArgumentMatchers.any())).thenReturn(fields -> {});
-        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, null, guard);
+        return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, guard);
     }
 
     @Test

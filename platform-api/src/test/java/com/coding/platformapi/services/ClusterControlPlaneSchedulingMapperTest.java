@@ -41,6 +41,10 @@ class ClusterControlPlaneSchedulingMapperTest {
                     "db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql")) {
                 sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             }
+            try (var migration = Resources.getResourceAsStream(
+                    "db/migration/V2026_12_20_2__cluster_probed_versions.sql")) {
+                sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
             var mapper = session.getMapper(K8sClusterMapper.class);
             assertThat(mapper.selectAllowTenantControlPlaneScheduling("old")).isFalse();
             var cluster = new K8sCluster();

@@ -17,7 +17,7 @@ class AppEventsServiceTest {
     @Test void readsCurrentObjectUidsAndFiltersWarningsBeforeApplyingLimit() throws Exception {
         try (var api = new KubernetesApiFixture()) {
         var factory = mock(KubernetesClientFactory.class);
-        when(factory.getAdminClient("c")).thenReturn(api.client);
+        when(factory.getTenantClient("c", "t")).thenReturn(api.client);
         String apps = "/apis/apps/v1/namespaces/ns/";
         String core = "/api/v1/namespaces/ns/";
         api.get(apps+"deployments",new DeploymentListBuilder().build());
@@ -35,6 +35,7 @@ class AppEventsServiceTest {
         var normal = new EventBuilder(event).withType("Normal").withLastTimestamp("2026-11-17T10:00:00Z").build();
         api.get(core+"events",new EventListBuilder().withItems(normal,old,event).build());
         var req = new AppEventsRequestDTO();
+        req.setContext(new com.coding.common.models.app.AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
         req.setClusterId("c"); req.setNamespace("ns"); req.setAppId("a"); req.setLimit(1); req.setWarningsOnly(true);
         assertThat(new AppEventsService(factory).events(req)).singleElement().satisfies(e -> {
             assertThat(e.getStage()).isEqualTo("CREATE");

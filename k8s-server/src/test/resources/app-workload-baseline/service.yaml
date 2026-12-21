@@ -85,6 +85,7 @@ spec:
       annotations:
         platform.coding/config-hash: "bcaac8002fadce31b0f069b4d738ef26"
     spec:
+      automountServiceAccountToken: false
       volumes:
         - name: config-files
           configMap:

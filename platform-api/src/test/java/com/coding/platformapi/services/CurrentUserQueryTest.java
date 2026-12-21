@@ -30,7 +30,8 @@ class CurrentUserQueryTest {
     PlatformUserMapper userMapper = mock(PlatformUserMapper.class);
     PlatformTenantMapper tenantMapper = mock(PlatformTenantMapper.class);
     JwtPermissionResolver permissionResolver = mock(JwtPermissionResolver.class);
-    CurrentUserQuery svc = new CurrentUserQuery(auth, userMapper, tenantMapper, permissionResolver);
+    com.coding.data.mapper.auth.PlatformUserRoleMapper platformRoles = mock();
+    CurrentUserQuery svc = new CurrentUserQuery(auth, userMapper, tenantMapper, permissionResolver, platformRoles);
 
     /** 权限码自 2026-10-09 起不随 token 下发 → /user/me 必须现算，且租户上下文取自 token 帽。 */
     @Test void me_fills_permissions_from_resolver_using_token_hat() {
@@ -112,6 +113,7 @@ class CurrentUserQueryTest {
         PlatformTenant disabled = new PlatformTenant();
         disabled.setId("t2");
         disabled.setStatus((byte) 0);
+        when(platformRoles.selectRoleCodesByUser(u.getId())).thenReturn(List.of("admin"));
         when(tenantMapper.listAll()).thenReturn(List.of(enabled, disabled));
 
         assertThat(svc.myTenants()).extracting(PlatformTenant::getId).containsExactly("t1");

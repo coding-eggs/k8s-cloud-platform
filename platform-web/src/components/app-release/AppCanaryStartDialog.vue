@@ -100,7 +100,7 @@ const filesInvalid = computed(() => configFileProblems(form.value.configFiles, d
 const perm = usePermission()
 const schedulingInvalid = computed(() => nodeSelectorProblems(form.value).some(Boolean)
   || tolerationProblems(form.value).some(Boolean))
-const volumesInvalid = computed(() => volumeProblems(form.value, !!perm.isAdmin).some(Boolean)
+const volumesInvalid = computed(() => volumeProblems(form.value, perm.canManageRestrictedResources).some(Boolean)
   || mountProblems(form.value).some(Boolean))
 /** 挂载页签的候选下拉（ConfigMap / Secret / PVC）来自资源域上下文：切过去先把命名空间对齐到应用 */
 const { setNamespace } = useResourceContext()

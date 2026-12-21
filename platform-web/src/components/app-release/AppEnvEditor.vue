@@ -104,11 +104,11 @@ function setSource(i: number, src: 'value' | 'secret'): void {
   else patch(i, { kind: 'LITERAL', value: '', secretName: undefined, secretKey: undefined })
 }
 /** 换了 Secret：原来的键在新 Secret 里没有就清掉；新 Secret 只有一个键就直接选上 */
-function pickSecret(i: number, name: string): void {
-  const keys = secrets.keysOf(name)
-  const cur = model.value[i]?.secretKey ?? ''
-  const key = keys.includes(cur) ? cur : keys.length === 1 ? keys[0] : (keys.length ? '' : cur)
-  patch(i, { secretName: name, secretKey: key })
+async function pickSecret(i: number, name: string) {
+  patch(i, { secretName: name, secretKey: '' })
+  const keys = await secrets.loadKeys(name)
+  if (model.value[i]?.secretName === name && !model.value[i]?.secretKey && keys.length === 1)
+    patch(i, { secretKey: keys[0] })
 }
 function insertRef(i: number, token: string): void {
   const r = model.value[i]
@@ -164,11 +164,12 @@ function nameProblem(r: AppEnvRow, i: number): string {
         >
           <el-option v-for="s in secrets.options.value" :key="s.name" :label="s.name" :value="s.name">
             <span>{{ s.name }}</span>
-            <span class="app-env__opt-hint">{{ s.keys.length }} 个键</span>
+            <span class="app-env__opt-hint">{{ s.keyCount }} 个键</span>
           </el-option>
         </el-select>
         <el-select
           :model-value="r.secretKey"
+          @focus="secrets.loadKeys(r.secretName)"
           :disabled="disabled"
           class="app-env__half"
           filterable

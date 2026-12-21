@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -109,11 +110,13 @@ public class ComponentInstallController implements AccessBoundaryAware {
     private final KubernetesClientFactory clientFactory;
     private final ResourceAccessResolver accessResolver;
     private final ChartImageCatalogService imageCatalog;
+    private final ComponentAuthorization authorization;
 
     public ComponentInstallController(HelmRunner helm, ManifestApplier manifests, ChartBundle charts,
                                       KubernetesClientFactory clientFactory,
                                       ResourceAccessResolver accessResolver,
-                                      ChartImageCatalogService imageCatalog) {
+                                      ChartImageCatalogService imageCatalog, ComponentAuthorization authorization) {
+        this.authorization = authorization;
         this.helm = helm;
         this.manifests = manifests;
         this.charts = charts;
@@ -163,6 +166,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
             st.setChartVersion(spec.getChartVersion());
             Path valuesFile = null;
             try {
+                authorization.checkCurrent(longhorn);
                 var storage = longhorn ? new LonghornLifecycle(clientFactory.getAdminClient(request.getClusterId()), request) : null;
                 if (storage != null && "UNINSTALL".equals(request.getAction())) {
                     var result = storage.uninstall(() -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));

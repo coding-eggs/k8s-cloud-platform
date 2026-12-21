@@ -86,7 +86,12 @@ async function compare() {
           <small>{{ cluster.lastHeartbeatTime ? '最近心跳 ' + fmtDate(cluster.lastHeartbeatTime) : '暂无心跳记录' }}</small>
           <small v-if="messages[cluster.clusterId]" class="probe-error">{{ messages[cluster.clusterId] }}</small>
         </template>
-        <template #default="{ row }">{{ row.values[index] ?? '未知' }}</template>
+        <template #default="{ row }">
+          <el-tooltip v-if="row.tips" :content="row.tips[index]">
+            <span>{{ row.values[index] ?? '未知' }}</span>
+          </el-tooltip>
+          <template v-else>{{ row.values[index] ?? '未知' }}</template>
+        </template>
       </el-table-column>
       <el-table-column label="结果" width="122">
         <template #default="{ row }">

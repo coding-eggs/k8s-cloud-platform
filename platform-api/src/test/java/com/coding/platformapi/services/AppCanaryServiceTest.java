@@ -63,12 +63,12 @@ class AppCanaryServiceTest {
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
                 mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
                 mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class),
-                mock(MiddlewareService.class), client, mock(AppCopyBindings.class), Runnable::run);
+                mock(MiddlewareService.class), client, mock(AppCopyBindings.class), Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
         ClusterComponentService componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)));
+                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
         AppReleaseService releaseService = new AppReleaseService(apps, services, depRows, releases, executions,
                 dependencies, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),
@@ -78,7 +78,7 @@ class AppCanaryServiceTest {
                 mock(IngressPortService.class), mock(AppCopyBindings.class), mock(ReleaseArtifactLookup.class));
         metrics = mock(com.coding.platformapi.metrics.MetricsService.class);
         canary = new AppCanaryService(apps, services, releaseService, pipeline, metrics,
-                mock(AppHostPathGuard.class));
+                mock(AppVolumeGuard.class));
 
         app = new PlatformApplication();
         app.setId("app1");
@@ -88,6 +88,7 @@ class AppCanaryServiceTest {
         app.setSlug("shop");
         app.setLiveReleaseNo(0);
         when(apps.selectById("app1")).thenReturn(app);
+        when(apps.selectAccessibleById("app1", "t1")).thenReturn(app);
         when(apps.selectByIdForUpdate("app1")).thenReturn(app);
         when(depRows.selectByApp("app1")).thenReturn(List.of());
         when(services.selectByApp("app1")).thenReturn(List.of());

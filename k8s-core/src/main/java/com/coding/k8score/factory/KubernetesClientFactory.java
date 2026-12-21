@@ -19,7 +19,8 @@ import io.fabric8.kubernetes.api.model.authentication.TokenRequest;
 import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.client.Config;
-import io.fabric8.kubernetes.client.ConfigBuilder;
+import java.time.Instant;
+import java.util.Objects;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import lombok.RequiredArgsConstructor;
@@ -64,6 +65,7 @@ public class KubernetesClientFactory {
         final long revision;
         final KubernetesClient admin;
         final Map<String, KubernetesClient> tenants = new ConcurrentHashMap<>();
+        final Map<String, Instant> tokenExpiry = new ConcurrentHashMap<>();
         boolean retired;
 
         ClusterClients(long revision, KubernetesClient admin) {
@@ -162,7 +164,9 @@ public class KubernetesClientFactory {
      * @return client
      */
     public KubernetesClient getAdminClient(String clusterId) {
-        return currentClients(clusterId).admin;
+        var client = currentClients(clusterId).admin;
+        com.coding.common.audit.AuditTrail.identity("ADMIN");
+        return client;
     }
 
     private ClusterClients currentClients(String clusterId) {
@@ -209,34 +213,30 @@ public class KubernetesClientFactory {
      */
     public KubernetesClient getTenantClient(String clusterId, String tenantId) {
         ClusterClients clients = currentClients(clusterId);
-        KubernetesClient cached = clients.tenants.get(tenantId);
-        if (cached != null) return cached;
+        PlatformTenant tenant = tenantMapper.selectByPrimaryKey(tenantId);
+        if (tenant == null || tenant.getStatus() == null || tenant.getStatus() != 1 || !StringUtils.hasText(tenant.getServiceAccount())) {
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
+        }
         synchronized (clients) {
             if (clients.retired) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
             }
-            return clients.tenants.computeIfAbsent(tenantId,
-                    id -> createTenantClient(clients.admin, new ClientKey(clusterId, id)));
+            KubernetesClient cached = clients.tenants.get(tenantId);
+            if (cached != null && Instant.now().plusSeconds(30).isBefore(clients.tokenExpiry.getOrDefault(tenantId, Instant.MIN))) {
+                com.coding.common.audit.AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
+                return cached;
+            }
+            KubernetesClient fresh = createTenantClient(clients.admin, clusterId, tenant, clients.tokenExpiry);
+            clients.tenants.put(tenantId, fresh);
+            if (cached != null) closeClient(cached);
+            com.coding.common.audit.AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
+            return fresh;
         }
     }
 
-
-    /**
-     * =========================
-     * 创建 tenant 级 client
-     * =========================
-     */
-    KubernetesClient createTenantClient(KubernetesClient adminClient, ClientKey key) {
-
-        String clusterId = key.clusterId();
-        String tenantId = key.tenantId();
-
-        PlatformTenant tenant = tenantMapper.selectByPrimaryKey(tenantId);
-        if (tenant == null || tenant.getStatus() != 1) {
-            log.warn("租户不存在或已被禁用。集群：{}，租户：{}", clusterId, tenantId);
-            return null;
-        }
-
+    KubernetesClient createTenantClient(KubernetesClient adminClient, String clusterId, PlatformTenant tenant,
+                                                 Map<String, Instant> expirations) {
+        String tenantId = tenant.getId();
         //如果这个租户的sa不存在系统命名空间则创建一个，保证租户必有sa对应在各个集群
         if(!adminClient.serviceAccounts()
                 .inNamespace(SystemConstant.SYSTEM_NAMESPACE)
@@ -260,25 +260,50 @@ public class KubernetesClientFactory {
                 .withName(K8sNaming.tenantServiceAccount(tenant.getServiceAccount()))
                 .tokenRequest();
 
-        if (tokenRequest == null) {
+        if (tokenRequest == null || tokenRequest.getStatus() == null || !StringUtils.hasText(tokenRequest.getStatus().getToken())) {
             throw new CloudPlatformException(EnumResponseType.SERVICE_ACCOUNT_NOT_EXIST);
         }
         String token = tokenRequest.getStatus().getToken();
-        Config config = new ConfigBuilder(adminClient.getConfiguration())
-                .withOauthToken(token).build();
-        return new KubernetesClientBuilder()
-                .withConfig(config)
-                .build();
-
+        Instant expiry = Instant.parse(tokenRequest.getStatus().getExpirationTimestamp());
+        Config config = tenantConfig(adminClient.getConfiguration(), token);
+        KubernetesClient client = new KubernetesClientBuilder().withConfig(config).build();
+        expirations.put(tenantId, expiry);
+        return client;
     }
 
+    // Whitelist transport settings. An admin kubeconfig may contain both a token and a client key pair.
+    static Config tenantConfig(Config source, String token) {
+        Config config = Config.empty();
+        config.setMasterUrl(source.getMasterUrl());
+        config.setCaCertData(source.getCaCertData());
+        config.setCaCertFile(source.getCaCertFile());
+        config.setTrustCerts(source.isTrustCerts());
+        config.setDisableHostnameVerification(source.isDisableHostnameVerification());
+        config.setHttp2Disable(source.isHttp2Disable());
+        config.setOauthToken(token);
+        return config;
+    }
 
-    /**
-     * 补全租户在本集群各分配命名空间的 RoleBinding（自愈：缺失则建，best-effort，单个失败仅告警不阻断）。
-     * 命名与结构和管理侧分配流程一致：名 = tn-<sa>（ns 内），roleRef → 模板 ClusterRole（tn-tpl-*），
-     * subject → platform-system 下的租户 SA。该集群无分配的租户直接跳过（SA 惰性存在即可）。
-     */
-    private void ensureRoleBindings(KubernetesClient adminClient, String clusterId, PlatformTenant tenant) {
+    static boolean sameActiveAllocation(PlatformTenantNamespace expected, PlatformTenantNamespace active, String uid) {
+        return active != null && StringUtils.hasText(expected.getId()) && StringUtils.hasText(expected.getRoleTemplateId())
+                && Objects.equals(expected.getTenantId(), active.getTenantId())
+                && Objects.equals(expected.getClusterId(), active.getClusterId())
+                && Objects.equals(expected.getNamespace(), active.getNamespace())
+                && StringUtils.hasText(uid) && uid.equals(expected.getNamespaceUid())
+                && uid.equals(active.getNamespaceUid()) && Objects.equals(expected.getId(), active.getId())
+                && Objects.equals(expected.getRoleTemplateId(), active.getRoleTemplateId())
+                && "ACTIVE".equals(active.getLifecycle());
+    }
+
+    static boolean matchesBinding(RoleBinding binding, String sa, String role) {
+        return binding.getRoleRef() != null && "ClusterRole".equals(binding.getRoleRef().getKind())
+                && role.equals(binding.getRoleRef().getName()) && binding.getSubjects() != null
+                && binding.getSubjects().size() == 1 && binding.getSubjects().stream().allMatch(subject ->
+                "ServiceAccount".equals(subject.getKind()) && sa.equals(subject.getName())
+                        && SystemConstant.SYSTEM_NAMESPACE.equals(subject.getNamespace()));
+    }
+
+    void ensureRoleBindings(KubernetesClient adminClient, String clusterId, PlatformTenant tenant) {
         //获取这个租户的命名空间列表
         List<PlatformTenantNamespace> allocations = tenantNamespaceMapper.listByTenant(tenant.getId()).stream()
                 .filter(a -> clusterId.equals(a.getClusterId()))
@@ -291,22 +316,31 @@ public class KubernetesClientFactory {
         for (PlatformTenantNamespace allocation : allocations) {
             String namespace = allocation.getNamespace();
             try {
-                RoleBinding existing = adminClient.rbac()
-                        .roleBindings()
-                        .inNamespace(namespace)
-                        .withName(rbName).get();
-                if (existing != null) {
+                var active = tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
+                if (!sameActiveAllocation(allocation, active, allocation.getNamespaceUid())) {
+                    log.debug("空间分配已失效或身份信息不完整，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
                     continue;
                 }
-
-                //查询这个权限绑定的模板
-                PlatformRbacTemplate template = templateMapper.selectByPrimaryKey(allocation.getRoleTemplateId());
-                if (template == null) {
-                    log.warn("权限模板为空。集群：{}，租户：{}，命名空间：{}", allocation.getClusterId(), allocation.getTenantId(), allocation.getNamespace());
-                    return;
+                var ns = adminClient.namespaces().withName(namespace).get();
+                if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
+                        || !sameActiveAllocation(allocation, active, ns.getMetadata().getUid())) {
+                    log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
+                    continue;
                 }
-
-                //创建rolebinding
+                PlatformRbacTemplate template = templateMapper.selectByPrimaryKey(active.getRoleTemplateId());
+                if (template == null || !StringUtils.hasText(template.getName())) {
+                    log.warn("角色模板不可用，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
+                    continue;
+                }
+                RoleBinding existing = adminClient.rbac().roleBindings().inNamespace(namespace).withName(rbName).get();
+                if (existing != null) {
+                    if (!matchesBinding(existing, rbName, K8sNaming.templateClusterRole(template.getName()))) {
+                        log.warn("同名 RoleBinding 主体或角色不符，保留原绑定 cluster={} namespace={}", clusterId, namespace);
+                    }
+                    continue;
+                }
+                if (!sameActiveAllocation(allocation, tenantNamespaceMapper.selectByTenantClusterNs(
+                        tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) continue;
                 RoleBinding roleBinding = new RoleBindingBuilder()
                         .withNewMetadata()
                             .withName(rbName)
@@ -367,6 +401,7 @@ public class KubernetesClientFactory {
         ClusterClients clients = clientsByCluster.get(clusterId);
         if (clients != null) {
             synchronized (clients) {
+                clients.tokenExpiry.remove(tenantId);
                 KubernetesClient client = clients.tenants.remove(tenantId);
                 if (client != null) closeClient(client);
             }

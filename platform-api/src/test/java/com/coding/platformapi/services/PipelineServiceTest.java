@@ -220,7 +220,7 @@ class PipelineServiceTest {
     void listWithoutPositionIsScopedToTheTenantsAllocatedPairs() {
         // 2026-11-14：流水线列表按租户跨集群展示 —— 本表没有 tenant_id，边界只能靠分配表的「集群 + 命名空间」对
         when(auth.effectiveTenantId(any())).thenReturn("t1");
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(
                 alloc("c1", "movie"), alloc("c2", "web"), alloc("c2", "web")));
         PlatformPipeline a = pipeline("p1", "c1", "movie");
         PlatformPipeline b = pipeline("p2", "c2", "web");
@@ -240,7 +240,7 @@ class PipelineServiceTest {
     @Test
     void listWithoutPositionAndWithoutAllocationIsEmptyAndDoesNotQueryTheTable() {
         when(auth.effectiveTenantId(any())).thenReturn("t1");
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of());
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of());
 
         assertThat(svc.list(new PipelineDTO())).isEmpty();
         verify(mapper, never()).listByPairs(anyList());

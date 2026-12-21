@@ -157,51 +157,118 @@ class NamespaceRequestServiceTest {
 
     @Test void resourceRecoveryRequiresTheOriginalUid() {
         expiredSpace();
-        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","replacement",""),false))
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","replacement","","EXPIRED",1L),false))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(allocations, never()).transition(anyString(), anyString(), any());
-        service.reclaim(new NamespaceRequestService.Recovery("allocation","original",""),false);
+        service.reclaim(new NamespaceRequestService.Recovery("allocation","original","","EXPIRED",1L),false);
         verify(allocations).transition("allocation","STOPPING",null);
     }
 
-    @Test void manualRecoveryBindsPreviewedUidForLegacyLongTermAllocation() {
+    @Test void missingUidCannotBeClaimedByStoppingOrDeleting() {
         expiredSpace();
-        var row = allocations.lock("allocation");
-        row.setLifecycle("ACTIVE");
-        row.setExpiresAt(null);
-        row.setNamespaceUid(null);
-        var confirmed = new NamespaceRequestService.Recovery("allocation","original","demo");
-        assertThat(service.preview(confirmed).pods()).isEqualTo(3);
-        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","original",""),false))
-                .hasMessageContaining("确认");
-        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","replacement","demo"),false))
-                .hasMessageContaining("确认");
-        assertThatThrownBy(() -> service.reclaim(confirmed,true)).hasMessageContaining("到期");
-        verify(allocations,never()).bindUid(anyString(),anyString());
-        service.reclaim(confirmed,false);
-        verify(allocations).bindUid("allocation","original");
-        verify(allocations).transition("allocation","STOPPING",null);
+        allocations.lock("allocation").setNamespaceUid(null);
+        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
+        for (boolean delete : List.of(true,false))
+            assertThatThrownBy(() -> service.reclaim(request,delete)).hasMessageContaining("缺少空间 UID");
+        verify(allocations,never()).bindUid(anyString(),anyString(),org.mockito.ArgumentMatchers.anyLong());
+        verify(allocations,never()).transition(anyString(),anyString(),any());
+    }
+
+    @Test void crossNamespaceDependenciesBlockDeletionEvenAfterPreview() {
+        expiredSpace();
+        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
+        service.preview(request);
+        when(allocations.impact(any())).thenReturn(List.of(new PlatformTenantNamespaceMapper.Impact("BLOCK","other/api")));
+        assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("other/api");
+        verify(allocations,never()).transition(anyString(),anyString(),any());
     }
 
     @Test void onlyStoppedUnexpiredAllocationsCanBeRestored() {
         expiredSpace();
         var row = allocations.lock("allocation");
         row.setLifecycle("STOPPED");
-        var request = new NamespaceRequestService.Recovery("allocation","original","");
+        var request = new NamespaceRequestService.Recovery("allocation","original","","STOPPED",null);
         assertThatThrownBy(() -> service.restore(request)).hasMessageContaining("有效期");
         row.setExpiresAt(null);
-        assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("到期");
+        assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("确认");
         service.restore(request);
         verify(allocations).transition("allocation","RESTORING",null);
     }
 
+    @Test void protectedAndSharedNamespacesCannotEnterDeletionEvenWithCorrectName() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        row.setLifecycle("ACTIVE");
+        row.setExpiresAt(null);
+        for (String name : List.of("default", "platform-system")) {
+            row.setNamespace(name);
+            var request = new NamespaceRequestService.Recovery("allocation", "original", name, "ACTIVE", null);
+            assertThatThrownBy(() -> service.reclaim(request, true)).hasMessageContaining("受保护");
+        }
+        row.setNamespace("demo");
+        var other = new PlatformTenantNamespace();
+        other.setId("another-allocation");
+        when(allocations.selectByClusterAndNs("cluster", "demo")).thenReturn(List.of(row, other));
+        var request = new NamespaceRequestService.Recovery("allocation", "original", "demo", "ACTIVE", null);
+        assertThatThrownBy(() -> service.reclaim(request, true)).hasMessageContaining("其他分配");
+        verify(k8s, never()).recoveryPreview(anyString(), anyString());
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+    }
+
+    @Test void confirmedDeletionWorksWithoutExpiryOrPriorStop() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        row.setLifecycle("ACTIVE");
+        row.setExpiresAt(null);
+        service.reclaim(new NamespaceRequestService.Recovery("allocation","original","demo","ACTIVE",null), true);
+        verify(allocations).transition("allocation","DELETING",null);
+        verify(allocations, never()).deleteByPrimaryKey(anyString());
+    }
+
+    @Test void unexpiredSpaceRequiresFreshConfirmationFromPlatformView() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        long until = System.currentTimeMillis() + 86_400_000;
+        row.setLifecycle("ACTIVE");
+        row.setExpiresAt(until);
+        var request = new NamespaceRequestService.Recovery("allocation","original","demo","ACTIVE",until);
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
+                "allocation","original","demo","EXPIRED",1L), true)).hasMessageContaining("有效期");
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
+                "allocation","original","demo","ACTIVE",until - 1), true)).hasMessageContaining("有效期");
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
+                "allocation","original","","ACTIVE",until), true)).hasMessageContaining("确认");
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
+                "allocation","replacement","demo","ACTIVE",until), true)).hasMessageContaining("确认");
+        when(auth.hatTenantId()).thenReturn("tenant");
+        assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("平台视图");
+        when(auth.hatTenantId()).thenReturn(null);
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+        service.reclaim(request,true);
+        verify(allocations).transition("allocation","DELETING",null);
+    }
+
+    @Test void stoppedUnexpiredSpaceCanBeDeletedButRecoveryInProgressCannot() {
+        expiredSpace();
+        var row = allocations.lock("allocation");
+        row.setExpiresAt(null);
+        var request = new NamespaceRequestService.Recovery("allocation","original","demo","STOPPED",null);
+        for (String state : List.of("RESTORING", "STOPPING", "DELETING")) {
+            row.setLifecycle(state);
+            assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("正在处理");
+        }
+        row.setLifecycle("STOPPED");
+        service.reclaim(request,true);
+        verify(allocations).transition("allocation","DELETING",null);
+    }
+
     @Test void deletionRequiresBothThePlatformIdentityAndTheExactSpaceName() {
         expiredSpace();
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo");
+        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
         when(auth.isPlatformSide()).thenReturn(false);
         assertThatThrownBy(() -> service.reclaim(request,true)).isInstanceOf(IllegalArgumentException.class);
         when(auth.isPlatformSide()).thenReturn(true);
-        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","original","other"),true))
+        assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery("allocation","original","other","EXPIRED",1L),true))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(allocations, never()).transition(anyString(), anyString(), any());
         service.reclaim(request,true);

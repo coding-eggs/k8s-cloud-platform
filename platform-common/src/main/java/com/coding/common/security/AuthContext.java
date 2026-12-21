@@ -1,5 +1,6 @@
 package com.coding.common.security;
 
+import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.data.models.system.TokenUserInfo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,8 +44,14 @@ public class AuthContext {
             return null;
         }
         try {
-            return jsonMapper.convertValue(jwt.getClaim(dataKey), new TypeReference<>() {
-            });
+            TokenUserInfo info = jsonMapper.convertValue(jwt.getClaim(dataKey), TokenUserInfo.class);
+            if (info == null) return null;
+            String prefix = PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX;
+            info.setPlatformRoles(info.getTenantInfo() == null ? auth.getAuthorities().stream()
+                    .map(a -> a.getAuthority()).filter(a -> a != null && a.startsWith(prefix))
+                    .map(a -> a.substring(prefix.length())).toList() : java.util.List.of());
+            info.setPermissions(null);
+            return info;
         } catch (Exception e) {
             log.debug("token 无有效 data claim：{}", e.getMessage());
             return null;
@@ -59,13 +66,7 @@ public class AuthContext {
         return info != null && info.getTenantInfo() != null ? info.getTenantInfo().getTenantId() : null;
     }
 
-    /**
-     * 是不是平台侧身份（{@code data.platformRoles} 非空）。
-     *
-     * <p>与 k8s-server 的 {@code PLATFORM_SCOPE} 权限同源（签发期都按 {@code platform_role.scope='PLATFORM'}
-     * 过滤），是「平台能不能碰这个资源」的唯一判据 —— **与有没有租户帽无关**：
-     * 管理员戴帽只是"替谁做"的标注，不该因此降级成租户权限（2026-10-31）。
-     */
+    /** 当前视图持有实时平台角色。切入租户时不授予平台身份。 */
     public boolean isPlatformSide() {
         TokenUserInfo info = current();
         return info != null && info.getPlatformRoles() != null && !info.getPlatformRoles().isEmpty();

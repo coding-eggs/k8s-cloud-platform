@@ -269,6 +269,9 @@ public class AuthorizationServerConfig {
             String username = securityUser.getUsername();
             PlatformUser platformUser = userMapper.selectByUsername(username);
 
+            if (platformUser == null || !Byte.valueOf((byte) 1).equals(platformUser.getStatus()))
+                throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_GRANT,
+                        "账号已停用或不存在", null));
             if (kind == TokenClaimsPolicy.Kind.EXTERNAL_USER) {
                 //外部客户端只拿显示名，平台角色 / 租户 / 权限一概不给
                 context.getClaims().claim("name",
@@ -283,11 +286,8 @@ public class AuthorizationServerConfig {
                     .status(platformUser.getStatus())
                     .build();
 
-            //平台域角色（所有 grant 类型都写入，管理端据此校验 PLATFORM:admin）
-            tokenUserInfo.setPlatformRoles(extras.platformRoleCodes(platformUser.getId()));
-
-            //session-renewal grant 可选携带的租户上下文（其它 grant 恒为 null）
             String tenantId = extractTenantId(context);
+            tokenUserInfo.setPlatformRoles(tenantId == null ? extras.platformRoleCodes(platformUser.getId()) : java.util.List.of());
             if (tenantId != null) {
                 UserTenantInfo userTenantInfo = extras.resolveTenant(username, tenantId);
                 if (userTenantInfo == null) {

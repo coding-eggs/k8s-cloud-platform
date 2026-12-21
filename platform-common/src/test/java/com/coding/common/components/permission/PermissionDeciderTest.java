@@ -17,6 +17,8 @@ class PermissionDeciderTest {
     private static final String AUTH = PlatformServices.AUTH;
 
     private final PermissionRegistry registry = new PermissionRegistry(List.of(
+            new PermissionRegistry.Rule(API, "GET", "/ws/pod/exec", "tenant:pod:exec"),
+            new PermissionRegistry.Rule(API, "GET", "/ws/cluster/pod/exec", "platform:pod:exec"),
             new PermissionRegistry.Rule(API, "GET", "/pods/**", "tenant:pod:view"),
             new PermissionRegistry.Rule(API, "GET", "/user/me", "platform:me:strict"),
             new PermissionRegistry.Rule(AUTH, "POST", "/internal/clients/list", "platform:oauth-client:view"),
@@ -47,8 +49,12 @@ class PermissionDeciderTest {
     }
 
     @Test
-    void exemptWithoutRuleAllows() {
-        assertThat(decider.decide(API, "GET", "/ws/pod/exec", List.of(), false))
+    void terminalPermissionsAreSeparateAndDenyByDefault() {
+        assertThat(decider.decide(API, "GET", "/ws/pod/exec", holding("tenant:pod:get"), false))
+                .isInstanceOf(PermissionDecider.Deny.class);
+        assertThat(decider.decide(API, "GET", "/ws/cluster/pod/exec", holding("tenant:pod:exec"), false))
+                .isInstanceOf(PermissionDecider.Deny.class);
+        assertThat(decider.decide(API, "GET", "/ws/pod/exec", holding("tenant:pod:exec"), false))
                 .isInstanceOf(PermissionDecider.Allow.class);
     }
 

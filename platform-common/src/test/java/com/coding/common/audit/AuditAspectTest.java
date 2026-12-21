@@ -130,7 +130,7 @@ class AuditAspectTest {
         assertThat(r.getClusterId()).isEqualTo("c1");
         assertThat(r.getNamespace()).isEqualTo("ns1");
         // 参数里的 tenantId 优先于 token 帽（代操作时记的是被操作的租户，spec §5.6）
-        assertThat(r.getTenantId()).isEqualTo("t1");
+        assertThat(r.getTenantId()).isNull(); // 请求中的租户没有经过归属核实
         assertThat(r.getActorUsername()).isEqualTo("alice");
         assertThat(r.getActorDisplayName()).isEqualTo("显示名");
         assertThat(r.getErrorCode()).isNull();

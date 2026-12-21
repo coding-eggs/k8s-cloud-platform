@@ -57,7 +57,7 @@ class ReleaseArtifactLookupTest {
         db.execute("""
                 create table platform_pipeline_run (id varchar primary key, run_name varchar, pipeline_id varchar,
                     tenant_id varchar, cluster_id varchar, namespace varchar, status varchar, artifacts_json text,
-                    source_json text, canvas_json text, created_at int)
+                    source_json text, canvas_json text, created_at int, namespace_retired boolean default false)
                 """);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
@@ -69,7 +69,7 @@ class ReleaseArtifactLookupTest {
 
     private void run(String name, int created, String sources) {
         db.update("""
-                insert into platform_pipeline_run values (?, ?, 'pipeline', 't', 'c', 'dev', 'SUCCEEDED', ?, ?, ?, ?)
+                insert into platform_pipeline_run values (?, ?, 'pipeline', 't', 'c', 'dev', 'SUCCEEDED', ?, ?, ?, ?, false)
                 """, name, name, ARTIFACTS, sources, CANVAS, created);
     }
 
@@ -99,9 +99,10 @@ class ReleaseArtifactLookupTest {
 
     @Test
     void sqlScopeIncludesOnlySuccessfulRunsInTheSameTenantClusterAndNamespace() {
-        for (String name : List.of("mine", "admin", "tenant", "cluster", "namespace", "failed", "unrelated")) {
+        for (String name : List.of("mine", "admin", "tenant", "cluster", "namespace", "failed", "unrelated", "retired")) {
             run(name, 1, SOURCES);
         }
+        db.update("update platform_pipeline_run set namespace_retired = true where id = 'retired'");
         db.update("update platform_pipeline_run set tenant_id = null where id = 'admin'");
         db.update("update platform_pipeline_run set tenant_id = 'other' where id = 'tenant'");
         db.update("update platform_pipeline_run set cluster_id = 'other' where id = 'cluster'");

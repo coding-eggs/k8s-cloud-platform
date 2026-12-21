@@ -240,7 +240,7 @@ class TenantMemberServiceTest {
             mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
 
     private TenantMemberService memberSvc() {
-        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper, adminClient);
+        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper, adminClient, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
     }
 
     // ---------- 平台侧身份不走租户授权（spec 2026-10-31 §3.2） ----------

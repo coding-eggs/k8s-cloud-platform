@@ -40,6 +40,7 @@ public class RoleService {
     private final PlatformRoleMapper roleMapper;
     private final PlatformPermissionMapper permMapper;
     private final PlatformRolePermissionMapper rpMapper;
+    private final AuthorizationInvalidation invalidation;
 
     public List<PlatformRole> list() {
         return roleMapper.listAllActive();
@@ -83,6 +84,7 @@ public class RoleService {
         w.setDescription(StringUtils.hasText(req.getDescription()) ? req.getDescription().trim() : "");
         w.setUpdatedAt(new Date());
         roleMapper.updateByPrimaryKeySelective(w);
+        invalidation.role(r.getId());
     }
 
     @Transactional
@@ -90,6 +92,7 @@ public class RoleService {
         PlatformRole r = require(roleId);
         if (isBuiltIn(r))
             throw new CloudPlatformException(EnumResponseType.ROLE_BUILTIN_READONLY);
+        invalidation.role(roleId);
         roleMapper.deleteByPrimaryKey(roleId);
         rpMapper.deleteByRoleId(roleId);
     }
@@ -114,6 +117,7 @@ public class RoleService {
             assertScopeMatches(r, code); // 按 code 前缀校验，一族 code 只需一次
             resolved.put(code, perms);
         }
+        invalidation.role(roleId);
         rpMapper.deleteByRoleId(roleId);
         Date now = new Date();
         for (List<PlatformPermission> perms : resolved.values()) {
@@ -149,21 +153,7 @@ public class RoleService {
                 .toList();
     }
 
-    /**
-     * scope 不变量：**TENANT 角色只能持 tenant: 族**。
-     * 原始动机是防"租户管理员"被勾出建租户权限，方向只有一个：
-     * 租户族不能向上够。
-     *
-     * <p>PLATFORM 侧**不设反向限制**（2026-10-08 起）。平台族在运行时本就是租户族的超集 ——
-     * TokenExtrasService.permissions() 把平台族角色的码无条件并入、租户角色的码只在带 tenantInfo
-     * 时并入；k8s-server 的平台侧身份判据（PLATFORM_SCOPE）取自 platformRoles 非空，与码族无关。
-     * 原先的反向限制只是对称，代价是造不出"平台运维/审计"这类只管一部分的平台角色，且为救内置
-     * admin（持有全部资源域 tenant:* 码，见 V2026_09_29_2）必须硬编码 `code=admin` 特例 —— 该特例随本次删除。
-     *
-     * <p>⚠️ 后果（已接受，见 docs/development/backend-layering.md §3.2）：
-     * 持 platform:role:manage 的角色可给自己勾满两族 ⇒ 事实上的全权；给 PLATFORM 角色勾租户码
-     * = 授权它对**任何**租户做那件事（无 tenantInfo 的 token 走 admin 代操作分支，边界只剩分配表）。
-     */
+    /** 租户角色仅允许 tenant: 权限。平台角色可获授两类权限，切入租户后只能执行该租户业务操作。 */
     private void assertScopeMatches(PlatformRole r, String permCode) {
         if (RoleScope.TENANT.name().equals(r.getScope()) && !permCode.startsWith("tenant:"))
             throw new CloudPlatformException(EnumResponseType.ROLE_SCOPE_MISMATCH, "租户角色只能勾选 tenant: 权限: " + permCode);

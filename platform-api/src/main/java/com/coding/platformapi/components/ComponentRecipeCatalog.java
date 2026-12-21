@@ -79,6 +79,9 @@ public class ComponentRecipeCatalog {
                 "podMonitorNamespaceSelector", Map.of(),
                 "probeNamespaceSelector", Map.of(),
                 "remoteWrite", List.of(Map.of("url", remoteWriteUrl)))));
+        contract.put("kube-state-metrics", Map.of("metricLabelsAllowlist",
+                List.of("namespaces=[" + com.coding.common.security.NamespaceOwnership.LABEL + "]")));
+        contract.put("additionalPrometheusRulesMap", com.coding.platformapi.metrics.AllocationMetrics.rules());
         contract.put("alertmanager", Map.of("alertmanagerSpec", Map.of(
                 "alertmanagerConfigMatcherStrategy", Map.of("type", "OnNamespaceExceptForAlertmanagerNamespace"),
                 "alertmanagerConfigSelector", Map.of(),

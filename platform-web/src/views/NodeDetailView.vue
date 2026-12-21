@@ -13,6 +13,8 @@ import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeResourceSlicesPanel from '@/components/node/NodeResourceSlicesPanel.vue'
 import NodeMetricsPanel from '@/components/node/NodeMetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import PodLogDialog from '@/components/PodLogDialog.vue'
 import { gpuState } from '@/utils/gpu'
 import { fmtAge, fmtDate, podPhaseType } from '@/utils/format'
@@ -158,6 +160,7 @@ function openLogs(row: K8sPod): void {
 const execVisible = ref(false)
 const execPod = ref<K8sPod | null>(null)
 const execContainer = ref('')
+const perm = usePermission()
 function openExec(row: K8sPod): void {
   execPod.value = row
   execContainer.value = (row.containers ?? [])[0] ?? ''
@@ -420,7 +423,7 @@ watch(name, () => { if (clusterId.value) void refresh() })
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item command="logs">日志</el-dropdown-item>
-                        <el-dropdown-item command="exec" :disabled="row.phase !== 'Running'">Exec</el-dropdown-item>
+                        <el-dropdown-item v-if="perm.isAdmin && perm.has(apiCodes.platformPodExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                         <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -536,7 +539,7 @@ watch(name, () => { if (clusterId.value) void refresh() })
           <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
         </div>
         <PodTerminal
-          v-if="execVisible && execPod"
+          v-if="perm.isAdmin && perm.has(apiCodes.platformPodExec) && execVisible && execPod"
           :key="execContainer"
           scope="cluster"
           :cluster-id="clusterId"

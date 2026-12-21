@@ -24,6 +24,7 @@ export const resourceOptions = reactive({
   loading: false,
   configMaps: [] as string[],
   secrets: [] as string[],
+  fileSecrets: [] as string[],
   pvcs: [] as string[],
   storageClasses: [] as string[],
   namespaces: [] as string[],
@@ -49,7 +50,7 @@ async function reload(): Promise<void> {
     const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
     const [cms, secs, pvcs, scs, nss] = await Promise.all([
       perm.has(apiCodes.configmapList) ? names(configMapApi.list(ctx3)) : NONE,
-      perm.has(apiCodes.secretList) ? names(secretApi.list(ctx3)) : NONE,
+      perm.has(apiCodes.secretList) ? secretApi.list(ctx3).catch(() => []) : [],
       perm.has(apiCodes.pvcList) ? names(pvcApi.list(ctx3)) : NONE,
       // 存储类：集群级、无命名空间维度，仅平台管理员可读（V2026_10_07_3）
       perm.has(apiCodes.clusterManage) ? names(storageClassApi.list(ctx2)) : NONE,
@@ -59,7 +60,8 @@ async function reload(): Promise<void> {
     // 上下文在加载期间已切换 → 丢弃过期结果，等下一次 watch 触发
     if (key !== `${state.tenantId}|${state.clusterId}|${state.namespace}`) return
     resourceOptions.configMaps = cms
-    resourceOptions.secrets = secs
+    resourceOptions.secrets = secs.filter(s => s.purpose === 'GENERAL').map(s => s.name)
+    resourceOptions.fileSecrets = secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'TLS').map(s => s.name)
     resourceOptions.pvcs = pvcs
     resourceOptions.storageClasses = scs
     resourceOptions.namespaces = nss

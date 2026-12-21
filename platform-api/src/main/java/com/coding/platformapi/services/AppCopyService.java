@@ -38,7 +38,8 @@ public class AppCopyService {
         validate(request, tenantId);
         // 先锁源应用，再读去重记录和当前线上版本。等待重复请求提交后，重试会读到它的目标。
         PlatformApplication source = apps.selectByIdForUpdate(request.appId());
-        if (source == null || source.getDeletedAt() != null || !tenantId.equals(source.getTenantId())) {
+        if (source == null || source.getDeletedAt() != null || !tenantId.equals(source.getTenantId())
+                || apps.selectAccessibleById(source.getId(), tenantId) == null) {
             throw error("来源应用不存在或不属于当前租户");
         }
         if (copies.lockTargetAllocation(tenantId, request.targetClusterId(), request.targetNamespace()) == null) {

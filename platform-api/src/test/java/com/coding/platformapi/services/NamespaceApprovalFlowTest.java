@@ -165,19 +165,19 @@ class NamespaceApprovalFlowTest {
     }
 
     @Test void recoveryQueueShowsExpiredAllocationsAcrossTenantsOnlyToPlatform() {
-        db.execute("CREATE TABLE platform_tenant_namespace(id VARCHAR PRIMARY KEY, tenant_id VARCHAR, cluster_id VARCHAR, namespace VARCHAR, expires_at BIGINT, lifecycle VARCHAR, lifecycle_error VARCHAR)");
+        db.execute("CREATE TABLE platform_tenant_namespace(id VARCHAR PRIMARY KEY, tenant_id VARCHAR, cluster_id VARCHAR, namespace VARCHAR, expires_at BIGINT, lifecycle VARCHAR, lifecycle_error VARCHAR, lifecycle_attempt_at BIGINT)");
         db.execute("INSERT INTO platform_tenant VALUES ('other','第二租户')");
         db.execute("""
-            INSERT INTO platform_tenant_namespace VALUES
+            INSERT INTO platform_tenant_namespace(id,tenant_id,cluster_id,namespace,expires_at,lifecycle,lifecycle_error) VALUES
             ('1','t','c','first',20,'EXPIRED',NULL), ('2','other','c','second',10,'EXPIRED',NULL),
-            ('3','t','c','stopped',5,'STOPPED',NULL), ('4','t','c','renewed',100,'ACTIVE',NULL),
+            ('3','t','c','stopped',5,'STOPPED',NULL), ('4','t','c','renewed',4102444800000,'ACTIVE',NULL),
             ('5','other','c','busy',30,'STOPPING','等待配额'), ('6','other','c','gone',40,'DELETING',NULL),
-            ('7','t','c','returning',100,'RESTORING',NULL)
+            ('7','t','c','returning',100,'RESTORING',NULL), ('8','t','c','expired',45,'ACTIVE','撤权失败')
             """);
         assertThatThrownBy(service::recoveryQueue).hasMessageContaining("平台管理员");
         actor.set("admin1");
         var queue = service.recoveryQueue();
-        assertThat(queue).extracting(NamespaceRequestMapper.RecoveryRow::id).containsExactly("2","1","3","5","6");
+        assertThat(queue).extracting(NamespaceRequestMapper.RecoveryRow::id).containsExactly("2","1","3","5","6","8","7");
         assertThat(queue.getFirst().tenantName()).isEqualTo("第二租户");
         assertThat(queue.getFirst().clusterName()).isEqualTo("测试集群");
     }

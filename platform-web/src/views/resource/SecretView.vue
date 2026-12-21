@@ -10,6 +10,7 @@ import { certificateOf, platformCertificateSecret } from '@/utils/certificates'
 import type { K8sSecret } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
+import { apiCodes } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -22,7 +23,7 @@ const router = useRouter()
 const route = useRoute()
 const perm = usePermission()
 /** 「创建 Secret」= 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
-const canCreate = computed(() => perm.has(pageCodes.secret.edit))
+const canCreate = computed(() => perm.has(pageCodes.secret.edit) && perm.has(apiCodes.secretCreate))
 /** ?open=<name> 只消费一次（避免每次刷新都重新弹详情） */
 let autoOpened = false
 
@@ -99,54 +100,67 @@ async function onDelete(row: K8sSecret): Promise<void> {
   }
 }
 
-// ---------- 详情抽屉（值默认掩码，可整体展开明文） ----------
+// 原值只在用户主动查看时请求，关闭抽屉和切换上下文时清空。
 const drawerVisible = ref(false)
 const detail = ref<K8sSecret | null>(null)
 const yamlText = ref('')
 const detailTab = ref('data')
-const showPlain = ref(false)
+const canGet = computed(() => perm.has(apiCodes.secretGet))
+const canYaml = computed(() => perm.has(apiCodes.secretYaml))
+const canReveal = computed(() => perm.has(apiCodes.secretReveal) && detail.value?.purpose === 'GENERAL')
+const plain = ref<Record<string, string> | null>(null)
+const revealing = ref(false)
+let requestId = 0
+const detailRows = computed(() => (detail.value?.keys ?? []).map(key => ({ key, value: plain.value?.[key] })))
 
-/**
- * docker config 是**压成一行的长 JSON**，不排开基本没法核对 auths 里有哪些 host。
- * 只认 `.dockerconfigjson` 这一个 key；解析失败（用户塞了别的东西）返回 null，按原文显示。
- */
-function prettyJson(key: string, value: string): string | null {
-  if (key.trim() !== '.dockerconfigjson') return null
+function protectedSecret(row: K8sSecret) {
+  return row.purpose === 'BLOCKED' || row.purpose === 'DEPENDENCY' || row.name === 'platform-registry-pull'
+}
+
+function clearValues() {
+  requestId++
+  plain.value = null
+  revealing.value = false
+}
+
+async function togglePlain() {
+  if (plain.value) { clearValues(); return }
+  if (!canReveal.value || !detail.value || revealing.value) return
+  const id = ++requestId
+  revealing.value = true
   try {
-    return JSON.stringify(JSON.parse(value), null, 2)
-  } catch {
-    return null
+    const result = await secretApi.reveal(detail.value.name, ctxParams.value)
+    if (id === requestId && drawerVisible.value && canReveal.value) plain.value = result.data ?? {}
+  } finally {
+    if (id === requestId) revealing.value = false
   }
 }
 
-/** 详情抽屉的行数据（值默认掩码；展开明文时 JSON 值会排开） */
-const detailRows = computed(() =>
-  Object.entries(detail.value?.data ?? {}).map(([key, value]) => ({
-    key,
-    value,
-    json: prettyJson(key, value),
-  })),
-)
-
 async function openDetail(row: K8sSecret): Promise<void> {
-  detail.value = row
+  if (!canGet.value && !canYaml.value) return
+  clearValues()
+  const id = requestId
+  const ctx = ctxParams.value
+  const result = canGet.value ? await secretApi.get(row.name, ctx) : row
+  if (id !== requestId || ctx !== ctxParams.value) return
+  detail.value = result
   yamlText.value = ''
-  detailTab.value = 'data'
-  showPlain.value = false
+  detailTab.value = canGet.value ? 'data' : 'yaml'
   drawerVisible.value = true
 }
 
-watch(detailTab, async (tab) => {
-  if (tab === 'yaml' && detail.value && !platformCertificateSecret(detail.value) && !yamlText.value) {
-    try {
-      yamlText.value = await secretApi.getYaml(detail.value.name, ctxParams.value)
-    } catch {
-      /* 拦截器已提示 */
-    }
-  }
+watch(drawerVisible, visible => {
+  if (!visible) { clearValues(); detail.value = null; yamlText.value = '' }
+}, { flush: 'sync' })
+watch(canReveal, allowed => { if (!allowed) clearValues() })
+watch([detailTab, drawerVisible, detail], async ([tab, visible, row]) => {
+  if (tab !== 'yaml' || !visible || !row || !canYaml.value || yamlText.value) return
+  clearValues()
+  const ctx = ctxParams.value
+  const text = await secretApi.getYaml(row.name, ctx)
+  if (row === detail.value && ctx === ctxParams.value) yamlText.value = text
 })
 
-// ---------- 上下文联动：顶栏 chip 变化时刷新 ----------
 onMounted(() => {
   void load()
   void refresh()
@@ -195,7 +209,8 @@ usePaletteAction({
       <el-table v-loading="loading || !ready" :data="filtered" stripe>
         <el-table-column label="名称" width="500">
           <template #default="{ row }">
-            <code class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code>
+            <code v-if="canGet || canYaml" class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code>
+            <code v-else class="res-name">{{ row.name }}</code>
             <el-tag v-if="platformCertificateSecret(row) || certificateOf(row)" size="small" effect="plain" class="ml-2">
               cert-manager · {{ certificateOf(row) || '托管证书' }}
             </el-tag>
@@ -212,7 +227,7 @@ usePaletteAction({
           <template #default="{ row }"><el-tag v-if="platformCertificateSecret(row)" type="info">证书托管</el-tag><el-tag v-else :type="row.immutable? 'warning' : 'success' ">{{ !row.immutable }}</el-tag></template>
         </el-table-column>
         <el-table-column label="数据项" min-width="100">
-          <template #default="{ row }">{{ Object.keys(row.data ?? {}).length }} 项</template>
+          <template #default="{ row }">{{ row.keyCount ?? 0 }} 项</template>
         </el-table-column>
         <el-table-column label="创建时间" min-width="170">
           <template #default="{ row }">{{ fmtDate(row.creationTime) }}</template>
@@ -224,13 +239,14 @@ usePaletteAction({
             <el-tooltip v-if="platformCertificateSecret(row)" content="由 cert-manager 维护，请通过对应证书管理" placement="top">
               <el-button link :icon="MoreFilled" disabled />
             </el-tooltip>
+            <el-tag v-else-if="protectedSecret(row)" type="info">受保护</el-tag>
             <el-dropdown v-else trigger="click">
               <el-button link type="primary" :icon="MoreFilled" />
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row)" @click="goEditor(row.name)">编辑</el-dropdown-item>
-                  <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
+                  <el-dropdown-item :disabled="isManaged(row) || !perm.has(pageCodes.secret.edit) || !perm.has(apiCodes.secretUpdate)" @click="goEditor(row.name)">编辑</el-dropdown-item>
+                  <el-dropdown-item divided :disabled="isManaged(row) || !perm.has(apiCodes.secretDelete)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -242,17 +258,20 @@ usePaletteAction({
 
     <!-- 详情 -->
     <el-drawer v-model="drawerVisible" :title="`Secret · ${detail?.name ?? ''}`" size="640px">
-      <template v-if="detail && platformCertificateSecret(detail)">
+      <template v-if="detail && canGet && platformCertificateSecret(detail)">
         <el-alert type="info" :closable="false" title="此 Secret 由 cert-manager 维护，证书和私钥内容不可查看。"/>
         <el-descriptions :column="1" class="mt-4">
           <el-descriptions-item label="关联证书">{{ certificateOf(detail) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="数据项">{{ Object.keys(detail.data ?? {}).join('、') || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="数据项">{{ (detail.keys ?? []).join('、') || '—' }}</el-descriptions-item>
         </el-descriptions>
       </template>
       <el-tabs v-else v-model="detailTab">
-        <el-tab-pane label="数据（脱敏）" name="data">
+        <el-tab-pane v-if="canGet" label="数据项" name="data">
           <div class="mask-bar">
-            <el-switch v-model="showPlain" inline-prompt active-text="显示明文" inactive-text="掩码" />
+            <el-button v-if="canReveal" :loading="revealing" @click="togglePlain">
+              {{ plain ? '隐藏原值' : '查看原值（记录审计）' }}
+            </el-button>
+            <span v-else class="muted">{{ detail?.purpose === 'GENERAL' ? '没有查看原值的权限' : '该凭据不提供原值查看' }}</span>
           </div>
           <el-table :data="detailRows" stripe>
             <el-table-column prop="key" label="Key" min-width="160">
@@ -260,14 +279,12 @@ usePaletteAction({
             </el-table-column>
             <el-table-column prop="value" label="Value" min-width="240">
               <template #default="{ row }">
-                <span v-if="!showPlain" class="kv-value">••••••••</span>
-                <pre v-else-if="row.json" class="kv-json">{{ row.json }}</pre>
-                <span v-else class="kv-value">{{ row.value }}</span>
+                <span class="kv-value">{{ plain ? row.value : '••••••••' }}</span>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane label="YAML（只读）" name="yaml">
+        <el-tab-pane v-if="canYaml" label="YAML（已脱敏）" name="yaml">
           <YamlBlock v-if="yamlText" :yaml="yamlText" />
           <div v-else class="muted">加载中…</div>
         </el-tab-pane>

@@ -12,6 +12,7 @@ import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuotaBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ import java.util.Set;
 
 @Slf4j
 @Service
+@org.springframework.boot.context.properties.ConfigurationProperties(prefix = "platform.namespace")
 @RequiredArgsConstructor
 public class NamespaceRecoveryWorker {
     private static final String MARKER = "platform.coding.com/recovery-allocation";
@@ -35,29 +37,51 @@ public class NamespaceRecoveryWorker {
     private final PlatformRbacTemplateMapper templates;
     private final KubernetesClientFactory clients;
     private final TransactionTemplate tx;
+    @lombok.Setter
+    @lombok.Getter
+    private java.util.List<String> protectedNamespaces = java.util.List.of();
 
     @Scheduled(fixedDelayString = "${platform.namespace.recovery-interval-ms:30000}")
     public void reconcile() {
         for (String id : allocations.due()) {
             try {
-                tx.executeWithoutResult(ignored -> {
-                    var row = allocations.lock(id);
-                    if (row == null) return;
-                    try {
-                        advance(row);
-                    } catch (RuntimeException e) {
-                        throw new ReconcileFailure(row.getLifecycle(), row.getExpiresAt(), e);
-                    }
-                });
-            } catch (ReconcileFailure failure) {
-                String reason = Objects.toString(failure.getCause().getMessage(), "集群操作失败");
-                tx.executeWithoutResult(ignored -> {
-                    var row = allocations.lock(id);
-                    if (row != null && failure.state.equals(row.getLifecycle()) && Objects.equals(failure.expiresAt, row.getExpiresAt()))
-                        allocations.transition(id, row.getLifecycle(), reason.substring(0, Math.min(990, reason.length())));
-                });
-                log.warn("空间生命周期操作待重试 allocation={}", id, failure.getCause());
+                process(id, null);
+            } catch (RuntimeException e) {
+                log.warn("处理回收记录失败 allocation={}", id, e);
             }
+        }
+    }
+
+    public void retry(String id, String expectedState) {
+        if (id == null || expectedState == null) throw new IllegalArgumentException("请刷新回收列表");
+        process(id, expectedState);
+    }
+
+    private void process(String id, String expectedState) {
+        try {
+            tx.executeWithoutResult(ignored -> {
+                var row = allocations.lock(id);
+                if (expectedState != null && (row == null || !expectedState.equals(row.getLifecycle())
+                        || !Set.of("STOPPING","DELETING","RESTORING","ACTIVE").contains(expectedState)
+                        || ("ACTIVE".equals(expectedState) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis()))))
+                    throw new IllegalStateException("任务状态已变化，请刷新");
+                if (row == null) return;
+                try {
+                    allocations.attempted(id);
+                    advance(row);
+                } catch (RuntimeException e) {
+                    throw new ReconcileFailure(row.getLifecycle(), row.getExpiresAt(), e);
+                }
+            });
+        } catch (ReconcileFailure failure) {
+            String reason = Objects.toString(failure.getCause().getMessage(), "集群操作失败");
+            tx.executeWithoutResult(ignored -> {
+                var row = allocations.lock(id);
+                if (row != null && failure.state.equals(row.getLifecycle()) && Objects.equals(failure.expiresAt, row.getExpiresAt()))
+                    allocations.transition(id, row.getLifecycle(), reason.substring(0, Math.min(990, reason.length())));
+            });
+            log.warn("空间生命周期操作待重试 allocation={}", id, failure.getCause());
+            if (expectedState != null) throw new IllegalStateException("重试未完成，请查看待回收空间中的失败原因");
         }
     }
 
@@ -76,23 +100,45 @@ public class NamespaceRecoveryWorker {
         if ("ACTIVE".equals(state) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())) return;
         if (!Set.of("ACTIVE", "STOPPING", "RESTORING", "DELETING").contains(state)) return;
         String ns = row.getNamespace();
+        if (com.coding.common.security.NamespaceProtection.protectedSpace(ns, protectedNamespaces))
+            throw new IllegalStateException("受保护空间，已停止回收操作");
+        if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) throw new IllegalStateException("缺少原空间 UID");
         var client = clients.getAdminClient(row.getClusterId());
         Namespace live = client.namespaces().withName(ns).get();
         if (live == null && "DELETING".equals(state)) {
             checkExclusive(row);
+            allocations.requireDeletable(row);
+            allocations.releasePorts(row);
+            allocations.removeReferences(row);
+            allocations.removeExposures(row);
+            allocations.retirePipelineRuns(row);
+            allocations.removePipelines(row);
+            allocations.removePlans(row);
+            allocations.closeRequests(row);
             allocations.retireApplications(row);
             allocations.retireMiddleware(row);
-            allocations.deleteByPrimaryKey(row.getId());
+            if (allocations.deleteByPrimaryKey(row.getId()) != 1) throw new IllegalStateException("分配记录发生变化");
             return;
         }
         if (live == null || row.getNamespaceUid() == null || !row.getNamespaceUid().equals(live.getMetadata().getUid()))
             throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
+        checkExclusive(row);
+        var label = live.getMetadata().getLabels().get(com.coding.common.security.NamespaceOwnership.LABEL);
+        var request = live.getMetadata().getAnnotations().get("platform.coding/namespace-request");
+        if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request)))
+            throw new IllegalStateException("空间上的分配 ID 或原申请标识不符");
+        if (live.getMetadata().getDeletionTimestamp() != null) {
+            if (!"DELETING".equals(state)) throw new IllegalStateException("命名空间正在删除");
+            allocations.transition(row.getId(), state, "等待集群完成删除，请检查剩余资源和 finalizer");
+            return;
+        }
         var tenant = tenants.selectByPrimaryKey(row.getTenantId());
         String sa = K8sNaming.tenantServiceAccount(tenant.getServiceAccount());
-        if ("STOPPING".equals(state)) checkExclusive(row);
+
         if ("ACTIVE".equals(state) || "STOPPING".equals(state)) {
             var binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
             if (binding != null) {
+                requireBinding(binding, sa, expectedRole(row));
                 client.resource(binding).lockResourceVersion(binding.getMetadata().getResourceVersion()).delete();
                 return;
             }
@@ -101,15 +147,21 @@ public class NamespaceRecoveryWorker {
             case "ACTIVE" -> allocations.transition(row.getId(), "EXPIRED", null);
             case "STOPPING" -> stopPods(row, client, ns);
             case "DELETING" -> {
-                checkExclusive(row);
-                if (live.getMetadata().getDeletionTimestamp() == null)
-                    client.resource(live).lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
+                allocations.requireDeletable(row);
+                var binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
+                if (binding != null) requireBinding(binding, sa, expectedRole(row));
+                client.resource(live).lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
             }
             case "RESTORING" -> {
                 if (row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis()) {
                     allocations.transition(row.getId(), "ACTIVE", "续期时间已过，等待撤销访问");
                     return;
                 }
+                var role = expectedRole(row);
+                NamespaceAllocationLabels.ensureVerified(client, live, row.getId());
+                var resource = client.rbac().roleBindings().inNamespace(ns).withName(sa);
+                var existing = resource.get();
+                if (existing != null) requireBinding(existing, sa, role);
                 var quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
                 if (quota != null) {
                     if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) throw new IllegalStateException("回收配额归属不符");
@@ -123,13 +175,8 @@ public class NamespaceRecoveryWorker {
                         client.resource(cron).lockResourceVersion().update();
                     }
                 }
-                var resource = client.rbac().roleBindings().inNamespace(ns).withName(sa);
-                var template = templates.selectByPrimaryKey(row.getRoleTemplateId());
-                var role = K8sNaming.templateClusterRole(template.getName());
-                var existing = resource.get();
-                if (existing != null && (!role.equals(existing.getRoleRef().getName()) || existing.getSubjects().stream()
-                        .noneMatch(s -> sa.equals(s.getName()) && "ServiceAccount".equals(s.getKind()) && SystemConstant.SYSTEM_NAMESPACE.equals(s.getNamespace()))))
-                    throw new IllegalStateException("现有 RoleBinding 与分配不一致");
+                existing = resource.get();
+                if (existing != null) requireBinding(existing, sa, role);
                 if (existing == null) client.rbac().roleBindings().inNamespace(ns).resource(new RoleBindingBuilder()
                         .withNewMetadata().withName(sa).withNamespace(ns).endMetadata()
                         .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io").withKind("ClusterRole").withName(role).endRoleRef()
@@ -139,6 +186,27 @@ public class NamespaceRecoveryWorker {
             }
             default -> throw new IllegalStateException(state);
         }
+    }
+
+    private String expectedRole(PlatformTenantNamespace row) {
+        var template = templates.selectByPrimaryKey(row.getRoleTemplateId());
+        if (template == null) throw new IllegalStateException("原角色模板不存在，请核对分配");
+        return K8sNaming.templateClusterRole(template.getName());
+    }
+
+    static void requireBinding(RoleBinding binding, String sa, String role) {
+        var ref = binding.getRoleRef();
+        var subjects = binding.getSubjects();
+        if (ref == null || !"ClusterRole".equals(ref.getKind()) || !"rbac.authorization.k8s.io".equals(ref.getApiGroup())
+                || !role.equals(ref.getName()) || subjects == null || subjects.size() != 1
+                || binding.getMetadata() == null || !sa.equals(binding.getMetadata().getName())
+                || binding.getMetadata().getDeletionTimestamp() != null)
+            throw new IllegalStateException("同名 RoleBinding 的角色、主体数量或状态与分配不符");
+        var subject = subjects.getFirst();
+        if (!"ServiceAccount".equals(subject.getKind()) || !sa.equals(subject.getName())
+                || !SystemConstant.SYSTEM_NAMESPACE.equals(subject.getNamespace())
+                || (subject.getApiGroup() != null && !subject.getApiGroup().isEmpty()))
+            throw new IllegalStateException("RoleBinding 绑定的服务账号与分配不符");
     }
 
     private void stopPods(PlatformTenantNamespace row, KubernetesClient client, String ns) {
@@ -183,9 +251,11 @@ public class NamespaceRecoveryWorker {
     }
 
     private void checkExclusive(PlatformTenantNamespace row) {
-        if (allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace()).stream()
-                .anyMatch(other -> !row.getId().equals(other.getId())))
-            throw new IllegalStateException("空间还有其他分配");
+        var owners = allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
+        if (owners.size() != 1 || !row.getId().equals(owners.getFirst().getId())
+                || !row.getTenantId().equals(owners.getFirst().getTenantId())
+                || !row.getNamespaceUid().equals(owners.getFirst().getNamespaceUid()))
+            throw new IllegalStateException("无法确认空间的唯一分配，请核实归属");
     }
 
     void verifyPodAdmission(KubernetesClient client, String ns) {

@@ -19,6 +19,8 @@ public class SpanDTO {
     /** resource.cluster.name（gateway 统一 upsert） */
     private String clusterName;
     private String namespace;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String allocationId;
     private String startTimeUnixNano;
     private String endTimeUnixNano;
     private Long durationMs;

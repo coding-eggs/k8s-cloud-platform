@@ -9,6 +9,8 @@ import java.util.Date;
 public class PlatformMiddlewareInstance {
 
     private String id;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String allocationId;
 
     private String clusterId;
 

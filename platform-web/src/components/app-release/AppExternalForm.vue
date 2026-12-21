@@ -32,9 +32,10 @@ const secretHint = computed(() =>
 const valid = computed(() => !!ext.value.host.trim() && !hostHint.value && !secretHint.value)
 
 /** 换了 Secret：键名在新 Secret 里没有就清掉；有 username / password 键就直接选上 */
-function pickSecret(name: string): void {
+async function pickSecret(name: string) {
   ext.value.secretName = name
-  const keys = secrets.keysOf(name)
+  const keys = await secrets.loadKeys(name)
+  if (name !== ext.value.secretName) return
   if (!keys.length) return
   const fit = (cur: string, guess: string): string =>
     keys.includes(cur) ? cur : keys.includes(guess) ? guess : ''
@@ -75,19 +76,19 @@ defineExpose({ valid, reload: secrets.reload })
       >
         <el-option v-for="s in secrets.options.value" :key="s.name" :label="s.name" :value="s.name">
           <span>{{ s.name }}</span>
-          <span class="app-dep-dlg__opt-hint">{{ s.keys.join(', ') || '无键' }}</span>
+          <span class="app-dep-dlg__opt-hint">{{ s.keyCount }} 个键</span>
         </el-option>
       </el-select>
       <AppSecretCreateLink :ctx="ctx" :loading="secrets.loading.value" @refresh="secrets.reload" />
     </div>
   </el-form-item>
   <el-form-item label="用户名键">
-    <el-select v-model="ext.usernameKey" filterable allow-create clearable default-first-option placeholder="Secret 里存用户名的键，如 username" :no-data-text="ext.secretName ? '没有候选键，可手填' : '先选 Secret'" style="width: 100%">
+    <el-select @focus="secrets.loadKeys(ext.secretName)" v-model="ext.usernameKey" filterable allow-create clearable default-first-option placeholder="Secret 里存用户名的键，如 username" :no-data-text="ext.secretName ? '没有候选键，可手填' : '先选 Secret'" style="width: 100%">
       <el-option v-for="k in secretKeys" :key="k" :label="k" :value="k" />
     </el-select>
   </el-form-item>
   <el-form-item label="密码键">
-    <el-select v-model="ext.passwordKey" filterable allow-create clearable default-first-option placeholder="Secret 里存密码的键，如 password" :no-data-text="ext.secretName ? '没有候选键，可手填' : '先选 Secret'" style="width: 100%">
+    <el-select @focus="secrets.loadKeys(ext.secretName)" v-model="ext.passwordKey" filterable allow-create clearable default-first-option placeholder="Secret 里存密码的键，如 password" :no-data-text="ext.secretName ? '没有候选键，可手填' : '先选 Secret'" style="width: 100%">
       <el-option v-for="k in secretKeys" :key="k" :label="k" :value="k" />
     </el-select>
     <div v-if="secretHint" class="app-dep-dlg__err">{{ secretHint }}</div>

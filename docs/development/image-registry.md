@@ -89,9 +89,9 @@ python3 scripts/harbor-replication.py --only docker.io --all --trigger --sequent
 
 **WSL2 单卡兼容镜像** 使用 `<Harbor 主机>/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1`。摘要为 `sha256:565ecc839e8f56b796b4a0bf2df1f95f1e5cf1a1cff03d8f7fe63d50d30a562b`。这是平台自行构建的镜像，独立于上游镜像的同步清单。部署到其他 Harbor 前需复制此镜像并保留摘要，目标节点需具有拉取权限。参见[构建和验证记录](../../tools/wsl-dra/official/README.md)。
 
-**准备后续扩容**。先按下方示例核验并补齐镜像，再开启集群级自动部署。脚本不修改节点标签或集群配置。WSL 使用宿主机驱动和 Toolkit 时，请确认该节点的 `nvidia.com/gpu.deploy.driver` 和 `nvidia.com/gpu.deploy.container-toolkit` 都为 `false`。若由 Operator 安装容器驱动，请核对新节点的操作系统在驱动清单内，并确认容器运行时通过平台预检。
+**准备后续扩容**　先按下方示例核验并补齐镜像，再开启集群级驱动自动部署。脚本不修改节点标签或集群配置。WSL 使用宿主机驱动和 Toolkit 时，请确认该节点的 `nvidia.com/gpu.deploy.driver` 和 `nvidia.com/gpu.deploy.container-toolkit` 都为 `false`。若由 Operator 安装容器驱动，请核对新节点的操作系统在驱动清单内，并确认容器运行时通过平台预检。
 
-`--gpu-full` 与 `--gpu-driver-os` 互斥。只需准备某个系统的驱动 时，把示例中的 `--gpu-full` 替换为 `--gpu-driver-os ubuntu24.04`。核验与同步须使用相同的镜像选择参数。`--gpu-project` 只接受单个项目名。例如配置 `--gpu-project platform` 后，Operator 的目标为 `harbor.ackcp.cloud/platform/nvcr.io/nvidia/gpu-operator:v26.7.3`。仅为 WSL 跳过驱动和 Toolkit 时仍需为同集群的 Linux 节点准备相应镜像，见[新增工作节点](cluster-prerequisites.md#wsl-worker-registration)。
+`--gpu-full` 与 `--gpu-driver-os` 互斥。只需准备某个系统的驱动时，把示例中的 `--gpu-full` 替换为 `--gpu-driver-os ubuntu24.04`。核验与同步须使用相同的镜像选择参数。`--gpu-project` 只接受单个项目名。例如配置 `--gpu-project platform` 后，Operator 的目标为 `harbor.ackcp.cloud/platform/nvcr.io/nvidia/gpu-operator:v26.7.3`。WSL 节点复用宿主机驱动，同集群中由 Operator 安装驱动的原生 Linux 节点仍需对应的驱动镜像，见[新增工作节点](cluster-prerequisites.md#wsl-worker-registration)。
 
 在仓库根目录用 Bash 执行。脚本从环境变量读取 `HARBOR_ADMIN_USER`（默认 `admin`）和 `HARBOR_ADMIN_PASSWORD`。只读检查需要目标项目的读取权限。原生复制需要配置项目、上游和复制规则的权限。
 

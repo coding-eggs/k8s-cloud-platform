@@ -38,24 +38,24 @@ public enum MetricQuery {
 
 
 
-    // ===== 工作负载详情（占位符 = owner_kind, owner_name[正则]；网络/磁盘再前置一个方向 %s）=====
+    // ===== 工作负载详情（占位符 = 集群、命名空间、owner_kind、owner_name 正则）=====
     // pod 归并到工作负载靠 kube_pod_owner：owner_kind 用 K8s 原生 PascalCase（Deployment/StatefulSet/DaemonSet）。
     // 注意 Deployment 的 pod 实际归 ReplicaSet 管，不能直接按 owner_kind=Deployment 查——
     //   由 MetricsService 先列出该 Deployment 名下的 RS，把 RS 名拼成正则填进 owner_name（owner_kind 传 ReplicaSet）。
     WORKLOAD_CPU_USED(MetricLabels.class,
-            "sum(rate(container_cpu_usage_seconds_total{container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
     WORKLOAD_MEMORY_USED(MetricLabels.class,
-            "sum(container_memory_working_set_bytes{container!=\"POD\",pod!=\"\"} * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(container_memory_working_set_bytes{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"} * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
     WORKLOAD_NETWORK_RECEIVE(MetricLabels.class,
-            "sum(rate(container_network_receive_bytes_total{container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(rate(container_network_receive_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
     WORKLOAD_NETWORK_TRANSMIT(MetricLabels.class,
-            "sum(rate(container_network_transmit_bytes_total{container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
     WORKLOAD_DISK_READ(MetricLabels.class,
-            "sum(rate(container_fs_reads_bytes_total{container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
     WORKLOAD_DISK_WRITE(MetricLabels.class,
-            "sum(rate(container_fs_writes_bytes_total{container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{owner_kind='%s',owner_name=~'%s'})"),
+            "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
     // ===== 中间件实例（%s = clusterName, namespace, pod 正则；跨该实例全部 Pod 聚合）=====
     // Pod 集合由 k8s-server 按与状态判定相同的 selector 读出（中间件实例可能由多个工作负载组成，

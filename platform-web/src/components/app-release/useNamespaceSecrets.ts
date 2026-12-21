@@ -1,7 +1,7 @@
 /**
  * 应用所在命名空间的 Secret 候选（名 + 键），给环境变量的 Secret 行和外部依赖的 Secret 登记用。
  *
- * - 只留名、类型、键名：列表接口会带回明文值，取完立刻丢掉，不放进任何响应式状态。
+ * - 列表只取可引用的普通凭据。按需加载键名，不能查看详情时仍可手填。
  * - 没有 tenant:secret:list 就不发请求（候选是锦上添花，下拉都允许手填）。
  * - 失败只置空，不阻塞编辑。
  */
@@ -11,7 +11,7 @@ import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 
 export interface SecretCtx { tenantId?: string; clusterId: string; namespace: string }
-export interface SecretOption { name: string; type: string; keys: string[] }
+export interface SecretOption { name: string; type: string; keyCount: number; keys: string[] }
 
 export function useNamespaceSecrets(ctx: Ref<SecretCtx>) {
   const perm = usePermission()
@@ -32,10 +32,8 @@ export function useNamespaceSecrets(ctx: Ref<SecretCtx>) {
       const cur = ctx.value
       if (key !== `${cur.tenantId}|${cur.clusterId}|${cur.namespace}`) return
       options.value = (list ?? [])
-        // 镜像拉取凭据、SA token 不是给应用读的
-        .filter((s) => s.type !== 'kubernetes.io/dockerconfigjson' && s.type !== 'kubernetes.io/dockercfg'
-          && s.type !== 'kubernetes.io/service-account-token')
-        .map((s) => ({ name: s.name, type: s.type, keys: Object.keys(s.data ?? {}).sort() }))
+        .filter(s => s.purpose === 'GENERAL')
+        .map(s => ({ name: s.name, type: s.type, keyCount: s.keyCount ?? 0, keys: [] }))
         .sort((a, b) => a.name.localeCompare(b.name))
     } catch {
       options.value = []
@@ -44,9 +42,22 @@ export function useNamespaceSecrets(ctx: Ref<SecretCtx>) {
     }
   }
 
+  async function loadKeys(name?: string | null): Promise<string[]> {
+    const row = options.value.find(s => s.name === name)
+    if (!row || !perm.has(apiCodes.secretGet)) return []
+    if (row.keys.length) return row.keys
+    const c = ctx.value
+    try {
+      const item = await secretApi.get(row.name, { ...c, tenantId: c.tenantId ?? '' })
+      if (!options.value.includes(row) || item.purpose !== 'GENERAL') return []
+      row.keys = item.keys ?? []
+      return row.keys
+    } catch { return [] }
+  }
+
   function keysOf(name?: string | null): string[] {
     return options.value.find((o) => o.name === name)?.keys ?? []
   }
 
-  return { options, loading, reload, keysOf, canList }
+  return { options, loading, reload, loadKeys, keysOf, canList }
 }

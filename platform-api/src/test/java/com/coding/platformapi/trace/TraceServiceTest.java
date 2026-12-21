@@ -30,7 +30,7 @@ class TraceServiceTest {
 
     @Test
     void aTenantSearchCarriesItsAllocationPairsAsScopes() {
-        when(allocations.listByTenant("t1")).thenReturn(List.of(
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(
                 alloc("t1", "c1", "movie-ns"), alloc("t1", "c1", "shared")));
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
         when(tempo.search(any(), anyList())).thenReturn(List.of());
@@ -41,8 +41,8 @@ class TraceServiceTest {
         ArgumentCaptor<List<TraceScope>> scopes = ArgumentCaptor.forClass(List.class);
         verify(tempo).search(any(), scopes.capture());
         assertThat(scopes.getValue()).containsExactly(
-                new TraceScope("coding-cluster", "movie-ns"),
-                new TraceScope("coding-cluster", "shared"));
+                new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"),
+                new TraceScope("coding-cluster", "shared", "alloc-shared"));
     }
 
     @Test
@@ -72,7 +72,7 @@ class TraceServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<TraceScope>> scopes = ArgumentCaptor.forClass(List.class);
         verify(tempo).search(any(), scopes.capture());
-        assertThat(scopes.getValue()).containsExactly(new TraceScope("coding-cluster", "movie-ns"));
+        assertThat(scopes.getValue()).containsExactly(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"));
     }
 
     @Test
@@ -85,8 +85,8 @@ class TraceServiceTest {
         req.setTenantId("t2"); // 试图查别人 → 被帽覆盖
         svc.search(req, "t1");
 
-        verify(allocations).listByTenant("t1");
-        verify(allocations, org.mockito.Mockito.never()).listByTenant("t2");
+        verify(allocations).listActiveByTenant("t1");
+        verify(allocations, org.mockito.Mockito.never()).listActiveByTenant("t2");
     }
 
     @Test
@@ -107,9 +107,11 @@ class TraceServiceTest {
     void aDetailWithNoVisibleSpanReadsAsNotFound() {
         allocation("t1", "c1", "movie-ns");
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
+        var old = span("old", "coding-cluster", "movie-ns");
+        old.setAllocationId("previous-tenant");
         when(tempo.get("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")).thenReturn(new TraceDetailDTO(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                List.of(span("s1", "coding-cluster", "other-ns"))));
+                List.of(old, span("s1", "coding-cluster", "other-ns"))));
 
         assertThatThrownBy(() -> svc.get("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "t1"))
                 .hasMessageContaining("不存在")
@@ -125,20 +127,20 @@ class TraceServiceTest {
         var out = svc.get("cccccccccccccccccccccccccccccccc", null);
 
         assertThat(out.getSpans()).hasSize(2);
-        verify(allocations, org.mockito.Mockito.never()).listByTenant(any());
+        verify(allocations, org.mockito.Mockito.never()).listActiveByTenant(any());
     }
 
     @Test
     void aTenantWithoutAllocationsIsRejected() {
-        when(allocations.listByTenant("t9")).thenReturn(List.of());
+        when(allocations.listActiveByTenant("t9")).thenReturn(List.of());
 
         assertThatThrownBy(() -> svc.search(new TraceSearchRequest(), "t9"))
-                .hasMessageContaining("没有分配任何命名空间");
+                .hasMessageContaining("当前没有可访问的命名空间");
     }
 
     @Test
     void allocationRowsOfDeletedClustersAreSkipped() {
-        when(allocations.listByTenant("t1")).thenReturn(List.of(
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(
                 alloc("t1", "gone", "dead-ns"), alloc("t1", "c1", "movie-ns")));
         when(clusters.requireName("gone")).thenThrow(new RuntimeException("cluster deleted"));
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
@@ -149,7 +151,7 @@ class TraceServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<TraceScope>> scopes = ArgumentCaptor.forClass(List.class);
         verify(tempo).search(any(), scopes.capture());
-        assertThat(scopes.getValue()).containsExactly(new TraceScope("coding-cluster", "movie-ns"));
+        assertThat(scopes.getValue()).containsExactly(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"));
     }
 
     @Test
@@ -164,7 +166,7 @@ class TraceServiceTest {
     }
 
     private void allocation(String tenantId, String clusterId, String namespace) {
-        when(allocations.listByTenant(tenantId)).thenReturn(List.of(alloc(tenantId, clusterId, namespace)));
+        when(allocations.listActiveByTenant(tenantId)).thenReturn(List.of(alloc(tenantId, clusterId, namespace)));
     }
 
     private static PlatformTenantNamespace alloc(String tenantId, String clusterId, String namespace) {
@@ -172,11 +174,13 @@ class TraceServiceTest {
         row.setTenantId(tenantId);
         row.setClusterId(clusterId);
         row.setNamespace(namespace);
+        row.setId("alloc-" + namespace);
+        row.setNamespaceUid("uid-" + namespace);
         return row;
     }
 
     private static SpanDTO span(String spanId, String cluster, String namespace) {
-        return new SpanDTO(spanId, null, "op", "svc", cluster, namespace,
+        return new SpanDTO(spanId, null, "op", "svc", cluster, namespace, "alloc-" + namespace,
                 "1", "2", 1L, "STATUS_CODE_OK", null);
     }
 }

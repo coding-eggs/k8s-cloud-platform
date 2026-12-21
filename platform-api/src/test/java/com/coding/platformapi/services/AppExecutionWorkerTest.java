@@ -282,13 +282,13 @@ class AppExecutionWorkerTest {
     @SuppressWarnings("unchecked")
     void executionLeftRunningByADeadInstanceEndsInterrupted() throws Exception {
         K8sAppClient client = mock(K8sAppClient.class);
-        AppReleaseExecutor real = new AppReleaseExecutor(mock(PlatformApplicationMapper.class),
+        AppReleaseExecutor real = new AppReleaseExecutor(mock(AppExecutionAuthorization.class), mock(PlatformApplicationMapper.class),
                 mock(PlatformAppReleaseMapper.class), executions, mock(PlatformApplicationResourceMapper.class),
                 client, mock(AppDependencyService.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("restarted"),
                 mock(ObjectProvider.class), mock(ObjectProvider.class),
                 new AppExecutionJournal(mock(PlatformAppExecutionLogMapper.class)),
-                mock(PlatformTransactionManager.class), 30);
+                mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
         AppExecutionWorker restarted = new AppExecutionWorker(real, executions, new AppExecutionLease("restarted"), 4);
         try {
             PlatformAppExecution orphan = stored(1, "RUNNING");

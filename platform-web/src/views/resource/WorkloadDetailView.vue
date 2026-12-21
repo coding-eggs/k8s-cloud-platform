@@ -562,7 +562,7 @@ const contextDesc = computed(() => {
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="logs">日志</el-dropdown-item>
-                      <el-dropdown-item command="exec" :disabled="row.phase !== 'Running'">Exec</el-dropdown-item>
+                      <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                       <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                       <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
                     </el-dropdown-menu>
@@ -709,7 +709,7 @@ const contextDesc = computed(() => {
         <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
       </div>
       <PodTerminal
-        v-if="execVisible && execPod"
+        v-if="perm.has(apiCodes.podExec) && execVisible && execPod"
         :key="execContainer"
         :tenant-id="ctxParams.tenantId"
         :cluster-id="ctxParams.clusterId"

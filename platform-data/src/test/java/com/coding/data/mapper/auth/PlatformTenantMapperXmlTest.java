@@ -15,6 +15,10 @@ class PlatformTenantMapperXmlTest {
     void selectiveUpdatePersistsSoftDeletionWithoutChangingStatus() throws Exception {
         String resource = "mapper/auth/PlatformTenantMapper.xml";
         Configuration config = new Configuration();
+        String allocations = "mapper/auth/PlatformTenantNamespaceMapper.xml";
+        try (var input = getClass().getClassLoader().getResourceAsStream(allocations)) {
+            new XMLMapperBuilder(input, config, allocations, config.getSqlFragments()).parse();
+        }
         try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
             new XMLMapperBuilder(input, config, resource, config.getSqlFragments()).parse();
         }

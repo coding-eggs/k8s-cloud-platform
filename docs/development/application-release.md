@@ -89,11 +89,9 @@ PRECHECK 后直接跳到 PRUNE，删掉台账 `platform_application_resource` �
 
 在服务配置「基本 → 对外暴露」中，有端口的服务可选「不暴露」「NodePort」「网关 HTTP」「网关 HTTPS」或「网关 TCP」。
 
-- **NodePort**：端口固定在 30000-32767。留空则**保存时由平台挑一个空闲端口写进 desired**（`AppNodePortAllocator`），
-  之后发布 / 回滚都不变——不交给 K8s 随机（本集群 nodePort 范围是 1-65535，随机会落到低端口或端口池段）。
-  「空闲」= 集群所有 Service 已占用的 nodePort（k8s-server `GET /application/node-ports`）∪ 同集群其他应用服务已保存的
-  nodePort；自己的线上 Service / 台账行不算。填了的端口被占就在保存时拒绝。读不到集群则保存失败，不猜。
-  并发两次保存挑到同一端口的极小概率由发布时 K8s 报「端口已占用」兜底。desired 存 `expose: nodeport` + `nodePort`。
+- **NodePort** 由应用、独立 Service 和中间件共用的 NodePortAllocator 管理。新端口范围为 30000～32767。应用保存时将分配结果写入 desired，发布和回滚复核端口占用。独立 Service 可一次指定多个端口，其余留空项由平台分配。原服务端口和协议不变时可保留已有范围外编号。
+  平台检查当前集群的业务端口、网关端口、负载均衡健康检查端口，以及应用草稿和中间件预留。读取占用情况失败时停止分配。多个请求同时选中同一端口时，Kubernetes 写入仍可能拒绝其中一个请求，请刷新后重新分配。
+  独立 Service 的 LoadBalancer 和 externalIPs 仅限平台管理员代管。租户可以删除外部 IP 或切回集群内访问。
 - **网关 HTTP / HTTPS / TCP** 经 `istio-system/external-gateway` 转发。应用 Service 保持 ClusterIP，外部端口从 Istio 组件的应用端口池分配，默认范围为 20000–20999。每个服务独占一个端口，端口号保存在 `platform_ingress_port`，不写入 desired。
 
 | 对外暴露 | desired 中的 `expose` | `platform-ingress` 监听名 | 路由与后端 |
@@ -315,9 +313,7 @@ live_release_no 只在执行成功时切换，所以失败的操作不改变「�
 | `volumes` | 工作负载页的 `VolumeDef[]` | 类型与工作负载页相同：`emptyDir / configMap / secret / persistentVolumeClaim / hostPath / projected / downwardAPI / csi / nfs`；卷名 DNS 标签（≤63）且唯一；`configMap`、`secret` 的 items 必须同时填 key 与 path；`projected` 至少一个来源，`downwardAPI` 至少一个文件项；`emptyDir.sizeLimit` 在 desired 里按字节存，渲染成 `Gi / Mi` 数量 |
 | `volumeMounts` | 工作负载页的 `VolumeMount[]`（`name / mountPath / readOnly / subPath`） | `name` 必须引用本次定义的卷；`mountPath` 绝对路径、唯一，不能互相覆盖，也不能与持久化数据卷（默认 `/data`）、配置文件路径、日志目录重叠 |
 
-- **`hostPath` 只对平台管理员开放**（token 的 `platformRoles` 含 `admin`，与前端 `permission.isAdmin` 同源）：
-  保存（`AppServiceConfigService`）与灰度里改配置（`AppCanaryService`）都过 `AppHostPathGuard`，
-  租户提交带 hostPath 的配置直接报错；前端对非管理员不显示这个选项。
+- **宿主机目录、直接 NFS 和 CSI 内联卷仅限平台管理员在平台视图代管**。应用保存、复制和灰度配置由 AppVolumeGuard 检查，下发时复核 Pod 模板。租户可移除已有受限卷或改用 PVC。PVC 底层使用 NFS、CSI 不受限制。
 - 候选下拉：节点标签来自 `nodeCatalog`（按应用所在集群）；ConfigMap / Secret / PVC 来自资源域上下文，
   切到「挂载」页签时服务页会把命名空间对齐到应用所在命名空间（与「打开工作负载页」同一做法）。
 - 渲染：`AppScheduling` 产出 `podAffinity` / `podVolumes` / `podVolumeMounts`，chart 里与
@@ -439,7 +435,7 @@ key 不能以它结尾。
 - [ ] 发布卡在健康检查时点「取消发布」：几秒内变「已中断」、发布/下线按钮恢复可用；点「继续」能从当前阶段跑完；
       已下发的对象仍在（取消不回滚）。断得准一点：取消瞬间正好在某一步执行中，那一步收尾不能把状态改回「进行中」。
 - [ ] 下线：对象全部删除、PVC 还在；再发布一次（全选）后服务恢复，StatefulSet 挂回原来的卷。
-- [ ] NodePort：留空时概览显示集群分配的端口且可访问；改成固定端口后发布，端口变成固定值；改回「不暴露」后 Service 变 ClusterIP。
+- [ ] NodePort：留空时概览显示平台分配的端口且可访问；改成固定端口后发布，端口变成固定值；改回「不暴露」后 Service 变 ClusterIP。
 - [ ] 已中断时直接发新版本，旧执行被取代（顺带验证 `supersedeInterrupted` 的 SQL）。
 - [ ] 一个应用卡住时，其他应用仍能发布。
 - [ ] 回滚后线上配置与旧快照一致。
@@ -483,7 +479,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 - [ ] affinity：在工作负载同款表单里配一条 podAntiAffinity 让副本分散；空 term 被丢掉（不会废掉整条 required）。
 - [ ] 挂载：emptyDir / ConfigMap / Secret / PVC 各挂一次，卷定义与挂载点分开填；挂载点引用不存在的卷、
       路径与持久化 `/data` 或配置文件重叠时保存被拒；projected / downwardAPI / CSI / NFS 至少各在 helm 清单里渲染一次。
-- [ ] hostPath：租户账号看不到该选项、直接调接口保存被拒（"只允许平台管理员"）；管理员保存后 Pod 能读写节点路径。
+- [ ] hostPath、直接 NFS 和 CSI 内联卷：租户账号看不到新增选项、直接调接口保存被拒（"只允许平台管理员"）；管理员保存后 Pod 能读写节点路径。
 - [ ] 回滚到设置调度前的版本：nodeSelector / tolerations / affinity / volumes 随之消失。
 
 入口灰度（§1.8）：
@@ -510,7 +506,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 ## 6. 已知限制
 
 - **调度与挂载**：`nodeSelector` 只是标签匹配，租户能选到任何带该标签的节点（含控制面，只要标签对得上）；
-  hostPath 仅平台管理员；灰度版本若挂了 ReadWriteOnce 的 PVC，
+  hostPath、直接 NFS、CSI 内联卷仅限平台管理员代管；灰度版本若挂了 ReadWriteOnce 的 PVC，
   两个副本可能抢不到同一块盘（与「有状态服务不能灰度」同源）。
 - **灰度**：集群内调用分流依赖应用为 L7 网格（非 L7 时 canary 只接网关进来的流量）；内部 header 直达要调用方透传请求头；
   TCPRoute 挂 Service 在 waypoint 上未核对（见 §5）；有状态服务不能灰度；

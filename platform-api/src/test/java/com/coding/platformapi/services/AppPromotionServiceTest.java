@@ -77,6 +77,7 @@ class AppPromotionServiceTest {
         app.setNamespace(ns);
         app.setLiveReleaseNo(no);
         when(apps.selectById(id)).thenReturn(app);
+        when(apps.selectAccessibleById(id, "tenant")).thenReturn(app);
         when(apps.selectByIdForUpdate(id)).thenReturn(app);
         return app;
     }

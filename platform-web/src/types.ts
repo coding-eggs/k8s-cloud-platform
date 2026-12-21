@@ -25,6 +25,8 @@ import type { MetricSeriesResponse } from './types/metrics'
 
 /** K8s 集群（kubeconfig 不下发，恒为 null） */
 export interface K8sCluster {
+  probedVersions?: Partial<Record<'version' | 'containerRuntime' | 'istioVersion' | 'calicoVersion',
+    { value?: string | null; sampledAt: number }>>
   clusterId: string
   clusterName: string
   kubeconfig?: string | null
@@ -76,6 +78,8 @@ export interface K8sClusterOption {
  * 不能把 null 当 0 渲染 —— 「一个异常 Pod 都没有」与「不知道有没有」是相反结论。
  */
 export interface K8sClusterOverview {
+  containerRuntime?: string | null
+  sampledAt?: number | null
   serverVersion?: string | null
   nodeSummary?: K8sNodeSummary | null
   /** 需要关注的节点：未 Ready **或** 有 pressure（不是字面上的 notReady 列表） */
@@ -456,6 +460,7 @@ export interface TokenUserInfo {
   status?: number
   tenantInfo?: UserTenantInfo | null
   /** 平台域角色 code（如 admin） */
+  canSwitchToPlatform?: boolean
   platformRoles?: string[] | null
   /** 当前上下文权限点闭包 */
   permissions?: string[] | null
@@ -550,6 +555,8 @@ export interface NamespaceAllocation {
   expiresAt?: number
   lifecycle?: string
   lifecycleError?: string
+  lifecycleAttemptAt?: number
+  requested?: boolean
   id: string
   tenantId: string
   clusterId: string
@@ -668,12 +675,17 @@ export interface K8sConfigMap {
 
 /** Secret（data 为明文，后端已从 base64 解码） */
 export interface K8sSecret {
+  keys?: string[]
+  keyCount?: number
+  resourceVersion?: string
+  removedKeys?: string[]
+  purpose?: 'GENERAL' | 'PULL' | 'TLS' | 'DEPENDENCY' | 'BLOCKED'
   annotations?: Record<string, string> | null
   name: string
   namespace: string
   labels?: Record<string, string> | null
   type: string
-  /** key-value 明文（提交时后端映射到 stringData；读取时由 base64 data 解码） */
+  /** 仅写入或单独授权查看原值时使用 */
   data?: Record<string, string> | null
   /** 不可变：true 后 data 不可再修改 */
   immutable?: boolean | null
@@ -1264,6 +1276,7 @@ export interface GpuOperatorPreflight {
   pluginState: 'ABSENT' | 'EXTERNAL' | 'UNKNOWN'
   discoveredGpuNodes: number | null
   reportedGpuNodes: number | null
+  availableGpuNodes?: number | null
   nodes: {
     name: string
     os?: string | null
@@ -1278,6 +1291,7 @@ export interface GpuOperatorPreflight {
     toolkit?: GpuOwner | null
     skipDriver?: boolean | null
     wslGpuHint?: boolean | null
+    availability?: 'AVAILABLE' | 'OFFLINE' | 'NOT_READY' | 'CORDONED' | 'NO_REPORT' | 'NO_CAPACITY' | 'UNKNOWN' | null
   }[]
   namespacePolicy: 'PRIVILEGED' | 'BASELINE' | 'RESTRICTED' | 'UNLABELED' | 'ABSENT' | 'UNKNOWN'
   prerequisitesAccess: 'ALLOWED' | 'DENIED' | 'UNKNOWN'
@@ -1335,6 +1349,7 @@ export interface K8sComponentStatus {
   platformAlerting?: boolean
   /** 告警回调地址的平台默认值（表单预填；clusterId 由后端拼） */
   defaultAlertWebhookUrl?: string | null
+  alertGatewayUrls?: string[] | null
   /** 当前生效的告警回调地址（上次成功操作的快照）—— 编辑表单预填它 */
   alertWebhookUrl?: string | null
   /** 安装时是否需要填 Thanos Receive 地址（Prometheus 的 remoteWrite 目标） */
@@ -2749,6 +2764,11 @@ export interface MeshTopology {
  * 审计日志行（S0.1）。没有单条详情端点：列表即返回全部字段，详情为行展开。
  */
 export interface AuditLog {
+  viewType?: string | null
+  accessMode?: string | null
+  executionIdentity?: string | null
+  requestId?: string | null
+  executionId?: string | null
   id: number
   occurredAt: string
   actorUsername: string
@@ -2776,6 +2796,9 @@ export interface AuditLog {
  * 审计列表查询：筛选 + 游标分页（游标 = 上一页最后一条的 occurredAt + id）。
  */
 export interface AuditQuery {
+  accessMode?: string | null
+  requestId?: string | null
+  executionId?: string | null
   from?: string | null
   to?: string | null
   actorUsername?: string | null

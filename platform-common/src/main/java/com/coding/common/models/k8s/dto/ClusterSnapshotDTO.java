@@ -15,6 +15,7 @@ import java.util.List;
 public class ClusterSnapshotDTO {
     /** 采样时 API Server 报告的版本。无读取权限时为空。 */
     private String serverVersion;
+    private String containerRuntime;
 
 
     /** 全部节点（含 Ready 的）健康投影，按 name 升序 */

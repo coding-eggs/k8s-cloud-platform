@@ -21,6 +21,22 @@ export function canRecordGpuReuse(row: K8sComponentStatus): boolean {
 
 type GpuNode = GpuOperatorPreflight['nodes'][number]
 
+export function gpuNodeSummary(probe?: GpuOperatorPreflight | null): string {
+  if (!probe || probe.discoveredGpuNodes == null) return 'GPU 节点状态未知'
+  return `GPU 节点：发现 ${probe.discoveredGpuNodes} · 已上报 ${probe.reportedGpuNodes ?? '未知'} · 在线可用 ${probe.availableGpuNodes ?? '未知'}`
+}
+
+export function gpuAvailability(node: GpuNode): string {
+  return { AVAILABLE: '在线可用', OFFLINE: '节点离线', NOT_READY: '节点未就绪', CORDONED: '已暂停调度',
+    NO_REPORT: '尚未上报设备', NO_CAPACITY: '无可分配整卡', UNKNOWN: '节点状态未知' }[node.availability ?? 'UNKNOWN']
+}
+
+export function offlineGpuNodes(probe?: GpuOperatorPreflight | null): string {
+  const names = probe?.nodes?.filter(n => isGpuTarget(n) && n.availability === 'OFFLINE').map(n => n.name) ?? []
+  if (!names.length) return ''
+  return names.length <= 2 ? `GPU 节点 ${names.join('、')} 离线` : `${names[0]} 等 ${names.length} 个 GPU 节点离线`
+}
+
 export function isGpuTarget(node: GpuNode) {
   return node.wslGpuHint === true || node.discovery === 'DISCOVERED' || node.discovery === 'REPORTED'
     || (node.discovery === 'PENDING' && [node.driver?.observed, node.toolkit?.observed]

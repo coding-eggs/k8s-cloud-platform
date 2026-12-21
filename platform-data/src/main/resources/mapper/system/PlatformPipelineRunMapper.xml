@@ -117,7 +117,7 @@
   <select id="selectByRunName" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
     from platform_pipeline_run
-    where run_name = #{runName,jdbcType=VARCHAR}
+    where namespace_retired=false and run_name = #{runName,jdbcType=VARCHAR}
   </select>
 
   <select id="lockForArchive" resultMap="BaseResultMap" useCache="false" flushCache="true">
@@ -128,7 +128,7 @@
   <select id="listByPipeline" resultMap="BaseResultMap">
     select <include refid="List_Column_List" />
     from platform_pipeline_run
-    where pipeline_id = #{pipelineId,jdbcType=VARCHAR}
+    where namespace_retired=false and pipeline_id = #{pipelineId,jdbcType=VARCHAR}
       and cluster_id = #{clusterId,jdbcType=VARCHAR}
       and namespace = #{namespace,jdbcType=VARCHAR}
     order by created_at desc, id desc
@@ -140,7 +140,7 @@
     select id, pipeline_id, cluster_id, namespace, run_name, status, start_time, completion_time,
            source_json, created_at
     from platform_pipeline_run
-    where pipeline_id = #{pipelineId,jdbcType=VARCHAR}
+    where namespace_retired=false and pipeline_id = #{pipelineId,jdbcType=VARCHAR}
       and status = 'SUCCEEDED'
     order by start_time desc, created_at desc, id desc
     limit #{limit}
@@ -151,7 +151,7 @@
     select id, pipeline_id, run_name, tenant_id, cluster_id, namespace, status,
            artifacts_json, source_json, canvas_json
     from platform_pipeline_run
-    where status = 'SUCCEEDED'
+    where namespace_retired=false and status = 'SUCCEEDED'
       and cluster_id = #{clusterId,jdbcType=VARCHAR}
       and namespace = #{namespace,jdbcType=VARCHAR}
       <choose>
@@ -171,7 +171,7 @@
 
   <select id="listAll" resultMap="BaseResultMap">
     select <include refid="List_Column_List" />
-    from platform_pipeline_run
+    from platform_pipeline_run where namespace_retired=false
   </select>
 
   <!-- 孤儿对账的候选：库里还说在跑的那些行。常态 0~1 条 -->

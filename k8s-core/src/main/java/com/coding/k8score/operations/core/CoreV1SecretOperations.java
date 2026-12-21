@@ -6,13 +6,15 @@ import com.coding.common.models.k8s.dto.SecretDTO;
 import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.converter.impl.core.CoreV1SecretConverter;
 import com.coding.k8score.operations.NamespacedOperations;
-import com.coding.k8score.operations.ServerSideApply;
+import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import java.util.function.Function;
+import java.util.LinkedHashMap;
+import java.util.Objects;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.Serialization;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -24,15 +26,35 @@ import java.util.List;
  * 一旦支持 list-all，就变成"读全集群每个命名空间的 Secret"，含 kube-system 里 SA token 那类。那不是能力补齐，
  * 是敏感面扩张，须单独评估后再放开（届时同时要配 {@code platform:secret:list-all} 权限行的显式角色绑定）。
  */
-@Slf4j
-@RequiredArgsConstructor
+@lombok.AllArgsConstructor(access = lombok.AccessLevel.PRIVATE)
 public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
 
     public final static String apiVersion = "v1";
 
     private final KubernetesClient client;
-
     private final CommonConverter<Secret, SecretDTO> converter;
+    private final Function<Secret, String> classify;
+
+    public CoreV1SecretOperations(KubernetesClient client, CommonConverter<Secret, SecretDTO> converter) {
+        this(client, converter, secret -> "BLOCKED");
+    }
+
+    public CoreV1SecretOperations withPolicy(Function<Secret, String> policy) {
+        return new CoreV1SecretOperations(client, converter, policy);
+    }
+
+    private SecretDTO describe(Secret source) {
+        if (source == null) return null;
+        SecretDTO result = converter.revert(source);
+        result.setPurpose(classify.apply(source));
+        return result;
+    }
+
+    private SecretDTO summary(Secret source) {
+        SecretDTO result = describe(source);
+        result.setKeys(null);
+        return result;
+    }
 
     @Override
     public String apiVersion() {
@@ -49,9 +71,8 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         if (StringUtils.hasText(fieldSelector)) {
             options.setFieldSelector(fieldSelector);
         }
-        client.secrets().inNamespace(ns).list(options);
         List<Secret> items = client.secrets().inNamespace(ns).list(options).getItems();
-        return items.stream().map(converter::revert).toList();
+        return items.stream().map(this::summary).toList();
     }
 
     @Override
@@ -63,53 +84,96 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
                 .inNamespace(namespace)
                 .withName(name)
                 .get();
-        return converter.revert(secret);
+        return describe(secret);
+    }
+
+    public SecretDTO reveal(String namespace, String name) {
+        Secret live = required(namespace, name);
+        if (!"GENERAL".equals(classify.apply(live))) throw denied("该凭据不允许通过 Secret 页面查看原值");
+        return CoreV1SecretConverter.reveal(live);
+    }
+
+    private Secret required(String namespace, String name) {
+        if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) throw denied("缺少命名空间或名称");
+        var live = client.secrets().inNamespace(namespace).withName(name).get();
+        if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        return live;
+    }
+
+    private static CloudPlatformException denied(String reason) {
+        return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, reason);
+    }
+
+    private void checkMutable(Secret target) {
+        var purpose = classify.apply(target);
+        if ("BLOCKED".equals(purpose) || "DEPENDENCY".equals(purpose)
+                || "platform-registry-pull".equals(target.getMetadata().getName())) {
+            throw denied("该凭据受保护，请通过所属服务维护");
+        }
+    }
+
+    private static void checkInput(SecretDTO input) {
+        if (input.getLabels() != null && input.getLabels().keySet().stream().anyMatch(k -> k.startsWith("platform.coding/")))
+            throw denied("不能通过通用 Secret 设置平台托管标签");
+        if (input.getData() != null && input.getData().values().stream().anyMatch(v ->
+                v == null || "******".equals(v) || "••••••".equals(v)))
+            throw denied("不能提交掩码，请保留原值或输入新值");
     }
 
     @Override
     public SecretDTO create(SecretDTO secret) {
-        String namespace = secret.getNamespace();
-        String name = secret.getName();
-        if (checkExist(namespace, name)) {
-            throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
-        }
+        checkInput(secret);
         Secret in = converter.convert(secret);
+        checkMutable(in);
+        try {
+            return summary(client.secrets().inNamespace(secret.getNamespace()).resource(in).create());
+        } catch (KubernetesClientException e) {
+            if (e.getCode() == 409) throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 创建失败，请检查类型、键名和数据格式");
+        }
+    }
 
-        Secret created = client.secrets()
-                .inNamespace(namespace)
-                .resource(in)
-                .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
-        return converter.revert(created);
+    static Secret merge(Secret live, SecretDTO delta) {
+        checkInput(delta);
+        if (!StringUtils.hasText(delta.getResourceVersion())
+                || !Objects.equals(delta.getResourceVersion(), live.getMetadata().getResourceVersion()))
+            throw denied("Secret 已更改，请刷新后重试");
+        if (!Objects.equals(live.getType(), delta.getType())) throw denied("不能更改 Secret 类型");
+        var data = new LinkedHashMap<String, String>();
+        if (live.getData() != null) data.putAll(live.getData());
+        if (delta.getRemovedKeys() != null) {
+            for (String key : delta.getRemovedKeys()) {
+                if (delta.getData() != null && delta.getData().containsKey(key)) throw denied("同一键不能同时删除和替换");
+                data.remove(key);
+            }
+        }
+        // 未变更的二进制数据保持原编码，只有新内容通过 stringData 写入。
+        return new SecretBuilder(live).editMetadata().withLabels(delta.getLabels()).endMetadata()
+                .withImmutable(delta.getImmutable() == null ? live.getImmutable() : delta.getImmutable())
+                .withData(data).withStringData(delta.getData()).build();
     }
 
     @Override
     public SecretDTO update(SecretDTO secret) {
-        String namespace = secret.getNamespace();
-        String name = secret.getName();
-        if (!checkExist(namespace, name)) {
-            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        Secret live = required(secret.getNamespace(), secret.getName());
+        checkMutable(live);
+        Secret next = merge(live, secret);
+        checkMutable(next);
+        try {
+            return summary(client.secrets().inNamespace(secret.getNamespace()).resource(next)
+                    .lockResourceVersion(secret.getResourceVersion()).update());
+        } catch (KubernetesClientException e) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, e.getCode() == 409
+                    ? "Secret 已更改，请刷新后重试" : "Secret 更新失败，请检查不可变设置和数据格式");
         }
-        Secret in = converter.convert(secret);
-        Secret updated = client.secrets()
-                .inNamespace(namespace)
-                .resource(in)
-                .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
-        return converter.revert(updated);
-    }
-
-    public boolean checkExist(String namespace, String name) {
-        Secret existing = client.secrets().inNamespace(namespace).withName(name).get();
-        return existing != null;
     }
 
     @Override
     public void delete(String namespace, String name) {
-        if (!checkExist(namespace, name)) {
-            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
-        }
-        client.secrets().inNamespace(namespace)
-                .withName(name)
-                .delete();
+        Secret live = required(namespace, name);
+        checkMutable(live);
+        client.secrets().inNamespace(namespace).resource(live)
+                .lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
     }
 
     @Override

@@ -174,6 +174,8 @@ function requestUrl(s: Source, sinceTime?: string): string {
   return `/api/pods/${encodeURIComponent(s.pod)}/logs?${q.toString()}`
 }
 
+class LogAccessDenied extends Error {}
+
 async function fetchSource(s: Source, sinceTime?: string): Promise<string> {
   const resp = await fetch(requestUrl(s, sinceTime), {
     headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
@@ -186,6 +188,9 @@ async function fetchSource(s: Source, sinceTime?: string): Promise<string> {
       if (body.msg) msg = body.msg
     } catch {
       /* 保留 HTTP 状态 */
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      throw new LogAccessDenied('当前账号已无法读取日志，已停止刷新。请核对登录状态和访问权限。')
     }
     throw new Error(msg)
   }
@@ -256,7 +261,7 @@ function advanceCursor(s: Source, lines: LogLine[], nextCursor: string): void {
 }
 
 /** 首次：每个来源各拉一次 tailLines 快照（串行 —— 20 条流一起打出去只会互相挤） */
-async function snapshot(): Promise<void> {
+async function snapshot(): Promise<boolean> {
   const rows: LogRow[] = []
   for (const s of sources.value) {
     const prefix = prefixOf(s.pod, s.container)
@@ -266,11 +271,16 @@ async function snapshot(): Promise<void> {
       advanceCursor(s, lines, nextCursor)
       for (const l of sortByTs(lines)) rows.push({ prefix, text: l.content })
     } catch (e) {
+      if (e instanceof LogAccessDenied) {
+        appendLines([{ prefix, text: e.message }])
+        return false
+      }
       const w = warnOnce(s, (e as Error).message)
       if (w) rows.push(w)
     }
   }
   appendLines(rows)
+  return true
 }
 
 function start(): void {
@@ -292,7 +302,9 @@ function reload(): void {
   }
   stopPolling()
   // 先出一份快照（首屏立刻有内容），再各自按游标增量跟
-  void snapshot().then(() => {
+  const current = cycle
+  void snapshot().then((ok) => {
+    if (!ok || current !== cycle) return
     timer = window.setInterval(() => void pollOnce(), POLL_MS)
   })
 }
@@ -327,8 +339,10 @@ function jumpToBottom(): void {
 
 const POLL_MS = 2000
 let timer: number | undefined
+let cycle = 0
 
 function stopPolling(): void {
+  ++cycle
   if (timer !== undefined) {
     window.clearInterval(timer)
     timer = undefined
@@ -344,6 +358,7 @@ function stopPolling(): void {
  * ⚠️ 比较用 `compareTs`（**与单 Pod 视图同一份**），别再写第二个比较器。
  */
 async function pollOnce(): Promise<void> {
+  const current = cycle
   const results = await Promise.all(
     sources.value.map(async (s) => {
       try {
@@ -356,6 +371,13 @@ async function pollOnce(): Promise<void> {
     }),
   )
   const rows: LogRow[] = []
+  if (current !== cycle) return
+  const denied = results.find((r) => r.err instanceof LogAccessDenied)
+  if (denied?.err) {
+    stopPolling()
+    appendLines([{ prefix: '', text: denied.err.message }])
+    return
+  }
   const collected: Array<{ s: Source; l: LogLine }> = []
   for (const r of results) {
     // ⭐ 某个来源没了（Pod 被滚动更新删掉）不能让整条流停掉或清空

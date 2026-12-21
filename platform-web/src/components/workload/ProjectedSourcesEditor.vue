@@ -8,7 +8,7 @@ import { useResourceOptions } from '@/composables/useResourceOptions'
 
 const { options } = useResourceOptions()
 
-/** projected 卷的投影来源列表编辑器（官方六种：serviceAccountToken / configMap / secret / downwardAPI / clusterTrustBundle / podCertificate，六选一） */
+/** projected 卷的投影来源列表编辑器（仅回显旧的 SA 令牌投射，用户可以删除或切换来源） */
 const model = defineModel<ProjectedSource[] | null>()
 
 type SourceKind = 'serviceAccountToken' | 'configMap' | 'secret' | 'downwardAPI' | 'clusterTrustBundle' | 'podCertificate'
@@ -20,7 +20,7 @@ const KEY_TYPES = ['RSA3072', 'RSA4096', 'ECDSAP256', 'ECDSAP384', 'ECDSAP521', 
 const LABEL_OPS = ['In', 'NotIn', 'Exists', 'DoesNotExist']
 
 function blankSource(): ProjectedSource {
-  return { serviceAccountToken: { audience: null, expirationSeconds: null, path: '' }, configMap: null, secret: null, downwardAPI: null, clusterTrustBundle: null, podCertificate: null }
+  return { serviceAccountToken: null, configMap: { name: '', items: null, optional: null }, secret: null, downwardAPI: null, clusterTrustBundle: null, podCertificate: null }
 }
 
 function add(): void {
@@ -55,7 +55,6 @@ function st(s: ProjectedSource): Stash {
 function setKind(s: ProjectedSource, kind: SourceKind): void {
   const m = st(s)
   if (kindOf(s) !== kind) {
-    if (s.serviceAccountToken) m.serviceAccountToken = s.serviceAccountToken
     if (s.configMap) m.configMap = s.configMap
     if (s.secret) m.secret = s.secret
     if (s.downwardAPI) m.downwardAPI = s.downwardAPI
@@ -64,8 +63,7 @@ function setKind(s: ProjectedSource, kind: SourceKind): void {
   }
   s.serviceAccountToken = null; s.configMap = null; s.secret = null
   s.downwardAPI = null; s.clusterTrustBundle = null; s.podCertificate = null
-  if (kind === 'serviceAccountToken') s.serviceAccountToken = m.serviceAccountToken ?? { audience: null, expirationSeconds: null, path: '' }
-  else if (kind === 'configMap') s.configMap = m.configMap ?? { name: '', items: null, optional: null }
+  if (kind === 'configMap') s.configMap = m.configMap ?? { name: '', items: null, optional: null }
   else if (kind === 'secret') s.secret = m.secret ?? { name: '', items: null, optional: null }
   else if (kind === 'downwardAPI') s.downwardAPI = m.downwardAPI ?? { items: [] }
   else if (kind === 'clusterTrustBundle') s.clusterTrustBundle = m.clusterTrustBundle ?? { name: null, signerName: null, labelSelector: null, optional: null, path: '' }
@@ -108,7 +106,6 @@ function removeCtbExpr(s: ProjectedSource, j: number): void {
     <div v-for="(s, i) in model" :key="i" class="proj-src">
       <div class="kv-row">
         <el-radio-group :model-value="kindOf(s)" @update:model-value="(k: string) => setKind(s, k as SourceKind)">
-          <el-radio value="serviceAccountToken">serviceAccountToken</el-radio>
           <el-radio value="configMap">configMap</el-radio>
           <el-radio value="secret">secret</el-radio>
           <el-radio value="downwardAPI">downwardAPI</el-radio>
@@ -118,13 +115,7 @@ function removeCtbExpr(s: ProjectedSource, j: number): void {
         <el-button link type="danger" @click="remove(i)">删除</el-button>
       </div>
 
-      <!-- serviceAccountToken -->
-      <div v-if="s.serviceAccountToken" class="kv-row sub">
-        <el-input v-model="s.serviceAccountToken.audience" placeholder="audience（可选）" style="width: 150px" />
-        <el-input-number v-model="s.serviceAccountToken.expirationSeconds" :min="0" controls-position="right" placeholder="expirationSeconds（可选）" style="width: 170px" />
-        <el-input v-model="s.serviceAccountToken.path" placeholder="path（如 token，默认 token）" style="width: 160px" />
-      </div>
-
+      <el-alert v-if="s.serviceAccountToken" type="warning" :closable="false" title="普通业务不能投射 ServiceAccount 令牌，请移除该来源或改选其他类型。" />
       <!-- configMap -->
       <template v-else-if="s.configMap">
         <div class="kv-row sub">
@@ -148,7 +139,7 @@ function removeCtbExpr(s: ProjectedSource, j: number): void {
       <template v-else-if="s.secret">
         <div class="kv-row sub">
           <el-select v-model="s.secret.name" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 180px">
-            <el-option v-for="n in options.secrets" :key="n" :label="n" :value="n" />
+            <el-option v-for="n in options.fileSecrets" :key="n" :label="n" :value="n" />
           </el-select>
           <el-checkbox v-model="s.secret.optional">optional</el-checkbox>
         </div>

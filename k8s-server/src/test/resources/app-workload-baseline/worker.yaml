@@ -27,6 +27,7 @@ spec:
       annotations:
         platform.coding/config-hash: "714b78e97c8c5d2c90049f01d11d122a"
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: app
           image: "busybox"

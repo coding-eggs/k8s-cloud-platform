@@ -28,7 +28,7 @@ class RoleServiceTest {
     PlatformRoleMapper roleMapper = mock(PlatformRoleMapper.class);
     PlatformPermissionMapper permMapper = mock(PlatformPermissionMapper.class);
     PlatformRolePermissionMapper rpMapper = mock(PlatformRolePermissionMapper.class);
-    RoleService svc = new RoleService(roleMapper, permMapper, rpMapper);
+    RoleService svc = new RoleService(roleMapper, permMapper, rpMapper, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
 
     private PlatformRole role(String code, String scope, byte built) {
         var r = new PlatformRole();

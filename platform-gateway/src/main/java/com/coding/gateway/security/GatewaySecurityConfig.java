@@ -76,6 +76,7 @@ public class GatewaySecurityConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     public JwtPermissionResolver permissionClosureResolver(PermissionClosureService closureService,
                                                            RedisJsonCache cache,
                                                            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttlSeconds) {

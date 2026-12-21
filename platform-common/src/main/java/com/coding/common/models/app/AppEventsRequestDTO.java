@@ -12,6 +12,7 @@ import lombok.Data;
 public class AppEventsRequestDTO {
     private Boolean warningsOnly;
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private String namespace;

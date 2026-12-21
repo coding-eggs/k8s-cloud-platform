@@ -21,6 +21,8 @@ import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.ClusterCreateRequest;
+import com.coding.platformapi.models.ComponentStatusDTO;
+import com.coding.data.models.k8s.K8sCluster.Observation;
 import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
@@ -37,6 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.sql.Date;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -99,7 +102,7 @@ public class ClusterService {
         }
 
         // 连通性测试（经 k8s-server 探测，临时 client 测完即关）
-        adminClient.probe(req.getKubeconfig());
+        String detected = adminClient.probe(req.getKubeconfig());
 
         Date now = new Date(System.currentTimeMillis());
         K8sCluster cluster = new K8sCluster();
@@ -108,6 +111,8 @@ public class ClusterService {
         cluster.setKubeconfig(AESUtils.encrypt(req.getKubeconfig(), AES_KEY));
         cluster.setDescription(req.getDescription());
         cluster.setVersion(req.getVersion());
+        if (StringUtils.hasText(detected)) cluster.setProbedVersionsJson(jsonMapper.writeValueAsString(
+                Map.of("version", new Observation(detected, now.getTime()))));
         cluster.setIstioVersion(req.getIstioVersion());
         cluster.setCalicoVersion(req.getCalicoVersion());
         cluster.setContainerRuntime(req.getContainerRuntime());
@@ -345,6 +350,7 @@ public class ClusterService {
 
         ClusterSnapshotDTO snap = new ClusterSnapshotDTO();
         snap.setServerVersion(agg.getServerVersion());
+        snap.setContainerRuntime(agg.getContainerRuntime());
         snap.setNodeHealth(agg.getNodeHealth());
         snap.setNodeCapacity(agg.getNodeCapacity());
         snap.setStorage(agg.getStorage());
@@ -374,6 +380,8 @@ public class ClusterService {
         ClusterOverviewDTO out = new ClusterOverviewDTO();
         if (snap != null) {
             out.setServerVersion(snap.getServerVersion());
+            out.setContainerRuntime(snap.getContainerRuntime());
+            out.setSampledAt(snap.getSampledAt());
             try {
                 //先滤掉 null 切片（rows 的网关异常路径可能 append 进 null；合并函数会直接解引用）
                 List<NamespaceSnapshotDTO> slices = nonNull(statService.rows(null, clusterId, snap.getNamespaceNames()));
@@ -611,7 +619,59 @@ public class ClusterService {
         return require(clusterId).getClusterName();
     }
 
+    private Map<String, Observation> observations(K8sCluster cluster) {
+        if (StringUtils.hasText(cluster.getProbedVersionsJson())) {
+            try {
+                return jsonMapper.readValue(cluster.getProbedVersionsJson(), new TypeReference<Map<String, Observation>>() {});
+            } catch (RuntimeException invalid) {
+                log.warn("集群 {} 的版本快照无法解析，回退到登记值", cluster.getClusterId());
+            }
+        }
+        return Map.of();
+    }
+
+    /** 在请求集群之前捕获连接版本，禁止旧连接的结果写入新集群。 */
+    long probeRevision(String clusterId) {
+        var state = clusterMapper.selectConnectionState(clusterId);
+        return state != null && Integer.valueOf(1).equals(state.getEnabled()) ? state.getConnectionRevision() : -1;
+    }
+
+    List<String> saveProbedVersions(String id, long revision, long sampledAt, List<ComponentStatusDTO> components) {
+        if (revision < 0) return List.of();
+        Map<String, Observation> patch = new java.util.LinkedHashMap<>();
+        try {
+            var env = adminClient.environment(id);
+            if (env != null) {
+                if (StringUtils.hasText(env.serverVersion())) patch.put("version", new Observation(env.serverVersion(), sampledAt));
+                if (StringUtils.hasText(env.containerRuntime())) patch.put("containerRuntime", new Observation(env.containerRuntime(), sampledAt));
+            }
+        } catch (RuntimeException unavailable) {
+            log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, unavailable);
+        }
+        for (var row : components) {
+            if (!"istio".equals(row.getCode()) && !"calico".equals(row.getCode())) continue;
+            String key = row.getCode() + "Version";
+            if (ClusterComponentService.NOT_INSTALLED.equals(row.getState()))
+                patch.put(key, new Observation(null, sampledAt));
+            else if ((ClusterComponentService.HEALTHY.equals(row.getState()) || ClusterComponentService.UNHEALTHY.equals(row.getState()))
+                    && StringUtils.hasText(row.getVersion())) patch.put(key, new Observation(row.getVersion(), sampledAt));
+        }
+        if (patch.isEmpty()) return List.of();
+        // 所有网络请求结束后再锁行。并发重探时逐项保留较新的结果。
+        return tx.execute(ignored -> {
+            var current = clusterMapper.lockProbedVersions(id);
+            if (current == null || current.getConnectionRevision() != revision) return List.of();
+            var merged = new HashMap<>(observations(current));
+            patch.keySet().removeIf(key -> merged.get(key) != null && merged.get(key).sampledAt() > sampledAt);
+            if (patch.isEmpty()) return List.of();
+            merged.putAll(patch);
+            return clusterMapper.saveProbedVersions(id, revision, jsonMapper.writeValueAsString(merged)) == 1
+                    ? List.copyOf(patch.keySet()) : List.of();
+        });
+    }
+
     private K8sCluster sanitize(K8sCluster cluster) {
+        cluster.setProbedVersions(observations(cluster));
         cluster.setKubeconfig(null);
         return cluster;
     }

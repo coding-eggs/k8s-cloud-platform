@@ -45,7 +45,8 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
     public static final String LABEL_USE_WAYPOINT = "istio.io/use-waypoint";
 
     /** 平台保留 label：由专用字段（{@link NamespaceDTO#getDataplaneMode()} 等）独占管理，通用 labels 地图不得覆盖 */
-    private static final List<String> RESERVED_LABELS = List.of(LABEL_DATAPLANE_MODE, LABEL_USE_WAYPOINT);
+    private static final List<String> RESERVED_LABELS = List.of(LABEL_DATAPLANE_MODE, LABEL_USE_WAYPOINT,
+            com.coding.common.security.NamespaceOwnership.LABEL);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

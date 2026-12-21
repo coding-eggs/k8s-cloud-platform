@@ -8,6 +8,7 @@ import java.util.Map;
 @Data
 public class AppInitRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private String namespace;

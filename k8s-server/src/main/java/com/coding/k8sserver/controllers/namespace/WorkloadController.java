@@ -1,5 +1,7 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import com.coding.k8sserver.services.BusinessCredentials;
+import com.coding.k8sserver.services.BusinessPodPolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -48,12 +50,14 @@ import java.util.List;
 @RequestMapping("/workloads")
 public class WorkloadController extends AbstractNamespacedResourceController<WorkloadDTO> {
 
+    private final BusinessCredentials credentials;
     private final WorkloadGpuService gpu;
     private final TenantSchedulingGuard scheduling;
 
     public WorkloadController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver,
-                              WorkloadGpuService gpu, TenantSchedulingGuard scheduling) {
+                              WorkloadGpuService gpu, TenantSchedulingGuard scheduling, BusinessCredentials credentials) {
         super(operationsFactory, accessResolver);
+        this.credentials = credentials;
         this.gpu = gpu;
         this.scheduling = scheduling;
     }
@@ -62,6 +66,12 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     @Override
     protected WorkloadOperations ops(AccessContext ctx, String clusterId) {
         return operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
+                .withPodGuard((client, ns, spec, scale) -> {
+                    if (scale && !Boolean.FALSE.equals(spec.getAutomountServiceAccountToken()))
+                        throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
+                                "旧模板未关闭 ServiceAccount 令牌挂载，请先检查并重新保存工作负载再扩容");
+                    BusinessPodPolicy.enforce(spec, ns, client, credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId()));
+                })
                 .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
                         spec -> scheduling.validateScale(clusterId, spec),
                         (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));

@@ -33,11 +33,13 @@ import java.util.Map;
 public class ThanosQueryClient {
 
     private final String baseUrl;
+    private final TenantMetricScope scope;
     private final RestClient restClient;
     private final RestClient monitorClient;
     private final JsonMapper jsonMapper;
 
-    public ThanosQueryClient(@Value("${thanos.query.url}") String baseUrl) {
+    public ThanosQueryClient(@Value("${thanos.query.url}") String baseUrl, TenantMetricScope scope) {
+        this.scope = scope;
         this.baseUrl = baseUrl;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(10_000);
@@ -116,8 +118,7 @@ public class ThanosQueryClient {
         // POST：参数走 form body（application/x-www-form-urlencoded），不再拼进 URL query string
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         params.forEach(form::add);
-        form.add("query", sql);
-        log.info("Metrics PromSQL: {}", sql);
+        form.add("query", scope.restrict(sql));
 
         var tf = jsonMapper.getTypeFactory();
         JavaType type = tf.constructParametricType(PromApiResponse.class,

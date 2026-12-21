@@ -59,7 +59,7 @@ public class TenantAdminController implements AccessBoundaryAware {
     }
 
     @PostMapping("/cleanup")
-    @Operation(summary = "租户 K8s 侧批量清理", description = "best-effort 删 RoleBinding + 各集群 SA，并清租户 client 缓存")
+    @Operation(summary = "租户 K8s 侧批量清理", description = "回收完成后清理各集群的租户 SA 和连接缓存")
     public ResponseData<Void> cleanup(@RequestBody AdminCleanupRequest req) {
         provisioning.cleanupTenant(req);
         return new ResponseData<>();

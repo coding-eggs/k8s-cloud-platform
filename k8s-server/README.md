@@ -112,10 +112,12 @@ Spring 调度器在应用上下文刷新时立即提交首轮后台探活。HTTP
 
 `k8s-server` 的 `SecurityFilterChain` **始终要求认证**（JWT 校验：无 token / 过期 / 签名不对 = 401，这部分从未放松）。授权判定只有**一个点**：`BoundaryAuthorizationManager`。
 
+执行端可通过 `REDIS_HOST` 启用共享授权缓存。端口、密码和逻辑库需与 API、Gateway 保持一致。未配置时直接查库，缓存故障时回源。各 Helm Release 开始前直接复核当前操作者权限。
+
 ### 3.1 `AccessBoundary` —— 边界是**端点自己声明**的属性
 | 声明 | 含义 | 谁在用 |
 |------|------|--------|
-| **`PLATFORM`** | 只允许平台侧：要求 token 持有 `PLATFORM_SCOPE`（= `data.platformRoles` 非空，即持有任意 PLATFORM-scope 角色）。**与 token 有无 `tenantInfo` 无关** | 集群级资源基类的默认值；`ResourceQuota`/`LimitRange`；`NodeController`；Calico 派生查询；生命周期动作；`MeshController`；`GatewayClassController` |
+| **`PLATFORM`** | 仅允许当前平台视图且仍有平台角色的账号。切入租户后使用租户 SA，即使旧令牌仍有平台角色也不能调用本类端点 | 集群级资源基类的默认值；`ResourceQuota`/`LimitRange`；`NodeController`；Calico 派生查询；生命周期动作；`MeshController`；`GatewayClassController` |
 | **`TENANT`** | 本层不额外要求平台身份，边界在 handler 内由 `ResourceAccessResolver` 做 | 命名空间级资源基类的默认值；`PodExecWebSocketHandler` |
 | **`UPSTREAM`** | 本层**不做**边界判定，收窄责任在上游服务层 | **当前仅 `PersistentVolumeController`** |
 
@@ -271,6 +273,6 @@ mvn -pl k8s-server test
 
 ## DRA 整卡分配
 
-服务通过业务集群的 Kubernetes 客户端读取 ResourceSlice，在批准额度和执行 CUDA 验收时确认 DeviceClass。命名空间的 platform-gpu-spec-quota 由 Kubernetes 执行并报告用量。应用发布和工作负载直接写容器整卡上限，无需额外的回调端口或服务端配置。
+服务通过业务集群的 Kubernetes 客户端读取 ResourceSlice，在批准额度和执行 CUDA 验收时确认 DeviceClass。命名空间的 platform-gpu-spec-quota 由 Kubernetes 执行并报告用量。应用发布和工作负载将整卡张数写入容器的 `resources.limits`。目标集群自动创建并回收 ResourceClaim。详见 [DRA 整卡管理流程](../docs/development/gpu-dra.md)。
 
 参见 [组件安装](src/main/resources/charts/components/gpu-operator/README.md) 和 [发布与验收](../docs/superpowers/plans/2026-12-10-nvidia-gpu-management.md)。

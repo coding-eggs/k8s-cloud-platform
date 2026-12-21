@@ -94,10 +94,10 @@ class AppReleaseExecutorTest {
         logMapper = mock(PlatformAppExecutionLogMapper.class);
         // 进度落库走条件更新：乐观返回 1（写进去了）。测试取消竞态时单独改成 0。
         when(executions.updateProgress(anyLong(), any(), any(), any(), any())).thenReturn(1);
-        executor = new AppReleaseExecutor(apps, releases, executions, resources, client,
+        executor = new AppReleaseExecutor(mock(AppExecutionAuthorization.class), apps, releases, executions, resources, client,
                 mock(AppDependencyService.class), credentials, leases,
                 precheckProvider, rendererProvider, new AppExecutionJournal(logMapper),
-                mock(PlatformTransactionManager.class), 30);
+                mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
 
         app = new PlatformApplication();
         app.setId("app_1");
@@ -710,9 +710,9 @@ class AppReleaseExecutorTest {
         ObjectProvider<AppReleasePrecheck> none = mock(ObjectProvider.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<AppReleaseRenderer> noneR = mock(ObjectProvider.class);
-        AppReleaseExecutor bare = new AppReleaseExecutor(apps, releases, executions, resources, client,
+        AppReleaseExecutor bare = new AppReleaseExecutor(mock(AppExecutionAuthorization.class), apps, releases, executions, resources, client,
                 mock(AppDependencyService.class), credentials, leases, none, noneR,
-                new AppExecutionJournal(logMapper), mock(PlatformTransactionManager.class), 30);
+                new AppExecutionJournal(logMapper), mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
 
         bare.advance(at("PRECHECK"));
 

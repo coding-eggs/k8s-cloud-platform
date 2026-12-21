@@ -104,7 +104,7 @@ public class TenantOverviewService {
      *  <p>public：曲线（{@code TenantOverviewController}）也要拿租户的 ns 集合，从这里取 ——
      *  与快照/明细同源，别在别处再查一次分配表。 */
     public Map<String, List<String>> allocationsByCluster(String tenantId) {
-        List<PlatformTenantNamespace> allocations = allocationMapper.listByTenant(tenantId);
+        List<PlatformTenantNamespace> allocations = allocationMapper.listActiveByTenant(tenantId);
         if (allocations == null || allocations.isEmpty()) {
             return Map.of();
         }

@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.audit.AuditTrail;
+import com.coding.common.audit.AuditAction;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppApplyRequestDTO;
@@ -65,6 +67,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class AppReleaseExecutor {
+    private final AppExecutionAudit audit;
 
     static final String PENDING = "PENDING";
     static final String RUNNING = "RUNNING";
@@ -101,7 +104,9 @@ public class AppReleaseExecutor {
     private final TransactionTemplate tx;
     private final long timeoutMinutes;
 
-    public AppReleaseExecutor(PlatformApplicationMapper apps,
+    private final AppExecutionAuthorization authorization;
+
+    public AppReleaseExecutor(AppExecutionAuthorization authorization, PlatformApplicationMapper apps,
                               PlatformAppReleaseMapper releases,
                               PlatformAppExecutionMapper executions,
                               PlatformApplicationResourceMapper resources,
@@ -113,7 +118,9 @@ public class AppReleaseExecutor {
                               ObjectProvider<AppReleaseRenderer> renderer,
                               AppExecutionJournal journal,
                               PlatformTransactionManager transactionManager,
-                              @Value("${platform.application.timeout-minutes:30}") long timeoutMinutes) {
+                              @Value("${platform.application.timeout-minutes:30}") long timeoutMinutes, AppExecutionAudit audit) {
+        this.audit = audit;
+        this.authorization = authorization;
         this.apps = apps;
         this.releases = releases;
         this.executions = executions;
@@ -131,12 +138,19 @@ public class AppReleaseExecutor {
 
     /** 推进一个阶段。调用方负责持有租约。 */
     public void advance(PlatformAppExecution execution) {
+        try (var ignored = AuditTrail.open(null,null)) {
+            AuditTrail.execution(execution.getId());
+            advanceAudited(execution);
+        }
+    }
+
+    private void advanceAudited(PlatformAppExecution execution) {
         String authorization = credentials.getExecution(execution.getId());
         if (authorization == null) {
             interruptNoCredential(execution);
             return;
         }
-        K8sServerGateway.runAs(authorization, () -> step(execution));
+        K8sServerGateway.runAs(authorization, () -> step(execution, authorization));
     }
 
     /**
@@ -164,6 +178,10 @@ public class AppReleaseExecutor {
             throw reject("当前请求没有可用的凭据");
         }
         // 先记凭据再重开：否则 worker 可能抢在中间，因没有凭据又把它打回 INTERRUPTED
+        var target = requireApp(execution);
+        this.authorization.check(authorization, target);
+        AuditTrail.target(target.getTenantId(),target.getClusterId(),target.getNamespace());
+        AuditTrail.execution(executionId);
         credentials.rememberExecution(executionId, authorization);
         Date now = new Date();
         int reopened;
@@ -216,6 +234,7 @@ public class AppReleaseExecutor {
         if (executions.cancel(active.getId(), "已取消（" + who + "）；已下发到集群的对象不回滚") == 0) {
             throw reject("执行状态已变化，请刷新后重试");
         }
+        AuditTrail.execution(active.getId());
         credentials.forgetExecution(active.getId());
         log.info("发布执行 {} 被 {} 取消，阶段 {}，发布号 {}", active.getId(), who,
                 active.getStage(), active.getReleaseNo());
@@ -223,8 +242,9 @@ public class AppReleaseExecutor {
                 + "（停在「" + stageName(active.getStage()) + "」）；已下发的对象不回滚");
     }
 
-    private void step(PlatformAppExecution execution) {
+    private void step(PlatformAppExecution execution, String bearer) {
         try {
+            authorization.check(bearer, requireApp(execution));
             String stage = execution.getStage();
             execution.setStatus(RUNNING);
             String next = switch (stage == null ? "PRECHECK" : stage) {
@@ -241,11 +261,12 @@ public class AppReleaseExecutor {
             if (next != null) {
                 execution.setStage(next);
             }
-            if (!SUCCESS.equals(execution.getStatus())) {
-                save(execution);
-            }
+            if (!SUCCESS.equals(execution.getStatus()) && save(execution) && "APPLY".equals(stage))
+                audit.record(execution, AuditAction.APPLICATION_APPLY);
         } catch (RuntimeException e) {
-            if (isUnauthorized(e)) {
+            if (accessDenied(e)) {
+                interrupt(execution, e.getMessage());
+            } else if (isUnauthorized(e)) {
                 interruptRejected(execution, e);
             } else {
                 fail(execution, e);
@@ -350,18 +371,30 @@ public class AppReleaseExecutor {
         }
         AppApplyRequestDTO request = new AppApplyRequestDTO();
         request.setClusterId(app.getClusterId());
+        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
         request.setSkipKinds(ROUTE_KINDS);   // 路由等工作负载就绪后在 ROUTE 阶段下发：流量不会先打到没就绪的后端
         // 跨命名空间绑定的依赖：凭据 Secret 先复制到应用命名空间，Pod 的 secretKeyRef 才取得到。
         // 只有本次快照里真被引用的依赖才算「必须有」；其余登记着的依赖照建副本，但缺来源时不挡发布。
         dependencies.ensureMirrorSecrets(app, referencedKeys(release));
-        client.apply(request);
+        applyAndRecord(execution, request);
         journal.info(execution, "APPLY", "已下发 " + rows.size() + " 个对象到命名空间 " + app.getNamespace()
                 + "，开始等待就绪");
         return "HEALTH";
     }
 
     /** 这次快照里被环境变量 / 配置文件引用到的依赖 key（跨 ns 凭据副本的「必须有」集合）。 */
+    private void applyAndRecord(PlatformAppExecution execution, AppApplyRequestDTO request) {
+        var applied = client.apply(request);
+        if (applied == null) throw reject("执行端未返回资源身份，请核实 k8s-server 版本");
+        for (var ref : applied) {
+            if (resources.bindUid(execution.getAppId(), execution.getReleaseNo(), ref.getKind(),
+                    ref.getNamespace(), ref.getName(), ref.getObjectUid()) != 1) {
+                throw reject("无法登记应用资源 UID：" + ref.getKind() + "/" + ref.getName());
+            }
+        }
+    }
+
     private static Set<String> referencedKeys(PlatformAppRelease release) {
         return AppReleasePipeline.referencedDependencies(AppSnapshot.parse(release.getSnapshotJson())).stream()
                 .map(PlatformAppDependency::getDepKey)
@@ -384,9 +417,10 @@ public class AppReleaseExecutor {
         PlatformApplication app = requireApp(execution);
         AppApplyRequestDTO request = new AppApplyRequestDTO();
         request.setClusterId(app.getClusterId());
+        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
         request.setOnlyKinds(ROUTE_KINDS);
-        client.apply(request);
+        applyAndRecord(execution, request);
         journal.info(execution, "ROUTE", "已下发 " + routes + " 个路由");
         return "PRUNE";
     }
@@ -405,7 +439,7 @@ public class AppReleaseExecutor {
         try {
             status = statusOf(app, objects);
         } catch (RuntimeException e) {
-            if (isUnauthorized(e)) {
+            if (isUnauthorized(e) || accessDenied(e)) {
                 throw e;
             }
             // 瞬时故障算「未就绪」，由下面的超时兜底
@@ -487,6 +521,7 @@ public class AppReleaseExecutor {
         if (!stale.isEmpty()) {
             AppPruneRequestDTO request = new AppPruneRequestDTO();
             request.setClusterId(app.getClusterId());
+            request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
             request.setObjects(stale);
             request.setDeletePvc(false);
             client.prune(request);
@@ -510,6 +545,7 @@ public class AppReleaseExecutor {
         if (!all.isEmpty()) {
             AppPruneRequestDTO request = new AppPruneRequestDTO();
             request.setClusterId(app.getClusterId());
+            request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
             request.setObjects(new ArrayList<>(all.values()));
             request.setDeletePvc(false);
             client.prune(request);
@@ -589,6 +625,7 @@ public class AppReleaseExecutor {
             journal.warn(execution, "DONE", "收尾时发现执行已被取消或取代，未标记线上版本");
             return null;
         }
+        audit.record(execution, AuditAction.APPLICATION_EXECUTION);
         if (offline) {
             // 对象已清掉：释放网关端口、同步 ListenerSet（实现自己吞异常，不改变下线结论）
             AppReleasePrecheck hook = precheck.getIfAvailable();
@@ -632,6 +669,7 @@ public class AppReleaseExecutor {
         if (!save(execution)) {
             return;   // 已被用户取消 / 取代：保留那边的状态与原因，不覆盖
         }
+        audit.record(execution, AuditAction.APPLICATION_EXECUTION);
         credentials.forgetExecution(execution.getId());
         journal.warn(execution, execution.getStage(), "在「" + stageName(execution.getStage()) + "」中断：" + message);
     }
@@ -647,6 +685,7 @@ public class AppReleaseExecutor {
         }
         credentials.forgetExecution(execution.getId());
         journal.error(execution, execution.getStage(), "在「" + stageName(execution.getStage()) + "」失败：" + message);
+        audit.record(execution, AuditAction.APPLICATION_EXECUTION);
         markRelease(execution, "FAILED");
 
         PlatformApplication patch = new PlatformApplication();
@@ -680,6 +719,14 @@ public class AppReleaseExecutor {
     }
 
     /** 沿异常链找：precheck 等环节可能把网关异常包一层。 */
+    private static boolean accessDenied(Throwable e) {
+        return e instanceof CloudPlatformException denied
+                && (EnumResponseType.NAMESPACE_NOT_ACCESSIBLE.getCode().equals(denied.getCode())
+                || EnumResponseType.TENANT_MISMATCH.getCode().equals(denied.getCode())
+                || EnumResponseType.K8S_RBAC_FORBIDDEN.getCode().equals(denied.getCode())
+                || EnumResponseType.NON_AUTH_ENTRY_POINT.getCode().equals(denied.getCode()));
+    }
+
     private static boolean isUnauthorized(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
             if (t instanceof K8sServerUnauthorizedException) {
@@ -696,6 +743,7 @@ public class AppReleaseExecutor {
     private AppStatusResultDTO statusOf(PlatformApplication app, List<AppObjectRefDTO> objects) {
         AppStatusRequestDTO request = new AppStatusRequestDTO();
         request.setClusterId(app.getClusterId());
+        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
         request.setObjects(objects);
         return client.status(request);
     }

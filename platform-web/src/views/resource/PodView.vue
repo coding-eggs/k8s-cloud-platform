@@ -234,8 +234,8 @@ const contextDesc = computed(() => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="logs">日志</el-dropdown-item>
-                  <el-dropdown-item command="exec" :disabled="row.phase !== 'Running'">Exec</el-dropdown-item>
-                  <el-dropdown-item command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
+                  <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
+                  <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
                   <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                   <!-- 删除 Pod 不受受管保护限制：控制器会按原模板重建副本，不改任何配置 -->
                   <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
@@ -265,7 +265,7 @@ const contextDesc = computed(() => {
         <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
       </div>
       <PodTerminal
-        v-if="execVisible && execPod"
+        v-if="perm.has(apiCodes.podExec) && execVisible && execPod"
         :key="execContainer"
         :tenant-id="ctxParams.tenantId"
         :cluster-id="ctxParams.clusterId"
@@ -275,7 +275,7 @@ const contextDesc = computed(() => {
       />
     </el-dialog>
 
-    <PodFileDownload v-if="downloadPod && !allNs" :key="downloadPod.name" v-bind="ctxParams"
+    <PodFileDownload v-if="perm.has(apiCodes.podExec) && downloadPod && !allNs" :key="downloadPod.name" v-bind="ctxParams"
       :pod="downloadPod" @close="downloadPod = null" />
     <!-- Yaml（只读） -->
     <el-dialog v-model="yamlVisible" :title="`Yaml · ${yamlPod?.name ?? ''}`" width="760px">

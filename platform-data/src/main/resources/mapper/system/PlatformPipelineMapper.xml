@@ -19,8 +19,11 @@
   </sql>
 
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformPipeline">
-    insert into platform_pipeline (id, cluster_id, namespace, name, description, canvas_json, created_by)
-    values (#{id,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR}, #{namespace,jdbcType=VARCHAR},
+    insert into platform_pipeline (allocation_id, id, cluster_id, namespace, name, description, canvas_json, created_by)
+    values ((select n.id from platform_tenant_namespace n where n.cluster_id=#{clusterId}
+      and n.namespace=#{namespace} and n.lifecycle='ACTIVE'
+      and (n.expires_at is null or n.expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0)),
+      #{id,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR}, #{namespace,jdbcType=VARCHAR},
       #{name,jdbcType=VARCHAR}, #{description,jdbcType=VARCHAR},
       #{canvasJson,jdbcType=LONGVARCHAR}, #{createdBy,jdbcType=VARCHAR})
   </insert>

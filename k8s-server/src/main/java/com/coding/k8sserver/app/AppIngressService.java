@@ -146,20 +146,21 @@ public class AppIngressService {
     public List<com.coding.common.models.app.NodePortUseDTO> usedNodePorts(String clusterId) {
         List<com.coding.common.models.app.NodePortUseDTO> out = new java.util.ArrayList<>();
         for (Service svc : clients.getAdminClient(clusterId).services().inAnyNamespace().list().getItems()) {
-            if (svc.getSpec() == null || svc.getSpec().getPorts() == null) {
-                continue;
-            }
-            for (ServicePort p : svc.getSpec().getPorts()) {
-                if (p.getNodePort() != null && p.getNodePort() > 0) {
-                    com.coding.common.models.app.NodePortUseDTO u = new com.coding.common.models.app.NodePortUseDTO();
-                    u.setNamespace(svc.getMetadata().getNamespace());
-                    u.setName(svc.getMetadata().getName());
-                    u.setNodePort(p.getNodePort());
-                    out.add(u);
-                }
-            }
+            if (svc.getSpec() == null) continue;
+            recordPort(out, svc, svc.getSpec().getHealthCheckNodePort());
+            if (svc.getSpec().getPorts() != null) for (ServicePort p : svc.getSpec().getPorts())
+                recordPort(out, svc, p.getNodePort());
         }
         return out;
+    }
+
+    private static void recordPort(List<com.coding.common.models.app.NodePortUseDTO> out, Service svc, Integer port) {
+        if (port == null || port <= 0) return;
+        var row = new com.coding.common.models.app.NodePortUseDTO();
+        row.setNamespace(svc.getMetadata().getNamespace());
+        row.setName(svc.getMetadata().getName());
+        row.setNodePort(port);
+        out.add(row);
     }
 
     private static Namespace applyNamespaceLabels(KubernetesClient client, String namespace, Map<String, String> labels) {

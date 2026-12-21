@@ -1,6 +1,14 @@
 
 package com.coding.k8sserver.configs;
 
+import org.springframework.context.annotation.Primary;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import com.coding.common.components.cache.RedisJsonCache;
+import com.coding.common.components.jwt.CachedPermissionClosureResolver;
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.data.mapper.auth.*;
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.components.jwt.PlatformJwtValidators;
@@ -60,6 +68,7 @@ public class ResourceServerConfig {
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, Properties properties,
 										   BoundaryAuthorizationManager boundaryAuthorizationManager,
+                                           JwtPermissionResolver permissionResolver,
 										   @Value("${jwt.data-key:data}") String dataKey) {
 
 		http
@@ -71,7 +80,7 @@ public class ResourceServerConfig {
 						.requestMatchers("/callback").permitAll()
 						.requestMatchers( properties.getIgnoreUrls()).permitAll()
 						//边界判定：读目标 handler 自己声明的 AccessBoundary（BoundaryAuthorizationManager）。
-						//PLATFORM 端点要求 PLATFORM_SCOPE（= data.platformRoles 非空）；TENANT/UPSTREAM 放行 ——
+						//PLATFORM 端点要求 PLATFORM_SCOPE（当前平台角色有效且未切入租户）；TENANT/UPSTREAM 放行 ——
 						//前者的边界在 handler 内由 ResourceAccessResolver 做，后者的收窄在上游 platform-api。
 						//历史：此处原为 `/admin/** → PLATFORM:admin`。那条规则把传输寻址当授权概念、硬编码 "admin"
 						//角色名（与 platform-api 权限表不同源），且只覆盖 14 个路由 —— 挂在 /resources/** 下的集群级
@@ -90,7 +99,7 @@ public class ResourceServerConfig {
 					//+ 命名空间分配表，**不消费 PERM:**，也不该为此去查业务库（k8s-server 零业务逻辑）。
 					//显式写在这里而不是靠默认值 —— 契约要看得见：本服务没有权限码语义。
 					ors.jwt(jwt -> jwt.jwtAuthenticationConverter(
-							new PlatformJwtAuthenticationConverter(dataKey, JwtPermissionResolver.noop())));
+							new PlatformJwtAuthenticationConverter(dataKey, permissionResolver)));
 				});
 
 		return http.build();
@@ -199,4 +208,28 @@ public class ResourceServerConfig {
 
 
 
+
+    @Bean
+    PermissionClosureService permissionClosureService(PlatformUserMapper users, PlatformUserRoleMapper roles,
+            PlatformUserTenantRoleMapper tenantRoles, PlatformPermissionMapper permissions) {
+        return new PermissionClosureService(users, roles, tenantRoles, permissions);
+    }
+
+    /** Deployments without a shared Redis endpoint use the same resolver directly against the DB. */
+    @Bean
+    @Primary
+    @ConditionalOnProperty(name = "REDIS_HOST")
+    JwtPermissionResolver cachedPermissions(PermissionClosureService permissions, StringRedisTemplate redis,
+            tools.jackson.databind.json.JsonMapper mapper,
+            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttl) {
+        return new CachedPermissionClosureResolver(permissions, new RedisJsonCache(redis, mapper),
+                java.time.Duration.ofSeconds(ttl));
+    }
+
+    @Bean
+    ComponentAuthorization componentAuthorization(org.springframework.security.oauth2.jwt.JwtDecoder decoder,
+            com.coding.common.components.jwt.PermissionClosureService permissions,
+            @Value("${jwt.data-key:data}") String dataKey) {
+        return new ComponentAuthorization(decoder, permissions, dataKey);
+    }
 }

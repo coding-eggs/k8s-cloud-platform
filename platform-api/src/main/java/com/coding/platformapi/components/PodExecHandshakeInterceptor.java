@@ -1,0 +1,110 @@
+package com.coding.platformapi.components;
+
+import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.common.components.permission.PodTerminalRoute;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.common.components.jwt.AuthorizationView;
+import java.util.HashMap;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.server.ServerHttpRequest;
+import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import org.springframework.web.socket.WebSocketHandler;
+import org.springframework.web.socket.server.HandshakeInterceptor;
+
+import java.time.Instant;
+import java.util.Map;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public final class PodExecHandshakeInterceptor {
+    private final AuthContext auth;
+    private final PermissionClosureService permissions;
+    private final PlatformTenantNamespaceMapper allocations;
+    private final K8sClusterMapper clusters;
+
+    // Only metadata goes into the audit log. Never log the handshake URI or bearer.
+    record Target(PodTerminalRoute route, String user, String tenant, String cluster,
+                  String namespace, String pod, String container, String action, Instant expires,
+                  String allocationId, String namespaceUid) {}
+
+    record Identity(String user, String tenant) {}
+
+    boolean allowed(Target target) {
+        return allowed(target, new HashMap<>());
+    }
+
+    boolean allowed(Target target, Map<Identity, AuthorizationView> round) {
+        if (target == null || target.expires() == null || !Instant.now().isBefore(target.expires())
+                || !StringUtils.hasText(target.user()) || !StringUtils.hasText(target.namespace())
+                || !StringUtils.hasText(target.pod()) || !StringUtils.hasText(target.cluster())
+                || !enabled(target.cluster())) return false;
+        var current = round.computeIfAbsent(new Identity(target.user(), target.tenant()),
+                id -> permissions.view(id.user(), id.tenant()));
+        if (current == null || !current.permissions().contains(target.route().permission())) return false;
+        if (target.route() == PodTerminalRoute.CLUSTER)
+            return target.tenant() == null && current.platformRoles().contains("admin");
+        if (!StringUtils.hasText(target.tenant()) || !StringUtils.hasText(target.namespaceUid())
+                || !StringUtils.hasText(target.allocationId())) return false;
+        var active = allocations.selectByTenantClusterNs(target.tenant(), target.cluster(), target.namespace());
+        return active != null && target.allocationId().equals(active.getId())
+                && target.namespaceUid().equals(active.getNamespaceUid());
+    }
+
+    private boolean enabled(String id) {
+        var cluster = clusters.selectConnectionState(id);
+        return cluster != null && Integer.valueOf(1).equals(cluster.getEnabled());
+    }
+
+    public HandshakeInterceptor forRoute(PodTerminalRoute route) {
+        return new HandshakeInterceptor() {
+            @Override
+            public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
+                                           WebSocketHandler handler, Map<String,Object> attrs) {
+                var authentication = SecurityContextHolder.getContext().getAuthentication();
+                if (request instanceof ServletServerHttpRequest servlet && authentication != null
+                        && authentication.isAuthenticated() && authentication.getPrincipal() instanceof Jwt jwt) {
+                    var r = servlet.getServletRequest();
+                    var user = auth.current(authentication);
+                    String tenant = route == PodTerminalRoute.TENANT ? auth.hatTenantId() : null;
+                    try {
+                        var allocation = tenant == null ? null : allocations.selectByTenantClusterNs(tenant,
+                                r.getParameter("clusterId"), r.getParameter("namespace"));
+                        var target = new Target(route, user == null ? null : user.getUsername(), tenant,
+                                r.getParameter("clusterId"), r.getParameter("namespace"), r.getParameter("name"),
+                                r.getParameter("container"), r.getParameter("download") == null ? "exec" : "download",
+                                jwt.getExpiresAt(), allocation == null ? null : allocation.getId(),
+                                allocation == null ? null : allocation.getNamespaceUid());
+                        String requested = r.getParameter("tenantId");
+                        if (r.getParameterMap().values().stream().allMatch(v -> v.length == 1)
+                                && (!StringUtils.hasText(requested) || requested.equals(tenant))
+                                && (route != PodTerminalRoute.CLUSTER || user != null
+                                    && user.getPlatformRoles() != null && user.getPlatformRoles().contains("admin"))
+                                && allowed(target)) {
+                            attrs.put("terminalTarget", target);
+                            attrs.put("terminalBearer", jwt.getTokenValue());
+                            return true;
+                        }
+                    } catch (RuntimeException ex) {
+                        log.warn("终端授权检查失败 {}", ex.getClass().getSimpleName());
+                    }
+                    log.warn("终端握手拒绝 route={}", route);
+                }
+                response.setStatusCode(HttpStatus.FORBIDDEN);
+                return false;
+            }
+
+            @Override public void afterHandshake(ServerHttpRequest req, ServerHttpResponse res,
+                                                 WebSocketHandler handler, Exception ex) {}
+        };
+    }
+}

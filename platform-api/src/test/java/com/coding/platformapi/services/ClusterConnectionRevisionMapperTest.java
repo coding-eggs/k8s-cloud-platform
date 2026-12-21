@@ -27,7 +27,7 @@ class ClusterConnectionRevisionMapperTest {
         try (var session = new SqlSessionFactoryBuilder().build(config).openSession(true);
              var sql = session.getConnection().createStatement()) {
             sql.execute("CREATE TABLE k8s_cluster (cluster_id VARCHAR PRIMARY KEY, enabled INT, "
-                    + "kubeconfig VARCHAR, status VARCHAR, deleted_at TIMESTAMP, connection_revision BIGINT DEFAULT 1)");
+                    + "kubeconfig VARCHAR, status VARCHAR, deleted_at TIMESTAMP, probed_versions VARCHAR, connection_revision BIGINT DEFAULT 1)");
             sql.execute("INSERT INTO k8s_cluster (cluster_id,enabled) VALUES ('c',1)");
             var mapper = session.getMapper(K8sClusterMapper.class);
             var patch = new K8sCluster();
@@ -36,15 +36,22 @@ class ClusterConnectionRevisionMapperTest {
             mapper.updateByPrimaryKeySelective(patch);
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isOne();
 
+            assertThat(mapper.saveProbedVersions("c", 1, "{}")).isOne();
+            assertThat(mapper.lockProbedVersions("c").getProbedVersionsJson()).isEqualTo("{}");
+            assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isOne();
             patch.setKubeconfig("rotated");
             mapper.updateByPrimaryKeySelective(patch);
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isEqualTo(2);
+            assertThat(mapper.lockProbedVersions("c").getProbedVersionsJson()).isNull();
+            assertThat(mapper.saveProbedVersions("c", 1, "{}")).isZero();
             patch.setKubeconfig(null);
             patch.setEnabled(0);
             mapper.updateByPrimaryKeySelective(patch);
             var disabled = mapper.selectConnectionState("c");
             assertThat(disabled.getConnectionRevision()).isEqualTo(3);
             assertThat(disabled.getEnabled()).isZero();
+            assertThat(mapper.lockProbedVersions("c")).isNull();
+            assertThat(mapper.saveProbedVersions("c", 3, "{}")).isZero();
             patch.setEnabled(null);
             patch.setDeletedAt(new java.sql.Date(System.currentTimeMillis()));
             mapper.updateByPrimaryKeySelective(patch);

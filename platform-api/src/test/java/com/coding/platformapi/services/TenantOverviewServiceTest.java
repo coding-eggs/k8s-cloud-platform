@@ -40,7 +40,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void only_the_tenants_namespaces_are_counted() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
         when(statService.rows("t1", "c1", List.of("team-a", "team-b")))
                 .thenReturn(List.of(snap("team-a", 1, "2", "4Gi"), snap("team-b", 3, "1", "1Gi")));
 
@@ -55,7 +55,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void totals_sum_across_clusters() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c2", "team-c")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c2", "team-c")));
         when(statService.rows("t1", "c1", List.of("team-a"))).thenReturn(List.of(snap("team-a", 1, "2", "4Gi")));
         when(statService.rows("t1", "c2", List.of("team-c"))).thenReturn(List.of(snap("team-c", 3, "1", "1Gi")));
 
@@ -70,7 +70,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void one_cluster_being_down_marks_it_unavailable_without_failing_the_page() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c2", "team-c")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c2", "team-c")));
         when(statService.rows("t1", "c1", List.of("team-a"))).thenReturn(List.of(snap("team-a", 1, "1", "1Gi")));
         when(statService.rows("t1", "c2", List.of("team-c"))).thenThrow(new RuntimeException("cluster down"));
 
@@ -88,7 +88,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void namespaces_without_quota_are_reported() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
         when(statService.rows("t1", "c1", List.of("team-a", "team-b")))
                 .thenReturn(List.of(snapWithQuota("team-a", "2", "4Gi"), snapNoQuota("team-b")));
 
@@ -102,7 +102,7 @@ class TenantOverviewServiceTest {
     @Test
     void protected_namespace_without_quota_is_not_reported_but_coverage_is_incomplete() {
         protection.setProtectedNamespaces(List.of("ops-shared"));
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "ops-shared"), alloc("c1", "team-a")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "ops-shared"), alloc("c1", "team-a")));
         when(statService.rows("t1", "c1", List.of("ops-shared", "team-a")))
                 .thenReturn(List.of(snapNoQuota("ops-shared"), snapWithQuota("team-a", "2", "4Gi")));
 
@@ -116,7 +116,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void partial_quota_namespaces_are_reported_and_totals_skip_missing_keys() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-p")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-p")));
         when(statService.rows("t1", "c1", List.of("team-p"))).thenReturn(List.of(snapPartialQuota("team-p", "4")));
 
         TenantOverviewDTO out = svc.overview("t1");
@@ -129,7 +129,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void limits_quota_totals_sum_only_rows_that_set_it() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
         NamespaceSnapshotDTO a = snapWithQuota("team-a", "2", "4Gi");
         a.getStat().setQuotaLimitCpuHard(new BigDecimal("4"));
         a.getStat().setQuotaLimitCpuUsed(new BigDecimal("3"));
@@ -146,7 +146,7 @@ class TenantOverviewServiceTest {
 
     @Test
     void sampled_at_is_the_oldest_row_on_the_page() {
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a"), alloc("c1", "team-b")));
         when(statService.rows("t1", "c1", List.of("team-a", "team-b")))
                 .thenReturn(List.of(snapAt("team-a", 5_000L), snapAt("team-b", 1_000L)));
 
@@ -156,7 +156,7 @@ class TenantOverviewServiceTest {
     @Test
     void a_null_slice_from_the_gateway_does_not_blow_up_the_page() {
         // 网关异常路径可能 append 进 null（NamespaceStatMerge.* 会直接解引用）→ 合并前须滤掉
-        when(allocationMapper.listByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a")));
+        when(allocationMapper.listActiveByTenant("t1")).thenReturn(List.of(alloc("c1", "team-a")));
         when(statService.rows("t1", "c1", List.of("team-a")))
                 .thenReturn(Arrays.asList(snap("team-a", 1, "1", "1Gi"), null));
 

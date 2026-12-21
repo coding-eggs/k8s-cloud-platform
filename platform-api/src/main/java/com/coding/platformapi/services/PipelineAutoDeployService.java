@@ -100,6 +100,9 @@ public class PipelineAutoDeployService {
                 || !Objects.equals(run.getNamespace(), app.getNamespace())) {
             throw error("自动部署仅支持同一租户、集群和命名空间的应用");
         }
+        if (!org.springframework.util.StringUtils.hasText(app.getAllocationId())
+                || !org.springframework.util.StringUtils.hasText(app.getNamespaceUid()))
+            throw error("缺少原空间分配信息，无法安排自动部署");
         int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
 
         // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
@@ -110,6 +113,7 @@ public class PipelineAutoDeployService {
         if (ttl.toMillis() <= 0) throw error(EXPIRED);
         try {
             redis.opsForValue().set(KEY + run.getRunName(), JSON.createObjectNode()
+                    .put("allocation", app.getAllocationId()).put("namespaceUid", app.getNamespaceUid())
                     .put("live", live).put("token", jwt.getTokenValue()).toString(), ttl);
         } catch (RuntimeException e) {
             throw error("暂时无法保存自动部署凭据，请稍后重试");
@@ -117,13 +121,17 @@ public class PipelineAutoDeployService {
         run.setDeployStatus("WAITING");
     }
 
+    private static final class DeployDenied extends CloudPlatformException {
+        DeployDenied(String reason) { super(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, reason); }
+    }
+
     private void authorize(PlatformPipelineRun run) {
         var user = auth.current();
         String tenant = auth.hatTenantId();
         if (user == null || !Objects.equals(user.getUsername(), run.getTriggeredBy())
-                || (tenant == null ? !auth.isPlatformSide() : !tenant.equals(run.getTenantId()))
+                || (user.getTenantInfo() != null && (tenant == null || !tenant.equals(run.getTenantId())))
                 || !permissions.permissions(user.getUsername(), tenant).contains("tenant:application:write")) {
-            throw error("自动部署需要当前租户的应用发布权限");
+            throw new DeployDenied("自动部署需要当前租户的应用发布权限");
         }
     }
 
@@ -204,7 +212,7 @@ public class PipelineAutoDeployService {
             String message = e instanceof CloudPlatformException ? e.getMessage()
                     : "自动部署未能启动，请从构建产物手动发布";
             if (message != null && message.length() > 500) message = message.substring(0, 500);
-            runs.updateDeployment(run.getId(), "WAITING", "FAILED", message, null);
+            runs.updateDeployment(run.getId(), "WAITING", e instanceof DeployDenied ? "SKIPPED" : "FAILED", message, null);
             log.warn("自动部署未启动，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
         }
         forget(run.getRunName());
@@ -229,6 +237,14 @@ public class PipelineAutoDeployService {
         SecurityContextHolder.setContext(context);
         try {
             authorize(run);
+            var app = apps.selectAccessibleById(target.appId(), run.getTenantId());
+            if (app == null || !Objects.equals(run.getTenantId(), app.getTenantId())
+                    || !Objects.equals(run.getClusterId(), app.getClusterId())
+                    || !Objects.equals(run.getNamespace(), app.getNamespace())
+                    || !data.hasNonNull("allocation") || !data.hasNonNull("namespaceUid")
+                    || !data.path("allocation").asString().equals(app.getAllocationId())
+                    || !data.path("namespaceUid").asString().equals(app.getNamespaceUid()))
+                throw new DeployDenied("应用或原命名空间分配已变更，已跳过自动部署");
             var artifacts = target.bindings().stream()
                     .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
                     .toList();

@@ -130,6 +130,18 @@ prometheus-node-exporter:
 
 回调地址必须**集群网络可达**（`127.0.0.1` 在平台与集群不同机时不可达）；token 不进 helm values/快照。
 
+### 6.1 租户历史指标
+
+平台将命名空间的分配 ID 加入 kube-state-metrics 标签白名单，通过 additionalPrometheusRulesMap 创建
+platform.allocation 规则组。规则只处理租户页面所用指标，按原始采样时间关联当前空间的创建时间和分配 ID。
+Thanos 继续接收原始序列及带归属的记录序列。租户查询在 rate 和聚合前匹配集群、空间和分配 ID。
+业务记录规则不能占用平台分配映射、记录序列或其输入指标的名称。
+
+升级时检查 kube-state-metrics 的 service 名是否为 platform-kps-kube-state-metrics、
+job 是否为 kube-state-metrics、抓取间隔是否小于 90 秒。确认 platform:namespace_allocation
+每个有效空间只有一个归属，核对规则计算耗时、序列增量、远程写入积压和存储用量。
+没有分配标签的历史序列只供平台排查，禁止按当前空间名称补齐归属。
+
 ## 7. 验证
 
 ```bash

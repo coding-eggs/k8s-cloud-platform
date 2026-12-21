@@ -284,6 +284,11 @@ public final class AuditAction {
     public static final String APPLICATION_SETTINGS_UPDATE = "application:settings-update";
 
     /** 创建发布（勾选的服务 key 记在 target 里） */
+    public static final String APPLICATION_EXECUTION = "application:execution";
+    public static final String APPLICATION_APPLY = "application:apply";
+    public static final String TERMINAL_CONNECT = "pod:terminal-connect";
+    public static final String TERMINAL_DOWNLOAD = "pod:terminal-download";
+    public static final String NAMESPACE_RETRY_ALLOCATION = "namespace:retry-allocation";
     public static final String APPLICATION_RELEASE_CREATE = "application:release-create";
     public static final String APPLICATION_PROMOTION = "application:promotion";
 
@@ -405,8 +410,6 @@ public final class AuditAction {
 
     public static final String TENANT_NAMESPACE_ALLOCATE = "tenant:namespace-allocate";
 
-    public static final String TENANT_NAMESPACE_DEALLOCATE = "tenant:namespace-deallocate";
-
     public static final String TENANT_MEMBER_ADD = "tenant:member-add";
 
     public static final String TENANT_MEMBER_REMOVE = "tenant:member-remove";
@@ -455,6 +458,8 @@ public final class AuditAction {
     public static final String SECRET_UPDATE = "secret:update";
 
     public static final String SECRET_DELETE = "secret:delete";
+    /** 主动查看业务 Secret 原值。 */
+    public static final String SECRET_REVEAL = "secret:reveal";
 
     // ---- cert-manager ----
     public static final String CERTIFICATE_ISSUE = "certificate:issue";

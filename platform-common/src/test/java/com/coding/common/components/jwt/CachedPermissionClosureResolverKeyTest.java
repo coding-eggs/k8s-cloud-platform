@@ -35,29 +35,27 @@ class CachedPermissionClosureResolverKeyTest {
     }
 
     @Test
-    void key_literal_is_shared_contract() {
-        when(closureService.permissions(anyString(), any())).thenReturn(List.of("a:b"));
-
+    void cacheKeysSeparateViewsAndLegacyEntries() {
         resolver.resolve("alice", "t1");
         resolver.resolve("alice", null);
-
-        verify(valueOps).get("platform:cache:perm:closure:alice\u0000t1");
-        verify(valueOps).get("platform:cache:perm:closure:alice\u0000");
-        verify(valueOps).set("platform:cache:perm:closure:alice\u0000t1", "[\"a:b\"]", Duration.ofSeconds(30));
+        verify(valueOps).get("platform:cache:perm:view:5:alice:tenant:t1");
+        verify(valueOps).get("platform:cache:perm:view:5:alice:platform");
+        verify(valueOps).setIfAbsent(org.mockito.ArgumentMatchers.eq("platform:cache:perm:view:5:alice:platform"),
+                org.mockito.ArgumentMatchers.startsWith("loading:"), org.mockito.ArgumentMatchers.eq(Duration.ofSeconds(30)));
     }
 
     @Test
-    void cached_value_is_json_string_array() {
-        when(valueOps.get("platform:cache:perm:closure:alice\u0000t1")).thenReturn("[\"a:b\"]");
-
-        assertThat(resolver.resolve("alice", "t1")).containsExactly("a:b");
+    void cachedRoleAndPermissionsAreOneSnapshot() {
+        when(valueOps.get(anyString())).thenReturn("{\"requiresDelegation\":false,\"platformRoles\":[\"admin\"],\"permissions\":[\"a:b\"]}");
+        assertThat(resolver.view("alice", null)).isEqualTo(new AuthorizationView(List.of("admin"), List.of("a:b")));
+        verify(valueOps, never()).setIfAbsent(anyString(), anyString(), any(Duration.class));
     }
 
     @Test
-    void loader_failure_is_not_cached() {
-        when(closureService.permissions(anyString(), any())).thenThrow(new IllegalStateException("db down"));
-
-        assertThat(resolver.resolve("alice", "t1")).isEmpty();
+    void failedLoadCannotGrantOrCachePermissions() {
+        when(closureService.directView(anyString(), any())).thenThrow(new IllegalStateException("db down"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
+                .isInstanceOf(IllegalStateException.class);
         verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
     }
 }

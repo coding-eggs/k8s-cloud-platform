@@ -1,5 +1,11 @@
 package com.coding.gateway.security;
 
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import reactor.core.Disposable;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.retry.Retry;
+import java.time.Duration;
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.gateway.route.PlatformRouteProperties;
@@ -12,8 +18,25 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
+@lombok.extern.slf4j.Slf4j
 @MapperScan({"com.coding.data.mapper.auth", "com.coding.data.mapper.system"})
 public class PermissionTableConfig {
+
+    // Subscribe asynchronously so Redis outages do not prevent startup or periodic reloads.
+    @Bean(destroyMethod = "dispose")
+    Disposable permissionRuleSubscription(ReactiveRedisConnectionFactory factory, PermissionRegistryReloader loader) {
+        var redis = new ReactiveStringRedisTemplate(factory);
+        return reactor.core.publisher.Flux.defer(() -> redis.listenToChannel(PermissionRegistry.RELOAD_CHANNEL))
+                .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(2)).maxBackoff(Duration.ofMinutes(1))
+                        .doBeforeRetry(signal -> log.error("权限规则订阅失败，保留定时刷新并重试", signal.failure())))
+                .repeatWhen(done -> done.delayElements(Duration.ofSeconds(2)))
+                .onBackpressureLatest()
+                .publishOn(Schedulers.boundedElastic(), 1)
+                .subscribe(message -> {
+                    log.info("收到接口权限刷新通知");
+                    loader.reload();
+                });
+    }
 
     @Bean
     public PermissionRegistry permissionRegistry() {

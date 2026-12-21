@@ -20,19 +20,24 @@
     <result column="client_ip"          jdbcType="VARCHAR"   property="clientIp" />
     <result column="user_agent"         jdbcType="VARCHAR"   property="userAgent" />
     <result column="duration_ms"        jdbcType="INTEGER"   property="durationMs" />
+    <result column="view_type" property="viewType" />
+    <result column="access_mode" property="accessMode" />
+    <result column="execution_identity" property="executionIdentity" />
+    <result column="request_id" property="requestId" />
+    <result column="execution_id" property="executionId" />
   </resultMap>
 
   <sql id="Base_Column_List">
     id, occurred_at, actor_username, actor_display_name, tenant_id, cluster_id, `namespace`,
     `action`, target_name, `result`, error_code, error_msg, http_method, request_path,
-    client_ip, user_agent, duration_ms
+    client_ip, user_agent, duration_ms, view_type, access_mode, execution_identity, request_id, execution_id
   </sql>
 
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformAuditLog"
           useGeneratedKeys="true" keyProperty="id">
     insert into platform_audit_log (occurred_at, actor_username, actor_display_name, tenant_id,
       cluster_id, `namespace`, `action`, target_name, `result`, error_code, error_msg,
-      http_method, request_path, client_ip, user_agent, duration_ms)
+      http_method, request_path, client_ip, user_agent, duration_ms, view_type, access_mode, execution_identity, request_id, execution_id)
     values (#{occurredAt,jdbcType=TIMESTAMP}, #{actorUsername,jdbcType=VARCHAR},
       #{actorDisplayName,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR},
       #{clusterId,jdbcType=VARCHAR}, #{namespace,jdbcType=VARCHAR},
@@ -40,7 +45,7 @@
       #{errorCode,jdbcType=VARCHAR}, #{errorMsg,jdbcType=VARCHAR},
       #{httpMethod,jdbcType=VARCHAR}, #{requestPath,jdbcType=VARCHAR},
       #{clientIp,jdbcType=VARCHAR}, #{userAgent,jdbcType=VARCHAR},
-      #{durationMs,jdbcType=INTEGER})
+      #{durationMs,jdbcType=INTEGER}, #{viewType,jdbcType=VARCHAR}, #{accessMode,jdbcType=VARCHAR}, #{executionIdentity,jdbcType=VARCHAR}, #{requestId,jdbcType=VARCHAR}, #{executionId,jdbcType=VARCHAR})
   </insert>
 
   <select id="query" parameterType="com.coding.data.models.system.PlatformAuditLogQuery"
@@ -54,6 +59,9 @@
       <if test="actorUsername != null">and actor_username = #{actorUsername,jdbcType=VARCHAR}</if>
       <if test="clusterId != null">and cluster_id = #{clusterId,jdbcType=VARCHAR}</if>
       <if test="namespace != null">and `namespace` = #{namespace,jdbcType=VARCHAR}</if>
+      <if test="accessMode != null and accessMode != ''">and access_mode = #{accessMode}</if>
+      <if test="requestId != null and requestId != ''">and request_id = #{requestId}</if>
+      <if test="executionId != null and executionId != ''">and execution_id = #{executionId}</if>
       <if test="result != null">and `result` = #{result,jdbcType=VARCHAR}</if>
       <if test="action != null">and `action` = #{action,jdbcType=VARCHAR}</if>
       <if test="cursorOccurredAt != null">
@@ -63,6 +71,13 @@
     </where>
     order by occurred_at desc, id desc
     limit #{limit,jdbcType=INTEGER}
+  </select>
+
+  <select id="latestSubmission" resultMap="BaseResultMap">
+    SELECT <include refid="Base_Column_List"/> FROM platform_audit_log
+    WHERE execution_id=#{executionId} AND http_method IS NOT NULL AND result='SUCCESS'
+      AND action != 'application:release-cancel'
+    ORDER BY occurred_at DESC, id DESC LIMIT 1
   </select>
 
   <delete id="deleteByTimeRange">

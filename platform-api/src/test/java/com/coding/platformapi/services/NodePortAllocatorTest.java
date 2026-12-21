@@ -1,5 +1,8 @@
 package com.coding.platformapi.services;
 
+import com.coding.platformapi.app.AppSnapshot;
+import com.coding.common.models.k8s.dto.ServiceDTO;
+import com.coding.common.models.k8s.dto.ServicePortDTO;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
@@ -25,13 +28,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class AppNodePortAllocatorTest {
+class NodePortAllocatorTest {
 
     private final K8sAppClient client = mock(K8sAppClient.class);
     private final PlatformAppServiceMapper services = mock(PlatformAppServiceMapper.class);
     private final com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware =
             mock(com.coding.data.mapper.system.PlatformMiddlewareExposeMapper.class);
-    private final AppNodePortAllocator allocator = new AppNodePortAllocator(client, services, middleware, new Random(7));
+    private final NodePortAllocator allocator = new NodePortAllocator(client, services, middleware, new Random(7));
     private PlatformApplication app;
 
     @BeforeEach
@@ -122,7 +125,7 @@ class AppNodePortAllocatorTest {
     @Test
     void fullRangeIsAnError() {
         Set<Integer> all = IntStream.rangeClosed(30000, 32767).boxed().collect(Collectors.toSet());
-        assertThatThrownBy(() -> AppNodePortAllocator.pick(all, new Random(1)))
+        assertThatThrownBy(() -> NodePortAllocator.pick(all, new Random(1)))
                 .isInstanceOf(CloudPlatformException.class);
     }
 
@@ -153,5 +156,76 @@ class AppNodePortAllocatorTest {
             got.add(allocator.allocate("c1", "shop", "orders-expose-rw", "mwi_other", "rw"));
         }
         assertThat(got).allMatch(p -> p >= 30000 && p <= 32767);
+    }
+
+    private ServiceDTO service(Integer... numbers) {
+        var s = new ServiceDTO();
+        s.setType("NodePort");
+        s.setName("web");
+        s.setNamespace("team");
+        s.setClusterId("c1");
+        var rows = new java.util.ArrayList<ServicePortDTO>();
+        for (Integer number : numbers) {
+            var row = new ServicePortDTO();
+            row.setPort(80 + rows.size());
+            row.setNodePort(number);
+            rows.add(row);
+        }
+        s.setPorts(rows);
+        return s;
+    }
+
+    @Test void independentServiceReservesExplicitPortsBeforePickingFreeOnes() {
+        when(client.usedNodePorts("c1")).thenReturn(List.of(use("istio", "gw", 30001)));
+        when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app9", "api", 30002)));
+        var s = service(null, 30000, null);
+        allocator.assignService(s, null);
+        assertThat(s.getPorts()).extracting(ServicePortDTO::getNodePort)
+                .contains(30000).doesNotContain(30001, 30002).doesNotHaveDuplicates().doesNotContainNull();
+        for (var p : List.of(30001, 30002, 29999, 32768))
+            assertThatThrownBy(() -> allocator.assignService(service(p), null)).isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> allocator.assignService(service(30000, 30000), null)).hasMessageContaining("重复");
+    }
+
+    @Test void outsidePoolCanOnlyStayOnOriginalServicePort() {
+        when(client.usedNodePorts("c1")).thenReturn(List.of(use("team", "web", 20001), use("other", "web", 31000)));
+        var live = service(20001);
+        var edit = service(null, 31001);
+        allocator.assignService(edit, live);
+        assertThat(edit.getPorts().getFirst().getNodePort()).isEqualTo(20001);
+        assertThatThrownBy(() -> allocator.assignService(service(20002), live)).hasMessageContaining("30000");
+        assertThatThrownBy(() -> allocator.assignService(service(31000), live)).hasMessageContaining("31000");
+        assertThatThrownBy(() -> allocator.assignService(service(31001, 20001), live)).hasMessageContaining("30000");
+        allocator.assignService(service(31001), live);
+    }
+
+    @Test void loadBalancerHealthAndTrafficUseSeparatePorts() {
+        var s = service((Integer) null);
+        s.setType("LoadBalancer");
+        s.setExternalTrafficPolicy("Local");
+        allocator.assignService(s, null);
+        assertThat(s.getHealthCheckNodePort()).isBetween(30000, 32767)
+                .isNotEqualTo(s.getPorts().getFirst().getNodePort());
+        s.setHealthCheckNodePort(s.getPorts().getFirst().getNodePort());
+        assertThatThrownBy(() -> allocator.assignService(s, null)).hasMessageContaining("重复");
+    }
+
+    @Test void internalServiceDoesNotRequireClusterWideRead() {
+        var s = service((Integer) null);
+        s.setType("ClusterIP");
+        allocator.assignService(s, null);
+        verify(client, never()).usedNodePorts("c1");
+        s.getPorts().getFirst().setNodePort(31000);
+        assertThatThrownBy(() -> allocator.assignService(s, null)).hasMessageContaining("NodePort");
+    }
+
+    @Test void rollbackChecksOtherReservationsAndReadsTheClusterOnlyOnce() {
+        when(client.usedNodePorts("c1")).thenReturn(List.of(use("demo", "shop-api", 31000)));
+        when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app1", "api", 31000)));
+        var snapshot = new AppSnapshot(Map.of("api", nodeport(31000), "db", nodeport(31001)), List.of());
+        allocator.checkRelease(app, snapshot);
+        verify(client).usedNodePorts("c1");
+        when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app2", "api", 31000)));
+        assertThatThrownBy(() -> allocator.checkRelease(app, snapshot)).hasMessageContaining("31000");
     }
 }

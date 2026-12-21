@@ -99,8 +99,8 @@ class GatewayLongConnectionIT {
     @BeforeEach
     void rows() {
         when(permissionMapper.selectAllActive()).thenReturn(List.of(
-                row("platform-api", "/download"), row("platform-auth", "/internal/clients/list")));
-        when(permissionResolver.resolve(anyString(), any())).thenReturn(List.of("t:view"));
+                row("platform-api", "/ws/pod/exec"), row("platform-api", "/download"), row("platform-auth", "/internal/clients/list")));
+        when(permissionResolver.view(anyString(), any())).thenReturn(new com.coding.common.components.jwt.AuthorizationView(List.of(), List.of("t:view")));
         reloader.reload();
     }
 

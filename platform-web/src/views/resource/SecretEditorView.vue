@@ -3,6 +3,9 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
+import { secretChanges, type SecretRow as KvRow } from '@/utils/secretEdit'
+import { usePermission } from '@/stores/permission'
+import { apiCodes } from '@/apiCodes'
 import { secretApi } from '@/api'
 import { platformCertificateSecret } from '@/utils/certificates'
 import type { K8sSecret } from '@/types'
@@ -24,8 +27,6 @@ const SECRET_TYPES = [
   'kubernetes.io/tls',
   'kubernetes.io/basic-auth',
   'kubernetes.io/dockerconfigjson',
-  'kubernetes.io/service-account-token',
-  'bootstrap.kubernetes.io/token',
 ]
 
 /** 各 Secret 类型的用途与必需 key（选中后展示在类型下方） */
@@ -34,11 +35,19 @@ const SECRET_TYPE_DESC: Record<string, string> = {
   'kubernetes.io/tls': 'TLS 证书。需 tls.crt 与 tls.key（可选 ca.crt），用于为 Pod / Ingress 挂载 TLS 证书。',
   'kubernetes.io/basic-auth': 'HTTP Basic 认证。需 username 与 password 两个 key。',
   'kubernetes.io/dockerconfigjson': '私有镜像仓库拉取凭证。需单个 key .dockerconfigjson，值为 docker config JSON（~/.docker/config.json 内容），配合 imagePullSecrets 使用。',
-  'kubernetes.io/service-account-token': 'ServiceAccount Token。需 ca.crt、namespace、serviceAccountName；token 由控制器自动生成。用于为 Pod 提供访问 API Server 的凭证。',
-  'bootstrap.kubernetes.io/token': '节点引导（node bootstrap）token，kubelet 加入集群时使用，一般由引导流程创建，不建议手动编辑。',
 }
 
-interface KvRow { key: string; value: string }
+const perm = usePermission()
+const originalKeys = ref<string[]>([])
+const resourceVersion = ref('')
+const withoutKeys = computed(() => !!editing.value && !perm.has(apiCodes.secretGet))
+const contextKey = computed(() => JSON.stringify([state.tenantId, state.clusterId, state.namespace]))
+let loadId = 0
+
+function toggleReplace(row: KvRow) {
+  row.keep = !row.keep
+  row.value = ''
+}
 function newRows(): KvRow[] { return [{ key: '', value: '' }] }
 
 const form = reactive({
@@ -63,7 +72,7 @@ const SECRET_FIXED_KEYS: Record<string, { required: string[]; optional: string[]
 /** 当前类型的固定 key 规格；null = 自由输入 */
 const fixedSpec = computed(() => SECRET_FIXED_KEYS[form.type] ?? null)
 /** 固定类型下 Key 列只读：新增 key 只能从 optional 里选，杜绝手敲出 apiserver 不认的 key */
-const keyLocked = computed(() => !!fixedSpec.value)
+const keyLocked = computed(() => !!fixedSpec.value && !withoutKeys.value)
 /** 还没被占用的可选 key */
 const addableKeys = computed(() => {
   const spec = fixedSpec.value
@@ -113,7 +122,7 @@ function addFixedRow(key: string): void {
 function canDeleteRow(row: KvRow): boolean {
   const spec = fixedSpec.value
   if (spec) return !spec.required.includes(row.key.trim())
-  return form.rows.length > 1
+  return !!editing.value || form.rows.length > 1
 }
 
 // ---------- 值：从本地文件导入（证书/私钥整段粘贴的替代） ----------
@@ -174,7 +183,9 @@ async function onFileChosen(e: Event): Promise<void> {
   const row = form.rows[idx]
   if (!row) return
   try {
-    row.value = await readAsText(file)
+    const text = await readAsText(file)
+    if (row.keep || form.rows[idx] !== row) return
+    row.value = text
     // 空 Key 用文件名兜底：TLS 的 key 本来就叫 tls.crt / tls.key
     if (!row.key.trim()) row.key = file.name
     ElMessage.success(`已导入「${file.name}」`)
@@ -188,15 +199,17 @@ const detailState = ref<'idle' | 'loading' | 'loaded' | 'managed' | 'error'>('id
 
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
+  const id = ++loadId
   detailState.value = 'loading'
   hydrating.value = true
   try {
-    const d = await secretApi.get(editing.value, {
-      tenantId: state.tenantId!,
-      clusterId: state.clusterId!,
-      namespace: state.namespace!,
-    })
-    if (platformCertificateSecret(d)) {
+    const ctx = { tenantId: state.tenantId!, clusterId: state.clusterId!, namespace: state.namespace! }
+    const d = withoutKeys.value
+      ? (await secretApi.list(ctx)).find(row => row.name === editing.value)
+      : await secretApi.get(editing.value, ctx)
+    if (id !== loadId) return
+    if (!d || !d.resourceVersion) throw new Error('Secret 版本不可用')
+    if (platformCertificateSecret(d) || d.purpose === 'BLOCKED' || d.purpose === 'DEPENDENCY' || d.name === 'platform-registry-pull') {
       detailState.value = 'managed'
       hydrating.value = false
       return
@@ -204,15 +217,18 @@ async function loadDetail(): Promise<void> {
     form.name = d.name
     form.type = d.type || 'Opaque'
     form.labels = { ...(d.labels ?? {}) }
-    const entries = Object.entries(d.data ?? {})
-    form.rows = entries.length ? entries.map(([key, value]) => ({ key, value })) : newRows()
+    resourceVersion.value = d.resourceVersion
+    originalKeys.value = d.keys ?? []
+    form.rows = withoutKeys.value ? newRows() : originalKeys.value.map(key => ({ key, value: '', existing: true, keep: true }))
     form.immutable = d.immutable === true
     originalImmutable.value = d.immutable === true
     // 等 watch(flush: pre) 这一轮跑完再放开，回填才算真正结束
     await nextTick()
+    if (id !== loadId) return
     hydrating.value = false
     detailState.value = 'loaded'
   } catch {
+    if (id !== loadId) return
     hydrating.value = false
     detailState.value = 'error'
   }
@@ -223,8 +239,11 @@ onMounted(() => {
   if (editing.value && ready.value) void loadDetail()
 })
 // 上下文晚于挂载才选齐（未持久化上次选择）时补拉详情
-watch(ready, (r) => {
-  if (r && editing.value && detailState.value === 'idle') void loadDetail()
+watch([ready, contextKey], () => {
+  loadId++
+  form.rows = newRows()
+  detailState.value = 'idle'
+  if (ready.value && editing.value) void loadDetail()
 })
 
 const formVisible = computed(() => !editing.value || detailState.value === 'loaded')
@@ -241,7 +260,7 @@ const typeOptions = computed(() =>
   SECRET_TYPES.includes(form.type) ? SECRET_TYPES : [...SECRET_TYPES, form.type],
 )
 
-// ---------- 提交：本地校验 → 组装 body（data 明文，后端映射到 stringData；update 为整对象替换） ----------
+// ---------- 提交：本地校验 → 组装 body（保留原值的键不提交） ----------
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 const saving = ref(false)
 
@@ -249,31 +268,23 @@ async function submit(): Promise<void> {
   if (!ready.value || saving.value || readOnly.value) return
   const name = form.name.trim()
   if (!name) { ElMessage.warning('请输入名称'); return }
-  if (!RFC1123_RE.test(name)) { ElMessage.warning('名称需符合 RFC1123：小写字母/数字/-，且以字母或数字开头结尾'); return }
+  if (!editing.value && !RFC1123_RE.test(name)) { ElMessage.warning('名称需符合 RFC1123：小写字母/数字/-，且以字母或数字开头结尾'); return }
 
-  const data: Record<string, string> = {}
-  for (const row of form.rows) {
-    const key = row.key.trim()
-    if (!key) { ElMessage.warning('存在空的 Key'); return }
-    if (data[key] !== undefined) { ElMessage.warning(`Key「${key}」重复`); return }
-    data[key] = row.value
-  }
-
-  // 固定类型的必配 key 必须非空：少了 apiserver 会回 422，这里先给出能对得上现场的提示
-  const spec = fixedSpec.value
-  if (spec) {
-    const missing = spec.required.filter((k) => !data[k])
-    if (missing.length) {
-      ElMessage.warning(`「${form.type}」类型必须填写 ${missing.join('、')} 的值`)
-      return
-    }
+  let changes
+  try {
+    changes = secretChanges(form.rows, originalKeys.value, fixedSpec.value?.required ?? [], withoutKeys.value)
+  } catch (error) {
+    ElMessage.warning((error as Error).message)
+    return
   }
 
   saving.value = true
   try {
     const ctx2 = { tenantId: state.tenantId!, clusterId: state.clusterId! }
-    const body: K8sSecret = { name, namespace: state.namespace!, type: form.type, labels: form.labels, data, immutable: form.immutable }
+    const body: K8sSecret = { name, namespace: state.namespace!, type: form.type, labels: form.labels, data: changes.data, immutable: form.immutable }
     if (editing.value) {
+      body.resourceVersion = resourceVersion.value
+      body.removedKeys = changes.removedKeys
       await secretApi.update(editing.value, ctx2, body)
       ElMessage.success('保存成功')
     } else {
@@ -324,11 +335,11 @@ const contextDesc = computed(() => {
             </el-form-item>
             <el-form-item>
               <template #label>类型 <FieldHelp tip="不同类型对 data 的 key 有约定，选中后下方显示该类型的用途与必需 key" /></template>
-              <el-select v-model="form.type" style="width: 360px" :disabled="readOnly">
+              <el-select v-model="form.type" style="width: 360px" :disabled="readOnly || !!editing">
                 <el-option v-for="t in typeOptions" :key="t" :label="t" :value="t" />
               </el-select>
               <div class="form-tip">{{ SECRET_TYPE_DESC[form.type] }}</div>
-              <div v-if="fixedSpec" class="form-tip">该类型的 Key 已固定，无需手填；可选 key 通过「+ 添加键值对」补。</div>
+              <div v-if="keyLocked" class="form-tip">该类型的 Key 已固定，无需手填；可选 key 通过「+ 添加键值对」补。</div>
             </el-form-item>
             <el-form-item label="标签">
               <LabelEditor v-model="form.labels" :disabled="readOnly" class="sub-editor" style="max-width: 520px" />
@@ -339,29 +350,34 @@ const contextDesc = computed(() => {
             </el-form-item>
             <el-form-item label="data">
               <div class="kv-editor">
+                <div v-if="editing" class="form-tip">{{ withoutKeys ? '没有查看键名的权限，请填写要新增或替换的键和新值。未提交的键保持不变。' : '已有值不会回显。只有点击替换或删除并保存后，原值才会改变。' }}</div>
                 <div v-for="(row, idx) in form.rows" :key="idx" class="kv-row">
                   <div class="kv-row-head">
                     <el-input
                       v-model="row.key"
                       placeholder="Key（如 username）"
                       class="kv-key"
-                      :disabled="dataLocked || readOnly || keyLocked"
+                      :disabled="dataLocked || readOnly || keyLocked || row.existing"
                     />
                     <div class="kv-actions">
-                      <el-button v-if="isJsonRow(row)" link type="primary"
+                      <el-button v-if="row.existing && !dataLocked && !readOnly" link type="primary" @click="toggleReplace(row)">
+                        {{ row.keep ? '替换' : '取消替换' }}
+                      </el-button>
+                      <el-button v-if="!row.keep && isJsonRow(row)" link type="primary"
                                  :disabled="dataLocked || readOnly || !row.value.trim()"
                                  @click="formatJsonRow(idx)">格式化 JSON</el-button>
-                      <el-button link type="primary" :disabled="dataLocked || readOnly" @click="pickFile(idx)">导入文件</el-button>
+                      <el-button v-if="!row.keep" link type="primary" :disabled="dataLocked || readOnly" @click="pickFile(idx)">导入文件</el-button>
                       <el-button link type="danger" :disabled="(dataLocked || readOnly) || !canDeleteRow(row)" @click="form.rows.splice(idx, 1)">删除</el-button>
                     </div>
                   </div>
-                  <el-input
+                  <span v-if="row.keep" class="form-tip">保留原值</span>
+                  <el-input v-else
                     v-model="row.value"
                     type="textarea"
                     :autosize="{ minRows: 1, maxRows: 10 }"
                     spellcheck="false"
                     class="kv-value"
-                    placeholder="Value（明文提交，由 apiserver 加密存储）；证书/私钥可整段粘贴，或点右上「导入文件」"
+                    placeholder="输入新值，或通过「导入文件」填写"
                     :disabled="dataLocked || readOnly"
                   />
                 </div>
@@ -373,7 +389,7 @@ const contextDesc = computed(() => {
                   @change="onFileChosen"
                 />
                 <el-dropdown
-                  v-if="fixedSpec && addableKeys.length"
+                  v-if="keyLocked && addableKeys.length"
                   trigger="click"
                   :disabled="dataLocked || readOnly"
                   @command="addFixedRow"
@@ -387,7 +403,7 @@ const contextDesc = computed(() => {
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <el-button v-else-if="!fixedSpec" class="add-row-btn" plain :disabled="dataLocked || readOnly" @click="form.rows.push({ key: '', value: '' })">+ 添加键值对</el-button>
+                <el-button v-else-if="!keyLocked" class="add-row-btn" plain :disabled="dataLocked || readOnly" @click="form.rows.push({ key: '', value: '' })">+ 添加键值对</el-button>
               </div>
             </el-form-item>
           </el-form>
@@ -399,7 +415,7 @@ const contextDesc = computed(() => {
         </div>
       </div>
 
-      <EmptyState v-else-if="detailState === 'managed'" title="此 Secret 由 cert-manager 维护" description="请通过对应证书管理，无法在此查看或编辑内容。" />
+      <EmptyState v-else-if="detailState === 'managed'" title="此 Secret 受保护" description="请通过对应的证书、镜像仓库或中间件管理入口维护。" />
       <EmptyState v-else-if="detailState === 'error'" title="加载 Secret 失败" description="请返回列表重试；若该资源已被删除，刷新列表即可。">
         <el-button type="primary" @click="goBack">返回列表</el-button>
       </EmptyState>

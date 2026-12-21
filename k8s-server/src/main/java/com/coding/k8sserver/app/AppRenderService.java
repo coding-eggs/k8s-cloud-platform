@@ -7,7 +7,6 @@ import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
-import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.chart.ClusterScopeIndex;
 import com.coding.k8sserver.chart.ManifestInspector;
@@ -45,17 +44,15 @@ public class AppRenderService {
 
     private final HelmRunner helm;
     private final ChartBundle charts;
-    private final KubernetesClientFactory clients;
     private final ClusterScopeIndex scopes;
     private final AppGpuRelease gpu;
     private final TenantSchedulingGuard scheduling;
 
     public AppRenderService(HelmRunner helm, ChartBundle charts,
-                            KubernetesClientFactory clients, ClusterScopeIndex scopes, AppGpuRelease gpu,
+                            ClusterScopeIndex scopes, AppGpuRelease gpu,
                             TenantSchedulingGuard scheduling) {
         this.helm = helm;
         this.charts = charts;
-        this.clients = clients;
         this.scopes = scopes;
         this.gpu = gpu;
         this.scheduling = scheduling;
@@ -65,7 +62,6 @@ public class AppRenderService {
         List<AppProblemDTO> problems = new ArrayList<>();
         List<String> docs = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
-        String kubeconfig = clients == null ? "" : clients.adminKubeconfig(req.getClusterId());
         Path values = null;
         try {
             Path chartDir = charts.chartDir("app", "workload", WORKLOAD_CHART_VERSION);
@@ -92,7 +88,7 @@ public class AppRenderService {
                 values = writeValues(chartValues);
                 HelmResult rendered;
                 try {
-                    rendered = helm.render(kubeconfig, chartDir, values, req.getNamespace());
+                    rendered = helm.renderLocal(chartDir, values, req.getNamespace());
                 } finally {
                     deleteQuietly(values);   // 每个节点都要删，否则 20 节点会在 /tmp 留 19 份 values
                     values = null;
@@ -122,7 +118,7 @@ public class AppRenderService {
                     docs.add(doc);
                 }
             }
-            if (quota != null) gpu.check(req.getClusterId(), String.join("\n---\n", docs), quota);
+            if (quota != null) gpu.check(req.getClusterId(), req.getContext().tenantId(), String.join("\n---\n", docs), quota);
         } catch (RuntimeException e) {
             problems.add(AppProblemDTO.error(null, e.getMessage()));
         } finally {

@@ -38,6 +38,7 @@ class AppMonitoringServiceTest {
     @BeforeEach void setUp() {
         app.setId("a"); app.setTenantId("t"); app.setNamespace("ns"); app.setClusterId("c"); app.setSlug("orders");
         when(apps.selectById("a")).thenReturn(app);
+        when(apps.selectAccessibleById("a", "t")).thenReturn(app);
         when(namespaces.selectByTenantClusterNs("t", "c", "ns")).thenReturn(new PlatformTenantNamespace());
         var cluster = new K8sCluster(); cluster.setClusterName("cluster-one");
         when(clusters.selectByPrimaryKey("c")).thenReturn(cluster);

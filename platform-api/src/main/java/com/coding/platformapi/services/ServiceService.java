@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.BaseResources;
@@ -26,6 +27,7 @@ public class ServiceService {
     private final K8sClient k8s;
     /** Service 级 istio.io/use-waypoint 只在「从关到开」时要求 ambient 网格可用 */
     private final ComponentFeatureGuard featureGuard;
+    private final NodePortAllocator nodePorts;
 
     /** 与 WorkloadService.LABEL_USE_WAYPOINT 同值 */
     private static final String LABEL_USE_WAYPOINT = "istio.io/use-waypoint";
@@ -47,16 +49,19 @@ public class ServiceService {
     }
 
     public ServiceDTO create(ServiceDTO body) {
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
         requireMeshFor(body, null);
+        nodePorts.assignService(body, null);
         resolveSelector(body);
         return k8s.create(body);
     }
 
     public ServiceDTO update(ServiceDTO body) {
         // 只有新值是「具体 waypoint 名」时才读线上现值比对：原值不变 = 不是开启，放行
-        if (ComponentFeatureGuard.opensAmbient(null, null, waypointOf(body), null)) {
-            requireMeshFor(body, k8s.get(dto(body.getName(), body.getTenantId(), body.getClusterId(), body.getNamespace())));
-        }
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        ServiceDTO live = get(body.getName(), body.getTenantId(), body.getClusterId(), body.getNamespace());
+        requireMeshFor(body, live);
+        nodePorts.assignService(body, live);
         resolveSelector(body);
         return k8s.update(body);
     }

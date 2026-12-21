@@ -1,11 +1,14 @@
 package com.coding.k8sserver.app;
 
+import com.coding.k8sserver.services.BusinessPodPolicy;
+import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppApplyRequestDTO;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
-import com.coding.k8score.factory.KubernetesClientFactory;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
@@ -30,39 +33,44 @@ public class AppApplyService {
     private static final Set<String> SCALABLE_KINDS = Set.of("Deployment", "StatefulSet");
 
     private final AppGpuRelease gpu;
+    private final BusinessCredentials credentials;
     private final TenantSchedulingGuard scheduling;
     private final ManifestApplier manifests;
-    private final KubernetesClientFactory clients;
+    private final AppTargetGuard targets;
 
-    public AppApplyService(ManifestApplier manifests, KubernetesClientFactory clients, AppGpuRelease gpu,
-                            TenantSchedulingGuard scheduling) {
+    public AppApplyService(ManifestApplier manifests, AppTargetGuard targets, AppGpuRelease gpu,
+                            TenantSchedulingGuard scheduling, BusinessCredentials credentials) {
+        this.credentials = credentials;
         this.gpu = gpu;
         this.scheduling = scheduling;
         this.manifests = manifests;
-        this.clients = clients;
+        this.targets = targets;
     }
 
-    public void apply(AppApplyRequestDTO req) {
+    public List<AppObjectRefDTO> apply(AppApplyRequestDTO req) {
         String manifest = filter(req.getManifest(), req.getOnlyKinds(), req.getSkipKinds());
         if (manifest.isBlank()) {
-            return;   // 过滤后没有对象：什么都不做
+            return List.of();   // 过滤后没有对象：什么都不做
         }
-        String kubeconfig = kubeconfig(req.getClusterId());
+        KubernetesClient client = targets.client(req.getContext(), req.getClusterId());
+        manifest = BusinessPodPolicy.manifest(manifest, req.getContext(), client, credentials);
+        targets.preflight(client, req.getContext(), manifest);
         // 渲染阶段已强制每个对象声明目标命名空间（AppRenderService），这里不需要默认命名空间
         // 恢复发布可能使用策略变更前渲染的清单，交接副本所有权和写入前必须重新检查。
         scheduling.validateManifest(req.getClusterId(), manifest);
         if (manifest.contains(com.coding.k8score.operations.core.GpuQuotaRules.SPEC_LABEL)) {
             try {
-                gpu.check(req.getClusterId(), manifest, null);
+                gpu.check(req.getClusterId(), req.getContext().tenantId(), manifest, null);
             } catch (IllegalArgumentException e) {
                 throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
             }
         }
-        handOverReplicas(kubeconfig, manifest);
-        HelmResult r = manifests.applyServerSide(kubeconfig, manifest, null);
+        handOverReplicas(client, manifest);
+        HelmResult r = manifests.applyServerSide(client, manifest, null);
         if (!r.ok()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用清单写入失败：" + r.output());
         }
+        return targets.appliedRefs(client, req.getContext(), manifest);
     }
 
     /**
@@ -97,7 +105,7 @@ public class AppApplyService {
             java.util.regex.Pattern.compile("(?m)^---[ \\t]*(#.*)?\\r?$");
 
     /** 清单里不写 replicas 的 Deployment / StatefulSet：线上存在则先按线上副本交接所有权（见 {@link #REPLICAS_HANDOVER_MANAGER}） */
-    void handOverReplicas(String kubeconfig, String manifest) {
+    void handOverReplicas(KubernetesClient client, String manifest) {
         for (GenericKubernetesResource obj : ManifestApplier.parse(manifest)) {
             if (!SCALABLE_KINDS.contains(obj.getKind()) || obj.getMetadata() == null) {
                 continue;
@@ -108,7 +116,7 @@ public class AppApplyService {
             }
             String ns = obj.getMetadata().getNamespace();
             String name = obj.getMetadata().getName();
-            Integer live = manifests.liveReplicas(kubeconfig, obj.getApiVersion(), obj.getKind(), ns, name);
+            Integer live = manifests.liveReplicas(client, obj.getApiVersion(), obj.getKind(), ns, name);
             if (live == null) {
                 continue; // 新对象：没有可保留的副本
             }
@@ -121,7 +129,7 @@ public class AppApplyService {
                     spec:
                       replicas: %d
                     """.formatted(obj.getApiVersion(), obj.getKind(), name, ns, live);
-            HelmResult r = manifests.applyServerSide(kubeconfig, handover, null, REPLICAS_HANDOVER_MANAGER);
+            HelmResult r = manifests.applyServerSide(client, handover, null, REPLICAS_HANDOVER_MANAGER);
             if (!r.ok()) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "交接副本数失败（" + obj.getKind() + "/" + name + "），为避免副本被重置未写入清单：" + r.output());
@@ -133,34 +141,20 @@ public class AppApplyService {
      * 删除差集对象。PVC 默认跳过：它承载数据，误删不可恢复；只有节点被移除且用户显式勾选时才删。
      */
     public int prune(AppPruneRequestDTO req) {
+        KubernetesClient client = targets.client(req.getContext(), req.getClusterId());
+        targets.validateRefs(req.getContext(), req.getObjects());
         int deleted = 0;
         for (AppObjectRefDTO ref : req.getObjects()) {
             if ("PersistentVolumeClaim".equals(ref.getKind()) && !req.isDeletePvc()) {
                 continue;
             }
-            deleteObject(req.getClusterId(), ref);
+            deleteObject(client, req.getContext(), ref);
             deleted++;
         }
         return deleted;
     }
 
-    /** 最小 manifest 按引用删除；对象已不存在视为成功。 */
-    void deleteObject(String clusterId, AppObjectRefDTO ref) {
-        String manifest = """
-                apiVersion: %s
-                kind: %s
-                metadata:
-                  name: %s
-                  namespace: %s
-                """.formatted(ref.getApiVersion(), ref.getKind(), ref.getName(), ref.getNamespace());
-        HelmResult r = manifests.deleteManifest(kubeconfig(clusterId), manifest, ref.getNamespace());
-        if (!r.ok()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "清理对象失败（" + ref.getKind() + "/" + ref.getName() + "）：" + r.output());
-        }
-    }
-
-    private String kubeconfig(String clusterId) {
-        return clients == null ? "" : clients.adminKubeconfig(clusterId);
+    void deleteObject(KubernetesClient client, AppExecutionContext context, AppObjectRefDTO ref) {
+        targets.deleteOwned(client, context, ref);
     }
 }

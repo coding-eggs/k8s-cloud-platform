@@ -40,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/application")
 public class AppController implements AccessBoundaryAware {
 
+    private final com.coding.k8sserver.app.AppTargetGuard targets;
     private final AppRenderService render;
     private final AppApplyService apply;
     private final AppStatusService status;
@@ -48,9 +49,10 @@ public class AppController implements AccessBoundaryAware {
     private final AppDependencySecretService dependencySecrets;
     private final AppEventsService events;
 
-    public AppController(AppRenderService render, AppApplyService apply, AppStatusService status,
+    public AppController(com.coding.k8sserver.app.AppTargetGuard targets, AppRenderService render, AppApplyService apply, AppStatusService status,
                          AppInitService init, AppIngressService ingress,
                          AppDependencySecretService dependencySecrets, AppEventsService events) {
+        this.targets = targets;
         this.render = render;
         this.apply = apply;
         this.status = status;
@@ -68,14 +70,14 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/render")
     @Operation(summary = "逐节点渲染并合并成一份清单（不写集群）")
     public ResponseData<AppRenderResultDTO> render(@RequestBody AppRenderRequestDTO request) {
+        targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
         return new ResponseData<>(render.render(request));
     }
 
     @PostMapping("/apply")
     @Operation(summary = "把合并后的清单 SSA 到集群（fieldManager=platform-app）")
-    public ResponseData<Void> apply(@RequestBody AppApplyRequestDTO request) {
-        apply.apply(request);
-        return new ResponseData<>();
+    public ResponseData<java.util.List<com.coding.common.models.app.AppObjectRefDTO>> apply(@RequestBody AppApplyRequestDTO request) {
+        return new ResponseData<>(apply.apply(request));
     }
 
     @PostMapping("/prune")
@@ -87,6 +89,8 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/init")
     @Operation(summary = "跑一次中间件初始化（一次性 Job，等完成并取日志）")
     public ResponseData<AppInitResultDTO> init(@RequestBody AppInitRequestDTO request) {
+        targets.require(request.getContext(), request.getClusterId(), request.getNamespace(),
+                request.getContext() == null ? null : request.getContext().appId());
         return new ResponseData<>(init.run(request));
     }
 
@@ -94,6 +98,7 @@ public class AppController implements AccessBoundaryAware {
     @Operation(summary = "把跨命名空间依赖的凭据 Secret 对齐到应用命名空间",
             description = "幂等 SSA；副本带平台标签，本应用不再需要的副本会被删掉。发布 / 初始化前由 platform-api 调用")
     public ResponseData<Void> dependencySecrets(@RequestBody AppDependencySecretRequestDTO request) {
+        targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
         dependencySecrets.sync(request);
         return new ResponseData<>();
     }
@@ -101,6 +106,8 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/status")
     @Operation(summary = "现读这些对象的就绪状态")
     public ResponseData<AppStatusResultDTO> status(@RequestBody AppStatusRequestDTO request) {
+        targets.client(request.getContext(), request.getClusterId());
+        targets.validateRefs(request.getContext(), request.getObjects());
         return new ResponseData<>(status.status(request));
     }
 
@@ -109,6 +116,7 @@ public class AppController implements AccessBoundaryAware {
             description = "按平台标签 platform.coding/app 找对象，工作负载建出来的 ReplicaSet/Pod 按名字前缀并入；"
                     + "按 lastTimestamp 倒序，最多 limit 条（默认 200）")
     public ResponseData<java.util.List<AppEventDTO>> events(@RequestBody AppEventsRequestDTO request) {
+        targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
         return new ResponseData<>(events.events(request));
     }
 

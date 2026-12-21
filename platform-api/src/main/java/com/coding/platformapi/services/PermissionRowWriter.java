@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 class PermissionRowWriter {
 
     private final PlatformPermissionMapper permMapper;
+    private final AuthorizationInvalidation invalidation;
 
     @Transactional
     void insert(PlatformPermission row) {
@@ -25,10 +26,12 @@ class PermissionRowWriter {
     @Transactional
     void update(PlatformPermission row) {
         permMapper.updateByPrimaryKeySelective(row);
+        invalidation.permission(row.getId());
     }
 
     @Transactional
     void softDelete(String id) {
         permMapper.softDeleteById(id);
+        invalidation.permission(id);
     }
 }

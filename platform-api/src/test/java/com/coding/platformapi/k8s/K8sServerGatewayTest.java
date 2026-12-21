@@ -1,5 +1,8 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.audit.AuditTrail;
+import com.coding.common.audit.AuditHeaders;
+import com.coding.data.models.system.PlatformAuditLog;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +63,26 @@ class K8sServerGatewayTest {
             }
             exchange.close();
         });
+    }
+
+    @Test
+    void streamingResponseCarriesVerifiedTargetAndExecutionIdentity() {
+        server.createContext("/download", exchange -> {
+            received.set(exchange.getRequestHeaders().getFirst(AuditHeaders.REQUEST));
+            exchange.getResponseHeaders().set(AuditHeaders.TARGET, "tenant/cluster/demo");
+            exchange.getResponseHeaders().set(AuditHeaders.IDENTITY, "SA:tn-demo");
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        try (var ignored = AuditTrail.open(null, null)) {
+            gateway.streamGet("/download", null, java.io.OutputStream.nullOutputStream());
+            var row = new PlatformAuditLog();
+            AuditTrail.apply(row);
+            assertThat(row.getExecutionIdentity()).isEqualTo("SA:tn-demo");
+            assertThat(row.getTenantId()).isEqualTo("tenant");
+            assertThat(row.getNamespace()).isEqualTo("demo");
+            assertThat(row.getRequestId()).isNotBlank().isEqualTo(received.get());
+        }
     }
 
     private void call(String path) {

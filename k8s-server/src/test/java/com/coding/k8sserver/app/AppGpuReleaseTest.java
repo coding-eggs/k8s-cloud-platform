@@ -44,14 +44,14 @@ class AppGpuReleaseTest {
     void releaseChecksDeclaredReplicasAndLetsKubernetesAccountForRunningPods() throws Exception {
         try (var api = new KubernetesApiFixture()) {
             var clients = mock(KubernetesClientFactory.class);
-            when(clients.getAdminClient("c")).thenReturn(api.client);
+            when(clients.getTenantClient("c", "t")).thenReturn(api.client);
             var service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
             String stable = workload("api",RTX,"deviceclass.resource.kubernetes.io/"+RTX);
             String canary = workload("canary",RTX,"deviceclass.resource.kubernetes.io/"+RTX);
-            assertThatCode(() -> service.check("c",stable+"---\n"+canary,quota(0))).doesNotThrowAnyException();
-            assertThatThrownBy(() -> service.check("c",stable.replace("replicas: 1","replicas: 2")+"---\n"+canary,quota(0)))
+            assertThatCode(() -> service.check("c","t",stable+"---\n"+canary,quota(0))).doesNotThrowAnyException();
+            assertThatThrownBy(() -> service.check("c","t",stable.replace("replicas: 1","replicas: 2")+"---\n"+canary,quota(0)))
                     .hasMessageContaining("声明 3 张");
-            assertThatThrownBy(() -> service.check("c",stable.replace("/"+RTX,"/"+A100),quota(2)))
+            assertThatThrownBy(() -> service.check("c","t",stable.replace("/"+RTX,"/"+A100),quota(2)))
                     .hasMessageContaining("资源键不符");
         }
     }
@@ -67,7 +67,7 @@ class AppGpuReleaseTest {
     @Test void fullSingleCardRolloutRequiresExplicitOptInOnlyForReplacement() throws Exception {
         try (var api = new KubernetesApiFixture()) {
             var clients = mock(KubernetesClientFactory.class);
-            when(clients.getAdminClient("c")).thenReturn(api.client);
+            when(clients.getTenantClient("c", "t")).thenReturn(api.client);
             var service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
             String key = "deviceclass.resource.kubernetes.io/" + RTX;
             String path = "/apis/apps/v1/namespaces/demo/deployments/api";
@@ -80,17 +80,17 @@ class AppGpuReleaseTest {
             var initial = workload("api",RTX,key);
             var update = initial.replace("demo:v1","demo:v2");
             api.absent(path);
-            service.check("c",initial,full);
+            service.check("c","t",initial,full);
             api.get(path, old);
-            service.check("c",initial,full);
-            assertThatThrownBy(() -> service.check("c",update,full)).hasMessageContaining("剩余配额不足");
+            service.check("c","t",initial,full);
+            assertThatThrownBy(() -> service.check("c","t",update,full)).hasMessageContaining("剩余配额不足");
             var spareQuota = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,1L)));
-            assertThatThrownBy(() -> service.check("c",update,spareQuota)).hasMessageContaining("整卡总量不足");
-            service.check("c",update,quota(1));
+            assertThatThrownBy(() -> service.check("c","t",update,spareQuota)).hasMessageContaining("整卡总量不足");
+            service.check("c","t",update,quota(1));
             var twoCards = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,2L)));
-            assertThatThrownBy(() -> service.check("c",initial.replace(key + ": \"1\"", key + ": \"2\""),twoCards))
+            assertThatThrownBy(() -> service.check("c","t",initial.replace(key + ": \"1\"", key + ": \"2\""),twoCards))
                     .hasMessageContaining("剩余配额不足");
-            service.check("c",update.replace("replicas: 1","replicas: 1\n  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}"),full);
+            service.check("c","t",update.replace("replicas: 1","replicas: 1\n  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}"),full);
         }
     }
 }

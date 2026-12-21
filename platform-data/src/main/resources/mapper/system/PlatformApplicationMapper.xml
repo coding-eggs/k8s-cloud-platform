@@ -4,6 +4,8 @@
 
   <resultMap id="BaseResultMap" type="com.coding.data.models.system.PlatformApplication">
     <id     column="id"               jdbcType="VARCHAR"   property="id" />
+    <result column="allocation_id" property="allocationId" />
+    <result column="namespace_uid" property="namespaceUid" />
     <result column="tenant_id"        jdbcType="VARCHAR"   property="tenantId" />
     <result column="cluster_id"       jdbcType="VARCHAR"   property="clusterId" />
     <result column="namespace"        jdbcType="VARCHAR"   property="namespace" />
@@ -22,20 +24,23 @@
   </resultMap>
 
   <sql id="Base_Column_List">
-    id, tenant_id, cluster_id, `namespace`, `name`, slug, display_name, description, `status`,
+    id, tenant_id, cluster_id, `namespace`, allocation_id, namespace_uid, `name`, slug, display_name, description, `status`,
     live_release_no, settings_json, settings_version, created_by, created_at, updated_at, deleted_at
   </sql>
 
   <insert id="insert" parameterType="com.coding.data.models.system.PlatformApplication">
     insert into platform_application
-      (id, tenant_id, cluster_id, `namespace`, `name`, slug, display_name, description, `status`,
+      (id, tenant_id, cluster_id, `namespace`, allocation_id, namespace_uid, `name`, slug, display_name, description, `status`,
        created_by, created_at, updated_at, settings_json)
-    values
-      (#{id,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
-       #{namespace,jdbcType=VARCHAR}, #{name,jdbcType=VARCHAR}, #{slug,jdbcType=VARCHAR},
+    select #{id,jdbcType=VARCHAR}, #{tenantId,jdbcType=VARCHAR}, #{clusterId,jdbcType=VARCHAR},
+       #{namespace,jdbcType=VARCHAR}, n.id, n.namespace_uid, #{name,jdbcType=VARCHAR}, #{slug,jdbcType=VARCHAR},
        #{displayName,jdbcType=VARCHAR}, #{description,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
        #{createdBy,jdbcType=VARCHAR}, #{createdAt,jdbcType=TIMESTAMP}, #{updatedAt,jdbcType=TIMESTAMP},
-       #{settingsJson,jdbcType=LONGVARCHAR})
+       #{settingsJson,jdbcType=LONGVARCHAR}
+      from platform_tenant_namespace n
+     where n.tenant_id=#{tenantId} and n.cluster_id=#{clusterId} and n.namespace=#{namespace}
+       and n.namespace_uid is not null and n.namespace_uid &lt;&gt; ''
+       and <include refid="com.coding.data.mapper.auth.PlatformTenantNamespaceMapper.ActiveAllocation" />
   </insert>
 
   <update id="updateById" parameterType="com.coding.data.models.system.PlatformApplication">
@@ -65,15 +70,26 @@
   <select id="searchActive" resultMap="BaseResultMap">
     select a.id, a.name, a.namespace, a.display_name, a.slug
     from platform_application a
-    where a.deleted_at is null and a.tenant_id = #{tenantId} and a.cluster_id = #{clusterId}
+    where a.deleted_at is null and a.cluster_id = #{clusterId}
       <if test="namespace != null">and a.namespace = #{namespace}</if>
-      and exists (select 1 from platform_tenant_namespace s where s.tenant_id = a.tenant_id
-        and s.cluster_id = a.cluster_id and s.namespace = a.namespace and s.lifecycle = 'ACTIVE'
-        and (s.expires_at is null or s.expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000))
+      and <include refid="VisibleToTenant" />
       and (locate(#{term},lower(a.name)) > 0 or locate(#{term},lower(a.slug)) > 0
            or locate(#{term},lower(a.display_name)) > 0)
     order by case when lower(a.name) = #{term} then 0 when locate(#{term},lower(a.name)) = 1 then 1 else 2 end,
       a.name, a.namespace, a.id limit 21
+  </select>
+
+  <sql id="VisibleToTenant">
+    a.tenant_id = #{tenantId}
+    and exists (select 1 from platform_tenant_namespace n
+        where n.tenant_id = a.tenant_id and n.cluster_id = a.cluster_id and n.namespace = a.namespace
+           and n.id = a.allocation_id and n.namespace_uid = a.namespace_uid
+          and <include refid="com.coding.data.mapper.auth.PlatformTenantNamespaceMapper.ActiveAllocation" />)
+  </sql>
+  <select id="selectAccessibleById" resultMap="BaseResultMap">
+    select <include refid="Base_Column_List" />
+    from platform_application a where a.id = #{id} and a.deleted_at is null
+      and <include refid="VisibleToTenant" />
   </select>
 
   <select id="selectById" resultMap="BaseResultMap">
@@ -88,10 +104,10 @@
 
   <select id="selectByTenant" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
-    from platform_application
-    where deleted_at is null
-    <if test="tenantId != null and tenantId != ''">
-      and tenant_id = #{tenantId,jdbcType=VARCHAR}
+    from platform_application a
+    where a.deleted_at is null
+    <if test="tenantId != null">
+      and <include refid="VisibleToTenant" />
     </if>
     <if test="clusterId != null and clusterId != ''">
       and cluster_id = #{clusterId,jdbcType=VARCHAR}

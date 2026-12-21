@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { GpuOperatorPreflight, K8sComponentStatus } from '@/types'
 import { gpuState } from '@/utils/gpu'
 import {
-  componentFieldStart, gpuCdiLabel, gpuFeatureLabel, gpuHelmBlock, gpuKubeletSummary, gpuPrivilegeLabels,
+  componentFieldStart, gpuAvailability, gpuNodeSummary, gpuCdiLabel, gpuFeatureLabel, gpuHelmBlock, gpuKubeletSummary, gpuPrivilegeLabels,
   gpuRuntimeSummary, gpuRuntimeTargets, gpuWslBlock, isGpuTarget, ownershipLabels,
 } from '@/utils/gpuOperator'
 
@@ -54,8 +54,14 @@ const runtimeGroups = computed(() => gpuRuntimeSummary(nodes.value))
         <dt>特权 Pod 准入</dt><dd>{{ gpuPrivilegeLabels[probe.privilegedPodCheck ?? 'UNKNOWN'] }}</dd>
         <dt>Operator 来源</dt><dd>{{ ownershipLabels[probe.operatorOwnership] }}</dd>
         <dt>平台预设的 Helm 实例</dt><dd>{{ ownershipLabels[probe.releaseOwnership] }}</dd>
-        <dt>GPU 节点</dt>
-        <dd>已发现 {{ probe.discoveredGpuNodes ?? '未知' }} 个 GPU 节点，{{ probe.reportedGpuNodes ?? '未知' }} 个已上报 GPU 资源</dd>
+        <dt>设备概况</dt>
+        <dd>
+          {{ gpuNodeSummary(probe) }}
+          <div v-for="node in targets.filter(n => n.availability && n.availability !== 'AVAILABLE')" :key="node.name">
+            {{ node.name }} · {{ gpuAvailability(node) }}
+          </div>
+          <small>在线可用指节点已就绪、未暂停调度且有可分配的整卡，不代表还有空闲显卡。</small>
+        </dd>
         <dt>Linux 驱动部署</dt>
         <dd>{{ (driverEnabled ?? initialSwitch('driver.enabled')) ? 'Operator 管理（NVIDIADriver）' : '使用节点预装驱动' }}</dd>
         <dt>GPU 运行时与 CDI</dt>
@@ -101,7 +107,7 @@ const runtimeGroups = computed(() => gpuRuntimeSummary(nodes.value))
             <thead><tr><th>节点 / 型号</th><th>操作系统 / 运行时</th><th>GPU 状态 / 资源名</th><th>kubelet<br>DRAExtendedResource</th><th>驱动维护方</th><th>宿主机 Toolkit（可选）</th></tr></thead>
             <tbody>
               <tr v-for="node in probe.nodes" :key="node.name">
-                <td>{{ node.name }}<small>{{ node.product }}</small></td>
+                <td>{{ node.name }}<small v-if="isGpuTarget(node)">{{ gpuAvailability(node) }}</small><small>{{ node.product }}</small></td>
                 <td>{{ node.osImage || node.os || '未知' }}<small v-if="node.kernelVersion">内核 {{ node.kernelVersion }}</small><small>{{ node.runtime || '运行时未知' }}</small><small>{{ gpuCdiLabel(node) }}</small></td>
                 <td>{{ node.discovery === 'ABSENT' ? '未发现 GPU' : gpuState(node.discovery || 'UNKNOWN') }}<small>{{ node.resourceKeys?.join('、') }}</small></td>
                 <td>{{ isGpuTarget(node) ? gpuFeatureLabel(probe.kubeletDraExtendedResource?.[node.name]) : '—' }}</td>

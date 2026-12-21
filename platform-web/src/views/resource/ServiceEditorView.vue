@@ -6,6 +6,7 @@ import { serviceApi, workloadApi, podApi, gatewayApi } from '@/api'
 import type { K8sGateway, K8sService, K8sServicePort, WaypointRef } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
 import { useResourceContext } from '@/stores/context'
+import { nodePortError } from '@/utils/businessResources'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useClusterComponents } from '@/composables/useClusterComponents'
@@ -74,7 +75,9 @@ const form = reactive({
   externalName: '' as string,
 })
 
-const showNodePort = computed(() => form.type === 'NodePort')
+const originalPorts = ref<PortRow[]>([])
+const showNodePort = computed(() => form.type === 'NodePort' ||
+  (form.type === 'LoadBalancer' && form.allocateLoadBalancerNodePorts))
 const isExternalName = computed(() => form.type === 'ExternalName')
 const isLoadBalancer = computed(() => form.type === 'LoadBalancer')
 /** 当前集群是否双栈（决定能否展示双栈表单） */
@@ -215,6 +218,7 @@ async function loadDetail(): Promise<void> {
       protocol: p.protocol ?? 'TCP',
       appProtocol: p.appProtocol ?? '',
     }))
+    originalPorts.value = ports.map(p => ({ ...p }))
     form.ports = ports.length ? ports : [newPortRow()]
     // 网络 / IP
     form.clusterIp = d.clusterIp ?? ''
@@ -276,6 +280,14 @@ function cleanList(arr: string[]): string[] {
 
 async function submit(): Promise<void> {
   if (!ready.value || saving.value) return
+  if (!perm.canManageRestrictedResources && (isLoadBalancer.value || (!isExternalName.value && cleanList(form.externalIps).length))) {
+    ElMessage.warning('LoadBalancer 和外部 IP 仅限平台管理员代管。请更换服务类型并移除外部 IP。')
+    return
+  }
+  if (showHealthCheckNodePort.value) {
+    const error = nodePortError(form.healthCheckNodePort, originalHealthCheckNodePort.value)
+    if (error) { ElMessage.warning(error); return }
+  }
   const name = form.name.trim()
   if (!name) { ElMessage.warning('请输入名称'); return }
   if (!RFC1123_RE.test(name)) { ElMessage.warning('名称需符合 RFC1123：小写字母/数字/-，且以字母或数字开头结尾'); return }
@@ -295,6 +307,11 @@ async function submit(): Promise<void> {
     for (const p of form.ports) {
       if (!p.port || p.port < 1 || p.port > 65535) { ElMessage.warning('存在非法的 Service 端口（1-65535）'); return }
       if (!p.targetPort.trim()) { ElMessage.warning('每个端口需填写 targetPort（数字或命名端口）'); return }
+      if (showNodePort.value) {
+        const old = originalPorts.value.find(row => row.port === p.port && row.protocol === p.protocol)
+        const error = nodePortError(p.nodePort, old?.nodePort)
+        if (error) { ElMessage.warning(error); return }
+      }
       ports.push({
         name: p.name.trim() || null,
         port: p.port,
@@ -433,9 +450,11 @@ const contextDesc = computed(() => {
             </el-form-item>
             <el-form-item label="类型">
               <el-select v-model="form.type" style="width: 360px">
-                <el-option v-for="t in SERVICE_TYPES" :key="t" :label="t" :value="t" />
+                <el-option v-for="t in SERVICE_TYPES" :key="t" :label="t" :value="t"
+                  :disabled="t === 'LoadBalancer' && !perm.canManageRestrictedResources" />
               </el-select>
               <div class="form-tip">{{ TYPE_DESC[form.type] }}</div>
+              <div v-if="!perm.canManageRestrictedResources" class="form-tip">LoadBalancer 和外部 IP 仅限平台管理员代管。</div>
             </el-form-item>
             <el-form-item label="标签">
               <LabelEditor v-model="form.labels" :exclude-keys="SERVICE_RESERVED_LABELS" class="sub-editor" style="max-width: 520px" />
@@ -488,7 +507,7 @@ const contextDesc = computed(() => {
                 </div>
                 <el-button class="add-row-btn" plain @click="form.ports.push(newPortRow())">+ 添加端口</el-button>
                 <div v-if="showNodePort" class="form-tip">
-                  NodePort 的可用范围由集群的 --service-node-port-range 决定（本平台不写死 30000-32767，填错由 API Server 拒绝）
+                  新增端口范围为 30000～32767，留空由平台分配。编辑时留空会保留原端口。
                 </div>
               </div>
             </el-form-item>
@@ -577,11 +596,12 @@ const contextDesc = computed(() => {
             </template>
 
             <!-- externalIPs -->
-            <el-form-item label="externalIPs">
+            <el-form-item v-if="perm.canManageRestrictedResources || form.externalIps.length" label="外部 IP">
               <template #label>externalIPs <FieldHelp tip="节点额外接受的 IP（K8s 不管理、不校验），外部流量打这些 IP 也会路由到该 Service。" /></template>
               <div class="list-editor">
                 <div v-for="(ip, idx) in form.externalIps" :key="idx" class="list-row">
                   <el-input
+                    :readonly="!perm.canManageRestrictedResources"
                     :model-value="ip ?? ''"
                     @update:model-value="(v: string) => (form.externalIps[idx] = v)"
                     placeholder="IP（K8s 不管理，节点额外接受该 IP 的流量）"
@@ -589,7 +609,7 @@ const contextDesc = computed(() => {
                   />
                   <el-button link type="danger" @click="form.externalIps.splice(idx, 1)">删除</el-button>
                 </div>
-                <el-button class="add-row-btn" plain @click="form.externalIps.push('')">+ 添加 IP</el-button>
+                <el-button v-if="perm.canManageRestrictedResources" class="add-row-btn" plain @click="form.externalIps.push('')">+ 添加 IP</el-button>
               </div>
             </el-form-item>
           </el-form>
@@ -635,7 +655,7 @@ const contextDesc = computed(() => {
           <el-form label-width="150px" label-position="left">
             <el-form-item label="自动分配 NodePort">
               <el-switch v-model="form.allocateLoadBalancerNodePorts" />
-              <div class="form-tip">allocateLoadBalancerNodePorts：是否自动为 LB 分配 NodePort；若手动指定了 NodePort 则忽略此开关。</div>
+              <div class="form-tip">开启后由平台统一分配节点端口，也可以在上方手动指定。关闭将移除业务端口的 NodePort。</div>
             </el-form-item>
             <el-form-item v-if="showHealthCheckNodePort" label="healthCheckNodePort">
               <el-input-number v-model="form.healthCheckNodePort" :min="1" :max="65535" controls-position="right" placeholder="可空，自动分配" class="port-num" />

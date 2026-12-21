@@ -32,6 +32,8 @@ public class GpuOperatorPreflightDTO {
     private List<String> standalonePlugins = new ArrayList<>();
     private Integer discoveredGpuNodes;
     private Integer reportedGpuNodes;
+    /** Ready、未暂停调度且至少有一张可分配整卡。这里不扣除已申请的卡。 */
+    private Integer availableGpuNodes;
     private List<NodeEvidence> nodes = new ArrayList<>();
     /** Namespace enforce label, ABSENT, UNLABELED or UNKNOWN. */
     private String namespacePolicy = "UNKNOWN";
@@ -70,6 +72,8 @@ public class GpuOperatorPreflightDTO {
         private String pluginImageId;
         /** WSL discovery label can attract Operator operands before the DRA driver reports a GPU. */
         private Boolean wslGpuHint;
+        /** Independent of discovery: ResourceSlices can outlive the node heartbeat. */
+        private String availability;
 
         @JsonProperty(access = JsonProperty.Access.READ_ONLY)
         public GpuOperatorPolicy.CdiSupport getCdiSupport() {

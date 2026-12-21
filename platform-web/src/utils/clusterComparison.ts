@@ -1,3 +1,4 @@
+import { clusterVersion, versionLabels, type VersionField } from './clusterVersions.ts'
 import { healthSummary } from './componentHealth.ts'
 import type { K8sCluster, K8sComponentStatus } from '@/types'
 
@@ -5,6 +6,7 @@ export interface ComparisonRow {
   key: string
   label: string
   source: string
+  tips?: string[]
   values: (string | null)[]
   different: boolean
   incomplete: boolean
@@ -34,15 +36,20 @@ function settingValue(value: unknown): string | null {
 
 export function compareClusters(clusters: K8sCluster[], components: Record<string, K8sComponentStatus[]>): ComparisonRow[] {
   const rows: ComparisonRow[] = []
-  function add(key: string, label: string, source: string, values: (string | null | undefined)[]) {
+  function add(key: string, label: string, source: string, values: (string | null | undefined)[], tips?: string[]) {
     const cells = values.map(value => value?.trim() || null)
     const known = cells.filter(value => value !== null && value !== notApplicable)
-    rows.push({ key, label, source, values: cells, different: new Set(known).size > 1,
+    rows.push({ key, label, source, tips, values: cells, different: new Set(known).size > 1,
       incomplete: cells.includes(null), comparable: known.length >= 2 })
   }
+  for (const field of Object.keys(versionLabels) as VersionField[]) {
+    const facts = clusters.map(c => clusterVersion(c, field, components[c.clusterId]))
+    const sources = new Set(facts.map(f => f.source))
+    add(field, versionLabels[field], sources.size === 1 ? facts[0]!.source : '探测优先，缺失时用登记值',
+      facts.map(f => f.value), facts.map(f => f.tip))
+  }
   for (const [field, label] of [
-    ['version', 'Kubernetes 版本'], ['istioVersion', 'Istio 版本'], ['calicoVersion', 'Calico 版本'],
-    ['containerRuntime', '容器运行时'], ['ipStack', 'IP 栈'], ['clusterRole', '集群角色'],
+    ['ipStack', 'IP 栈'], ['clusterRole', '集群角色'],
   ] as const) {
     add(field, label, '集群登记', clusters.map(cluster => cluster[field]))
   }
@@ -62,6 +69,7 @@ export function compareClusters(clusters: K8sCluster[], components: Record<strin
       ['version', '应用版本', '组件探测'], ['namespace', '命名空间', '组件探测'],
       ['installedChartVersion', 'Chart 版本', '安装记录'],
     ] as const) {
+      if (field === 'version' && (code === 'calico' || code === 'istio')) continue
       add(code + ':' + field, name + ' · ' + label, source, statuses.map(s => {
         if (!s || s.state === 'UNKNOWN') return null
         return s.state === 'NOT_INSTALLED' ? notApplicable : s[field]

@@ -96,6 +96,13 @@ public class NamespaceRequestController {
     public ResponseData<NamespaceRecoveryPreview> preview(@RequestBody Recovery recovery) {
         return new ResponseData<>(requests.preview(recovery));
     }
+    @PostMapping("/retry")
+    @Auditable(action="namespace:retry",target="#recovery.allocationId")
+    public ResponseData<Void> retry(@RequestBody Recovery recovery) {
+        requests.retry(recovery);
+        return new ResponseData<>();
+    }
+
     @PostMapping("/restore")
     @Auditable(action="namespace:restore",target="#recovery.allocationId")
     public ResponseData<Void> restore(@RequestBody Recovery recovery) {

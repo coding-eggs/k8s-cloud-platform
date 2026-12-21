@@ -27,7 +27,16 @@ const hasMore = ref(false)
 
 const PAGE_SIZE = 50
 
+const accessLabels: Record<string, string> = {
+  PLATFORM: '平台管理', PLATFORM_DELEGATED: '平台代管', TENANT_MEMBER: '租户成员', TENANT_DELEGATED: '平台账号切入租户',
+}
+function identityLabel(value?: string | null) {
+  if (!value) return '未知'
+  if (value.startsWith('SA:')) return '租户 SA · ' + value.slice(3)
+  return ({ NONE: '未调用集群', ADMIN: '集群管理员', MULTIPLE: '使用过多种身份' } as Record<string, string>)[value] ?? '未知'
+}
 const filters = reactive<AuditQuery>({
+  accessMode: null, requestId: null, executionId: null,
   from: null,
   to: null,
   actorUsername: null,
@@ -229,6 +238,11 @@ onMounted(async () => {
       >
         <el-option v-for="n in namespaces" :key="n.name" :label="n.name" :value="n.name" />
       </el-select>
+      <el-select v-model="filters.accessMode" placeholder="操作身份" clearable>
+        <el-option v-for="(label, key) in accessLabels" :key="key" :label="label" :value="key" />
+      </el-select>
+      <el-input v-model.trim="filters.requestId" placeholder="请求 ID" clearable />
+      <el-input v-model.trim="filters.executionId" placeholder="发布执行 ID" clearable />
       <el-select v-model="filters.result" placeholder="结果" clearable>
         <el-option v-for="o in RESULT_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
@@ -251,6 +265,10 @@ onMounted(async () => {
             <div><span class="k">错误码</span>{{ row.errorCode ?? '—' }}</div>
             <div><span class="k">错误信息</span>{{ row.errorMsg ?? '—' }}</div>
             <div><span class="k">请求</span>{{ row.httpMethod }} {{ row.requestPath }}</div>
+            <div><span class="k">操作视图</span>{{ row.viewType === 'PLATFORM' ? '平台' : row.viewType === 'TENANT' ? '租户' : '未知' }}</div>
+            <div><span class="k">执行身份</span>{{ identityLabel(row.executionIdentity) }}</div>
+            <div><span class="k">请求 ID</span>{{ row.requestId || '未知' }}</div>
+            <div><span class="k">发布执行 ID</span>{{ row.executionId || '—' }}</div>
             <div><span class="k">租户 ID</span>{{ row.tenantId ?? '—' }}</div>
             <div><span class="k">集群 ID</span>{{ row.clusterId ?? '—' }}</div>
             <div><span class="k">User-Agent</span>{{ row.userAgent ?? '—' }}</div>
@@ -261,6 +279,9 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column label="时间" width="170">
         <template #default="{ row }">{{ fmtDate(row.occurredAt) }}</template>
+      </el-table-column>
+      <el-table-column label="操作身份" width="148">
+        <template #default="{ row }">{{ accessLabels[row.accessMode] || '未知' }}</template>
       </el-table-column>
       <el-table-column label="操作者" width="150">
         <template #default="{ row }">

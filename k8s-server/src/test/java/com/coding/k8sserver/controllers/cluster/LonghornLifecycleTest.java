@@ -47,6 +47,33 @@ class LonghornLifecycleTest {
     }
 
     @Test
+    void missingDirectoryUsesCurrentPodEventAndAlwaysDeletesProbe() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            var node = new NodeBuilder().withNewMetadata().withName("n1").endMetadata().withNewSpec().endSpec().withNewStatus().withNewNodeInfo()
+                    .withOperatingSystem("linux").withArchitecture("amd64").endNodeInfo()
+                    .addNewCondition().withType("Ready").withStatus("True").endCondition().endStatus().build();
+            api.get("/api/v1/nodes/n1", node);
+            String base = "/api/v1/namespaces/kube-system/";
+            var pod = new PodBuilder(LonghornPreflight.pod("n1", PLAN.diskPath(), LonghornPlan.PROBE_IMAGE, false))
+                    .editMetadata().withUid("current").withName("check").endMetadata()
+                    .withNewStatus().withPhase("Pending").endStatus().build();
+            api.post(base + "pods", pod);
+            api.get(base + "pods/check", pod);
+            api.write("DELETE", base + "pods/check", 200, pod);
+            var warning = new EventBuilder().withNewInvolvedObject().withUid("current").endInvolvedObject()
+                    .withReason("FailedMount").withMessage("MountVolume.SetUp failed for volume \"disk\" : hostPath type check failed, "
+                            + "/mnt/longhorn is not a directory, unable to determine its type: path \"/mnt/longhorn\" does not exist").build();
+            assertThat(LonghornPreflight.mountFailure(List.of(warning), "previous", PLAN.diskPath())).isNull();
+            api.get(base + "events", Map.of("items", List.of(warning)));
+            var plan = new LonghornPlan(List.of("n1"), PLAN.diskPath(), 1, 10);
+            var result = LonghornPreflight.inspect(api.client, plan, null, null).results().getFirst();
+            assertThat(result.passed()).isFalse();
+            assertThat(result.message()).contains("/mnt/longhorn 不存在");
+            assertThat(api.written("DELETE", base + "pods/check")).isNotNull();
+        }
+    }
+
+    @Test
     void onlyExpectedDiskReadyIsSuccess() {
         var n = new GenericKubernetesResource();
         n.setAdditionalProperty("spec", Map.of("disks",Map.of("d",Map.of("path", PLAN.diskPath(), "allowScheduling",true))));

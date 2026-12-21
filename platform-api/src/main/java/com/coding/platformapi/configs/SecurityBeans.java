@@ -1,5 +1,6 @@
 package com.coding.platformapi.configs;
 
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.components.jwt.CachedPermissionClosureResolver;
 import com.coding.common.components.jwt.JwtPermissionResolver;
@@ -53,9 +54,17 @@ public class SecurityBeans {
 
     /** 权限闭包解析（TTL 缓存）。网关注册同一个类、同一份 Redis，键形状是两边的契约。 */
     @Bean
+    @org.springframework.context.annotation.Primary
     public JwtPermissionResolver permissionClosureResolver(PermissionClosureService closureService,
                                                            RedisJsonCache cache,
                                                            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttlSeconds) {
         return new CachedPermissionClosureResolver(closureService, cache, Duration.ofSeconds(ttlSeconds));
+    }
+
+    @Bean
+    ComponentAuthorization componentAuthorization(org.springframework.security.oauth2.jwt.JwtDecoder decoder,
+            com.coding.common.components.jwt.PermissionClosureService permissions,
+            @Value("${jwt.data-key:data}") String dataKey) {
+        return new ComponentAuthorization(decoder, permissions, dataKey);
     }
 }

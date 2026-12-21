@@ -33,7 +33,7 @@ class AppInitServiceTest {
     private final ManifestApplier manifests = mock();
     private final KubernetesClientFactory clients = mock();
     private final AppInitService service = new AppInitService(manifests, clients,
-            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients));
+            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
     private final AppInitRequestDTO req = new AppInitRequestDTO();
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;
@@ -46,7 +46,8 @@ class AppInitServiceTest {
     private volatile ConfigMap config;
 
     @BeforeEach void setup() throws IOException {
-        req.setNamespace("demo"); req.setClusterId("test"); req.setCode("redis");
+        req.setNamespace("demo"); req.setContext(new com.coding.common.models.app.AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
+        req.setClusterId("test"); req.setCode("redis");
         req.setJobName("demo-init"); req.setPayload("PING");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
@@ -81,9 +82,8 @@ class AppInitServiceTest {
         server.start();
         client = new KubernetesClientBuilder().withConfig(new ConfigBuilder()
                 .withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build()).build();
-        when(clients.getAdminClient("test")).thenReturn(client);
-        when(clients.adminKubeconfig("test")).thenReturn("kube");
-        when(manifests.jobLogs("kube", "demo-init", "demo")).thenReturn("result");
+        when(clients.getTenantClient("test", "t")).thenReturn(client);
+        when(manifests.jobLogs(client, "demo-init", "demo")).thenReturn("result");
     }
 
     @AfterEach void close() {
@@ -93,7 +93,7 @@ class AppInitServiceTest {
 
     @ParameterizedTest @ValueSource(ints = {0, 1, -1})
     void onlyTerminalJobsReleaseTheirScriptImmediately(int exit) {
-        when(manifests.waitJob("kube", "demo-init", "demo", Duration.ofMinutes(10)))
+        when(manifests.waitJob(client, "demo-init", "demo", Duration.ofMinutes(10)))
                 .thenReturn(new HelmResult(exit == 0, exit, "wait"));
         var result = service.run(req);
         assertThat(result.isOk()).isEqualTo(exit == 0);
@@ -143,7 +143,7 @@ class AppInitServiceTest {
 
     @Test void cleanupFailureDoesNotReplaceTheScriptResult() {
         reject = "DELETE configmaps/demo-init-sql";
-        when(manifests.waitJob("kube", "demo-init", "demo", Duration.ofMinutes(10)))
+        when(manifests.waitJob(client, "demo-init", "demo", Duration.ofMinutes(10)))
                 .thenReturn(new HelmResult(true, 0, "ok"));
         var result = service.run(req);
         assertThat(result.isOk()).isTrue();

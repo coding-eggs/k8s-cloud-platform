@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import http from '@/api/http'
 import { tenantApi } from '@/api'
+import { canRetryAllocation, canRetryRecovery, canDestroyNamespace, namespaceStates as states } from '@/utils/namespaceRecovery'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import type { NamespaceAllocation, K8sClusterOption, K8sNamespaceResourceStat } from '@/types'
@@ -40,7 +41,6 @@ const allocations = ref<AllocationRow[]>([])
 const clusters = ref<Pick<K8sClusterOption, 'clusterId' | 'clusterName'>[]>([])
 const stat = ref<K8sNamespaceResourceStat>()
 const kindNames: Record<string,string> = { OPEN:'开通空间', EXPAND:'配额扩容', RENEW:'续期' }
-const states: Record<string,string> = { ACTIVE:'使用中', EXPIRED:'待回收', STOPPING:'正在归零', STOPPED:'Pod 已归零', DELETING:'删除中', RESTORING:'恢复中' }
 const quotaFields = {
   pods: { label: 'Pod 数量', unit: '个', factor: 1, hard: 'quotaPodsHard', used: 'quotaPodsUsed' },
   persistentVolumeClaims: { label: 'PVC 数量', unit: '个', factor: 1, hard: 'quotaPvcHard', used: 'quotaPvcUsed' },
@@ -214,6 +214,20 @@ const queueScope = ref<'pending' | 'all'>('pending')
 const queueLoading = ref(false)
 const queueError = ref(false)
 let queueRequest = 0
+const retrying = ref('')
+async function retryTask(row: AllocationRow, allocation = false) {
+  if (retrying.value) return
+  retrying.value = row.id
+  try {
+    if (allocation) await http.post('/tenant/namespace/retry', { id: row.id })
+    else await http.post('/namespace-requests/retry', { allocationId: row.id, lifecycle: row.lifecycle })
+    ElMessage.success(allocation ? '已重新完成分配' : '已重试当前步骤，请查看最新状态')
+  } finally {
+    retrying.value = ''
+    await refresh()
+  }
+}
+
 async function refresh() {
   if (props.reviewQueue || props.recoveryQueue) {
     const id = ++queueRequest
@@ -348,8 +362,15 @@ async function enter(row: NamespaceAllocation) {
       <el-table-column v-if="recoveryQueue" label="租户"><template #default="{row}">{{ row.tenantName || row.tenantId }}</template></el-table-column>
       <el-table-column prop="namespace" label="命名空间" /><el-table-column label="集群"><template #default="{row}">{{ row.clusterName || row.clusterId }}</template></el-table-column>
       <el-table-column label="有效期"><template #default="{row}">{{ date(row.expiresAt) }}</template></el-table-column>
-      <el-table-column label="状态"><template #default="{row}">{{ states[row.lifecycle] || row.lifecycle }} {{ row.lifecycleError }}</template></el-table-column>
-      <el-table-column label="操作" min-width="190"><template #default="{row}">
+      <el-table-column label="状态" min-width="185"><template #default="{row}">
+        {{ row.lifecycle === 'ACTIVE' && canRetryRecovery(row) ? '已到期，等待撤销访问' : states[row.lifecycle] || row.lifecycle }}
+        <div v-if="row.lifecycleError" class="task-reason">{{ row.lifecycleError }}</div>
+        <div v-if="row.requested && row.lifecycle === 'ALLOCATION_FAILED'">请在原命名空间申请中重试</div>
+      </template></el-table-column>
+      <el-table-column v-if="recoveryQueue" label="最近执行" min-width="155">
+        <template #default="{row}">{{ row.lifecycleAttemptAt ? date(row.lifecycleAttemptAt) : '—' }}</template>
+      </el-table-column>
+      <el-table-column label="操作" min-width="225"><template #default="{row}">
         <template v-if="!admin">
           <el-button v-if="perm.has('tenant:namespace:request')" link @click="showBalances(row)">GPU 配额</el-button>
           <el-button v-if="row.lifecycle === 'ACTIVE'" link @click="enter(row)">进入</el-button>
@@ -357,8 +378,12 @@ async function enter(row: NamespaceAllocation) {
           <el-button v-if="row.expiresAt && ['ACTIVE','EXPIRED','STOPPED'].includes(row.lifecycle)" link @click="edit('RENEW',row)">申请续期</el-button>
         </template>
         <template v-else>
-          <el-button v-if="['ACTIVE','EXPIRED'].includes(row.lifecycle) && perm.has('platform:namespace:reclaim')" type="primary" size="small" @click="recoveryDialog?.open(row, 'stop')">回收资源</el-button>
-          <el-button v-if="['EXPIRED','STOPPED'].includes(row.lifecycle) && row.expiresAt && row.expiresAt <= Date.now() && perm.has('platform:namespace:destroy')" plain size="small" type="danger" @click="recoveryDialog?.open(row, 'delete')">删除整个空间</el-button>
+          <el-button v-if="recoveryQueue && canRetryRecovery(row) && perm.has('platform:namespace:reclaim')"
+            size="small" :loading="retrying === row.id" @click="retryTask(row)">立即重试</el-button>
+          <el-button v-if="recoveryQueue && canRetryAllocation(row) && perm.has('platform:allocation:manage')"
+            size="small" :loading="retrying === row.id" @click="retryTask(row, true)">重试分配</el-button>
+          <el-button v-if="['ACTIVE','EXPIRED'].includes(row.lifecycle) && perm.has('platform:namespace:reclaim')" type="primary" size="small" @click="recoveryDialog?.open(row, 'stop')">停止业务</el-button>
+          <el-button v-if="canDestroyNamespace(perm, row.lifecycle)" plain size="small" type="danger" @click="recoveryDialog?.open(row, 'delete')">删除命名空间</el-button>
           <el-button v-if="row.lifecycle === 'STOPPED' && (!row.expiresAt || row.expiresAt > Date.now()) && perm.has('platform:namespace:reclaim')"
             size="small" @click="recoveryDialog?.open(row,'restore')">恢复空间</el-button>
         </template>
@@ -588,6 +613,7 @@ async function enter(row: NamespaceAllocation) {
   <NamespaceRecoveryDialog ref="recoveryDialog" @saved="refresh" />
 </template>
 <style scoped>
+.task-reason { overflow-wrap: anywhere; color: var(--el-color-warning); font-size: 12px; }
 .space-section {
   min-width: 0;
   padding-inline: 4px;

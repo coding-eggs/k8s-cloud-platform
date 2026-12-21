@@ -8,6 +8,7 @@ import java.util.Set;
 @Data
 public class AppApplyRequestDTO {
 
+    private AppExecutionContext context;
     private String clusterId;
 
     private String manifest;

@@ -58,8 +58,8 @@ public class AppServiceConfigService {
     private final AppFeatureGate featureGate;
     private final IngressPortService ports;
     private final IngressListenerSync listeners;
-    private final AppNodePortAllocator nodePorts;
-    private final AppHostPathGuard hostPathGuard;
+    private final NodePortAllocator nodePorts;
+    private final AppVolumeGuard volumeGuard;
     private final AppCopyBindings copyBindings;
     private final AppControlPlaneGuard controlPlane;
 
@@ -68,8 +68,8 @@ public class AppServiceConfigService {
                                    PlatformAppExecutionMapper executions,
                                    HarborInstallLocator harbor, AppFeatureGate featureGate,
                                    IngressPortService ports, IngressListenerSync listeners,
-                                   AppNodePortAllocator nodePorts,
-                                   AppHostPathGuard hostPathGuard, AppCopyBindings copyBindings,
+                                   NodePortAllocator nodePorts,
+                                   AppVolumeGuard volumeGuard, AppCopyBindings copyBindings,
                                    AppControlPlaneGuard controlPlane) {
         this.controlPlane = controlPlane;
         this.copyBindings = copyBindings;
@@ -83,7 +83,7 @@ public class AppServiceConfigService {
         this.executions = executions;
         this.harbor = harbor;
         this.featureGate = featureGate;
-        this.hostPathGuard = hostPathGuard;
+        this.volumeGuard = volumeGuard;
     }
 
     /**
@@ -117,7 +117,7 @@ public class AppServiceConfigService {
         Map<String, Object> desired = withPlatformPullSecret(AppServiceDesired.normalize(req.getDesired()));
         controlPlane.assertAllowed(app.getClusterId(), Map.of(key, desired));
         checkFeatures(app, null, desired);
-        hostPathGuard.assertAllowed(desired);
+        volumeGuard.assertAllowed(desired);
         if (dependencies.selectByKey(app.getId(), key) != null || copyBindings.reservedDependency(app.getId(), key)) {
             throw error("名称 " + key + " 已被依赖占用");
         }
@@ -173,7 +173,7 @@ public class AppServiceConfigService {
         }
         controlPlane.assertAllowed(app.getClusterId(), Map.of(row.getServiceKey(), desired));
         checkFeatures(app, before, desired);
-        hostPathGuard.assertAllowed(desired);
+        volumeGuard.assertAllowed(desired);
         boolean deferPort = !Boolean.TRUE.equals(req.getConfirmEntryPort())
                 && copyBindings.pendingEntry(app.getId(), row.getServiceKey(), before);
         if (deferPort) {

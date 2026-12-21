@@ -12,8 +12,7 @@ class ExemptPathsTest {
         assertThat(ExemptPaths.isExempt("platform-api", "/callback")).isTrue();
         assertThat(ExemptPaths.isExempt("platform-api", "/actuator/health")).isTrue();
         assertThat(ExemptPaths.isExempt("platform-api", "/v3/api-docs/default")).isTrue();
-        // pod-exec WebSocket 转发路径（controller 裁定豁免）
-        assertThat(ExemptPaths.isExempt("platform-api", "/ws/exec/pod-1")).isTrue();
+        assertThat(ExemptPaths.isExempt("platform-api", "/ws/pod/exec")).isFalse();
     }
 
     /**

@@ -75,6 +75,19 @@ class PrometheusRuleServiceTest {
 
     /** record 规则不产生告警 —— 给它打 namespace 只会污染指标标签。 */
     @Test
+    void reservedAllocationSeriesCannotBeReplacedByBusinessRules() {
+        for (String name : List.of("platform:namespace_allocation", "platform_alloc:mysql_up",
+                "platform_edge:istio_requests_total", "kube_namespace_labels", "container_cpu_usage_seconds_total")) {
+            var dto = sample("demo");
+            var rec = new PrometheusRuleDTO.Rule();
+            rec.setRecord(name);
+            rec.setExpr("vector(1)");
+            dto.getGroups().getFirst().setRules(List.of(rec));
+            assertThatThrownBy(() -> svc.create(dto)).hasMessageContaining("平台监控");
+        }
+    }
+
+    @Test
     void record_rules_are_not_stamped() {
         PrometheusRuleDTO dto = sample("my-app");
         PrometheusRuleDTO.Rule rec = new PrometheusRuleDTO.Rule();
