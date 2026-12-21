@@ -5,4 +5,5 @@ appVersion: v0.81.2
 fetched_at: 2026-10-17
 fetch_command: helm pull tekton-operator（见 source 仓库）
 note: >-
-  Tekton 官方 release asset 里的 Helm chart（0.81.2 与集群现状一致）；原样入库；TektonConfig 通过 chart 自带的 extraObjects 下发。
+  基于 Tekton 官方 0.81.2 Helm chart。平台增加 runtimeImagePrefix 和 harbor-images.json，
+  将平台仓库中的运行时镜像传给 Operator。TektonConfig 通过 extraObjects 下发。

@@ -85,10 +85,13 @@ final class ChartImagePins {
                     new RegistryPin("image.registry"),
                     new UpstreamPathPin("global.seaweedfs.image.name", "chrislusf/seaweedfs")),
             "components/tekton-operator/0.81.2", List.of(
+                    new RegistryPin("runtimeImagePrefix"),
                     new ImagePin("operator.image.repository",
-                            "ghcr.io/tektoncd/operator/operator-303303c315a48490ba6517859ef65b77"),
+                            "ghcr.io/tektoncd/operator/operator-303303c315a48490ba6517859ef65b77", "v0.81.2"),
+                    new ImagePin("webhookProxy.image.repository",
+                            "ghcr.io/tektoncd/operator/proxy-webhook-f6167da7bc41b96a27c5529f850e63d1", "v0.81.2"),
                     new ImagePin("webhook.image.repository",
-                            "ghcr.io/tektoncd/operator/webhook-f2bb711aa8f0c0892856a4cbf6d9ddd8")));
+                            "ghcr.io/tektoncd/operator/webhook-f2bb711aa8f0c0892856a4cbf6d9ddd8", "v0.81.2")));
 
     private ChartImagePins() {
     }

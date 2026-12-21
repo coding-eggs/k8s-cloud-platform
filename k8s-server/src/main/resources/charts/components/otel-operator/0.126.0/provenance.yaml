@@ -5,4 +5,4 @@ appVersion: 0.161.0
 fetched_at: 2026-10-17
 fetch_command: helm pull opentelemetry-operator（见 source 仓库）
 note: >-
-  官方 chart 原样入库；webhook 证书依赖 cert-manager。
+  基于官方 Chart，默认采集器使用与平台采集配置一致的 contrib 发行版。webhook 证书依赖 cert-manager。

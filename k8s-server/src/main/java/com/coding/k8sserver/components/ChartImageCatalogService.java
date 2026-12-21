@@ -39,6 +39,14 @@ public class ChartImageCatalogService {
     }
 
     private static Set<String> upstreamImages(Path file, String chart) throws IOException {
+        if (chart.startsWith("components/tekton-operator/") && chart.endsWith("/chart/values.yaml")) {
+            // 平台关闭两个 pruner。其余组件由 Operator 下发，运行时镜像与 Helm 和同步脚本共用一份清单。
+            var runtime = YAML.readValue(Files.readString(file.resolveSibling("harbor-images.json")),
+                    new TypeReference<Map<String, String>>() { });
+            Set<String> images = new LinkedHashSet<>(ChartImagePins.images(file.getParent()));
+            images.addAll(runtime.values());
+            return images;
+        }
         if (chart.startsWith("components/gpu-operator/")) {
             // GPUCluster 的 repository 是前缀，driver.version 还会在运行时追加 OS。
             // 整卡清单已包含随附 NFD 的完整版本，避免对子 chart 再列一次无标签仓库。

@@ -3,6 +3,9 @@
 ## Override the full name of this Helm release
 nameOverride: ""
 
+# Platform Harbor host[/project]. Empty keeps the Operator's upstream release manifests.
+runtimeImagePrefix: ""
+
 ## Minimum Kubernetes version required to run the operator.
 ## Mirrors the KUBERNETES_MIN_VERSION env var honored by knative/pkg.
 ## Default aligns with the knative/pkg minimum vendored by this release (v1.34.0).

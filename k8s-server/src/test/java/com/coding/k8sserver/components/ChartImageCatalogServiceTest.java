@@ -62,6 +62,18 @@ class ChartImageCatalogServiceTest {
     }
 
     @Test
+    void tektonListsOperatorAndPinnedRuntimeImagesWithoutDisabledPruner() {
+        var images = service.list("harbor.test", "team").stream()
+                .filter(item -> item.getChart().contains("/tekton-operator/")).toList();
+        assertThat(images).hasSize(26).allSatisfy(item -> assertThat(item.getMirrored())
+                .isEqualTo("harbor.test/team/" + item.getUpstream()));
+        assertThat(images.stream().map(item -> item.getUpstream()))
+                .anyMatch(image -> image.contains("/entrypoint-") && image.contains("v1.15.3@sha256:"))
+                .anyMatch(image -> image.startsWith("cgr.dev/chainguard/busybox@sha256:"))
+                .noneMatch(image -> image.contains("plumbing/tkn"));
+    }
+
+    @Test
     void withoutARegistryMirroredEqualsUpstream() {
         List<com.coding.common.models.k8s.dto.ImageListItemDTO> items = service.list(null, null);
 

@@ -9,7 +9,7 @@
 |---|---|
 | 组件 code | `tekton` |
 | 画像 | BUSINESS / MANAGEMENT |
-| release / namespace | `platform-tekton-operator` / `tekton-operator`（**同一 release 跑两遍**） |
+| release / namespace | `platform-tekton-operator` / `tekton-operator`（首装分两步） |
 | 探测判据 | `tekton-pipelines` Deployment `tektoncd/pipeline/controller-` |
 | 平台功能 | `ci`（流水线 / 运行控制 / 构建缓存） |
 | 工作负载 ns | `tekton-pipelines` |
@@ -63,8 +63,8 @@ operator 自己注册的 webhook 配置**硬编码** service `tekton-operator-we
 | 1 | `platform-tekton-operator` | CRD + operator | `installCRDs=true`，**不含** `extraObjects` |
 | 2 | `platform-tekton-operator` | CRD + operator + `TektonConfig` | `installCRDs=true` + `extraObjects` |
 
-k8s-server 多 release 执行顺序、失败即停，保证第一遍 CRD 先就位；第二遍是新的 helm 进程，
-discovery 里已有 CRD。操作记录的 `release_names` 去重，不会出现两条同名。
+k8s-server 首装时顺序执行，第一步失败就停止。第二次启动 Helm 时已经能识别 TektonConfig。
+已有成功版本时，编辑和升级都直接提交完整配置。重复执行第一步会让 Helm 移除现有的 TektonConfig。
 
 ## 4. 契约 values（🔒 不可改）
 
@@ -108,9 +108,27 @@ spec:
 | 字段 | 可选值 | 默认 |
 |---|---|---|
 | profile | `lite` / `basic` / `all` | `all` |
+| 镜像来源 | 平台 Harbor / 官方 | 以安装表单为准 |
 
 空 = 上次成功值 → 再空 = `all`；其他值直接拒绝。`profile` 占位符不能解析为空，
 否则装出的 Tekton 缺组件而 helm 显示成功。
+
+### 使用平台 Harbor
+
+先在仓库根目录执行同步，再发布包含新 Chart 的 k8s-server。打开 Tekton 组件，保持当前 profile，选择「平台 Harbor」并保存。已有安装无需卸载。切换影响之后新建的任务，已创建 Pod 的镜像地址保持原样。
+
+在 PowerShell 中设置 `HARBOR_URL` 和 `HARBOR_ADMIN_PASSWORD`。以下命令适用于 Linux 节点和 `lite`。将 `lite` 换成安装表单的 `basic` 或 `all` 即可同步扩展组件。
+
+```powershell
+python .\scripts\harbor-replication.py --tekton --tekton-profile lite --trigger
+python .\scripts\harbor-replication.py --tekton --tekton-profile lite --verify
+```
+
+有 Windows 容器任务时，两条命令都加 `--include-windows`。平台仓库配置了独立项目前缀时，两条命令都加 `--tekton-project 项目名`。
+
+- 脚本只补缺失镜像。GHCR 标签由 Harbor 复制。BusyBox、Results PostgreSQL 和 Windows PowerShell 需要按摘要复制，缺失时脚本调用本机 Skopeo 或 Docker Buildx。仅跑通用 `--all` 不会复制这几项。
+- [清单](0.81.2/chart/harbor-images.json)覆盖 Operator 管理的运行时镜像，包括流水线控制器传给 TaskRun 的 entrypoint、nop 和脚本辅助镜像。业务步骤自己指定的镜像仍由流水线配置决定。
+- [Operator 通过环境变量改写组件镜像](https://github.com/tektoncd/operator/blob/v0.81.2/docs/AirGapImageConfiguration.md)。`TEKTON_REGISTRY_OVERRIDE` 仅传主机和可选端口，`IMAGE_*` 传完整地址。仓库主机变更会[触发已有 InstallerSet 更新](https://github.com/tektoncd/operator/blob/v0.81.2/pkg/reconciler/kubernetes/tektoninstallerset/client/check.go#L137-L172)。同一主机仅更换项目或标签时需核对实际下发的镜像。
 
 ## 6. 验证
 
@@ -118,11 +136,12 @@ spec:
 helm -n tekton-operator list
 kubectl -n tekton-operator get deploy
 kubectl -n tekton-pipelines get deploy
+kubectl -n tekton-pipelines get deploy tekton-pipelines-controller -o jsonpath='{.spec.template.spec.containers[0].args}'
 kubectl get tektonconfig config -o yaml | grep -E 'profile|targetNamespace|coschedule'
 kubectl -n tekton-pipelines get cm config-defaults -o jsonpath='{.data.default-container-resource-requirements}'
 ```
 
-平台侧：组件健康 + 流水线页面可用（`ci` flag）。
+新运行一次带脚本的流水线，在任务 Pod 详情里核对初始化容器和结束步骤的镜像地址。使用平台 Harbor 时，控制器的 `-entrypoint-image`、`-nop-image`、`-shell-image` 也应包含对应的 Harbor 前缀。
 
 ## 7. 已知坑
 

@@ -10,11 +10,15 @@
   * Harbor 的资源过滤器是 **AND** 语义：一条规则里放两个 name（或两个 tag）过滤器
     = 什么都匹配不到，因此本脚本**一个仓库 + 一个 tag 一条规则**。
 
-用法（在能访问 Harbor 的机器上跑，Python 3.8+，只用标准库）：
+用法（在能访问 Harbor 的机器上跑，Python 3.8+；Tekton 缺少仅按摘要发布的镜像时需 Skopeo 或 Docker Buildx）：
     export HARBOR_URL=https://harbor.ackcp.cloud
     export HARBOR_ADMIN_PASSWORD='...'          # 平台生成的，存在 Secret harbor/platform-harbor-secrets
     python3 scripts/harbor-replication.py --all
     python3 scripts/harbor-replication.py --images docker.io/nacos/nacos-peer-finder-plugin:1.1 quay.io/strimzi/buildah:1.3.0 --trigger
+    python3 scripts/harbor-replication.py --tekton --dry-run  # 离线列出 Operator 和流水线运行时镜像
+    python3 scripts/harbor-replication.py --tekton --trigger  # 只补齐缺失镜像并逐个校验
+    python3 scripts/harbor-replication.py --tekton --verify   # 只读核对
+    python3 scripts/harbor-replication.py --tekton --tekton-profile all --trigger  # 含扩展组件
     python3 scripts/harbor-replication.py --gpu-operator --dry-run  # 整卡基础镜像与 NFD
     python3 scripts/harbor-replication.py --gpu-operator --trigger  # 只补缺失标签，校验摘要
     python3 scripts/harbor-replication.py --gpu-operator --gpu-full --trigger  # 含全部已锁定的 Linux 驱动
@@ -31,7 +35,8 @@
     python3 scripts/harbor-replication.py --delete-policy NAME # 删规则（删 IMAGES 条目**不会**删 Harbor 里的规则）
     python3 scripts/harbor-replication.py --delete-repo P/R    # 删仓库及其全部 tag
 
-维护：常规镜像更新 ``IMAGES`` 后重跑 ``--all``。GPU 和扩容用的 Calico 分别维护
+维护：常规镜像更新 ``IMAGES`` 后重跑 ``--all``。Tekton 运行时与 Chart 共用 ``TEKTON_MANIFEST``。
+GPU 和扩容用的 Calico 分别维护
 ``GPU_MANIFEST`` 和 ``CALICO_WORKER_IMAGES``，使用各自的定向同步命令。
 已存在的项目/endpoint/规则会被跳过或更新，不会重复创建。
 """
@@ -42,11 +47,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -63,6 +71,7 @@ from typing import NamedTuple, Optional
 #    europe-west3-docker.pkg.dev），复制规则的通配枚举拿不到完整 tag 列表。
 # ---------------------------------------------------------------------------
 KUBE_VERSIONS = [
+    '1.37.4',  # 现有集群升级后的 Prometheus CRD Job
     '1.36.4', '1.36.3', '1.36.2', '1.36.1', '1.36.0',
     '1.35.8', '1.35.7', '1.35.6', '1.35.5', '1.35.4', '1.35.3', '1.35.2', '1.35.1', '1.35.0',
     '1.34.11', '1.34.10', '1.34.9', '1.34.8', '1.34.7', '1.34.6', '1.34.5',
@@ -182,6 +191,8 @@ IMAGES = {
         'open-telemetry/opentelemetry-operator/opentelemetry-operator:0.161.0',
         # operator 的 --collector-image / --target-allocator-image：建 collector CR 时才拉
         'open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.161.0',
+        # 平台下发的 OTel 网关和日志 Sidecar 使用含 Elasticsearch exporter 的 contrib 发行版。
+        'open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.161.0',
         'open-telemetry/opentelemetry-operator/target-allocator:0.161.0',
         'tektoncd/operator/operator-303303c315a48490ba6517859ef65b77:v0.81.2',
         # operator 的 IMAGE_PIPELINES_PROXY
@@ -274,6 +285,8 @@ class Harbor:
             detail = e.read().decode(errors='replace')
             if e.code in allow:
                 return None
+            if e.code == 401 and not self.auth:
+                raise RuntimeError('Harbor 不允许匿名访问，请先设置 HARBOR_ADMIN_PASSWORD 后重试') from None
             raise RuntimeError(f'{method} {path} -> {e.code} {detail}') from None
         except urllib.error.URLError as e:
             # 最常见的第一次失败：HARBOR_URL 没设，脚本回落到默认的 127.0.0.1:30002 → 10061 连接被拒。
@@ -453,10 +466,10 @@ def policy_name(upstream, repo, index):
 
 
 def build_policies(upstream):
-    """一个仓库一条规则：把每个仓库的 tag 拆成不超过上限的几片。"""
+    """按仓库和标签生成复制规则，未固定标签的仓库使用通配符。"""
     pinned = {}
     dynamic = []
-    for item in IMAGES[upstream]:
+    for item in upstream_images(upstream):
         if ':' in item.rsplit('/', 1)[-1]:
             repo, tag = item.rsplit(':', 1)
             pinned.setdefault(repo, []).append(tag)
@@ -474,6 +487,12 @@ def build_policies(upstream):
     for repo in sorted(set(dynamic)):
         # 版本在创建时才定：复制全部 tag
         policies.append(make_policy(upstream, repo, [{'type': 'tag', 'value': '*'}], index=0))
+    # Pipelines as Code 的三个规则名截断后相同。只给重名规则加后缀，保留已有规则名。
+    counts = Counter(p['name'] for p in policies)
+    for policy in policies:
+        if counts[policy['name']] > 1:
+            key = ':'.join(f['value'] for f in policy['filters'])
+            policy['name'] = policy['name'][:46] + '-' + hashlib.sha256(key.encode()).hexdigest()[:12]
     return policies
 
 
@@ -510,14 +529,27 @@ def same_policy(current, desired):
 # 与组件的镜像清单共用一份锁定文件。没有 kubeconfig 依赖，不在 --all 中拉取可选的驱动。
 GPU_MANIFEST = (Path(__file__).resolve().parents[1] / 'k8s-server/src/main/resources/charts'
                 / 'components/gpu-operator/v26.7.3/harbor-images.json')
+TEKTON_MANIFEST = (Path(__file__).resolve().parents[1] / 'k8s-server/src/main/resources/charts'
+                   / 'components/tekton-operator/0.81.2/chart/harbor-images.json')
+
+
+def upstream_images(upstream):
+    """常规同步包含 Tekton 固定标签，只有摘要的镜像通过 --tekton 补齐。"""
+    items = dict.fromkeys(IMAGES.get(upstream, ()))
+    if upstream == 'ghcr.io':
+        for img in tekton_images('all'):
+            if not img.copy_by_digest:
+                items[f'{img.repo}:{img.tag}'] = img.digest
+    return items
 
 
 class PinnedImage(NamedTuple):
     upstream: str
     repo: str
     tag: str
-    digest: Optional[str]  # 普通清单仅锁定标签，GPU 和 Calico 还锁定摘要
+    digest: Optional[str]  # 普通清单仅锁定标签，Tekton 运行时、GPU 和 Calico 还锁定摘要
     project: str = ''
+    copy_by_digest: bool = False
 
     @property
     def ref(self):
@@ -569,13 +601,73 @@ def gpu_operator_images(args):
 
 def selected_images(refs):
     images = []
+    catalogs = {}
     for ref in dict.fromkeys(refs):
         upstream, _, item = ref.partition('/')
         repo, sep, tag = item.rpartition(':')
-        if not sep or not tag or item not in IMAGES.get(upstream, ()):
-            raise ValueError(f'未在 IMAGES 中找到完整的镜像和标签 {ref}')
-        images.append(PinnedImage(upstream, repo, tag, None))
+        if upstream not in catalogs:
+            catalogs[upstream] = upstream_images(upstream)
+        if not sep or not tag or item not in catalogs[upstream]:
+            raise ValueError(f'常规清单中没有这个镜像和标签 {ref}')
+        images.append(PinnedImage(upstream, repo, tag, catalogs[upstream][item]))
     return images
+
+
+def tekton_images(profile, include_windows=False):
+    with TEKTON_MANIFEST.open(encoding='utf-8') as f:
+        manifest = json.load(f)
+    if not isinstance(manifest, dict) or not manifest:
+        raise ValueError('Tekton 运行时镜像清单为空或格式错误')
+    prefixes = ('IMAGE_PIPELINES_',)
+    if profile != 'lite':
+        prefixes += ('IMAGE_TRIGGERS_', 'IMAGE_CHAINS_', 'IMAGE_RESULTS_')
+    images = [PinnedImage('ghcr.io', *item.rsplit(':', 1), None)
+              for item in IMAGES['ghcr.io'] if item.startswith('tektoncd/operator/')]
+    runtime = {}
+    for name, ref in manifest.items():
+        if profile != 'all' and not name.startswith(prefixes):
+            continue
+        match = re.fullmatch(r'(ghcr\.io|cgr\.dev|mcr\.microsoft\.com|docker\.io)/([a-z0-9._/-]+)'
+                             r'(?::([a-zA-Z0-9_.-]+))?@(sha256:[0-9a-f]{64})', str(ref))
+        if not match:
+            raise ValueError(f'Tekton 运行时镜像格式有误 {ref}')
+        upstream, repo, tag, digest = match.groups()
+        if upstream == 'mcr.microsoft.com' and not include_windows:
+            continue
+        # BusyBox 和 PostgreSQL 只有摘要，PowerShell 的 nanoserver 浮动标签已指向别的版本。
+        # Harbor 复制规则只能筛选标签。按摘要复制到独立的固定标签，Chart 继续用原始摘要拉取。
+        direct = not tag or upstream != 'ghcr.io'
+        if direct:
+            tag = digest.replace(':', '-')
+        img = PinnedImage(upstream, repo, tag, digest, copy_by_digest=direct)
+        if img.ref in runtime and runtime[img.ref] != img:
+            raise ValueError(f'Tekton 镜像清单中同一标签的摘要冲突 {img.ref}')
+        runtime[img.ref] = img
+    if not runtime:
+        raise ValueError(f'Tekton 运行时镜像清单缺少 {profile} 镜像')
+    return images + list(runtime.values())
+
+
+def copy_tekton_digest(harbor, source, target):
+    """仅为本次直传提供目标认证。不要向命令行传密码，也不要改动用户的 Docker 登录状态。"""
+    host = target.split('/', 1)[0]
+    with tempfile.TemporaryDirectory() as config:
+        auth_file = Path(config) / 'config.json'
+        auth_file.write_text(json.dumps({'auths': {host: {'auth': harbor.auth.split(' ', 1)[1]}}}), encoding='utf-8')
+        if shutil.which('skopeo'):
+            cmd = ['skopeo', 'copy', '--src-no-creds', '--dest-authfile', str(auth_file), '--all',
+                   '--preserve-digests', '--retry-times', '3', 'docker://' + source, 'docker://' + target]
+        else:
+            cmd = ['docker', '--config', config, 'buildx', 'imagetools', 'create',
+                   '--prefer-index=false', '--tag', target, source]
+        env = {k: v for k, v in os.environ.items() if k not in ('HARBOR_ADMIN_PASSWORD', 'DOCKERHUB_PAT')}
+        try:
+            subprocess.run(cmd, check=True, env=env)
+            return True
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            print(f'按摘要复制失败 {source} → {target}。请检查本机到上游和 Harbor 的连接及推送权限，'
+                  '确认已安装 Skopeo 或 Docker Buildx 后重试。', file=sys.stderr)
+            return False
 
 
 def artifact_digest(harbor, image):
@@ -597,6 +689,7 @@ def pinned_policies(harbor, missing, use_tag_suffix):
     names = {}
     for project in sorted({img.project or img.upstream for img in missing}):
         harbor.ensure_project(project, keep_visibility=True)
+    missing = [img for img in missing if not img.copy_by_digest]
     for upstream in sorted({img.upstream for img in missing}):
         registry_id, _ = harbor.ensure_registry(upstream)
         policies = []
@@ -627,7 +720,11 @@ def sync_pinned_images(harbor, args):
         sys.exit('HARBOR_URL 应为 Harbor 根地址，例如 https://harbor.ackcp.cloud')
     if args.copy_from is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?', args.copy_from):
         sys.exit('--copy-from 只接受镜像站域名和可选端口')
-    if args.longhorn:
+    if args.tekton:
+        images = tekton_images(args.tekton_profile or 'lite', args.include_windows)
+        if args.tekton_project:
+            images = [img._replace(project=args.tekton_project) for img in images]
+    elif args.longhorn:
         images = selected_images(['docker.io/' + image for image in LONGHORN_IMAGES])
         if args.longhorn_project:
             images = [img._replace(project=args.longhorn_project) for img in images]
@@ -641,7 +738,7 @@ def sync_pinned_images(harbor, args):
     direct = bool(args.copy_from or args.skopeo)
 
     def source(img):
-        if direct:
+        if direct or img.copy_by_digest:
             return f'{args.copy_from or img.upstream}/{img.repo}@{img.digest}'
         return img.ref
 
@@ -679,14 +776,16 @@ def sync_pinned_images(harbor, args):
     else:
         if not harbor.auth:
             sys.exit('配置复制规则需要 HARBOR_ADMIN_PASSWORD')
-        names = pinned_policies(harbor, missing, args.gpu_operator or args.longhorn or bool(args.images))
+        names = pinned_policies(harbor, missing, not args.calico)
         if not args.trigger:
             print('规则已就绪。加 --trigger 执行同步并校验。')
             return
 
     failures = []
     for img in missing:
-        if direct:
+        if img.copy_by_digest:
+            ok = copy_tekton_digest(harbor, source(img), target(img))
+        elif direct:
             try:
                 subprocess.run(['skopeo', 'copy', '--src-no-creds', '--all', '--preserve-digests',
                                 '--retry-times', '3', 'docker://' + source(img), 'docker://' + target(img)],
@@ -721,11 +820,15 @@ def main():
     parser.add_argument('--delete-policy', metavar='NAME', help='删除指定名字的复制规则')
     parser.add_argument('--delete-repo', metavar='PROJECT/REPO', help='删除 Harbor 里的仓库（含全部 tag）')
     parser.add_argument('--only', metavar='UPSTREAM', help='只处理某个上游，如 quay.io')
-    parser.add_argument('--images', nargs='+', metavar='REF', help='仅补齐 IMAGES 中指定的完整镜像标签，逐个同步')
+    parser.add_argument('--images', nargs='+', metavar='REF', help='仅补齐常规清单中指定的完整镜像标签，逐个同步')
     parser.add_argument('--calico', action='store_true',
                         help=f'仅准备扩容所需的 Calico {CALICO_WORKER_TAG} 规则，--trigger 时串行同步并校验')
     parser.add_argument('--longhorn-project', default='', help='Longhorn 的平台 Harbor 项目前缀，默认 docker.io 作为项目')
     parser.add_argument('--longhorn', action='store_true', help='只准备 Longhorn 1.12.2 与预检镜像，--trigger 时仅同步缺失标签')
+    parser.add_argument('--tekton', action='store_true', help='只准备 Tekton Operator 0.81.2 和流水线运行时镜像，--trigger 时仅同步缺失标签')
+    parser.add_argument('--tekton-project', default='', help='Tekton 的平台 Harbor 项目前缀，默认使用上游主机名作为项目')
+    parser.add_argument('--tekton-profile', choices=('lite', 'basic', 'all'), help='Tekton 组件范围，默认 lite，仅 Operator 和 Pipelines')
+    parser.add_argument('--include-windows', action='store_true', help='在 --tekton 中包含 Windows PowerShell 镜像')
     parser.add_argument('--gpu-operator', action='store_true', help='只准备 GPU Operator v26.7.3 整卡镜像，含 CUDA 验收镜像，默认含 NFD')
     parser.add_argument('--gpu-project', default='', help='与集群的 Harbor 项目前缀一致，留空使用上游主机名作为项目')
     parser.add_argument('--gpu-external-nfd', action='store_true', help='复用集群已有 NFD，跳过随附的 NFD 镜像')
@@ -734,7 +837,7 @@ def main():
     parser.add_argument('--gpu-driver-os', action='append', metavar='OS',
                         help='额外准备容器驱动及管理器，按目标系统重复传入，如 ubuntu24.04')
     parser.add_argument('--skopeo', action='store_true', help='配合 --gpu-operator --trigger 从官方按摘要直接复制')
-    parser.add_argument('--verify', action='store_true', help='配合 --longhorn、--images、--calico 或 --gpu-operator，只读核对目标标签及清单指定的摘要')
+    parser.add_argument('--verify', action='store_true', help='配合 --tekton、--longhorn、--images、--calico 或 --gpu-operator，只读核对目标标签及清单指定的摘要')
     parser.add_argument('--copy-from', metavar='REGISTRY',
                         help='配合 --calico --trigger，用本机 skopeo 从指定镜像站按摘要复制')
     parser.add_argument('--dry-run', action='store_true')
@@ -745,10 +848,15 @@ def main():
     password = os.environ.get('HARBOR_ADMIN_PASSWORD')
     if args.copy_from is not None and not (args.calico and args.trigger):
         parser.error('--copy-from 需要与 --calico --trigger 一起使用')
-    if sum((args.calico, args.gpu_operator, args.longhorn, bool(args.images))) > 1:
-        parser.error('--longhorn、--images、--gpu-operator 与 --calico 请分开运行')
-    if args.longhorn_project and (not args.longhorn or not re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', args.longhorn_project)):
-        parser.error('--longhorn-project 需与 --longhorn 同用，只接受单个 Harbor 项目名')
+    scopes = sum((args.calico, args.gpu_operator, args.longhorn, args.tekton, bool(args.images)))
+    if scopes > 1:
+        parser.error('--tekton、--longhorn、--images、--gpu-operator 与 --calico 请分开运行')
+    if (args.tekton_profile or args.include_windows) and not args.tekton:
+        parser.error('--tekton-profile、--include-windows 需与 --tekton 同用')
+    for scope, enabled, project in (('longhorn', args.longhorn, args.longhorn_project),
+                                    ('tekton', args.tekton, args.tekton_project)):
+        if project and (not enabled or not re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', project)):
+            parser.error(f'--{scope}-project 需与 --{scope} 同用，只接受单个 Harbor 项目名')
     if not args.gpu_operator and (args.gpu_full or args.gpu_project or args.gpu_driver_os
                                   or args.gpu_external_nfd or args.skopeo):
         parser.error('GPU 镜像选项需要与 --gpu-operator 一起使用')
@@ -756,9 +864,9 @@ def main():
         parser.error('--gpu-full 已包含全部已锁定驱动，请勿与 或 --gpu-driver-os 同用')
     if args.skopeo and not args.trigger:
         parser.error('--skopeo 需要与 --trigger 一起使用')
-    if args.verify and not (args.calico or args.gpu_operator or args.images or args.longhorn):
-        parser.error('--verify 需要与 --longhorn、--images、--calico 或 --gpu-operator 一起使用')
-    if args.calico or args.gpu_operator or args.images or args.longhorn:
+    if args.verify and not scopes:
+        parser.error('--verify 需要与 --tekton、--longhorn、--images、--calico 或 --gpu-operator 一起使用')
+    if scopes:
         if (args.all or args.only or args.status or args.stop or args.delete_policy or args.delete_repo
                 or args.ensure_projects or args.ensure_registries or args.ensure_policies):
             parser.error('定向同步不能与 --all、上游筛选、管理命令或分步配置选项一起使用')
@@ -835,6 +943,8 @@ def main():
         if registry_id is None:
             print(f'  跳过 {up}：没有可用的 endpoint（多半是 Harbor 够不到上游，先配出网代理）')
             continue
+        if up == 'ghcr.io':
+            print('  Tekton 仅按摘要锁定的镜像需要另行执行 --tekton --tekton-profile <安装范围> --trigger。')
         policies = build_policies(up)
         for p in policies:
             p['src_registry'] = {'id': registry_id}

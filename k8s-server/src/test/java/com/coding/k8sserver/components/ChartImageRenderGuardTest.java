@@ -42,6 +42,73 @@ class ChartImageRenderGuardTest {
             Pattern.compile("^\\s*-?\\s*image:\\s*[\"']?([^\\s\"']+)[\"']?\\s*$");
     private static final List<String> NOT_PULLED = List.of("auto", "busybox:1.28");
 
+    @ParameterizedTest
+    @CsvSource({"'',''", "harbor.test,''", "harbor.test:8443,team"})
+    void otelOperatorAndBothCollectorsUseTheSameContribImage(String host, String project) throws Exception {
+        assumeTrue(helmAvailable());
+        Path chart = CHARTS.resolve("components/otel-operator/0.126.0/chart");
+        String repo = "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib";
+        String upstream = repo + ":0.161.0";
+        var collectors = Stream.of("deployment", "sidecar").map(mode -> Map.of(
+                "apiVersion", "opentelemetry.io/v1beta1", "kind", "OpenTelemetryCollector",
+                "metadata", Map.of("name", mode), "spec", Map.of("mode", mode, "image", upstream))).toList();
+        Map<String, Object> contract = Map.of("manager", Map.of("collectorImage", Map.of(
+                "repository", repo, "tag", "0.161.0")), "extraObjects", collectors);
+        var values = ChartImageOverlay.forRelease(chart, "otel-operator", contract, host, project);
+        String yaml = render(chart, values);
+        String expected = host.isEmpty() ? upstream : host + (project.isEmpty() ? "/" : "/" + project + "/") + upstream;
+        assertThat(yaml).contains("--collector-image=" + expected);
+        List<String> images = new ArrayList<>();
+        for (String doc : yaml.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            JsonNode cr = YAML.readTree(doc);
+            if ("OpenTelemetryCollector".equals(cr.path("kind").asString(""))) {
+                images.add(cr.at("/spec/image").asString());
+            }
+        }
+        assertThat(images).containsExactly(expected, expected);
+        assertThat(contract.toString()).doesNotContain("harbor.test");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'',''", "harbor.test,''", "harbor.test:8443,team"})
+    void tektonRuntimeAndControllerFlagsFollowTheSelectedRegistry(String host, String project) throws Exception {
+        assumeTrue(helmAvailable());
+        Path chart = CHARTS.resolve("components/tekton-operator/0.81.2/chart");
+        String yaml = render(chart, ChartImageOverlay.of(chart, host, project),
+                "--show-only", "templates/deployment.yaml");
+        Map<String, String> env = new LinkedHashMap<>();
+        for (String doc : yaml.split("(?m)^---[ \t]*$")) {
+            if (doc.isBlank()) continue;
+            for (JsonNode container : YAML.readTree(doc).at("/spec/template/spec/containers")) {
+                if (!"tekton-operator-lifecycle".equals(container.path("name").asString())) continue;
+                for (JsonNode entry : container.path("env")) {
+                    String key = entry.path("name").asString();
+                    assertThat(env.put(key, entry.path("value").asString(""))).as(key).isNull();
+                }
+            }
+        }
+        String prefix = host.isEmpty() ? "" : host + (project.isEmpty() ? "/" : "/" + project + "/");
+        assertThat(env.get("IMAGE_PIPELINES_PROXY")).startsWith(prefix + "ghcr.io/tektoncd/operator/proxy-webhook-")
+                .endsWith(":v0.81.2");
+        JsonNode images = YAML.readTree(Files.readString(chart.resolve("harbor-images.json")));
+        assertThat(images.size()).isEqualTo(23);
+        if (host.isEmpty()) {
+            assertThat(env).doesNotContainKey("TEKTON_REGISTRY_OVERRIDE");
+            for (var image : images.properties()) assertThat(env).doesNotContainKey(image.getKey());
+            return;
+        }
+        assertThat(env).containsEntry("TEKTON_REGISTRY_OVERRIDE", host)
+                .containsKeys("IMAGE_PIPELINES_TEKTON_PIPELINES_CONTROLLER", "IMAGE_PIPELINES_CONTROLLER",
+                        "IMAGE_PIPELINES_WEBHOOK", "IMAGE_PIPELINES_TEKTON_EVENTS_CONTROLLER",
+                        "IMAGE_PIPELINES_ARG__ENTRYPOINT_IMAGE", "IMAGE_PIPELINES_ARG__NOP_IMAGE",
+                        "IMAGE_PIPELINES_ARG__SIDECARLOGRESULTS_IMAGE", "IMAGE_PIPELINES_ARG__WORKINGDIRINIT_IMAGE",
+                        "IMAGE_PIPELINES_ARG__SHELL_IMAGE", "IMAGE_PIPELINES_ARG__SHELL_IMAGE_WIN");
+        for (var image : images.properties()) {
+            assertThat(env).containsEntry(image.getKey(), prefix + image.getValue().asString());
+        }
+    }
+
     @Test
     void renderedManifestsPullOnlyFromThePlatformHarbor() throws Exception {
         assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染护栏");

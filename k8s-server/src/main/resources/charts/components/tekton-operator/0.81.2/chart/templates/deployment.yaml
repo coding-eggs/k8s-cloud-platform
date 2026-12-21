@@ -52,6 +52,17 @@ spec:
               value: {{ include "tekton-operator.webhook-proxy-image" . }}
             - name: IMAGE_JOB_PRUNER_TKN
               value: {{ include "tekton-operator.pruner-image" . }}
+            {{- with .Values.runtimeImagePrefix }}
+            {{- $prefix := trimSuffix "/" . }}
+            {{- $images := mustFromJson (required "missing Tekton harbor-images.json" ($.Files.Get "harbor-images.json")) }}
+            {{- /* The registry participates in the InstallerSet hash. Keep the project in each IMAGE_* path. */}}
+            - name: TEKTON_REGISTRY_OVERRIDE
+              value: {{ first (splitList "/" $prefix) | quote }}
+            {{- range $key, $image := $images }}
+            - name: {{ $key }}
+              value: {{ printf "%s/%s" $prefix $image | quote }}
+            {{- end }}
+            {{- end }}
             - name: METRICS_DOMAIN
               value: {{ .Values.service.metricsDomain }}
             - name: VERSION

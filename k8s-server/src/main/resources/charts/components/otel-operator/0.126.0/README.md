@@ -1,7 +1,7 @@
 # opentelemetry-operator chart 0.126.0（app 0.161.0）
 
 - 来源：`https://github.com/open-telemetry/opentelemetry-helm-charts`，chart 0.126.0 / app 0.161.0
-- 拉取日期：2026-10-18；原样入库（未改模板）
+- 拉取日期为 2026-10-18。默认采集器使用 contrib，Operator 默认值、网关和日志 Sidecar 的镜像都跟随安装表单的镜像来源。
 - 采集器镜像：`ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.161.0`
   （**必须是 contrib 发行版**：默认的 `-k8s` 发行版没有 `elasticsearch` exporter）
 - 本版本注意：

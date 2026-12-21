@@ -37,7 +37,130 @@ class LonghornImagesTest(unittest.TestCase):
         self.assertEqual(trigger.call_count, 1)
 
 
+class MonitoringImagesTest(unittest.TestCase):
+    def test_otel_collectors_and_prometheus_crd_job_can_be_synced_separately(self):
+        refs = ['ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.161.0',
+                'registry.k8s.io/kubectl:v1.37.4']
+        self.assertEqual([image.ref for image in sync.selected_images(refs)], refs)
+
+
+class TektonImagesTest(unittest.TestCase):
+    def run_cli(self, *args):
+        env = {'HARBOR_URL': 'https://harbor.example:8443', 'HARBOR_ADMIN_PASSWORD': 'test'}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, 'argv', ['sync', '--tekton', *args]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            sync.main()
+        return out.getvalue()
+
+    def test_plan_matches_chart_pins_and_regular_rules(self):
+        manifest = json.loads(sync.TEKTON_MANIFEST.read_text(encoding='utf-8'))
+        with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
+                patch('subprocess.run', side_effect=AssertionError('subprocess')):
+            rows = [row.split() for row in self.run_cli(
+                '--tekton-profile', 'all', '--include-windows', '--dry-run').splitlines()]
+        self.assertEqual(26, len(rows))
+        operators = [ref for ref, _, _ in rows if '/operator/' in ref]
+        self.assertEqual(3, len(operators))
+        self.assertTrue(all(ref.endswith(':v0.81.2') for ref in operators))
+        runtime = {ref if '@' in ref else ref + '@' + digest for ref, _, digest in rows if ref not in operators}
+        self.assertEqual({s.replace(':nanoserver@', '@') for s in manifest.values()}, runtime)
+        for name in ('entrypoint', 'nop', 'controller', 'webhook'):
+            self.assertTrue(any('/pipeline/' + name + '-' in ref for ref in runtime), name)
+        self.assertNotIn('plumbing/tkn', str(rows))
+        policies = [p for p in sync.build_policies('ghcr.io') if p['filters'][0]['value'].startswith('tektoncd/')]
+        self.assertEqual(len(policies), len({p['name'] for p in policies}))
+        self.assertCountEqual([ref for ref, _, _ in rows if ref.startswith('ghcr.io/')],
+                              ['ghcr.io/' + ':'.join(f['value'] for f in p['filters']) for p in policies])
+        for ref, target, _ in rows:
+            self.assertEqual('harbor.example:8443/' + ref.replace('@sha256:', ':sha256-'), target)
+
+    def test_profiles_and_custom_project(self):
+        for profile, count in [('lite', 12), ('basic', 21), ('all', 25)]:
+            with self.subTest(profile=profile):
+                opts = ['--tekton-profile', profile, '--tekton-project', 'platform', '--dry-run']
+                rows = [row.split() for row in self.run_cli(*opts).splitlines()]
+                self.assertEqual(count, len(rows))
+                self.assertFalse(any('mcr.microsoft.com' in ref for ref, _, _ in rows))
+                self.assertTrue(all(target.startswith('harbor.example:8443/platform/') for _, target, _ in rows))
+                self.assertEqual(profile != 'lite', any('postgresql' in ref for ref, _, _ in rows))
+                self.assertEqual(profile == 'all', any('dashboard' in ref for ref, _, _ in rows))
+
+    def test_digest_only_copy_uses_temporary_target_credentials_and_no_replication_policy(self):
+        rows = [row.split() for row in self.run_cli('--dry-run').splitlines()]
+        source, target, digest = next(row for row in rows if row[0].startswith('cgr.dev/'))
+        self.assertTrue(source.startswith('cgr.dev/chainguard/busybox@sha256:'))
+        responses = [None if ref == source else {'digest': d} for ref, _, d in rows] + [{'digest': digest}]
+        for tool in ('docker', 'skopeo'):
+            with self.subTest(tool=tool), patch.object(sync.Harbor, 'call', side_effect=responses), \
+                    patch.object(sync.Harbor, 'ensure_project') as project, \
+                    patch.object(sync.Harbor, 'ensure_registry', side_effect=AssertionError('policy')), \
+                    patch('shutil.which', return_value='skopeo' if tool == 'skopeo' else None), \
+                    patch('subprocess.run') as copy:
+                self.run_cli('--trigger')
+                project.assert_called_once_with('cgr.dev', keep_visibility=True)
+                cmd, = copy.call_args.args
+                self.assertEqual(tool, cmd[0])
+                self.assertNotIn('test', ' '.join(cmd))
+                self.assertNotIn('HARBOR_ADMIN_PASSWORD', copy.call_args.kwargs['env'])
+                if tool == 'skopeo':
+                    self.assertIn('--preserve-digests', cmd)
+                    self.assertEqual(['docker://' + source, 'docker://' + target], cmd[-2:])
+                    self.assertFalse(Path(cmd[cmd.index('--dest-authfile') + 1]).exists())
+                else:
+                    self.assertIn('--prefer-index=false', cmd)
+                    self.assertEqual([target, source], cmd[-2:])
+                    self.assertFalse(Path(cmd[cmd.index('--config') + 1]).exists())
+
+    def test_direct_transfer_error_is_reported_and_no_implicit_success(self):
+        rows = [row.split() for row in self.run_cli('--dry-run').splitlines()]
+        responses = [None if ref.startswith('cgr.dev/') else {'digest': d} for ref, _, d in rows]
+        with patch.object(sync.Harbor, 'call', side_effect=responses), \
+                patch.object(sync.Harbor, 'ensure_project'), patch('subprocess.run', side_effect=FileNotFoundError), \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaisesRegex(SystemExit, 'busybox'):
+            self.run_cli('--trigger')
+        self.assertIn('Docker Buildx', err.getvalue())
+
+    def test_conflicting_digest_fails_before_writing(self):
+        with patch.object(sync.Harbor, 'call', return_value={'digest': 'sha256:' + '0' * 64}) as api, \
+                self.assertRaisesRegex(SystemExit, '摘要冲突'):
+            self.run_cli('--trigger')
+        self.assertTrue(all(call.args[0] == 'GET' for call in api.call_args_list))
+
+    def test_only_missing_images_are_copied_and_rechecked(self):
+        rows = [row.split() for row in self.run_cli('--dry-run').splitlines()]
+        existing = [{'digest': digest} for _, _, digest in rows]
+        i = next(i for i, (ref, _, _) in enumerate(rows) if '/entrypoint' in ref)
+        replies = existing.copy()
+        replies[i] = None
+        with patch.object(sync.Harbor, 'call', side_effect=replies + [existing[i]] + existing), \
+                patch.object(sync.Harbor, 'ensure_project') as project, \
+                patch.object(sync.Harbor, 'ensure_registry', return_value=(5, 'ok')), \
+                patch.object(sync.Harbor, 'ensure_policies', return_value=[]) as ensure, \
+                patch.object(sync.Harbor, 'trigger_one', return_value=True) as trigger:
+            self.run_cli('--trigger', '--tekton-project', 'platform')
+            self.run_cli('--verify', '--tekton-project', 'platform')
+        project.assert_called_once_with('platform', keep_visibility=True)
+        rule, = ensure.call_args.args[1]
+        self.assertEqual('platform/ghcr.io', rule['dest_namespace'])
+        self.assertEqual(0, rule['dest_namespace_replace_count'])
+        self.assertFalse(rule['override'])
+        self.assertEqual(rows[i][0], 'ghcr.io/' + ':'.join(f['value'] for f in rule['filters']))
+        trigger.assert_called_once_with(rule['name'])
+
+    def test_rejects_mixed_modes_and_invalid_projects_offline(self):
+        with patch.object(sync.Harbor, 'call', side_effect=AssertionError('network')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for args in (('--all',), ('--only', 'ghcr.io'), ('--longhorn',), ('--verify', '--trigger'),
+                         ('--tekton-project', 'bad/path'), ('--longhorn-project', 'platform')):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    self.run_cli(*args)
+
+
 class ImageSelectionTest(unittest.TestCase):
+    def test_current_cluster_prometheus_crd_job(self):
+        ref = 'registry.k8s.io/kubectl:v1.37.4'
+        self.assertEqual(ref, sync.selected_images([ref])[0].ref)
+
     def test_selection_is_exact_and_checks_for_missing_tags_before_triggering(self):
         refs = ['quay.io/strimzi/kafka:1.3.0-kafka-4.2.0', 'quay.io/strimzi/kafka:1.3.0-kafka-4.3.1',
                 'docker.elastic.co/kibana/kibana:9.5.0']

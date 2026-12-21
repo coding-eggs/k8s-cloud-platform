@@ -167,8 +167,8 @@ public class ComponentInstallController implements AccessBoundaryAware {
             Path valuesFile = null;
             try {
                 authorization.checkCurrent(longhorn);
-                // 首装先装 CRD，最后一遍才包含采集器。已有 release 重放首遍会让 Helm 删除线上采集器。
-                if (isOtelBootstrap(request, spec)
+                // 仅首装需要单独引导 CRD。重放首遍会让 Helm 删除现有采集器或 TektonConfig。
+                if (isOperatorBootstrap(request, spec)
                         && helm.hasSuccessfulRevision(kubeconfig, spec.getReleaseName(), spec.getNamespace())) {
                     continue;
                 }
@@ -187,11 +187,8 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 // **最小 overlay** 并入平台 values（平台值优先），再交给 helm
                 Map<String, Object> effectiveValues = storage == null ? spec.getValues() : storage.values();
                 if (!isBlank(spec.getImageRegistryHost())) {
-                    Map<String, Object> overlay = ChartImageOverlay.of(chartDir,
+                    effectiveValues = ChartImageOverlay.forRelease(chartDir, spec.getChartCode(), effectiveValues,
                             spec.getImageRegistryHost(), spec.getImageRegistryProject());
-                    if (!overlay.isEmpty()) {
-                        effectiveValues = ChartImageOverlay.merge(overlay, effectiveValues);
-                    }
                 }
                 valuesFile = writeValues(effectiveValues);
 
@@ -319,10 +316,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>(out);
     }
 
-    private static boolean isOtelBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec) {
+    private static boolean isOperatorBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec) {
         var releases = request.getReleases();
-        if (!"otel-operator".equals(request.getComponentCode()) || releases.size() < 2
-                || spec != releases.getFirst() || !"otel-operator".equals(spec.getChartCode())) return false;
+        if (releases.size() < 2 || spec != releases.getFirst()) return false;
+        boolean otel = "otel-operator".equals(request.getComponentCode()) && "otel-operator".equals(spec.getChartCode());
+        boolean tekton = "tekton".equals(request.getComponentCode()) && "tekton-operator".equals(spec.getChartCode());
+        if (!otel && !tekton) return false;
         var last = releases.getLast();
         return spec.getChartCode().equals(last.getChartCode())
                 && spec.getReleaseName().equals(last.getReleaseName())

@@ -548,6 +548,36 @@ class ComponentInstallControllerTest {
     }
 
     @Test
+    void tektonOnlyBootstrapsCrdsOnceAndKeepsTheConfigDuringUpdates() {
+        for (String action : List.of("INSTALL", "EDIT", "UPGRADE")) {
+            var req = request(null, "platform-tekton-operator");
+            req.setComponentCode("tekton");
+            req.setAction(action);
+            var bootstrap = req.getReleases().getFirst();
+            var complete = request(null, "platform-tekton-operator").getReleases().getFirst();
+            for (var spec : List.of(bootstrap, complete)) {
+                spec.setChartCode("tekton-operator");
+                spec.setNamespace("tekton-operator");
+            }
+            complete.setValues(Map.of("extraObjects", List.of(Map.of("kind", "TektonConfig"))));
+            req.setReleases(List.of(bootstrap, complete));
+            var helm = mock(HelmRunner.class);
+            var ok = new HelmResult(true, 0, "");
+            boolean installed = !"INSTALL".equals(action);
+            when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
+            when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+            when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+            var withConfig = new java.util.ArrayList<Boolean>();
+            when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+                withConfig.add(java.nio.file.Files.readString(call.getArgument(2)).contains("TektonConfig"));
+                return ok;
+            });
+            assertThat(controller(helm).apply(req).getData().isSuccess()).isTrue();
+            assertThat(withConfig).containsExactlyElementsOf(installed ? List.of(true) : List.of(false, true));
+        }
+    }
+
+    @Test
     void otelBootstrapRunsOnlyForNewInstallAndNeverPrunesCollectorsBeforeTempo() {
         for (String action : List.of("INSTALL", "EDIT", "UPGRADE")) {
             boolean installed = !"INSTALL".equals(action);

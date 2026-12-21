@@ -29,6 +29,18 @@ public final class ChartImageOverlay {
     private ChartImageOverlay() {
     }
 
+    /** OTel 的平台配置显式指定了默认采集器以及两个 Collector CR 的镜像，必须和 Chart 使用相同的源。 */
+    public static Map<String, Object> forRelease(Path chartDir, String chartCode, Map<String, Object> values,
+                                                  String host, String project) throws IOException {
+        if (host == null || host.isBlank()) return values;
+        String prefix = project == null ? "" : project;
+        Map<String, Object> overlay = of(chartDir, host, prefix);
+        if ("otel-operator".equals(chartCode)) {
+            values = merge(values, of(values, host, prefix));
+        }
+        return overlay.isEmpty() ? values : merge(overlay, values);
+    }
+
     /**
      * 读 chart 目录并生成 overlay：<b>顶层 values + 每一层子 chart 的 values + 模板写死的镜像</b>。
      *
