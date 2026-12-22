@@ -36,6 +36,7 @@ public enum EnumResponseType {
     SERVICE_ACCOUNT_NAME_EXIST(10011, "租户标识(serviceAccount)已被占用"),
     NAMESPACE_ALREADY_ALLOCATED(10012, "该命名空间已分配给此租户"),
     ALLOCATION_NOT_EXIST(10013, "命名空间分配不存在"),
+    TENANT_HAS_NAMESPACE_ALLOCATIONS(10050, "租户仍有未回收的命名空间，无法删除"),
     RBAC_TEMPLATE_NOT_EXIST(10014, "RBAC 模板不存在"),
     RBAC_TEMPLATE_BUILTIN_PROTECTED(10015, "内置模板不可修改或删除"),
     RBAC_TEMPLATE_IN_USE(10016, "模板正被命名空间分配引用，无法删除"),

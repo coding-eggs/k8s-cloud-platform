@@ -143,7 +143,8 @@ public class TenantService {
             if (!spaces.isEmpty()) {
                 String names = spaces.stream().map(r -> r.getClusterId() + "/" + r.getNamespace())
                         .collect(java.util.stream.Collectors.joining("、"));
-                throw new CloudPlatformException(EnumResponseType.ERROR, "请先完成命名空间回收：" + names);
+                throw new CloudPlatformException(EnumResponseType.TENANT_HAS_NAMESPACE_ALLOCATIONS,
+                        "请先完成命名空间回收：" + names);
             }
             Date now = new Date();
             PlatformTenant upd = new PlatformTenant();
