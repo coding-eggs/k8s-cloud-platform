@@ -6,8 +6,7 @@
  * 规则与后端 `PipelineCanvasMask.maskedClosure` 同一条 —— 这里只做交互便利，
  * 服务端会自己再展开一次，不信任提交的集合。
  *
- * <p>图就是编辑器里那张图（同一份画布、同一套节点卡片、同样的坐标），
- * 所以「哪个节点接哪个」不用再看文字猜。
+ * <p>沿用编辑器的画布和节点卡片，预览时收紧行距，不改保存的坐标。
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { MarkerType, VueFlow, useVueFlow } from '@vue-flow/core'
@@ -18,7 +17,7 @@ import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import { ElMessage } from 'element-plus'
-import { Box, Coffee, RefreshLeft } from '@element-plus/icons-vue'
+import { CaretRight, Coffee, Connection, Notebook, Position, PriceTag, RefreshLeft } from '@element-plus/icons-vue'
 import { pipelineApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
@@ -32,7 +31,10 @@ import PipelineDeployTarget from './PipelineDeployTarget.vue'
 import PipelineRevisionSelect from './PipelineRevisionSelect.vue'
 import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
-import { buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagHint, javaOptions, parameterError, previousParameters, runSummary } from './runParameters'
+import {
+  buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagError, imageTagHint,
+  javaOptions, previousParameters, profileError, runSummary,
+} from './runParameters'
 import { useRunPreview } from './useRunPreview'
 
 const props = defineProps<{
@@ -43,7 +45,7 @@ const props = defineProps<{
   tenantId?: string
   nodes: PipelineCanvasNode[]
   edges: PipelineCanvasEdge[]
-  title?: string
+  pipelineName?: string
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
@@ -67,15 +69,21 @@ const reusing = ref(false)
 const submitting = ref(false)
 
 /** 节点清单（图标 / 类型名 / 配色）—— 图上的卡片与编辑器里是同一套 */
-const { types: nodeTypes, load: loadNodeTypes } = usePipelineNodeTypes()
+const { types: nodeTypes, load: loadNodeTypes, labelOf } = usePipelineNodeTypes()
 /**
  * 一个弹窗一个 flow 实例。
  * ⚠️ id 不能省：编辑器页面上已经有一个 `<VueFlow>`，不显式给 id 时
  * `useVueFlow()` 会注入**外面那个** store —— 两张图会共用节点，`fitView` 也会去 fit 外面的画布。
  */
 const flowId = `pipeline-mask-${Math.random().toString(36).slice(2, 9)}`
-/** 弹窗在打开动画期间量到的视口偏小 —— `fit-view-on-init` 会把右侧节点算到框外，打开后再 fit 一次 */
-const { fitView, viewportHelper } = useVueFlow(flowId)
+const { fitView, viewportHelper, dimensions } = useVueFlow(flowId)
+const fitOptions = { padding: { x: '18px', top: '14px', bottom: '46px' }, maxZoom: 1.16 } as const
+
+// 等视口和卡片都量好再缩放。切换节点、填写 Tag 不重置用户的缩放。
+function fitGraph() {
+  if (viewportHelper.value.viewportInitialized && props.nodes.length) void fitView(fitOptions)
+}
+watch([() => dimensions.value.width, () => dimensions.value.height], fitGraph, { flush: 'post' })
 
 /** 选中的 = 本次要跑的；没选中的 = 被屏蔽 */
 const selected = ref<Set<string>>(new Set())
@@ -150,22 +158,43 @@ function onNodeClick(e: { node: { id: string } }) {
 
 function resetAll() {
   selected.value = new Set((props.nodes ?? []).map((n) => n.id))
-  if (deploy.value) void showDeployment()
 }
 
-/** 图上的节点：坐标、卡片与编辑器一致；未选中的显示为「已屏蔽」 */
+function nodeCaption(node: PipelineCanvasNode) {
+  if (!selected.value.has(node.id)) return labelOf(node.type)
+  if (node.type === 'git') {
+    const branch = draft.value.revisionOverrides[node.id] ?? node.config?.revision
+    const sha = pinnedShas.value[node.id]?.slice(0, 7)
+    return [branch || '默认分支', sha].filter(Boolean).join(' · ')
+  }
+  if (node.type === 'image') return '构建并推送 · ' + (draft.value.imageTag.trim() || imageTagHint(node))
+  return labelOf(node.type)
+}
+
+// 预览卡片高 60px。仅压缩大于 76px 的行距，保持相对顺序和同行节点的对齐。
+const runLayout = computed(() => {
+  const points = props.nodes.map((node, i) => node.position ?? { x: (i % 3) * 288, y: Math.floor(i / 3) * 76 })
+  const rows = [...new Set(points.map(p => p.y))].sort((a, b) => a - b)
+  const offsets = new Map<number, number>()
+  let height = 0
+  rows.forEach((y, i) => {
+    if (i) height += Math.min(76, y - rows[i - 1]!)
+    offsets.set(y, height)
+  })
+  return { positions: points.map(({ x, y }) => ({ x, y: offsets.get(y)! })), height: height + 140 }
+})
+
 const flowNodes = computed<Node[]>(() =>
   (props.nodes ?? []).map((n, i) => ({
     id: n.id,
     type: 'pipeline',
-    position: n.position
-      ? { x: n.position.x, y: n.position.y }
-      : { x: 60 + (i % 3) * 288, y: 40 + Math.floor(i / 3) * 120 },
+    position: runLayout.value.positions[i]!,
     data: {
       nodeType: n.type,
       name: n.name ?? '',
       config: n.config,
-      runSummary: runSummary(n, draft.value),
+      runSummary: runSummary(n, parameters.value),
+      runCaption: nodeCaption(n),
       finallyTask: n.finallyTask === true,
       // MASKED 是运行详情里也用的那个语义（虚线 + 灰）—— 这里借它表示「这次不跑」
       status: selected.value.has(n.id) ? undefined : 'MASKED',
@@ -183,9 +212,9 @@ const flowEdges = computed<Edge[]>(() =>
       source: e.from,
       target: e.to,
       type: 'smoothstep',
-      markerEnd: MarkerType.ArrowClosed,
+      markerEnd: { type: MarkerType.Arrow, color: cut ? 'var(--text-3)' : 'var(--info)' },
       style: {
-        stroke: cut ? 'var(--border)' : 'var(--border-strong)',
+        stroke: cut ? 'var(--text-3)' : 'var(--info)',
         strokeWidth: 1.5,
         strokeDasharray: cut ? '4 4' : undefined,
       },
@@ -202,17 +231,25 @@ const active = computed<PipelineCanvasNode[]>(() => (props.nodes ?? []).filter(n
   .map(n => n.config ? n : { ...n, config: {} }))
 const images = computed(() => active.value.filter(n => n.type === 'image'))
 const hasImageNodes = computed(() => props.nodes.some(n => n.type === 'image'))
-const deploymentSection = ref<HTMLElement>()
+const tagError = computed(() => images.value.length ? imageTagError(draft.value.imageTag) : '')
+const tagHint = computed(() => {
+  const hints = new Set(images.value.map(imageTagHint))
+  const [hint] = hints
+  return hints.size === 1 ? '留空使用' + hint : '留空沿用各节点配置'
+})
 // 屏蔽全部镜像只暂停本次部署，保留弹窗内的开关和目标应用。
 const deploy = computed(() => images.value.length ? deployDraft.value : undefined)
+const javaExpanded = ref(false)
 const builds = computed(() => active.value
-  .filter(node => node.type === 'image' || node.type === 'java')
+  .filter(node => node.type === 'java')
   .map(node => ({
     node,
-    java: node.type === 'java' ? javaOptions(node) : null,
-    error: parameterError(node, draft.value),
+    java: javaOptions(node),
+    error: profileError(node, draft.value),
   }))
-  .filter(({ java }) => !java || java.profile || java.tests))
+  .filter(({ java }) => java.profile || java.tests))
+const javaError = computed(() => builds.value.some(row => row.error))
+watch(javaError, error => { if (error) javaExpanded.value = true }, { immediate: true })
 const parameters = computed(() => buildParameters(active.value, {
   ...draft.value,
   autoDeploy: deploy.value ? { ...deploy.value, note: deployNote.value } : undefined,
@@ -220,6 +257,10 @@ const parameters = computed(() => buildParameters(active.value, {
 const {
   gitNodes, sources, pinnedShas, previewLoading, diffLoading, previewError, loadPreview, patchLoader,
 } = useRunPreview(props, active, masked, parameters)
+const sourceRows = computed(() => gitNodes.value.map(node => ({
+  node,
+  source: sources.value.find(s => s.nodeId === node.id),
+})))
 
 function canDiff(s: PipelineSourceRef): boolean {
   return Boolean(s.sha && s.baseSha && s.sha !== s.baseSha)
@@ -228,12 +269,6 @@ function canDiff(s: PipelineSourceRef): boolean {
 function enableDeploy(on: boolean) {
   validTarget.value = false
   deployDraft.value = on ? defaultDeployment(images.value) : undefined
-  if (on) void showDeployment()
-}
-
-async function showDeployment() {
-  await nextTick()
-  deploymentSection.value?.scrollIntoView({ block: 'start', behavior: 'instant' })
 }
 
 watch(images, nodes => {
@@ -268,13 +303,15 @@ async function reuseLast() {
     if (!props.modelValue) return
     const previous = previousParameters(active.value, run)
     draft.value = previous.draft
+    if (builds.value.length) javaExpanded.value = true
     if (images.value.length) deployDraft.value = canDeploy.value ? previous.autoDeploy : undefined
     // 即使两次参数完全相同，也要获取新提交。引用变化时由 useRunPreview 自动刷新。
     if (gitNodes.value.length) {
       await nextTick()
       if (!previewLoading.value) void loadPreview()
     }
-    ElMessage.success('已加载 ' + run.runName + ' 的参数，请核对后运行')
+    if (previous.tagNotRestored) ElMessage.warning('上次的镜像或 Tag 不一致，已复用其他参数。请核对共用镜像 Tag。')
+    else ElMessage.success('已加载 ' + run.runName + ' 的参数，请核对后运行')
   } catch (e) {
     if (e instanceof SyntaxError) ElMessage.warning('该次运行的参数无法读取')
   } finally {
@@ -284,7 +321,8 @@ async function reuseLast() {
 
 const blocked = computed(() => {
   if (!props.pipelineId || !runnableCount.value) return '请选择要运行的节点'
-  if (builds.value.some(row => row.error)) return '请检查构建参数'
+  if (tagError.value) return '请检查共用镜像 Tag'
+  if (javaError.value) return '请检查 Java 构建参数'
   if (deploy.value && (!canDeploy.value || !validTarget.value || !parameters.value.autoDeploy)) return '请选择应用、服务和对应的镜像节点'
   if (previewLoading.value || diffLoading.value) return '正在解析提交'
   const overridden = Object.keys(parameters.value.revisionOverrides ?? {})
@@ -314,171 +352,173 @@ async function confirm() {
   <el-dialog
     :model-value="modelValue"
     class="pipeline-run-dialog"
-    :title="title ?? '触发运行'"
-    width="min(1040px, 94vw)" top="5vh"
-    @opened="viewportHelper.viewportInitialized && fitView({ padding: 0.15 })"
+    :title="pipelineName ? '触发运行 · ' + pipelineName : '触发运行'"
+    width="min(1240px, 94vw)" top="2.5vh"
+    @opened="fitGraph"
     :close-on-click-modal="false" :close-on-press-escape="!submitting" :show-close="!submitting"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
-    <div class="dialog-body" v-loading="submitting || reusing">
-      <div class="toolbar">
-        <span>参数只影响本次运行，留空沿用节点配置。</span>
-        <el-button v-if="gitNodes.length || builds.length" link type="primary" :icon="RefreshLeft" :loading="reusing"
-                   title="按当前选中的节点加载上次参数，并重新解析提交" @click="reuseLast">
+    <template #header>
+      <div class="run-header">
+        <h2>触发运行</h2>
+        <span v-if="pipelineName" class="pipeline-name truncate" :title="pipelineName">{{ pipelineName }}</span>
+        <el-button v-if="gitNodes.length || builds.length || images.length" link type="primary" :icon="RefreshLeft"
+                   :loading="reusing" :disabled="submitting" title="按当前选中的节点加载上次参数，并重新解析提交"
+                   @click="reuseLast">
           使用上次运行参数
         </el-button>
       </div>
-
-      <div v-if="gitNodes.length" class="sources">
-        <div class="sources-title">源码 · 分支或标签</div>
-        <div v-for="n in gitNodes" :key="n.id" class="param-row">
-          <span class="node-name" :title="n.config.repo">{{ n.name || n.id }} · {{ repoShort(n.config.repo || '') }}</span>
-          <PipelineRevisionSelect v-model="draft.revisionOverrides[n.id]" :node="n"
-                                  :pipeline-id="pipelineId" :tenant-id="tenantId" @refresh="loadPreview()" />
-        </div>
-        <div v-if="previewLoading" class="src-note">正在解析仓库…（要连远端仓库，最多约 30 秒）</div>
-        <div v-else-if="previewError" class="src-note src-bad">源码预览不可用：{{ previewError }}</div>
-        <template v-else>
-          <div
-            v-for="s in sources"
-            :key="s.nodeId + ':' + s.sha"
-            class="src-item"
-          >
-            <div class="src-row">
-              <span class="src-repo">{{ repoShort(s.repo) }}</span>
-              <span class="src-ref">{{ refText(s) }}</span>
-              <template v-if="s.sha">
-                <code class="src-sha" :title="s.sha">{{ s.shortSha }}</code>
-                <!-- 提交标题要浅取一个 commit 才有（与「查看变更」那一次一起取）—— 没有就不占位 -->
-                <span v-if="s.subject" class="src-subject" :title="s.subject">{{ s.subject }}</span>
-                <span class="src-base">{{ baseText(s) }}</span>
-                <!-- 已经算过就不再显示按钮（清单已经摊在下面了） -->
-                <el-button
-                  v-if="canDiff(s) && !(s.files && s.files.length)"
-                  link
-                  type="primary"
-                  class="src-diff"
-                  :loading="diffLoading"
-                  @click="loadPreview(true)"
-                >
-                  查看变更
-                </el-button>
-              </template>
-              <span v-else class="src-bad">{{ s.error || '未解析出提交' }}</span>
+    </template>
+    <div class="dialog-body" v-loading="submitting || reusing">
+      <section v-if="gitNodes.length || hasImageNodes || builds.length" class="run-panel settings" aria-label="源码与构建参数">
+        <div v-if="gitNodes.length || hasImageNodes" class="source-grid"
+             :class="{ 'has-tag': hasImageNodes, 'tag-only': !gitNodes.length }">
+          <template v-for="{ node, source } in sourceRows" :key="node.id">
+            <div class="repo-field">
+              <h3>源码仓库</h3>
+              <div class="repo-name">
+                <el-icon><Notebook /></el-icon>
+                <span class="truncate" :title="node.config.repo">{{ repoShort(node.config.repo || '') || '未配置仓库' }}</span>
+              </div>
+              <div class="truncate" :title="node.name || node.id">{{ node.name || node.id }}</div>
             </div>
-            <!-- 变更清单：点过「查看变更」才有（要下载整棵快照，不能自动来） -->
-            <PipelineSourceFiles
-              v-if="s.files && s.files.length"
-              :source="s"
-              :max-height="220"
-              :patch-loader="patchLoader"
-              class="src-files"
-            />
-            <!-- 拿不到变更/提交信息的原因 —— 不影响运行，所以只是说明 -->
-            <div v-if="s.warning" class="src-note src-warn">{{ s.warning }}</div>
-          </div>
-        </template>
-      </div>
-
-      <section v-if="builds.length" class="sources build-section" aria-label="构建参数">
-        <h3 class="sources-title">构建参数</h3>
-        <div v-for="{ node: n, java, error } in builds" :key="n.id" class="build-row"
-             :class="{ 'has-error': error }" role="group" :aria-label="n.name || n.id">
-          <div class="build-node">
-            <el-icon aria-hidden="true"><Coffee v-if="n.type === 'java'" /><Box v-else /></el-icon>
-            <span>{{ n.name || n.id }}</span>
-          </div>
-          <template v-if="java">
-            <label v-if="java.profile" class="build-field">
-              <span>Maven Profile<span v-if="java.profileRequired && !n.config.mavenProfile"
-                                       class="src-bad" aria-hidden="true"> *</span></span>
-              <el-input v-model="draft.mavenProfiles[n.id]" maxlength="128" clearable
-                        :aria-invalid="!!error" :aria-describedby="error ? flowId + n.id : undefined"
-                        :placeholder="n.config.mavenProfile || (java.profileRequired ? '必填，多个用逗号分隔' : '沿用节点配置')" />
-            </label>
-            <div v-if="java.tests" class="build-field test-policy">
-              <span>测试策略</span>
-              <el-segmented block aria-label="测试策略" :model-value="draft.skipTests[n.id] ?? 'inherit'"
-                            :options="[
-                              { label: java.defaultSkip ? '默认（跳过）' : '默认（执行）', value: 'inherit' },
-                              { label: '执行测试', value: false },
-                              { label: '跳过测试', value: true },
-                            ]"
-                            @change="setTestPolicy(n.id, $event)" />
+            <div class="revision-field">
+              <h3>分支或标签</h3>
+              <PipelineRevisionSelect v-model="draft.revisionOverrides[node.id]" :node="node"
+                                      :pipeline-id="pipelineId" :tenant-id="tenantId" @refresh="loadPreview()" />
+              <div v-if="previewLoading">正在解析仓库…</div>
+              <div v-else-if="!previewError && source?.sha" class="src-row">
+                <code :title="refText(source) + ' · ' + source.sha">{{ source.shortSha || source.sha.slice(0, 7) }}</code>
+                <span>{{ baseText(source) }}</span>
+                <el-button v-if="canDiff(source) && !source.files?.length" link type="primary"
+                           :loading="diffLoading" @click="loadPreview(true)">查看变更</el-button>
+              </div>
+              <div v-else-if="!previewError" class="src-bad">{{ source?.error || '未解析出提交' }}</div>
+            </div>
+            <div v-if="source && (source.subject || source.files?.length || source.warning)" class="src-details">
+              <div v-if="source.subject" class="truncate" :title="source.subject">{{ source.subject }}</div>
+              <PipelineSourceFiles v-if="source.files?.length" :source="source" :max-height="220" :patch-loader="patchLoader" />
+              <div v-if="source.warning" class="src-warn">{{ source.warning }}</div>
             </div>
           </template>
-          <label v-else class="build-field image-tag">
-            <span>镜像 Tag</span>
-            <el-input v-model="draft.imageTags[n.id]" clearable maxlength="128"
-                      :aria-invalid="!!error" :aria-describedby="error ? flowId + n.id : undefined"
-                      :placeholder="'沿用 · ' + imageTagHint(n)" />
+          <label v-if="hasImageNodes" class="tag-field" :class="{ 'has-error': tagError }">
+            <span class="field-title">共用镜像 Tag</span>
+            <el-input v-model="draft.imageTag" clearable maxlength="128" :prefix-icon="PriceTag"
+                      :disabled="!images.length" aria-label="共用镜像 Tag" :aria-invalid="!!tagError"
+                      :aria-describedby="flowId + '-tag'" placeholder="选填，如 v1.8.2" />
+            <span :id="flowId + '-tag'">
+              <span v-if="tagError" role="alert" class="src-bad">{{ tagError }}</span>
+              <template v-else-if="images.length">本次 {{ images.length }} 个镜像共用，{{ tagHint }}</template>
+              <template v-else>所有镜像节点已屏蔽，恢复后可填写</template>
+            </span>
           </label>
-          <div v-if="error" :id="flowId + n.id" role="alert" class="src-note src-bad build-error">{{ error }}</div>
+          <div v-if="previewError" class="src-details src-bad">源码预览不可用，{{ previewError }}</div>
+        </div>
+
+        <div v-if="builds.length" class="java-options">
+          <el-button link :aria-expanded="javaExpanded" @click="javaExpanded = !javaExpanded">
+            <el-icon><Coffee /></el-icon> Java 构建参数
+            <el-icon class="expand" :class="{ expanded: javaExpanded }"><CaretRight /></el-icon>
+          </el-button>
+          <span v-if="javaError" class="src-bad">请检查构建参数</span>
+          <div v-show="javaExpanded" class="java-fields">
+            <div v-for="{ node: n, java, error } in builds" :key="n.id" class="build-row"
+                 :class="{ 'has-error': error }" role="group" :aria-label="n.name || n.id">
+              <div class="build-node">
+                <el-icon aria-hidden="true"><Coffee /></el-icon>
+                <span>{{ n.name || n.id }}</span>
+              </div>
+              <label v-if="java.profile" class="build-field">
+                <span>Maven Profile<span v-if="java.profileRequired && !n.config.mavenProfile"
+                                         class="src-bad" aria-hidden="true"> *</span></span>
+                <el-input v-model="draft.mavenProfiles[n.id]" maxlength="128" clearable
+                          :aria-invalid="!!error" :aria-describedby="error ? flowId + n.id : undefined"
+                          :placeholder="n.config.mavenProfile || (java.profileRequired ? '必填，多个用逗号分隔' : '沿用节点配置')" />
+              </label>
+              <div v-if="java.tests" class="build-field test-policy">
+                <span>测试策略</span>
+                <el-segmented block aria-label="测试策略" :model-value="draft.skipTests[n.id] ?? 'inherit'"
+                              :options="[
+                                { label: java.defaultSkip ? '默认（跳过）' : '默认（执行）', value: 'inherit' },
+                                { label: '执行测试', value: false },
+                                { label: '跳过测试', value: true },
+                              ]"
+                              @change="setTestPolicy(n.id, $event)" />
+              </div>
+              <div v-if="error" :id="flowId + n.id" role="alert" class="src-bad build-error">{{ error }}</div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section v-if="deploy && canDeploy" ref="deploymentSection" class="sources" aria-label="部署目标">
-        <h3 class="sources-title">部署目标</h3>
-        <PipelineDeployTarget :model-value="deploy" @update:model-value="deployDraft = $event"
-                              class="deployment" :nodes="images" :masked-nodes="masked" :connections="connections"
-                              :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
-                              @valid="validTarget = $event" />
-        <label class="build-field deployment-note">
-          <span>发布补充说明（可选）</span>
-          <el-input v-model="deployNote" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
-                    maxlength="512" show-word-limit placeholder="可填写发布原因、影响范围或验证事项" />
-          <span class="src-note">构建成功后，平台会将本次可核实的 Git 提交说明自动写入发布记录。</span>
-        </label>
+      <section class="run-panel pipeline-graph" aria-label="流水线节点">
+        <div class="panel-heading">
+          <h3><el-icon><Connection /></el-icon>流水线节点</h3>
+          <span class="hint">点击节点可屏蔽它和下游节点，再次点击可恢复它和上游节点。</span>
+          <div class="node-count">
+            <b>{{ active.length }} / {{ nodes.length }}</b> 个节点参与运行
+            <el-button link type="primary" :icon="RefreshLeft" :disabled="!masked.length" @click="resetAll">全部恢复</el-button>
+          </div>
+        </div>
+        <div class="graph" :style="{ height: runLayout.height + 'px' }">
+          <VueFlow
+            :id="flowId"
+            :nodes="flowNodes"
+            :edges="flowEdges"
+            :nodes-draggable="false"
+            :nodes-connectable="false"
+            :edges-updatable="false"
+            :zoom-on-scroll="false"
+            :prevent-scrolling="false"
+            :zoom-on-double-click="false"
+            :min-zoom="0.2"
+            :max-zoom="1.6"
+            @nodes-initialized="fitGraph"
+            @node-click="onNodeClick"
+          >
+            <template #node-pipeline="nodeProps">
+              <PipelineNodeVue :id="nodeProps.id" :data="nodeProps.data" />
+            </template>
+            <Background :gap="15" :size="1" pattern-color="var(--border-strong)" />
+            <Controls position="bottom-left" :show-interactive="false" :fit-view-params="fitOptions" />
+          </VueFlow>
+          <div v-if="!(nodes ?? []).length" class="empty">这条流水线还没有节点</div>
+        </div>
       </section>
 
-      <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会隐藏对应的 Tag 和部署服务，并取消相关勾选。</div>
-      <div class="graph">
-        <VueFlow
-          :id="flowId"
-          :nodes="flowNodes"
-          :edges="flowEdges"
-          :nodes-draggable="false"
-          :nodes-connectable="false"
-          :edges-updatable="false"
-          :zoom-on-double-click="false"
-          :min-zoom="0.2"
-          :max-zoom="1.6"
-          fit-view-on-init
-          @node-click="onNodeClick"
-        >
-          <template #node-pipeline="nodeProps">
-            <PipelineNodeVue :id="nodeProps.id" :data="nodeProps.data" />
-          </template>
-          <Background :gap="18" :size="1.4" pattern-color="var(--border-strong)" />
-          <Controls position="bottom-right" />
-        </VueFlow>
-        <div v-if="!(nodes ?? []).length" class="empty">这条流水线还没有节点</div>
-      </div>
-
-      <div class="summary">
-        本次运行 <b>{{ runnableCount }}</b> 个节点，屏蔽 <b>{{ masked.length }}</b> 个
-        <el-button v-if="masked.length" link type="primary" class="reset" @click="resetAll">
-          全部恢复
-        </el-button>
-      </div>
-
+      <section v-if="hasImageNodes && canDeploy" class="run-panel deployment" aria-label="自动部署">
+        <div class="panel-heading">
+          <h3><el-icon><Position /></el-icon>自动部署</h3>
+          <el-switch :model-value="Boolean(deploy)" aria-label="自动部署"
+                     :disabled="!images.length || submitting || reusing" @update:model-value="enableDeploy(Boolean($event))" />
+          <span class="hint">{{ images.length ? '构建成功后，自动部署下方选中的服务。' : '请恢复镜像节点后再部署。' }}</span>
+        </div>
+        <template v-if="deploy">
+          <PipelineDeployTarget :model-value="deploy" @update:model-value="deployDraft = $event"
+                                :nodes="images" :masked-nodes="masked" :connections="connections"
+                                :image-tag="draft.imageTag.trim()" :tenant-id="tenantId" :cluster-id="clusterId"
+                                :namespace="namespace" @valid="validTarget = $event" />
+          <label class="deployment-note">
+            <span title="发布记录会自动包含本次可核实的 Git 提交说明">发布说明</span>
+            <el-input v-model="deployNote" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }"
+                      maxlength="512" show-word-limit placeholder="选填，可补充发布原因、影响范围或验证事项" />
+          </label>
+        </template>
+      </section>
     </div>
     <template #footer>
-      <div class="toolbar">
-        <div class="param-row run-status">
-          <template v-if="hasImageNodes && canDeploy">
-            <el-switch :model-value="Boolean(deploy)" aria-label="自动部署" active-text="自动部署"
-                       :disabled="!images.length || submitting || reusing" @update:model-value="enableDeploy(Boolean($event))" />
-            <el-button v-if="deploy" link type="primary" :disabled="submitting || reusing" @click="showDeployment">
-              {{ deploy.targets.length ? '已选 ' + deploy.targets.length + ' 个服务' : '选择部署服务' }}
-            </el-button>
-          </template>
+      <div class="run-footer">
+        <div class="run-status" aria-live="polite">
           <span v-if="blocked">{{ blocked }}</span>
-          <span v-else-if="hasImageNodes && canDeploy && !images.length">请恢复镜像节点后再部署</span>
+          <template v-else>
+            <span>运行 <b>{{ active.length }}</b> 个节点</span>
+            <span v-if="images.length">构建 <b>{{ images.length }}</b> 个镜像</span>
+            <span v-if="deploy">部署 <b>{{ deploy.targets.length }}</b> 个服务</span>
+          </template>
         </div>
-        <div>
+        <div class="run-actions">
           <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
-          <el-button type="primary" :disabled="Boolean(blocked) || reusing" :loading="submitting" @click="confirm">
+          <el-button type="primary" :icon="CaretRight" :disabled="Boolean(blocked) || reusing" :loading="submitting" @click="confirm">
             {{ deploy ? '运行并自动部署' : '触发运行' }}
           </el-button>
         </div>
@@ -489,34 +529,90 @@ async function confirm() {
 
 <style scoped>
 :global(.pipeline-run-dialog.el-dialog) {
+  --run-line: color-mix(in srgb, var(--border-strong) 72%, var(--border));
+  --run-muted: color-mix(in srgb, var(--text-2) 85%, var(--text-3));
+  --el-dialog-padding-primary: clamp(12px, 2vw, 24px);
+  --el-component-size: 38px;
+  --el-text-color-placeholder: var(--run-muted);
   display: flex;
   flex-direction: column;
-  max-height: 90vh;
+  max-height: 95vh;
+  margin-bottom: 2.5vh;
+  padding-block: 0;
+  overflow: hidden;
+  border: 1px solid var(--run-line);
+  border-radius: 15px;
+  background: var(--panel);
 }
-:global(.pipeline-run-dialog > .el-dialog__body) {
-  min-height: 0;
+:global(.pipeline-run-dialog > .el-dialog__body) { min-height: 0; overflow-y: auto; }
+:global(.pipeline-run-dialog > .el-dialog__header) { position: relative; padding: 0 42px 0 0; }
+:global(.pipeline-run-dialog > .el-dialog__header .el-dialog__headerbtn) {
+  top: 50%;
+  right: -8px;
+  transform: translateY(-50%);
+}
+:global(.pipeline-run-dialog > .el-dialog__footer) {
+  margin-inline: calc(-1 * var(--el-dialog-padding-primary));
+  padding: 18px var(--el-dialog-padding-primary);
+  border-top: 1px solid var(--run-line);
+}
+.run-header, .run-footer, .panel-heading, .node-count, .run-status, h3, .repo-name, .src-row {
   display: flex;
-  flex-direction: column;
-}
-.dialog-body {
-  overflow: auto;
-  padding-right: 4px;
-}
-.toolbar, .param-row {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  color: var(--text-2);
-  font-size: 13px;
+  gap: 12px;
 }
-.toolbar { justify-content: space-between; text-align: left; }
-.dialog-body .toolbar { margin-bottom: 12px; }
-.param-row { column-gap: 16px; }
-.node-name { flex: 0 1 22%; overflow-wrap: anywhere; }
-.param-row + .param-row { margin-top: 8px; }
-.run-status { flex: 1 1 260px; }
-.deployment-note { margin-top: 12px; font-size: 13px; }
+.run-header { min-height: 74px; gap: 16px; }
+.run-header h2 { flex: none; font-size: 21px; color: var(--text-1); font-weight: 600; }
+.pipeline-name { padding-left: 15px; border-left: 1px solid var(--border-strong); font-size: 16px; color: var(--text-2); }
+.truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.run-header .el-button { flex: none; margin-left: auto; }
+.el-button.is-link { font-size: 13px; color: var(--info); }
+.el-button.is-link:disabled { color: var(--text-3); }
+.dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 20px; }
+.run-panel {
+  --el-fill-color-blank: color-mix(in srgb, var(--bg) 38%, var(--panel));
+  --el-text-color-regular: var(--text-1);
+  padding: 18px clamp(12px, 1.75vw, 22px);
+  background: color-mix(in srgb, var(--panel-hover) 22%, var(--panel));
+  border: 1px solid var(--run-line);
+  border-radius: 11px;
+  color: var(--run-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.source-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px 28px;
+  align-items: start;
+}
+.source-grid.has-tag { grid-template-columns: minmax(0, 1.13fr) minmax(0, 1.05fr) minmax(0, 1fr); }
+.source-grid.tag-only { grid-template-columns: minmax(0, 1fr); }
+.repo-field, .revision-field, .tag-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.repo-field { grid-column: 1; }
+.tag-field { grid-column: -2; grid-row: 1; }
+.source-grid h3, .field-title { color: var(--text-1); font-size: 14px; font-weight: 600; }
+.source-grid :deep(.el-select__wrapper), .deployment :deep(.app-picker .el-select__wrapper) { min-height: var(--el-component-size); }
+.repo-name { height: 38px; font-size: 16px; font-weight: 600; color: var(--text-1); gap: 10px; }
+.repo-name .el-icon { flex: none; color: var(--text-2); font-size: 18px; }
+.tag-field :deep(input), .src-row code { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+.src-row { gap: 4px 8px; flex-wrap: wrap; }
+.src-row code {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 12px;
+  border-radius: 4px;
+  padding-inline: 6px;
+}
+.src-details { grid-column: 1 / -1; min-width: 0; }
+.src-bad { color: var(--danger); }
+.src-warn { color: var(--warning); }
+.source-grid + .java-options { border-top: 1px solid var(--run-line); margin-top: 14px; padding-top: 12px; }
+.java-options .el-button { gap: 6px; color: var(--text-2); padding: 0; }
+.java-options .expand { transition: transform .15s; }
+.java-options .expanded { transform: rotate(90deg); }
+.java-fields { margin-top: 10px; }
 .build-row {
   display: grid;
   grid-template-columns: minmax(152px, 22%) minmax(0, 1fr) minmax(310px, 1fr);
@@ -550,7 +646,6 @@ async function confirm() {
 }
 .has-error .build-field { --el-input-border-color: var(--danger); }
 .has-error :deep(.el-input .el-input__wrapper) { box-shadow: inset 0 0 0 1px var(--danger); }
-.image-tag { grid-column: 2 / -1; }
 .build-node + .test-policy { grid-column: 2 / -1; max-width: 380px; }
 .test-policy :deep(.el-segmented) {
   --el-segmented-bg-color: var(--bg);
@@ -567,126 +662,94 @@ async function confirm() {
 .build-error { grid-column: 2 / -1; }
 @media (max-width: 880px) {
   .build-row { grid-template-columns: minmax(0, 1fr) minmax(310px, 1fr); gap: 8px 16px; }
-  .build-node, .image-tag, .build-error, .build-node + .test-policy { grid-column: 1 / -1; }
+  .build-node, .build-error, .build-node + .test-policy { grid-column: 1 / -1; }
   .build-node { min-height: 0; }
-  .node-name { flex-basis: 180px; }
 }
 @media (max-width: 640px) {
-  .node-name { flex-basis: 100%; }
   .build-row { grid-template-columns: minmax(0, 1fr); row-gap: 12px; }
   .test-policy :deep(.el-segmented__item) { padding-inline: 2px; }
   .build-field { --el-component-size: 38px; }
   .test-policy :deep(.el-segmented) { min-height: 38px; }
 }
-.hint {
-  font-size: 12px;
-  color: var(--text-3);
-  margin-bottom: 10px;
-}
+
+.panel-heading { flex-wrap: wrap; gap: 6px 12px; }
+.panel-heading h3 { gap: 9px; color: var(--text-1); font-size: 16px; font-weight: 600; }
+.panel-heading h3 .el-icon { color: var(--info); font-size: 18px; }
+.pipeline-graph { overflow: hidden; padding: 0; }
+.pipeline-graph .panel-heading { padding: 16px clamp(12px, 1.75vw, 22px); border-bottom: 1px solid var(--run-line); }
+.node-count { margin-left: auto; gap: 6px; white-space: nowrap; color: var(--text-2); }
+.node-count .el-button { margin-left: 8px; border-left: 1px solid var(--border-strong); padding-left: 14px; border-radius: 0; }
 .graph {
   position: relative;
-  height: 34vh;
-  min-height: 240px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg);
+  min-height: 220px;
+  max-height: min(52vh, 540px);
+  background: color-mix(in srgb, var(--bg) 90%, var(--el-color-primary));
 }
-/* 图上的节点是**可点的**（点它 = 屏蔽/恢复）—— 光标本身就是提示 */
-.graph :deep(.vue-flow__node) {
-  cursor: pointer;
-}
-.empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  color: var(--text-3);
-  pointer-events: none;
-}
-.summary {
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.reset {
-  margin-left: 8px;
-  font-size: 12px;
-}
-
-/* ---- 源码预览 ---- */
-.sources {
-  margin-bottom: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-}
-.sources-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-  margin: 0 0 10px;
-}
-.src-note {
-  font-size: 12px;
-  color: var(--text-3);
-}
-.src-row {
-  display: flex;
-  flex-wrap: wrap;
+.graph :deep(.vue-flow__node) { cursor: pointer; }
+.graph :deep(.pnode) {
+  width: 240px;
+  height: 60px;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 20px;
+  background: color-mix(in srgb, var(--panel) 89%, var(--el-color-primary));
+  border-color: color-mix(in srgb, var(--border-strong) 80%, var(--info));
+  line-height: 18px;
 }
-.src-item {
-  padding-top: 6px;
-}
-
-.src-files {
-  margin: 2px 0 6px 0;
-}
-.src-diff {
-  flex-shrink: 0;
-  font-size: 12px;
-}
-.src-repo {
-  color: var(--text-1);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.src-ref {
-  color: var(--text-3);
-  flex-shrink: 0;
-}
-.src-sha {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--panel-hover);
-  color: var(--accent);
-  flex-shrink: 0;
-}
-.src-subject {
+.graph :deep(.pnode:hover) { border-color: var(--info); }
+.graph :deep(.pnode-type) { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graph :deep(.pnode-port) { background: var(--info); }
+.graph :deep(.pnode.skipped) { background: var(--panel); opacity: .75; border-color: var(--text-3); }
+.graph :deep(.skipped .pnode-title), .graph :deep(.skipped .pnode-icon) { color: var(--text-2); }
+.graph :deep(.skipped .pnode-icon) { background: var(--panel-hover); }
+.graph :deep(.pnode-status) {
+  position: static;
   color: var(--text-2);
+  padding: 0;
+  border: 0;
+  flex: none;
+}
+.graph :deep(.vue-flow__controls) {
+  display: flex;
+  flex-direction: row;
+  margin: 8px;
+  border-radius: 6px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
+  border: 1px solid var(--border-strong);
 }
-.src-base {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--text-3);
+.graph :deep(.vue-flow__controls-button) {
+  width: 21px;
+  height: 21px;
+  background: var(--panel);
+  border: 0;
+  fill: var(--text-2);
 }
-.src-bad {
-  color: var(--danger);
+.graph :deep(.vue-flow__controls-button + button) { border-left: 1px solid var(--border-strong); }
+.graph :deep(.vue-flow__controls-button:hover) { background: var(--panel-hover); fill: var(--info); }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.deployment { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; }
+.deployment .el-switch { height: 22px; }
+.deployment-note { display: flex; gap: 14px; align-items: center; color: var(--text-2); }
+.deployment-note > span { flex: 0 0 64px; font-size: 14px; }
+.deployment-note :deep(textarea) { padding: 9px 70px 9px 12px; }
+.run-footer { justify-content: space-between; flex-wrap: wrap; }
+.run-status { font-size: 13px; line-height: 20px; text-align: left; color: var(--text-2); flex-wrap: wrap; gap: 2px 10px; }
+.run-status span + span::before { content: '·'; margin-right: 10px; color: var(--text-3); }
+.run-status b, .node-count b { color: var(--text-1); }
+.run-actions { margin-left: auto; }
+.run-actions .el-button { height: var(--el-component-size); padding-inline: 20px; }
+@media (max-width: 960px) {
+  .source-grid.has-tag:not(.tag-only) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .tag-field { grid-column: 1 / -1; grid-row: auto; }
+  .panel-heading .hint { order: 1; flex-basis: 100%; }
 }
-.src-warn {
-  color: var(--warning);
+@media (max-width: 640px) {
+  .source-grid, .source-grid.has-tag:not(.tag-only) { grid-template-columns: minmax(0, 1fr); }
+  .run-header { gap: 8px; flex-wrap: wrap; padding-block: 12px; }
+  .run-header h2 { font-size: 18px; }
+  .pipeline-name { font-size: 14px; flex: 1; padding-left: 8px; }
+  .run-header .el-button { margin-left: 0; flex-basis: 100%; justify-content: flex-start; }
+  .node-count { margin-left: 0; }
+  .deployment-note { flex-direction: column; align-items: stretch; gap: 6px; }
+  .deployment-note > span { flex-basis: auto; }
+  .run-actions .el-button { padding-inline: 12px; }
 }
 </style>

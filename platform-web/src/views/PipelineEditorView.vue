@@ -847,7 +847,7 @@ async function removePipeline() {
       :tenant-id="effectiveTenantId"
       :nodes="dialogNodes"
       :edges="dialogEdges"
-      :title="`触发运行 · ${form.name}`"
+      :pipeline-name="form.name"
       @started="router.push({ path: '/pipelines/runs', query: { id: savedIdForRun } })"
     />
 

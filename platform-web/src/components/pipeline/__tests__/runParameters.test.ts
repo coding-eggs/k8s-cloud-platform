@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
-  buildParameters, deploymentActive, imageRepo, javaOptions, parameterError, previewPins, previousParameters, runSummary,
+  buildParameters, deploymentActive, imageRepo, imageTagError, javaOptions, profileError, previewPins, previousParameters, runSummary,
   defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices,
 } from '../runParameters.ts'
 
@@ -27,7 +27,7 @@ test('默认 Maven 命令支持 Profile 和测试选项，自定义脚本只开�
   assert.deepEqual(buildParameters([pinned], { mavenProfiles: { java: 'prod' }, skipTests: { java: false } }), {})
   const expectProfile = node('mvn -P${MAVEN_PROFILE} -DskipTests package')
   assert.equal(javaOptions(expectProfile).tests, false)
-  assert.equal(parameterError(expectProfile, {}), '请填写 Maven Profile')
+  assert.equal(profileError(expectProfile, {}), '请填写 Maven Profile')
   const expectSkip = javaOptions(node('mvn -Pdev -DskipTests=${SKIP_TESTS} package'))
   assert.equal(expectSkip.defaultSkip, false)
   assert.equal(expectSkip.profile, false)
@@ -35,10 +35,10 @@ test('默认 Maven 命令支持 Profile 和测试选项，自定义脚本只开�
 })
 
 test('空分支表示仓库 HEAD，false 表示执行测试，留空和被屏蔽的节点不传参', () => {
-  assert.deepEqual(buildParameters(nodes, { revisionOverrides: { git: 'main' }, imageTags: { image: ' ' } }), {})
+  assert.deepEqual(buildParameters(nodes, { revisionOverrides: { git: 'main' }, imageTag: ' ' }), {})
   const params = buildParameters([git, java], {
     revisionOverrides: { git: '', masked: 'develop' }, skipTests: { java: false },
-    imageTags: { image: 'unused' }, autoDeploy,
+    imageTag: 'unused', autoDeploy,
   })
   assert.deepEqual(params, { revisionOverrides: { git: '' }, skipTests: { java: false } })
 })
@@ -57,7 +57,7 @@ test('复用上次参数保留分支和发布目标，忽略历史 SHA、已换�
   assert.deepEqual(previous.autoDeploy, { appId: 'app', targets: [{ nodeId: image.id, serviceKey: 'backend' }] })
   assert.deepEqual(previous.draft, {
     revisionOverrides: { git: 'feature/login' }, mavenProfiles: { java: 'ci' }, skipTests: { java: false },
-    imageTags: { image: 'v1' },
+    imageTag: 'v1',
   })
   const changed = previousParameters([
     { ...git, config: { repo: 'other' } },
@@ -75,19 +75,19 @@ test('旧运行可从快照恢复分支和固定 Tag，运行序号等动态 Tag
     canvasJson: JSON.stringify({ nodes: [fixed, { ...git, config: { ...git.config, revision: 'staging' } }] }),
   })
   assert.deepEqual(draft.revisionOverrides, { git: 'staging' })
-  assert.deepEqual(draft.imageTags, { image: 'stable' })
-  assert.deepEqual(previousParameters(nodes, { ...lastRun, parametersJson: null }).draft.imageTags, {})
+  assert.equal(draft.imageTag, 'stable')
+  assert.equal(previousParameters(nodes, { ...lastRun, parametersJson: null }).draft.imageTag, '')
 })
 
 test('Profile 可用逗号分隔，不接受空值片段、命令或无效 Tag', () => {
   for (const profile of ['dev,prod', 'ci.test_1', 'one-two']) {
-    assert.equal(parameterError(java, { mavenProfiles: { java: profile } }), '')
+    assert.equal(profileError(java, { mavenProfiles: { java: profile } }), '')
   }
   for (const profile of ['prod -DskipTests', 'a,,b', 'x'.repeat(129)]) {
-    assert.ok(parameterError(java, { mavenProfiles: { java: profile } }))
+    assert.ok(profileError(java, { mavenProfiles: { java: profile } }))
   }
   for (const tag of ['.invalid', 'feature/login', 'a'.repeat(129)]) {
-    assert.ok(parameterError(image, { imageTags: { image: tag } }))
+    assert.ok(imageTagError(tag))
   }
 })
 
@@ -108,7 +108,7 @@ test('构建结束后继续跟踪等待或执行中的部署', () => {
 })
 
 test('画布摘要展示本次运行的值，原始配置保持不变', () => {
-  const { draft } = previousParameters(nodes, lastRun)
+  const draft = buildParameters(nodes, previousParameters(nodes, lastRun).draft)
   assert.equal(runSummary(git, draft), 'feature/login · https://git.example.com/project')
   assert.equal(runSummary(java, draft), 'Profile ci · 执行测试')
   assert.equal(runSummary(image, draft), 'v1 · backend')
@@ -119,6 +119,36 @@ test('画布摘要展示本次运行的值，原始配置保持不变', () => {
 
 const connections = [{ id: 'reg', name: 'reg', endpoint: 'https://harbor.example', project: 'proj' }]
 const worker = { ...image, id: 'worker', config: { ...image.config, imageName: 'worker' } }
+
+test('共用 Tag 只传给本次构建的镜像，恢复节点后共享同一个值，清空后沿用各自配置', () => {
+  const draft = { imageTag: '  v1.8.2  ' }
+  assert.equal(imageTagError(draft.imageTag), '')
+  assert.equal(imageTagError(' '), '')
+  assert.equal(imageTagError('a'.repeat(128)), '')
+  assert.deepEqual(buildParameters([git, java], draft), {})
+  assert.deepEqual(buildParameters(nodes, draft), { imageTags: { image: 'v1.8.2' } })
+  const all = buildParameters([...nodes, worker], draft)
+  assert.deepEqual(all, { imageTags: { image: 'v1.8.2', worker: 'v1.8.2' } })
+  assert.equal(runSummary(worker, all), 'v1.8.2 · worker')
+  assert.deepEqual(buildParameters([...nodes, worker], { imageTag: '' }), {})
+})
+
+test('复用历史时不把不同或部分镜像的 Tag 套用到所有节点', () => {
+  const images = [image, worker]
+  const run = (imageTags: Record<string, string>) => ({
+    ...lastRun, canvasJson: JSON.stringify({ nodes: images }), parametersJson: JSON.stringify({ imageTags }),
+  })
+  const same = run({ image: 'v1', worker: 'v1' })
+  assert.equal(previousParameters(images, same).draft.imageTag, 'v1')
+  const mixed = run({ image: 'v1', worker: 'v2' })
+  assert.equal(previousParameters([worker], mixed).draft.imageTag, 'v2')
+  for (const previous of [mixed, run({ image: 'v1' }), lastRun, { ...same, maskedNodesJson: '["worker"]' }]) {
+    const { draft, tagNotRestored } = previousParameters(images, previous)
+    assert.equal(tagNotRestored, true)
+    assert.equal(draft.imageTag, '')
+    assert.deepEqual(buildParameters(images, draft), {})
+  }
+})
 const backend = { nodeId: image.id, serviceKey: 'api' }
 const job = { nodeId: image.id, serviceKey: 'job' }
 const cron = { nodeId: worker.id, serviceKey: 'cron' }
@@ -166,7 +196,7 @@ test('同仓库还有运行节点时保留服务，全选和镜像 Tag 仅使用
   const rows = deploymentRows([service('api', 'backend'), service('cron', 'worker')], [alternate], connections, [image, worker])
   assert.deepEqual(rows.map(row => row.serviceKey), ['api'])
   assert.deepEqual(selectAllServices(rows, new Map([['api', image.id]])), [{ serviceKey: 'api', nodeId: alternate.id }])
-  assert.deepEqual(buildParameters([alternate], { imageTags: { image: 'old', worker: 'old', alternate: 'new' } }),
+  assert.deepEqual(buildParameters([alternate], { imageTag: 'new' }),
     { imageTags: { alternate: 'new' } })
 })
 

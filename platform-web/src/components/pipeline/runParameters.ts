@@ -24,7 +24,7 @@ export function imageRepo(node: PipelineCanvasNode, connections: PipelineConnect
 }
 
 export function imageTagHint(node: PipelineCanvasNode) {
-  switch (node.config.tagSource) {
+  switch (node.config?.tagSource) {
     case 'fixed': return node.config.fixedTag || 'latest'
     case 'time': return '时间戳'
     case 'run-id': return '本次运行序号'
@@ -136,7 +136,10 @@ export function runSummary(node: PipelineCanvasNode, params: PipelineRunParamete
   }
 }
 
-export function parameterError(node: PipelineCanvasNode, draft: PipelineRunParameters) {
+/** 运行弹窗只有一个镜像 Tag。提交时再按实际参与构建的节点展开。 */
+type RunDraft = Omit<PipelineRunParameters, 'imageTags'> & { imageTag?: string }
+
+export function profileError(node: PipelineCanvasNode, draft: RunDraft) {
   if (node.type === 'java' && javaOptions(node).profile) {
     const profile = draft.mavenProfiles?.[node.id]?.trim() || node.config.mavenProfile?.trim()
     if (!profile && javaOptions(node).profileRequired) return '请填写 Maven Profile'
@@ -144,8 +147,12 @@ export function parameterError(node: PipelineCanvasNode, draft: PipelineRunParam
       return 'Profile 以字母、数字或下划线开头，可含点和短横线，多个用英文逗号分隔，最多 128 个字符'
     }
   }
-  const tag = draft.imageTags?.[node.id]?.trim()
-  if (node.type === 'image' && tag && !/^[\w][\w.-]{0,127}$/.test(tag)) {
+  return ''
+}
+
+export function imageTagError(value: string) {
+  const tag = value.trim()
+  if (tag && !/^[\w][\w.-]{0,127}$/.test(tag)) {
     return 'Tag 以字母、数字或下划线开头，可含点和短横线，最多 128 个字符'
   }
   return ''
@@ -156,13 +163,14 @@ export function emptyParameters() {
     revisionOverrides: {} as Record<string, string>,
     mavenProfiles: {} as Record<string, string>,
     skipTests: {} as Record<string, boolean>,
-    imageTags: {} as Record<string, string>,
+    imageTag: '',
   }
 }
 
 /** 只发送本次参与运行的节点，空白 Profile/Tag 恢复继承，false 和空分支都有独立语义。 */
-export function buildParameters(nodes: PipelineCanvasNode[], draft: PipelineRunParameters): PipelineRunParameters {
+export function buildParameters(nodes: PipelineCanvasNode[], draft: RunDraft): PipelineRunParameters {
   const params: PipelineRunParameters = {}
+  const tag = draft.imageTag?.trim()
   for (const node of nodes) {
     const id = node.id
     const revision = draft.revisionOverrides?.[id]
@@ -176,10 +184,7 @@ export function buildParameters(nodes: PipelineCanvasNode[], draft: PipelineRunP
       if (options.profile && profile) (params.mavenProfiles ??= {})[id] = profile
       if (options.tests && skip != null) (params.skipTests ??= {})[id] = skip
     }
-    if (node.type === 'image') {
-      const tag = draft.imageTags?.[id]?.trim()
-      if (tag) (params.imageTags ??= {})[id] = tag
-    }
+    if (node.type === 'image' && tag) (params.imageTags ??= {})[id] = tag
   }
   const deploy = activeDeployment(draft.autoDeploy, new Set(nodes.filter(n => n.type === 'image').map(n => n.id)))
   if (deploy) params.autoDeploy = deploy
@@ -205,6 +210,7 @@ export function previousParameters(nodes: PipelineCanvasNode[], run: PipelineRun
   const masked = new Set<string>(JSON.parse(run.maskedNodesJson || '[]'))
   const draft = emptyParameters()
   const imageIds = new Set<string>()
+  const tags = new Set<string>()
   for (const node of nodes) {
     const id = node.id
     const old = canvas.nodes?.find(n => n.id === id && n.type === node.type)
@@ -222,15 +228,19 @@ export function previousParameters(nodes: PipelineCanvasNode[], run: PipelineRun
     }
     if (node.type === 'image' && old.config?.imageName && old.config.imageName === node.config.imageName
         && old.config.registryConnectionId === node.config.registryConnectionId) {
-      const tag = last.imageTags?.[id] || (old.config.tagSource === 'fixed' && (old.config.fixedTag || 'latest'))
-      if (tag) draft.imageTags[id] = tag
+      const tag = last.imageTags?.[id]?.trim() || (old.config.tagSource === 'fixed' ? imageTagHint(old) : '')
+      tags.add(tag)
       imageIds.add(id)
     }
   }
+  // 旧运行可逐个指定 Tag。仅在所有当前镜像均匹配且取值一致时复用，避免覆盖新仓库的配置。
+  const [tag] = tags
+  const tagNotRestored = tags.size > 1 || (Boolean(tag) && imageIds.size !== nodes.filter(n => n.type === 'image').length)
+  if (tag && !tagNotRestored) draft.imageTag = tag
   // 历史补充说明属于当次发布，复用时仅恢复应用与目标服务。
   const previous = activeDeployment(last.autoDeploy, imageIds)
   const autoDeploy = previous && { appId: previous.appId, targets: previous.targets }
-  return { draft, autoDeploy }
+  return { draft, autoDeploy, tagNotRestored }
 }
 
 export function previewPins(nodes: PipelineCanvasNode[], sources: PipelineSourceRef[], params: PipelineRunParameters) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { Connection, Refresh } from '@element-plus/icons-vue'
 import { pipelineApi } from '@/api'
 import type { PipelineCanvasNode, PipelineRemoteRefs } from '@/types'
 
@@ -58,7 +58,9 @@ async function load(refresh = false) {
     <el-select-v2 filterable :model-value="revision || head" :options="options" :loading="loading"
                   :aria-label="(node.name || node.id) + ' 分支或标签'" placeholder="搜索分支或标签"
                   @visible-change="(open: boolean) => open && load()"
-                  @update:model-value="(value: string) => emit('update:modelValue', value === head ? '' : value)" />
+                  @update:model-value="(value: string) => emit('update:modelValue', value === head ? '' : value)">
+      <template #prefix><el-icon><Connection /></el-icon></template>
+    </el-select-v2>
     <el-button :icon="Refresh" :loading="loading" :type="failed ? 'warning' : 'default'"
                :title="failed ? '分支加载失败，点击重试' : '刷新分支、标签与提交'"
                aria-label="刷新分支、标签与提交" @click="load(true)" />
@@ -66,6 +68,7 @@ async function load(refresh = false) {
 </template>
 
 <style scoped>
-.revision { display: flex; align-items: center; gap: 6px; width: min(100%, 350px); }
-.revision .el-button { padding-inline: 9px; }
+.revision { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.revision .el-select-v2 { flex: 1; min-width: 0; }
+.revision .el-button { flex: none; width: var(--el-component-size); height: var(--el-component-size); padding: 0; }
 </style>

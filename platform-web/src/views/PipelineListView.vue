@@ -371,7 +371,7 @@ usePaletteAction({
       :tenant-id="tenantId"
       :nodes="runCanvas.nodes"
       :edges="runCanvas.edges"
-      :title="`触发运行 · ${runTarget.name}`"
+      :pipeline-name="runTarget.name"
       @started="toRuns(runTarget)"
     />
   </div>

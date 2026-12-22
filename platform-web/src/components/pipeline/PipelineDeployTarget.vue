@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Box, Grid } from '@element-plus/icons-vue'
 import { applicationApi, appServiceApi } from '@/api'
 import type {
   ApplicationView, AppOverview, PipelineCanvasNode, PipelineConnection,
   PipelineDeployTarget, PipelineServiceTarget,
 } from '@/types'
-import { defaultDeployment, deploymentRows, imageRepo, selectAllServices } from './runParameters'
+import { defaultDeployment, deploymentRows, imageRepo, imageTagHint, selectAllServices } from './runParameters'
 
 const props = defineProps<{
   nodes: PipelineCanvasNode[]
@@ -15,6 +16,7 @@ const props = defineProps<{
   namespace?: string
   connections: PipelineConnection[]
   modelValue: PipelineDeployTarget
+  imageTag?: string
   editing?: boolean
 }>()
 const emit = defineEmits<{
@@ -48,6 +50,14 @@ function chooseApp(appId: string) {
 }
 
 type Row = ReturnType<typeof deploymentRows>[number]
+function tagPreview(row: Row) {
+  if (row.reason) return ''
+  if (props.imageTag) return ':' + props.imageTag
+  const source = row.candidates.find(node => node.id === (selected.value.get(row.serviceKey) || row.singleSource))
+  if (!source) return ''
+  return (source.config.tagSource === 'fixed' ? ':' : ' · ') + imageTagHint(source)
+}
+
 function chooseService(row: Row, checked: boolean, nodeId?: string) {
   const remaining = props.modelValue.targets.filter(t => t.serviceKey !== row.serviceKey)
   if (checked) remaining.push({
@@ -130,14 +140,19 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
 </script>
 
 <template>
-  <div class="deploy-target">
+  <div class="deploy-target" :class="{ 'run-target': !editing }">
     <div class="app-picker">
+      <span v-if="!editing" class="app-label">目标应用</span>
       <el-select :model-value="modelValue.appId" filterable clearable placeholder="选择应用" aria-label="目标应用"
                  :loading="loadingApps" :disabled="!clusterId || !namespace"
                  no-data-text="同一命名空间内没有已发布的应用" @change="chooseApp">
+        <template v-if="!editing" #prefix><el-icon><Grid /></el-icon></template>
         <el-option v-for="app in apps" :key="app.id" :value="app.id" :label="app.displayName || app.name" />
       </el-select>
-      <span v-if="!editing" class="note">{{ namespace }}<template v-if="overview"> · 已选 {{ selected.size }} / {{ rows.length }} 个服务</template></span>
+      <template v-if="!editing">
+        <span v-if="namespace" class="namespace">命名空间 <b>{{ namespace }}</b></span>
+        <span v-if="overview" class="selection-count">已选 <b>{{ selected.size }} / {{ rows.length }}</b> 个服务</span>
+      </template>
     </div>
 
     <template v-if="editing && nodes[0]">
@@ -157,17 +172,18 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
       <div v-if="!rows.length" class="note">{{ overview.services.length ? '该应用对应的镜像节点已全部屏蔽' : '应用下没有服务' }}</div>
       <div v-else class="service-list">
         <div class="service-row service-head">
-          <el-checkbox :model-value="allChecked" :indeterminate="selected.size > 0 && !allChecked"
+          <el-checkbox aria-label="全选可部署服务" title="全选可部署服务"
+                       :model-value="allChecked" :indeterminate="selected.size > 0 && !allChecked"
                        :disabled="!available.length && !selected.size" @change="toggleAll(Boolean($event))">
-            全选可部署服务
+            服务名称
           </el-checkbox>
           <span>镜像节点</span>
+          <span>部署镜像</span>
         </div>
         <div v-for="row in rows" :key="row.serviceKey" class="service-row">
           <div class="service-name">
-            <el-checkbox :model-value="selected.has(row.serviceKey)" :disabled="!!row.reason"
+            <el-checkbox :model-value="selected.has(row.serviceKey)" :disabled="!!row.reason" :title="row.serviceKey"
                          @change="chooseService(row, Boolean($event))">{{ row.serviceKey }}</el-checkbox>
-            <div v-if="row.repo" class="note repo" :title="row.repo">{{ row.repo }}</div>
           </div>
           <span v-if="row.reason" class="note">{{ row.reason }}</span>
           <el-select v-else-if="row.candidates.length > 1" size="small" :aria-label="row.serviceKey + ' 镜像来源'"
@@ -175,7 +191,10 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
                      @change="(id: string) => chooseService(row, true, id)">
             <el-option v-for="n in row.candidates" :key="n.id" :value="n.id" :label="n.name ? n.name + ' · ' + n.id : n.id" />
           </el-select>
-          <span v-else-if="row.candidates[0]" :title="row.candidates[0].id">{{ row.candidates[0].name || row.candidates[0].id }}</span>
+          <span v-else-if="row.candidates[0]" class="image-node" :title="row.candidates[0].id">
+            <el-icon><Box /></el-icon>{{ row.candidates[0].name || row.candidates[0].id }}
+          </span>
+          <div class="repo">{{ row.repo || '—' }}<code>{{ tagPreview(row) }}</code></div>
         </div>
       </div>
     </template>
@@ -194,23 +213,44 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
 .app-picker .el-select { width: min(100%, 340px); }
 .note, .option-note { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
 .error { color: var(--danger); }
-.service-list { min-width: 0; }
+.run-target { grid-template-columns: minmax(0, 1fr); gap: 15px; }
+.run-target .app-picker .el-select { width: min(100%, 355px); }
+.run-target .note { color: var(--run-muted); }
+.run-target .error { color: var(--danger); }
+.app-label { flex: 0 0 64px; font-size: 14px; }
+.namespace { color: var(--run-muted); overflow-wrap: anywhere; }
+.namespace b { margin-left: 6px; font-weight: 500; color: var(--text-2); }
+.selection-count { margin-left: auto; white-space: nowrap; }
+.selection-count b, .repo code { color: var(--info); }
+.service-list {
+  min-width: 0;
+  border: 1px solid var(--run-line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
 .service-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 2.15fr);
   align-items: center;
   gap: 4px 16px;
-  padding: 6px 0;
-  border-top: 1px solid var(--border);
+  min-height: 42px;
+  padding: 6px 15px;
   overflow-wrap: anywhere;
 }
-.service-head { padding: 3px 0; }
-.service-name .el-checkbox { height: 22px; max-width: 100%; }
-.service-name :deep(.el-checkbox__label) { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
-.repo { padding-left: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 560px) {
+.service-row + .service-row { border-top: 1px solid var(--run-line); }
+.service-head { min-height: 38px; background: color-mix(in srgb, var(--panel) 90%, var(--info)); }
+.service-row .el-checkbox { height: auto; max-width: 100%; }
+.service-row :deep(.el-checkbox__label) { font-size: 13px; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.service-name :deep(.el-checkbox:not(.is-disabled) .el-checkbox__label) { font-weight: 600; color: var(--text-1); }
+.image-node { display: flex; align-items: center; gap: 7px; color: var(--text-1); }
+.image-node .el-icon { color: var(--text-2); flex: none; font-size: 15px; }
+.repo code { font: 600 13px ui-monospace, Consolas, monospace; }
+@media (max-width: 740px) {
+  .run-target .app-picker .el-select { flex: 1 1 calc(100% - 78px); min-width: 0; }
+  .namespace { max-width: 100%; }
   .service-row { grid-template-columns: minmax(0, 1fr); }
   .service-head > span { display: none; }
-  .service-row:not(.service-head) > :last-child { margin-left: 22px; max-width: calc(100% - 22px); }
+  .service-row:not(.service-head) > :not(.service-name) { margin-left: 22px; max-width: calc(100% - 22px); }
 }
 </style>

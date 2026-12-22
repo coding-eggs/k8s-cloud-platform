@@ -234,7 +234,7 @@ async function removeRun(r: PipelineRun): Promise<void> {
       :tenant-id="effectiveTenantId"
       :nodes="runCanvas.nodes"
       :edges="runCanvas.edges"
-      :title="`触发运行 · ${pipeline.name}`"
+      :pipeline-name="pipeline.name"
       @started="started"
     />
   </div>

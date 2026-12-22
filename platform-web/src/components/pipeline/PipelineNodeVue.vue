@@ -25,6 +25,8 @@ const props = defineProps<{
     name?: string
     config?: Record<string, string>
     runSummary?: string
+    /** 触发弹窗只显示一行摘要，避免屏蔽节点后卡片变高。 */
+    runCaption?: string
     /** 收尾执行（Tekton 的 finally）：不参与顺序，画布上得看得出来 */
     finallyTask?: boolean
     /** 正在看它的日志（运行详情里点节点看日志）—— 卡片描边亮起来，别让人猜日志区换成了谁 */
@@ -90,7 +92,7 @@ const statusText = computed(() => (props.data.status ? STATUS_TEXT[props.data.st
   <div
     class="pnode"
     :class="[`accent-${accent}`, statusClass, { selected: data.selected === true }]"
-    :title="id"
+    :title="data.runCaption && data.retryHint ? id + ' · ' + data.retryHint : id"
   >
     <Handle type="target" :position="Position.Left" class="pnode-port" />
 
@@ -100,12 +102,15 @@ const statusText = computed(() => (props.data.status ? STATUS_TEXT[props.data.st
 
     <div class="pnode-body">
       <div class="pnode-title">{{ title }}</div>
-      <div class="pnode-type">{{ typeLabel }}</div>
-      <div v-if="summary" class="pnode-summary" :title="summary">{{ summary }}</div>
-      <!-- 这次实际构建的 commit（触发时解析并落库）—— 「跑的是哪份代码」不用翻日志 -->
-      <div v-if="data.sourceHint" class="pnode-source" :title="data.sourceHintTitle">{{ data.sourceHint }}</div>
-      <!-- 不能重试的原因：没有按钮时总得说清为什么（spec §8） -->
-      <div v-if="data.retryHint" class="pnode-hint" :title="data.retryHint">{{ data.retryHint }}</div>
+      <div v-if="data.runCaption" class="pnode-type" :title="data.runSummary || data.runCaption">{{ data.runCaption }}</div>
+      <template v-else>
+        <div class="pnode-type">{{ typeLabel }}</div>
+        <div v-if="summary" class="pnode-summary" :title="summary">{{ summary }}</div>
+        <!-- 这次实际构建的 commit（触发时解析并落库）—— 「跑的是哪份代码」不用翻日志 -->
+        <div v-if="data.sourceHint" class="pnode-source" :title="data.sourceHintTitle">{{ data.sourceHint }}</div>
+        <!-- 不能重试的原因：没有按钮时总得说清为什么（spec §8） -->
+        <div v-if="data.retryHint" class="pnode-hint" :title="data.retryHint">{{ data.retryHint }}</div>
+      </template>
     </div>
 
     <div v-if="statusText" class="pnode-status">{{ statusText }}</div>
