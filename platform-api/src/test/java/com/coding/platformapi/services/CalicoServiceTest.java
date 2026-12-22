@@ -1,10 +1,14 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.CalicoPolicyKind;
+import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
 import com.coding.common.models.k8s.dto.IpoolDTO;
 import com.coding.common.models.k8s.dto.PoolIpamSummaryDTO;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sCalicoClient;
+import com.coding.platformapi.models.ComponentFlagDTO;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -12,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +38,51 @@ import static org.mockito.Mockito.when;
 class CalicoServiceTest {
 
     private final K8sCalicoClient k8s = mock(K8sCalicoClient.class);
-    private final CalicoService svc = new CalicoService(k8s, inMemoryCache());
+    private final ClusterCapabilityService capabilities = mock(ClusterCapabilityService.class);
+    private final CalicoService svc = new CalicoService(k8s, inMemoryCache(), mock(ComponentFeatureGuard.class), capabilities);
+
+    @BeforeEach
+    void calicoApis() {
+        when(capabilities.groups("c1")).thenReturn(Map.of(
+                "projectcalico.org", List.of("v3"), "crd.projectcalico.org", List.of("v1")));
+    }
+
+    @Test
+    void legacyCalicoApiSupportsPolicyButCannotProvidePoolsOrIpamAlone() {
+        when(capabilities.groups("c1")).thenReturn(Map.of("crd.projectcalico.org", List.of("v1")));
+        var pool = new IpoolDTO();
+        pool.setClusterId("c1");
+        assertThatThrownBy(() -> svc.createIppool(pool)).hasMessageContaining("projectcalico.org/v3");
+        assertThatThrownBy(() -> svc.ipamSummary("c1", "pool")).hasMessageContaining("projectcalico.org/v3");
+        var policy = new CalicoPolicyResourceDTO();
+        policy.setClusterId("c1");
+        var type = CalicoPolicyKind.GLOBAL_NETWORK_POLICY;
+        svc.createPolicy(type, policy);
+        verify(k8s).createPolicy(type, policy);
+    }
+
+    @Test
+    void missingCalicoBlocksWritesAndCachedIpamButPermitsRelease() {
+        var components = mock(ClusterComponentService.class);
+        var guard = new ComponentFeatureGuard(components);
+        var guarded = new CalicoService(k8s, inMemoryCache(), guard, capabilities);
+        var pool = new IpoolDTO();
+        pool.setClusterId("c1");
+        when(components.flags("c1")).thenReturn(Map.of("ipam", new ComponentFlagDTO(true, null, List.of())));
+        when(k8s.ipamIsFree("c1", "10.0.0.8")).thenReturn(true);
+        assertThat(guarded.ipamIsFree("c1", "10.0.0.8")).isTrue();
+
+        var missing = new ComponentFlagDTO(false, "缺少 Calico", List.of("Calico"));
+        when(components.flags("c1")).thenReturn(Map.of("network", missing, "ipam", missing));
+        assertThatThrownBy(() -> guarded.createIppool(pool)).hasMessageContaining("Calico");
+        assertThatThrownBy(() -> guarded.updateIppool(pool)).hasMessageContaining("Calico");
+        assertThatThrownBy(() -> guarded.ipamIsFree("c1", "10.0.0.8")).hasMessageContaining("Calico");
+        verify(k8s, never()).createIppool(any());
+        verify(k8s, never()).updateIppool(any());
+
+        guarded.deleteIpreervation("c1", "old");
+        verify(k8s).deleteIpreervation("c1", "old");
+    }
 
     /** 真 {@link RedisJsonCache} + 内存假 Redis（get/set 落在一个 map 上）：既保留
      *  "命中缓存就不再打 k8s" 的断言（见 {@code ipamSummary_caches_success}），又不依赖真 Redis。
@@ -112,6 +161,7 @@ class CalicoServiceTest {
     @Test
     void createIppool_passthrough_to_client() {
         IpoolDTO dto = new IpoolDTO();
+        dto.setClusterId("c1");
         dto.setName("p");
         when(k8s.createIppool(dto)).thenReturn(dto);
         assertThat(svc.createIppool(dto).getName()).isEqualTo("p");

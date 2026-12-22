@@ -185,7 +185,7 @@ public class PipelineController {
      * 于是「构建并推送镜像」这个节点在界面上根本配不出来。
      */
     @PostMapping("/registry-connections")
-    @Operation(summary = "可在流水线里使用的镜像仓库连接（窄投影：只回 id/name/endpoint）")
+    @Operation(summary = "可在流水线里使用的镜像仓库连接（含项目名及受管仓库的不可用原因）")
     public ResponseData<List<CredentialService.ConnectionView>> registryConnections() {
         return new ResponseData<>(credentialService.pipelineUsableRegistryConnections(auth.hatTenantId()));
     }

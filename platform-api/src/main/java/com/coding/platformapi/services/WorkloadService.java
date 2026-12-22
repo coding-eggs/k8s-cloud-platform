@@ -89,6 +89,7 @@ public class WorkloadService {
     private final GatewayService gatewayService;
     /** 依赖组件的开关（ambient / OTel）只在「从关到开」时过这道门禁，关闭与无关编辑放行 */
     private final ComponentFeatureGuard featureGuard;
+    private final StorageClassService storageClasses;
 
     // ==================== 列表页行内动作（改镜像 / 历史版本 / 回滚）====================
     //
@@ -241,6 +242,13 @@ public class WorkloadService {
     public WorkloadDTO create(WorkloadDTO dto) {
         validator.validate(dto);
         requireComponentsForTemplate(dto, null);
+        // 只有新建的卷模板需要供应新卷。已有 PVC 挂载和编辑其他字段不受此检查影响。
+        if (dto.getVolumeClaimTemplates() != null && !dto.getVolumeClaimTemplates().isEmpty()) {
+            var classes = storageClasses.provisioners(dto.getClusterId());
+            for (var claim : dto.getVolumeClaimTemplates()) {
+                StorageClassService.requireClass(classes, claim.getStorageClassName(), "创建工作负载卷模板");
+            }
+        }
         ensureRegistryPullSecret(dto.getPodTemplate());
         return k8s.create(dto);
     }
@@ -250,7 +258,7 @@ public class WorkloadService {
         if (dto.getPodTemplate() == null) graftExistingSpec(dto); // 仅伸缩快捷（无 Pod 模板）：先取现有规格，否则校验会以「缺少 Pod 模板」拒绝
         validator.validate(dto);
         // 只有新规格里出现了依赖组件的开关才去读线上现值比对 —— 绝大多数编辑不多打一次集群
-        if (templateOpensAnything(dto.getPodTemplate())) {
+        if (templateOpensAnything(dto)) {
             requireComponentsForTemplate(dto, k8s.get(dto));
         }
         ensureRegistryPullSecret(dto.getPodTemplate());
@@ -267,7 +275,10 @@ public class WorkloadService {
     private void requireComponentsForTemplate(WorkloadDTO next, WorkloadDTO existing) {
         PodTemplateDTO nt = next.getPodTemplate();
         PodTemplateDTO ot = existing == null ? null : existing.getPodTemplate();
-        Map<String, String> nl = nt == null ? null : nt.getLabels();
+        if (nt != null && CalicoService.addsValues(nt.getStaticIps(), ot == null ? null : ot.getStaticIps())) {
+            featureGuard.require(next.getClusterId(), "network", "为工作负载指定 Calico 固定 IP");
+        }
+        Map<String, String> nl = templateLabels(next);
         Map<String, String> ol = ot == null ? null : ot.getLabels();
         if (ComponentFeatureGuard.opensAmbient(labelOf(nl, LABEL_DATAPLANE_MODE), labelOf(ol, LABEL_DATAPLANE_MODE),
                 labelOf(nl, LABEL_USE_WAYPOINT), labelOf(ol, LABEL_USE_WAYPOINT))) {
@@ -275,45 +286,54 @@ public class WorkloadService {
         }
         Map<String, Object> na = nt == null ? null : nt.getAnnotations();
         Map<String, Object> oa = ot == null ? null : ot.getAnnotations();
-        if (otelTracingOn(na) && !otelTracingOn(oa)) {
-            featureGuard.require(next.getClusterId(), ComponentFeatureGuard.OTEL_COLLECTION, "开启链路追踪");
-        }
-        if (otelLogsOn(na) && !otelLogsOn(oa)) {
-            featureGuard.require(next.getClusterId(), ComponentFeatureGuard.OTEL_LOGS, "开启日志采集");
-        }
+        requireOtel(next.getClusterId(), otelUsage(oa), otelUsage(na));
+    }
+
+    // WorkloadConverter.buildTemplate 先复制工作负载标签，再以 Pod 模板同名标签覆盖。
+    private static Map<String, String> templateLabels(WorkloadDTO dto) {
+        Map<String, String> labels = new LinkedHashMap<>();
+        if (dto.getLabels() != null) labels.putAll(dto.getLabels());
+        PodTemplateDTO pt = dto.getPodTemplate();
+        if (pt != null && pt.getLabels() != null) labels.putAll(pt.getLabels());
+        return labels;
     }
 
     /** 新规格里有没有任何「依赖组件的开关」处于开启值（没有就不必读线上现值比对） */
-    private static boolean templateOpensAnything(PodTemplateDTO pt) {
+    private static boolean templateOpensAnything(WorkloadDTO dto) {
+        PodTemplateDTO pt = dto.getPodTemplate();
         if (pt == null) return false;
-        Map<String, String> l = pt.getLabels();
+        Map<String, String> l = templateLabels(dto);
         return ComponentFeatureGuard.opensAmbient(labelOf(l, LABEL_DATAPLANE_MODE), null, labelOf(l, LABEL_USE_WAYPOINT), null)
-                || otelTracingOn(pt.getAnnotations()) || otelLogsOn(pt.getAnnotations());
+                || CalicoService.addsValues(pt.getStaticIps(), null)
+                || !OtelInjection.Usage.OFF.equals(otelUsage(pt.getAnnotations()));
     }
 
     private static String labelOf(Map<String, String> labels, String key) {
         return labels == null ? null : labels.get(key);
     }
 
-    /**
-     * 追踪开着 = 有任一语言的注入注解（按前缀认，YAML 里写 nodejs/go 等也算）且不是"只日志"那份 Instrumentation。
-     * 值为 {@code false} 是 operator 认的"显式不注入"。
-     */
-    static boolean otelTracingOn(Map<String, Object> annotations) {
-        if (annotations == null) return false;
-        return annotations.entrySet().stream().anyMatch(e -> e.getKey().startsWith(OTEL_INJECT_PREFIX)
-                && injectEnabled(e.getValue())
-                && !String.valueOf(e.getValue()).trim().endsWith("/platform-instrumentation-logs"));
+    /** 任意语言注解均可能触发注入；Instrumentation 可以是本命名空间的名字或 namespace/name。 */
+    private static OtelInjection.Usage otelUsage(Map<String, ?> annotations) {
+        if (annotations == null) return OtelInjection.Usage.OFF;
+        boolean tracing = false, appLogs = false;
+        for (var entry : annotations.entrySet()) {
+            if (!entry.getKey().startsWith(OTEL_INJECT_PREFIX) || !injectEnabled(entry.getValue())) continue;
+            String ref = String.valueOf(entry.getValue()).trim();
+            String name = ref.substring(ref.lastIndexOf('/') + 1);
+            boolean logsOnly = "platform-instrumentation-logs".equals(name);
+            tracing |= !logsOnly;
+            appLogs |= logsOnly || "platform-instrumentation-all".equals(name);
+        }
+        return new OtelInjection.Usage(tracing, appLogs, injectEnabled(annotations.get(OTEL_SIDECAR_ANNOTATION)));
     }
 
-    /** 日志开着 = agent 应用日志（-logs / -all 那份 Instrumentation）或文件日志 sidecar 注入 */
-    static boolean otelLogsOn(Map<String, Object> annotations) {
-        if (annotations == null) return false;
-        boolean agentLogs = annotations.entrySet().stream().anyMatch(e -> e.getKey().startsWith(OTEL_INJECT_PREFIX)
-                && injectEnabled(e.getValue())
-                && (String.valueOf(e.getValue()).trim().endsWith("/platform-instrumentation-logs")
-                || String.valueOf(e.getValue()).trim().endsWith("/platform-instrumentation-all")));
-        return agentLogs || injectEnabled(annotations.get(OTEL_SIDECAR_ANNOTATION));
+    private void requireOtel(String clusterId, OtelInjection.Usage before, OtelInjection.Usage after) {
+        if (after.startsCollection(before)) {
+            featureGuard.require(clusterId, ComponentFeatureGuard.OTEL_COLLECTION, "开启链路追踪或应用日志探针");
+        }
+        if (after.startsLogs(before)) {
+            featureGuard.require(clusterId, ComponentFeatureGuard.OTEL_LOGS, "开启日志采集");
+        }
     }
 
     private static boolean injectEnabled(Object value) {
@@ -424,6 +444,13 @@ public class WorkloadService {
         applyMeshLabel(labels, LABEL_DATAPLANE_MODE, req.getDataplaneMode());
         applyMeshLabel(labels, LABEL_USE_WAYPOINT, req.getUseWaypoint());
         existing.getPodTemplate().setLabels(labels.isEmpty() ? null : labels);
+        // 旧版编辑器将网格标签写在工作负载本身。清空 Pod 标签时避免再次继承旧值。
+        if (existing.getLabels() != null) {
+            var meta = new LinkedHashMap<>(existing.getLabels());
+            if (req.getDataplaneMode() != null) meta.remove(LABEL_DATAPLANE_MODE);
+            if (req.getUseWaypoint() != null) meta.remove(LABEL_USE_WAYPOINT);
+            existing.setLabels(meta);
+        }
         return k8s.update(existing);
     }
 
@@ -455,14 +482,9 @@ public class WorkloadService {
         if (existing.getPodTemplate() == null) {
             existing.setPodTemplate(new PodTemplateDTO());
         }
-        // 组件门禁：只拦「从关到开」—— 关闭、改采样率、切日志方式都放行（已开启的不追溯）
+        // 与整对象更新复用相同判据。调整采样率、关闭已有采集不要求组件可用。
         Map<String, Object> current = existing.getPodTemplate().getAnnotations();
-        if (req.isTracing() && !otelTracingOn(current)) {
-            featureGuard.require(req.getClusterId(), ComponentFeatureGuard.OTEL_COLLECTION, "开启链路追踪");
-        }
-        if (req.isLogs() && !otelLogsOn(current)) {
-            featureGuard.require(req.getClusterId(), ComponentFeatureGuard.OTEL_LOGS, "开启日志采集");
-        }
+        requireOtel(req.getClusterId(), otelUsage(current), otelUsage(plan.podAnnotations()));
         Map<String, Object> annotations = existing.getPodTemplate().getAnnotations() == null
                 ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(existing.getPodTemplate().getAnnotations());

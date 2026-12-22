@@ -70,6 +70,7 @@ async function refresh(): Promise<void> {
 const settingDefault = ref('')
 
 async function onToggleDefault(row: K8sStorageClass): Promise<void> {
+  if (!row.isDefault && row.unavailableReason) { ElMessage.warning(row.unavailableReason); return }
   if (row.isDefault !== true) {
     // 设为默认有副作用（会清掉当前默认的注解），二次确认；取消默认直接执行
     const other = list.value.find((s) => s.isDefault === true && s.name !== row.name)
@@ -208,9 +209,10 @@ const contextDesc = computed(() => {
               type="primary"
               size="small"
               :loading="settingDefault === row.name"
-              :disabled="!clusterReady || (settingDefault !== '' && settingDefault !== row.name)"
+              :disabled="!clusterReady || (!row.isDefault && !!row.unavailableReason) || (settingDefault !== '' && settingDefault !== row.name)"
               @click="onToggleDefault(row)"
             >{{ row.isDefault === true ? '取消默认' : '设为默认' }}</el-button>
+            <div v-if="row.unavailableReason" class="warn">{{ row.unavailableReason }}</div>
           </template>
         </el-table-column>
       </el-table>

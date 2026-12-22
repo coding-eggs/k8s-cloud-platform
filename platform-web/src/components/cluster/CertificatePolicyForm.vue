@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import type { CertificatePolicy, CertificateQuery, CertificateView } from '@/api/certificates'
 import { policyError, splitNames } from '@/utils/certificates'
 
-const props = defineProps<{ query: CertificateQuery; view: CertificateView; busy: boolean }>()
+const props = defineProps<{ query: CertificateQuery; view: CertificateView; busy: boolean; blocked: boolean }>()
 const emit = defineEmits<{ save: [CertificatePolicy] }>()
 const policy = props.view.policy
 const selected = ref(policy?.issuerName ? policy.issuerKind + '/' + policy.issuerName : '')
@@ -56,7 +56,7 @@ function save(enabled: boolean): void {
         <el-input-number v-model="duration" :min="2" :max="3650" :precision="0" />　天
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" :loading="busy" @click="save(true)">{{ policy?.enabled ? '保存策略' : '启用策略' }}</el-button>
+        <el-button type="primary" :loading="busy" :disabled="blocked" @click="save(true)">{{ policy?.enabled ? '保存策略' : '启用策略' }}</el-button>
         <el-button v-if="policy?.enabled" type="danger" plain @click="save(false)">撤销授权</el-button>
       </el-form-item>
     </el-form>

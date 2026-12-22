@@ -87,6 +87,7 @@ public class PipelineRunService {
     /** git 节点的源码解析（sha 预览 / 触发时落库）。 */
     private final SourcePreviewService sourcePreview;
     private final PipelineAutoDeployService deployment;
+    private final PipelineCapabilityService capability;
     /**
      * 只用来取「**调用者是谁**」—— 连接授权按它判（见 {@link #resolveConnections}）。
      * K8s 侧的身份仍然用 {@code ctx.tenantId()}，两者不能混。
@@ -101,8 +102,10 @@ public class PipelineRunService {
                               SourcePreviewService sourcePreview,
                               com.coding.common.security.AuthContext auth,
                               PipelineRunRecordWriter records,
-                              @org.springframework.context.annotation.Lazy PipelineAutoDeployService deployment) {
+                              @org.springframework.context.annotation.Lazy PipelineAutoDeployService deployment,
+                              PipelineCapabilityService capability) {
         this.deployment = deployment;
+        this.capability = capability;
         this.records = records;
         this.runMapper = runMapper;
         this.logMapper = logMapper;
@@ -146,6 +149,7 @@ public class PipelineRunService {
 
     public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
                       List<String> maskedNodeIds, Map<String, String> pinnedShas, PipelineRunParameters parameters) {
+        capability.requireRun(ctx.clusterId());
         String canvas = pipeline.getCanvasJson();
         Set<String> masked = PipelineCanvasMask.maskedClosure(canvas, maskedNodeIds);
         if (parameters != null) {
@@ -354,7 +358,7 @@ public class PipelineRunService {
     }
 
     /** 整条运行能不能重试；能 → null，不能 → 原因。 */
-    private static String retryBlockedReason(PlatformPipelineRun row) {
+    private String retryBlockedReason(PlatformPipelineRun row) {
         if ("RUNNING".equals(row.getStatus())) {
             return "这条运行还在跑，等它结束之后再重试";
         }
@@ -364,7 +368,7 @@ public class PipelineRunService {
         if (row.getWorkspacePvc() == null || row.getWorkspacePvc().isBlank()) {
             return "这条运行产生于工作区保留功能上线之前，没有可续跑的工作区；要重跑就整条重来";
         }
-        return null;
+        return capability.tektonUnavailableReason(row.getClusterId());
     }
 
     /** 有效状态 = 本运行自己的结果 ∪ 沿用集合（沿用的一定是 SUCCEEDED）。 */

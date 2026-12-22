@@ -5,6 +5,7 @@ import com.coding.platformapi.services.HarborRegistryService;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -33,6 +34,15 @@ class ImageRegistryServiceTest {
 
         assertThat(registry.host()).isEqualTo("10.0.0.9:4443");
         assertThat(registry.project()).isEqualTo("platform");
+    }
+
+    @Test
+    void unhealthyManagedRegistryRejectsExplicitSelectionAndDoesNotRewriteAutomaticSources() {
+        when(harbor.harborHost("c1")).thenReturn("harbor.test");
+        when(harbor.imageSourceIssue("harbor.test")).thenReturn("Harbor 运行异常");
+        var svc = service("", "platform", true);
+        assertThatThrownBy(() -> svc.requirePlatform("c1")).hasMessageContaining("Harbor 运行异常");
+        assertThat(svc.resolve("c1")).isEqualTo(ImageRegistry.OFFICIAL);
     }
 
     @Test

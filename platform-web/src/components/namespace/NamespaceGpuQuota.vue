@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { gpuMode as modes, gpuState as states } from '@/api/namespaceGpu'
-import { gpuLimitError } from '@/utils/gpuQuota'
+import { gpuAllocationReason, gpuLimitError } from '@/utils/gpuQuota'
 import { gpuQuotaApi, type GpuQuotaRow, type GpuQuotaView } from '@/api/gpuQuota'
 
 const props = defineProps<{ clusterId: string; namespace: string; embedded?: boolean }>()
@@ -41,6 +41,11 @@ type Change = { kind: 'limit'; specId: string; value: number } | { kind: 'revoke
 async function change(action: Change) {
   const current = view.value
   if (!current?.namespaceUid || busy.value) return
+  if (action.kind === 'limit') {
+    const row = current.rows.find(r => r.specId === action.specId)
+    const repair = row?.mode === 'CLASS_MISSING' && row.hard === action.value
+    if (!row || (!repair && (gpuAllocationReason(row) || gpuLimitError(action.value, row.allocatable)))) return
+  }
   const ticket = generation
   const version = { clusterId: props.clusterId, namespace: props.namespace, namespaceUid: current.namespaceUid, revision: current.revision }
   if (action.kind !== 'limit') {
@@ -96,7 +101,7 @@ defineExpose({ refresh: load })
         <p class="hint">每种规格的配额上限不能超过集群可分配总量。多个命名空间可共享同一批卡，设置配额不会预留显卡。</p>
         <p v-if="view.message">{{ view.message }}</p>
       </div>
-      <el-table :data="view.rows" row-key="specId" stripe size="small" empty-text="暂无可识别的整卡规格">
+      <el-table :data="view.rows" row-key="specId" stripe size="small" empty-text="未发现可分配的 GPU 整卡规格，请检查节点和 DRA 驱动是否已上报设备。">
         <el-table-column label="GPU 型号 / 单卡显存" min-width="230">
           <template #default="{ row }: { row: GpuQuotaRow }">
             <el-tooltip placement="top-start" :show-after="200" :trigger="['hover', 'focus']">
@@ -111,7 +116,10 @@ defineExpose({ refresh: load })
           </template>
         </el-table-column>
         <el-table-column label="规格状态" min-width="180">
-          <template #default="{ row }: { row: GpuQuotaRow }">{{ modes[row.mode] ?? row.mode }}</template>
+          <template #default="{ row }: { row: GpuQuotaRow }">
+            {{ modes[row.mode] ?? row.mode }}
+            <div v-if="row.mode === 'DRA' && gpuAllocationReason(row)" class="quota-warning">{{ gpuAllocationReason(row) }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="集群可分配（张）" min-width="125">
           <template #default="{ row }">{{ row.allocatable ?? '未知' }}</template>
@@ -144,7 +152,7 @@ defineExpose({ refresh: load })
                 :disabled="busy || !view.namespaceUid"
                 @click="change({ kind: 'limit', specId: row.specId, value: row.hard })">修复 DeviceClass</el-button>
               <el-button v-if="row.mode === 'DRA'" link type="primary"
-                :disabled="busy || !view.namespaceUid" @click="edit(row)">{{ row.hard == null ? '设置配额' : '编辑' }}</el-button>
+                :disabled="busy || !view.namespaceUid || !!gpuAllocationReason(row)" @click="edit(row)">{{ row.hard == null ? '设置配额' : '编辑' }}</el-button>
               <el-button v-if="row.hard > 0" link type="danger" :disabled="busy || !view.namespaceUid"
                 @click="change({ kind: 'revoke', specId: row.specId, label: specLabel(row) })">撤销配额</el-button>
               <span v-if="row.mode === 'UNAVAILABLE' && row.hard == null" class="hint">只读</span>

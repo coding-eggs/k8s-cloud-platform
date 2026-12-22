@@ -15,7 +15,7 @@ import PageHeader from '@/components/PageHeader.vue'
  * ⚠️ 数据源是「归档了没有」那条分界线（spec §4.3）：历史一律读库 ——
  * 集群里的 `PipelineRun` 与它的 Pod 在归档那一刻就被删了。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { pipelineApi } from '@/api'
@@ -23,6 +23,7 @@ import type { Pipeline, PipelineRun } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { usePipelineCapability } from '@/composables/usePipelineCapability'
 import { fmtDate } from '@/utils/format'
 import PipelineRunDialog from '@/components/pipeline/PipelineRunDialog.vue'
 import { deployLabels, deploymentActive } from '@/components/pipeline/runParameters'
@@ -45,6 +46,8 @@ const size = ref(20)
 const total = ref(0)
 
 const canRun = computed(() => perm.has(apiCodes.pipelineRun))
+const { available, reason, load: checkRun } = usePipelineCapability(
+  computed(() => canRun.value ? pipeline.value?.clusterId : null), undefined, effectiveTenantId)
 /** 删运行历史要的是**改流水线**那个码（后端 `/pipeline/run/delete` 用的就是它，与清缓存同一条理由） */
 const canManage = computed(() => perm.has(apiCodes.pipelineManage))
 
@@ -66,25 +69,48 @@ function duration(r: PipelineRun): string {
   return ms > 0 ? `${Math.round(ms / 1000)}s` : '—'
 }
 
+let generation = 0
 async function load(): Promise<void> {
-  if (!pipelineId.value) return
+  const request = ++generation
+  const id = pipelineId.value
+  if (!id) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
-    pipeline.value = await pipelineApi.get(pipelineId.value)
-    const res = await pipelineApi.runs(pipelineId.value, page.value, size.value)
+    const next = await pipelineApi.get(id)
+    if (request !== generation) return
+    pipeline.value = next
+    const res = await pipelineApi.runs(id, page.value, size.value)
+    if (request !== generation) return
     runs.value = res.items
     total.value = res.total
   } catch {
+    if (request !== generation) return
+    pipeline.value = null
     runs.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (request === generation) loading.value = false
   }
 }
 
+const runDialogOpen = ref(false)
+let initialized = false
 onMounted(async () => {
   await ensure()
+  initialized = true
   await load()
+})
+watch([pipelineId, effectiveTenantId], () => {
+  if (!initialized) return
+  runDialogOpen.value = false
+  pipeline.value = null
+  runs.value = []
+  total.value = 0
+  page.value = 1
+  void load()
 })
 
 /** 点运行名 → 详情页。**带上流水线 id**：详情页的「← 运行历史」要靠它回到这里 */
@@ -93,7 +119,6 @@ function openRun(r: PipelineRun): void {
 }
 
 /** 触发对话框：取消勾选 = 本次屏蔽该节点及其下游 */
-const runDialogOpen = ref(false)
 const runCanvas = computed(() => {
   try {
     return JSON.parse(pipeline.value?.canvasJson ?? '{"nodes":[],"edges":[]}')
@@ -103,6 +128,7 @@ const runCanvas = computed(() => {
 })
 
 function openRunDialog(): void {
+  if (loading.value || available.value !== true) return
   runDialogOpen.value = true
 }
 
@@ -166,9 +192,10 @@ async function removeRun(r: PipelineRun): Promise<void> {
   <div class="page">
     <PageHeader :title="pipeline?.name ?? '—'" icon="Operation">
       <el-button link type="primary" @click="router.push('/pipelines')">← 流水线</el-button>
-      <el-button @click="load">刷新</el-button>
-      <el-button v-if="canRun" type="primary" @click="openRunDialog">运行</el-button>
+      <el-button @click="load(); checkRun()">刷新</el-button>
+      <el-button v-if="canRun" type="primary" :disabled="loading || available !== true" @click="openRunDialog">运行</el-button>
     </PageHeader>
+    <el-alert v-if="canRun && pipeline && reason" type="warning" :closable="false" show-icon :title="reason" />
 
     <el-table v-loading="loading" :data="runs" row-key="id">
       <el-table-column label="运行" min-width="260">

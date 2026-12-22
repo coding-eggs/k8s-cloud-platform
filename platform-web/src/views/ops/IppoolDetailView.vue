@@ -20,7 +20,7 @@ const name = computed(() => (route.query.name as string) || '')
 
 // ---- capability 门禁：crd.projectcalico.org（ipamblocks）缺失 → IPAM 派生段降级「—」----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalicoCrd } = useClusterCapability(capClusterId)
+const { hasCalico, calicoReason, hasCalicoCrd, ipamReason } = useClusterCapability(capClusterId)
 
 async function loadClusters(): Promise<void> {
   clusters.value = await clusterApi.list()
@@ -199,9 +199,10 @@ watch(hasCalicoCrd, (v) => {
       <el-tooltip content="立即刷新" placement="bottom" :show-after="100">
         <el-button :icon="Refresh" circle size="small" :disabled="!clusterId" @click="refresh" />
       </el-tooltip>
-      <el-button type="primary" :disabled="!pool" @click="goReserve">保留 IP</el-button>
+      <el-button type="primary" :disabled="!pool || !hasCalico" @click="goReserve">保留 IP</el-button>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="loadError" title="加载失败" description="该地址池可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
@@ -238,7 +239,7 @@ watch(hasCalicoCrd, (v) => {
                   <div class="stat-label">{{ t.label }}</div>
                 </div>
               </div>
-              <div v-else-if="!hasCalicoCrd" class="muted notice">未探测到 crd.projectcalico.org（ipamblocks）：IPAM 派生汇总不可用。可在集群能力中刷新后重试。</div>
+              <div v-else-if="!hasCalicoCrd" class="muted notice">{{ ipamReason }}</div>
               <div v-else class="muted notice">IPAM 汇总加载中…</div>
             </main>
           </div>
@@ -246,7 +247,7 @@ watch(hasCalicoCrd, (v) => {
 
         <!-- IP 分配 / 可保留（★ M 锚定派生；空闲靠缺席判定，永不枚举补集） -->
         <el-tab-pane label="IP 分配 / 可保留" name="ipam">
-          <div v-if="!hasCalicoCrd" class="muted notice pad">未探测到 crd.projectcalico.org（ipamblocks）：IPAM 派生块视图不可用。可在集群能力中刷新后重试。</div>
+          <div v-if="!hasCalicoCrd" class="muted notice pad">{{ ipamReason }}</div>
 
           <div v-else class="ipam-panel">
             <!-- 点查：单 CIDR/IP 是否空闲 -->

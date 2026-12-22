@@ -4,8 +4,6 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.VolumeExpansion;
-import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
-import com.coding.common.models.k8s.dto.VolumeSnapshotClassOptionDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.VolumeSnapshotClassClient;
@@ -54,8 +52,10 @@ public class PvcService {
     public PersistentVolumeClaimDTO create(PersistentVolumeClaimDTO body) {
         PersistentVolumeClaimDTO.DataSourceRef ref = body.getDataSourceRef();
         if (ref != null && SNAPSHOT_KIND.equals(ref.getKind())
-                && (ref.getApiGroup() == null || SNAPSHOT_GROUP.equals(ref.getApiGroup()))) {
+                && (ref.getApiGroup() == null || ref.getApiGroup().isBlank() || SNAPSHOT_GROUP.equals(ref.getApiGroup()))) {
             validateRestore(body, ref);
+        } else {
+            storageClasses.requireAvailable(body.getClusterId(), body.getStorageClassName(), "创建 PVC");
         }
         return k8s.create(body);
     }
@@ -98,25 +98,9 @@ public class PvcService {
             throw restoreInvalid("容量不能小于快照大小 " + size(restoreSize) + "（你填的是 "
                     + size(body.getStorage()) + "）。");
         }
-        // ④ 目标存储类的 provisioner 必须等于快照类的 driver；任一查不到就不拦，交给集群判断
-        String provisioner = body.getStorageClassName() == null ? null
-                : storageClasses.provisioners(body.getClusterId()).stream()
-                .filter(sc -> body.getStorageClassName().equals(sc.getName()))
-                .map(StorageClassProvisionerDTO::getProvisioner)
-                .findFirst()
-                .orElse(null);
-        List<VolumeSnapshotClassOptionDTO> classes = snapshot.getVolumeSnapshotClassName() == null ? null
-                : snapshotClasses.options(body.getClusterId()).getClasses();
-        String driver = classes == null ? null
-                : classes.stream()
-                .filter(c -> snapshot.getVolumeSnapshotClassName().equals(c.getName()))
-                .map(VolumeSnapshotClassOptionDTO::getDriver)
-                .findFirst()
-                .orElse(null);
-        if (provisioner != null && driver != null && !provisioner.equals(driver)) {
-            throw restoreInvalid("存储类 " + body.getStorageClassName() + " 的驱动是 " + provisioner
-                    + "，快照来自驱动 " + driver + "，只能恢复到同一驱动的存储类。");
-        }
+        // ④ 驱动匹配且可用，和定时恢复验证使用相同的标准。
+        VolumeSnapshotService.requireRestoreTarget(storageClasses.provisioners(body.getClusterId()),
+                body.getStorageClassName(), snapshot, snapshotClasses.options(body.getClusterId()));
     }
 
     private static CloudPlatformException restoreInvalid(String msg) {

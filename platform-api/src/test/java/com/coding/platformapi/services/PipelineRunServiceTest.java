@@ -49,10 +49,11 @@ class PipelineRunServiceTest {
 
     private final SourcePreviewService sourcePreview = mock(SourcePreviewService.class);
     private final PipelineAutoDeployService deployment = mock(PipelineAutoDeployService.class);
+    private final PipelineCapabilityService capability = mock(PipelineCapabilityService.class);
 
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
-                    sourcePreview, auth, new PipelineRunRecordWriter(runMapper, logMapper), deployment);
+                    sourcePreview, auth, new PipelineRunRecordWriter(runMapper, logMapper), deployment, capability);
 
     private final PipelineRunContext ctx = new PipelineRunContext("c1", "ns1", "t1");
 
@@ -79,6 +80,15 @@ class PipelineRunServiceTest {
     }
 
     // ---- 触发 ----
+
+    @Test
+    void unavailableCiRejectsTheRunBeforeSideEffects() {
+        org.mockito.Mockito.doThrow(new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "Tekton 未安装"))
+                .when(capability).requireRun("c1");
+        assertThatThrownBy(() -> svc.run(pipeline(canvas("conn-1")), "alice", ctx))
+                .hasMessageContaining("Tekton 未安装");
+        org.mockito.Mockito.verifyNoInteractions(credentials, sourcePreview, deployment, runMapper, k8s);
+    }
 
     @Test
     void theRunNameIsGeneratedAndPersistedBeforeTheClusterCall() {

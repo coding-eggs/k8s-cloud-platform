@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canRequest, gpuLimitError, gpuRequestError } from '../gpuQuota.ts'
+import { canRequest, gpuAllocationReason, gpuLimitError, gpuRequestError } from '../gpuQuota.ts'
 
 const spec = { mode: 'DRA', hard: 1, allocatable: 2 }
 
@@ -32,4 +32,11 @@ test('缩容后拦截超量审批，允许重试确认已写入的目标', () =>
   assert.equal(gpuRequestError(current, 2, true), '')
   assert.ok(gpuRequestError(current, 3, true))
   assert.ok(gpuRequestError({ ...current, mode: 'UNAVAILABLE' }, 2, true))
+})
+
+test('分配 GPU 配额取决于 DRA 设备供给，与已使用张数无关', () => {
+  assert.equal(gpuAllocationReason({ ...spec, hard: 2 }), '')
+  assert.match(gpuAllocationReason({ ...spec, allocatable: null }), /无法确认/)
+  assert.match(gpuAllocationReason({ ...spec, allocatable: 0 }), /DRA/)
+  assert.match(gpuAllocationReason({ ...spec, mode: 'UNAVAILABLE' }), /DeviceClass/)
 })

@@ -199,6 +199,7 @@ public class CalicoController {
     @Auditable(action = AuditAction.BGPCONFIGURATION_CREATE)
     public ResponseData<BgpConfigurationDTO> createBgpConfiguration(@RequestParam String clusterId,
                                                                     @RequestBody BgpConfigurationDTO body) {
+        body.setClusterId(clusterId);
         return new ResponseData<>(calico.createBgpConfiguration(body));
     }
 
@@ -207,6 +208,8 @@ public class CalicoController {
     @Auditable(action = AuditAction.BGPCONFIGURATION_UPDATE)
     public ResponseData<BgpConfigurationDTO> updateBgpConfiguration(@PathVariable String name, @RequestParam String clusterId,
                                                                     @RequestBody BgpConfigurationDTO body) {
+        body.setClusterId(clusterId);
+        body.setName(name);
         return new ResponseData<>(calico.updateBgpConfiguration(body));
     }
 
@@ -240,6 +243,7 @@ public class CalicoController {
     @Operation(summary = "创建 BGPPeer")
     @Auditable(action = AuditAction.BGPPEER_CREATE)
     public ResponseData<BgpPeerDTO> createBgpPeer(@RequestParam String clusterId, @RequestBody BgpPeerDTO body) {
+        body.setClusterId(clusterId);
         return new ResponseData<>(calico.createBgpPeer(body));
     }
 
@@ -248,6 +252,8 @@ public class CalicoController {
     @Auditable(action = AuditAction.BGPPEER_UPDATE)
     public ResponseData<BgpPeerDTO> updateBgpPeer(@PathVariable String name, @RequestParam String clusterId,
                                                   @RequestBody BgpPeerDTO body) {
+        body.setClusterId(clusterId);
+        body.setName(name);
         return new ResponseData<>(calico.updateBgpPeer(body));
     }
 
@@ -281,6 +287,7 @@ public class CalicoController {
     @Operation(summary = "创建 BGPFilter")
     @Auditable(action = AuditAction.BGPFILTER_CREATE)
     public ResponseData<BgpFilterDTO> createBgpFilter(@RequestParam String clusterId, @RequestBody BgpFilterDTO body) {
+        body.setClusterId(clusterId);
         return new ResponseData<>(calico.createBgpFilter(body));
     }
 
@@ -289,6 +296,8 @@ public class CalicoController {
     @Auditable(action = AuditAction.BGPFILTER_UPDATE)
     public ResponseData<BgpFilterDTO> updateBgpFilter(@PathVariable String name, @RequestParam String clusterId,
                                                       @RequestBody BgpFilterDTO body) {
+        body.setClusterId(clusterId);
+        body.setName(name);
         return new ResponseData<>(calico.updateBgpFilter(body));
     }
 

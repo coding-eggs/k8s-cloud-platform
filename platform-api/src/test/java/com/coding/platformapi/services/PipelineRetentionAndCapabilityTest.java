@@ -82,8 +82,9 @@ class PipelineRetentionAndCapabilityTest {
 
     private final ClusterComponentService componentService = mock(ClusterComponentService.class);
     private final K8sPipelineClient k8s = mock(K8sPipelineClient.class);
+    private final StorageClassService storageClasses = mock(StorageClassService.class);
     private final PipelineCapabilityService capability =
-            new PipelineCapabilityService(componentService, k8s);
+            new PipelineCapabilityService(componentService, k8s, storageClasses);
 
     /** Tekton 那一半现在读组件旗标（收口后单一出处） */
     private void tekton(boolean available) {
@@ -107,14 +108,46 @@ class PipelineRetentionAndCapabilityTest {
 
         assertThat(c.available()).isFalse();
         assertThat(c.reason()).contains("Tekton");
-        verify(k8s, never()).storageClassProvisioners(anyString());   // 已经知道不能用了，不再去打集群
+        verify(storageClasses, never()).provisioners(anyString());
+    }
+
+    @Test
+    void aMissingOrFailedProbeBlocksBeforeCheckingStorage() {
+        assertThat(capability.available("c1").reason()).contains("重新探测");
+        when(componentService.flags("c1")).thenThrow(new IllegalStateException("unreachable"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
+                .hasMessageContaining("Tekton").hasMessageContaining("重新探测");
+        verify(storageClasses, never()).provisioners(anyString());
+    }
+
+    @Test
+    void aHealthyAlternativeCannotMaskTheBrokenDefaultWorkspaceDriver() {
+        tekton(true);
+        var broken = sc("driver.longhorn.io");
+        broken.setIsDefault(true);
+        broken.setUnavailableReason("Longhorn 未安装");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(sc("local.path"), broken));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
+                .hasMessageContaining("Longhorn 未安装");
+        assertThat(capability.tektonUnavailableReason("c1")).isNull();
+    }
+
+    @Test
+    void aNonDefaultClassWontProvisionTheImplicitWorkspace() {
+        tekton(true);
+        var other = sc("rancher.io/local-path");
+        other.setIsDefault(false);
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(other));
+        assertThat(capability.available("c1").reason()).contains("默认 StorageClass");
+        other.setIsDefault(true);
+        assertThat(capability.available("c1").available()).isTrue();
     }
 
     @Test
     void withoutADynamicStorageClassItIsUnavailableToo() {
-        // workspace 用 volumeClaimTemplate，没有可动态供应的 StorageClass 就跑不起来（spec §3.3）
+        // 新建工作区要能动态供应卷。
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("kubernetes.io/no-provisioner")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("kubernetes.io/no-provisioner")));
 
         var c = capability.available("c1");
 
@@ -125,7 +158,7 @@ class PipelineRetentionAndCapabilityTest {
     @Test
     void withBothItIsAvailable() {
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
 
         assertThat(capability.available("c1").available()).isTrue();
     }
@@ -135,7 +168,7 @@ class PipelineRetentionAndCapabilityTest {
         // ⭐ 缓存状态**随 capability 一起回**：两者是同一类问题（环境给不给得了），
         //    页面本来就为后者发一次请求 —— 分成两个端点只是多一次往返、多一条权限行
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
         when(k8s.tektonScheduling("c1")).thenReturn(new TektonSchedulingDTO("pipelineruns", true));
         when(k8s.cacheStatus("c1", "t1", "ns1")).thenReturn(new PipelineCacheStatusDTO(
                 true, true, "platform-pipeline-cache", "10Gi", null));
@@ -154,7 +187,7 @@ class PipelineRetentionAndCapabilityTest {
         // ⭐ 「卷好好地在那儿却用不了」—— 最容易让人以为平台坏了的那种形态。
         //    所以 exists 照实回 true、ready 为 false、并在前提那一行说清是配置的问题
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
         when(k8s.tektonScheduling("c1")).thenReturn(new TektonSchedulingDTO("workspaces", false));
         when(k8s.cacheStatus("c1", "t1", "ns1")).thenReturn(new PipelineCacheStatusDTO(
                 true, true, "platform-pipeline-cache", "10Gi", null));
@@ -173,7 +206,7 @@ class PipelineRetentionAndCapabilityTest {
         // ⭐ 这两个概念的分界线：缓存关系到"快不快"（没了就每次重下依赖），CI 照样能跑。
         //    所以探不到只是不回那一段（前端显示「—」），绝不把 available 按下去
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
         when(k8s.tektonScheduling(anyString())).thenReturn(new TektonSchedulingDTO("pipelineruns", true));
         when(k8s.cacheStatus(anyString(), any(), anyString()))
                 .thenThrow(new RuntimeException("cluster down"));
@@ -189,7 +222,7 @@ class PipelineRetentionAndCapabilityTest {
         // 门控要在**没有命名空间上下文**时也答得出来（这是它有意不校验归属的原因）——
         // 那就别去问缓存（问了必然失败，还要白打一次集群）
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
 
         var c = capability.available("c1", "t1", null);
 
@@ -202,7 +235,7 @@ class PipelineRetentionAndCapabilityTest {
     void aFailedProbeIsTreatedAsUnavailableNotAsAvailable() {
         // fail-closed：CI 跑起来卡在 PVC 绑定等待上，比"暂时不可用"更糟
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenThrow(new RuntimeException("cluster down"));
+        when(storageClasses.provisioners(anyString())).thenThrow(new RuntimeException("cluster down"));
 
         assertThat(capability.available("c1").available()).isFalse();
     }
@@ -210,7 +243,7 @@ class PipelineRetentionAndCapabilityTest {
     @Test
     void aBlankProvisionerDoesNotCountAsDynamic() {
         tekton(true);
-        when(k8s.storageClassProvisioners(anyString())).thenReturn(List.of(sc("  ")));
+        when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("  ")));
 
         assertThat(capability.available("c1").available()).isFalse();
     }

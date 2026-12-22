@@ -168,8 +168,7 @@ async function loadTargets(): Promise<void> {
 /** 集群 + 命名空间决定能力探测与构建缓存（缓存是命名空间级的资源状态） */
 const capClusterId = computed(() => form.value.clusterId || '')
 const capNamespace = computed(() => form.value.namespace || '')
-/** 页面级门控（三态：`false` 才禁用 —— `null` = 不知道，不拦；真正的拦截在后端） */
-const { available: capAvailable, reason: capReason, cache: cacheStatus,
+const { available: capAvailable, reason: capReason, loading: capLoading, cache: cacheStatus,
         load: reloadCapability, clearCache } = usePipelineCapability(
   capClusterId, capNamespace, effectiveTenantId)
 
@@ -681,8 +680,9 @@ async function save(): Promise<string | null> {
 }
 
 async function run() {
+  if (capAvailable.value !== true) return
   const id = await save()
-  if (!id) return
+  if (!id || capAvailable.value !== true) return
   savedIdForRun.value = id
   runDialogOpen.value = true
 }
@@ -723,7 +723,7 @@ async function removePipeline() {
       <div class="spacer" />
       <el-button @click="doPreview">预览 YAML</el-button>
       <el-button v-if="canManage" :loading="saving" @click="save()">保存</el-button>
-      <el-button v-if="canRun" type="primary" :disabled="capAvailable === false" @click="run">
+      <el-button v-if="canRun" type="primary" :disabled="capAvailable !== true" @click="run">
         保存并运行
       </el-button>
       <el-button v-if="canManage && form.id" type="danger" plain @click="removePipeline">删除</el-button>
@@ -748,8 +748,9 @@ async function removePipeline() {
     </div>
 
     <!-- 门控只挡「保存并运行」：画布照常编辑与保存（渲染是纯函数，不需要集群装 Tekton） -->
-    <div v-if="capAvailable === false" class="cap-banner">
-      <span>这个集群现在跑不了 CI：{{ capReason }}。流水线可以照常编辑保存，但「运行」已禁用。</span>
+    <div v-if="canRun && capAvailable !== true" class="cap-banner" role="status">
+      <span>{{ capReason }}。流水线仍可编辑和保存。</span>
+      <el-button v-if="capClusterId && !capLoading" link type="primary" @click="reloadCapability">重新探测</el-button>
     </div>
 
     <div v-if="selectedEdge" class="hint">

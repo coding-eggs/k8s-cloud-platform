@@ -21,6 +21,7 @@ public class CertificateService {
     private final K8sComponentClient client;
     private final AuthContext auth;
     private final NamespaceAccessGuard namespaces;
+    private final ComponentFeatureGuard guard;
 
     public View read(boolean platform, Query body) {
         checkAccess(platform, false, body);
@@ -56,16 +57,19 @@ public class CertificateService {
 
     public Status issue(boolean platform, Issue body) {
         checkAccess(platform, true, body);
+        guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "申请证书");
         return client.issueCertificate(platform, body);
     }
 
     public Status update(boolean platform, Issue body) {
         checkAccess(platform, true, body);
+        guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "修改证书");
         return client.updateCertificate(platform, body);
     }
 
     public Status renew(boolean platform, Action body) {
         checkAccess(platform, true, body);
+        guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "续期证书");
         return client.renewCertificate(platform, body);
     }
 
@@ -76,11 +80,13 @@ public class CertificateService {
 
     public Issuer createIssuer(IssuerSetup body) {
         checkAccess(true, true, body);
+        guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "创建签发者");
         return client.createCertificateIssuer(body);
     }
 
     public void setPolicy(Policy body) {
         checkAccess(true, true, body);
+        if (body.enabled()) guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "启用证书签发策略");
         client.setCertificatePolicy(body);
     }
 

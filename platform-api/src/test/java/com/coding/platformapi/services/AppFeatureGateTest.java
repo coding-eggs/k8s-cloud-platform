@@ -22,6 +22,7 @@ class AppFeatureGateTest {
 
     private GatewayService gateways;
     private AppFeatureGate gate;
+    private final StorageClassService storage = mock(StorageClassService.class);
     private final Map<String, ComponentFlagDTO> flags = new LinkedHashMap<>();
     private PlatformApplication app;
 
@@ -30,7 +31,7 @@ class AppFeatureGateTest {
         ClusterComponentService components = mock(ClusterComponentService.class);
         gateways = mock(GatewayService.class);
         when(components.flags("c1")).thenReturn(flags);
-        gate = new AppFeatureGate(new ComponentFeatureGuard(components), components, gateways);
+        gate = new AppFeatureGate(new ComponentFeatureGuard(components), components, gateways, storage);
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -58,6 +59,20 @@ class AppFeatureGateTest {
 
     private static AppSnapshot snap(Map<String, Map<String, Object>> services) {
         return new AppSnapshot(new LinkedHashMap<>(services), List.of());
+    }
+
+    @Test
+    void newPersistenceIsRecheckedAtReleaseButOldClaimsMayBeKeptOrRemoved() {
+        var after = d("persistenceEnabled", true, "storageClass", "custom");
+        org.mockito.Mockito.doThrow(new CloudPlatformException(500,"Longhorn 不可用"))
+                .when(storage).requireAvailable("c1","custom","开启持久化");
+        assertThatThrownBy(() -> gate.assertCanEnable("c1", d(), after)).hasMessageContaining("Longhorn");
+        var live = snap(Map.of("web", d()));
+        var next = snap(Map.of("web", after));
+        assertThat(gate.release(app,live,next,List.of("web")).problems()).anyMatch(p -> p.contains("Longhorn"));
+        gate.assertCanEnable("c1", after, after);
+        gate.assertCanEnable("c1", after, d());
+        assertThat(gate.release(app,next,next,List.of("web")).problems()).isEmpty();
     }
 
     @Test
@@ -118,6 +133,17 @@ class AppFeatureGateTest {
                 List.of("api"));
         // 「日志框架」方式：探针 + 日志两个组件都缺，各一条
         assertThat(r.problems()).hasSize(2).allSatisfy(p -> assertThat(p).contains("api"));
+    }
+
+    @Test
+    void releaseBlocksNewTracingEvenIfAgentAlreadyCollectsLogs() {
+        var api = d("otel", Map.of("language", "java", "logs", true));
+        var live = snap(Map.of("api", api));
+        var next = new AppSnapshot(new LinkedHashMap<>(Map.of("api", api)), List.of(),
+                new LinkedHashMap<>(Map.of("tracing", true)));
+        var report = gate.release(app, live, next, List.of("@app"));
+        assertThat(report.problems()).singleElement().asString().contains("api", "链路追踪");
+        assertThat(report.warnings()).singleElement().asString().contains("日志采集");
     }
 
     @Test

@@ -66,14 +66,17 @@ const saving = ref(false)
 /** 打开弹窗时的线上状态：门禁只拦「从关到开」，原本开着的可以关、关了也能再开回去 */
 const initialTracing = ref(false)
 const initialLogs = ref(false)
+const initialLogMode = ref<'app' | 'file'>('app')
 
 /** 集群没开「工作负载可观测」（采集栈不健康 / 未探测）：只允许关闭 */
-const stackUnavailable = computed(() => props.otelAvailable === false)
+const stackUnavailable = computed(() => props.otelAvailable !== true)
 /** 追踪开关能否打开：采集栈可用，或原本就开着 */
 const tracingLocked = computed(() => stackUnavailable.value && !initialTracing.value)
 /** 日志开关能否打开：采集栈 + 应用日志都可用，或原本就开着 */
-const logsLocked = computed(() =>
-  (stackUnavailable.value || props.logsAvailable === false) && !initialLogs.value)
+const logsUnavailable = computed(() => stackUnavailable.value || props.logsAvailable !== true)
+const logsLocked = computed(() => logsUnavailable.value && !initialLogs.value)
+const blocked = computed(() => (tracing.value && tracingLocked.value)
+  || (logs.value && logsUnavailable.value && (!initialLogs.value || logMode.value !== initialLogMode.value)))
 /** 采集栈不可用且原本什么都没开 → 没有可关的，保存无意义 */
 const nothingToClose = computed(() => stackUnavailable.value && !initialTracing.value && !initialLogs.value)
 const stackReason = computed(() =>
@@ -107,6 +110,7 @@ function init(): void {
   tracing.value = value.endsWith('platform-instrumentation') || value.endsWith('-all')
   initialTracing.value = tracing.value
   initialLogs.value = logs.value
+  initialLogMode.value = logMode.value
   serviceName.value = props.workloadName
   containerName.value = props.containers[0] ?? ''
   // 工作负载级采样率回填：env 里存的是比例（0.1），表单用百分比
@@ -115,7 +119,7 @@ function init(): void {
 }
 
 async function submit(): Promise<void> {
-  if ((tracing.value && tracingLocked.value) || (logs.value && logsLocked.value)) {
+  if (nothingToClose.value || blocked.value) {
     ElMessage.warning('依赖的集群组件不可用，不能开启（已开启的可以关闭）')
     return
   }
@@ -188,15 +192,15 @@ async function submit(): Promise<void> {
       <el-form-item label="日志采集">
         <el-switch v-model="logs" :disabled="logsLocked && !logs" />
         <span class="wl-otel-hint">容器 stdout 不采；只采应用日志框架或指定文件</span>
-        <div v-if="logsLocked" class="wl-otel-hint wl-otel-block">
+        <div v-if="logsUnavailable && !stackUnavailable" class="wl-otel-hint wl-otel-block">
           {{ logsUnavailableReason || '集群的 OTel 采集栈未开启「应用日志」' }}。
-          不能开启，需先在集群组件页打开「应用日志」
+          暂时无法开启或切换日志采集方式。
         </div>
       </el-form-item>
       <el-form-item v-if="logs" label="采集方式">
         <el-radio-group v-model="logMode">
-          <el-radio value="app">应用日志（Java / Python 日志框架）</el-radio>
-          <el-radio value="file">文件日志（Nginx 等写文件）</el-radio>
+          <el-radio value="app" :disabled="logsUnavailable && initialLogMode !== 'app'">应用日志（Java / Python 日志框架）</el-radio>
+          <el-radio value="file" :disabled="logsUnavailable && initialLogMode !== 'file'">文件日志（Nginx 等写文件）</el-radio>
         </el-radio-group>
       </el-form-item>
       <template v-if="logs && logMode === 'file'">
@@ -222,7 +226,7 @@ async function submit(): Promise<void> {
     </div>
     <template #footer>
       <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="nothingToClose" @click="submit">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="nothingToClose || blocked" @click="submit">保存</el-button>
     </template>
   </el-dialog>
 </template>

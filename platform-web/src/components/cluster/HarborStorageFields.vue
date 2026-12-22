@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { K8sStorageClass } from '@/types'
 /**
  * Harbor 的一块 PVC 存储设置（存储类 + 容量）。
  *
@@ -14,7 +15,7 @@ defineProps<{
   label: string
   storageClass: string
   size: string
-  options: string[]
+  options: K8sStorageClass[]
   /** 编辑态：PVC 的 storageClassName 不可变，只读展示 */
   storageClassDisabled: boolean
   /**
@@ -45,10 +46,12 @@ const emit = defineEmits<{
       </template>
     </div>
     <div class="hs-controls">
-      <el-select :model-value="storageClass" filterable allow-create clearable
+      <el-select :model-value="storageClass" filterable clearable
                  :disabled="storageClassDisabled" placeholder="跟随集群默认存储类"
                  @update:model-value="(v: string) => emit('update:storageClass', v ?? '')">
-        <el-option v-for="sc in options" :key="sc" :label="sc" :value="sc" />
+        <el-option v-for="sc in options" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
+          {{ sc.name }} {{ sc.unavailableReason }}
+        </el-option>
       </el-select>
       <el-input :model-value="size" :disabled="sizeDisabled" spellcheck="false"
                 :placeholder="sizePlaceholder ?? '如 5Gi'"

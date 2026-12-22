@@ -6,6 +6,7 @@
  * 把应用设置合并进服务配置，与后端渲染 / 门禁同一套合并规则。
  */
 import type { AppServiceDesired, AppSettings } from '@/types'
+import { isGatewayExpose } from '../../utils/appGateway.ts'
 
 /** 发布勾选与 pendingKeys 里代表「应用设置」的伪 key（服务 key 是 DNS 标签，不会冲突） */
 export const APP_SETTINGS_KEY = '@app'
@@ -16,6 +17,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   'otel-collection': '链路追踪 / 应用日志接入',
   'otel-logs': '日志采集',
   'ambient-mesh': '服务网格',
+  routes: '网关暴露',
 }
 
 /** L7 选的 waypoint 名；其余模式 null */
@@ -36,6 +38,15 @@ export function settingsRequiredFlags(s?: AppSettings | null): string[] {
   return out
 }
 
+/** L4 与 L7 共用 ambient-mesh。首次选择或更换 waypoint 仍需检查。 */
+export function newSettingsFlags(before: AppSettings | undefined | null, after: AppSettings): string[] {
+  const existing = settingsRequiredFlags(before)
+  const out = new Set(settingsRequiredFlags(after).filter(code => !existing.includes(code)))
+  const waypoint = waypointNameOf(after)
+  if (waypoint && waypoint !== waypointNameOf(before)) out.add('ambient-mesh')
+  return [...out]
+}
+
 /** 该服务在给定应用设置下是否被链路追踪：应用开了追踪且服务选了语言 */
 export function isTraced(d?: AppServiceDesired | null, s?: AppSettings | null): boolean {
   return !!(s?.tracing && d?.otel?.language)
@@ -52,5 +63,20 @@ export function requiredFlags(d?: AppServiceDesired | null, s?: AppSettings | nu
   if (isTraced(d, s) || appLogs) out.push('otel-collection')
   if (o?.logs) out.push('otel-logs')
   if (inMesh(s)) out.push('ambient-mesh')
+  if (d.port && isGatewayExpose(d.expose)) out.push('routes')
   return out
+}
+
+/** 比较生效动作，不能仅比较共用的旗标。应用设置本身由 newSettingsFlags 校验。 */
+export function newServiceFlags(before: AppServiceDesired | null, after: AppServiceDesired, s?: AppSettings): string[] {
+  const existing = requiredFlags(before, s)
+  const out = new Set(requiredFlags(after, s).filter(code => !existing.includes(code)))
+  if (isTraced(after, s) && !isTraced(before, s)) out.add('otel-collection')
+  if (after.otel?.logs && (!before?.otel?.logs || (before.otel.logMode ?? 'app') !== (after.otel.logMode ?? 'app'))) {
+    if (after.otel.logMode !== 'file') out.add('otel-collection')
+    out.add('otel-logs')
+  }
+  if (after.port && !before?.port && waypointNameOf(s)) out.add('ambient-mesh')
+  if (after.port && isGatewayExpose(after.expose) && after.expose !== before?.expose) out.add('routes')
+  return [...out]
 }

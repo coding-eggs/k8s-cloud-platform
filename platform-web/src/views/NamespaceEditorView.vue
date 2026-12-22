@@ -13,7 +13,6 @@ import FieldHelp from '@/components/workload/FieldHelp.vue'
 import QuotaSection from '@/components/namespace/QuotaSection.vue'
 import LimitRangeSection from '@/components/namespace/LimitRangeSection.vue'
 import { useClusterCapability } from '@/composables/useClusterCapability'
-import { useMeshStatus } from '@/composables/useMeshStatus'
 import {
   canHandleService,
   DATAPLANE_MODES,
@@ -70,18 +69,23 @@ function resetForm(): void {
 }
 
 // ---- Calico 绑定池（B3 §11；ns annotation cni.projectcalico.org/ipv{4,6}pools）----
-const { hasCalico } = useClusterCapability(clusterId)
+const { hasCalico, calicoReason, components } = useClusterCapability(clusterId)
+const initialPools = { v4: [] as string[], v6: [] as string[] }
 const perm = usePermission()
 const ippools = ref<K8sIpool[]>([])
-watch([clusterId, hasCalico], async () => {
+watch([clusterId, hasCalico], async ([id], _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  ippools.value = []
   // 地址池候选走 /calico/**（platform:cluster:manage）。显式判权限位：
   // 此前只靠 hasCalico 间接挡住，而那依赖"PLATFORM 角色不可能持 tenant:cluster:capability:view"
   // 这条不变量 —— 一旦能力快照的码调整，本页就会对"只做命名空间运维"的角色静默漏出 403。
   if (!clusterId.value || !hasCalico.value || !perm.has(apiCodes.clusterManage)) { ippools.value = []; return }
   try {
-    ippools.value = (await calicoApi.ippool.list({ clusterId: clusterId.value })) ?? []
+    const pools = await calicoApi.ippool.list({ clusterId: id })
+    if (active) ippools.value = pools ?? []
   } catch {
-    ippools.value = [] // 拦截器已提示；下拉降级为空（仍可保存其余字段）
+    // 拦截器已提示；下拉降级为空（仍可保存其余字段）
   }
 }, { immediate: true })
 /** 按 CIDR 族过滤候选（含 ':' → v6） */
@@ -94,13 +98,8 @@ const v4PoolAllowed = computed(() => !ipStack.value || ipStack.value === 'IPV4' 
 const v6PoolAllowed = computed(() => !ipStack.value || ipStack.value === 'IPV6' || ipStack.value === 'IPV4_AND_IPV6')
 
 // ---- 服务网格 Ambient（B3 §11；ns label istio.io/dataplane-mode + istio.io/use-waypoint）----
-// 本页正是平台页，/mesh/status 可用（platform:cluster:manage）→ 能拿到 ambient 的**活探测**结论
-// （ztunnel DaemonSet 是否存在）。租户侧拿不到这个信息，见 useMeshStatus 的降级说明。
-const mesh = useMeshStatus(clusterId)
-/** 是否已知 ambient 的真相：未探测（集群断开 / 无 platform:cluster:manage）→ 字段禁用且不提交，防误清既有标签 */
-const ambientKnown = computed(() => mesh.ambientKnown.value)
-/** 集群确实装了 ambient（ztunnel 在跑） */
-const ambientAvailable = computed(() => mesh.istioAmbient.value)
+const ambientKnown = components.probed
+const ambientAvailable = computed(() => components.available('ambient-mesh'))
 /**
  * 打开编辑时的线上值。ambient 不可用时（2026-11-07 口径）只锁「开启」：
  * 可以清除 / 设 none / 保留原值，不能新纳入或换成别的 waypoint（后端 NamespaceService 同口径硬拦）。
@@ -110,17 +109,20 @@ const originalMesh = reactive({ dataplane: '', waypoint: '' })
 /** 该命名空间的 waypoint 候选（平台侧 /mesh/gateways）。Gateway 是租户域资源而本页无租户上下文，故不能走 /gateways */
 const waypointOptions = ref<WaypointRef[]>([])
 const waypointLoaded = ref(false)
-watch([clusterId, () => form.name, () => ambientKnown.value], async () => {
+watch([clusterId, () => form.name, ambientAvailable], async (_, __, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
   waypointOptions.value = []
   waypointLoaded.value = false
   const ns = form.name?.trim()
-  if (!editing.value || !clusterId.value || !ns || !ambientKnown.value || !perm.has(apiCodes.clusterManage)) return
+  if (!editing.value || !clusterId.value || !ns || !ambientAvailable.value || !perm.has(apiCodes.clusterManage)) return
   try {
-    waypointOptions.value = (await meshApi.namespaceWaypoints(clusterId.value, ns)) ?? []
+    const refs = await meshApi.namespaceWaypoints(clusterId.value, ns)
+    if (active) waypointOptions.value = refs ?? []
   } catch {
-    waypointOptions.value = [] // 拦截器已提示；下拉降级为空（用户仍可手输或稍后重试）
+    // 拦截器已提示，保留空候选。
   } finally {
-    waypointLoaded.value = true
+    if (active) waypointLoaded.value = true
   }
 }, { immediate: true })
 
@@ -182,21 +184,25 @@ async function reloadConstraints(): Promise<void> {
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
   detailState.value = 'loading'
+  const id = clusterId.value
   try {
-    const ns = await namespaceApi.get(clusterId.value, editing.value)
+    const ns = await namespaceApi.get(id, editing.value)
+    if (id !== clusterId.value) return
     if (!ns) { detailState.value = 'error'; return }
     form.name = ns.name
     form.description = ns.description ?? ''
     form.labels = { ...(ns.labels ?? {}) }
     form.ipv4Pools = [...(ns.ipv4Pools ?? [])]
     form.ipv6Pools = [...(ns.ipv6Pools ?? [])]
+    initialPools.v4 = [...form.ipv4Pools]
+    initialPools.v6 = [...form.ipv6Pools]
     form.dataplaneMode = ns.dataplaneMode ?? ''
     form.useWaypoint = ns.useWaypoint ?? ''
     originalMesh.dataplane = form.dataplaneMode
     originalMesh.waypoint = form.useWaypoint
     detailState.value = 'loaded'
   } catch {
-    detailState.value = 'error'
+    if (id === clusterId.value) detailState.value = 'error'
     return
   }
   await reloadConstraints()
@@ -262,16 +268,16 @@ async function submit(): Promise<void> {
   }
 
   saving.value = true
-  // 绑定池仅在 capability 已探测到 Calico 时显式提交（空数组=主动清空）；未探测→不传字段，后端保持现状防误清。
+  // Calico 不可用时仍可清除或收窄已有绑定，未改动的字段不回传。
+  const canSend = (next: string[], original: string[]) => hasCalico.value
+    || (editing.value && next.length < original.length && next.every(name => original.includes(name)))
   // IP 栈不允许的族同样不传（选择器已隐藏，避免把不可见族的残留值写进去/清掉既有绑定）
   // istio 两个标签同理：只有 ambient 状态**已知**时才提交，否则（未探测 / 集群断开）字段禁用且不传。
   // 空串 = 主动移除该标签（「不纳入网格」/「不使用 waypoint」），与后端的 null=不动、''=移除 三态对齐。
   const payload = {
     clusterId: clusterId.value, name, description: form.description.trim(), labels: form.labels,
-    ...(hasCalico.value ? {
-      ...(v4PoolAllowed.value ? { ipv4Pools: form.ipv4Pools } : {}),
-      ...(v6PoolAllowed.value ? { ipv6Pools: form.ipv6Pools } : {}),
-    } : {}),
+    ...(v4PoolAllowed.value && canSend(form.ipv4Pools, initialPools.v4) ? { ipv4Pools: form.ipv4Pools } : {}),
+    ...(v6PoolAllowed.value && canSend(form.ipv6Pools, initialPools.v6) ? { ipv6Pools: form.ipv6Pools } : {}),
     ...(ambientKnown.value ? { dataplaneMode: form.dataplaneMode, useWaypoint: form.useWaypoint } : {}),
   }
   try {
@@ -343,22 +349,22 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
               <template #label>标签 <FieldHelp tip="K8s 标签（metadata.labels），供选择器与第三方工具使用。平台保留标签 app.kubernetes.io/managed-by 由系统维护、不可编辑；编辑时其余既有标签自动保留。istio.io/dataplane-mode 与 istio.io/use-waypoint 由下方「服务网格」区块独占管理，此处不显示（也不改动）。" /></template>
               <LabelEditor v-model="form.labels" :exclude-keys="RESERVED_MESH_LABELS" class="sub-editor" style="max-width: 520px" />
             </el-form-item>
-            <el-form-item v-if="hasCalico">
+            <el-form-item>
               <template #label>绑定地址池（Calico）<FieldHelp tip="圈定该命名空间 Pod 自动分配 IP 使用的地址池（ns annotation cni.projectcalico.org/ipv{4,6}pools）。留空 = Calico 默认分配；引用的池须已存在。IPv6 池仅双栈集群（IPV4_AND_IPV6）可选，单栈集群隐藏对应族。工作负载「固定 IP」只能选本命名空间绑定池（未绑定则默认池）中的保留 IP。" /></template>
               <div class="pool-selects">
-                <el-select v-if="v4PoolAllowed" v-model="form.ipv4Pools" multiple filterable clearable placeholder="IPv4 池（留空 = 默认分配）" style="width: 100%">
-                  <el-option v-for="p in v4PoolOptions" :key="p.name" :label="`${p.name}（${p.cidr}）`" :value="p.name" />
+                <div v-if="!hasCalico" class="form-tip warn">{{ calicoReason }}，仅可清除已有地址池绑定。</div>
+                <el-select v-if="v4PoolAllowed" v-model="form.ipv4Pools" :disabled="!hasCalico && !form.ipv4Pools.length" multiple filterable clearable placeholder="IPv4 池（留空 = 默认分配）" style="width: 100%">
+                  <el-option v-for="p in hasCalico ? v4PoolOptions : []" :key="p.name" :label="`${p.name}（${p.cidr}）`" :value="p.name" />
                 </el-select>
-                <el-select v-if="v6PoolAllowed" v-model="form.ipv6Pools" multiple filterable clearable placeholder="IPv6 池（留空 = 默认分配）" style="width: 100%">
-                  <el-option v-for="p in v6PoolOptions" :key="p.name" :label="`${p.name}（${p.cidr}）`" :value="p.name" />
+                <el-select v-if="v6PoolAllowed" v-model="form.ipv6Pools" :disabled="!hasCalico && !form.ipv6Pools.length" multiple filterable clearable placeholder="IPv6 池（留空 = 默认分配）" style="width: 100%">
+                  <el-option v-for="p in hasCalico ? v6PoolOptions : []" :key="p.name" :label="`${p.name}（${p.cidr}）`" :value="p.name" />
                 </el-select>
               </div>
             </el-form-item>
           </el-form>
         </el-card>
 
-        <!-- 服务网格（B3 §11.4「能力开关」区块）：本页正是平台页，ambient 的活探测只有这里有 -->
-        <el-card v-if="ambientKnown || editing" shadow="never" class="sec-card">
+        <el-card shadow="never" class="sec-card">
           <template #header><span class="sec-title">服务网格（Istio Ambient）</span></template>
           <el-form label-width="200px" label-position="left">
             <template v-if="ambientKnown">
@@ -384,7 +390,7 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
                     :value="currentUnusableWaypoint.name" disabled
                   />
                 </el-select>
-                <div v-if="!ambientAvailable" class="form-tip warn">该集群未探测到 ambient（istio-system/ztunnel DaemonSet 不存在）—— 不能新纳入 ambient 或指定 waypoint；已有的标签可以清除或设为 none。</div>
+                <div v-if="!ambientAvailable" class="form-tip warn">{{ components.unavailableReason('ambient-mesh') }}，已有标签仍可清除或设为 none。</div>
                 <div v-else-if="!editing" class="form-tip">waypoint Gateway 需建在一个已存在的命名空间里，故创建阶段没有候选；先创建命名空间，再回来选。</div>
                 <div v-else-if="waypointLoaded && !waypointOptions.length" class="form-tip">该命名空间还没有 waypoint Gateway——要在「Gateway」页用「创建 Waypoint」建一个（可以建多个，按类型各管一类流量）。</div>
                 <div v-else-if="waypointLoaded && !waypointUsable.length" class="form-tip warn">本命名空间的 waypoint 都不处理服务流量（waypoint-for 是 workload / none）——命名空间级只作用于发往服务的流量，选它们不会生效。要服务流量的 L7，需把目标 waypoint 的类型改成 service 或 all。</div>
@@ -401,8 +407,8 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
             </template>
             <el-alert
               v-else type="warning" :closable="false" show-icon
-              title="未探测到网格状态，本次不改动 istio 标签"
-              description="要么集群连不上，要么当前身份没有 platform:cluster:manage（网格状态是平台侧端点）。为避免把已有的 ambient 配置误清掉，本区块不提交这两个字段；命名空间的其它字段照常保存。"
+              :title="components.unavailableReason('ambient-mesh')"
+              description="本次不改动已有网格设置。命名空间的其他字段仍可保存。"
             />
           </el-form>
         </el-card>

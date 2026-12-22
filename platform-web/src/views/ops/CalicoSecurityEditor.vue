@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClusterCapability } from '@/composables/useClusterCapability'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -19,6 +20,7 @@ const page = computed(() => calicoPages[props.kind])
 const name = computed(() => String(route.query.name ?? ''))
 const policy = computed(() => props.kind === 'globalNetworkPolicy')
 const id = computed(() => String(route.query.clusterId ?? ''))
+const { policyReason } = useClusterCapability(id)
 const cluster = ref<K8sCluster>()
 const nodes = ref<NodeAddress[]>([])
 const draft = ref(securityDraft())
@@ -74,6 +76,7 @@ function changeMode() {
 }
 
 async function save() {
+  if (policyReason.value) { ElMessage.warning(policyReason.value); return }
   if (busy.value || failed.value || !cluster.value || readOnly.value || loading.value) return
   const ticket = seq
   let body
@@ -109,13 +112,14 @@ async function save() {
     <PageHeader :title="title" :description="page.kind + ' · ' + (cluster?.clusterName || id)">
       <el-button @click="back">返回列表</el-button>
     </PageHeader>
+    <el-alert v-if="policyReason" :title="policyReason" type="warning" :closable="false" show-icon />
     <EmptyState v-if="failed" title="无法打开编辑器" description="请核对目标集群和资源名称。为避免误操作，不会自动切换到其他集群。">
       <el-button @click="load">重新加载</el-button>
     </EmptyState>
     <EmptyState v-else-if="readOnly" title="此资源只读" :description="readOnly" />
     <div v-else-if="!loading && cluster" class="panel">
       <el-alert type="warning" :closable="false" show-icon :title="policy ? policyWarning : endpointWarning" />
-      <el-form label-position="left" label-width="146px" class="fields" :disabled="busy" @submit.prevent>
+      <el-form label-position="left" label-width="146px" class="fields" :disabled="busy || !!policyReason" @submit.prevent>
         <el-form-item label="名称" required>
           <el-input v-model="draft.name" :disabled="!!name" placeholder="小写字母、数字、连字符和英文句点" />
           <div v-if="policy && !name && draft.tier === 'default'" class="hint">默认层级由平台处理名称前缀，请勿手动添加「default.」。</div>
@@ -202,7 +206,7 @@ async function save() {
       </el-form>
       <div class="footer">
         <el-button @click="back">取消</el-button>
-        <el-button type="primary" :loading="busy" @click="save">{{ name ? '保存修改' : '创建' }}</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!!policyReason" @click="save">{{ name ? '保存修改' : '创建' }}</el-button>
       </div>
     </div>
   </div>

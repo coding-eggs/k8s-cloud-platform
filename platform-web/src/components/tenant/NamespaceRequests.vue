@@ -494,18 +494,18 @@ async function enter(row: NamespaceAllocation) {
         <legend>GPU 整卡配额</legend>
         <p v-if="gpuBusy">正在读取规格…</p>
         <p v-else-if="gpuError" role="status">{{ gpuError }} <el-button link @click="loadGpu">重试</el-button></p>
-        <p v-else-if="!choices?.rows.length">当前集群暂无可识别的整卡规格。</p>
+        <p v-else-if="!choices?.rows.length">当前集群未发现 GPU 整卡规格，请联系管理员检查节点和 DRA 驱动是否已上报设备。</p>
         <p v-else-if="!choices.rows.some(canRequest)">暂无可新增或扩容的 GPU 规格。请查看各规格的配额上限和集群可分配总量，或联系管理员检查设备状态。</p>
         <p v-else>每种规格最多可申请该规格的集群可分配总量，配额不预留显卡。{{ form.kind === 'EXPAND' ? '例如已有 1 张，想再增加 1 张，请填 2。' : '请填写该规格允许同时申请的总张数。' }}</p>
         <div v-for="(draft,i) in gpuDrafts" :key="i" class="gpu-request-row">
           <el-form-item label="GPU 型号 / 单卡显存">
-            <el-select v-model="draft.specId" filterable placeholder="选择规格">
+            <el-select v-model="draft.specId" filterable :disabled="!choices?.rows.some(canRequest)" placeholder="选择规格">
               <el-option v-for="row in choices?.rows" :key="row.specId" :value="row.specId"
                 :label="(row.product ?? row.specId) + ' · ' + (row.nominalGb ?? '—') + ' GB · ' + (row.mode === 'DRA' ? '集群可分配 ' + (row.allocatable ?? '—') + ' 张' : gpuMode[row.mode])"
                 :disabled="!canRequest(row) || gpuDrafts.some((d,j) => j !== i && d.specId === row.specId)" />
             </el-select>
           </el-form-item>
-          <el-form-item label="申请上限（张）"><el-input-number v-model="draft.targetValue" :min="1" :step="1" :controls="false" /></el-form-item>
+          <el-form-item label="申请上限（张）"><el-input-number v-model="draft.targetValue" :disabled="!canRequest(option(draft.specId))" :min="1" :step="1" :controls="false" /></el-form-item>
           <el-button link @click="gpuDrafts.splice(i,1)">移除</el-button>
           <small v-if="option(draft.specId)">集群可分配 {{ option(draft.specId)?.allocatable ?? '—' }} 张 · 当前上限 {{ option(draft.specId)?.hard ?? 0 }} 张 · 已用 {{ option(draft.specId)?.used ?? '—' }} 张</small>
           <small v-if="draft.specId && draft.targetValue != null && choices && gpuRequestError(option(draft.specId), draft.targetValue)"

@@ -164,7 +164,7 @@ function yesNo(v?: boolean | null): string {
  * "跟随命名空间"，不能替它显示一个猜来的值。
  */
 const meshOf = (row: K8sService | null) => meshLabelState(row?.labels)
-/** 集群 ambient 是否启用：租户侧走组件旗标，平台侧走 /mesh/status（composable 里已分派） */
+/** 集群 ambient 状态由同一组件旗标提供。 */
 const meshStatus = useMeshStatus(computed(() => state.clusterId ?? null))
 const ambientEnabled = computed(() => meshStatus.istioAmbient.value)
 const ambientKnown = computed(() => meshStatus.ambientKnown.value)

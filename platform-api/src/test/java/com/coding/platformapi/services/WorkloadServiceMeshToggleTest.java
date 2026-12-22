@@ -45,7 +45,7 @@ class WorkloadServiceMeshToggleTest {
     private final WorkloadValidator validator = mock(WorkloadValidator.class);
     private final GatewayService gatewayService = mock(GatewayService.class);
     private final ComponentFeatureGuard guard = mock(ComponentFeatureGuard.class);
-    private final WorkloadService svc = new WorkloadService(k8s, mock(K8sWorkloadClient.class), validator, gatewayService, guard);
+    private final WorkloadService svc = new WorkloadService(k8s, mock(K8sWorkloadClient.class), validator, gatewayService, guard, mock(StorageClassService.class));
 
     private static WorkloadDTO workload(Map<String, String> podLabels) {
         WorkloadDTO w = new WorkloadDTO();

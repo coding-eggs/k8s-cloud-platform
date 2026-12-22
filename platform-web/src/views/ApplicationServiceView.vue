@@ -16,6 +16,7 @@ import { appReleaseApi, appServiceApi, applicationApi, podApi, serviceApi, workl
 import { useNodeAddresses } from '@/composables/useNodeAddresses'
 import { cleanExposure, gatewayAddress, gatewayPathProblem, gatewayStatus, isGatewayExpose } from '@/utils/appGateway'
 import AppGatewayHttps from '@/components/app-release/AppGatewayHttps.vue'
+import { FEATURE_LABELS, newServiceFlags } from '@/components/app-release/appFeatures'
 import { useApplicationContext } from '@/composables/useApplicationContext'
 import { useTenantApplicationId } from '@/router/tenantSwitch'
 import { usePermission } from '@/stores/permission'
@@ -44,6 +45,7 @@ import {
 import AppServiceOtelForm from '@/components/app-release/AppServiceOtelForm.vue'
 import AppServiceRuntimeRows from '@/components/app-release/AppServiceRuntimeRows.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
+import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
 import { useResourceContext } from '@/stores/context'
 import type { AppCopyItem, AppDependencyRow, AppServiceDesired, AppServiceRow, AppServiceState, AppSettings, ApplicationView, K8sPod, K8sService } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
@@ -98,6 +100,13 @@ let original: AppServiceDesired = { imageRepo: '', imageTag: '' }
 const version = ref<number | null>(null)
 /** 已保存的期望配置（响应式副本）：组件门禁只拦「从关到开」，保存里已开的始终可关 / 可保留 */
 const saved = ref<AppServiceDesired | null>(null)
+const { options: storageOptions } = useResourceOptions()
+const storageIssue = computed(() => {
+  const next = form.value, before = saved.value
+  if (!next.port || !next.persistenceEnabled) return ''
+  if (before?.port && before.persistenceEnabled && (before.storageClass?.trim() || '') === (next.storageClass?.trim() || '')) return ''
+  return storageProblem(storageOptions, next.storageClass)
+})
 
 // ---------- 组件门禁（spec 2026-11-07 §2）：未探测 = 不可用 ----------
 const comps = useClusterComponents(computed(() => app.value?.clusterId))
@@ -110,8 +119,14 @@ const hpaLocked = computed(() =>
   !form.value.autoscalingEnabled && !saved.value?.autoscalingEnabled && !flagAvailable.value['hpa-resource-metrics'])
 const metricsLocked = computed(() =>
   !form.value.metricsEnabled && !saved.value?.metricsEnabled && !flagAvailable.value.servicemonitor)
-/** 网关暴露（HTTPRoute / TCPRoute）依赖 Istio 的 routes 旗标；已保存为网关方式的始终可选（不追溯） */
-const gatewayLocked = computed(() => !isGatewayExpose(saved.value?.expose) && !flagAvailable.value.routes)
+/** 已保存的协议可以保留；更换协议会创建新的网关配置。 */
+function gatewayLocked(protocol: string): boolean {
+  return !flagAvailable.value.routes && (!saved.value?.port || saved.value.expose !== protocol)
+}
+const featureIssue = computed(() => {
+  const code = newServiceFlags(saved.value, form.value, appSettings.value).find(c => !comps.available(c))
+  return code ? (FEATURE_LABELS[code] ?? code) + '：' + comps.unavailableReason(code) : ''
+})
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
@@ -211,6 +226,8 @@ const volumesInvalid = computed(() => volumeMessages.value.length > 0)
 const saveBlockedReason = computed(() => {
   if (readonly.value) return '当前只读（灰度中 / 待删除 / 无写权限），配置不能保存'
   if (gatewayError.value) return gatewayError.value
+  if (storageIssue.value) return storageIssue.value
+  if (featureIssue.value) return featureIssue.value
   if (exposeMode.value === 'nodeport') {
     const error = nodePortError(nodePortModel.value, original.nodePort)
     if (error) return error
@@ -570,11 +587,11 @@ watch([key, appId], () => {
                 <el-radio-group v-model="exposeMode">
                   <el-radio value="none">不暴露</el-radio>
                   <el-radio value="nodeport">NodePort</el-radio>
-                  <el-tooltip :disabled="!gatewayLocked" :content="flagReasons.routes" placement="top">
+                  <el-tooltip :disabled="flagAvailable.routes" :content="flagReasons.routes" placement="top">
                     <span class="app-svc__radio-wrap">
-                      <el-radio value="gateway-http" :disabled="gatewayLocked">网关 HTTP</el-radio>
-                      <el-radio value="gateway-https" :disabled="gatewayLocked">网关 HTTPS</el-radio>
-                      <el-radio value="gateway-tcp" :disabled="gatewayLocked">网关 TCP</el-radio>
+                      <el-radio value="gateway-http" :disabled="gatewayLocked('gateway-http')">网关 HTTP</el-radio>
+                      <el-radio value="gateway-https" :disabled="gatewayLocked('gateway-https')">网关 HTTPS</el-radio>
+                      <el-radio value="gateway-tcp" :disabled="gatewayLocked('gateway-tcp')">网关 TCP</el-radio>
                     </span>
                   </el-tooltip>
                 </el-radio-group>
@@ -639,7 +656,13 @@ watch([key, appId], () => {
               <el-form-item v-if="form.port" label="持久化"><el-switch v-model="form.persistenceEnabled" /></el-form-item>
               <template v-if="form.port && form.persistenceEnabled">
                 <el-form-item label="存储大小"><AppQuantityInput v-model="form.storageSize" kind="storage" :disabled="readonly" placeholder="如 10" /></el-form-item>
-                <el-form-item label="存储类"><el-input v-model="form.storageClass" placeholder="留空使用默认" /></el-form-item>
+                <el-form-item label="存储类">
+                  <el-select v-model="form.storageClass" clearable filterable placeholder="留空使用默认">
+                    <el-option v-for="name in storageOptions.storageClasses" :key="name" :value="name" :label="name"
+                      :disabled="!!storageOptions.storageErrors[name]">{{ name }} {{ storageOptions.storageErrors[name] }}</el-option>
+                  </el-select>
+                  <span v-if="storageIssue" class="form-tip warn">{{ storageIssue }}</span>
+                </el-form-item>
                 <el-form-item label="挂载路径"><el-input v-model="form.mountPath" placeholder="如 /data" /></el-form-item>
               </template>
               <el-form-item label="自动扩缩容">

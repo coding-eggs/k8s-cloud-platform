@@ -19,7 +19,8 @@ import VolumeSnapshotRestoreDialog from '@/components/storage/VolumeSnapshotRest
 import { fmtDate } from '@/utils/format'
 import { formatBytes } from '@/utils/quantity'
 import {
-  GATE_TEXT,
+  snapshotGate,
+  restoreProblem,
   SNAPSHOT_STATE_LABEL,
   deletionPolicyText,
   isUnfinished,
@@ -101,11 +102,11 @@ async function refresh(): Promise<void> {
       capability.value = cap
     } catch {
       if (gen !== generation) return
-      capability.value = null
+      capability.value = { available: false, reason: '暂时无法获取快照组件状态，请刷新重试', classes: [], storageClasses: [] }
       probeFailed.value = true
-      return
+      // 探测失败时仍可查看、暂停已有计划或清理历史快照。
     }
-    if (!capability.value.available) {
+    if (capability.value.reason === 'NO_CRD') {
       list.value = []
       return
     }
@@ -126,10 +127,7 @@ async function refresh(): Promise<void> {
   }
 }
 
-const gateText = computed(() => {
-  const reason = capability.value?.reason
-  return reason ? GATE_TEXT[reason] : ''
-})
+const gateText = computed(() => snapshotGate(capability.value))
 
 function badgeType(st: SnapshotState): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
   switch (st) {
@@ -152,6 +150,7 @@ const restoreVisible = ref(false)
 const restoreTarget = ref<K8sVolumeSnapshot | null>(null)
 
 function openRestore(row: K8sVolumeSnapshot): void {
+  if (restoreProblem(capability.value, row)) return
   restoreTarget.value = row
   restoreVisible.value = true
 }
@@ -216,6 +215,7 @@ watch(
   [() => [state.tenantId, state.clusterId, state.namespace], ready],
   () => {
     automationVisible.value = false
+    createVisible.value = restoreVisible.value = false
     capability.value = null
     pvcs.value = []
     list.value = []
@@ -232,7 +232,7 @@ const contextDesc = computed(() => {
 
 // 命令面板（Ctrl+K）页内功能：路由 meta.actions 的落点，条件与页面上对应按钮的禁用条件一致
 usePaletteAction({
-  create: { run: () => { createVisible.value = true }, ready: () => canCreate.value && !!capability.value?.available && ready.value },
+  create: { run: () => { createVisible.value = true }, ready: () => canCreate.value && !loading.value && !!capability.value?.available && ready.value },
 })
 </script>
 
@@ -241,22 +241,23 @@ usePaletteAction({
     <PageHeader title="卷快照" :description="contextDesc">
       <el-button :disabled="!ready" @click="refresh">刷新</el-button>
       <el-button
-        v-if="canCreate && capability?.available"
+        v-if="canCreate"
         type="primary"
-        :disabled="!ready"
+        :disabled="!ready || loading || !capability?.available"
         @click="createVisible = true"
       >创建快照</el-button>
-      <el-button v-if="ready && capability?.available" @click="automationVisible = true">定时快照与恢复验证</el-button>
+      <el-button v-if="ready && capability" @click="automationVisible = true">定时快照与恢复验证</el-button>
     </PageHeader>
 
-    <div v-if="probeFailed" class="panel vs-gate">
+    <div v-if="loading && !capability" class="panel vs-gate">正在检查快照组件状态…</div>
+    <div v-else-if="probeFailed" class="panel vs-gate">
       <div>没能确认这个集群是否支持卷快照（探测接口出错）。可以稍后点「刷新」重试。</div>
     </div>
     <div v-else-if="capability && !capability.available" class="panel vs-gate">
       <div>{{ gateText }}</div>
     </div>
 
-    <template v-else-if="capability?.available">
+    <template v-if="capability?.available || list.length">
       <EmptyState
         v-if="list.length === 0 && !loading"
         title="该命名空间下暂无卷快照"
@@ -302,7 +303,8 @@ usePaletteAction({
                   <el-dropdown-menu>
                     <el-dropdown-item
                       command="restore"
-                      :disabled="!canRestore || snapshotState(row, now) !== 'ready'"
+                      :title="restoreProblem(capability, row)"
+                      :disabled="!canRestore || loading || snapshotState(row, now) !== 'ready' || !!restoreProblem(capability, row)"
                     >恢复为新 PVC</el-dropdown-item>
                     <el-dropdown-item command="yaml">查看 YAML</el-dropdown-item>
                     <el-dropdown-item
@@ -319,9 +321,9 @@ usePaletteAction({
       </div>
     </template>
 
-    <SnapshotAutomation v-if="automationVisible && ready && capability?.available" :key="JSON.stringify(ctx3)"
+    <SnapshotAutomation v-if="automationVisible && ready && capability" :key="JSON.stringify(ctx3)"
       :scope="ctx3" :capability="capability" :pvcs="pvcs" :snapshots="list"
-      @close="automationVisible = false; reloadList()" />
+      @close="automationVisible = false; refresh()" />
     <VolumeSnapshotCreateDialog
       v-if="ready"
       v-model="createVisible"

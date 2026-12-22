@@ -58,6 +58,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -149,6 +150,7 @@ public class ComponentInstallService {
     private final IngressPortService ingressPorts;
     private final IngressListenerSync ingressListeners;
     private final ComponentAuthorization authorizationCheck;
+    private final StorageClassService storageClasses;
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -237,11 +239,6 @@ public class ComponentInstallService {
         String tektonProfile = recipe.tektonProfile()
                 ? resolveTektonProfile(req.getTektonProfile(), asString(previousPlatform.get("tektonProfile")))
                 : null;
-        // OTel 采集栈：表单 > 上次成功 > 默认；Tempo 地址为空直接拒（装完才失败的话，traces 永远发不出去）
-        ResolvedOtel resolvedOtel = recipe.otel() == null ? null
-                : resolveOtel(req.getClusterId(), operator, req.getOtel(),
-                        previousPlatform.get("otel"), recipe.otel());
-        OtelInstallRequest otel = resolvedOtel == null ? null : resolvedOtel.request();
         // 对象存储（SeaweedFS）：StorageClass 必填 —— chart 把 storageClass 无条件写进
         // storageClassName，空串在 K8s 里是「不用动态供给」，会装出一组永远 Pending 的 PVC
         SeaweedInstallRequest seaweed = recipe.seaweedStorage()
@@ -249,6 +246,15 @@ public class ComponentInstallService {
                 : null;
         if (recipe.seaweedStorage()) {
             requireSeaweed(seaweed);
+            var old = last == null ? null : resolveSeaweed(null, previousPlatform.get("seaweed"));
+            if (old == null || !seaweed.getStorageClass().equals(old.getStorageClass())
+                    || seaweed.getMasterReplicas() > old.getMasterReplicas()
+                    || seaweed.getVolumeReplicas() > old.getVolumeReplicas()
+                    || !seaweed.getMasterSize().equals(old.getMasterSize())
+                    || !seaweed.getVolumeSize().equals(old.getVolumeSize())
+                    || !seaweed.getFilerSize().equals(old.getFilerSize())) {
+                storageClasses.requireProvisioning(req.getClusterId(), java.util.Set.of(seaweed.getStorageClass()), "配置 SeaweedFS 存储");
+            }
         }
         // Harbor：暴露方式 + 访问地址；route 模式额外要求 istio（HTTPRoute 挂在 external-gateway 上）
         HarborInstallRequest harbor = recipe.harborRegistry()
@@ -336,7 +342,24 @@ public class ComponentInstallService {
             // 盘是「重装也不删」的（chart 的 resourcePolicy=keep）：先把存储类对齐到集群上那份，
             // 否则表单留空会被 SSA 抹成 null → PVC spec 不可变，直接 Forbidden（2026-10-27 实锤）
             alignHarborStorageClasses(req.getClusterId(), harbor, merged);
+        } else {
+            // 监控与 Tempo 在安装时创建卷模板。检查合并后的值，覆盖默认值与失败重试。
+            var names = new LinkedHashSet<String>();
+            for (var release : merged) {
+                if (last != null && previousValues.containsKey(release.releaseName())) continue;
+                for (String key : release.editableValues().keySet()) {
+                    if (key.endsWith(".storageClassName") || key.endsWith(".storageClass")) {
+                        names.add(java.util.Objects.toString(readPath(release.contractValues(), key), ""));
+                    }
+                }
+            }
+            if (!names.isEmpty()) storageClasses.requireProvisioning(req.getClusterId(), names, "配置组件存储");
         }
+        // 先校验新卷，再为 Tempo 创建桶并发放访问凭据。
+        ResolvedOtel resolvedOtel = recipe.otel() == null ? null
+                : resolveOtel(req.getClusterId(), operator, req.getOtel(),
+                        previousPlatform.get("otel"), recipe.otel());
+        OtelInstallRequest otel = resolvedOtel == null ? null : resolvedOtel.request();
         // 占位符（${cluster.name} / ${thanos.receive.url} / ${tempo.endpoint}）在落库前解析
         List<ReleaseSpec> effective = resolveValues(merged, req.getClusterId(), thanosUrl, calico,
                 tektonProfile, otel);
@@ -351,6 +374,10 @@ public class ComponentInstallService {
         boolean officialOnlyChart = effective.stream()
                 .anyMatch(r -> com.coding.common.models.image.ImageMirroring
                         .officialOnlyChart(r.chartCode()));
+        if (!uninstall && !officialOnlyChart && !"harbor".equals(req.getComponentCode())
+                && "PLATFORM".equalsIgnoreCase(req.getImageSource())) {
+            imageRegistry.requirePlatform(req.getClusterId());
+        }
         com.coding.platformapi.images.ImageRegistry imageRegistryOfThisInstall =
                 "harbor".equals(req.getComponentCode())
                         || uninstall || officialOnlyChart
@@ -431,17 +458,21 @@ public class ComponentInstallService {
         return client.listImages(clusterId, registry.host(), registry.project());
     }
 
+    public String platformImageIssue(String clusterId) {
+        return imageRegistry.platformIssue(clusterId);
+    }
+
     public LonghornPlan.Report longhornPreflight(LonghornPlan.Query query) {
         clusterService.requireProfile(query.clusterId());
         if (query.plan() == null) LonghornPlan.reject("请先选择节点和数据盘");
         query.plan().validate();
+        if ("PLATFORM".equalsIgnoreCase(query.imageSource())) imageRegistry.requirePlatform(query.clusterId());
         var registry = com.coding.platformapi.images.ImageSource.of(query.imageSource())
                 == com.coding.platformapi.images.ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
                 : com.coding.platformapi.images.ImageRegistry.OFFICIAL;
         return client.longhornPreflight(new LonghornPlan.Probe(query.clusterId(), query.plan(), registry.host(), registry.project()));
     }
 
-    /** 前置组件必须已 INSTALLED_HEALTHY（批① 的 metrics-server 无前置，批② 起生效） */
     /**
      * Thanos compactor 保留期的下限（raw ≥ 40h、5m ≥ 10d，见 {@link ThanosRetention}）。
      *
@@ -470,15 +501,16 @@ public class ComponentInstallService {
         }
     }
 
-    private void requireDependencies(String clusterId, ComponentRecipe recipe) {        if (recipe.requires() == null || recipe.requires().isEmpty()) {
+    private void requireDependencies(String clusterId, ComponentRecipe recipe) {
+        if (recipe.requires() == null || recipe.requires().isEmpty()) {
             return;
         }
-        Map<String, String> states = components.status(clusterId).stream()
-                .collect(Collectors.toMap(ComponentStatusDTO::getCode, ComponentStatusDTO::getState));
+        var states = components.status(clusterId).stream()
+                .collect(Collectors.toMap(ComponentStatusDTO::getCode, row -> row));
         for (String dep : recipe.requires()) {
-            if (!ClusterComponentService.HEALTHY.equals(states.get(dep))) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "前置组件未就绪：" + dep + "（需先安装并健康）");
+            String reason = ClusterComponentService.reasonOf(states.get(dep), dep, dep);
+            if (reason != null) {
+                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "前置组件未就绪：" + reason);
             }
         }
     }
@@ -1722,12 +1754,12 @@ public class ComponentInstallService {
 
     /** route 模式必须已有健康的 istio（external-gateway）；另两种模式不要求 */
     private void requireHarborRouteDependency(String clusterId) {
-        Map<String, String> states = components.status(clusterId).stream()
-                .collect(Collectors.toMap(ComponentStatusDTO::getCode, ComponentStatusDTO::getState,
-                        (a, b) -> a));
-        if (!ClusterComponentService.HEALTHY.equals(states.get("istio"))) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "route 模式需要先安装 istio（external-gateway）；或改用 loadBalancer / nodePort 暴露");
+        var istio = components.status(clusterId).stream().filter(row -> "istio".equals(row.getCode()))
+                .findFirst().orElse(null);
+        String reason = ClusterComponentService.reasonOf(istio, "Istio", ClusterComponentService.HARBOR_ROUTE);
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法使用 route 模式：" + reason + "。也可改用 loadBalancer 或 nodePort");
         }
     }
 
@@ -1929,17 +1961,17 @@ public class ComponentInstallService {
             return;
         }
         Map<String, String> bound = existingStorageClasses(clusterId, target.namespace());
-        if (bound.isEmpty()) {
-            return;
-        }
+        var newVolumes = new LinkedHashSet<String>();
         Map<String, Object> values = target.contractValues();
         for (Map.Entry<String, String> e : harborPvcKeys(harbor, values).entrySet()) {
             String existing = bound.get(e.getValue());
-            if (existing == null || existing.isBlank()) {
-                continue;
-            }
             Object requested = readPath(values, e.getKey());
             String wanted = requested instanceof String s ? s.trim() : "";
+            if (existing == null) {
+                newVolumes.add(wanted);
+                continue;
+            }
+            if (existing.isBlank()) continue;
             if (wanted.isEmpty()) {
                 putPath(values, e.getKey(), existing);
                 log.info("Harbor 复用遗留 PVC {}：存储类按盘上的 {} 填回", e.getValue(), existing);
@@ -1951,6 +1983,7 @@ public class ComponentInstallService {
                                 + " 复用这块盘，或先在集群侧删掉这个 PVC 再装");
             }
         }
+        if (!newVolumes.isEmpty()) storageClasses.requireProvisioning(clusterId, newVolumes, "配置 Harbor 存储");
     }
 
     /**
@@ -1984,8 +2017,8 @@ public class ComponentInstallService {
             List<PersistentVolumeClaimDTO> list = k8s.list(query);
             Map<String, String> out = new LinkedHashMap<>();
             for (PersistentVolumeClaimDTO pvc : list == null ? List.<PersistentVolumeClaimDTO>of() : list) {
-                if (pvc.getName() != null && pvc.getStorageClassName() != null) {
-                    out.put(pvc.getName(), pvc.getStorageClassName());
+                if (pvc.getName() != null) {
+                    out.put(pvc.getName(), java.util.Objects.toString(pvc.getStorageClassName(), ""));
                 }
             }
             return out;

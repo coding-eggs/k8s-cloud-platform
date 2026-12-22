@@ -118,7 +118,7 @@ class ComponentFeatureGateTest {
         private final K8sClient k8s = mock(K8sClient.class);
         private final ComponentFeatureGuard guard = unavailableGuard();
         private final WorkloadService svc = new WorkloadService(k8s, mock(K8sWorkloadClient.class),
-                mock(WorkloadValidator.class), mock(GatewayService.class), guard);
+                mock(WorkloadValidator.class), mock(GatewayService.class), guard, mock(StorageClassService.class));
 
         @BeforeEach
         void echoUpdates() {
@@ -194,6 +194,34 @@ class ComponentFeatureGateTest {
         void plain_update_does_not_read_live_object_for_gating() {
             svc.update(workload(Map.of("app", "web"), Map.of()));
             verify(k8s, never()).get(any(WorkloadDTO.class));
+        }
+
+        @Test
+        void topLevelMeshLabelsAreInheritedUnlessOverriddenByThePodTemplate() {
+            var body = workload(Map.of(), Map.of());
+            body.setLabels(Map.of(DATAPLANE, "ambient"));
+            assertThatThrownBy(() -> svc.create(body)).isInstanceOf(CloudPlatformException.class);
+            assertThatThrownBy(() -> svc.update(body)).isInstanceOf(CloudPlatformException.class);
+            body.getPodTemplate().setLabels(Map.of(DATAPLANE, "none"));
+            svc.create(body);
+            when(k8s.get(any(WorkloadDTO.class))).thenReturn(body);
+            var cleared = svc.meshToggle(meshReq("", ""));
+            assertThat(cleared.getLabels()).doesNotContainKey(DATAPLANE);
+        }
+
+        @Test
+        void staticIpsMayBeRetainedOrClearedButNotAddedOrChangedWithoutCalico() {
+            var live = workload(Map.of(), Map.of());
+            live.getPodTemplate().setStaticIps(List.of("10.0.0.2"));
+            when(k8s.get(any(WorkloadDTO.class))).thenReturn(live);
+            var body = workload(Map.of(), Map.of());
+            body.getPodTemplate().setStaticIps(List.of("10.0.0.2"));
+            assertThatThrownBy(() -> svc.create(body)).isInstanceOf(CloudPlatformException.class);
+            svc.update(body);
+            body.getPodTemplate().setStaticIps(List.of("10.0.0.3"));
+            assertThatThrownBy(() -> svc.update(body)).isInstanceOf(CloudPlatformException.class);
+            body.getPodTemplate().setStaticIps(List.of());
+            svc.update(body);
         }
 
         private WorkloadDTO workload(Map<String, String> labels, Map<String, Object> annotations) {
@@ -393,6 +421,20 @@ class ComponentFeatureGateTest {
             svc.update(req("ambient", "wp"));
             svc.update(req(null, null));
             verify(guard, never()).require(any(), any(), any());
+        }
+
+        @Test
+        void unavailableCalicoAllowsShrinkingPoolBindingsButBlocksNewBindings() {
+            var live = ns(null, null);
+            live.setIpv4Pools(List.of("blue", "green"));
+            when(k8s.get(any(NamespaceDTO.class))).thenReturn(live);
+            var body = req(null, null);
+            body.setIpv4Pools(List.of("blue"));
+            svc.update(body);
+            body.setIpv4Pools(List.of());
+            svc.update(body);
+            body.setIpv6Pools(List.of("v6"));
+            assertThatThrownBy(() -> svc.update(body)).isInstanceOf(CloudPlatformException.class);
         }
 
         private NamespaceDTO ns(String mode, String waypoint) {

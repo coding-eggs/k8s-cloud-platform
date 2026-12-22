@@ -31,7 +31,11 @@ public class StorageClassController {
 
     @PostMapping("/options")
     @Operation(summary = "查询当前命名空间可选的存储类名称")
-    public ResponseData<List<String>> options(@RequestBody StorageClassDTO body) {
+    public ResponseData<?> options(@RequestBody StorageClassDTO body,
+                                   @RequestParam(defaultValue = "false") boolean includeAvailability) {
+        if (includeAvailability) {
+            return new ResponseData<>(storageClassService.availability(body.getTenantId(), body.getClusterId(), body.getNamespace()));
+        }
         return new ResponseData<>(storageClassService.options(body.getTenantId(), body.getClusterId(), body.getNamespace()));
     }
 

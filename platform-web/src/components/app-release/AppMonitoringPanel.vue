@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 import { computed, ref, watch } from 'vue'
 import http from '@/api/http'
 import { alertApi } from '@/api'
@@ -97,6 +98,7 @@ function refresh() { reload.value++; emit('refreshStatus') }
       </el-radio-group>
       <el-button size="small" :loading="loading" @click="refresh">刷新</el-button>
     </div></header>
+    <MonitoringAvailability :cluster-id="application.clusterId" />
     <p v-if="error" role="alert">监控读取失败，请刷新重试。</p>
     <template v-if="view && verdict">
       <section class="panel summary">

@@ -31,6 +31,7 @@ const result = ref<RegistryBrowseResult | null>(null)
 
 const loading = ref(false)
 const detailLoading = ref(false)
+let detailRequest = 0
 /** 与「这一层是空的」区分开 —— 浏览失败必须让用户看见 */
 const error = ref('')
 
@@ -88,6 +89,7 @@ const canWriteConnections = computed(() =>
 const canManageProjects = computed(() => perm.has(apiCodes.registryProjectManage))
 /** 平台 Harbor：地址固定、连接是同步发出来的 robot，不接受手工新建 */
 const selectedIsInstalled = computed(() => selected.value?.origin === 'INSTALLED')
+const harborIssue = computed(() => selected.value?.componentIssue)
 
 /** 连接表单：新建与编辑共用。id 为空 = 新建 */
 const form = reactive({
@@ -169,7 +171,7 @@ async function save(): Promise<void> {
 
 /** 能不能测这条连接：管理员随便测；租户只能测自己租户的行（后端同一口径） */
 function canTest(row: CredentialView): boolean {
-  return canManageProjects.value || !!row.tenantId
+  return !harborIssue.value && (canManageProjects.value || !!row.tenantId)
 }
 
 async function testConn(row: CredentialView): Promise<void> {
@@ -260,54 +262,51 @@ async function rebuild(row: K8sRegistryProject): Promise<void> {
 }
 
 async function loadWarehouses(): Promise<void> {
+  if (loading.value) return
   loading.value = true
+  ++detailRequest
+  result.value = null
   try {
     warehouses.value = await registryApi.warehouses()
     const first = warehouses.value[0]
-    if (first && !selectedId.value) selectedId.value = first.id
+    if (!selected.value) selectedId.value = first?.id ?? ''
   } catch (e) {
     ElMessage.error((e as Error).message)
     warehouses.value = []
+    selectedId.value = ''
   } finally {
     loading.value = false
   }
 }
 
 async function loadDetail(): Promise<void> {
+  const request = ++detailRequest
   const w = selected.value
-  if (!w) return
-  detailLoading.value = true
+  detailLoading.value = !!w
+  connections.value = []
+  projects.value = []
   error.value = ''
   result.value = null
   path.value = []
+  if (!w) return
 
   // 三块分属三个权限域（tenant:credential:read / tenant:registry:project:read /
   // tenant:registry:catalog），各自 try/catch —— 一处 403 不能连带打死另外两块。
-  try {
-    connections.value = await credentialApi.list()
-  } catch (e) {
-    connections.value = []
-    error.value = (e as Error).message
-  }
-  try {
-    projects.value = w.clusterId ? await registryApi.projects(w.clusterId) : []
-  } catch {
-    // 项目台账是附加信息：租户没有平台 Harbor 的项目时它就是空，不该挡住浏览
-    projects.value = []
-  }
+  const [creds, ledger] = await Promise.allSettled([
+    credentialApi.list(), w.clusterId ? registryApi.projects(w.clusterId) : Promise.resolve([]),
+  ])
+  if (request !== detailRequest) return
+  if (creds.status === 'fulfilled') connections.value = creds.value
+  else error.value = (creds.reason as Error).message
+  if (ledger.status === 'fulfilled') projects.value = ledger.value
   const id = browseId()
-  if (id) {
-    try {
-      result.value = await registryApi.browse(id, [])
-    } catch (e) {
-      error.value = (e as Error).message
-    }
-  }
-  detailLoading.value = false
+  if (id) await browse(id, [])
+  else detailLoading.value = false
 }
 
 /** 当前浏览用的来源 id；没有可用来源（例如装了 Harbor 但一条凭据都没有）时为空串 */
 function browseId(): string {
+  if (harborIssue.value) return ''
   // ⚠️ 内置档必须**先**判：它的 host 与「私有 Docker Hub 账号」同为 docker.io，
   //    先走 browseCredential 就会拿私有 token 去翻公共档（看到自己的私有仓库）。
   if (selected.value?.origin === 'BUILTIN') return selectedId.value
@@ -318,15 +317,18 @@ function browseId(): string {
 const canBrowse = computed(() => !!browseId())
 
 async function browse(id: string, p: string[]): Promise<void> {
+  if (!id || harborIssue.value) return
+  const request = ++detailRequest
   path.value = p
   detailLoading.value = true
   error.value = ''
   try {
-    result.value = await registryApi.browse(id, p)
+    const next = await registryApi.browse(id, p)
+    if (request === detailRequest) result.value = next
   } catch (e) {
-    error.value = (e as Error).message
+    if (request === detailRequest) error.value = (e as Error).message
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
@@ -358,13 +360,15 @@ async function copyImage(node: RegistryNode): Promise<void> {
   else ElMessage.warning('当前浏览器不允许自动复制，请手动选中复制')
 }
 
-watch(selectedId, () => void loadDetail())
+watch(selected, () => void loadDetail())
 onMounted(loadWarehouses)
 </script>
 
 <template>
   <div class="registry-page">
-    <PageHeader title="镜像仓库" />
+    <PageHeader title="镜像仓库">
+      <el-button :loading="loading" @click="loadWarehouses">刷新</el-button>
+    </PageHeader>
 
     <div class="registry-body" v-loading="loading">
       <aside class="wh-list">
@@ -395,6 +399,7 @@ onMounted(loadWarehouses)
         <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
 
         <template v-if="selected">
+          <el-alert v-if="harborIssue" type="warning" :closable="false" show-icon :title="harborIssue" />
           <!-- 内置档没有连接（spec §3.3），整块不渲染 -->
           <template v-if="selected.origin !== 'BUILTIN'">
           <div class="block-head">
@@ -404,7 +409,7 @@ onMounted(loadWarehouses)
               <el-button v-if="canWriteConnections && !selectedIsInstalled"
                          type="primary" size="small" @click="openCreate">新建连接</el-button>
               <el-button v-if="canManageProjects && selectedIsInstalled"
-                         size="small" @click="syncAll">同步全部</el-button>
+                         size="small" :disabled="!!harborIssue" @click="syncAll">同步全部</el-button>
               <el-button v-if="canManageProjects && selectedIsInstalled"
                          size="small" @click="syncPullSecrets">重下发拉取凭据</el-button>
             </div>
@@ -473,7 +478,7 @@ onMounted(loadWarehouses)
               </el-table-column>
               <el-table-column v-if="canManageProjects" label="操作" width="110" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="primary" @click="rebuild(row)">重建账号</el-button>
+                  <el-button link type="primary" :disabled="!!harborIssue" @click="rebuild(row)">重建账号</el-button>
                 </template>
               </el-table-column>
             </el-table>

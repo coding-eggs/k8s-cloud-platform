@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -42,6 +43,7 @@ class HarborRegistryServiceTest {
     private final HarborProjectLock locks = mock(HarborProjectLock.class);
 
     private HarborRegistryService svc;
+    private final ClusterComponentService states = mock(ClusterComponentService.class);
 
     @BeforeEach
     void setUp() {
@@ -50,8 +52,10 @@ class HarborRegistryServiceTest {
                 invocation.getArgument(2, Supplier.class).get());
         svc = new HarborRegistryService(tenants, projects, credentials, credentialService,
                 components, provisioning,
-                new com.coding.platformapi.registry.HarborInstallLocator(operations, provisioning),
+                new com.coding.platformapi.registry.HarborInstallLocator(operations, provisioning, states),
                 harbor, pullSecrets, locks);
+        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of())));
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(tenant("tenant-1", "acme"));
         when(operations.selectLatestSuccess("c1", "harbor")).thenReturn(successOperation());
         K8sCluster cluster = new K8sCluster();
@@ -71,6 +75,16 @@ class HarborRegistryServiceTest {
         when(credentialService.resolveSecret(anyString()))
                 .thenReturn(new com.coding.platformapi.credential.CredentialSecret("robot$any+ci", "pw"));
         when(harbor.probeRobot(anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+    }
+
+    @Test
+    void staleInstallHistoryDoesNotAuthorizeProjectOrRobotWrites() {
+        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
+                new com.coding.platformapi.models.ComponentFlagDTO(false, "Harbor 未安装", List.of("Harbor"))));
+        assertThatThrownBy(() -> svc.ensureAll("c1")).hasMessageContaining("Harbor 未安装");
+        assertThatThrownBy(() -> svc.rebuild("c1", "tenant-1")).hasMessageContaining("Harbor 未安装");
+        verify(components, never()).harborAdminPassword(anyString(), anyString(), anyString());
+        org.mockito.Mockito.verifyNoInteractions(harbor);
     }
 
     @Test

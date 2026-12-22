@@ -9,7 +9,8 @@ import PageHeader from '@/components/PageHeader.vue'
  * <p>对象可读可写（租户可写自己名下的桶）：上传/删除单个对象，不做按前缀批量删；
  * 下载经平台代理（S3 网关只在集群内），单次上传/下载上限 100MB，超过请用 SDK 直连。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import { Search } from '@element-plus/icons-vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -25,6 +26,8 @@ const perm = usePermission()
 
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref('')
+const components = useClusterComponents(clusterId)
+const storageIssue = computed(() => components.unavailableReason('object-storage'))
 const tenants = ref<PlatformTenant[]>([])
 /** 管理员可切换看哪个租户；空 = 全部 */
 const tenantFilter = ref('')
@@ -69,34 +72,48 @@ async function loadTenants(): Promise<void> {
   }
 }
 
+let generation = 0
 async function refresh(): Promise<void> {
+  const request = ++generation
   // 换集群/租户、或刚建删过桶：退回桶列表，避免停在别的租户的桶里
   closeObjects()
+  buckets.value = []
+  quota.value = null
+  stats.value = {}
   if (!clusterId.value) {
-    buckets.value = []
-    quota.value = null
+    loading.value = false
     return
   }
   loading.value = true
   try {
     const tenantId = scopedTenantId()
-    buckets.value = (await objectStorageApi.listBuckets({ clusterId: clusterId.value, tenantId })) ?? []
+    const id = clusterId.value
+    const rows = await objectStorageApi.listBuckets({ clusterId: id, tenantId })
+    if (generation !== request || id !== clusterId.value) return
+    buckets.value = rows ?? []
     // 配额按租户查：管理员没选租户时不查（没有「全部租户的配额」这个概念）
-    quota.value = tenantId
-      ? await objectStorageApi.quota({ clusterId: clusterId.value, tenantId })
+    const limit = tenantId
+      ? await objectStorageApi.quota({ clusterId: id, tenantId })
       : null
-    // 用量单独异步加载：S3 没有桶大小 API，后端要列举求和，不能让列表等它
-    void loadStats()
+    if (generation === request && id === clusterId.value) quota.value = limit
   } finally {
-    loading.value = false
+    if (generation === request) loading.value = false
   }
+}
+
+async function recheck(): Promise<void> {
+  await components.load()
+  if (objBucket.value && !storageIssue.value) await loadObjects()
+  else await refresh()
 }
 
 /** 桶名 → 用量；统计失败不影响列表本身 */
 const stats = ref<Record<string, ObjectStorageBucketStat>>({})
 
-async function loadStats(): Promise<void> {
-  if (!buckets.value.length) {
+watch([buckets, storageIssue], async (_, __, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  if (storageIssue.value || !buckets.value.length) {
     stats.value = {}
     return
   }
@@ -108,11 +125,11 @@ async function loadStats(): Promise<void> {
     })
     const map: Record<string, ObjectStorageBucketStat> = {}
     for (const row of rows ?? []) map[row.bucket] = row
-    stats.value = map
+    if (current) stats.value = map
   } catch {
-    stats.value = {}
+    if (current) stats.value = {}
   }
-}
+})
 
 function statOf(row: ObjectStorageBucket): ObjectStorageBucketStat | undefined {
   return stats.value[row.bucket]
@@ -514,7 +531,7 @@ async function removeObject(row: { key: string }): Promise<void> {
 }
 
 async function loadObjects(): Promise<void> {
-  if (!objBucket.value) return
+  if (!objBucket.value || storageIssue.value) return
   const seq = ++objReqSeq
   const term = searchTerm.value
   objLoading.value = true
@@ -721,7 +738,7 @@ onMounted(async () => {
 
 // 命令面板（Ctrl+K）页内功能：路由 meta.actions 的落点，条件与页面上对应按钮的禁用条件一致
 usePaletteAction({
-  create: { run: openCreate, ready: () => perm.isAdmin && !!clusterId.value && !objBucket.value },
+  create: { run: openCreate, ready: () => perm.isAdmin && !storageIssue.value && !objBucket.value },
 })
 </script>
 
@@ -739,24 +756,26 @@ usePaletteAction({
                  style="width: 170px" @change="refresh">
         <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
       </el-select>
-      <el-button :disabled="!clusterId" @click="objBucket ? loadObjects() : refresh()">刷新</el-button>
-      <el-button v-if="perm.isAdmin && quota && !objBucket" @click="openQuota">
+      <el-button :disabled="!clusterId" :loading="components.loading.value" @click="recheck">刷新</el-button>
+      <el-button v-if="perm.isAdmin && quota && !objBucket" :disabled="!!storageIssue" @click="openQuota">
         配额 {{ quota.used }}/{{ quota.maxBuckets }}
       </el-button>
-      <el-button v-if="perm.isAdmin && !objBucket" type="primary" :disabled="!clusterId" @click="openCreate">
+      <el-button v-if="perm.isAdmin && !objBucket" type="primary" :disabled="!!storageIssue" @click="openCreate">
         创建桶
       </el-button>
     </PageHeader>
 
-    <p v-if="perm.isAdmin && !tenantFilter && !objBucket" class="os-hint">
+    <el-alert v-if="storageIssue" :type="components.loading.value ? 'info' : 'warning'" :closable="false" show-icon
+              :title="storageIssue" />
+    <p v-else-if="perm.isAdmin && !tenantFilter && !objBucket" class="os-hint">
       当前显示全部租户的桶。要设置配额或代建桶，请先在右上角选择租户。
     </p>
 
-    <el-table v-if="!objBucket" :data="buckets" class="panel" empty-text="还没有桶（管理员可在右上角创建）">
+    <el-table v-if="!objBucket" :data="buckets" class="panel" :empty-text="storageIssue ? '暂无桶记录' : '还没有桶（管理员可在右上角创建）'">
       <el-table-column label="桶名" min-width="240">
         <template #default="{ row }">
           <div class="os-bucket">
-            <el-button link type="primary" @click="openObjects(row)">{{ row.bucket }}</el-button>
+            <el-button link type="primary" :disabled="!!storageIssue" @click="openObjects(row)">{{ row.bucket }}</el-button>
             <el-tag v-if="row.anonymousRead" size="small" type="warning" effect="plain">公开读</el-tag>
             <span v-if="row.displayName && row.displayName !== row.bucket" class="os-bucket-alias">
               {{ row.displayName }}
@@ -782,10 +801,10 @@ usePaletteAction({
       <el-table-column prop="createdAt" label="创建时间" width="170" />
       <el-table-column label="操作" width="340" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openObjects(row)">浏览</el-button>
+          <el-button link type="primary" :disabled="!!storageIssue" @click="openObjects(row)">浏览</el-button>
           <el-button link type="primary" @click="openCredentials(row)">凭据</el-button>
-          <el-button v-if="perm.isAdmin" link type="primary" @click="openQuotaEdit(row)">配额</el-button>
-          <el-button v-if="perm.isAdmin" link type="primary" @click="toggleAnonymous(row)">
+          <el-button v-if="perm.isAdmin" link type="primary" :disabled="!!storageIssue" @click="openQuotaEdit(row)">配额</el-button>
+          <el-button v-if="perm.isAdmin" link type="primary" :disabled="!!storageIssue && !row.anonymousRead" @click="toggleAnonymous(row)">
             {{ row.anonymousRead ? '取消公开' : '公开读' }}
           </el-button>
           <el-button v-if="perm.isAdmin" link type="danger" @click="removeBucket(row)">删除</el-button>
@@ -809,7 +828,7 @@ usePaletteAction({
           <el-input v-model="objSearch" size="small" clearable :prefix-icon="Search"
                     class="os-search" placeholder="在当前目录下按前缀搜索（区分大小写）"
                     @input="onSearchInput" @clear="onSearchNow" @keyup.enter="onSearchNow" />
-          <el-button v-if="canWrite" size="small" type="primary" :loading="uploading" @click="pickFile">
+          <el-button v-if="canWrite" size="small" type="primary" :disabled="!!storageIssue" :loading="uploading" @click="pickFile">
             {{ uploading ? `上传中 ${uploadPercent}%` : '上传' }}
           </el-button>
           <el-button size="small" :disabled="!objPrefix" @click="upOne">上一级</el-button>
@@ -977,7 +996,7 @@ usePaletteAction({
       </p>
       <template #footer>
         <el-button @click="credVisible = false">关闭</el-button>
-        <el-button v-if="perm.isAdmin" type="primary" @click="issueCredential">生成新凭据</el-button>
+        <el-button v-if="perm.isAdmin" type="primary" :disabled="!!storageIssue" @click="issueCredential">生成新凭据</el-button>
       </template>
     </el-dialog>
   </div>

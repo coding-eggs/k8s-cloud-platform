@@ -41,17 +41,33 @@ public class AppFeatureGate {
     private final ComponentFeatureGuard guard;
     private final ClusterComponentService components;
     private final GatewayService gateways;
+    private final StorageClassService storageClasses;
 
-    public AppFeatureGate(ComponentFeatureGuard guard, ClusterComponentService components, GatewayService gateways) {
+    public AppFeatureGate(ComponentFeatureGuard guard, ClusterComponentService components, GatewayService gateways,
+                          StorageClassService storageClasses) {
         this.guard = guard;
         this.components = components;
         this.gateways = gateways;
+        this.storageClasses = storageClasses;
     }
 
     public void assertCanEnable(String clusterId, Map<String, Object> before, Map<String, Object> after) {
+        if (newVolume(before, after)) storageClasses.requireAvailable(clusterId, storageClass(after), "开启持久化");
         for (String code : AppServiceFeatures.newlyEnabled(before, after)) {
             guard.require(clusterId, code, "开启" + AppServiceFeatures.LABELS.getOrDefault(code, code));
         }
+    }
+
+    private static boolean persistent(Map<String, Object> data) {
+        return data != null && data.get("port") != null && Boolean.TRUE.equals(data.get("persistenceEnabled"));
+    }
+
+    private static String storageClass(Map<String, Object> data) {
+        return java.util.Objects.toString(data.get("storageClass"), "").trim();
+    }
+
+    private static boolean newVolume(Map<String, Object> before, Map<String, Object> after) {
+        return persistent(after) && (!persistent(before) || !storageClass(before).equals(storageClass(after)));
     }
 
     /** waypoint 存在且能处理服务流量；name 为 null 不查 */
@@ -96,6 +112,13 @@ public class AppFeatureGate {
         for (String key : next.services().keySet()) {
             Map<String, Object> desired = next.effective(key);
             anyService |= desired.get("port") != null;
+            if ((appPicked || selected.contains(key)) && newVolume(live.effective(key), desired)) {
+                try {
+                    storageClasses.requireAvailable(app.getClusterId(), storageClass(desired), "开启持久化");
+                } catch (CloudPlatformException ex) {
+                    problems.computeIfAbsent(ex.getMessage(), k -> new ArrayList<>()).add(key);
+                }
+            }
             var required = AppServiceFeatures.required(desired);
             if (required.isEmpty()) {
                 continue;
@@ -107,11 +130,10 @@ public class AppFeatureGate {
             var newly = picked ? AppServiceFeatures.newlyEnabled(live.effective(key), desired) : java.util.Set.of();
             for (String code : required) {
                 ComponentFlagDTO flag = flags.get(code);
-                if (flag != null && flag.available()) {
+                String reason = ComponentFeatureGuard.unavailableReason(flag);
+                if (reason == null) {
                     continue;
                 }
-                String reason = flag == null || flag.reason() == null || flag.reason().isBlank()
-                        ? "依赖的集群组件未安装或未就绪" : flag.reason();
                 String label = AppServiceFeatures.LABELS.getOrDefault(code, code);
                 if (newly.contains(code)) {
                     problems.computeIfAbsent("无法开启" + label + "：" + reason, k -> new ArrayList<>()).add(key);

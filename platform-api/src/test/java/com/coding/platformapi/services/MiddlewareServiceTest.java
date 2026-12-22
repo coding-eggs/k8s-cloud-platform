@@ -30,6 +30,7 @@ import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -69,10 +70,13 @@ class MiddlewareServiceTest {
             instances, operations, operators, client, catalog,
             JsonMapper.builder().build(), storageClasses, allocations, cache, metricsService,
             objectStorage, components, referenceGuard, imageRegistry,
-            org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
+            org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class),
+            new ComponentFeatureGuard(components));
 
     @BeforeEach
     void noImageRegistryByDefault() {
+        when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of())));
         when(clusterService.options()).thenReturn(List.of());
         when(imageRegistry.resolve(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(com.coding.platformapi.images.ImageRegistry.OFFICIAL);
@@ -113,6 +117,50 @@ class MiddlewareServiceTest {
         s.setChartVersion("0.27.0");
         s.setMessage(ready ? "运行中" : "CRD 未就绪");
         return s;
+    }
+
+    @Test
+    void unavailableMonitoringBlocksOnlyNewCollectionBeforeAnyWrites() {
+        when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
+        when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
+                new com.coding.platformapi.models.ComponentFlagDTO(false, "Prometheus Operator 未安装", List.of())));
+        var request = createRequest();
+        request.setMetricsEnabled(true);
+        assertThatThrownBy(() -> service.create(request, "admin", "t1"))
+                .hasMessageContaining("Prometheus Operator 未安装");
+        var instance = instance("redis", "STANDALONE");
+        when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance);
+        var edit = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        edit.setInstanceId("mwi_1");
+        edit.setMetricsEnabled(true);
+        assertThatThrownBy(() -> service.scale(edit, "admin", null)).hasMessageContaining("Prometheus Operator");
+        verify(instances, never()).insert(any());
+        verify(operations, never()).insert(any());
+        verify(client, never()).create(anyString(), any());
+        verify(client, never()).scale(anyString(), any());
+        request.setMetricsEnabled(false);
+        assertThatCode(() -> service.create(request, "admin", "t1")).doesNotThrowAnyException();
+        verify(storageClasses).requireAvailable("c1", null, "创建中间件存储卷");
+        instance.setSpecJson("{\"metricsEnabled\":true}");
+        assertThatCode(() -> service.scale(edit, "admin", null)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void milvusReportsStorageIssuesBeforeItCreatesBuckets() {
+        when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
+        when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未就绪");
+        var broken = new StorageClassProvisionerDTO();
+        broken.setName("default");
+        broken.setIsDefault(true);
+        broken.setUnavailableReason("Longhorn 未安装");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(broken));
+        var options = service.formOptions("c1", "t1");
+        assertThat(options.getStorageClassIssues()).containsEntry("default", "Longhorn 未安装").containsKey("");
+        assertThat(options.getObjectStorageIssue()).contains("SeaweedFS 未就绪");
+        assertThat(options.isObjectStorageAvailable()).isFalse();
+        assertThatThrownBy(() -> service.create(milvusRequest("PLATFORM"), "admin", "t1"))
+                .hasMessageContaining("SeaweedFS 未就绪");
+        verify(objectStorage, never()).createBucket(any(), anyString());
     }
 
     @Test
@@ -872,7 +920,7 @@ class MiddlewareServiceTest {
     void milvusAuthEnabledReachesK8sAndIsRecordedWithoutThePassword() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
         when(client.create(anyString(), any())).thenReturn(true);
-        when(components.seaweedInstalled("c1")).thenReturn(true);
+        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1")).thenReturn("http://s3:8333");
         ObjectStorageBucketView bucket = new ObjectStorageBucketView();
         bucket.setId("obk_1");
@@ -984,11 +1032,11 @@ class MiddlewareServiceTest {
     @Test
     void formOptionsReportsObjectStorageAvailability() {
         when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
-        when(components.seaweedInstalled("c1")).thenReturn(true);
+        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
 
         assertThat(service.formOptions("c1", null).isObjectStorageAvailable()).isTrue();
 
-        when(components.seaweedInstalled("c1")).thenThrow(new RuntimeException("boom"));
+        when(components.seaweedUnavailableReason("c1")).thenThrow(new RuntimeException("boom"));
         assertThat(service.formOptions("c1", null).isObjectStorageAvailable()).isFalse();
     }
 
@@ -1034,7 +1082,7 @@ class MiddlewareServiceTest {
     void milvusPlatformStorageCreatesBucketAndPassesCredentials() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
         when(client.create(anyString(), any())).thenReturn(true);
-        when(components.seaweedInstalled("c1")).thenReturn(true);
+        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1"))
                 .thenReturn("http://platform-seaweedfs-s3.platform-storage:8333");
 
@@ -1079,7 +1127,7 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
         when(client.create(anyString(), any())).thenThrow(new CloudPlatformException(
                 com.coding.common.exception.EnumResponseType.ERROR, "调用 k8s-server 失败: timeout"));
-        when(components.seaweedInstalled("c1")).thenReturn(true);
+        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1"))
                 .thenReturn("http://platform-seaweedfs-s3.platform-storage:8333");
         ObjectStorageBucketView bucket = new ObjectStorageBucketView();
@@ -1246,7 +1294,7 @@ class MiddlewareServiceTest {
     void createDeletesBucketWhenLedgerInsertFails() {
         // 建桶之后、调 k8s 之前失败 = 确定没建成，可以安全回收（连同凭据）
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
-        when(components.seaweedInstalled("c1")).thenReturn(true);
+        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1"))
                 .thenReturn("http://platform-seaweedfs-s3.platform-storage:8333");
         ObjectStorageBucketView bucket = new ObjectStorageBucketView();

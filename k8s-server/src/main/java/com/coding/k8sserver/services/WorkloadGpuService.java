@@ -30,12 +30,18 @@ public class WorkloadGpuService {
         var observation = snapshots.catalog(cluster,clients.getAdminClient(cluster));
         var view = quotas.read(new GpuNamespaceQuota.Query(cluster,ns),observation.rules());
         var approved = view.rows().stream().filter(r -> approved(view,r)).toList();
-        var warnings = view.rows().stream().filter(r -> r.hard() != null && r.hard() > 0 && r.mode().startsWith("CLASS_"))
-                .map(r -> r.specId() + " 的 DeviceClass " + switch (r.mode()) {
-                    case "CLASS_MISSING" -> "缺失，请联系管理员修复";
-                    case "CLASS_CONFLICT" -> "归属或配置冲突，请联系管理员核对";
-                    default -> "暂时无法核验，请刷新重试";
-                }).toList();
+        var warnings = new ArrayList<String>();
+        for (var row : view.rows()) {
+            if (row.hard() == null || row.hard() <= 0 || "DRA".equals(row.mode())) continue;
+            warnings.add(row.specId() + switch (row.mode()) {
+                case "CLASS_MISSING" -> " 的 DeviceClass 缺失，请联系管理员修复";
+                case "CLASS_CONFLICT" -> " 的 DeviceClass 归属或配置冲突，请联系管理员核对";
+                case "UNAVAILABLE" -> " 已有配额，但暂无节点提供此规格。请检查节点和 DRA 驱动是否已上报设备";
+                default -> " 的 DeviceClass 暂时无法核验，请刷新重试";
+            });
+        }
+        if ("PENDING".equals(view.state())) warnings.add("GPU 配额尚未生效，请稍后刷新");
+        else if (view.rows().isEmpty()) warnings.add("未发现 GPU 整卡规格，请检查节点和 DRA 驱动是否已上报设备");
         if (approved.isEmpty()) return new GpuWorkloadOptions(view.state(),List.of(),warnings);
         List<GpuValidationView> evidence;
         try {

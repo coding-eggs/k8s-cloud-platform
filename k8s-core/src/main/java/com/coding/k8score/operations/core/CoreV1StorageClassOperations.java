@@ -97,10 +97,12 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
         }
         // ⚠️ 名单**整批只读一次**（不是每个 SC 读一次）—— 它是集群级的一个小列表
         Set<String> csi = csiDriverNames(client);
+        var readiness = new StorageDriverReadiness(client, csi);
         return client.storage().v1().storageClasses().list(options).getItems().stream()
                 .map(converter::revert)
                 .filter(Objects::nonNull)
                 .peek(dto -> fillExpansion(dto, csi))
+                .peek(readiness::inspect)
                 .toList();
     }
 

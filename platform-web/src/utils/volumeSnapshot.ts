@@ -1,4 +1,4 @@
-import type { K8sVolumeSnapshot } from '@/types'
+import type { K8sPvc, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 
 /** 快照状态（按 spec §6.1 的顺序判断） */
 export type SnapshotState = 'deleting' | 'failed' | 'ready' | 'stalled' | 'pending'
@@ -93,3 +93,25 @@ export const RESTORE_NOTE = '恢复后的 PVC 容量不能小于快照大小；�
 
 /** PVC 行操作禁用时的 tooltip（与后端报错同一句） */
 export const UNSUPPORTED_TEXT = '该 PVC 所在的存储类不支持快照'
+
+export function snapshotGate(capability: VolumeSnapshotCapability | null): string {
+  if (!capability) return '暂时无法获取快照组件状态，请刷新重试'
+  if (capability.available) return ''
+  const reason = capability.reason
+  return reason === 'NO_CRD' || reason === 'NO_CLASS' ? GATE_TEXT[reason] : reason || UNSUPPORTED_TEXT
+}
+
+export function snapshotProblem(capability: VolumeSnapshotCapability | null, pvc: K8sPvc): string {
+  if (pvc.phase !== 'Bound') return 'PVC 未绑定'
+  const sc = capability?.storageClasses.find(s => s.name === pvc.storageClassName)
+  return sc?.unavailableReason || snapshotGate(capability) || (sc?.snapshotClasses.length ? '' : UNSUPPORTED_TEXT)
+}
+
+export function restoreProblem(capability: VolumeSnapshotCapability | null, snapshot: K8sVolumeSnapshot): string {
+  const issue = snapshotGate(capability)
+  if (issue) return issue
+  const driver = capability?.classes.find(c => c.name === snapshot.volumeSnapshotClassName)?.driver
+  if (!driver) return '无法确认快照来源驱动，请检查快照类是否存在'
+  const classes = capability?.storageClasses.filter(c => c.provisioner === driver) ?? []
+  return classes.some(c => !c.unavailableReason) ? '' : classes[0]?.unavailableReason || '没有与快照驱动匹配的存储类'
+}

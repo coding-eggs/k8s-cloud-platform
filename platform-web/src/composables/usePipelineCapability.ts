@@ -10,9 +10,7 @@ import type { PipelineCacheStatus } from '@/types'
  * <p>入参 clusterId ref；切换集群自动重读。**三态**：
  * <ul>
  *   <li>{@code true} / {@code false} —— 探测到了，页面据此提示并把动作按下去；</li>
- *   <li>{@code null}（{@link available} 为 null）= **不知道**：没权限读、还没拉回来、或拉失败。
- *       这一态**不做门控**（不显示横幅、不禁用）—— 门控是「别让用户点了才收 500」的体验改进，
- *       不是安全边界，真正的拦截永远在后端。用「不知道」去禁用，只会让没权限的人看到一片灰。</li>
+ *   <li>{@code null} = 尚不能确认。只有明确可用才允许执行，编辑、查询和取消不受影响。</li>
  * </ul>
  *
  * <p>⚠️ <b>为什么不复用 /cluster/capability/get</b>：那份快照里**没有 Tekton**，
@@ -24,7 +22,7 @@ import type { PipelineCacheStatus } from '@/types'
  * 没有就不发请求（省一次注定被拒的往返，也不会一进页面就弹 403）。
  *
  * <p>返回的是一组普通 ref —— 在 `<script setup>` 顶层解构后，模板里可直接写
- * `v-if="cap.available === false"`（顶层绑定会被解包）。
+ * `v-if="available !== true"`（顶层绑定会被解包）。
  */
 export function usePipelineCapability(
   clusterId: Ref<string | null | undefined>,
@@ -37,30 +35,30 @@ export function usePipelineCapability(
   const reason = ref<string | null>(null)
   const cache = ref<PipelineCacheStatus | null>(null)
   const loading = ref(false)
+  let generation = 0
 
   async function load(): Promise<void> {
+    const current = ++generation
     const id = clusterId.value
+    available.value = null
+    cache.value = null
     if (!id || !perm.has(apiCodes.pipelineRead)) {
-      available.value = null
-      reason.value = null
-      cache.value = null
+      loading.value = false
+      reason.value = !id ? '请先选择集群和命名空间' : '当前身份无权读取流水线运行条件'
       return
     }
     loading.value = true
+    reason.value = '正在检查 Tekton 和工作区存储…'
     try {
       const c = await pipelineApi.capability(id, tenantId?.value ?? undefined, namespace?.value ?? undefined)
-      // 加载期间切了集群 → 丢弃过期结果，等下一次 watch 触发
-      if (clusterId.value !== id) return
+      if (current !== generation) return
       available.value = c?.available ?? null
-      reason.value = c?.reason ?? null
+      reason.value = c?.available === true ? null : c?.reason || '无法确认流水线运行条件，请重新探测'
       cache.value = c?.cache ?? null
     } catch {
-      if (clusterId.value !== id) return
-      available.value = null // 拦截器已提示；按「不知道」降级，不禁用
-      reason.value = null
-      cache.value = null
+      if (current === generation) reason.value = '无法获取流水线运行条件，请重新探测'
     } finally {
-      loading.value = false
+      if (current === generation) loading.value = false
     }
   }
 
@@ -80,7 +78,7 @@ export function usePipelineCapability(
 
   const nsRef = namespace ?? ref<string | null>(null)
   const tenantRef = tenantId ?? ref<string | null>(null)
-  watch([clusterId, nsRef, tenantRef], () => { void load() }, { immediate: true })
+  watch([clusterId, nsRef, tenantRef, () => perm.has(apiCodes.pipelineRead)], () => { void load() }, { immediate: true, flush: 'sync' })
 
   return { available, reason, cache, loading, load, clearCache }
 }

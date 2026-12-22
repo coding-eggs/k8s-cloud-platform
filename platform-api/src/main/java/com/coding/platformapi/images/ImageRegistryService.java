@@ -39,6 +39,25 @@ public class ImageRegistryService {
 
     /** 该集群的镜像仓库（host 不带 scheme）；未配置 → {@link ImageRegistry#OFFICIAL} */
     public ImageRegistry resolve(String clusterId) {
+        ImageRegistry target = configured(clusterId);
+        return target.enabled() && harborRegistry.imageSourceIssue(target.host()) != null
+                ? ImageRegistry.OFFICIAL : target;
+    }
+
+    /** 显式选择平台仓库前检查实际镜像来源；业务集群可以使用管理集群或外部镜像源。 */
+    public String platformIssue(String clusterId) {
+        ImageRegistry target = configured(clusterId);
+        if (!target.enabled()) return "未配置可用的平台镜像仓库，请先安装 Harbor 或配置镜像源";
+        return harborRegistry.imageSourceIssue(target.host());
+    }
+
+    public void requirePlatform(String clusterId) {
+        String reason = platformIssue(clusterId);
+        if (reason != null) throw new com.coding.common.exception.CloudPlatformException(
+                com.coding.common.exception.EnumResponseType.OPERATION_NOT_SUPPORTED, "无法使用平台仓库：" + reason);
+    }
+
+    private ImageRegistry configured(String clusterId) {
         if (!enabled) {
             return ImageRegistry.OFFICIAL;
         }

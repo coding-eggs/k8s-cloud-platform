@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
   buildParameters, deploymentActive, imageRepo, imageTagError, imageTagPreview, javaOptions, profileError, previewPins, previousParameters, runSummary,
-  defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices,
+  defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices, imageRegistryIssue,
 } from '../runParameters.ts'
 
 const git = { id: 'git', type: 'git', config: { revision: 'main', repo: 'https://git.example.com/project' } }
@@ -19,6 +19,15 @@ const lastRun = {
   }),
   sourceJson: JSON.stringify([{ nodeId: 'git', sha: 'a'.repeat(40) }]),
 } as PipelineRun
+
+test('只拦截选中且使用失效连接的镜像节点，不影响屏蔽推送或使用另一仓库', () => {
+  const managed = { id: 'reg', name: '项目仓库', endpoint: 'harbor', componentIssue: 'Harbor 未就绪' }
+  const other = { id: 'other', name: '外部仓库', endpoint: 'other' }
+  assert.match(imageRegistryIssue(nodes, [managed, other]), /image.*项目仓库.*Harbor 未就绪/)
+  assert.equal(imageRegistryIssue([git, java], [managed]), '')
+  assert.equal(imageRegistryIssue([{ ...image, config: { registryConnectionId: 'other' } }], [managed, other]), '')
+  assert.match(imageRegistryIssue(nodes, []), /检查配置和授权/)
+})
 
 test('默认 Maven 命令支持 Profile 和测试选项，自定义脚本只开放显式引用的参数', () => {
   assert.deepEqual(javaOptions(java), { profile: true, profileRequired: false, tests: true, defaultSkip: true })

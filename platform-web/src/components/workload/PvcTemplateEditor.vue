@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PvcTemplate } from '@/types/workload'
 import { ensureModelList } from './modelList'
-import { useResourceOptions } from '@/composables/useResourceOptions'
+import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
 
 const { options } = useResourceOptions()
 
@@ -63,9 +63,11 @@ function onStorageInput(p: PvcTemplate, raw: string): void {
           </el-input>
         </el-form-item>
         <el-form-item label="存储类">
-          <el-select v-model="p.storageClassName" :disabled="disabled" filterable allow-create default-first-option clearable placeholder="storageClassName（可选）" style="width: 260px">
-            <el-option v-for="n in options.storageClasses" :key="n" :label="n" :value="n" />
+          <el-select v-model="p.storageClassName" :disabled="disabled" filterable default-first-option clearable placeholder="storageClassName（可选）" style="width: 260px">
+            <el-option v-for="n in options.storageClasses" :key="n" :label="n" :value="n"
+              :disabled="!!options.storageErrors[n]">{{ n }} {{ options.storageErrors[n] }}</el-option>
           </el-select>
+          <div v-if="!disabled && storageProblem(options, p.storageClassName)" class="c4-hint warn">{{ storageProblem(options, p.storageClassName) }}</div>
         </el-form-item>
         <el-form-item label="卷模式">
           <el-select v-model="p.volumeMode" :disabled="disabled" placeholder="volumeMode" style="width: 200px">

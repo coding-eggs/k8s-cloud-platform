@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 /** 节点指标面板：4 图（CPU/内存/网络/磁盘），每图独立时间范围（15m/30m/60m）。
  * 数据源 node_exporter，按 instance=<internalIp>:9100 过滤；刷新由父级「全局刷新」驱动（defineExpose.refresh）。 */
 import { onMounted, reactive, watch } from 'vue'
@@ -65,6 +66,7 @@ defineExpose({ refresh: fetchAll })
 
 <template>
   <section class="metrics-panel">
+    <MonitoringAvailability :cluster-id="clusterId" />
     <div class="mp-head">
       <h3 class="mp-title">监控指标（node_exporter）</h3>
       <span v-if="!instance" class="muted">未获取到节点内网 IP，无法查询监控数据</span>

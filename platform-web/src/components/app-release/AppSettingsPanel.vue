@@ -14,6 +14,7 @@ import { appServiceApi } from '@/api'
 import type { AppServiceMesh, AppSettings, AppSettingsView } from '@/types'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import AppMeshForm from './AppMeshForm.vue'
+import { newSettingsFlags } from './appFeatures'
 
 const props = defineProps<{
   appId: string
@@ -58,6 +59,8 @@ const pending = computed(() => canon(props.view.settings) !== canon(props.view.l
 const tracingLocked = computed(() =>
   !form.value.tracing && !props.view.settings?.tracing && !comps.available('otel-collection'))
 const meshAvailable = computed(() => comps.available('ambient-mesh'))
+const featureIssue = computed(() => newSettingsFlags(props.view.settings, form.value)
+  .map(comps.unavailableReason).find(Boolean) || '')
 
 function setTracing(on: boolean): void {
   const next: AppSettings = { ...form.value, tracing: on || undefined }
@@ -74,6 +77,7 @@ const mesh = computed<AppServiceMesh | undefined>({
 
 const saving = ref(false)
 async function save(): Promise<void> {
+  if (saving.value || invalid.value || featureIssue.value || !props.editable || !dirty.value) return
   saving.value = true
   try {
     await appServiceApi.updateSettings({
@@ -114,8 +118,10 @@ async function save(): Promise<void> {
                  :readonly="!editable" :mesh-available="meshAvailable"
                  :mesh-reason="comps.unavailableReason('ambient-mesh')" :canary-keys="canaryKeys" />
     <div class="app-settings__save">
-      <el-button type="primary" :loading="saving" :disabled="!editable || !dirty || invalid" :title="invalid ? 'L7 需要选择 waypoint' : ''" @click="save">保存</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!editable || !dirty || invalid || !!featureIssue"
+                 :title="invalid ? 'L7 需要选择 waypoint' : featureIssue" @click="save">保存</el-button>
       <el-button :disabled="!editable || !dirty" @click="reset">还原</el-button>
+      <span v-if="featureIssue" class="form-tip warn">{{ featureIssue }}</span>
       <el-tag v-if="pending && !dirty" type="warning" effect="light" size="small">有待发布改动</el-tag>
       <span class="muted">保存只改期望值；发布时勾选「应用设置」后作用于全部服务（会让所有服务滚动重启）。</span>
     </div>

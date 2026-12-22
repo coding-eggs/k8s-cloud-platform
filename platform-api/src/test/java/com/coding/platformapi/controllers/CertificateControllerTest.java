@@ -5,6 +5,7 @@ import com.coding.common.audit.AuditTargetResolver;
 import com.coding.common.audit.Auditable;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -12,6 +13,7 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.services.CertificateService;
+import com.coding.platformapi.services.ComponentFeatureGuard;
 import com.coding.platformapi.services.NamespaceAccessGuard;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
@@ -49,8 +51,9 @@ class CertificateControllerTest {
     private final K8sServerGateway gateway = mock(K8sServerGateway.class);
     private final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     private final AuthContext auth = new AuthContext(json, "data");
+    private final ComponentFeatureGuard guard = mock(ComponentFeatureGuard.class);
     private final CertificateService service = new CertificateService(new K8sComponentClient(gateway), auth,
-            new NamespaceAccessGuard(allocations, auth));
+            new NamespaceAccessGuard(allocations, auth), guard);
     private final ClusterCertificateController cluster = new ClusterCertificateController(service);
     private final TenantCertificateController tenant = new TenantCertificateController(service);
 
@@ -69,6 +72,20 @@ class CertificateControllerTest {
 
     @AfterEach void clear() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test void missingCertManagerBlocksIssuanceButAllowsDisablingAndDeleting() {
+        login(List.of("admin"), "", "platform:cluster:manage");
+        doThrow(new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "cert-manager 未安装"))
+                .when(guard).require(eq("c"), eq("gateway-tls"), anyString());
+        assertThatThrownBy(() -> cluster.issue(ISSUE)).hasMessageContaining("cert-manager");
+        assertThatThrownBy(() -> cluster.update(ISSUE)).hasMessageContaining("cert-manager");
+        assertThatThrownBy(() -> cluster.renew(ACTION)).hasMessageContaining("cert-manager");
+        assertThatThrownBy(() -> cluster.issuer(ISSUER)).hasMessageContaining("cert-manager");
+        assertThatThrownBy(() -> cluster.policy(POLICY)).hasMessageContaining("cert-manager");
+        verifyNoInteractions(gateway);
+        service.delete(true, ACTION);
+        service.setPolicy(new Policy("c", "demo", false, "Issuer", "internal", List.of(), List.of(), false, 90));
     }
 
     @Test void adminRoleAndClusterPermissionAreBothRequired() {

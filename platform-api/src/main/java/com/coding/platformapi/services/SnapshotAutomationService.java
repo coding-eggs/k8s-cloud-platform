@@ -104,6 +104,17 @@ public class SnapshotAutomationService {
         if (plan==null || !scope.getId().equals(plan.getAllocationId())) throw invalid("快照计划不存在");
         if (q.paused()==null) throw invalid("请选择暂停或恢复");
         if (plan.isPaused()==q.paused()) return;
+        if (!q.paused()) {
+            var query = new PersistentVolumeClaimDTO();
+            query.setName(plan.getPvcName());
+            query.setTenantId(scope.getTenantId());
+            query.setClusterId(scope.getClusterId());
+            query.setNamespace(scope.getNamespace());
+            var pvc = k8s.get(query);
+            if (pvc == null || !Objects.equals(plan.getPvcUid(), pvc.getUid()) || !"Bound".equals(pvc.getPhase()))
+                throw invalid("源 PVC 已更换、删除或未绑定");
+            snapshots.resolveClassFor(pvc, plan.getClassName(), scope.getClusterId());
+        }
         plan.setPaused(q.paused());
         long now=System.currentTimeMillis();
         plan.setSkipBefore(now);
@@ -123,6 +134,7 @@ public class SnapshotAutomationService {
         var snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
         if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp()))
             throw invalid("只有就绪且未删除的快照可以验证");
+        snapshots.requireVerification(q.clusterId(), q.storageClassName(), snapshot);
         var run = new SnapshotRun();
         run.setId(id());
         run.setKind("VERIFY");

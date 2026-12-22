@@ -9,8 +9,9 @@ import { MoreFilled } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MeshStatusBanner from '@/components/mesh/MeshStatusBanner.vue'
-import { gatewayApi } from '@/api'
-import { useMeshStatus } from '@/composables/useMeshStatus'
+import { gatewayApi, meshApi } from '@/api'
+import { isWaypointGateway } from '@/utils/waypoint'
+import { useGatewayAccess } from '@/composables/useGatewayAccess'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
@@ -31,9 +32,8 @@ const ctxParams = computed(() => ({
   namespace: state.namespace!,
 }))
 
-/** 网格状态（横幅 + create 门禁）：租户侧沿能力快照派生，ambient 仅在平台侧可知 */
-const mesh = useMeshStatus(computed(() => state.clusterId ?? null))
-const canCreate = computed(() => mesh.hasGatewayApi.value)
+/** 网格状态和操作门禁 */
+const { mesh, canCreate, gatewayReason } = useGatewayAccess(computed(() => state.clusterId))
 /** 写权限：创建 Gateway/Waypoint = 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
 const canWrite = computed(() => perm.has(pageCodes.mesh.gateway.edit))
 
@@ -42,13 +42,15 @@ const rows = ref<K8sGateway[]>([])
 
 async function refresh(): Promise<void> {
   if (!ready.value) return
+  const scope = ctxParams.value
   loading.value = true
   try {
-    rows.value = await gatewayApi.list(ctxParams.value)
+    const list = await gatewayApi.list(scope)
+    if (scope === ctxParams.value) rows.value = list
   } catch {
-    rows.value = [] // 集群未装 Gateway API 时 CRD 404：拦截器已提示，这里保留空列表
+    if (scope === ctxParams.value) rows.value = []
   } finally {
-    loading.value = false
+    if (scope === ctxParams.value) loading.value = false
   }
 }
 
@@ -63,6 +65,18 @@ function goCreate(): void { router.push({ name: 'gateway-editor' }) }
  *  waypoint 不是独立资源类型 —— 它就是一个 gatewayClassName 为 istio-waypoint 的普通 Gateway。 */
 function goCreateWaypoint(): void { router.push({ name: 'gateway-editor', query: { waypoint: '1' } }) }
 function goEdit(row: K8sGateway): void { router.push({ name: 'gateway-editor', query: { name: row.name } }) }
+
+// 数据面不可用时仍可单独清理 Telemetry，无需先更新 Gateway。
+async function stopTracing(row: K8sGateway): Promise<void> {
+  const scope = ctxParams.value
+  if (!ready.value || !canWrite.value || isManaged(row) || !isWaypointGateway(row)) return
+  try {
+    await ElMessageBox.confirm('仅关闭「' + row.name + '」的链路追踪，保留 Gateway 配置。', '关闭追踪')
+    if (scope !== ctxParams.value) return
+    await meshApi.setWaypointTracing({ ...scope, gatewayName: row.name, enabled: false })
+    ElMessage.success('已关闭链路追踪')
+  } catch { /* 取消或由拦截器提示 */ }
+}
 
 // ---------- 删除 ----------
 async function onDelete(row: K8sGateway): Promise<void> {
@@ -125,8 +139,8 @@ onMounted(() => {
   void refresh()
 })
 watch(
-  [() => [state.tenantId, state.clusterId, state.namespace], ready],
-  () => { if (ready.value) void refresh() },
+  [ctxParams, ready],
+  () => { rows.value = []; drawerVisible.value = false; if (ready.value) void refresh() },
 )
 
 const contextDesc = computed(() => {
@@ -137,7 +151,7 @@ const contextDesc = computed(() => {
 // 命令面板（Ctrl+K）页内功能：路由 meta.actions 的落点，条件与页面上对应按钮的禁用条件一致
 usePaletteAction({
   create: { run: goCreate, ready: () => canWrite.value && ready.value && canCreate.value },
-  'create-waypoint': { run: goCreateWaypoint, ready: () => canWrite.value && ready.value && canCreate.value },
+  'create-waypoint': { run: goCreateWaypoint, ready: () => canWrite.value && ready.value && !mesh.waypointReason.value },
 })
 </script>
 
@@ -145,12 +159,13 @@ usePaletteAction({
   <div>
     <PageHeader title="Gateway" :description="contextDesc">
       <el-button @click="refresh" :disabled="!ready">刷新</el-button>
-      <el-button v-if="canWrite" :disabled="!ready || !canCreate" @click="goCreateWaypoint">创建 Waypoint</el-button>
+      <el-button v-if="canWrite" :disabled="!ready || !!mesh.waypointReason.value" @click="goCreateWaypoint">创建 Waypoint</el-button>
       <el-button v-if="canWrite" type="primary" :disabled="!ready || !canCreate" @click="goCreate">创建 Gateway</el-button>
     </PageHeader>
 
     <MeshStatusBanner
       v-if="ready && state.clusterId"
+      :reason="mesh.routeReason.value || mesh.waypointReason.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"
@@ -204,7 +219,9 @@ usePaletteAction({
                 <el-dropdown-menu>
                   <el-dropdown-item @click="openDetail(row)">查看</el-dropdown-item>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row)" @click="goEdit(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item :disabled="isManaged(row) || !!gatewayReason(row.gatewayClassName)" @click="goEdit(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="canWrite && !isManaged(row) && isWaypointGateway(row) && mesh.waypointReason.value"
+                                    @click="stopTracing(row)">关闭链路追踪</el-dropdown-item>
                   <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>

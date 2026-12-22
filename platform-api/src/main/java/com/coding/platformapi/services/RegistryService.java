@@ -152,7 +152,7 @@ public class RegistryService {
                 .toList();
     }
 
-    private static RegistryWarehouseView toWarehouse(
+    private RegistryWarehouseView toWarehouse(
             String key, List<Source> sources,
             Map<String, HarborInstallLocator.InstalledHarbor> installedByHost,
             List<PlatformRegistryProject> projects) {
@@ -163,7 +163,8 @@ public class RegistryService {
         String host = builtin ? BuiltinRegistry.DOCKER_HUB.endpoint() : key;
         String kind = builtin || (first != null && "DOCKERHUB".equals(first.type()))
                 ? "DOCKER" : "HARBOR";
-        String origin = builtin ? "BUILTIN" : (inst != null ? "INSTALLED" : "CREDENTIAL");
+        boolean managed = inst != null || sources.stream().anyMatch(Source::managed);
+        String origin = builtin ? "BUILTIN" : (managed ? "INSTALLED" : "CREDENTIAL");
         // 平台 Harbor 全局只有一个，**用 host 区分就够了** —— 名字里再带集群名只会把行撑长
         String displayName = builtin ? BuiltinRegistry.DOCKER_HUB.displayName()
                 : inst != null ? "Harbor" : host;
@@ -171,13 +172,15 @@ public class RegistryService {
                 .filter(p -> key.equalsIgnoreCase(HarborInstallLocator.hostOf(p.getHost())))
                 .count();
         // connectionCount：没有凭据行的不计（内置档恒 0）
-        String message = sources.stream()
+        String issue = inst != null ? harborInstalls.unavailableReason(inst.clusterId())
+                : managed ? "找不到平台 Harbor 安装记录，请检查管理集群的组件状态" : null;
+        String message = issue != null ? issue : sources.stream()
                 .map(Source::verifyError).filter(Objects::nonNull).findFirst().orElse(null);
         return new RegistryWarehouseView(key, host, kind, origin, displayName,
                 inst == null ? null : inst.clusterId(),
                 inst == null ? null : inst.exposeMode(),
                 sources.size(), projectCount,
-                message == null ? "OK" : "ERROR", message);
+                message == null ? "OK" : "ERROR", message, issue);
     }
 
     /**
@@ -218,11 +221,16 @@ public class RegistryService {
             return new RegistrySuggestResponse(List.of());
         }
         // 排序在**发请求之前**做好 —— 结果按同一顺序拼回来，不需要二次匹配
+        // 同一平台仓库可能有很多项目 robot，只需检查一次提供服务的集群。
+        Map<String, Boolean> readiness = new LinkedHashMap<>();
         List<Source> ordered = targets.stream()
+                .filter(s -> !s.managed() || readiness.computeIfAbsent(s.endpoint(),
+                        endpoint -> harborInstalls.endpointIssue(endpoint, true) == null))
                 .sorted(Comparator.comparing(Source::name,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
+        if (ordered.isEmpty()) return new RegistrySuggestResponse(List.of());
         List<Callable<List<String>>> tasks = ordered.stream()
                 .map(s -> (Callable<List<String>>) () -> cachedSuggest(s, prefix))
                 .toList();
@@ -311,6 +319,7 @@ public class RegistryService {
         RuntimeException last = null;
         for (Source s : candidates) {
             try {
+                if (s.managed()) harborInstalls.requireEndpoint(s.endpoint());
                 return dialects.of(s.type()).newerTag(toRef(s), repository, liveTag).orElse(null);
             } catch (RuntimeException e) {
                 last = e;
@@ -336,6 +345,7 @@ public class RegistryService {
                 .findFirst()
                 .orElseThrow(() -> new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST,
                         "镜像仓库连接不存在或已停用"));
+        if (source.managed()) harborInstalls.requireEndpoint(source.endpoint());
         List<String> path = req.getPath() == null ? List.of() : req.getPath();
         BrowseResult result = dialects.of(source.type()).browse(toRef(source), path);
         // Harbor 的**根层**要补两类项目，否则看不见也点不进去：
@@ -429,15 +439,15 @@ public class RegistryService {
                           /** 凭据归属的 Harbor project（平台建的租户项目才有；手工连接为 null） */
                           String project,
                           /** 上次测试连接的失败原因；成功或内置档为 null（仓库清单的健康判定要用） */
-                          String verifyError) {
+                          String verifyError, boolean managed) {
 
         static Source builtin(BuiltinRegistry b) {
-            return new Source(b.id(), b.displayName(), b.type(), b.endpoint(), null, null, null);
+            return new Source(b.id(), b.displayName(), b.type(), b.endpoint(), null, null, null, false);
         }
 
         static Source from(PlatformCredential c, String project) {
             return new Source(c.getId(), c.getName(), c.getType(), c.getEndpoint(),
-                    c.getSecretEncrypted(), project, c.getLastVerifyError());
+                    c.getSecretEncrypted(), project, c.getLastVerifyError(), "HARBOR".equals(c.getSource()));
         }
 
         /** 只带匹配需要的字段（id / name / type / endpoint）的轻量 ref，**不含明文**。 */

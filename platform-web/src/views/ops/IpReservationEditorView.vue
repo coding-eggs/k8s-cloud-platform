@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClusterCapability } from '@/composables/useClusterCapability'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -17,6 +18,7 @@ const router = useRouter()
 // ---- 上下文：集群级（clusterId 来自 query + 下拉切换）；?name= → 编辑回填，无 name → 创建 ----
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref((route.query.clusterId as string) || '')
+const { hasCalico, calicoReason, hasCalicoCrd, ipamReason } = useClusterCapability(clusterId)
 const editing = ref<string | null>(route.query.name as string | null)
 
 async function loadClusters(): Promise<void> {
@@ -134,7 +136,7 @@ async function loadClaimedBlocks(): Promise<void> {
 }
 /** 选池后两个来源一起拉：未物化候选块 + 已认领有空闲的块 */
 function loadPickerSources(): void {
-  if (!clusterId.value || !form.poolName) return
+  if (!hasCalicoCrd.value || !clusterId.value || !form.poolName) return
   void loadNextFree(0)
   void loadClaimedBlocks()
 }
@@ -204,7 +206,9 @@ function useJumpValue(): void {
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 const saving = ref(false)
 async function submit(): Promise<void> {
+  if (!hasCalico.value) { ElMessage.warning(calicoReason.value); return }
   if (saving.value || !clusterId.value) return
+  const id = clusterId.value
   const finalName = editing.value ?? form.name.trim()
   if (!finalName) { ElMessage.warning('请输入名称'); return }
   if (!RFC1123_RE.test(finalName)) { ElMessage.warning('名称须为 RFC-1123（小写字母/数字/-，字母或数字开头结尾）'); return }
@@ -230,7 +234,9 @@ async function submit(): Promise<void> {
       const prefix = slash >= 0 ? c.slice(slash + 1) : '32'
       if (prefix === '32' || prefix === '128') {
         const ip = slash >= 0 ? c.slice(0, slash) : c
-        const free = await calicoApi.ipam.isFree(clusterId.value, ip).catch(() => false)
+        if (!hasCalicoCrd.value) { ElMessage.warning(ipamReason.value); return }
+        const free = await calicoApi.ipam.isFree(id, ip).catch(() => null)
+        if (clusterId.value !== id || !hasCalico.value || !hasCalicoCrd.value || free == null) return
         if (!free) { ElMessage.warning(`该 IP 当前非空闲（已被分配或保留）：${ip}`); return }
       }
     }
@@ -269,7 +275,8 @@ watch(clusterId, () => {
   checkedIps.value = []
   void loadPools()
 })
-watch(() => form.poolName, (name) => {
+watch([() => form.poolName, hasCalicoCrd], ([name]) => {
+  checkResult.value = null
   freeBlocks.value = []
   claimedBlocks.value = []
   selectedBlock.value = ''
@@ -302,13 +309,14 @@ onMounted(async () => {
       </el-select>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该保留 IP 可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
     </EmptyState>
 
     <div v-else class="panel editor-panel">
-      <el-form v-if="formVisible" label-position="left" label-width="140px" class="editor-form">
+      <el-form :disabled="!hasCalico" v-if="formVisible" label-position="left" label-width="140px" class="editor-form">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" :disabled="!!editing" placeholder="如 vip-range-1（RFC-1123）" style="max-width: 420px" />
           <FieldHelp tip="IPReservation 名（集群级唯一，RFC-1123）。创建时可填，编辑时不可改。" />
@@ -337,7 +345,8 @@ onMounted(async () => {
 
         <!-- picker：从空闲块点选 → 加整块 CIDR；jump-to 定位单 IP -->
         <el-form-item label="快速添加">
-          <div class="picker">
+          <div v-if="!hasCalicoCrd" class="muted">{{ ipamReason }}</div>
+          <div v-else class="picker">
             <div class="picker-head">
               <span class="muted">① 从所选池的空闲块点选（点块展开块内所有 IP，勾选空闲项）：</span>
               <el-button size="small" :icon="Refresh" circle :loading="loadingFree || loadingClaimed" @click="loadPickerSources" />
@@ -389,7 +398,7 @@ onMounted(async () => {
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!hasCalico" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           <el-button @click="goBack">取消</el-button>
           <span class="muted hint">保留后该段 IP 不会被自动分配；单点=/32、范围=CIDR，可多条。以 Calico 应用期校验为准。</span>
         </el-form-item>

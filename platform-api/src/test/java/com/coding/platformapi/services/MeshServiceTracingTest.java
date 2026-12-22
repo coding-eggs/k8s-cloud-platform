@@ -20,8 +20,9 @@ class MeshServiceTracingTest {
     private final ClusterCapabilityService capabilityService = mock(ClusterCapabilityService.class);
     private final ComponentInstallService installService = mock(ComponentInstallService.class);
     private final K8sComponentClient componentClient = mock(K8sComponentClient.class);
+    private final GatewayFeatureGuard guard = mock(GatewayFeatureGuard.class);
     private final MeshService svc = new MeshService(k8s, componentService, capabilityService,
-            installService, componentClient);
+            installService, componentClient, guard);
 
     @Test
     void settingWaypointTracingUsesTheOtelSamplingSnapshot() {
@@ -31,8 +32,16 @@ class MeshServiceTracingTest {
 
         assertThat(svc.setWaypointTracing(req("waypoint", true))).isTrue();
 
+        verify(guard).requireTracing("c1");
         verify(componentClient).applyOtelTelemetry("c1", "team-a", "platform-tracing-waypoint",
                 "waypoint", 25, true);
+    }
+
+    @Test
+    void disablingTracingDoesNotDependOnComponentOrInstallationSnapshot() {
+        svc.setWaypointTracing(req("waypoint", false));
+        org.mockito.Mockito.verifyNoInteractions(guard, installService);
+        verify(componentClient).applyOtelTelemetry("c1", "team-a", "platform-tracing-waypoint", "waypoint", 0, false);
     }
 
     @Test

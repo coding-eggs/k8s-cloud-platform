@@ -5,24 +5,53 @@ import type { usePermission } from '@/stores/permission'
 
 type Target = Parameters<typeof storageClassApi.options>[0]
 type Permission = Pick<ReturnType<typeof usePermission>, 'ready' | 'permissions' | 'currentTenant' | 'has'>
-type Names = Record<'configMaps' | 'secrets' | 'keySecrets' | 'fileSecrets' | 'pvcs' | 'storageClasses' | 'namespaces', string[]>
+interface StorageOptions {
+  storageClasses: string[]
+  storageErrors: Record<string, string>
+  storageDefault: string
+  storageError: string
+}
+type Names = Record<'configMaps' | 'secrets' | 'keySecrets' | 'fileSecrets' | 'pvcs' | 'namespaces', string[]> & StorageOptions
 
 export function canReadOptions(target: Target, perm: Permission): boolean {
   return perm.ready && (!perm.currentTenant || perm.currentTenant.tenantId === target.tenantId)
 }
 
 /** 复制应用时传目标应用的空间，不能用当前工作负载的全局上下文代替。 */
-export async function storageClassNames(target: Target, perm: Permission, api: Pick<typeof storageClassApi, 'options' | 'list'>) {
-  if (!canReadOptions(target, perm)) return []
-  if (!perm.currentTenant && perm.has(apiCodes.clusterManage)) {
-    const rows = await api.list({ tenantId: target.tenantId, clusterId: target.clusterId })
-    return rows.map(row => row.name)
+export async function storageClassOptions(target: Target, perm: Permission,
+  api: Pick<typeof storageClassApi, 'availability' | 'list'>): Promise<StorageOptions> {
+  const result: StorageOptions = { storageClasses: [], storageErrors: Object.create(null), storageDefault: '', storageError: '' }
+  const admin = !perm.currentTenant && perm.has(apiCodes.clusterManage)
+  if (!canReadOptions(target, perm) || (!admin && !perm.has(apiCodes.pvcList))) {
+    result.storageError = '当前身份无权读取存储类状态，无法新建存储卷'
+    return result
   }
-  return perm.has(apiCodes.pvcList) ? api.options(target) : []
+  try {
+    const rows = admin ? await api.list({ tenantId: target.tenantId, clusterId: target.clusterId }) : await api.availability(target)
+    for (const row of rows) {
+      result.storageClasses.push(row.name)
+      if (row.isDefault) result.storageDefault = row.name
+      if (row.unavailableReason) {
+        result.storageErrors[row.name] = row.unavailableReason
+        if (row.isDefault) result.storageErrors[''] = '默认存储类 ' + row.name + ' 不可用，' + row.unavailableReason
+      }
+    }
+  } catch {
+    result.storageError = '暂时无法获取存储类状态，请刷新重试'
+  }
+  return result
+}
+
+export function storageProblem(options: StorageOptions & { loading: boolean }, name?: string | null): string {
+  if (options.loading) return '正在检查存储类及驱动状态…'
+  const key = name?.trim() ?? ''
+  return options.storageError || options.storageErrors[key] ||
+    (key && !options.storageClasses.includes(key) ? '未找到存储类 ' + key + '，请刷新后重新选择' : '')
 }
 
 function empty(): Names {
-  return { configMaps: [], secrets: [], keySecrets: [], fileSecrets: [], pvcs: [], storageClasses: [], namespaces: [] }
+  return { configMaps: [], secrets: [], keySecrets: [], fileSecrets: [], pvcs: [], storageClasses: [], namespaces: [],
+    storageErrors: Object.create(null), storageDefault: '', storageError: '暂时无法获取存储类状态，请刷新重试' }
 }
 
 /** 多个编辑器共享一次取数。监听独立于首个组件，在最后一个编辑器销毁时释放。 */

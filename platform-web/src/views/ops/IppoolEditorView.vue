@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClusterCapability } from '@/composables/useClusterCapability'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -14,6 +15,7 @@ const router = useRouter()
 // ---- 上下文：集群级（clusterId 来自 query + 下拉切换）；?name= → 编辑回填，无 name → 创建 ----
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref((route.query.clusterId as string) || '')
+const { hasCalico, calicoReason } = useClusterCapability(clusterId)
 const editing = ref<string | null>(route.query.name as string | null)
 
 async function loadClusters(): Promise<void> {
@@ -64,6 +66,7 @@ const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 // ---- 提交（update 为整对象替换：清空字段 → 后端移除该 spec key）----
 const saving = ref(false)
 async function submit(): Promise<void> {
+  if (!hasCalico.value) { ElMessage.warning(calicoReason.value); return }
   if (saving.value || !clusterId.value) return
   const name = form.name.trim()
   const finalName = editing.value ?? name
@@ -116,13 +119,14 @@ onMounted(async () => {
       </el-select>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该地址池可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
     </EmptyState>
 
     <div v-else class="panel editor-panel">
-      <el-form v-if="formVisible" label-position="left" label-width="200px" class="editor-form">
+      <el-form :disabled="!hasCalico" v-if="formVisible" label-position="left" label-width="200px" class="editor-form">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" :disabled="!!editing" placeholder="如 default-ipv4-ippool（RFC-1123）" style="max-width: 420px" />
           <FieldHelp tip="IPPool 名（集群级唯一，RFC-1123：小写字母/数字/-）。创建时可填，编辑时不可改。" />
@@ -165,7 +169,7 @@ onMounted(async () => {
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!hasCalico" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           <el-button @click="goBack">取消</el-button>
         </el-form-item>
       </el-form>

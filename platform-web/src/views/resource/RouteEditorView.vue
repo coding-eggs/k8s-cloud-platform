@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGatewayAccess } from '@/composables/useGatewayAccess'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -218,39 +219,45 @@ function fromParent(p: K8sRouteParentRef): ParentRow {
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
   detailState.value = 'loading'
+  const scope = ctx3.value
   try {
     // rules 由子组件持有：这里只取出来，等表单渲染出来后再交给它（见函数尾部）
     let rules: unknown = []
     if (kind.value === 'httproute') {
-      const d = await httpRouteApi.get(editing.value, ctx3.value)
+      const d = await httpRouteApi.get(editing.value, scope)
+      if (scope !== ctx3.value) return
       form.name = d.name
       form.parentRefs = (d.parentRefs ?? []).map(fromParent)
       if (!form.parentRefs.length) form.parentRefs = [{ parentKind: '', name: '', namespace: '', sectionName: '' }]
       form.hostnames = [...(d.hostnames ?? [])]
       rules = d.rules ?? []
     } else if (kind.value === 'grpcroute') {
-      const d = await grpcRouteApi.get(editing.value, ctx3.value)
+      const d = await grpcRouteApi.get(editing.value, scope)
+      if (scope !== ctx3.value) return
       form.name = d.name
       form.parentRefs = (d.parentRefs ?? []).map(fromParent)
       if (!form.parentRefs.length) form.parentRefs = [{ parentKind: '', name: '', namespace: '', sectionName: '' }]
       form.hostnames = [...(d.hostnames ?? [])]
       rules = d.rules ?? []
     } else if (kind.value === 'tcproute') {
-      const d = await tcpRouteApi.get(editing.value, ctx3.value)
+      const d = await tcpRouteApi.get(editing.value, scope)
+      if (scope !== ctx3.value) return
       form.name = d.name
       form.parentRefs = (d.parentRefs ?? []).map(fromParent)
       if (!form.parentRefs.length) form.parentRefs = [{ parentKind: '', name: '', namespace: '', sectionName: '' }]
       form.hostnames = []
       rules = d.rules ?? []
     } else if (kind.value === 'tlsroute') {
-      const d = await tlsRouteApi.get(editing.value, ctx3.value)
+      const d = await tlsRouteApi.get(editing.value, scope)
+      if (scope !== ctx3.value) return
       form.name = d.name
       form.parentRefs = (d.parentRefs ?? []).map(fromParent)
       if (!form.parentRefs.length) form.parentRefs = [{ parentKind: '', name: '', namespace: '', sectionName: '' }]
       form.hostnames = [...(d.hostnames ?? [])]
       rules = d.rules ?? []
     } else {
-      const d = await udpRouteApi.get(editing.value, ctx3.value)
+      const d = await udpRouteApi.get(editing.value, scope)
+      if (scope !== ctx3.value) return
       form.name = d.name
       form.parentRefs = (d.parentRefs ?? []).map(fromParent)
       if (!form.parentRefs.length) form.parentRefs = [{ parentKind: '', name: '', namespace: '', sectionName: '' }]
@@ -262,13 +269,13 @@ async function loadDetail(): Promise<void> {
     // 这一帧之前子组件还没挂上，`formEl` 是 null —— 直接调 setRules 会被静默跳过（规则回填整条丢失）。
     // 必须等表单渲染出来再回填。
     await nextTick()
-    formEl.value?.setRules?.(rules)
+    if (scope === ctx3.value) formEl.value?.setRules?.(rules)
   } catch {
-    detailState.value = 'error'
+    if (scope === ctx3.value) detailState.value = 'error'
   }
 }
 
-watch([() => ready.value, () => state.namespace, () => kind.value], ([r]) => {
+watch([ready, ctx3, kind], ([r]) => {
   if (!r) return
   if (editing.value) void loadDetail()
 }, { immediate: true })
@@ -276,7 +283,7 @@ watch([() => ready.value, () => state.namespace, () => kind.value], ([r]) => {
 /** 父引用候选预热：kind / 命名空间任一变化即按需拉取（命中缓存则不发请求）。
  *  串进 form.parentRefs 的 key 是为了回填之后也预热到加载进来的那些行。 */
 watch(
-  () => `${ready.value}|${state.namespace ?? ''}|${form.parentRefs.map((p) => `${p.parentKind}|${p.namespace}`).join('|')}`,
+  () => `${ready.value}|${state.clusterId}|${state.tenantId}|${state.namespace ?? ''}|${form.parentRefs.map((p) => `${p.parentKind}|${p.namespace}`).join('|')}`,
   () => {
     if (!ready.value) return
     for (const p of form.parentRefs) ensure(p.parentKind, effectiveNs(p))
@@ -313,11 +320,15 @@ function validate(): string | null {
   return formEl.value?.validate() ?? null
 }
 
+const { routeReason } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctx3 })
+const blockedReason = computed(() => routeReason(form.parentRefs.filter(p => p.name.trim()).map(p => ({
+  name: p.name.trim(), kind: p.parentKind || null, namespace: p.namespace.trim() || null, group: p.group,
+}))))
 const saving = ref(false)
 /** 保存能力：新建看 create 码、编辑看 update 码（后端仍是权威，这里只是不发注定被拒的请求） */
 const canSave = computed(() => {
   const m = kindMeta(kind.value)
-  return perm.has(editing.value ? m.updateCode : m.createCode)
+  return !blockedReason.value && perm.has(editing.value ? m.updateCode : m.createCode)
 })
 
 async function submit(): Promise<void> {
@@ -390,6 +401,7 @@ onMounted(() => { void load() })
     <PageHeader title="路由策略" :description="contextDesc">
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" :closable="false" show-icon />
 
     <EmptyState
       v-if="detailState === 'error'"

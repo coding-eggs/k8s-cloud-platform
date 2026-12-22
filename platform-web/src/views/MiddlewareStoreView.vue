@@ -14,6 +14,7 @@ import { apiCodes } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 import ExtensionRelationsDrawer from '@/components/cluster/ExtensionRelationsDrawer.vue'
 import { useClusterExtensions } from '@/composables/useClusterExtensions'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import { operatorStatus, type Extension } from '@/utils/extensionRelations'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { middlewareApi } from '@/api'
@@ -22,9 +23,9 @@ import MiddlewareIcon from '@/components/middleware/MiddlewareIcon.vue'
 import MiddlewareConnectionDialog from '@/components/middleware/MiddlewareConnectionDialog.vue'
 import { loadMiddlewareClusters } from '@/components/middleware/middlewareClusters'
 import { useMiddlewareTenant } from '@/components/middleware/middlewareTenant'
-import { MIDDLEWARE_FIELDS, toQuantity } from '@/components/middleware/middlewareForms'
+import { MIDDLEWARE_FIELDS, middlewareStorageIssue, toQuantity } from '@/components/middleware/middlewareForms'
 import type { MiddlewareField } from '@/components/middleware/middlewareForms'
-import type { K8sCluster, MiddlewareCatalogItem } from '@/types'
+import type { K8sCluster, MiddlewareCatalogItem, MiddlewareFormOptions } from '@/types'
 
 const perm = usePermission()
 const route = useRoute()
@@ -59,11 +60,21 @@ const createMode = ref('')
 /** 内存/存储的单位（与 form 里的数字分开存；提交时拼成 quantity） */
 const formUnits = ref<Record<string, string>>({})
 /** 命名空间与 StorageClass 都由后端按租户/权限算好 */
-const formOptions = ref<{ namespaces: string[]; storageClasses: string[]; objectStorageAvailable: boolean }>({
+const formOptions = ref<MiddlewareFormOptions>({
   namespaces: [],
   storageClasses: [],
   objectStorageAvailable: false,
 })
+const formLoading = ref(false)
+const formError = ref('')
+const componentGate = useClusterComponents(computed(() => createVisible.value ? clusterId.value : null))
+const metricsIssue = computed(() => componentGate.unavailableReason('servicemonitor'))
+const storageIssue = computed(() => middlewareStorageIssue(createItem.value?.code, form.value.storageSize,
+  form.value.storageClass, formOptions.value.storageClassIssues))
+const createBlocked = computed(() => formLoading.value || !!formError.value || !!storageIssue.value
+  || (form.value.metricsEnabled && !!metricsIssue.value)
+  || (createItem.value?.code === 'milvus' && form.value.objectStorageType === 'PLATFORM'
+    && (!formOptions.value.objectStorageAvailable || !tenantId.value)))
 
 const createFields = computed(() => {
   const all = createItem.value ? (MIDDLEWARE_FIELDS[createItem.value.code] ?? []) : []
@@ -166,7 +177,7 @@ function resetForm(item: MiddlewareCatalogItem): void {
     // Milvus：是否开启鉴权（root 口令由平台生成，落 Secret <名称>-milvus-auth）
     authEnabled: false,
     // 镜像来源：默认平台 Harbor（platform 项目）；选官方则完全按上游拉
-    imageSource: 'PLATFORM',
+    imageSource: 'OFFICIAL',
   }
   const units: Record<string, string> = {}
   for (const field of MIDDLEWARE_FIELDS[item.code] ?? []) {
@@ -189,25 +200,27 @@ function resetForm(item: MiddlewareCatalogItem): void {
   }
 }
 
+let formGeneration = 0
 async function loadFormOptions(): Promise<void> {
-  if (!clusterId.value) {
-    formOptions.value = { namespaces: [], storageClasses: [], objectStorageAvailable: false }
-    return
-  }
+  const generation = ++formGeneration
+  formOptions.value = { namespaces: [], storageClasses: [], objectStorageAvailable: false }
+  formError.value = ''
+  formLoading.value = true
   try {
     const options = await middlewareApi.formOptions(clusterId.value, tenantId.value)
-    formOptions.value = {
-      namespaces: options?.namespaces ?? [],
-      storageClasses: options?.storageClasses ?? [],
-      objectStorageAvailable: options?.objectStorageAvailable ?? false,
-    }
+    if (generation !== formGeneration) return
+    if (!options) throw new Error()
+    formOptions.value = options
+    form.value.imageSource = options.platformImageIssue ? 'OFFICIAL' : 'PLATFORM'
     // Milvus：有对象存储组件 + 有租户上下文时默认用平台桶，否则只能自带 S3
     if (createItem.value?.code === 'milvus' && !form.value.objectStorageType) {
       form.value.objectStorageType =
         formOptions.value.objectStorageAvailable && !!tenantId.value ? 'PLATFORM' : 'CUSTOM'
     }
   } catch {
-    formOptions.value = { namespaces: [], storageClasses: [], objectStorageAvailable: false }
+    if (generation === formGeneration) formError.value = '无法读取命名空间和存储选项，请重新探测'
+  } finally {
+    if (generation === formGeneration) formLoading.value = false
   }
 }
 
@@ -254,7 +267,7 @@ function onModeChange(): void {
 }
 
 async function submitCreate(): Promise<void> {
-  if (!createItem.value || !clusterId.value) return
+  if (!createItem.value || !clusterId.value || createBlocked.value) return
   if (creating.value) return   // 防连点：按钮 loading 生效前的那一下也不能再发一次
   if (!form.value.namespace) {
     ElMessage.error('请选择命名空间')
@@ -421,9 +434,10 @@ watch(tab, () => {
 })
 watch([clusterId, tenantId], async () => {
   if (!ready.value) return
+  formGeneration++
+  createVisible.value = false
   catalog.value = []
   await refresh()
-  if (createVisible.value) void loadFormOptions()
 })
 
 onBeforeUnmount(() => {
@@ -578,11 +592,14 @@ usePaletteAction({
           <div class="mw-form-help">只能从平台支持的版本里选</div>
         </el-form-item>
         <el-form-item label="镜像来源">
-          <el-radio-group v-model="form.imageSource">
-            <el-radio-button value="PLATFORM">平台 Harbor</el-radio-button>
+          <el-radio-group v-model="form.imageSource" :disabled="formLoading || !!formError">
+            <el-radio-button value="PLATFORM" :disabled="formLoading || !!formError || !!formOptions.platformImageIssue">平台 Harbor</el-radio-button>
             <el-radio-button value="OFFICIAL">官方</el-radio-button>
           </el-radio-group>
-          <div class="mw-form-help">
+          <div v-if="formLoading || formOptions.platformImageIssue" class="mw-form-help">
+            {{ formLoading ? '正在检查平台镜像仓库…' : formOptions.platformImageIssue }}
+          </div>
+          <div v-else class="mw-form-help">
             平台 Harbor 会把实例用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>；
             选官方则按上游仓库拉取（Harbor 里还没有对应镜像时用它应急）
           </div>
@@ -625,13 +642,24 @@ usePaletteAction({
           </div>
         </el-form-item>
         <el-form-item label="StorageClass">
-          <el-select v-model="form.storageClass" style="width: 100%" clearable placeholder="集群默认">
-            <el-option v-for="sc in formOptions.storageClasses" :key="sc" :label="sc" :value="sc" />
+          <el-select v-model="form.storageClass" style="width: 100%" clearable placeholder="集群默认" :loading="formLoading">
+            <el-option v-for="sc in formOptions.storageClasses" :key="sc" :label="sc" :value="sc"
+                       :disabled="!!formOptions.storageClassIssues?.[sc]">
+              {{ sc }} {{ formOptions.storageClassIssues?.[sc] }}
+            </el-option>
           </el-select>
+          <div v-if="formLoading || formError || storageIssue" class="mw-form-help" role="status">
+            {{ formLoading ? '正在检查存储状态…' : formError || storageIssue }}
+            <el-button v-if="!formLoading" link type="primary" @click="loadFormOptions">重新探测</el-button>
+          </div>
         </el-form-item>
         <el-form-item label="业务指标">
-          <el-switch v-model="form.metricsEnabled" active-text="采集该中间件的业务指标" />
-          <div class="mw-form-help">
+          <el-switch v-model="form.metricsEnabled" :disabled="!!metricsIssue && !form.metricsEnabled" active-text="采集该中间件的业务指标" />
+          <div v-if="metricsIssue" class="mw-form-help" role="status">
+            {{ metricsIssue }}
+            <el-button v-if="!componentGate.loading.value" link type="primary" @click="componentGate.load()">重新探测</el-button>
+          </div>
+          <div v-else class="mw-form-help">
             关闭时不装 exporter、不建 ServiceMonitor；资源用量（CPU/内存/网络/磁盘）不受影响。
             Redis/ES/MySQL 会多一个 exporter 边车容器
           </div>
@@ -671,7 +699,7 @@ usePaletteAction({
               <el-radio value="CUSTOM">自带 S3</el-radio>
             </el-radio-group>
             <div v-if="!formOptions.objectStorageAvailable" class="mw-form-help">
-              本集群未安装对象存储组件，只能用「自带 S3」
+              {{ formLoading ? '正在检查对象存储状态…' : formOptions.objectStorageIssue || '无法确认平台对象存储状态' }}，可使用自带 S3
             </div>
             <div v-else-if="!tenantId" class="mw-form-help">
               平台桶必须归属某个租户：请先在顶栏选择租户，或改用「自带 S3」
@@ -718,7 +746,7 @@ usePaletteAction({
       </p>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+        <el-button type="primary" :loading="creating" :disabled="createBlocked" @click="submitCreate">创建</el-button>
       </template>
     </el-dialog>
 

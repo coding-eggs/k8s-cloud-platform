@@ -18,6 +18,7 @@ import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.OtelRecipe;
+import com.coding.platformapi.components.OtelObjects;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
@@ -172,17 +173,32 @@ public class ClusterComponentService {
      * <p>判定口径：该功能依赖的组件<b>全部</b>处于 {@link #HEALTHY} 才算可用。
      */
     public Map<String, ComponentFlagDTO> flags(String clusterId) {
-        List<ComponentStatusDTO> all = status(clusterId);
+        List<ComponentStatusDTO> all;
+        try {
+            all = status(clusterId);
+        } catch (RuntimeException e) {
+            log.warn("无法读取集群 {} 组件状态，依赖组件的功能按未知处理", clusterId, e);
+            all = List.of();
+        }
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
         for (String feature : catalog.featureCodes()) {
             if ("gpu-operator-management".equals(feature)) continue; // administrator-only lifecycle
             List<ComponentDef> deps = catalog.componentsOf(feature);
-            List<String> missing = deps.stream()
-                    .filter(d -> !HEALTHY.equals(stateOf(all, d.code())))
-                    .map(ComponentDef::name).toList();
-            out.put(feature, new ComponentFlagDTO(missing.isEmpty(), reasonOf(all, deps, missing), missing));
+            List<String> missing = new ArrayList<>();
+            List<String> reasons = new ArrayList<>();
+            for (ComponentDef dep : deps) {
+                ComponentStatusDTO row = all.stream().filter(s -> dep.code().equals(s.getCode())).findFirst().orElse(null);
+                String reason = reasonOf(row, dep.name(), feature);
+                if (reason != null) {
+                    missing.add(dep.name());
+                    reasons.add(reason);
+                }
+            }
+            out.put(feature, new ComponentFlagDTO(missing.isEmpty(),
+                    reasons.isEmpty() ? null : String.join("；", reasons), missing));
         }
-        out.put("otel-logs", otelLogsFlag(clusterId, all));
+        ComponentFlagDTO collection = out.get(ComponentFeatureGuard.OTEL_COLLECTION);
+        if (collection != null) out.put("otel-logs", collection.available() ? otelLogsFlag(clusterId) : collection);
         return out;
     }
 
@@ -195,11 +211,14 @@ public class ClusterComponentService {
      *
      * <p>与其它 feature 旗标不同，它读的是**配置**（上次成功操作的快照），不是安装状态。
      */
-    private ComponentFlagDTO otelLogsFlag(String clusterId, List<ComponentStatusDTO> all) {
-        if (!HEALTHY.equals(stateOf(all, "otel-operator"))) {
-            return new ComponentFlagDTO(false, "OTel 采集栈未安装或未就绪", List.of("OpenTelemetry 采集栈"));
+    private ComponentFlagDTO otelLogsFlag(String clusterId) {
+        PlatformComponentOperation last;
+        try {
+            last = operationMapper.selectLatestSuccess(clusterId, "otel-operator");
+        } catch (RuntimeException e) {
+            log.warn("无法读取集群 {} 的 OTel 日志设置", clusterId, e);
+            return new ComponentFlagDTO(false, "暂时无法获取 OTel 日志设置，请重新探测", List.of());
         }
-        PlatformComponentOperation last = operationMapper.selectLatestSuccess(clusterId, "otel-operator");
         boolean logs = last != null && Boolean.TRUE.equals(logsEnabledOf(last.getValuesSnapshot()));
         return logs
                 ? new ComponentFlagDTO(true, null, List.of())
@@ -242,6 +261,35 @@ public class ClusterComponentService {
 
     // ---------- 派生 ----------
 
+    // 同一次批量探测内按功能检查依赖；不参与组件本身的“任一探针命中”安装判定。
+    record FeatureProbe(String feature, String label, ComponentProbe target) {}
+    static final String HARBOR_ROUTE = "harbor-route";
+    static final List<FeatureProbe> FEATURE_PROBES = List.of(
+            new FeatureProbe(HARBOR_ROUTE, "Istio external-gateway",
+                    new ComponentProbe("istio-system", "deployment", null, "external-gateway")),
+            new FeatureProbe(ComponentFeatureGuard.AMBIENT_MESH, "Istio ztunnel",
+                    new ComponentProbe("istio-system", "daemonset", null, "ztunnel")),
+            new FeatureProbe(ComponentFeatureGuard.AMBIENT_MESH, "Istio CNI",
+                    new ComponentProbe("istio-system", "daemonset", null, "istio-cni-node")),
+            new FeatureProbe(ComponentFeatureGuard.OTEL_COLLECTION, "OpenTelemetry Collector",
+                    new ComponentProbe(OtelObjects.NAMESPACE, "deployment", null, OtelObjects.GATEWAY_SERVICE)),
+            new FeatureProbe(ComponentFeatureGuard.OBJECT_STORAGE, "SeaweedFS Volume",
+                    new ComponentProbe("platform-storage", "statefulset", null, "seaweedfs-volume")),
+            new FeatureProbe(ComponentFeatureGuard.OBJECT_STORAGE, "SeaweedFS Filer",
+                    new ComponentProbe("platform-storage", "statefulset", null, "seaweedfs-filer")),
+            new FeatureProbe(ComponentFeatureGuard.OBJECT_STORAGE, "SeaweedFS S3 网关",
+                    new ComponentProbe("platform-storage", "deployment", null, "seaweedfs-s3")),
+            new FeatureProbe(ComponentFeatureGuard.REGISTRY, "Harbor Registry",
+                    new ComponentProbe("harbor", "deployment", "goharbor/registry-photon", "harbor-registry")));
+
+    private static String probeProblem(FeatureProbe probe, WorkloadProbeResultDTO result) {
+        if (result == null || result.getError() != null) return "暂时无法获取 " + probe.label() + " 状态，请重新探测";
+        if (!result.isFound()) return "当前集群缺少 " + probe.label() + "，请检查组件安装";
+        if (result.getDesired() == null || result.getDesired() <= 0 || !result.getDesired().equals(result.getReady()))
+            return probe.label() + " 未就绪，请检查组件状态";
+        return null;
+    }
+
     private List<ComponentStatusDTO> probe(String clusterId) {
         Map<String, List<String>> groups = capabilityService.groups(clusterId);
         // 画像决定可用 recipe；读不到就按"没有 recipe"处理（版本列留空），不让探测整体失败
@@ -257,6 +305,8 @@ public class ClusterComponentService {
             }
         }
 
+        FEATURE_PROBES.forEach(p -> targets.add(targetOf(p.target())));
+        Map<String, String> problems = new LinkedHashMap<>();
         Map<String, WorkloadProbeResultDTO> byCode = new HashMap<>();
         if (!targets.isEmpty()) {
             List<WorkloadProbeResultDTO> results;
@@ -279,10 +329,16 @@ public class ClusterComponentService {
             // ⚠️ 按入参下标对齐；条数不足**不得**静默当成"没命中" —— 那会把"探测结果不完整"
             //    说成"没装"（与 UNKNOWN/NOT_INSTALLED 同一条原则）。
             for (int i = 0; i < codes.size(); i++) {
-                WorkloadProbeResultDTO r = i < results.size()
+                WorkloadProbeResultDTO r = i < results.size() && results.get(i) != null
                         ? results.get(i)
                         : incompleteResult(targets.get(i));
                 byCode.merge(codes.get(i), r, ClusterComponentService::prefer);
+            }
+            for (int i = 0; i < FEATURE_PROBES.size(); i++) {
+                FeatureProbe probe = FEATURE_PROBES.get(i);
+                int index = codes.size() + i;
+                String problem = probeProblem(probe, index < results.size() ? results.get(index) : null);
+                if (problem != null) problems.putIfAbsent(probe.feature(), problem);
             }
         }
         List<ComponentStatusDTO> statuses = catalog.all().stream()
@@ -294,6 +350,17 @@ public class ClusterComponentService {
                         || !recipes.supports(s.getCode())
                         || recipes.supportsProfile(s.getCode(), profile))
                 .toList();
+        for (ComponentStatusDTO row : statuses) {
+            var blocked = new LinkedHashMap<String, String>();
+            for (String code : row.getFeatures()) {
+                if (problems.containsKey(code)) blocked.put(code, problems.get(code));
+            }
+            // Harbor 的 route 安装模式固定引用平台对外网关。其余网关和路由可选其他控制器。
+            if ("istio".equals(row.getCode()) && problems.containsKey(HARBOR_ROUTE)) {
+                blocked.put(HARBOR_ROUTE, problems.get(HARBOR_ROUTE));
+            }
+            row.setFeatureBlocks(blocked);
+        }
         applyEffectivePlatformInputs(statuses, clusterId, profile);
         return statuses;
     }
@@ -492,16 +559,13 @@ public class ClusterComponentService {
         return cur;
     }
 
-    /**
-     * 对象存储是否已由平台装过（有成功操作记录）。
-     *
-     * <p>⚠️ 只回答「装没装」，**不回答「平台该连哪个地址」**：那是每集群一条连接配置
-     * （{@code k8s_cluster.object_storage_url}，空则按组件安装位置推导）。
-     * 组件安装表单里的 {@code s3Endpoint} 是「这个 S3 对外提供服务、别的集群/应用来连」的声明值，
-     * 不能拿来当平台自己的拨号地址。
-     */
+    /** 对象存储以当前工作负载和 S3 服务状态为准，历史安装记录只用于恢复配置。 */
     public boolean seaweedInstalled(String clusterId) {
-        return operationMapper.selectLatestSuccess(clusterId, "seaweedfs") != null;
+        return seaweedUnavailableReason(clusterId) == null;
+    }
+
+    public String seaweedUnavailableReason(String clusterId) {
+        return ComponentFeatureGuard.unavailableReason(flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE));
     }
 
     /** {@code __platform.seaweed} → 编辑表单的当前值；没有记录返回 null（表单退回默认容量/副本数） */
@@ -845,9 +909,13 @@ public class ClusterComponentService {
         }
         // ⚠️ desired == 0 判不健康：被 scale 到 0 的组件没在跑，不是"健康"。
         //    desired == null = 这条判据没有副本语义（纯 CRD 组件）→ 命中即健康。
-        boolean healthy = w == null
-                || w.getDesired() == null
-                || (w.getDesired() > 0 && w.getReady() != null && w.getReady().equals(w.getDesired()));
+        if (w != null && !"crd".equals(w.getKind()) && (w.getDesired() == null || w.getReady() == null)) {
+            s.setState(UNKNOWN);
+            s.setDetail("工作负载副本数不完整，请重新探测");
+            return s;
+        }
+        boolean healthy = w == null || "crd".equals(w.getKind())
+                || (w.getDesired() > 0 && w.getReady().equals(w.getDesired()));
         s.setState(healthy ? HEALTHY : UNHEALTHY);
         return s;
     }
@@ -897,16 +965,11 @@ public class ClusterComponentService {
         return a.getError() == null ? a : b;
     }
 
-    private static String stateOf(List<ComponentStatusDTO> all, String code) {
-        return all.stream().filter(s -> s.getCode().equals(code))
-                .map(ComponentStatusDTO::getState).findFirst().orElse(UNKNOWN);
-    }
-
-    private static String reasonOf(List<ComponentStatusDTO> all, List<ComponentDef> deps, List<String> missing) {
-        if (missing.isEmpty()) {
-            return null;
-        }
-        boolean unknown = deps.stream().map(d -> stateOf(all, d.code())).anyMatch(UNKNOWN::equals);
-        return (unknown ? "探测不到：" : "缺 ") + String.join("、", missing);
+    static String reasonOf(ComponentStatusDTO row, String name, String feature) {
+        String state = row == null ? UNKNOWN : row.getState();
+        if (NOT_INSTALLED.equals(state)) return "当前集群未安装 " + name + "，请先安装该组件";
+        if (UNHEALTHY.equals(state)) return name + " 运行异常，请检查组件状态";
+        if (!HEALTHY.equals(state)) return "暂时无法获取 " + name + " 状态，请重新探测";
+        return row.getFeatureBlocks() == null ? null : row.getFeatureBlocks().get(feature);
     }
 }

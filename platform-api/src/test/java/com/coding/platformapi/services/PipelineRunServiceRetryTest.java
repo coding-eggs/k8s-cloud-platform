@@ -36,10 +36,11 @@ class PipelineRunServiceRetryTest {
     private final NamespaceAccessGuard access = mock(NamespaceAccessGuard.class);
     private final com.coding.common.security.AuthContext auth =
             mock(com.coding.common.security.AuthContext.class);
+    private final PipelineCapabilityService capability = mock(PipelineCapabilityService.class);
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
                     mock(SourcePreviewService.class), auth, new PipelineRunRecordWriter(runMapper, logMapper),
-                    mock(PipelineAutoDeployService.class));
+                    mock(PipelineAutoDeployService.class), capability);
 
     private final PipelineRunContext ctx = new PipelineRunContext("c1", "ns1", "t1");
 
@@ -69,6 +70,20 @@ class PipelineRunServiceRetryTest {
     private void parentIs(PlatformPipelineRun row) {
         when(runMapper.selectByRunName(row.getRunName())).thenReturn(row);
         when(runMapper.lockForArchive(row.getRunName())).thenReturn(row);
+    }
+
+    @Test
+    void retryAndItsPlanRejectUnavailableTektonWithoutTouchingWorkspaceOrRunRecords() {
+        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        parentIs(row);
+        when(capability.tektonUnavailableReason("c1")).thenReturn("Tekton 未就绪");
+        var plan = svc.retryPlan(row.getRunName(), "t1");
+        assertThat(plan.retryable()).isFalse();
+        assertThat(plan.reason()).contains("Tekton 未就绪");
+        assertThatThrownBy(() -> svc.retry(row.getRunName(), "b", "alice", ctx))
+                .hasMessageContaining("Tekton 未就绪");
+        verify(runMapper, never()).insert(any());
+        org.mockito.Mockito.verifyNoInteractions(k8s);
     }
 
     @Test

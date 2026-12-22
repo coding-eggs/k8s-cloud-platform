@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.security.AuthContext;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
+import com.coding.platformapi.k8s.K8sClient;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
@@ -16,7 +18,9 @@ class SnapshotAutomationServiceTest {
     final PlatformTenantNamespaceMapper allocations=mock();
     final SnapshotAutomationMapper rows=mock();
     final PermissionClosureService rights=mock();
-    final SnapshotAutomationService service=new SnapshotAutomationService(auth,allocations,rows,null,null,null,rights);
+    final K8sClient k8s = mock();
+    final VolumeSnapshotService snapshots = mock();
+    final SnapshotAutomationService service=new SnapshotAutomationService(auth,allocations,rows,k8s,snapshots,null,rights);
     final SnapshotAutomationService.Request request=new SnapshotAutomationService.Request("tenant","cluster","ns",null,null,
             null,null,null,null,"plan",false,null,null,null,null);
 
@@ -42,13 +46,20 @@ class SnapshotAutomationServiceTest {
         when(auth.current()).thenReturn(TokenUserInfo.builder().username("user").build());
         when(auth.hatTenantId()).thenReturn("tenant");
         when(rights.permissions("user","tenant")).thenReturn(java.util.List.of("tenant:volumesnapshot:plan"));
-        var allocation=new PlatformTenantNamespace(); allocation.setId("a");
+        var allocation=new PlatformTenantNamespace(); allocation.setId("a"); allocation.setClusterId("cluster");
         when(allocations.selectByTenantClusterNs("tenant","cluster","ns")).thenReturn(allocation);
         var plan=new SnapshotPlan(); plan.setId("plan"); plan.setPaused(true); plan.setZoneId("UTC"); plan.setLocalTime("12:00");
         plan.setAllocationId("different-allocation");
         when(rows.lockPlan("plan")).thenReturn(plan);
         assertThatThrownBy(() -> service.pause(request)).hasMessageContaining("计划不存在");
         plan.setAllocationId("a");
+        plan.setPvcUid("uid");
+        var pvc = new PersistentVolumeClaimDTO(); pvc.setUid("uid"); pvc.setPhase("Bound");
+        when(k8s.get(any(PersistentVolumeClaimDTO.class))).thenReturn(pvc);
+        when(snapshots.resolveClassFor(pvc,null,"cluster")).thenThrow(new IllegalStateException("驱动未安装")).thenReturn("snap");
+        assertThatThrownBy(() -> service.pause(request)).hasMessageContaining("驱动未安装");
+        assertThat(plan.isPaused()).isTrue();
+        verify(rows, never()).schedule(any());
         long now=System.currentTimeMillis();
         service.pause(request);
         assertThat(plan.getNextAt()).isGreaterThan(now);

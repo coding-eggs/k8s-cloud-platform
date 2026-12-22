@@ -6,8 +6,7 @@ import PageHeader from '@/components/PageHeader.vue'
  * <p>流水线定义本身是命名空间级资源（集群 + 命名空间是它的归属），所以列表把这两项作为列标出；
  * 租户仍来自上下文（token / 代管轨），新建时在编辑器里选位置。
  *
- * <p>构建缓存、待重试工作区、CI 能力探测都是**命名空间级**的，2026-11-14 起挪到编辑器页；
- * 这里点「运行」时按该行位置现探一次能力，不可用就给出原因、不弹运行对话框。
+ * <p>运行条件和构建缓存按集群及命名空间共享一次探测，执行弹窗再次核对。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
@@ -134,6 +133,7 @@ onBeforeUnmount(() => {
 watch([ready, tenantId], () => {
   if (!ready.value) return
   rows.value = []
+  runDialogOpen.value = false
   onlyActive.value = false
   void load()
 })
@@ -155,19 +155,14 @@ function toRuns(row: Pipeline) {
   router.push({ path: '/pipelines/runs', query: { id: row.id } })
 }
 
-/** 运行前按该行的集群 + 命名空间现探 CI 能力（列表不再有页面级能力横幅） */
-async function openRun(row: Pipeline) {
-  if (row.clusterId && row.namespace) {
-    try {
-      const cap = await pipelineApi.capability(row.clusterId, tenantId.value, row.namespace)
-      if (cap?.available === false) {
-        ElMessage.warning(`这个集群现在跑不了 CI：${cap.reason ?? '未探测到原因'}`)
-        return
-      }
-    } catch {
-      // 探测失败按「不知道」放行 —— 真正的拦截在后端
-    }
-  }
+function runIssue(row: Pipeline): string {
+  if (!row.clusterId || !row.namespace) return '缺少集群或命名空间'
+  const state = nsOf(row)
+  return loading.value || !state || state.loading ? '正在检查流水线运行条件…' : state.issue
+}
+
+function openRun(row: Pipeline) {
+  if (runIssue(row)) return
   runTarget.value = row
   runDialogOpen.value = true
 }
@@ -182,6 +177,7 @@ async function openRun(row: Pipeline) {
  * 一个离线集群能挂几十秒 —— 先把表格画出来，这些列再各自填（探不到就是「—」）。
  */
 interface NsState {
+  issue: string
   cache: PipelineCacheStatus | null
   workspaces: RetryWorkspaces
   loading: boolean
@@ -207,14 +203,18 @@ function loadNamespaceState() {
     const key = nsKey(clusterId, namespace)
     if (next[key]) continue
     const state = reactive<NsState>({
-      cache: null, loading: true,
+      cache: null, loading: true, issue: '无法确认流水线运行条件，请刷新重试',
       workspaces: createRetryWorkspaces(pipelineApi, clusterId, namespace, tenant),
     })
     next[key] = state
     void state.workspaces.refresh()
     // 捕获本次的状态对象，切换租户或手动刷新后，旧请求不会写入新列表。
     void pipelineApi.capability(clusterId, tenant, namespace)
-      .then(cap => { state.cache = cap?.cache ?? null })
+      .then(cap => {
+        state.cache = cap?.cache ?? null
+        if (cap?.available === true) state.issue = ''
+        else if (cap?.reason) state.issue = cap.reason
+      })
       .catch(() => { state.cache = null })
       .finally(() => { state.loading = false })
   }
@@ -348,15 +348,15 @@ usePaletteAction({
       <el-table-column label="更新时间" width="180">
         <template #default="{ row }">{{ row.updatedAt ?? row.createdAt ?? '—' }}</template>
       </el-table-column>
-      <!-- 行操作摊开成行内按钮（与运行历史页同一套，2026-11-04）：
-           不再收进下拉；「运行」在点的时候按该行位置现探能力 -->
       <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="toEditor(row)">编辑</el-button>
           <el-button link type="primary" @click="toRuns(row)">运行历史</el-button>
-          <el-button v-if="canRun" link type="primary" title="运行" @click="openRun(row)">
-            <el-icon :size="18"><VideoPlay /></el-icon>
-          </el-button>
+          <el-tooltip v-if="canRun" :content="runIssue(row) || '运行'" placement="top">
+            <span><el-button link type="primary" aria-label="运行" :disabled="!!runIssue(row)" @click="openRun(row)">
+              <el-icon :size="18"><VideoPlay /></el-icon>
+            </el-button></span>
+          </el-tooltip>
           <el-button v-if="canManage" link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>

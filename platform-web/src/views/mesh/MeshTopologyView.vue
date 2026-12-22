@@ -20,6 +20,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
 import { meshApi } from '@/api'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useResourceContext } from '@/stores/context'
 import type { MeshTopology, MeshTopologyEdge, MeshTopologyNode } from '@/types'
 
@@ -34,6 +35,10 @@ const router = useRouter()
 // 拓扑本身是集群级视图：默认看全集群（否则网关那些边会因为源在 istio-system 而消失），
 // 「仅当前命名空间」是给想收窄的人开关。
 const clusterId = computed(() => ctx.state.clusterId ?? '')
+// 拓扑可读取 Thanos 历史样本。停采时保留历史查询，停止自动轮询。
+const components = useClusterComponents(clusterId)
+const collectionIssue = computed(() => components.unavailableReason('service-mesh')
+  || components.unavailableReason('metrics-charts'))
 const scopeToNamespace = ref(false)
 /** 顶栏当前命名空间（用于「仅当前命名空间」的文案与禁用态） */
 const currentNamespace = computed(() => ctx.state.namespace ?? '')
@@ -109,15 +114,18 @@ function clearFocus(): void {
 
 let timer: number | undefined
 
+let requestId = 0
 async function load(): Promise<void> {
-  if (!clusterId.value) return
+  const request = ++requestId
+  if (!clusterId.value) { loading.value = false; return }
   loading.value = true
   try {
-    topo.value = await meshApi.topology(clusterId.value, namespace.value || undefined, windowSeconds.value)
+    const data = await meshApi.topology(clusterId.value, namespace.value || undefined, windowSeconds.value)
+    if (request === requestId) topo.value = data
   } catch {
-    topo.value = null // 拦截器已提示
+    if (request === requestId) topo.value = null
   } finally {
-    loading.value = false
+    if (request === requestId) loading.value = false
   }
 }
 
@@ -125,7 +133,7 @@ async function load(): Promise<void> {
 function startTimer(): void {
   stopTimer()
   timer = window.setInterval(() => {
-    if (document.visibilityState !== 'visible') return
+    if (document.visibilityState !== 'visible' || collectionIssue.value) return
     void load()
   }, 30_000)
 }
@@ -139,6 +147,7 @@ function stopTimer(): void {
 watch([showL4, showWaypoint], () => dragOffsets.clear())   // 换了一张图（节点/层次都变），旧的手工位置不再适用
 
 watch([clusterId, namespace, windowSeconds], () => {
+  topo.value = null
   forced.value = false
   dragOffsets.clear()   // 换了范围 = 换了一张图，旧的手工位置不再适用
   void load()
@@ -587,6 +596,13 @@ onMounted(() => {
       </el-radio-group>
       <el-button :icon="Refresh" circle :loading="loading" @click="load" />
     </PageHeader>
+
+    <el-alert v-if="clusterId && collectionIssue" :title="collectionIssue" :closable="false"
+              show-icon :type="components.loading.value ? 'info' : 'warning'"
+              description="已暂停自动刷新。仍可查询此前采集的拓扑数据。">
+      <el-button v-if="!components.loading.value && components.canRead.value" link type="primary"
+                 @click="components.load()">重新探测</el-button>
+    </el-alert>
 
     <!-- ① 没选集群 -->
     <el-empty v-if="!clusterId" description="请在顶栏选择集群" />

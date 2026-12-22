@@ -87,6 +87,7 @@ public class MiddlewareService {
     private final com.coding.platformapi.metrics.MetricsService metrics;
     private final ObjectStorageService objectStorage;
     private final ClusterComponentService components;
+    private final ComponentFeatureGuard featureGuard;
     /** 镜像来源：把平台 Harbor 的地址填进下发给 k8s-server 的请求（CR 里改写由那边做） */
     private final com.coding.platformapi.images.ImageRegistryService imageRegistry;
 
@@ -114,7 +115,8 @@ public class MiddlewareService {
                              ApplicationReferenceGuard referenceGuard,
                              com.coding.platformapi.images.ImageRegistryService imageRegistry,
                              MiddlewareExposeService expose,
-                             ClusterService clusters, MiddlewareOwnership ownership) {
+                             ClusterService clusters, MiddlewareOwnership ownership, ComponentFeatureGuard featureGuard) {
+        this.featureGuard = featureGuard;
         this.ownership = ownership;
         this.expose = expose;
         this.instances = instances;
@@ -193,19 +195,32 @@ public class MiddlewareService {
                 .map(PlatformTenantNamespace::getNamespace)
                 .filter(Objects::nonNull)
                 .distinct().sorted().toList());
+        Map<String, String> issues = new LinkedHashMap<>();
         try {
-            out.setStorageClasses(storageClasses.provisioners(clusterId).stream()
+            var provisioners = storageClasses.provisioners(clusterId);
+            out.setStorageClasses(provisioners.stream()
                     .map(StorageClassProvisionerDTO::getName)
                     .filter(Objects::nonNull)
                     .sorted().toList());
+            for (var sc : provisioners) {
+                if (sc.getName() == null || isBlank(sc.getUnavailableReason())) continue;
+                issues.put(sc.getName(), sc.getUnavailableReason());
+                if (Boolean.TRUE.equals(sc.getIsDefault())) {
+                    issues.put("", "默认存储类 " + sc.getName() + " 不可用，" + sc.getUnavailableReason());
+                }
+            }
         } catch (RuntimeException e) {
             out.setStorageClasses(List.of());
+            issues.put("", "无法读取存储类，请刷新后重试");
         }
+        out.setStorageClassIssues(issues);
         try {
-            out.setObjectStorageAvailable(components.seaweedInstalled(clusterId));
+            out.setObjectStorageIssue(components.seaweedUnavailableReason(clusterId));
         } catch (RuntimeException e) {
-            out.setObjectStorageAvailable(false);
+            out.setObjectStorageIssue("无法读取对象存储状态，请重新探测");
         }
+        out.setObjectStorageAvailable(out.getObjectStorageIssue() == null);
+        out.setPlatformImageIssue(imageRegistry.platformIssue(clusterId));
         return out;
     }
 
@@ -397,6 +412,15 @@ public class MiddlewareService {
         // Operator 未就绪的集群不能创建实例（Nacos 走 chart，不在本批）
         if (!isChartBacked(req.getCode())) {
             requireOperatorReady(req.getClusterId(), req.getCode(), item.name());
+        }
+        // 必须在创建平台桶、实例台账和操作记录前完成可选功能校验。
+        if ("PLATFORM".equalsIgnoreCase(req.getImageSource())) imageRegistry.requirePlatform(req.getClusterId());
+        if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
+            featureGuard.require(req.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "开启中间件业务指标采集");
+        }
+        // Redis、Nacos 允许无持久卷；其他产品缺省申请本地卷，Milvus 还要为 etcd 建卷。
+        if (!isBlank(req.getStorageSize()) || !List.of("redis", "nacos").contains(req.getCode())) {
+            storageClasses.requireAvailable(req.getClusterId(), req.getStorageClass(), "创建中间件存储卷");
         }
         // 输入校验要在建桶之前：越界值先被拒，别先建出一个空桶再被 k8s-server 打回
         if ("milvus".equals(req.getCode()) && req.getEtcdReplicas() != null
@@ -944,6 +968,12 @@ public class MiddlewareService {
         Map<String, Object> spec = parseSpec(instance.getSpecJson());
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled())
                 && !Boolean.TRUE.equals(spec.get("metricsEnabled"));
+        if (enableMetrics) {
+            featureGuard.require(instance.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "开启中间件业务指标采集");
+            if (isChartBacked(instance.getCode()) && !isBlank(req.getStorageSize())) {
+                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "开启业务指标时不能更改存储容量");
+            }
+        }
         PlatformMiddlewareOperation op = newOperation(instance, "SCALE", operator);
         try {
             MiddlewareScaleRequestDTO dto = new MiddlewareScaleRequestDTO();
@@ -974,7 +1004,7 @@ public class MiddlewareService {
                 if (isBlank(dto.getCpuLimit())) dto.setCpuLimit(text(spec.get("cpuLimit")));
                 if (isBlank(dto.getMemoryRequest())) dto.setMemoryRequest(text(spec.get("memoryRequest")));
                 if (isBlank(dto.getMemoryLimit())) dto.setMemoryLimit(text(spec.get("memoryLimit")));
-                if (isBlank(dto.getStorageSize())) dto.setStorageSize(text(spec.get("storageSize")));
+                dto.setStorageSize(text(spec.get("storageSize")));
                 dto.setStorageClass(text(spec.get("storageClass")));
             }
             client.scale(instance.getCode(), dto);
@@ -1328,9 +1358,10 @@ public class MiddlewareService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "平台对象存储的桶必须归属某个租户，请先在顶栏选择租户（或改用「自带 S3」）");
         }
-        if (!components.seaweedInstalled(req.getClusterId())) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "对象存储组件尚未安装：请先在「集群组件」里安装对象存储");
+        String reason = components.seaweedUnavailableReason(req.getClusterId());
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法使用平台对象存储：" + reason);
         }
         ObjectStorageCreateBucket body = new ObjectStorageCreateBucket();
         body.setClusterId(req.getClusterId());

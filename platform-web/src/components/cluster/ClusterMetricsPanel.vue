@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 /** 集群资源用量面板：CPU / 内存各一组三口径「allocatable / requests / used」+ 一张实时曲线。
  *
  * **刻意不给「使用率」单独占一格**（2026-10-10 用户指出冗余）：它 = used ÷ allocatable，这两个数就在相邻两格里；
@@ -156,6 +157,7 @@ const blocks = computed(() => {
 
 <template>
   <section class="metrics-panel">
+    <MonitoringAvailability :cluster-id="clusterId" />
     <div v-for="b in blocks" :key="b.key" class="res-block">
       <div class="rb-head">
         <h3 class="rb-title">{{ b.title }}</h3>

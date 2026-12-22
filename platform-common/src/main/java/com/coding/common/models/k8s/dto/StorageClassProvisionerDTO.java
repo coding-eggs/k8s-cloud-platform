@@ -33,6 +33,14 @@ public class StorageClassProvisionerDTO {
     @Schema(description = "provisioner")
     private String provisioner;
 
+    private Boolean isDefault;
+
+    /** 由集群探测、组件状态共同判定。仅非空时禁止新使用。 */
+    private String unavailableReason;
+
+    /** 驱动正常但快照控制器缺失时，不影响普通 PVC。 */
+    private String snapshotUnavailableReason;
+
     /** 存储类上那个开关。⚠️ 只表示「**允许**扩」，不代表有人会执行 —— 见 {@link #expansion}。 */
     @Schema(description = "是否允许扩容（只表示「允许」）")
     private Boolean allowVolumeExpansion;

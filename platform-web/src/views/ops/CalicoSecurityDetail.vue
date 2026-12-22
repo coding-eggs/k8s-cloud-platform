@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClusterCapability } from '@/composables/useClusterCapability'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
@@ -20,6 +21,7 @@ const route = useRoute()
 const perm = usePermission()
 const page = computed(() => calicoPages[props.kind])
 const clusterId = computed(() => String(route.query.clusterId ?? ''))
+const { policyReason } = useClusterCapability(clusterId)
 const name = computed(() => String(route.query.name ?? ''))
 const row = ref<CalicoSecurityResource>()
 const tab = ref('detail')
@@ -60,9 +62,10 @@ watch([clusterId, name, () => props.kind], () => {
     <PageHeader :title="page.name + '详情'" :description="page.kind + ' · ' + name">
       <el-button :icon="Refresh" aria-label="刷新详情" circle @click="load" />
       <el-button v-if="row && !readOnlyReason(row) && perm.has(pageCodes.ops[kind].edit) && perm.has(apiCodes.clusterManage)"
-                 type="primary" @click="router.push({ path: page.path + '/editor', query: { clusterId, name } })">编辑</el-button>
+                 type="primary" :disabled="!!policyReason" @click="router.push({ path: page.path + '/editor', query: { clusterId, name } })">编辑</el-button>
       <el-button @click="router.push({ path: page.path, query: { clusterId } })">返回列表</el-button>
     </PageHeader>
+    <el-alert v-if="policyReason" :title="policyReason" type="warning" :closable="false" show-icon />
     <div v-if="row" class="detail">
       <el-tabs v-model="tab" @tab-change="load">
         <el-tab-pane label="详情" name="detail">

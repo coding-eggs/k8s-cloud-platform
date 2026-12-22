@@ -1,5 +1,8 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.pipeline.PipelineCacheStatusDTO;
 import com.coding.common.models.pipeline.TektonSchedulingDTO;
 import com.coding.platformapi.k8s.K8sPipelineClient;
@@ -15,10 +18,8 @@ import org.springframework.stereotype.Service;
  *   <li><b>集群装了 Tekton</b> —— 没有 {@code tekton.dev} 就没有 {@code PipelineRun} 这个资源类型。
  *       判据来自 {@link ClusterComponentService#flags} 的 {@code ci}（S1.2 收口后与组件 tab /
  *       网格 / 网络 / HPA <b>同一份派生实现</b>；收口前读 {@link ClusterCapabilityService#hasTekton}）。</li>
- *   <li><b>有可动态供应的 StorageClass</b> —— 隐式共享 workspace 用 {@code volumeClaimTemplate}，
- *       它要现开一块 PVC（spec §3.3）。全是 {@code kubernetes.io/no-provisioner} 的静态盘
- *       会让每次运行都卡在绑定等待上。⚠️ <b>这一条有意不并进组件清单</b>：StorageClass 是集群存储配置，
- *       粒度是 SC 不是组件。</li>
+ *   <li><b>默认 StorageClass 能动态供应卷</b>。平台为新运行创建一块具名工作区 PVC，
+ *       不指定存储类。断点重试复用旧卷，不要求当前默认类可用。</li>
  * </ol>
  *
  * <p>⚠️ 门控的意义是**整块不可用而不是报 500**：前端拿这个结果把「运行」按下去并说明原因
@@ -29,9 +30,7 @@ import org.springframework.stereotype.Service;
  * 它们在纳管集群时由人核对，清单见 {@code docs/development/cluster-prerequisites.md}。
  * 缺了不会让整块 CI 不可用，而是让**构建缓存失效**或让运行一秒内失败且没有日志。
  *
- * <p>⚠️ 两个前提的**数据来源不同**：Tekton 那个读平台侧的 capability 快照（不打集群）；
- * StorageClass 那个是**活探测**，走 k8s-server 的窄投影端点 —— 通用端点的边界是平台管理员专属，
- * 而流水线是租户在用的（原因见 {@link #hasDynamicStorageClass}）。
+ * <p>Tekton 读组件旗标，StorageClass 活探测走租户可读的窄投影。
  */
 @Slf4j
 @Service
@@ -42,10 +41,13 @@ public class PipelineCapabilityService {
 
     private final ClusterComponentService componentService;
     private final K8sPipelineClient k8s;
+    private final StorageClassService storageClasses;
 
-    public PipelineCapabilityService(ClusterComponentService componentService, K8sPipelineClient k8s) {
+    public PipelineCapabilityService(ClusterComponentService componentService, K8sPipelineClient k8s,
+                                     StorageClassService storageClasses) {
         this.componentService = componentService;
         this.k8s = k8s;
+        this.storageClasses = storageClasses;
     }
 
     /**
@@ -58,19 +60,28 @@ public class PipelineCapabilityService {
      * @param namespace 构建缓存是**按命名空间**的（每 ns 一块长期卷）；留空 = 不回缓存那一段
      */
     public Capability available(String clusterId, String tenantId, String namespace) {
-        // Tekton 那一半改读组件旗标（S1.2 收口）：ci 只依赖 tekton（operator 随同一 release 装，不单列）
-        ComponentFlagDTO ci = componentService.flags(clusterId).get("ci");
-        if (ci == null || !ci.available()) {
-            String reason = ci == null || ci.reason() == null || ci.reason().isBlank()
-                    ? "该集群未安装 Tekton（没有 tekton.dev 资源）"
-                    : ci.reason();
-            return new Capability(false, reason, null);
-        }
-        if (!hasDynamicStorageClass(clusterId)) {
-            return new Capability(false,
-                    "该集群没有可动态供应的 StorageClass —— 共享 workspace 需要现开一块 PVC", null);
-        }
+        String reason = tektonUnavailableReason(clusterId);
+        if (reason == null) reason = workspaceUnavailableReason(clusterId);
+        if (reason != null) return new Capability(false, reason, null);
         return new Capability(true, null, cacheStatus(clusterId, tenantId, namespace));
+    }
+
+    String tektonUnavailableReason(String clusterId) {
+        try {
+            ComponentFlagDTO ci = componentService.flags(clusterId).get("ci");
+            return ComponentFeatureGuard.unavailableReason(ci);
+        } catch (RuntimeException e) {
+            log.warn("无法探测集群 {} 的 Tekton 状态", clusterId, e);
+        }
+        return "无法确认 Tekton Pipelines 状态，请重新探测";
+    }
+
+    void requireRun(String clusterId) {
+        Capability result = available(clusterId);
+        if (!result.available()) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法运行流水线：" + result.reason());
+        }
     }
 
     /** 只问「能不能跑」时的形态（不回缓存状态）。 */
@@ -121,30 +132,29 @@ public class PipelineCapabilityService {
                 pvc.reason(), prerequisite, true);
     }
 
-    /**
-     * 有没有一块**能动态供应**的 StorageClass。
-     *
-     * <p>只看 provisioner 是不是空的 / 是不是 {@code no-provisioner} —— 不去猜"默认 SC"是哪块：
-     * 平台没给用户选 SC 的机会（spec 有意不做），Tekton 自己会用集群的默认块。
-     * 所以这里问的是「集群到底有没有这个能力」，不是「哪一块」。
-     *
-     * <p>⚠️ <b>走的必须是那个窄投影端点</b>（{@code POST /storageclasses/provisioners}）：
-     * 通用的 {@code /storageclasses/list} 边界是 {@code PLATFORM}，租户调用方一律 403；而列集群级
-     * StorageClass 又必须用 admin client。2026-10-15 修的就是这个 —— 在那之前这里调的是
-     * {@code K8sClient.listAll}（→ {@code /storageclasses/list-all}，**集群级资源根本没有这个端点**），
-     * 于是每次都抛异常、被下面的 catch 吞掉、恒返回 false：**所有人看到的都是
-     * 「该集群没有可动态供应的 StorageClass」**，不管集群里有什么。
-     */
-    private boolean hasDynamicStorageClass(String clusterId) {
+    /** 工作区默认使用集群默认类。旧版适配器未标注默认类时沿用动态供应能力检查。 */
+    private String workspaceUnavailableReason(String clusterId) {
         try {
-            return k8s.storageClassProvisioners(clusterId).stream().anyMatch(sc -> {
-                String p = sc.getProvisioner();
-                return p != null && !p.isBlank() && !NO_PROVISIONER.equals(p);
-            });
+            var classes = storageClasses.provisioners(clusterId);
+            boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
+            boolean available = false;
+            String reason = null;
+            for (StorageClassProvisionerDTO sc : classes) {
+                if (!legacy && !Boolean.TRUE.equals(sc.getIsDefault())) continue;
+                String provisioner = sc.getProvisioner();
+                String issue = sc.getUnavailableReason();
+                if (issue == null && (provisioner == null || provisioner.isBlank() || NO_PROVISIONER.equals(provisioner))) {
+                    issue = "存储类 " + sc.getName() + " 无法动态供应工作区卷（StorageClass）";
+                }
+                if (issue == null) available = true;
+                else if (!legacy) return issue;
+                else reason = issue;
+            }
+            if (available) return null;
+            return reason != null ? reason : "创建流水线工作区需要可动态供应的默认 StorageClass";
         } catch (Exception e) {
-            // 探测失败 → 当作不可用（fail-closed）：CI 跑起来卡在绑定等待上比"暂时不可用"更糟
             log.warn("探测集群 {} 的 StorageClass 失败，按不可用处理", clusterId, e);
-            return false;
+            return "无法读取工作区 StorageClass，请重新探测";
         }
     }
 

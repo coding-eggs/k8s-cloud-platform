@@ -8,6 +8,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MeshStatusBanner from '@/components/mesh/MeshStatusBanner.vue'
 import { clusterApi, meshApi } from '@/api'
+import { externalController } from '@/composables/useGatewayAccess'
 import { useMeshStatus } from '@/composables/useMeshStatus'
 import type { K8sCluster, K8sCondition, K8sGatewayClass } from '@/types'
 import { fmtDate } from '@/utils/format'
@@ -31,8 +32,9 @@ async function loadClusters(): Promise<void> {
 
 // ---- 网格状态（横幅 + create 门禁）----
 const mesh = useMeshStatus(computed(() => clusterId.value || null))
-/** 未探测到 Gateway API → 禁创建；未探测 → 同样保守禁用 */
-const canCreate = computed(() => mesh.hasGatewayApi.value)
+/** 不依赖 Istio 的控制器仍允许管理自己的类。 */
+const canCreate = computed(() => !mesh.routeReason.value || (mesh.hasGatewayApi.value
+  && rows.value.some(row => externalController(row.controllerName))))
 
 // ---- 列表 ----
 const loading = ref(false)
@@ -42,7 +44,9 @@ async function load(): Promise<void> {
   if (!clusterId.value) return
   loading.value = true
   try {
-    rows.value = await meshApi.gatewayClass.list({ clusterId: clusterId.value })
+    const id = clusterId.value
+    const result = await meshApi.gatewayClass.list({ clusterId: id })
+    if (clusterId.value === id) rows.value = result
   } catch {
     rows.value = [] // 集群未装 Gateway API 时透传 404：拦截器已提示，这里保留空列表
   } finally {
@@ -55,7 +59,7 @@ async function refreshAll(): Promise<void> {
   await load()
 }
 
-watch(clusterId, load)
+watch(clusterId, () => { rows.value = []; void load() })
 onMounted(async () => {
   await loadClusters()
   if (clusterId.value) await load()
@@ -133,6 +137,7 @@ usePaletteAction({
 
     <MeshStatusBanner
       v-if="clusterId"
+      :reason="mesh.routeReason.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"
@@ -182,7 +187,7 @@ usePaletteAction({
             <el-button link type="primary" :icon="MoreFilled" />
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="goEdit(row)">编辑</el-dropdown-item>
+                <el-dropdown-item :disabled="!mesh.hasGatewayApi.value || (!!mesh.routeReason.value && !externalController(row.controllerName))" @click="goEdit(row)">编辑</el-dropdown-item>
                 <el-dropdown-item divided style="color: var(--el-color-danger)" :loading="deleting === row.name" @click="onDelete(row)">删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>

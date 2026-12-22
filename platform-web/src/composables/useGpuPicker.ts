@@ -33,7 +33,7 @@ export function useGpuOptions(context: Context) {
     } finally {
       if (active) loading.value = false
     }
-  }, { immediate: true })
+  }, { immediate: true, flush: 'sync' })
   return { scope, options, warnings, loading, loadError, retry }
 }
 

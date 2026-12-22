@@ -782,6 +782,7 @@ usePaletteAction({
                     <el-dropdown-item v-if="waypointLabel(row) && waypointLabel(row) !== USE_WAYPOINT_NONE" command="l7-none" :disabled="!meshEditable(row)">不使用 waypoint（none）</el-dropdown-item>
                     <el-dropdown-item v-if="waypointLabel(row)" command="l7-follow" :disabled="!meshEditable(row)">回到跟随命名空间</el-dropdown-item>
                   </template>
+                  <el-dropdown-item v-else divided disabled>服务网格 · {{ meshReason }}</el-dropdown-item>
 
                   <el-dropdown-item divided style="color: var(--el-color-danger)" v-if="perm.has(apiCodes.workloadDelete)" command="delete" :disabled="isOpManaged(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>

@@ -31,7 +31,7 @@ class PipelineRetryWorkspaceTest {
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
                     mock(SourcePreviewService.class), auth, new PipelineRunRecordWriter(runMapper, logMapper),
-                    mock(PipelineAutoDeployService.class));
+                    mock(PipelineAutoDeployService.class), mock(PipelineCapabilityService.class));
 
     @Test
     void theListCarriesCountAndTotalBytes() {

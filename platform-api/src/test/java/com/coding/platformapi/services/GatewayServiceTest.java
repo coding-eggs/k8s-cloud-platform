@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
 class GatewayServiceTest {
 
     private final K8sClient k8s = mock(K8sClient.class);
-    private final GatewayService svc = new GatewayService(k8s);
+    private final GatewayService svc = new GatewayService(k8s, mock(GatewayFeatureGuard.class));
 
     private static GatewayDTO gateway(String name, String gatewayClassName) {
         GatewayDTO g = new GatewayDTO();

@@ -380,6 +380,7 @@ public class MiddlewareInstanceService {
 
     public void create(MiddlewareCreateRequestDTO req) {
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
+        if (Boolean.TRUE.equals(req.getMetricsEnabled())) requireMonitoringApi(client);
         assertQuota(client, req);
 
         if (isNacos(req.getCode())) {
@@ -437,12 +438,14 @@ public class MiddlewareInstanceService {
     }
 
     public void scale(MiddlewareScaleRequestDTO req) {
-        if (req.getStorageSize() != null && !req.getStorageSize().isBlank()) {
+        // 补开 Nacos 指标时，平台会带回原存储规格用于 Helm upgrade。
+        boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled());
+        if (req.getStorageSize() != null && !req.getStorageSize().isBlank() && !(isNacos(req.getCode()) && enableMetrics)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "暂不支持扩容存储（PVC 扩容依赖各中间件的 Operator 能力），请重建实例或手工扩卷");
         }
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
-        boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled());
+        if (enableMetrics) requireMonitoringApi(client);
         if (isNacos(req.getCode())) {
             if (enableMetrics) {
                 // chart 实例：重新 upgrade 一次（values 里带 actuator 环境变量），Pod 会滚动重启
@@ -514,7 +517,7 @@ public class MiddlewareInstanceService {
     private void ensureMetricsResources(KubernetesClient client, MiddlewareAdapter adapter,
                                         MiddlewareScaleRequestDTO req) {
         MiddlewareAdapter.MetricsSpec spec = adapter.metricsSpec(req.getName(), null, req.getInstanceId());
-        if (spec == null || !monitoringAvailable(client)) {
+        if (spec == null) {
             return;
         }
         MiddlewareCreateRequestDTO create = new MiddlewareCreateRequestDTO();
@@ -930,9 +933,6 @@ public class MiddlewareInstanceService {
         if (spec == null) {
             return;
         }
-        if (!monitoringAvailable(client)) {
-            return;
-        }
         List<MiddlewareAdapter.CrSpec> made = new ArrayList<>();
         try {
             for (MiddlewareAdapter.CrSpec s : adapter.buildMetricsResources(req, spec)) {
@@ -954,7 +954,7 @@ public class MiddlewareInstanceService {
      * 8848 + {@code /nacos/actuator/prometheus}（chart 里按开关打开 actuator 的 prometheus 端点）。
      */
     private void createNacosMetricsResources(KubernetesClient client, MiddlewareCreateRequestDTO req) {
-        if (!Boolean.TRUE.equals(req.getMetricsEnabled()) || !monitoringAvailable(client)) {
+        if (!Boolean.TRUE.equals(req.getMetricsEnabled())) {
             return;
         }
         MiddlewareAdapter.MetricsSpec spec = new MiddlewareAdapter.MetricsSpec(
@@ -975,18 +975,21 @@ public class MiddlewareInstanceService {
     }
 
     // 租户 SA 可管理命名空间内的 ServiceMonitor，但通常无权读取集群级 CRD。
-    private static boolean monitoringAvailable(KubernetesClient client) {
+    private static void requireMonitoringApi(KubernetesClient client) {
         var monitor = MetricsResources.SERVICE_MONITOR;
         try {
             var api = client.getApiResources(monitor.getGroup() + "/" + monitor.getVersion());
-            return api != null && api.getResources() != null && api.getResources().stream()
-                    .anyMatch(r -> monitor.getPlural().equals(r.getName()));
+            if (api != null && api.getResources() != null && api.getResources().stream()
+                    .anyMatch(r -> monitor.getPlural().equals(r.getName()))) return;
         } catch (RuntimeException e) {
             if (!(e instanceof KubernetesClientException kce && kce.getCode() == 404)) {
-                log.warn("无法查询 ServiceMonitor API，跳过本次采集资源配置。{}", e.getMessage());
+                log.warn("无法查询 ServiceMonitor API。{}", e.getMessage());
+                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                        "无法探测 ServiceMonitor API，请检查集群连接和访问权限后重试");
             }
-            return false;
         }
+        throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                "无法开启业务指标采集，集群缺少 ServiceMonitor API，请检查 Prometheus Operator 安装状态");
     }
 
     private static void deleteMetricsResourcesQuietly(KubernetesClient client, String namespace, String name) {

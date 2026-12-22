@@ -4,6 +4,8 @@ import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.data.models.k8s.SnapshotPlan;
 import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.k8score.converter.impl.snapshot.VolumeSnapshotConverter;
+import com.coding.k8score.converter.impl.snapshot.VolumeSnapshotClassConverter;
+import com.coding.k8score.operations.core.StorageDriverReadiness;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -64,6 +66,11 @@ public class SnapshotAutomationOperations {
                 run.setSnapshotCursor(SnapshotCreationReceipt.cursor(resources.list(SnapshotCreationReceipt.exactName(run.getSnapshotName()))));
                 return SnapshotProgress.WAITING;
             }
+            var snapshotClass = new VolumeSnapshotClassOperations(observer, new VolumeSnapshotClassConverter())
+                    .get(plan.getClassName());
+            if (snapshotClass == null) throw new IllegalStateException("快照类不存在：" + plan.getClassName());
+            StorageDriverReadiness.requireSnapshotDriver(observer,
+                    pvc.getSpec() == null ? null : pvc.getSpec().getStorageClassName(), snapshotClass.getDriver());
             var spec = new VolumeSnapshotDTO();
             spec.setName(run.getSnapshotName());
             spec.setNamespace(namespace);
@@ -113,6 +120,7 @@ public class SnapshotAutomationOperations {
                 run.setPvcCursor(SnapshotCreationReceipt.cursor(claims.list(SnapshotCreationReceipt.exactName(name))));
                 return false;
             }
+            StorageDriverReadiness.requireSnapshotDriver(observer, run.getStorageClassName(), Objects.toString(spec.get("driver"), null));
             Quantity size = new Quantity(run.getSize());
             if (size.getNumericalAmount().signum()<=0 || (snap.getRestoreSize()!=null
                     && size.getNumericalAmount().compareTo(snap.getRestoreSize())<0))

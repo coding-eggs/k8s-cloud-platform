@@ -366,16 +366,15 @@ class PvcServiceTest {
     }
 
     @Test
-    void restoreDoesNotBlockWhenDriverUnknown() {
+    void restoreRejectsUnknownStorageClassBeforeCreatingAnUnusableVolume() {
         snapshot(true, GI);
         when(storageClasses.provisioners("c1")).thenReturn(List.of());
         VolumeSnapshotClassOptionsDTO none = new VolumeSnapshotClassOptionsDTO();
         none.setCrdInstalled(true);
         when(snapshotClasses.options("c1")).thenReturn(none);
 
-        svc.create(restore(null, GI));
-
-        verify(k8s).create(any());
+        assertThatThrownBy(() -> svc.create(restore(null, GI))).hasMessageContaining("未找到存储类");
+        verify(k8s, never()).create(any());
     }
 
     @Test

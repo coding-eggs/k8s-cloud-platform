@@ -84,7 +84,9 @@ class AppSettingsTest {
         assertThat(AppSettings.newlyEnabled(Map.of("mesh", Map.of("mode", "l7", "waypoint", "a")),
                 Map.of("mesh", Map.of("mode", "l7", "waypoint", "b")))).containsExactly("ambient-mesh");
         assertThat(AppSettings.newlyEnabled(Map.of("mesh", Map.of("mode", "l4")),
-                Map.of("mesh", Map.of("mode", "l7", "waypoint", "b")))).isEmpty();
+                Map.of("mesh", Map.of("mode", "l7", "waypoint", "b")))).containsExactly("ambient-mesh");
+        assertThat(AppSettings.newlyEnabled(Map.of("mesh", Map.of("mode", "l7", "waypoint", "b")),
+                Map.of("mesh", Map.of("mode", "l4")))).isEmpty();
         assertThat(AppSettings.newlyEnabled(Map.of("tracing", true), Map.of("tracing", true, "sampling", 5))).isEmpty();
     }
 

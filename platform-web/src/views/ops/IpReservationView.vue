@@ -26,7 +26,7 @@ async function loadClusters(): Promise<void> {
 
 // ---- capability 门禁：hasCalico（create）----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, refresh: refreshCap } = useClusterCapability(capClusterId)
+const { hasCalico, calicoReason, refresh: refreshCap } = useClusterCapability(capClusterId)
 
 // ---- 保留段列表 + 池（用于「所属池」反查：块 CIDR ⊆ 某池，Calico 禁池重叠 → 无歧义）----
 const loading = ref(false)
@@ -127,14 +127,14 @@ usePaletteAction({
     </PageHeader>
 
     <div v-if="clusterId && !hasCalico" class="cap-banner">
-      <span>未探测到 Calico（projectcalico.org）能力：该集群可能未安装 Calico，或 API 能力快照过期。创建已禁用。</span>
+      <span>{{ calicoReason }}，创建和编辑已禁用。</span>
       <el-button size="small" @click="refreshCap">刷新能力</el-button>
     </div>
 
     <el-table v-loading="loading" :data="reservations" stripe class="resv-table">
       <el-table-column label="名称" min-width="180">
         <template #default="{ row }">
-          <el-link type="primary" @click="onEdit(row)">{{ row.name }}</el-link>
+          <el-link type="primary" :disabled="!hasCalico" @click="onEdit(row)">{{ row.name }}</el-link>
         </template>
       </el-table-column>
       <el-table-column label="保留 CIDR" min-width="240">
@@ -152,7 +152,7 @@ usePaletteAction({
             <el-button link type="primary" :icon="MoreFilled" />
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="onEdit(row)">编辑</el-dropdown-item>
+                <el-dropdown-item :disabled="!hasCalico" @click="onEdit(row)">编辑</el-dropdown-item>
                 <el-dropdown-item @click="onYaml(row)">YAML</el-dropdown-item>
                 <el-dropdown-item divided style="color: var(--el-color-danger)" :loading="deleting === row.name" @click="onDelete(row)">删除</el-dropdown-item>
               </el-dropdown-menu>

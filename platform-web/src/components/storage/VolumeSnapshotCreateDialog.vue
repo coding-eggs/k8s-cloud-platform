@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { volumeSnapshotApi } from '@/api'
 import type { K8sPvc, VolumeSnapshotCapability } from '@/types'
-import { CREATE_NOTES, UNSUPPORTED_TEXT, defaultSnapshotName, deletionPolicyText } from '@/utils/volumeSnapshot'
+import { CREATE_NOTES, snapshotProblem, defaultSnapshotName, deletionPolicyText } from '@/utils/volumeSnapshot'
 
 /**
  * 创建快照（spec §6.2）。两个入口：快照页「创建」（自选 PVC）与 PVC 行操作（`pvcName` 预填并锁定）。
@@ -31,10 +31,7 @@ const saving = ref(false)
 
 /** 这个 PVC 不能打快照的原因；能打返回空串 */
 function blockReason(p: K8sPvc): string {
-  if (p.phase !== 'Bound') return 'PVC 未绑定'
-  const sc = props.capability?.storageClasses.find((s) => s.name === p.storageClassName)
-  if (!sc || sc.snapshotClasses.length === 0) return UNSUPPORTED_TEXT
-  return ''
+  return snapshotProblem(props.capability, p)
 }
 
 /** 当前来源 PVC 可用的快照类（按驱动过滤） */
@@ -75,7 +72,7 @@ watch(
 
 async function submit(): Promise<void> {
   const name = form.name.trim()
-  if (!form.pvc) {
+  if (!form.pvc || !classOptions.value.length) {
     ElMessage.warning('请选择来源 PVC')
     return
   }
@@ -135,7 +132,7 @@ async function submit(): Promise<void> {
     </ul>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">创建</el-button>
+      <el-button type="primary" :disabled="!classOptions.length" :loading="saving" @click="submit">创建</el-button>
     </template>
   </el-dialog>
 </template>

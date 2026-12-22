@@ -45,17 +45,7 @@ public final class AppServiceFeatures {
         if (desired.get("port") != null && Boolean.TRUE.equals(desired.get("metricsEnabled"))) {
             out.add(SERVICE_MONITOR);
         }
-        if (desired.get("otel") instanceof Map<?, ?> otel) {
-            boolean tracing = Boolean.TRUE.equals(otel.get("tracing"));
-            boolean logs = Boolean.TRUE.equals(otel.get("logs"));
-            boolean fileLogs = logs && OtelInjection.LOG_MODE_FILE.equals(otel.get("logMode"));
-            if (tracing || (logs && !fileLogs)) {
-                out.add(OTEL_COLLECTION);
-            }
-            if (logs) {
-                out.add(OTEL_LOGS);
-            }
-        }
+        addOtel(out, OtelInjection.Usage.OFF, otelUsage(desired));
         if ("ambient".equals(dataplaneMode(desired)) || waypointName(desired) != null) {
             out.add(AMBIENT_MESH);
         }
@@ -65,15 +55,34 @@ public final class AppServiceFeatures {
         return out;
     }
 
-    /** 相对 {@code before}（null = 新建）新开启的功能；waypoint 换成另一个名字也算开启 */
+    /** 共享旗标的功能分别比较，避免旧功能掩盖新开启的功能。 */
     public static Set<String> newlyEnabled(Map<String, Object> before, Map<String, Object> after) {
         Set<String> out = new LinkedHashSet<>(required(after));
+        if (before == null || after == null) return out;
         out.removeAll(required(before));
+        addOtel(out, otelUsage(before), otelUsage(after));
         String wp = waypointName(after);
-        if (wp != null && before != null && !wp.equals(waypointName(before)) && waypointName(before) != null) {
+        if ((wp != null && !wp.equals(waypointName(before)))
+                || ("ambient".equals(dataplaneMode(after)) && !"ambient".equals(dataplaneMode(before)))) {
             out.add(AMBIENT_MESH);
         }
+        String protocol = AppServiceDesired.gatewayProtocol(after);
+        if (after.get("port") != null && protocol != null && !protocol.equals(AppServiceDesired.gatewayProtocol(before))) {
+            out.add(ROUTES);
+        }
         return out;
+    }
+
+    private static OtelInjection.Usage otelUsage(Map<String, Object> desired) {
+        if (!(desired.get("otel") instanceof Map<?, ?> otel)) return OtelInjection.Usage.OFF;
+        boolean logs = Boolean.TRUE.equals(otel.get("logs"));
+        boolean file = logs && OtelInjection.LOG_MODE_FILE.equals(otel.get("logMode"));
+        return new OtelInjection.Usage(Boolean.TRUE.equals(otel.get("tracing")), logs && !file, file);
+    }
+
+    private static void addOtel(Set<String> out, OtelInjection.Usage before, OtelInjection.Usage after) {
+        if (after.startsCollection(before)) out.add(OTEL_COLLECTION);
+        if (after.startsLogs(before)) out.add(OTEL_LOGS);
     }
 
     /** 具体的 waypoint 名；跟随 / none 返回 null */

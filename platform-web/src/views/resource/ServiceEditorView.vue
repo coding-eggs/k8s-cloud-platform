@@ -280,6 +280,11 @@ function cleanList(arr: string[]): string[] {
 
 async function submit(): Promise<void> {
   if (!ready.value || saving.value) return
+  if (!meshAvailable.value && useWaypoint.value && useWaypoint.value !== USE_WAYPOINT_NONE
+    && useWaypoint.value !== originalWaypoint.value) {
+    ElMessage.warning(meshReason.value)
+    return
+  }
   if (!perm.canManageRestrictedResources && (isLoadBalancer.value || (!isExternalName.value && cleanList(form.externalIps).length))) {
     ElMessage.warning('LoadBalancer 和外部 IP 仅限平台管理员代管。请更换服务类型并移除外部 IP。')
     return
@@ -460,7 +465,7 @@ const contextDesc = computed(() => {
               <LabelEditor v-model="form.labels" :exclude-keys="SERVICE_RESERVED_LABELS" class="sub-editor" style="max-width: 520px" />
             </el-form-item>
             <!-- 服务网格（Service 级 use-waypoint）：pod template 那一套的 Service 版 -->
-            <el-form-item v-if="meshAvailable || useWaypoint" label="服务网格">
+            <el-form-item label="服务网格">
               <div class="mesh-block">
                 <el-select v-model="useWaypoint" style="width: 360px" placeholder="跟随命名空间（不设标签）">
                   <el-option label="跟随命名空间（不设标签）" value="" />

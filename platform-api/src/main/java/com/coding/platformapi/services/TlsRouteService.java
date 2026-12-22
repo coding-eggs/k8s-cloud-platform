@@ -8,16 +8,17 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * TLSRoute 业务层：当前为纯透传（六操作全部落到 {@link K8sClient}），按分层约定仍与本资源一一对应
+ * TLSRoute 业务层：创建与更新先校验控制器可用性，再由 {@link K8sClient} 下发
  * （docs/development/backend-layering.md §1.2）。
  * <p>spec 级未建模键（如 v1.6 的 {@code useDefaultGateways}）的保全在 k8s-core 的
- * {@code TlsRouteConverter.convertForUpdate}（fetch-overlay），本层不参与 —— 它没有额外规则要加。
+ * {@code TlsRouteConverter.convertForUpdate}（fetch-overlay），本层不参与。
  */
 @Service
 @RequiredArgsConstructor
 public class TlsRouteService {
 
     private final K8sClient k8s;
+    private final GatewayFeatureGuard gatewayGuard;
 
     public List<TlsRouteDTO> list(TlsRouteDTO query) {
         return k8s.list(query);
@@ -32,10 +33,12 @@ public class TlsRouteService {
     }
 
     public TlsRouteDTO create(TlsRouteDTO body) {
+        gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.create(body);
     }
 
     public TlsRouteDTO update(TlsRouteDTO body) {
+        gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.update(body);
     }
 

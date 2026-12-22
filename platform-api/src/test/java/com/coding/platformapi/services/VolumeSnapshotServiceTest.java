@@ -98,6 +98,38 @@ class VolumeSnapshotServiceTest {
     // ---- capability ----
 
     @Test
+    void leftoverClassesCannotEnableCreationOrVerificationWithMissingDriver() {
+        classes(true, cls("nfs-snap", NFS_CSI, true));
+        var nfs = sc("custom", NFS_CSI);
+        nfs.setUnavailableReason("NFS CSI 未安装");
+        storageClasses(nfs);
+        pvc("Bound", "custom");
+        assertThat(svc.capability(query()).available()).isFalse();
+        assertThat(svc.capability(query()).reason()).contains("NFS CSI 未安装");
+        assertThatThrownBy(() -> svc.create(request(null))).hasMessageContaining("NFS CSI 未安装");
+        assertThatThrownBy(() -> svc.requireVerification("c1", "custom", new VolumeSnapshotDTO()))
+                .hasMessageContaining("NFS CSI 未安装");
+        verify(k8s, never()).create(any());
+    }
+
+    @Test
+    void noSnapshotControllerDoesNotHideUnrelatedCsiProviders() {
+        classes(true, cls("nfs-snap", NFS_CSI, true), cls("external-snap","ebs.csi.aws.com",true));
+        var nfs = sc("custom", NFS_CSI);
+        nfs.setSnapshotUnavailableReason("快照控制器未就绪");
+        storageClasses(nfs, sc("external", "ebs.csi.aws.com"));
+        var cap = svc.capability(query());
+        assertThat(cap.available()).isTrue();
+        assertThat(cap.storageClasses().getFirst().unavailableReason()).contains("快照控制器未就绪");
+        assertThat(cap.storageClasses().getFirst().snapshotClasses()).isEmpty();
+        pvc("Bound", "custom");
+        assertThatThrownBy(() -> svc.create(request(null))).hasMessageContaining("快照控制器未就绪");
+        pvc("Bound", "external");
+        svc.create(request(null));
+        assertThat(createdClass()).isEqualTo("external-snap");
+    }
+
+    @Test
     void capabilityNoCrd() {
         classes(false);
         storageClasses();

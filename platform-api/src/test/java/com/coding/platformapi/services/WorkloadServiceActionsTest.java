@@ -2,6 +2,8 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.models.k8s.dto.PvcTemplateDTO;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sWorkloadClient;
@@ -33,7 +35,27 @@ class WorkloadServiceActionsTest {
     private final K8sWorkloadClient workloadClient = mock(K8sWorkloadClient.class);
     private final WorkloadValidator validator = mock(WorkloadValidator.class);
     private final GatewayService gatewayService = mock(GatewayService.class);
-    private final WorkloadService svc = new WorkloadService(k8s, workloadClient, validator, gatewayService, mock(ComponentFeatureGuard.class));
+    private final StorageClassService storage = mock(StorageClassService.class);
+    private final WorkloadService svc = new WorkloadService(k8s, workloadClient, validator, gatewayService,
+            mock(ComponentFeatureGuard.class), storage);
+
+    @Test
+    void newVolumeTemplatesCheckDefaultStorageButWorkloadsWithoutTemplatesDoNot() {
+        var workload = new WorkloadDTO();
+        workload.setClusterId("c1");
+        var sc = new StorageClassProvisionerDTO();
+        sc.setName("custom");
+        sc.setIsDefault(true);
+        sc.setUnavailableReason("Longhorn 未安装");
+        when(storage.provisioners("c1")).thenReturn(List.of(sc));
+        workload.setVolumeClaimTemplates(List.of(new PvcTemplateDTO()));
+        assertThatThrownBy(() -> svc.create(workload)).hasMessageContaining("Longhorn 未安装");
+        verify(k8s, never()).create(any());
+        workload.setVolumeClaimTemplates(null);
+        svc.create(workload);
+        verify(storage).provisioners("c1");
+        verify(k8s).create(workload);
+    }
 
     private WorkloadImageRequest imageRequest(String containerName, String image) {
         WorkloadImageRequest r = new WorkloadImageRequest();

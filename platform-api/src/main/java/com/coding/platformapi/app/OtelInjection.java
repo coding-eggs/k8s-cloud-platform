@@ -45,6 +45,19 @@ public final class OtelInjection {
     public record Plan(Map<String, String> podAnnotations, Map<String, String> env, String logMountDir) {
     }
 
+    /** 追踪和应用日志共用探针，应用和文件日志共用日志管道。按新增的采集方式逐项判定。 */
+    public record Usage(boolean tracing, boolean appLogs, boolean fileLogs) {
+        public static final Usage OFF = new Usage(false, false, false);
+
+        public boolean startsCollection(Usage before) {
+            return (tracing && !before.tracing) || (appLogs && !before.appLogs);
+        }
+
+        public boolean startsLogs(Usage before) {
+            return (appLogs && !before.appLogs) || (fileLogs && !before.fileLogs);
+        }
+    }
+
     private OtelInjection() {
     }
 

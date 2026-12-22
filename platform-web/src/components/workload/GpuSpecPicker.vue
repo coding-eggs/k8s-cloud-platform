@@ -22,6 +22,8 @@ const minimum = ref<number>()
 const selected = computed(() => options.value.find(o => o.specId === props.modelValue) ?? null)
 const showMemoryFilter = computed(() => new Set(options.value.map(o => o.nominalGb)).size > 1)
 const filtered = computed(() => options.value.filter(o => o.nominalGb >= (minimum.value ?? 0)))
+const canChoose = computed(() => !loading.value && !!scope.value && !loadError.value
+  && options.value.some(o => !props.requiredKey || o.resourceKey === props.requiredKey))
 const expanded = ref(false)
 watch([scope, retry], () => { minimum.value = undefined })
 watch([scope, () => props.modelValue], () => { expanded.value = false })
@@ -29,6 +31,7 @@ if (!shared) watch(selected, value => emit('resolved', value), { immediate: true
 
 async function choose(id?: string): Promise<void> {
   const option = options.value.find(o => o.specId === id) ?? null
+  if (props.disabled || (id && (!canChoose.value || !option || (props.requiredKey && props.requiredKey !== option.resourceKey)))) return
   const previous = props.modelValue
   if (previous && option && previous !== option.specId) {
     const previousScope = scope.value
@@ -36,7 +39,7 @@ async function choose(id?: string): Promise<void> {
       await ElMessageBox.confirm('从 ' + previous + ' 切换到 ' + option.specId + '？新规格的剩余配额为 '
         + (option.remaining ?? '未知') + ' 张。', '切换整卡规格', { confirmButtonText: '切换规格', cancelButtonText: '保留原规格' })
     } catch { return }
-    if (previousScope !== scope.value || previous !== props.modelValue || props.disabled) return
+    if (previousScope !== scope.value || previous !== props.modelValue || props.disabled || !options.value.includes(option)) return
   }
   emit('select', option)
   emit('update:modelValue', option?.specId ?? '')
@@ -73,7 +76,7 @@ const detailNotes = computed(() => preview.value?.notes.filter(note => !isQuotaN
 <template>
   <div class="gpu-picker">
     <div class="gpu-inputs">
-      <el-select :model-value="modelValue || undefined" clearable filterable :disabled="disabled" :loading="loading"
+      <el-select :model-value="modelValue || undefined" clearable filterable :disabled="disabled || !canChoose" :loading="loading"
                  aria-label="已获批的 GPU 规格" placeholder="选择已获批的 GPU 规格" @change="choose"
                  @visible-change="(open: boolean) => { if (!open) minimum = undefined }">
         <template v-if="showMemoryFilter" #header>
@@ -88,11 +91,14 @@ const detailNotes = computed(() => preview.value?.notes.filter(note => !isQuotaN
                    :disabled="!!requiredKey && o.resourceKey !== requiredKey"
                    :label="o.product + ' · ' + o.nominalGb + ' GB'" />
       </el-select>
+      <el-button v-if="modelValue && !canChoose && !loading" link :disabled="disabled" @click="choose()">移除 GPU</el-button>
       <slot name="cards" :option="selected" />
     </div>
     <div v-for="warning in warnings" :key="warning" class="warn" role="alert">{{ warning }}</div>
-    <div v-if="loadError" role="status">{{ loadError }} <el-button link @click="retry++">重试</el-button></div>
+    <div v-if="!scope" role="status">请选择租户、集群和命名空间后再选择 GPU。</div>
+    <div v-else-if="loadError" role="status">{{ loadError }} <el-button link @click="retry++">重试</el-button></div>
     <div v-else-if="scope && !loading && !options.length && !warnings.length">此命名空间暂无可选的 GPU 规格。请先申请 GPU 配额，已有配额时请联系管理员检查节点是否已上报对应的 GPU。</div>
+    <div v-else-if="!loading && options.length && !canChoose" role="status">此 Pod 已选用的 GPU 规格当前不可用。</div>
     <div v-if="modelValue && !selected && !loading" role="alert">暂时无法确认原 GPU 规格 {{ modelValue }} 是否可用。</div>
     <slot name="hint" />
     <template v-if="selected">

@@ -9,11 +9,14 @@ import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sStorageClassClient;
+import com.coding.platformapi.models.ComponentFlagDTO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * StorageClass 业务层：只读透传。分层约定见 docs/development/backend-layering.md。
@@ -33,9 +36,16 @@ public class StorageClassService {
     private final K8sStorageClassClient storageClassClient;
     private final AuthContext auth;
     private final PlatformTenantMapper tenants;
+    private final ClusterComponentService components;
+
+    public record Option(String name, boolean isDefault, String unavailableReason) {}
 
     /** 租户表单只需要名称。先确认当前有效分配，避免把存储参数、驱动或其他集群的配置返回给用户。 */
     public List<String> options(String tenantId, String clusterId, String namespace) {
+        return availability(tenantId, clusterId, namespace).stream().map(Option::name).distinct().sorted().toList();
+    }
+
+    public List<Option> availability(String tenantId, String clusterId, String namespace) {
         String selected = auth.hatTenantId();
         if (selected != null && !selected.equals(tenantId)) {
             throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
@@ -45,12 +55,16 @@ public class StorageClassService {
                 || !tenants.hasNamespaceAccess(tenantId, clusterId, namespace)) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
         }
-        return provisioners(clusterId).stream().map(StorageClassProvisionerDTO::getName)
-                .filter(StringUtils::hasText).distinct().sorted().toList();
+        return provisioners(clusterId).stream().filter(sc -> StringUtils.hasText(sc.getName()))
+                .map(sc -> new Option(sc.getName(), Boolean.TRUE.equals(sc.getIsDefault()), sc.getUnavailableReason()))
+                .sorted(java.util.Comparator.comparing(Option::name)).toList();
     }
 
     public List<StorageClassDTO> list(StorageClassDTO query) {
-        return k8s.list(query);
+        var rows = k8s.list(query);
+        var flags = flagsFor(query.getClusterId(), rows.stream().map(StorageClassDTO::getProvisioner).toList());
+        rows.forEach(sc -> sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags)));
+        return rows;
     }
 
     /**
@@ -66,9 +80,11 @@ public class StorageClassService {
      * 而那是集群级、租户 SA 更没有权限 —— 判据算一次就好，在 {@code CoreV1StorageClassOperations}。）
      */
     public String expansionOf(String clusterId, String storageClassName) {
-        return pipeline.storageClassProvisioners(clusterId).stream()
+        return provisioners(clusterId).stream()
                 .filter(sc -> storageClassName.equals(sc.getName()))
+                .peek(sc -> check(sc, "扩容"))
                 .map(StorageClassProvisionerDTO::getExpansion)
+                .filter(java.util.Objects::nonNull)
                 .findFirst()
                 .orElse(null);
     }
@@ -78,7 +94,83 @@ public class StorageClassService {
      * 租户调得动；卷快照用它按 {@code provisioner == driver} 匹配快照类。
      */
     public List<StorageClassProvisionerDTO> provisioners(String clusterId) {
-        return pipeline.storageClassProvisioners(clusterId);
+        var rows = pipeline.storageClassProvisioners(clusterId);
+        var flags = flagsFor(clusterId, rows.stream().map(StorageClassProvisionerDTO::getProvisioner).toList());
+        rows.forEach(sc -> sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags)));
+        return rows;
+    }
+
+    /** 按实际供应方判断。同一个驱动可能对应多个任意命名的存储类。 */
+    private static String feature(String provisioner) {
+        if ("nfs.csi.k8s.io".equals(provisioner)) return "volume-snapshot";
+        if ("driver.longhorn.io".equals(provisioner)) return "longhorn-storage";
+        return null;
+    }
+
+    private Map<String, ComponentFlagDTO> flagsFor(String clusterId, List<String> drivers) {
+        if (drivers.stream().noneMatch(d -> feature(d) != null)) return Map.of();
+        try {
+            return components.flags(clusterId);
+        } catch (RuntimeException unavailable) {
+            // 组件探测失败只影响相应驱动，仍可使用其他供应方和查看存储类。
+            return Map.of();
+        }
+    }
+
+    private static String reason(String driver, String probeIssue, Map<String, ComponentFlagDTO> flags) {
+        String feature = feature(driver);
+        if (feature == null) return probeIssue;
+        var flag = flags.get(feature);
+        if (flag == null || !flag.available()) {
+            if (flag != null && StringUtils.hasText(flag.reason())) return flag.reason();
+            return "暂时无法获取 " + driver + " 组件状态，请重新探测";
+        }
+        return probeIssue;
+    }
+
+    /** 空名称跟随集群默认类。没有默认类仍允许无存储类的静态绑定。 */
+    public void requireAvailable(String clusterId, String storageClassName, String action) {
+        requireClass(provisioners(clusterId), storageClassName, action);
+    }
+
+    /** 组件一次可以开多块盘。未指定存储类的盘需实际可用的默认类，已有盘不参与。 */
+    void requireProvisioning(String clusterId, Set<String> names, String action) {
+        if (names.isEmpty()) return;
+        var rows = provisioners(clusterId);
+        for (String name : names) {
+            var selected = requireClass(rows, name, action);
+            if (selected == null) {
+                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                        "无法" + action + "：集群没有默认存储类，请明确选择可用的存储类");
+            }
+            if (!StringUtils.hasText(selected.getProvisioner()) || "kubernetes.io/no-provisioner".equals(selected.getProvisioner())) {
+                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                        "无法" + action + "：存储类 " + selected.getName() + " 不支持动态供给，请选择其他存储类");
+            }
+        }
+    }
+
+    static StorageClassProvisionerDTO requireClass(List<StorageClassProvisionerDTO> rows, String name, String action) {
+        boolean byName = StringUtils.hasText(name);
+        StorageClassProvisionerDTO selected = null;
+        for (var sc : rows) {
+            if (byName ? name.trim().equals(sc.getName()) : Boolean.TRUE.equals(sc.getIsDefault())) {
+                check(sc, action);
+                selected = sc;
+            }
+        }
+        if (byName && selected == null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法" + action + "：未找到存储类 " + name + "，请刷新后重新选择");
+        }
+        return selected;
+    }
+
+    private static void check(StorageClassProvisionerDTO sc, String action) {
+        if (StringUtils.hasText(sc.getUnavailableReason())) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法" + action + "：存储类 " + sc.getName() + " 不可用，" + sc.getUnavailableReason());
+        }
     }
 
     public StorageClassDTO get(String name, String tenantId, String clusterId) {
@@ -91,6 +183,7 @@ public class StorageClassService {
 
     /**设为 / 取消集群默认存储类（管理员）。透传 k8s-server；"设时清掉其它已默认的 SC（单默认）"逻辑在 k8s-core。 */
     public StorageClassDTO setDefault(String name, boolean isDefault, String tenantId, String clusterId) {
+        if (isDefault) requireAvailable(clusterId, name, "设置默认存储类");
         return storageClassClient.setDefault(name, tenantId, clusterId, isDefault);
     }
 

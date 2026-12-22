@@ -33,21 +33,20 @@ export function useClusterCapability(clusterId: Ref<string | null | undefined>) 
   /** 读能力快照所需权限（ANY-of，与后端权限表的该端点多行一一对应） */
   const canRead = () => perm.hasAny([apiCodes.clusterManage, apiCodes.clusterCapabilityView])
 
+  let generation = 0
   async function load(): Promise<void> {
     const id = clusterId.value
-    if (!id) { cap.value = {}; return }
-    if (!canRead()) { cap.value = {}; return } // 无权重 → 按"未探测"降级，不发注定被拒的请求
-    loading.value = true
+    const request = ++generation
+    cap.value = {}
+    loading.value = !!id && canRead()
+    if (!id || !loading.value) return
     try {
       const next = await clusterApi.getCapability(id)
-      // 集群在加载期间已切换/清空 → 丢弃过期结果，等下一次 watch 触发（对齐 useResourceOptions 先例）
-      if (clusterId.value !== id) return
-      cap.value = next
+      if (request === generation) cap.value = next ?? {}
     } catch {
-      if (clusterId.value !== id) return
-      cap.value = {} // 拦截器已提示；按未探测降级
+      // 保持未探测，禁止使用旧集群或上一次请求的结果。
     } finally {
-      loading.value = false
+      if (request === generation) loading.value = false
     }
   }
 
@@ -56,12 +55,19 @@ export function useClusterCapability(clusterId: Ref<string | null | undefined>) 
    *  ⚠️ S1.2 收口后 hasMetricsServer 读的是组件旗标 —— 所以必须**一并重探组件**
    *  （`comp.refresh()` = 探完覆写 45s 缓存 + 回读旗标）；只刷 capability 会让按钮变成死胡同。 */
   async function refresh(): Promise<void> {
-    if (!perm.has(apiCodes.clusterManage)) return
+    if (!perm.has(apiCodes.clusterManage) || comp.refreshing.value) return
     const id = clusterId.value
     if (!id) return
-    await clusterApi.refreshCapability(id)
-    await comp.refresh()
-    await load()
+    // 刷新期间先使旧快照失效。探测失败时也不恢复旧集群或旧版本的能力。
+    const request = ++generation
+    cap.value = {}
+    loading.value = true
+    try {
+      await comp.refresh(() => clusterApi.refreshCapability(id))
+      if (request === generation) await load()
+    } finally {
+      if (request === generation) loading.value = false
+    }
   }
 
   const probed = computed(() => Object.keys(cap.value).length > 0)
@@ -72,8 +78,8 @@ export function useClusterCapability(clusterId: Ref<string | null | undefined>) 
   const hasMetricsServer = computed(() => comp.available('hpa-resource-metrics'))
   /** 资源指标不可用时的原因（可用时为空串） */
   const metricsServerReason = computed(() => comp.unavailableReason('hpa-resource-metrics'))
-  const hasCustomMetrics = computed(() => 'custom.metrics.k8s.io' in cap.value)
-  const hasExternalMetrics = computed(() => 'external.metrics.k8s.io' in cap.value)
+  const hasCustomMetrics = computed(() => !!cap.value['custom.metrics.k8s.io']?.length)
+  const hasExternalMetrics = computed(() => !!cap.value['external.metrics.k8s.io']?.length)
   /** 探测到 autoscaling 且无 v2 → false；未探测 → true（默认 V2） */
   const hpaSupportsBehavior = computed(() =>
     !probed.value ? true : (cap.value['autoscaling'] ?? []).includes('v2'))
@@ -81,21 +87,29 @@ export function useClusterCapability(clusterId: Ref<string | null | undefined>) 
   const metricsAvailable = computed(() =>
     hasMetricsServer.value || hasCustomMetrics.value || hasExternalMetrics.value)
 
-  // ---- Calico（网络）能力门禁：纯 discovery，无活探测。未探测（cap 空）→ false（保守，可点「刷新能力」补探）----
-  // ⚠️ S1.2 收口时**有意不改读组件旗标**（与 HPA 那一格不同）：hasCalicoCrd 问的是
-  //    「crd.projectcalico.org 这个 group 在不在」，而 network 这个功能旗标还包含 tigera-operator 的健康
-  //    —— 把 Calico 页门禁建在操作器 Pod 的健康上，会在 operator 重启时把整页禁用，而 CRD 明明还在、
-  //    页面上要看的 IPPool/BGP 对象也读得到。group 存在性按设计只有 capability 列一处判据（S1.2 决策 7）。
-  /** IPPool/BGP* 等 projectcalico.org 资源可用 → 允许创建；缺失则禁创建 + 横幅 */
-  const hasCalico = computed(() => 'projectcalico.org' in cap.value)
-  /** IPAM 派生视图另需 crd.projectcalico.org（ipamblocks）；缺失则派生段降级「—」 */
-  const hasCalicoCrd = computed(() => 'crd.projectcalico.org' in cap.value)
+  // API 可能在卸载后残留。资源写入和 IPAM 都要求对应组件就绪。
+  const calicoV3 = computed(() => cap.value['projectcalico.org']?.includes('v3'))
+  const calicoV1 = computed(() => cap.value['crd.projectcalico.org']?.includes('v1'))
+  function apiIssue(missing: string): string {
+    if (loading.value) return '正在检查集群 API 能力…'
+    if (!probed.value) return '暂时无法获取集群 API 能力，请重新探测'
+    return missing ? '未探测到 ' + missing + '，请检查 Calico 安装状态并刷新集群能力' : ''
+  }
+  const calicoReason = computed(() => comp.unavailableReason('network')
+    || apiIssue(calicoV3.value ? '' : 'projectcalico.org/v3'))
+  const ipamReason = computed(() => comp.unavailableReason('ipam')
+    || apiIssue(!calicoV3.value ? 'projectcalico.org/v3' : !calicoV1.value ? 'crd.projectcalico.org/v1' : ''))
+  const policyReason = computed(() => comp.unavailableReason('network')
+    || apiIssue(calicoV3.value || calicoV1.value ? '' : 'projectcalico.org/v3 或 crd.projectcalico.org/v1'))
+  const hasCalico = computed(() => !calicoReason.value)
+  const hasCalicoCrd = computed(() => !ipamReason.value)
 
-  watch(clusterId, () => { void load() }, { immediate: true })
+  watch([clusterId, canRead], () => { void load() }, { immediate: true, flush: 'sync' })
 
   return {
     cap, loading, probed, hasMetricsServer, metricsServerReason, hasCustomMetrics, hasExternalMetrics,
     hpaSupportsBehavior, metricsAvailable, hasCalico, hasCalicoCrd,
+    calicoReason, ipamReason, policyReason, components: comp,
     /** 当前身份是否有权读能力快照（消费方可在无权限时隐藏/改写门禁提示，而不是让它静默恒真） */
     canRead: computed(() => canRead()),
     /** 当前身份是否有权刷新能力（写操作，仅平台管理员） */

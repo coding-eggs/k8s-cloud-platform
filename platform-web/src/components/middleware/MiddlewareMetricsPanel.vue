@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 /**
  * 中间件实例的监控曲线（CPU / 内存 / 网络 / 磁盘），跨该实例**全部 Pod** 聚合。
  *
@@ -12,6 +13,7 @@ import type { MiddlewareBusinessMetric, MiddlewareMetrics } from '@/types'
 
 const props = defineProps<{
   instanceId: string
+  clusterId: string
   tenantId?: string | null
   /** CPU 上限（核）；>0 时 CPU 图可切百分比 */
   cpuLimit?: number | null
@@ -102,6 +104,7 @@ defineExpose({ refresh: load })
 
 <template>
   <section class="mw-metrics panel">
+    <MonitoringAvailability :cluster-id="clusterId" />
     <div class="mm-head">
       <span class="mm-title">监控指标</span>
       <el-radio-group :model-value="range" size="small" @change="setRange">

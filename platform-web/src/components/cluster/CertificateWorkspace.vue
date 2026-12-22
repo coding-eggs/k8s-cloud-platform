@@ -6,6 +6,7 @@ import type {
   CertificateIssue, CertificatePolicy, CertificateQuery, CertificateStatus, CertificateView, IssuerSetup,
 } from '@/api/certificates'
 import { fmtDate } from '@/utils/format'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import type { CertificateMode } from '@/utils/certificates'
 import CertificateUsageDialog from './CertificateUsageDialog.vue'
 import CertificateIssueDialog from './CertificateIssueDialog.vue'
@@ -24,20 +25,24 @@ const editing = ref<CertificateStatus | null>(null)
 const inspecting = ref<CertificateStatus | null>(null)
 const policy = computed(() => view.value?.policy)
 const busy = computed(() => saving.value || !!dialog.value || !!inspecting.value)
-const canIssue = computed(() => props.canWrite && (platform || policy.value?.enabled)
+const components = useClusterComponents(computed(() => props.query.clusterId))
+const blocked = computed(() => components.unavailableReason('gateway-tls'))
+const canIssue = computed(() => !blocked.value && props.canWrite && (platform || policy.value?.enabled)
   && view.value?.issuers.some(i => i.ready))
 let current = true
 let revision = 0
 
 // 父页面按集群、命名空间和权限重新挂载。旧页面的查询、确认和写请求都不再更新当前页面。
 onBeforeUnmount(() => { current = false })
-onMounted(refresh)
+onMounted(() => refresh(false))
 defineExpose({ refresh, loading, busy })
 
-async function refresh(): Promise<void> {
+async function refresh(recheck = true): Promise<void> {
   if (!current || loading.value || dialog.value) return
   loading.value = true
   try {
+    if (recheck) await components.load()
+    if (!current) return
     const result = await api.list(props.query)
     if (current) {
       revision++
@@ -105,7 +110,9 @@ function setPolicy(body: CertificatePolicy): void {
 
 <template>
   <section v-loading="loading || (saving && !dialog)" class="panel cert-panel">
-    <el-alert v-if="!view && !loading" type="warning" :closable="false" title="无法读取证书，请核对命名空间、cert-manager 安装状态和访问权限后刷新。" />
+    <el-alert v-if="blocked" :type="components.loading.value ? 'info' : 'warning'" :closable="false" show-icon
+              :title="'暂时无法签发或续期证书：' + blocked" />
+    <el-alert v-else-if="!view && !loading" type="warning" :closable="false" title="无法读取证书，请核对命名空间、cert-manager 安装状态和访问权限后刷新。" />
     <template v-if="view">
       <el-tabs v-if="mode === 'cluster'" v-model="tab">
         <el-tab-pane label="证书列表" name="certificates" />
@@ -183,7 +190,7 @@ function setPolicy(body: CertificatePolicy): void {
       <template v-if="mode === 'cluster' && tab === 'issuers'">
         <div class="toolbar">
           <span>当前命名空间的 Issuer 和集群级 ClusterIssuer。集群级 CA Secret 位于 {{ view.clusterResourceNamespace }}。</span>
-          <el-button type="primary" @click="dialog = 'issuer'">新建签发者</el-button>
+          <el-button type="primary" :disabled="!canWrite || !!blocked" @click="dialog = 'issuer'">新建签发者</el-button>
         </div>
         <el-table :data="view.issuers" stripe empty-text="暂无签发者">
           <el-table-column label="名称" prop="name" min-width="180" />
@@ -195,7 +202,8 @@ function setPolicy(body: CertificatePolicy): void {
           <el-table-column label="说明" prop="message" min-width="280" />
         </el-table>
       </template>
-      <CertificatePolicyForm v-if="mode === 'cluster' && tab === 'policy'" :key="revision" :query="query" :view="view" :busy="saving" @save="setPolicy" />
+      <CertificatePolicyForm v-if="mode === 'cluster' && tab === 'policy'" :key="revision" :query="query" :view="view"
+                             :busy="saving || !canWrite" :blocked="!!blocked" @save="setPolicy" />
       <CertificateUsageDialog v-if="inspecting" :platform="platform" :query="query" :row="inspecting" @close="inspecting = null" />
       <CertificateIssueDialog v-if="dialog === 'issue'" :row="editing" :query="query" :view="view" :platform="platform"
                               :busy="saving" @close="dialog = null" @save="saveCertificate" />

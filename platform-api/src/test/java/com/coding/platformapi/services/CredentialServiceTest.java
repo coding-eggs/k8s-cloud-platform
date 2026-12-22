@@ -17,6 +17,7 @@ import com.coding.platformapi.registry.CredentialRef;
 import com.coding.platformapi.registry.DockerHubDialect;
 import com.coding.platformapi.registry.HarborDialect;
 import com.coding.platformapi.registry.RegistryDialectRegistry;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.RegistryHttpClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,8 +59,9 @@ class CredentialServiceTest {
     RegistryDialectRegistry dialects = new RegistryDialectRegistry(
             List.of(new HarborDialect(mock(RegistryHttpClient.class)),
                     new DockerHubDialect(mock(RegistryHttpClient.class))));
+    HarborInstallLocator harborInstalls = mock(HarborInstallLocator.class);
     CredentialService svc = new CredentialService(mapper, cipher, probeClient, dialects, tenantMapper, projectMapper,
-            mock(com.coding.platformapi.registry.HarborInstallLocator.class));
+            harborInstalls);
 
     /**
      * 平台建的 Harbor 凭据是**项目级** robot，项目名记录在镜像项目台账里。
@@ -622,13 +625,32 @@ class CredentialServiceTest {
     }
 
     @Test
-    void theProjectionCarriesOnlyIdNameEndpointAndProject() {
+    void theProjectionCarriesOnlyDisplayFieldsAndGateReason() {
         when(mapper.selectAll()).thenReturn(List.of(
                 storedWithPipelineFlag("c1", "git-a", "GIT", "https://a.example.com", true)));
         CredentialService.ConnectionView v = svc.pipelineUsableConnections("GIT").get(0);
-        // id/name/endpoint + 项目名（Harbor 自动凭据才有；手工凭据为 null）
-        assertThat(v.getClass().getDeclaredFields()).hasSize(4);
+        assertThat(v.getClass().getDeclaredFields()).extracting(java.lang.reflect.Field::getName)
+                .containsExactlyInAnyOrder("id", "name", "endpoint", "project", "componentIssue");
         assertThat(v.project()).isNull();
+        assertThat(v.componentIssue()).isNull();
+    }
+
+    @Test
+    void registryOptionsProbeEachVisibleManagedHostOncePerQueryIncludingHealthyHosts() {
+        var first = registryCredential("a", "tenant-1", "HARBOR", "a");
+        var second = registryCredential("b", "tenant-1", "HARBOR", "b");
+        second.setEndpoint("https://HARBOR.example.com:443/");
+        var manual = registryCredential("c", "tenant-1", "MANUAL", "c");
+        var hidden = registryCredential("d", "other", "HARBOR", "d");
+        hidden.setEndpoint("private.example.com");
+        when(mapper.selectAll()).thenReturn(List.of(first, second, manual, hidden));
+        when(harborInstalls.endpointIssue("harbor.example.com", true)).thenReturn("Harbor 未安装", (String) null);
+        assertThat(svc.pipelineUsableRegistryConnections("tenant-1")).extracting(CredentialService.ConnectionView::componentIssue)
+                .containsExactly("Harbor 未安装", "Harbor 未安装", null);
+        assertThat(svc.pipelineUsableRegistryConnections("tenant-1")).allMatch(c -> c.componentIssue() == null);
+        verify(harborInstalls, times(2)).endpointIssue("harbor.example.com", true);
+        verify(harborInstalls, never()).endpointIssue(second.getEndpoint(), true);
+        verify(harborInstalls, never()).endpointIssue(hidden.getEndpoint(), true);
     }
 
     @Test

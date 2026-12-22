@@ -173,7 +173,7 @@ public class ObjectStorageService {
 
     public void deleteBucket(ObjectStorageBucketRef req, String operator) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), null);
-        String endpoint = endpoint(bucket.getClusterId());
+        String endpoint = configuredEndpoint(bucket.getClusterId());
         // 先删 S3 桶：非空会被拒，错误信息由 k8s-server 归一（"桶里还有对象"）
         s3.deleteBucket(bucket.getClusterId(), endpoint, bucket.getBucket());
         // 桶没了，桶上的凭据也一并吊销（配置里删 identity + 删 Secret）
@@ -216,6 +216,7 @@ public class ObjectStorageService {
 
     public void setQuota(ObjectStorageQuotaSet req, String operator) {
         requireCluster(req.getClusterId());
+        requireStorage(req.getClusterId());
         if (isBlank(req.getTenantId())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请指定租户");
         }
@@ -289,7 +290,7 @@ public class ObjectStorageService {
 
     public void revokeCredential(ObjectStorageCredentialRef req, String operator) {
         PlatformObjectCredential row = requireCredential(req.getCredentialId(), null);
-        s3.revokeCredential(row.getClusterId(), endpoint(row.getClusterId()),
+        s3.revokeCredential(row.getClusterId(), configuredEndpoint(row.getClusterId()),
                 row.getIdentityName(), row.getSecretName());
         credentials.revoke(row.getId(), new Date());
         log.info("对象存储：吊销凭据 {}（操作者 {}）", row.getIdentityName(), operator);
@@ -336,6 +337,7 @@ public class ObjectStorageService {
     public void setAnonymousRead(ObjectStorageBucketAnonymous req, String tenantId, String operator) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         boolean enabled = Boolean.TRUE.equals(req.getAnonymousRead());
+        if (enabled) requireStorage(bucket.getClusterId());
         s3.setAnonymousRead(bucket.getClusterId(), bucket.getBucket(), enabled);
         buckets.updateAnonymousRead(bucket.getId(), enabled, new Date());
         log.info("对象存储：桶 {} 匿名读 -> {}（操作者 {}）", bucket.getBucket(), enabled, operator);
@@ -362,7 +364,7 @@ public class ObjectStorageService {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         String key = requireKey(req.getKey());
         setObjectAuditTarget(bucket, key);
-        s3.deleteObject(bucket.getClusterId(), endpoint(bucket.getClusterId()),
+        s3.deleteObject(bucket.getClusterId(), configuredEndpoint(bucket.getClusterId()),
                 bucket.getBucket(), key);
     }
 
@@ -468,10 +470,19 @@ public class ObjectStorageService {
      * （改地址要重放、老快照缺字段还会把页面卡住）。连接地址是部署事实，按集群配置才说得清。
      */
     private String endpoint(String clusterId) {
-        if (!components.seaweedInstalled(clusterId)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "对象存储组件尚未安装：请先在「集群组件」里安装对象存储");
+        requireStorage(clusterId);
+        return configuredEndpoint(clusterId);
+    }
+
+    private void requireStorage(String clusterId) {
+        String reason = components.seaweedUnavailableReason(clusterId);
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "对象存储不可用：" + reason);
         }
+    }
+
+    // 清理已有资源仍需访问原桶。只有 S3 确认操作成功后才更新平台台账。
+    private String configuredEndpoint(String clusterId) {
         String configured = clusterService.objectStorageUrl(clusterId);
         return isBlank(configured)
                 ? ComponentRecipeCatalog.seaweedS3InClusterEndpoint()

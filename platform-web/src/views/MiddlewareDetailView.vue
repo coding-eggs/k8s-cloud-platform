@@ -17,6 +17,7 @@ import MiddlewareExposePanel from '@/components/middleware/MiddlewareExposePanel
 import { kibanaChange, kibanaStatus } from '@/components/middleware/kibana'
 import { supportsUserManagement } from '@/components/middleware/users'
 import { useMiddlewareTenant } from '@/components/middleware/middlewareTenant'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
@@ -463,6 +464,9 @@ const supportsKibana = computed(() => instance.value?.code === 'elasticsearch')
 const kibanaInstalled = computed(() => supportsKibana.value ? kibanaStatus(live.value) : null)
 /** 业务指标是否已开启（只看台账：开启成功后会回写 spec_json） */
 const metricsInstalled = computed(() => detail.value?.spec?.metricsEnabled === true)
+const componentGate = useClusterComponents(computed(() => editVisible.value ? instance.value?.clusterId : null))
+const metricsIssue = computed(() => componentGate.unavailableReason('servicemonitor'))
+const metricsBlocked = computed(() => editForm.value.metricsEnabled && !metricsInstalled.value && !!metricsIssue.value)
 
 /** "500m" → 0.5 核；"1" → 1 */
 function parseCpu(q?: string | null): number | null {
@@ -505,7 +509,7 @@ function openEdit(): void {
 }
 
 async function submitEdit(): Promise<void> {
-  if (!instance.value) return
+  if (!instance.value || metricsBlocked.value) return
   const kibana = kibanaChange(kibanaInstalled.value, editForm.value.kibana)
   if (kibana === false) {
     try {
@@ -674,6 +678,7 @@ watch(tenantId, () => void load())
           v-if="instance"
           class="panel"
           :instance-id="instance.id"
+          :cluster-id="instance.clusterId"
           :tenant-id="tenantId"
           :cpu-limit="cpuLimitNum"
           :memory-limit="memoryLimitBytes"
@@ -1004,8 +1009,12 @@ watch(tenantId, () => void load())
           <el-input v-model="editForm.displayName" placeholder="显示名（只改台账）" />
         </el-form-item>
         <el-form-item label="业务指标">
-          <el-switch v-model="editForm.metricsEnabled" :disabled="metricsInstalled" active-text="采集业务指标" />
-          <div class="mw-form-help">
+          <el-switch v-model="editForm.metricsEnabled" :disabled="metricsInstalled || (!!metricsIssue && !editForm.metricsEnabled)" active-text="采集业务指标" />
+          <div v-if="metricsIssue" class="mw-form-help" role="status">
+            {{ metricsIssue }}
+            <el-button v-if="!componentGate.loading.value" link type="primary" @click="componentGate.load()">重新探测</el-button>
+          </div>
+          <div v-else class="mw-form-help">
             {{ metricsInstalled
               ? '已开启（单向，不支持关闭）'
               : '开启后装 exporter 并建采集资源：PG/RabbitMQ 不重启，其余会滚动重启（Nacos 会重新 upgrade）' }}
@@ -1068,7 +1077,7 @@ watch(tenantId, () => void load())
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitEdit">保存</el-button>
+        <el-button type="primary" :loading="saving" :disabled="metricsBlocked" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
 

@@ -24,7 +24,7 @@ const policy = computed(() => props.kind === 'globalNetworkPolicy')
 const canEdit = computed(() => perm.has(pageCodes.ops[props.kind].edit) && perm.has(apiCodes.clusterManage))
 const { clusters, clusterId } = useClusterListSelection()
 const cap = useClusterCapability(clusterId)
-const supported = computed(() => cap.hasCalico.value || cap.hasCalicoCrd.value)
+const supported = computed(() => !cap.policyReason.value)
 const items = ref<CalicoSecurityResource[]>([])
 const keyword = ref('')
 const loading = ref(false)
@@ -101,8 +101,8 @@ async function remove(row: CalicoSecurityResource) {
       <el-button v-if="canEdit" type="primary" :icon="Plus" :disabled="!canCreate" @click="open('editor')">创建{{ page.name }}</el-button>
     </PageHeader>
 
-    <div v-if="clusterId && !cap.loading.value && !supported" class="cap-banner">
-      未探测到 Calico API，请确认集群已安装 Calico 并刷新能力。
+    <div v-if="clusterId && !supported" class="cap-banner">
+      {{ cap.policyReason.value }}，创建和编辑已禁用。
       <el-button v-if="cap.canRefresh.value" size="small" @click="cap.refresh()">刷新能力</el-button>
     </div>
     <el-table v-loading="loading" :data="filtered" stripe :row-key="'name'">
@@ -148,7 +148,7 @@ async function remove(row: CalicoSecurityResource) {
       <el-table-column label="操作" width="112" fixed="right">
         <template #default="{ row }">
           <template v-if="canEdit && !readOnlyReason(row)">
-            <el-button link type="primary" @click="open('editor', row.name)">编辑</el-button>
+            <el-button link type="primary" :disabled="!supported" @click="open('editor', row.name)">编辑</el-button>
             <el-button link type="danger" :loading="deleting === row.name" @click="remove(row)">删除</el-button>
           </template>
           <el-tag v-else size="small" type="info">只读</el-tag>

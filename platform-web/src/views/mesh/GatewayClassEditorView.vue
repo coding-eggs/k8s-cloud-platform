@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { externalController } from '@/composables/useGatewayAccess'
+import { useMeshStatus } from '@/composables/useMeshStatus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
@@ -40,13 +42,19 @@ const form = reactive({
   refNamespace: '',
 })
 
+const mesh = useMeshStatus(clusterId)
+const blockedReason = computed(() => externalController(form.controllerName)
+  ? mesh.gatewayApiReason.value : mesh.routeReason.value)
+
 const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
 
 async function loadDetail(): Promise<void> {
   if (!editing.value || !clusterId.value) return
   detailState.value = 'loading'
+  const id = clusterId.value
   try {
-    const d = await meshApi.gatewayClass.get(editing.value, clusterId.value)
+    const d = await meshApi.gatewayClass.get(editing.value, id)
+    if (id !== clusterId.value) return
     form.name = d.name
     form.controllerName = d.controllerName ?? ''
     form.description = d.description ?? ''
@@ -58,7 +66,7 @@ async function loadDetail(): Promise<void> {
     form.refNamespace = ref?.namespace ?? ''
     detailState.value = 'loaded'
   } catch {
-    detailState.value = 'error'
+    if (id === clusterId.value) detailState.value = 'error'
   }
 }
 
@@ -68,6 +76,7 @@ const CONTROLLER_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0
 
 const saving = ref(false)
 async function submit(): Promise<void> {
+  if (blockedReason.value) { ElMessage.warning(blockedReason.value); return }
   if (saving.value || !clusterId.value) return
   const name = form.name.trim()
   const finalName = editing.value ?? name
@@ -111,10 +120,8 @@ function goBack(): void { router.push({ name: 'gatewayclasses' }) }
 const pageTitle = computed(() => (editing.value ? '编辑 GatewayClass' : '创建 GatewayClass'))
 const formVisible = computed(() => !editing.value || detailState.value === 'loaded')
 
-onMounted(async () => {
-  await loadClusters()
-  if (editing.value && clusterId.value) await loadDetail()
-})
+onMounted(loadClusters)
+watch(clusterId, () => { if (editing.value) void loadDetail() }, { immediate: true })
 </script>
 
 <template>
@@ -125,6 +132,7 @@ onMounted(async () => {
       </el-select>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该 GatewayClass 可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
@@ -172,7 +180,7 @@ onMounted(async () => {
         </template>
 
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!!blockedReason" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           <el-button @click="goBack">取消</el-button>
         </el-form-item>
       </el-form>

@@ -37,10 +37,11 @@ const driver = computed(() =>
   props.capability?.classes.find((c) => c.name === props.snapshot?.volumeSnapshotClassName)?.driver ?? null,
 )
 
-/** 只列 provisioner 与快照驱动一致的存储类；驱动未知时不过滤，交给后端判断 */
+/** 只列与快照驱动匹配且可用的存储类。 */
 const storageClassOptions = computed(() =>
-  (props.capability?.storageClasses ?? []).filter((s) => !driver.value || s.provisioner === driver.value),
+  (props.capability?.storageClasses ?? []).filter((s) => driver.value && s.provisioner === driver.value && !s.unavailableReason),
 )
+const targetReady = computed(() => storageClassOptions.value.some(s => s.name === form.storageClassName))
 
 /** 容量下限（字节）；快照大小为空或 0 时没有下限 */
 const minBytes = computed(() => {
@@ -65,7 +66,7 @@ watch(
 
 async function submit(): Promise<void> {
   const snap = props.snapshot
-  if (!snap) return
+  if (!snap || !targetReady.value) return
   const name = form.name.trim()
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name) || name.length > 63) {
     ElMessage.warning('名称需符合 RFC1123：小写字母/数字/-，以字母或数字开头结尾，不超过 63 个字符')
@@ -138,7 +139,7 @@ async function submit(): Promise<void> {
     <div class="vs-tip">{{ RESTORE_NOTE }}</div>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="submit">恢复</el-button>
+      <el-button type="primary" :disabled="!targetReady" :loading="saving" @click="submit">恢复</el-button>
     </template>
   </el-dialog>
 </template>

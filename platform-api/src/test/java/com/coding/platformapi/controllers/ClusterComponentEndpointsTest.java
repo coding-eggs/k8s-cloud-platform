@@ -34,6 +34,8 @@ class ClusterComponentEndpointsTest {
     private MockMvc mvc() {
         ClusterController controller = new ClusterController();
         ReflectionTestUtils.setField(controller, "componentService", svc);
+        ReflectionTestUtils.setField(controller, "componentInstallService",
+                mock(com.coding.platformapi.services.ComponentInstallService.class));
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
 

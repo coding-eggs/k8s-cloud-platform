@@ -83,6 +83,10 @@ public class HarborRegistryService {
         return harborInstalls.access(clusterId);
     }
 
+    public String imageSourceIssue(String host) {
+        return harborInstalls.endpointIssue(host, false);
+    }
+
     /** 平台自己的镜像项目（平台自身构建产物；上游镜像按下面的 {@link #UPSTREAM_PROJECTS} 分） */
     public static final String PLATFORM_PROJECT = "platform";
 
@@ -460,6 +464,8 @@ public class HarborRegistryService {
     }
 
     private HarborInstallLocator.Access requireAccess(String clusterId) {
+        String issue = harborInstalls.unavailableReason(clusterId);
+        if (issue != null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
         HarborInstallLocator.Access access = harborAccess(clusterId);
         if (access == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

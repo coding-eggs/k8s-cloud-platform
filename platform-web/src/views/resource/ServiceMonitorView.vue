@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
-import { useClusterComponents } from '@/composables/useClusterComponents'
+import { useMonitorList } from '@/composables/useMonitorList'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceMonitorApi } from '@/api'
 import type { K8sServiceMonitor } from '@/types'
-import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
 import PageHeader from '@/components/PageHeader.vue'
@@ -17,42 +16,15 @@ import {MoreFilled} from "@element-plus/icons-vue";
 import YamlBlock from '@/components/YamlBlock.vue'
 
 const router = useRouter()
-const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
-/**
- * 新建要求 Prometheus Operator 可用（组件旗标 servicemonitor；未探测 = 不可用，2026-11-07 口径，后端同判据硬拦）。
- * 只拦新建：已有对象的编辑 / 删除照常。
- */
-const components = useClusterComponents(computed(() => state.clusterId ?? null))
-const operatorAvailable = computed(() => components.available('servicemonitor'))
-const operatorReason = computed(() => components.unavailableReason('servicemonitor'))
+const { state, ready, components, operatorAvailable, operatorReason, ctxParams, contextDesc, list, loading, refresh } =
+  useMonitorList<K8sServiceMonitor>((scope) => serviceMonitorApi.list(scope))
 const perm = usePermission()
 /** 「创建 ServiceMonitor」= 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
 const canCreate = computed(() => perm.has(pageCodes.serviceMonitor.edit))
 
-const loading = ref(false)
-const list = ref<K8sServiceMonitor[]>([])
-
-const ctxParams = computed(() => ({
-  tenantId: state.tenantId!,
-  clusterId: state.clusterId!,
-  namespace: state.namespace!,
-}))
-
-async function refresh(): Promise<void> {
-  if (!ready.value) return
-  loading.value = true
-  try {
-    list.value = await serviceMonitorApi.list(ctxParams.value)
-  } catch (e) {
-    //集群未装 Prometheus Operator 时 CRD 404：拦截器已提示，这里保留空列表
-    list.value = []
-  } finally {
-    loading.value = false
-  }
-}
-
 // ---------- 创建 / 编辑：跳独立编辑页 ----------
 function goCreate(): void {
+  if (!ready.value || !canCreate.value || !operatorAvailable.value) return
   router.push({ name: 'servicemonitor-editor' })
 }
 function goEdit(row: K8sServiceMonitor): void {
@@ -98,23 +70,6 @@ watch(detailTab, async (tab) => {
   }
 })
 
-// ---------- 上下文联动：顶栏 chip 变化时刷新 ----------
-onMounted(() => {
-  void load()
-  void refresh()
-})
-watch(
-  [() => [state.tenantId, state.clusterId, state.namespace], ready],
-  () => {
-    if (ready.value) void refresh()
-  },
-)
-
-const contextDesc = computed(() => {
-  if (!ready.value) return '请在顶栏选择租户 / 集群 / 命名空间'
-  return `${currentTenant.value?.name ?? ''} · ${currentCluster.value?.clusterName ?? ''} / ${state.namespace}`
-})
-
 // 命令面板（Ctrl+K）页内功能：路由 meta.actions 的落点，条件与页面上对应按钮的禁用条件一致
 usePaletteAction({
   create: { run: goCreate, ready: () => canCreate.value && ready.value && operatorAvailable.value },
@@ -124,20 +79,22 @@ usePaletteAction({
 <template>
   <div>
     <PageHeader title="ServiceMonitor" :description="contextDesc">
-      <el-button @click="refresh" :disabled="!ready">刷新</el-button>
+      <el-button @click="components.load()" :disabled="!ready || !components.canRead.value || components.loading.value">刷新</el-button>
       <el-button v-if="canCreate" type="primary" :disabled="!ready || !operatorAvailable" @click="goCreate">创建 ServiceMonitor</el-button>
     </PageHeader>
 
-    <el-alert v-if="ready && canCreate && !operatorAvailable && !components.loading.value" type="warning" :closable="false" show-icon
-              :title="`不能创建 ServiceMonitor：${operatorReason}`" style="margin-bottom: 12px" />
+    <el-alert v-if="ready && !operatorAvailable" :type="components.loading.value ? 'info' : 'warning'"
+              :closable="false" show-icon :title="operatorReason" style="margin-bottom: 12px">
+      <el-button v-if="!components.loading.value" link type="primary" :loading="loading" @click="refresh">查看已有资源</el-button>
+    </el-alert>
 
     <EmptyState
-      v-if="ready && list.length === 0 && !loading"
+      v-if="ready && operatorAvailable && list.length === 0 && !loading"
       title="该命名空间下暂无 ServiceMonitor"
       description="ServiceMonitor 由 Prometheus Operator 消费（monitoring.coreos.com/v1 CRD）；集群未安装时操作会提示错误。"
     />
 
-    <div v-else class="panel table-panel">
+    <div v-else-if="operatorAvailable || loading || list.length" class="panel table-panel">
       <el-table v-loading="loading || !ready" :data="list" stripe>
         <el-table-column label="名称" min-width="200">
           <template #default="{ row }"><code class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code><ManagedOwnerTag :row="row" :cluster-id="state.clusterId" :tenant-id="state.tenantId" /></template>

@@ -130,9 +130,7 @@ public class NamespaceService {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST,
                     "命名空间「" + req.getName() + "」已存在");
         }
-        if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), null, req.getUseWaypoint(), null)) {
-            featureGuard.require(req.getClusterId(), ComponentFeatureGuard.AMBIENT_MESH, "将命名空间纳入 ambient 网格");
-        }
+        requireComponents(req, null);
         NamespaceDTO dto = toDto(req);
         NamespaceDTO created = k8s.create(dto);
         ensureDefaultLimitRange(req.getClusterId(), req.getName());
@@ -182,13 +180,10 @@ public class NamespaceService {
      */
     public NamespaceDTO update(NamespaceUpsertRequest req) {
         requireEditable(req.getClusterId(), req.getName());
-        // 只有新值是开启值时才读线上现值比对（null = 不动、空串 = 清除、none 都直接放行）
-        if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), null, req.getUseWaypoint(), null)) {
-            NamespaceDTO existing = k8s.get(dto(req.getClusterId(), req.getName()));
-            if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), existing == null ? null : existing.getDataplaneMode(),
-                    req.getUseWaypoint(), existing == null ? null : existing.getUseWaypoint())) {
-                featureGuard.require(req.getClusterId(), ComponentFeatureGuard.AMBIENT_MESH, "将命名空间纳入 ambient 网格");
-            }
+        // 清除标签、清空地址池及普通编辑不额外读取集群。
+        if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), null, req.getUseWaypoint(), null)
+                || addsPools(req, null)) {
+            requireComponents(req, k8s.get(dto(req.getClusterId(), req.getName())));
         }
         NamespaceDTO dto = toDto(req);
         NamespaceDTO updated = k8s.update(dto);
@@ -435,6 +430,21 @@ public class NamespaceService {
         d.setClusterId(clusterId);
         d.setName(name);
         return d;
+    }
+
+    private void requireComponents(NamespaceUpsertRequest req, NamespaceDTO current) {
+        if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), current == null ? null : current.getDataplaneMode(),
+                req.getUseWaypoint(), current == null ? null : current.getUseWaypoint())) {
+            featureGuard.require(req.getClusterId(), ComponentFeatureGuard.AMBIENT_MESH, "将命名空间纳入 ambient 网格");
+        }
+        if (addsPools(req, current)) {
+            featureGuard.require(req.getClusterId(), "network", "为命名空间绑定 Calico 地址池");
+        }
+    }
+
+    private static boolean addsPools(NamespaceUpsertRequest req, NamespaceDTO current) {
+        return CalicoService.addsValues(req.getIpv4Pools(), current == null ? null : current.getIpv4Pools())
+                || CalicoService.addsValues(req.getIpv6Pools(), current == null ? null : current.getIpv6Pools());
     }
 
     private NamespaceDTO toDto(NamespaceUpsertRequest req) {

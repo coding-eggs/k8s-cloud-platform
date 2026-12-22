@@ -19,6 +19,7 @@ import type {
 } from '@/types/workload'
 import { useResourceContext } from '@/stores/context'
 import { useImageSuggest } from '@/composables/useImageSuggest'
+import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
 import type { K8sIpReservation } from '@/types'
 import { useNodeCatalog } from '@/stores/nodeCatalog'
 import { restrictedVolumeMessage } from '@/utils/businessResources'
@@ -44,7 +45,6 @@ import { useGpuOptions, useGpuPreview, workloadGpuKey } from '@/composables/useG
 import { gpuPayloadFor, gpuQuantityError, GPU_SPEC_LABEL, podGpuKeys, workloadGpuDemand } from '@/utils/workloadGpu'
 import { workloadForSubmit } from '@/utils/workloadSubmit'
 import { useClusterCapability } from '@/composables/useClusterCapability'
-import { useClusterComponents } from '@/composables/useClusterComponents'
 import { containsInCidr, expandCidrToIps, isIp } from '@/utils/ipUtil'
 import { CALICO_POOL_LABEL, DEFAULT_IPV4_POOL, DEFAULT_IPV6_POOL } from '@/utils/calico'
 import {
@@ -74,6 +74,7 @@ watch(() => state.clusterId, refreshNodes)
 
 /** ?name= → 编辑回填；无 name → 创建 */
 const editing = ref<string | null>(route.query.name as string | null)
+const { options: storageOptions } = useResourceOptions()
 
 // ---------- form state（骨架保证 podTemplate.spec + 非空 containers） ----------
 function defaultForm(): WorkloadDetail {
@@ -199,7 +200,9 @@ const replicas = computed<number | undefined>({
 
 // ---------- 固定 IP（Calico ipAddrs 注解；双栈 v4+v6） ----------
 /** capability 门禁：集群无 projectcalico.org → 整字段隐藏 */
-const { hasCalico } = useClusterCapability(computed(() => state.clusterId ?? null))
+const { hasCalico, hasCalicoCrd, calicoReason, components: meshComponents } =
+  useClusterCapability(computed(() => state.clusterId ?? null))
+const originalStaticIps = ref<string[]>([])
 /** 启用门禁：kind ∈ {deploy, sts} && replicas==1（未填按 K8s 默认 1）；不满足则禁用 + 说明 */
 const staticIpAllowed = computed(() => form.kind !== 'daemonset' && (form.replicas ?? 1) === 1)
 
@@ -227,7 +230,13 @@ const perm = usePermission()
 async function loadReservedIpOptions(): Promise<void> {
   const clusterId = state.clusterId
   const nsName = state.namespace
-  if (!clusterId || !perm.has(apiCodes.clusterManage)) return
+  if (!clusterId || !hasCalico.value || !perm.has(apiCodes.clusterManage)) {
+    reservedIpsLoadedFor = null
+    reservedIpOptions.value = []
+    allowedPoolNames.value = []
+    filteredOutPoolNames.value = []
+    return
+  }
   const cacheKey = `${clusterId}/${nsName ?? ''}`
   if (reservedIpsLoadedFor === cacheKey) return
   try {
@@ -240,7 +249,7 @@ async function loadReservedIpOptions(): Promise<void> {
       calicoApi.ippool.list({ clusterId }),
       clusterApi.get(clusterId).catch(() => null), // IP 栈门禁用；失败 → null → 不限制（降级）
     ])
-    if (state.clusterId !== clusterId) return // 加载期间已切换集群 → 丢弃过期结果
+    if (state.clusterId !== clusterId || state.namespace !== nsName || !hasCalico.value) return // 加载期间已切换集群 → 丢弃过期结果
     // 可用池：绑定 → 精确集合；未绑定 → Calico 默认池（default-ipv4-ippool / default-ipv6-ippool）
     const allowedV4 = ns?.ipv4Pools?.length ? new Set(ns.ipv4Pools) : new Set<string>([DEFAULT_IPV4_POOL])
     const allowedV6 = ns?.ipv6Pools?.length ? new Set(ns.ipv6Pools) : new Set<string>([DEFAULT_IPV6_POOL])
@@ -305,7 +314,7 @@ async function runStaticIpChecks(): Promise<void> {
   const clusterId = state.clusterId
   const ips = staticIps.value.map((s) => s.trim()).filter(Boolean)
   // 候选查询走 /calico/**（platform:cluster:manage）；无此权限不发请求，避免 403 弹提示
-  if (!clusterId || !staticIpAllowed.value || ips.length === 0 || !perm.has(apiCodes.clusterManage)) {
+  if (!clusterId || !hasCalico.value || !staticIpAllowed.value || ips.length === 0 || !perm.has(apiCodes.clusterManage)) {
     staticIpWarnings.value = []
     return
   }
@@ -326,12 +335,13 @@ async function runStaticIpChecks(): Promise<void> {
         warnings.push({ ip, level: 'info', text: `${ip} 已保留` })
         continue
       }
-      let free = true
-      try { free = await calicoApi.ipam.isFree(clusterId, ip) } catch { /* 点查失败按未知处理，不断言占用 */ }
+      if (!hasCalicoCrd.value || state.clusterId !== clusterId) continue
+      const free = await calicoApi.ipam.isFree(clusterId, ip).catch(() => null)
+      if (free == null) continue
       if (!free) warnings.push({ ip, level: 'warning', text: `${ip} 已被分配或保留` })
       else warnings.push({ ip, level: 'info', text: `${ip} 空闲但未保留——建议在「保留 IP」页先保留，防止被他人抢占` })
     }
-    staticIpWarnings.value = warnings
+    if (state.clusterId === clusterId && hasCalico.value) staticIpWarnings.value = warnings
   } catch {
     staticIpWarnings.value = [] // 拦截器已提示；不阻断提交
   }
@@ -352,7 +362,6 @@ watch(() => state.clusterId, () => {
  * 不可用时只锁「开启」（纳入 ambient / 指定具体 waypoint），清除与 none 仍可选 —— 已开启的要能关掉；
  * 后端 ComponentFeatureGuard 同一口径硬拦。
  */
-const meshComponents = useClusterComponents(computed(() => state.clusterId ?? null))
 const meshAvailable = computed(() => meshComponents.available('ambient-mesh'))
 const meshReason = computed(() => meshComponents.unavailableReason('ambient-mesh'))
 /** 编辑态打开时的线上值：不可用时只允许保留它或关掉，不允许换成新的开启值 */
@@ -405,18 +414,21 @@ const currentUnusableWaypoint = computed<WaypointRef | null>(() => {
 
 /** 写一个 istio 保留 label（空串 / 未选 → 删除该键，回到"跟随命名空间"） */
 function setMeshLabel(key: string, value: string): void {
-  const next: Record<string, string> = { ...(form.labels ?? {}) }
+  const pt = ensurePt()
+  const next: Record<string, string> = { ...(pt.labels ?? {}) }
   if (value) next[key] = value
   else delete next[key]
-  form.labels = Object.keys(next).length ? next : undefined
+  pt.labels = Object.keys(next).length ? next : undefined
+  // 兼容曾由旧版编辑器写在工作负载顶层的网格标签。
+  if (form.labels) delete form.labels[key]
 }
 
 const dataplaneMode = computed<string>({
-  get: () => form.labels?.[LABEL_DATAPLANE_MODE] ?? '',
+  get: () => form.podTemplate?.labels?.[LABEL_DATAPLANE_MODE] ?? form.labels?.[LABEL_DATAPLANE_MODE] ?? '',
   set: (v) => setMeshLabel(LABEL_DATAPLANE_MODE, v),
 })
 const useWaypoint = computed<string>({
-  get: () => form.labels?.[LABEL_USE_WAYPOINT] ?? '',
+  get: () => form.podTemplate?.labels?.[LABEL_USE_WAYPOINT] ?? form.labels?.[LABEL_USE_WAYPOINT] ?? '',
   set: (v) => setMeshLabel(LABEL_USE_WAYPOINT, v),
 })
 
@@ -570,6 +582,8 @@ function removeImagePullSecret(i: number): void {
   imagePullSecretsList.value = next
 }
 
+const storageIssue = computed(() => editing.value || form.kind !== 'statefulset' ? '' :
+  form.volumeClaimTemplates?.map(t => storageProblem(storageOptions, t.storageClassName)).find(Boolean) || '')
 const volumeClaimTemplates = computed<PvcTemplate[] | undefined>({
   get: () => form.volumeClaimTemplates ?? undefined,
   set: (v) => { form.volumeClaimTemplates = v },
@@ -654,8 +668,9 @@ function applyDetail(d: WorkloadDetail): void {
   // 规格标签由容器的整卡资源派生，清除或删除最后一个用卡容器时也要同步移除。
   if (form.podTemplate?.labels) delete form.podTemplate.labels[GPU_SPEC_LABEL]
   if (editing.value) {
-    originalMesh.dataplane = form.labels?.[LABEL_DATAPLANE_MODE] ?? ''
-    originalMesh.waypoint = form.labels?.[LABEL_USE_WAYPOINT] ?? ''
+    originalMesh.dataplane = dataplaneMode.value
+    originalMesh.waypoint = useWaypoint.value
+    originalStaticIps.value = [...staticIps.value]
   }
   const spec = form.podTemplate?.spec
   // 保证 podTemplate.spec + 非空 containers；B1：restartPolicy 固定 Always
@@ -775,6 +790,7 @@ async function submit(): Promise<void> {
   }
 
   // 5) STS C4：每个 volumeClaimTemplate 须被某容器以同名 volumeMount 引用
+  if (storageIssue.value) { ElMessage.warning(storageIssue.value); return }
   if (form.kind === 'statefulset') {
     const mounted = new Set([...mains, ...inits].flatMap((c) => (c.volumeMounts ?? []).map((m) => m.name)))
     for (const t of form.volumeClaimTemplates ?? []) {
@@ -803,6 +819,15 @@ async function submit(): Promise<void> {
     return
   }
 
+  if (!hasCalico.value && staticIps.value.some(ip => !originalStaticIps.value.includes(ip))) {
+    ElMessage.warning(calicoReason.value)
+    return
+  }
+  if (!meshAvailable.value && ((dataplaneMode.value === 'ambient' && originalMesh.dataplane !== 'ambient')
+    || (useWaypoint.value && useWaypoint.value !== USE_WAYPOINT_NONE && originalMesh.waypoint !== useWaypoint.value))) {
+    ElMessage.warning(meshReason.value)
+    return
+  }
   // 6.5) 固定 IP 格式（v4/v6）；单副本门控后端 A6 再兜底
   for (const raw of form.podTemplate?.staticIps ?? []) {
     const t = raw.trim()
@@ -982,15 +1007,16 @@ const contextDesc = computed(() => {
                   <template #label>主容器 GPU <FieldHelp tip="与「Pod 容器」中第一个容器的 GPU 设置同步。其他容器请在各自的「资源」中设置。" /></template>
                   <ContainerGpuEditor :container="ensurePrimary()" />
                 </el-form-item>
-                <el-form-item v-if="hasCalico">
+                <el-form-item>
                   <template #label>固定 IP<FieldHelp tip="从本命名空间绑定地址池（未绑定则 Calico 默认池）的保留 IP 中为 Pod 指定固定 IP（Calico ipAddrs 注解，支持 IPv4/IPv6 双栈）。仅单副本（replicas=1）的 Deployment/StatefulSet 支持；IPv6 候选仅双栈集群（IPV4_AND_IPV6）提供。请先在「保留 IP」页保留目标 IP。" /></template>
                   <el-select
-                    v-model="staticIps" multiple filterable clearable :disabled="!staticIpAllowed"
+                    v-model="staticIps" multiple filterable clearable :disabled="!staticIpAllowed || (!hasCalico && !staticIps.length)"
                     placeholder="从保留 IP 中选择（可搜索）" style="width: 420px"
                   >
-                    <el-option v-for="o in reservedIpOptions" :key="o.ip" :label="`${o.ip}（${o.pool}）`" :value="o.ip" />
+                    <el-option v-for="o in hasCalico ? reservedIpOptions : []" :key="o.ip" :label="`${o.ip}（${o.pool}）`" :value="o.ip" />
                   </el-select>
-                  <div v-if="!staticIpAllowed" class="form-tip warn">仅单副本（replicas=1）的 Deployment/StatefulSet 可配置固定 IP（当前：{{ form.kind === 'daemonset' ? 'DaemonSet 不支持' : `replicas=${form.replicas ?? 1}` }}）</div>
+                  <div v-if="!hasCalico" class="form-tip warn">{{ calicoReason }}，仅可清除已有固定 IP。</div>
+                  <div v-else-if="!staticIpAllowed" class="form-tip warn">仅单副本（replicas=1）的 Deployment/StatefulSet 可配置固定 IP（当前：{{ form.kind === 'daemonset' ? 'DaemonSet 不支持' : `replicas=${form.replicas ?? 1}` }}）</div>
                   <template v-else>
                     <div v-if="perm.has(apiCodes.clusterManage) && allowedPoolNames.length > 0" class="form-tip">本命名空间可用池：{{ allowedPoolNames.join('、') }}<template v-if="reservedIpOptions.length === 0"><template v-if="filteredOutPoolNames.length">——集群已有保留 IP，但都不在以上池内（当前涉及：{{ filteredOutPoolNames.join('、') }}），请在「保留 IP」页把目标 IP 保留到上述池</template><template v-else>——暂无保留 IP 候选，请先在「保留 IP」页从这些池保留目标 IP</template></template></div>
                     <div v-else-if="!perm.has(apiCodes.clusterManage)" class="form-tip">无集群管理权限，取不到保留 IP 候选（已有值仍可回显提交）</div>
@@ -999,7 +1025,7 @@ const contextDesc = computed(() => {
                   <el-alert v-for="w in staticIpWarnings" :key="w.ip" :title="w.text" :type="w.level" :closable="false" class="static-ip-warn" />
                 </el-form-item>
                 <!-- 服务网格 Ambient（B3 §11）：写 pod template 的两个 istio 保留 label -->
-                <el-form-item v-if="meshAvailable || dataplaneMode || useWaypoint">
+                <el-form-item>
                   <template #label>服务网格（Ambient）<FieldHelp tip="pod template 标签 istio.io/dataplane-mode（纳入 / 排除 ambient）与 istio.io/use-waypoint（本工作负载的七层流量走哪个 waypoint）。都留空 = 跟随命名空间设置 —— Pod 上的标签优先于命名空间。⚠️ 两条静默失败：①waypoint 不存在 → ztunnel 直接放行；②Pod 级 use-waypoint 只影响「目标是 Pod / VM IP」的流量，所以 waypoint 的 istio.io/waypoint-for 必须是 workload 或 all（默认值 service 不行）。两种情况都不报错、L7 策略悄悄不生效。⚠️ 改的是 pod template，保存后会触发一次滚动更新，存量 Pod 需重建才带新标签。" /></template>
                   <div class="pool-selects">
                     <el-select v-model="dataplaneMode" style="width: 100%" placeholder="跟随命名空间（不设标签）">
@@ -1196,7 +1222,8 @@ const contextDesc = computed(() => {
               <span v-if="gpuDemand.error || gpuDemand.warning"> · {{ gpuDemand.error || gpuDemand.warning }}</span>
             </div>
             <el-button @click="goBack">取消 / 返回</el-button>
-            <el-button type="primary" :loading="saving" :disabled="!!gpuDemand?.error" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+            <span v-if="storageIssue" class="form-tip warn">{{ storageIssue }}</span>
+            <el-button type="primary" :loading="saving" :disabled="!!gpuDemand?.error || !!storageIssue" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           </div>
         </div>
 

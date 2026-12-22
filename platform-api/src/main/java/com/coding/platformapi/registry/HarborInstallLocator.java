@@ -4,6 +4,10 @@ import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.services.K8sProvisioningService;
+import com.coding.platformapi.services.ClusterComponentService;
+import com.coding.platformapi.services.ComponentFeatureGuard;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -21,8 +25,7 @@ import java.util.Map;
  * 而 {@code HarborRegistryService} 依赖 {@code CredentialService}。
  * 放在本类里，两边都只往下指。
  *
- * <p>判据是**组件安装的成功记录**（{@code values_snapshot.__platform.harbor}），不是活探测 ——
- * 这里只回答"平台认为它装在哪"，Harbor 此刻健不健康是组件页的事。
+ * <p>安装快照提供地址和归属，清理或显示台账时仍需该地址。实际使用受管仓库时还要核对当前组件状态。
  */
 @Slf4j
 @Service
@@ -36,6 +39,7 @@ public class HarborInstallLocator {
 
     private final PlatformComponentOperationMapper operations;
     private final K8sProvisioningService provisioning;
+    private final ClusterComponentService components;
 
     /** 访问方式：地址（可能带端口）+ 是否 HTTPS */
     public record Access(String host, boolean https) {
@@ -68,10 +72,35 @@ public class HarborInstallLocator {
         return out;
     }
 
-    /** 该集群装了 Harbor 就返回访问方式，否则 null */
+    /** 历史记录只用于定位和清理。同步、浏览和拉取必须检查提供服务的集群。 */
     public Access access(String clusterId) {
         PlatformComponentOperation op = operations.selectLatestSuccess(clusterId, COMPONENT);
         return op == null ? null : accessOf(harborBlock(op.getValuesSnapshot()));
+    }
+
+    public String unavailableReason(String clusterId) {
+        try {
+            return ComponentFeatureGuard.unavailableReason(components.flags(clusterId).get(ComponentFeatureGuard.REGISTRY));
+        } catch (RuntimeException e) {
+            log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);
+            return "暂时无法获取 Harbor 状态，请重新探测";
+        }
+    }
+
+    /** 受管凭据即使失去安装记录也不能作为外部连接继续使用。 */
+    public String endpointIssue(String endpoint, boolean managed) {
+        String host = canonicalHost(endpoint);
+        for (var installation : all()) {
+            if (host.equalsIgnoreCase(canonicalHost(installation.access().host()))) {
+                return unavailableReason(installation.clusterId());
+            }
+        }
+        return managed ? "找不到平台 Harbor 安装记录，请检查管理集群的组件状态" : null;
+    }
+
+    public void requireEndpoint(String endpoint) {
+        String issue = endpointIssue(endpoint, true);
+        if (issue != null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
     }
 
     /**
@@ -94,7 +123,7 @@ public class HarborInstallLocator {
      * 而用户手填 {@code https://harbor.ackcp.cloud:443} 是同一台机器 —— 不归一就会长出一条
      * spec §3.3 明说要拒的"假的平台连接"。
      */
-    private static String canonicalHost(String endpoint) {
+    public static String canonicalHost(String endpoint) {
         String h = hostOf(endpoint);
         if (h.endsWith(":443")) {
             return h.substring(0, h.length() - 4);

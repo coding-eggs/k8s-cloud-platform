@@ -24,7 +24,7 @@ async function loadClusters(): Promise<void> {
 
 // ---- capability 门禁：hasCalico（create）/ hasCalicoCrd（IPAM 派生，含利用率列）----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, hasCalicoCrd, refresh: refreshCap } = useClusterCapability(capClusterId)
+const { hasCalico, calicoReason, hasCalicoCrd, ipamReason, refresh: refreshCap } = useClusterCapability(capClusterId)
 
 // ---- 池列表 + 利用率（每池一次 summary：M 锚定 + 后端 45s TTL 缓存，单池失败降级「—」）----
 const loading = ref(false)
@@ -50,7 +50,7 @@ async function load(): Promise<void> {
   }
 }
 
-watch(clusterId, load)
+watch([clusterId, hasCalicoCrd], load)
 onMounted(async () => {
   await loadClusters()
   if (clusterId.value) await load()
@@ -123,9 +123,10 @@ usePaletteAction({
     </PageHeader>
 
     <div v-if="clusterId && !hasCalico" class="cap-banner">
-      <span>未探测到 Calico（projectcalico.org）能力：该集群可能未安装 Calico，或 API 能力快照过期。创建已禁用。</span>
+      <span>{{ calicoReason }}，创建和编辑已禁用。</span>
       <el-button size="small" @click="refreshCap">刷新能力</el-button>
     </div>
+    <div v-else-if="clusterId && !hasCalicoCrd" class="cap-banner">{{ ipamReason }}，无法查看 IPAM 利用率。</div>
 
     <el-table v-loading="loading" :data="pools" stripe class="pool-table">
       <el-table-column label="名称" min-width="180">
@@ -167,8 +168,8 @@ usePaletteAction({
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="onDetail(row)">查看</el-dropdown-item>
-                <el-dropdown-item @click="onEdit(row)">编辑</el-dropdown-item>
-                <el-dropdown-item @click="onReserve(row)">保留 IP</el-dropdown-item>
+                <el-dropdown-item :disabled="!hasCalico" @click="onEdit(row)">编辑</el-dropdown-item>
+                <el-dropdown-item :disabled="!hasCalico" @click="onReserve(row)">保留 IP</el-dropdown-item>
                 <el-dropdown-item divided style="color: var(--el-color-danger)" :loading="deleting === row.name" @click="onDelete(row)">删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>

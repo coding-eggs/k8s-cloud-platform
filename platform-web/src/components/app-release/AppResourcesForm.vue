@@ -24,6 +24,7 @@ const props = defineProps<{
 }>()
 
 const selected = ref<ApprovedGpuSpec | null>(null)
+const gpuDisabled = computed(() => props.disabled || !selected.value || selected.value.specId !== props.form.gpuSpecId)
 function selectGpu(id: string) {
   if (id) {
     if (props.form.gpuSpecId !== id) delete props.form.gpuUpdateStrategy
@@ -89,13 +90,13 @@ const problem = computed(() => {
     <div v-if="gpuPreview.error" class="app-resf__err">{{ gpuPreview.error }}</div>
   </el-form-item>
   <el-form-item v-if="form.gpuSpecId" label="每副本 GPU 张数">
-    <el-input-number v-model="form.gpuCards" class="app-resf__number" :step="1" :disabled="disabled" />
+    <el-input-number v-model="form.gpuCards" class="app-resf__number" :step="1" :disabled="gpuDisabled" />
     <span class="app-resf__unit">张</span>
     <div v-if="gpuCardsProblem(form)" class="app-resf__err">{{ gpuCardsProblem(form) }}</div>
   </el-form-item>
   <el-form-item v-if="form.gpuSpecId && !form.persistenceEnabled" label="GPU 更新策略">
     <div>
-      <el-radio-group :model-value="form.gpuUpdateStrategy ?? 'RollingUpdate'" :disabled="disabled"
+      <el-radio-group :model-value="form.gpuUpdateStrategy ?? 'RollingUpdate'" :disabled="gpuDisabled"
                       @change="(value: string | number | boolean) => form.gpuUpdateStrategy = value === 'ReleaseFirst' ? 'ReleaseFirst' : 'RollingUpdate'">
         <el-radio value="RollingUpdate">默认滚动更新</el-radio>
         <el-radio value="ReleaseFirst">先释放再更新</el-radio>

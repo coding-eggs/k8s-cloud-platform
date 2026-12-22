@@ -43,12 +43,18 @@ const logsLocked = computed(() =>
   !cur.value.logs && !props.original?.logs && !props.available['otel-logs'])
 /** 「日志框架」方式额外需要 otel-collection（探针注入）；已保存为该方式的保留可选 */
 const appModeLocked = computed(() =>
-  !collectionOk.value && !(props.original?.logs && (props.original.logMode ?? 'app') === 'app'))
+  (!collectionOk.value || !props.available['otel-logs']) && !(props.original?.logs && props.original.logMode !== 'file'))
+const fileModeLocked = computed(() =>
+  !props.available['otel-logs'] && !(props.original?.logs && props.original.logMode === 'file'))
 /** 应用开着追踪、组件不可用、原来没选语言 → 选语言会让本服务开始被追踪，保存会被拒 */
 const languageLocked = computed(() =>
   props.appTracing && !collectionOk.value && !props.original?.language && !cur.value.language)
 
 function toggleLogs(on: boolean): void {
+  if (on && props.original?.logs && !props.available['otel-logs']) {
+    patch({ logs: true, logMode: props.original.logMode, logFile: props.original.logFile })
+    return
+  }
   // 探针不可用时打开日志 → 直接落到「读日志文件」方式（唯一可用的方式）
   patch(on && appModeLocked.value && (cur.value.logMode ?? 'app') === 'app' ? { logs: true, logMode: 'file' } : { logs: on })
 }
@@ -83,9 +89,10 @@ const tracedText = computed(() => {
     <el-form-item v-if="cur.logs" label="采集方式">
       <el-radio-group :model-value="cur.logMode ?? 'app'" @update:model-value="(v: string | number | boolean | undefined) => patch({ logMode: v === 'file' ? 'file' : 'app' })">
         <el-radio value="app" :disabled="appModeLocked">日志框架（Java / Python）</el-radio>
-        <el-radio value="file">读日志文件（Nginx 等）</el-radio>
+        <el-radio value="file" :disabled="fileModeLocked">读日志文件（Nginx 等）</el-radio>
       </el-radio-group>
-      <div v-if="appModeLocked" class="form-tip warn">「日志框架」方式需要探针注入：{{ reasons['otel-collection'] }}</div>
+      <div v-if="!available['otel-logs']" class="form-tip warn">{{ reasons['otel-logs'] }}。无法切换采集方式。</div>
+      <div v-else-if="appModeLocked" class="form-tip warn">「日志框架」方式需要探针注入：{{ reasons['otel-collection'] }}</div>
     </el-form-item>
     <el-form-item v-if="fileLogs" label="日志文件">
       <el-input :model-value="cur.logFile ?? ''" placeholder="容器内具体文件，如 /var/log/nginx/access.log" style="width: 420px"

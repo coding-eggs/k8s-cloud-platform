@@ -101,6 +101,18 @@ class WorkloadGpuServiceTest {
         assertThat(service.options("cluster","space").rows()).isEmpty();
     }
 
+    @Test void aQuotaWithoutCurrentDraSupplyDoesNotEnableThePickerOrDirectSubmission() {
+        observe("EFFECTIVE");
+        var retired = new GpuNamespaceQuota.Row(SKU,KEY,"UNAVAILABLE",2L,0L,2L,0L);
+        when(quotas.read(eq(query),any())).thenReturn(new GpuNamespaceQuota.View("uid",5L,"EFFECTIVE",null,List.of(retired)));
+
+        var options = service.options("cluster","space");
+        assertThat(options.rows()).isEmpty();
+        assertThat(options.warnings()).singleElement().asString().contains(SKU, "DRA");
+        assertThatThrownBy(() -> service.validate(workload(SKU,KEY,BigDecimal.ONE),"cluster"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("暂无节点");
+    }
+
     @Test void submitAndPreviewVerifyFinalTemplateWhenCalledDirectly() {
         observe("EFFECTIVE");
         var pods = mock(io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation.class);

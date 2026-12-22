@@ -30,7 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Date;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -288,6 +290,7 @@ public class CredentialService {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
                     "只能测试自己租户的连接");
         }
+        if ("HARBOR".equals(c.getSource())) harborInstalls.requireEndpoint(c.getEndpoint());
         CredentialSecret s = resolveSecret(req.getId());
 
         ProbeResult result;
@@ -527,7 +530,7 @@ public class CredentialService {
     // ---- 流水线里的逐条授权----
 
     /**
-     * 可以给流水的 git / 推送节点引用的连接。**窄投影，只回三个字段** ——
+     * 可以给流水的 git / 推送节点引用的连接。只回展示和门禁字段，
      * 与 S3.1 的 {@code /registry/connections} 同一形状：租户进不去凭据页
      * （那个端点要 {@code platform:credential:read}），所以不能复用 {@code /credential/list}。
      */
@@ -626,6 +629,7 @@ public class CredentialService {
 
     public List<ConnectionView> pipelineUsableRegistryConnections(String hatTenantId) {
         Map<String, String> projectByCredential = projectByCredential();
+        Map<String, String> issues = new HashMap<>();
         return mapper.selectAll().stream()
                 .filter(c -> !"GIT".equals(c.getType()))
                 .filter(c -> c.getUsableByPipelines() != null && c.getUsableByPipelines() == 1)
@@ -634,8 +638,24 @@ public class CredentialService {
                 .sorted(Comparator.comparing(PlatformCredential::getName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(c -> new ConnectionView(c.getId(), c.getName(), c.getEndpoint(),
-                        projectByCredential.get(c.getId())))
+                        projectByCredential.get(c.getId()), pipelineRegistryIssue(c, issues)))
                 .toList();
+    }
+
+    /** 只探测当前调用者能用的受管连接。同一地址的健康结果（null）也要缓存到本次查询结束。 */
+    private String pipelineRegistryIssue(PlatformCredential credential, Map<String, String> issues) {
+        if (!"HARBOR".equals(credential.getSource())) return null;
+        String endpoint = credential.getEndpoint();
+        String key = HarborInstallLocator.canonicalHost(endpoint).toLowerCase(Locale.ROOT);
+        if (!issues.containsKey(key)) {
+            try {
+                issues.put(key, harborInstalls.endpointIssue(endpoint, true));
+            } catch (RuntimeException e) {
+                log.warn("无法探测流水线托管 Harbor 状态", e);
+                issues.put(key, "无法确认平台 Harbor 状态，请重新探测");
+            }
+        }
+        return issues.get(key);
     }
 
     /**
@@ -676,6 +696,7 @@ public class CredentialService {
                                                                                        String hatTenantId) {
         assertUsableByPipelines(id, expectedType, hatTenantId);
         PlatformCredential c = mapper.selectById(id);
+        if ("HARBOR".equals(c.getSource())) harborInstalls.requireEndpoint(c.getEndpoint());
         CredentialSecret secret = resolveSecret(id);
         return new com.coding.common.models.pipeline.PipelineConnectionRef(
                 c.getId(), c.getEndpoint(), secret.getUsername(), secret.getSecret(),
@@ -695,7 +716,11 @@ public class CredentialService {
      * 窄投影：身份、地址与镜像项目名（Harbor 自动凭据才有），**没有认证方式的任何痕迹**。
      * 老调用/测试用 3 参构造（project 为 null）。
      */
-    public record ConnectionView(String id, String name, String endpoint, String project) {
+    public record ConnectionView(String id, String name, String endpoint, String project, String componentIssue) {
+        public ConnectionView(String id, String name, String endpoint, String project) {
+            this(id, name, endpoint, project, null);
+        }
+
         public ConnectionView(String id, String name, String endpoint) {
             this(id, name, endpoint, null);
         }

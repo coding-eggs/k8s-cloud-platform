@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { applicationApi, configMapApi, pvcApi, secretApi, storageClassApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
-import { canReadOptions, storageClassNames } from '@/composables/resourceOptionScope'
+import { canReadOptions, storageClassOptions } from '@/composables/resourceOptionScope'
 import type { AppCopyItem, AppCopyStatus, ApplicationView } from '@/types'
 import { errMsg } from './releaseUtil'
 import { copyChecklistRows, isCopyDependency } from './applicationCopy'
@@ -24,6 +24,9 @@ const binding = shallowRef<AppCopyItem>()
 const visible = ref(false)
 const options = ref<string[]>([])
 const targetValue = ref('')
+const storageErrors = ref<Record<string, string>>(Object.create(null))
+const invalidStorage = computed(() => binding.value?.kind === 'STORAGE_CLASS' &&
+  (!options.value.includes(targetValue.value) || !!storageErrors.value[targetValue.value]))
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -49,6 +52,7 @@ async function openBinding(item: AppCopyItem) {
   if (!props.editable || !canReadOptions(ctx, perm)) return
   const request = ++generation
   binding.value = item
+  storageErrors.value = Object.create(null)
   targetValue.value = ''
   options.value = []
   error.value = ''
@@ -58,7 +62,13 @@ async function openBinding(item: AppCopyItem) {
     let names: string[] = []
     if (item.kind === 'PVC' && perm.has(apiCodes.pvcList)) names = (await pvcApi.list(ctx)).map(p => p.name)
     if (item.kind === 'CONFIG_MAP' && perm.has(apiCodes.configmapList)) names = (await configMapApi.list(ctx)).map(c => c.name)
-    if (item.kind === 'STORAGE_CLASS') names = await storageClassNames(ctx, perm, storageClassApi)
+    if (item.kind === 'STORAGE_CLASS') {
+      const storage = await storageClassOptions(ctx, perm, storageClassApi)
+      if (generation !== request) return
+      names = storage.storageClasses
+      storageErrors.value = storage.storageErrors
+      error.value = storage.storageError || (!names.length ? '目标集群没有可选存储类' : '')
+    }
     if ((item.kind === 'SECRET' || item.kind === 'IMAGE_PULL_SECRET') && perm.has(apiCodes.secretList)) {
       names = (await secretApi.list(ctx)).filter(s => item.kind === 'SECRET'
         ? s.purpose === 'GENERAL' || s.purpose === 'TLS'
@@ -73,7 +83,7 @@ async function openBinding(item: AppCopyItem) {
 }
 async function saveBinding() {
   const item = binding.value
-  if (!item?.slotId || !targetValue.value.trim() || saving.value || !props.editable || !canReadOptions(target.value, perm)) return
+  if (!item?.slotId || !targetValue.value.trim() || invalidStorage.value || saving.value || !props.editable || !canReadOptions(target.value, perm)) return
   const request = generation
   saving.value = true
   error.value = ''
@@ -125,15 +135,16 @@ async function saveBinding() {
         <el-form-item label="目标位置">{{ app.clusterName || app.clusterId }} / {{ app.namespace }}</el-form-item>
         <el-form-item label="引用字段">{{ binding.serviceKey }} · {{ binding.path }}</el-form-item>
         <el-form-item :label="labels[binding.kind]" required>
-          <el-select v-model="targetValue" filterable allow-create default-first-option :loading="loading" placeholder="选择或输入目标资源名称">
-            <el-option v-for="name in options" :key="name" :value="name" />
+          <el-select v-model="targetValue" filterable :allow-create="binding.kind !== 'STORAGE_CLASS'" default-first-option :loading="loading"
+                     :placeholder="binding.kind === 'STORAGE_CLASS' ? '选择目标存储类' : '选择或输入目标资源名称'">
+            <el-option v-for="name in options" :key="name" :value="name" :disabled="!!storageErrors[name]">{{ name }} {{ storageErrors[name] }}</el-option>
           </el-select>
         </el-form-item>
       </el-form>
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
       <template #footer>
         <el-button :disabled="saving" @click="visible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!targetValue.trim()" @click="saveBinding">确认绑定</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!targetValue.trim() || invalidStorage" @click="saveBinding">确认绑定</el-button>
       </template>
     </el-dialog>
   </section>

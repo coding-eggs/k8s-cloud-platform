@@ -10,7 +10,7 @@ import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import type { K8sPvc, K8sPersistentVolume, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 import { useResourceContext } from '@/stores/context'
-import { useResourceOptions } from '@/composables/useResourceOptions'
+import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -18,7 +18,7 @@ import { fmtDate } from '@/utils/format'
 import { formatBytes } from '@/utils/quantity'
 import YamlBlock from '@/components/YamlBlock.vue'
 import VolumeSnapshotCreateDialog from '@/components/storage/VolumeSnapshotCreateDialog.vue'
-import { UNSUPPORTED_TEXT } from '@/utils/volumeSnapshot'
+import { snapshotProblem, snapshotGate, restoreProblem } from '@/utils/volumeSnapshot'
 
 /** 容量展示：基础单位字节 → 人性化（16Gi…）；null → — */
 function fmtStorage(v?: number | null): string {
@@ -26,7 +26,7 @@ function fmtStorage(v?: number | null): string {
 }
 
 const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
-const { options } = useResourceOptions()
+const { options, reload: reloadOptions } = useResourceOptions()
 const route = useRoute()
 const router = useRouter()
 /** ?open=<name> 只消费一次（避免每次刷新都重新弹详情） */
@@ -45,12 +45,17 @@ const ctx2 = computed(() => ({
   clusterId: state.clusterId!,
 }))
 
+let generation = 0
 async function refresh(): Promise<void> {
   if (!ready.value) return
+  const request = ++generation
   loading.value = true
+  snapshotCapability.value = null
+  void loadSnapshotCapability(request)
   try {
-    list.value = await pvcApi.list(ctxParams.value)
-    void loadSnapshotCapability()
+    const rows = await pvcApi.list(ctxParams.value)
+    if (request !== generation) return
+    list.value = rows
     // ?open=<name>：从中间件详情等外部入口直达该 PVC 的详情抽屉；首次加载后清掉参数
     if (!autoOpened && route.query.open) {
       autoOpened = true
@@ -61,7 +66,7 @@ async function refresh(): Promise<void> {
       await router.replace({ query: q })
     }
   } finally {
-    loading.value = false
+    if (request === generation) loading.value = false
   }
 }
 
@@ -115,6 +120,8 @@ const resizeNowGi = computed(() =>
 )
 
 function openResize(row: K8sPvc): void {
+  const issue = storageProblem(options, row.storageClassName)
+  if (issue) { ElMessage.warning(issue); return }
   resizeRow.value = row
   const now = resizeNowGi.value
   // 默认填一个"至少 +1Gi"的整数，用户改一个数就能交
@@ -125,6 +132,8 @@ function openResize(row: K8sPvc): void {
 async function submitResize(): Promise<void> {
   const row = resizeRow.value
   if (!row) return
+  const issue = storageProblem(options, row.storageClassName)
+  if (issue) { ElMessage.warning(issue); return }
   const num = resizeNum.value.trim()
   if (!/^\d+(\.\d+)?$/.test(num) || parseFloat(num) <= 0) {
     ElMessage.warning('容量请输入大于 0 的数字（单位固定为 Gi）')
@@ -154,32 +163,36 @@ async function submitResize(): Promise<void> {
 
 // ---------- 卷快照入口（S4.3） ----------
 
-/** 集群支不支持快照；探测失败或没读权限时为 null —— 此时整个入口隐藏（门控说明在快照页） */
+/** 无法确认时禁用创建和恢复，保留已有卷的查看与删除。 */
 const snapshotCapability = ref<VolumeSnapshotCapability | null>(null)
-const canSnapshot = computed(
-  () => perm.has(apiCodes.volumeSnapshotCreate) && snapshotCapability.value?.available === true,
-)
+const probingSnapshots = ref(false)
+const canSnapshot = computed(() => perm.has(apiCodes.volumeSnapshotCreate))
+const snapshotIssue = computed(() => probingSnapshots.value ? '正在检查快照组件状态…' :
+  !perm.has(apiCodes.volumeSnapshotRead) ? '当前身份无权读取快照组件状态' : snapshotGate(snapshotCapability.value))
 
-async function loadSnapshotCapability(): Promise<void> {
+async function loadSnapshotCapability(request: number): Promise<void> {
   if (!perm.has(apiCodes.volumeSnapshotRead)) return
+  probingSnapshots.value = true
   try {
-    snapshotCapability.value = await volumeSnapshotApi.capability(ctx2.value)
+    const result = await volumeSnapshotApi.capability(ctx2.value)
+    if (request === generation) snapshotCapability.value = result
   } catch {
-    snapshotCapability.value = null
+    if (request === generation) snapshotCapability.value = null
+  } finally {
+    if (request === generation) probingSnapshots.value = false
   }
 }
 
 /** 这个 PVC 不能打快照的原因（禁用项的 tooltip）；能打返回空串 */
 function snapshotBlock(row: K8sPvc): string {
-  if (row.phase !== 'Bound') return 'PVC 未绑定'
-  const sc = snapshotCapability.value?.storageClasses.find((s) => s.name === row.storageClassName)
-  return sc && sc.snapshotClasses.length > 0 ? '' : UNSUPPORTED_TEXT
+  return snapshotIssue.value || snapshotProblem(snapshotCapability.value, row)
 }
 
 const snapshotVisible = ref(false)
 const snapshotPvc = ref<string | null>(null)
 
 function openSnapshot(row: K8sPvc): void {
+  if (snapshotBlock(row)) { ElMessage.warning(snapshotBlock(row)); return }
   snapshotPvc.value = row.name
   snapshotVisible.value = true
 }
@@ -217,19 +230,36 @@ function resolveApiGroup(kind: string): string {
 
 /** dsKind=VolumeSnapshot 时的候选：当前命名空间里已可用的快照 */
 const readySnapshots = ref<K8sVolumeSnapshot[]>([])
+const createIssue = computed(() => {
+  const issue = storageProblem(options, form.storageClassName)
+  if (issue || !form.dataSourceEnabled || (form.dsKind === '__custom__' ? form.dsKindCustom.trim() : form.dsKind) !== 'VolumeSnapshot') return issue
+  if (form.dsKind === '__custom__' && form.dsApiGroup.trim() !== 'snapshot.storage.k8s.io') return ''
+  if (snapshotIssue.value) return snapshotIssue.value
+  const target = form.storageClassName?.trim() || options.storageDefault
+  const sc = snapshotCapability.value?.storageClasses.find(s => s.name === target)
+  if (!sc) return '请选择与快照驱动匹配的存储类'
+  if (sc.unavailableReason) return sc.unavailableReason
+  const snap = readySnapshots.value.find(s => s.name === form.dsName)
+  if (snap && !sc.snapshotClasses.includes(snap.volumeSnapshotClassName ?? '')) return '请选择与快照驱动匹配的存储类'
+  return ''
+})
 
 watch(
   () => [form.dataSourceEnabled, form.dsKind] as const,
-  async ([enabled, kind]) => {
+  async ([enabled, kind], _, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
+    readySnapshots.value = []
     if (!enabled || kind !== 'VolumeSnapshot' || !ready.value) return
     form.dsName = ''
     form.dsNamespace = ''
     try {
-      readySnapshots.value = (await volumeSnapshotApi.list(ctxParams.value)).filter(
+      const rows = await volumeSnapshotApi.list(ctxParams.value)
+      if (active) readySnapshots.value = rows.filter(
         (s) => s.readyToUse === true && !s.deletionTimestamp,
       )
     } catch {
-      readySnapshots.value = []
+      if (active) readySnapshots.value = []
     }
   },
 )
@@ -249,6 +279,7 @@ function openCreate(): void {
 }
 
 async function submit(): Promise<void> {
+  if (createIssue.value) { ElMessage.warning(createIssue.value); return }
   const name = form.name.trim()
   if (!name) {
     ElMessage.warning('请输入名称')
@@ -302,7 +333,7 @@ async function submit(): Promise<void> {
     await pvcApi.create(ctx2.value, {
       name,
       namespace: state.namespace!,
-      storageClassName: form.storageClassName.trim() || null,
+      storageClassName: form.storageClassName?.trim() || null,
       accessModes: form.accessModes,
       storage: Number(num) * 2 ** 30,
       dataSourceRef,
@@ -401,6 +432,12 @@ onMounted(() => {
 watch(
   [() => [state.tenantId, state.clusterId, state.namespace], ready],
   () => {
+    ++generation
+    dialogVisible.value = snapshotVisible.value = resizeVisible.value = false
+    form.dataSourceEnabled = false
+    list.value = []
+    snapshotCapability.value = null
+    probingSnapshots.value = false
     if (ready.value) void refresh()
   },
 )
@@ -419,10 +456,11 @@ usePaletteAction({
 <template>
   <div>
     <PageHeader title="PVC" :description="contextDesc">
-      <el-button @click="refresh" :disabled="!ready">刷新</el-button>
+      <el-button @click="reloadOptions(); refresh()" :disabled="!ready">刷新</el-button>
       <el-button v-if="canCreate" type="primary" :disabled="!ready" @click="openCreate">创建 PVC</el-button>
     </PageHeader>
 
+    <el-alert v-if="ready && canSnapshot && snapshotIssue" :title="snapshotIssue" type="warning" :closable="false" />
     <EmptyState
       v-if="ready && list.length === 0 && !loading"
       title="该命名空间下暂无 PVC"
@@ -461,7 +499,8 @@ usePaletteAction({
              而只看 allowVolumeExpansion 是假绿灯。`null`（读不到）按"不许扩"处理。 -->
         <el-table-column label="可扩容" width="130">
           <template #default="{ row }">
-            <span v-if="row.expansion === 'csi'" class="ok">可以</span>
+            <span v-if="row.expansion === 'csi' && storageProblem(options, row.storageClassName)" class="warn">{{ storageProblem(options, row.storageClassName) }}</span>
+            <span v-else-if="row.expansion === 'csi'" class="ok">可以</span>
             <span
               v-else-if="row.expansion === 'unbacked'"
               class="warn"
@@ -489,7 +528,7 @@ usePaletteAction({
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
                   <el-dropdown-item
                     command="resize"
-                    :disabled="isManaged(row) || !canResize || row.phase !== 'Bound' || row.expansion !== 'csi'"
+                    :disabled="isManaged(row) || !canResize || row.phase !== 'Bound' || row.expansion !== 'csi' || !!storageProblem(options, row.storageClassName)"
                   >
                     <span :title="row.expansion === 'csi' ? '' : '这个卷所在的存储类不能在线扩容 —— 见「可扩容」列'">
                       调整容量
@@ -528,10 +567,11 @@ usePaletteAction({
         <el-form-item label="StorageClass">
           <el-select
             v-model="form.storageClassName"
-            filterable allow-create default-first-option clearable
+            filterable default-first-option clearable
             placeholder="留空 = 集群默认 StorageClass" style="width: 100%"
           >
-            <el-option v-for="n in options.storageClasses" :key="n" :label="n" :value="n" />
+            <el-option v-for="n in options.storageClasses" :key="n" :label="n" :value="n"
+              :disabled="!!options.storageErrors[n]">{{ n }} {{ options.storageErrors[n] }}</el-option>
           </el-select>
         </el-form-item>
         <el-form-item label="数据来源">
@@ -542,7 +582,9 @@ usePaletteAction({
           <el-form-item label="来源类型 kind" required>
             <el-select v-model="form.dsKind" style="width: 100%">
               <el-option label="PersistentVolumeClaim（已有 PVC）" value="PersistentVolumeClaim" />
-              <el-option label="VolumeSnapshot（卷快照）" value="VolumeSnapshot" />
+              <el-option label="VolumeSnapshot（卷快照）" value="VolumeSnapshot" :disabled="!!snapshotIssue">
+                VolumeSnapshot（卷快照） {{ snapshotIssue }}
+              </el-option>
               <el-option label="自定义…" value="__custom__" />
             </el-select>
           </el-form-item>
@@ -562,7 +604,8 @@ usePaletteAction({
               no-data-text="当前命名空间没有可用的快照"
               style="width: 100%"
             >
-              <el-option v-for="s in readySnapshots" :key="s.name" :label="s.name" :value="s.name" />
+              <el-option v-for="s in readySnapshots" :key="s.name" :label="s.name" :value="s.name"
+                :disabled="!!restoreProblem(snapshotCapability, s)">{{ s.name }} {{ restoreProblem(snapshotCapability, s) }}</el-option>
             </el-select>
             <el-input v-else v-model="form.dsName" placeholder="来源对象名称" />
           </el-form-item>
@@ -572,8 +615,9 @@ usePaletteAction({
         </template>
       </el-form>
       <template #footer>
+        <span v-if="createIssue" class="warn">{{ createIssue }}</span>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submit">确定</el-button>
+        <el-button type="primary" :disabled="!!createIssue" :loading="saving" @click="submit">确定</el-button>
       </template>
     </el-dialog>
 

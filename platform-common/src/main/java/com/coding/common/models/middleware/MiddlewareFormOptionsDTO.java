@@ -3,6 +3,7 @@ package com.coding.common.models.middleware;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 中间件创建表单的可选项（命名空间 / StorageClass）。
@@ -18,7 +19,11 @@ public class MiddlewareFormOptionsDTO {
 
     /** 集群里可选的 StorageClass 名（不含"用集群默认"这一项，前端用空值表达） */
     private List<String> storageClasses;
+    /** 按名称列出不可用的存储类，空键表示使用默认类时的阻断原因。 */
+    private Map<String, String> storageClassIssues;
 
-    /** 本集群是否已装对象存储组件（Milvus 的「平台对象存储」选项要它） */
+    /** Milvus 平台桶依赖当前集群的对象存储服务。 */
     private boolean objectStorageAvailable;
+    private String objectStorageIssue;
+    private String platformImageIssue;
 }

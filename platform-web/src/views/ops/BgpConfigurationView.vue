@@ -21,7 +21,7 @@ const { clusters, clusterId } = useClusterListSelection()
 
 // ---- capability 门禁：hasCalico（无 Calico 能力时禁用创建）----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, refresh: refreshCap } = useClusterCapability(capClusterId)
+const { hasCalico, calicoReason, refresh: refreshCap } = useClusterCapability(capClusterId)
 
 // ---- 列表（写操作仅平台管理员：platform:bgp:config:manage）----
 const loading = ref(false)
@@ -99,7 +99,7 @@ usePaletteAction({
     </PageHeader>
 
     <div v-if="clusterId && !hasCalico" class="cap-banner">
-      <span>未探测到 Calico（projectcalico.org）能力：该集群可能未安装 Calico，或 API 能力快照过期。</span>
+      <span>{{ calicoReason }}，创建和编辑已禁用。</span>
       <el-button size="small" @click="refreshCap">刷新能力</el-button>
     </div>
 
@@ -134,7 +134,7 @@ usePaletteAction({
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item @click="onDetail(row)">查看</el-dropdown-item>
-                <el-dropdown-item @click="onEdit(row)">编辑</el-dropdown-item>
+                <el-dropdown-item :disabled="!hasCalico" @click="onEdit(row)">编辑</el-dropdown-item>
                 <el-dropdown-item divided style="color: var(--el-color-danger)" :loading="deleting === row.name" @click="onDelete(row)">删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>

@@ -594,6 +594,8 @@ export const pvcApi = {
 /** 完整存储类仅平台管理可读，租户表单按目标命名空间查询名称。 */
 export const storageClassApi = {
   options: (ctx: Ctx3) => http.post<never, string[]>('/storageclasses/options', ctx),
+  availability: (ctx: Ctx3) => http.post<never, Pick<K8sStorageClass, 'name' | 'isDefault' | 'unavailableReason'>[]>(
+    '/storageclasses/options', ctx, { params: { includeAvailability: true } }),
   list: (ctx: Ctx2) => http.post<never, K8sStorageClass[]>('/storageclasses/list', ctx),
   get: (name: string, ctx: Ctx2) => http.get<never, K8sStorageClass>(`/storageclasses/${encodeURIComponent(name)}`, { params: ctx }),
   getYaml: (name: string, ctx: Ctx2) => http.get<never, string>(`/storageclasses/${encodeURIComponent(name)}/yaml`, { params: ctx }),

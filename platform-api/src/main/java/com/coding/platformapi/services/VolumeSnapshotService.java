@@ -33,7 +33,7 @@ public class VolumeSnapshotService {
     private final StorageClassService storageClasses;
 
     /**
-     * 门控 + 表单候选。活探测：不读 {@code k8s_cluster.capability}，不读组件状态。
+     * 检查快照 API、驱动及其实际依赖的组件。保留不可用的选项及原因，供查看历史与清理。
      * <p>⚠️ 探测调用失败就让它抛出去 —— 显示成「不支持」的话，集群一抖入口就消失了。
      */
     public VolumeSnapshotCapability capability(VolumeSnapshotDTO query) {
@@ -44,16 +44,52 @@ public class VolumeSnapshotService {
         }
         List<VolumeSnapshotCapability.StorageClassEntry> entries = storageClasses.provisioners(query.getClusterId())
                 .stream()
-                .map(sc -> new VolumeSnapshotCapability.StorageClassEntry(sc.getName(), sc.getProvisioner(),
-                        classes.stream()
-                                .filter(c -> sc.getProvisioner() != null && sc.getProvisioner().equals(c.getDriver()))
-                                .map(VolumeSnapshotClassOptionDTO::getName)
-                                .toList()))
+                .map(sc -> {
+                    var matches = classes.stream()
+                            .filter(c -> sc.getProvisioner() != null && sc.getProvisioner().equals(c.getDriver()))
+                            .map(VolumeSnapshotClassOptionDTO::getName).toList();
+                    String issue = snapshotProblem(sc);
+                    return new VolumeSnapshotCapability.StorageClassEntry(sc.getName(), sc.getProvisioner(),
+                            issue == null ? matches : List.of(), issue);
+                })
                 .toList();
         if (classes.isEmpty()) {
             return new VolumeSnapshotCapability(false, VolumeSnapshotCapability.NO_CLASS, classes, entries);
         }
+        if (entries.stream().noneMatch(sc -> !sc.snapshotClasses().isEmpty())) {
+            String issue = entries.stream()
+                    .filter(sc -> classes.stream().anyMatch(c -> Objects.equals(c.getDriver(), sc.provisioner())))
+                    .map(VolumeSnapshotCapability.StorageClassEntry::unavailableReason)
+                    .filter(Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining("；"));
+            return new VolumeSnapshotCapability(false, issue.isBlank() ? "没有与快照类匹配的存储类，请检查驱动" : issue,
+                    classes, entries);
+        }
         return new VolumeSnapshotCapability(true, null, classes, entries);
+    }
+
+    private static String snapshotProblem(StorageClassProvisionerDTO sc) {
+        return sc.getUnavailableReason() != null ? sc.getUnavailableReason() : sc.getSnapshotUnavailableReason();
+    }
+
+    static void requireRestoreTarget(List<StorageClassProvisionerDTO> rows, String name, VolumeSnapshotDTO snapshot,
+                                     VolumeSnapshotClassOptionsDTO options) {
+        var target = StorageClassService.requireClass(rows, name, "从快照恢复");
+        if (target == null) throw invalid("请选择与快照驱动匹配的存储类");
+        if (snapshotProblem(target) != null) throw invalid(snapshotProblem(target));
+        if (!options.isCrdInstalled()) throw invalid("集群未安装卷快照 CRD，无法从快照恢复");
+        var classes = options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
+        String driver = classes.stream()
+                .filter(c -> Objects.equals(c.getName(), snapshot.getVolumeSnapshotClassName()))
+                .map(VolumeSnapshotClassOptionDTO::getDriver).filter(Objects::nonNull)
+                .findFirst().orElseThrow(() -> invalid("无法确认快照来源驱动，请检查快照类是否存在"));
+        if (!driver.equals(target.getProvisioner())) {
+            throw invalid("存储类 " + target.getName() + " 的驱动是 " + target.getProvisioner()
+                    + "，快照来自驱动 " + driver + "，只能恢复到同一驱动的存储类。");
+        }
+    }
+
+    void requireVerification(String clusterId, String name, VolumeSnapshotDTO snapshot) {
+        requireRestoreTarget(storageClasses.provisioners(clusterId), name, snapshot, classClient.options(clusterId));
     }
 
     public List<VolumeSnapshotDTO> list(VolumeSnapshotDTO query) {
@@ -102,15 +138,15 @@ public class VolumeSnapshotService {
         if (scName == null || scName.isBlank()) {
             throw invalid(UNSUPPORTED + "（这个 PVC 没写存储类）。");
         }
-        String provisioner = storageClasses.provisioners(clusterId).stream()
+        var storageClass = storageClasses.provisioners(clusterId).stream()
                 .filter(sc -> scName.equals(sc.getName()))
-                .map(StorageClassProvisionerDTO::getProvisioner)
-                .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
-        if (provisioner == null) {
+        if (storageClass == null || storageClass.getProvisioner() == null) {
             throw invalid(UNSUPPORTED + "（存储类 " + scName + " 不存在或没有 provisioner）。");
         }
+        if (snapshotProblem(storageClass) != null) throw invalid(snapshotProblem(storageClass));
+        String provisioner = storageClass.getProvisioner();
         VolumeSnapshotClassOptionsDTO options = classClient.options(clusterId);
         if (!options.isCrdInstalled()) {
             throw invalid("集群没有安装卷快照 CRD，不能创建快照。");

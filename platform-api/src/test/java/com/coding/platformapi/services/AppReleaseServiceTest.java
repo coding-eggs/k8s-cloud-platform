@@ -106,7 +106,8 @@ class AppReleaseServiceTest {
         service = new AppReleaseService(apps, services, depRows, releases, executions, dependencies,
                 pipeline, executor, credentials, new AppExecutionLease("test-instance"), client, imageUpdates,
                 mock(PlatformTransactionManager.class),
-                new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags, mock(GatewayService.class)),
+                new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags, mock(GatewayService.class),
+                        mock(StorageClassService.class)),
                 ingressPorts, copyBindings, artifactLookup);
         app = new PlatformApplication();
         app.setId("app1");

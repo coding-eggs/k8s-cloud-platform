@@ -59,7 +59,6 @@ class ObjectStorageServiceTest {
         quotas = mock(PlatformObjectQuotaMapper.class);
         s3 = mock(K8sObjectStorageClient.class);
         components = mock(ClusterComponentService.class);
-        when(components.seaweedInstalled("c1")).thenReturn(true);
         clusters = mock(ClusterService.class);
         // 默认：集群没单独配地址 → 按组件安装位置推导（集群内 DNS）
         when(clusters.objectStorageUrl("c1")).thenReturn(null);
@@ -140,12 +139,13 @@ class ObjectStorageServiceTest {
 
     @Test
     void createBucketNeedsAClusterNotInstalledErrorIsActionable() {
-        when(components.seaweedInstalled("c1")).thenReturn(false);
+        when(components.seaweedUnavailableReason("c1")).thenReturn("当前集群未安装 SeaweedFS，请先安装该组件");
         when(buckets.countActiveByTenant("c1", "t_acme")).thenReturn(0);
 
         assertThatThrownBy(() -> service.createBucket(
                 new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, null), "admin"))
-                .hasMessageContaining("集群组件");
+                .hasMessageContaining("未安装 SeaweedFS");
+        org.mockito.Mockito.verifyNoInteractions(s3);
     }
 
     @Test
@@ -178,6 +178,21 @@ class ObjectStorageServiceTest {
                 "t_acme"))
                 .hasMessageContaining("无权");
         verify(s3, never()).listObjects(anyString(), anyString(), anyString(), any(), any(), any(), any());
+    }
+
+    @Test
+    void missingSeaweedBlocksPublishingButStillAllowsRevocation() {
+        var row = row("obk1", "t_acme", "t-aaaa-logs");
+        when(buckets.selectById("obk1")).thenReturn(row);
+        when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未安装");
+        assertThatThrownBy(() -> service.setAnonymousRead(
+                new com.coding.platformapi.models.ObjectStorageBucketAnonymous("obk1", null, true), null, "admin"))
+                .hasMessageContaining("SeaweedFS 未安装");
+        verify(s3, never()).setAnonymousRead("c1", "t-aaaa-logs", true);
+        row.setAnonymousRead(true);
+        service.setAnonymousRead(new com.coding.platformapi.models.ObjectStorageBucketAnonymous(
+                "obk1", null, false), null, "admin");
+        verify(s3).setAnonymousRead("c1", "t-aaaa-logs", false);
     }
 
     @Test

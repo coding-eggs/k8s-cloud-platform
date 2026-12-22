@@ -806,11 +806,11 @@ export interface VolumeSnapshotClassOption {
 /** POST /volumesnapshots/capability：门控 + 表单候选 */
 export interface VolumeSnapshotCapability {
   available: boolean
-  /** NO_CRD / NO_CLASS；可用时为 null */
-  reason?: 'NO_CRD' | 'NO_CLASS' | null
+  /** NO_CRD / NO_CLASS 或驱动不可用的具体原因 */
+  reason?: string | null
   classes: VolumeSnapshotClassOption[]
   /** 每个存储类按 provisioner == driver 匹配到的快照类；snapshotClasses 为空 = 不支持快照 */
-  storageClasses: { name: string; provisioner?: string | null; snapshotClasses: string[] }[]
+  storageClasses: { name: string; provisioner?: string | null; snapshotClasses: string[]; unavailableReason?: string | null }[]
 }
 
 /** VolumeSnapshotClass（平台只读，完整对象） */
@@ -842,6 +842,7 @@ export interface K8sVolumeSnapshotContent {
 /** StorageClass（集群级，只读：供工作负载编辑器下拉选择 storageClassName） */
 export interface K8sStorageClass {
   name: string
+  unavailableReason?: string | null
   provisioner?: string | null
   reclaimPolicy?: string | null
   allowVolumeExpansion?: boolean | null
@@ -1422,6 +1423,8 @@ export interface K8sComponentStatus {
   imageMirroring?: boolean
   /** GPU 组件上次使用的镜像来源 */
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
+  platformImageIssue?: string | null
+  featureBlocks?: Record<string, string> | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
   harborCurrent?: K8sHarborInstall | null
   /** Istio 组件当前的应用网关域名和 Secret 名，不回填 PEM。 */
@@ -2941,6 +2944,7 @@ export interface RegistryWarehouse {
   connectionCount: number
   projectCount: number
   health: 'OK' | 'ERROR'
+  componentIssue?: string | null
   message?: string | null
 }
 
@@ -3359,6 +3363,8 @@ export interface PipelineConnection {
   endpoint: string
   /** 租户镜像项目名（Harbor 自动凭据才有；手工凭据为 null） */
   project?: string | null
+  /** 仅平台托管仓库可能返回组件不可用原因。 */
+  componentIssue?: string | null
 }
 
 // ---------- S2.2.4 通知方式 ----------
@@ -3526,8 +3532,10 @@ export interface MiddlewareInstanceLive {
 export interface MiddlewareFormOptions {
   namespaces: string[]
   storageClasses: string[]
-  /** 本集群是否已装对象存储组件（Milvus 的「平台对象存储」选项要它） */
+  storageClassIssues?: Record<string, string>
   objectStorageAvailable: boolean
+  objectStorageIssue?: string | null
+  platformImageIssue?: string | null
 }
 
 /** 中间件实例四张图（一次请求返回，跨该实例全部 Pod 聚合） */

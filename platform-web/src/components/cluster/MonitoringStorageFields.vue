@@ -65,7 +65,9 @@ const rows = computed(() => props.fields.filter(f => f.type === 'node').flatMap(
           <td>
             <el-select v-model="values[row.storage.key]" clearable filterable :disabled="locked"
                        :aria-label="row.storage.label" :placeholder="locked ? '安装时的默认存储类' : defaultClass?.name || '集群默认'">
-              <el-option v-for="sc in classes" :key="sc.name" :label="sc.name" :value="sc.name" />
+              <el-option v-for="sc in classes" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
+                {{ sc.name }} {{ sc.unavailableReason }}
+              </el-option>
             </el-select>
           </td>
           <td><el-input v-model="values[row.size.key]" :aria-label="row.size.label" :disabled="locked" placeholder="如 50Gi" /></td>

@@ -3,6 +3,8 @@ package com.coding.k8score.operations.snapshot;
 import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.data.models.k8s.SnapshotPlan;
 import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.api.model.storage.StorageClass;
+import io.fabric8.kubernetes.api.model.storage.StorageClassBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.Watch;
@@ -175,7 +177,19 @@ class SnapshotAutomationOperationsTest {
         var claims=claims();
         doReturn(claim).when(claims).withName("data");
         when(claim.get()).thenReturn(new PersistentVolumeClaimBuilder().withNewMetadata().withUid("pvc").endMetadata()
+                .withNewSpec().withStorageClassName("external").endSpec()
                 .withNewStatus().withPhase("Bound").endStatus().build());
+        var storageClasses = admin.storage().v1().storageClasses();
+        Resource<StorageClass> storageClass = mock();
+        doReturn(storageClass).when(storageClasses).withName("external");
+        when(storageClass.get()).thenReturn(new StorageClassBuilder().withProvisioner("external.csi").build());
+        MixedOperation<GenericKubernetesResource,GenericKubernetesResourceList,Resource<GenericKubernetesResource>> snapshotClasses = mock();
+        when(admin.genericKubernetesResources(any(ResourceDefinitionContext.class))).thenReturn(snapshotClasses);
+        Resource<GenericKubernetesResource> snapshotClass = mock();
+        doReturn(snapshotClass).when(snapshotClasses).withName("fast");
+        var ready = new GenericKubernetesResource();
+        ready.setAdditionalProperty("driver", "external.csi");
+        when(snapshotClass.get()).thenReturn(ready);
         MixedOperation<GenericKubernetesResource,GenericKubernetesResourceList,Resource<GenericKubernetesResource>> snaps=
                 mock(MixedOperation.class,RETURNS_DEEP_STUBS);
         when(tenant.genericKubernetesResources(any(ResourceDefinitionContext.class))).thenReturn(snaps);
@@ -193,7 +207,7 @@ class SnapshotAutomationOperationsTest {
                 .addToLabels(SnapshotCreationReceipt.INTENT,SnapshotCreationReceipt.intent(r,"VolumeSnapshot","backup")).build());
         committed.setAdditionalProperty("spec",Map.of("source",Map.of("persistentVolumeClaimName","data"),"volumeSnapshotClassName","fast"));
         committed.setAdditionalProperty("status",Map.of("readyToUse",true));
-        when(named.get()).thenReturn(null,null,committed,committed);
+        when(named.get()).thenReturn(null,null,null,committed,committed);
         when(creation.create()).thenThrow(new KubernetesClientException("connection reset",503,null));
         when(named.watch(any(ListOptions.class),any())).thenAnswer(invocation -> {
             Watcher<GenericKubernetesResource> watcher=invocation.getArgument(1);
@@ -206,6 +220,10 @@ class SnapshotAutomationOperationsTest {
         assertThat(ops.snapshot(r,plan)).isEqualTo(SnapshotAutomationOperations.SnapshotProgress.WAITING);
         assertThat(r.getSnapshotCursor()).isEqualTo("42");
         verify(creation,never()).create();
+        ready.setAdditionalProperty("driver", "replaced.csi");
+        assertThatThrownBy(() -> ops.snapshot(r,plan)).hasMessageContaining("与快照驱动不匹配");
+        verify(creation,never()).create();
+        ready.setAdditionalProperty("driver", "external.csi");
         assertThatThrownBy(() -> ops.snapshot(r,plan)).hasMessageContaining("connection reset");
         assertThat(ops.snapshot(r,plan)).isEqualTo(SnapshotAutomationOperations.SnapshotProgress.READY);
         assertThat(r.getSnapshotUid()).isEqualTo("actual");

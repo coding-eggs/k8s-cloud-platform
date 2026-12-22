@@ -6,7 +6,7 @@ import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import type { K8sPvc, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 import { fmtDate } from '@/utils/format'
-import { defaultRestoreStorage, deletionPolicyText, snapshotState } from '@/utils/volumeSnapshot'
+import { defaultRestoreStorage, deletionPolicyText, snapshotState, snapshotGate, snapshotProblem, restoreProblem } from '@/utils/volumeSnapshot'
 
 const props = defineProps<{ scope: SnapshotScope; pvcs: K8sPvc[]; snapshots: K8sVolumeSnapshot[]; capability: VolumeSnapshotCapability }>()
 const emit = defineEmits<{ close: [] }>()
@@ -27,7 +27,7 @@ const readySnapshots = computed(() => props.snapshots.filter(s => snapshotState(
 const selected = computed(() => readySnapshots.value.find(s => s.name === verification.snapshotName))
 const verifyClasses = computed(() => {
   const driver = props.capability.classes.find(c => c.name === selected.value?.volumeSnapshotClassName)?.driver
-  return props.capability.storageClasses.filter(c => c.provisioner === driver)
+  return props.capability.storageClasses.filter(c => driver && c.provisioner === driver && !c.unavailableReason)
 })
 watch(selected, (s) => {
   const source = props.pvcs.find(p => p.name === s?.sourcePvcName)
@@ -73,13 +73,24 @@ async function perform(action: () => Promise<void>, message: string) {
   finally { saving.value = false }
 }
 function createPlan() {
+  if (!props.capability.available || !classNames.value.includes(plan.className)) return
   return perform(() => snapshotAutomation.plan(props.scope, { ...plan, channel: plan.channel || undefined }), '快照计划已创建')
 }
+function resumeIssue(row: SnapshotPlan): string {
+  if (!row.paused) return ''
+  const pvc = props.pvcs.find(p => p.name === row.pvcName)
+  if (!pvc) return snapshotGate(props.capability) || '未找到源 PVC 或无权读取'
+  const issue = snapshotProblem(props.capability, pvc)
+  if (issue) return issue
+  const source = props.capability.storageClasses.find(sc => sc.name === pvc.storageClassName)
+  return source?.snapshotClasses.includes(row.className) ? '' : '计划的快照类已不可用，请检查快照类'
+}
 function pause(row: SnapshotPlan) {
+  if (resumeIssue(row)) return
   return perform(() => snapshotAutomation.pause(props.scope, row.id, !row.paused), row.paused ? '计划已恢复' : '计划已暂停')
 }
 function verify() {
-  if (!selected.value || !verification.storageClassName) return
+  if (!selected.value || !verifyClasses.value.some(c => c.name === verification.storageClassName)) return
   return perform(() => snapshotAutomation.verify(props.scope, {
     snapshotName: verification.snapshotName, storageClassName: verification.storageClassName,
     accessMode: verification.accessMode, size: verification.sizeGi + 'Gi',
@@ -90,6 +101,7 @@ function verify() {
 <template>
   <el-drawer :model-value="true" title="定时快照与恢复验证" size="min(760px, 95vw)" @close="emit('close')">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    <el-alert v-if="!capability.available" :title="snapshotGate(capability)" type="warning" :closable="false" />
     <el-tabs v-model="tab">
       <el-tab-pane name="history" label="计划与运行记录">
         <el-button :loading="loading" @click="refresh">刷新</el-button>
@@ -101,7 +113,7 @@ function verify() {
           </el-table-column>
           <el-table-column label="下次执行" min-width="150"><template #default="{ row }">{{ row.paused ? '已暂停' : fmtDate(row.nextAt) }}</template></el-table-column>
           <el-table-column v-if="perm.has(apiCodes.volumeSnapshotPlan)" label="操作" width="75"><template #default="{ row }">
-            <el-button link :disabled="saving" @click="pause(row)">{{ row.paused ? '恢复' : '暂停' }}</el-button>
+            <el-button link :disabled="saving || !!resumeIssue(row)" :title="resumeIssue(row)" @click="pause(row)">{{ row.paused ? '恢复' : '暂停' }}</el-button>
           </template></el-table-column>
         </el-table>
         <h3>运行记录</h3>
@@ -115,9 +127,13 @@ function verify() {
           </template></el-table-column>
         </el-table>
       </el-tab-pane>
-      <el-tab-pane v-if="perm.has(apiCodes.volumeSnapshotPlan)" name="plan" label="新建计划">
+      <el-tab-pane v-if="perm.has(apiCodes.volumeSnapshotPlan)" name="plan" label="新建计划" :disabled="!capability.available">
         <el-form label-position="top" @submit.prevent="createPlan">
-          <el-form-item label="来源 PVC"><el-select v-model="plan.pvcName" filterable><el-option v-for="p in pvcs" :key="p.name" :value="p.name" :disabled="p.phase !== 'Bound'" /></el-select></el-form-item>
+          <el-form-item label="来源 PVC"><el-select v-model="plan.pvcName" filterable>
+            <el-option v-for="p in pvcs" :key="p.name" :value="p.name" :disabled="!!snapshotProblem(capability, p)">
+              {{ p.name }} {{ snapshotProblem(capability, p) }}
+            </el-option>
+          </el-select></el-form-item>
           <el-form-item label="快照类"><el-select v-model="plan.className"><el-option v-for="name in classNames" :key="name" :value="name" /></el-select></el-form-item>
           <p v-if="selectedClass">{{ deletionPolicyText(selectedClass.deletionPolicy) }}</p>
           <el-form-item label="每日执行时间"><el-time-picker v-model="plan.localTime" format="HH:mm" value-format="HH:mm" :clearable="false" /></el-form-item>
@@ -127,10 +143,14 @@ function verify() {
           <el-button native-type="submit" type="primary" :disabled="!plan.className || !plan.zoneId || !plan.localTime" :loading="saving">创建计划</el-button>
         </el-form>
       </el-tab-pane>
-      <el-tab-pane v-if="perm.has(apiCodes.volumeSnapshotVerify)" name="verify" label="验证恢复">
+      <el-tab-pane v-if="perm.has(apiCodes.volumeSnapshotVerify)" name="verify" label="验证恢复" :disabled="!capability.available">
         <p>验证任务从所选快照创建临时卷，只读挂载并读取目录，结果记入运行记录。</p>
         <el-form label-position="top" @submit.prevent="verify">
-          <el-form-item label="可用快照"><el-select v-model="verification.snapshotName" filterable><el-option v-for="s in readySnapshots" :key="s.name" :value="s.name" /></el-select></el-form-item>
+          <el-form-item label="可用快照"><el-select v-model="verification.snapshotName" filterable>
+            <el-option v-for="s in readySnapshots" :key="s.name" :value="s.name" :disabled="!!restoreProblem(capability, s)">
+              {{ s.name }} {{ restoreProblem(capability, s) }}
+            </el-option>
+          </el-select></el-form-item>
           <el-form-item label="存储类"><el-select v-model="verification.storageClassName"><el-option v-for="s in verifyClasses" :key="s.name" :value="s.name" /></el-select></el-form-item>
           <el-form-item label="临时卷容量（GiB）"><el-input-number v-model="verification.sizeGi" :min="Math.max(1, Math.ceil((selected?.restoreSize ?? 0) / 2**30))" :precision="0" /></el-form-item>
           <el-form-item label="访问模式"><el-select v-model="verification.accessMode"><el-option v-for="m in ['ReadWriteOnce','ReadOnlyMany','ReadWriteMany','ReadWriteOncePod']" :key="m" :value="m" /></el-select></el-form-item>

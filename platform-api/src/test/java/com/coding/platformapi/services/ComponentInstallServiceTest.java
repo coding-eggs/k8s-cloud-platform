@@ -68,6 +68,7 @@ class ComponentInstallServiceTest {
             mock(com.coding.platformapi.k8s.K8sClient.class);
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
     private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
+    private final StorageClassService storageClasses = mock(StorageClassService.class);
 
     @BeforeEach
     void insertReturnsAnId() {
@@ -93,7 +94,8 @@ class ComponentInstallServiceTest {
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
         var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
-                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners, org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class));
+                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners,
+                org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class), storageClasses);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "alertGatewayUrls",
                 "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,http://prev:8090/api/alert/webhook");
         return service;
@@ -1654,6 +1656,22 @@ class ComponentInstallServiceTest {
     }
 
     @Test
+    void seaweedRejectsUnavailableStorageBeforeSchedulingTheInstall() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        var catalog = mock(ComponentRecipeCatalog.class);
+        when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
+                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(), List.of(),
+                        false, false, false, false, null, false, null, true));
+        org.mockito.Mockito.doThrow(new IllegalStateException("NFS CSI 未安装"))
+                .when(storageClasses).requireProvisioning("c1", java.util.Set.of("custom"), "配置 SeaweedFS 存储");
+        var request = new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
+                null, null, null, new com.coding.platformapi.models.SeaweedInstallRequest(
+                        "custom", "2Gi", "50Gi", "20Gi", 1, 2, 1, false, null));
+        assertThatThrownBy(() -> service(catalog).apply(request, "admin")).hasMessageContaining("NFS CSI 未安装");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
     void theSeaweedfsFormIsTurnedIntoPvcAndReplicaValues() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
@@ -2670,7 +2688,21 @@ class ComponentInstallServiceTest {
         when(components.status("c1")).thenReturn(List.of());
         assertThatThrownBy(() -> service().apply(harborRequest(
                 new HarborInstallRequest("route", "harbor.example.com", 30002, 80)), "admin"))
-                .hasMessageContaining("route 模式需要先安装 istio");
+                .hasMessageContaining("route 模式").hasMessageContaining("Istio").hasMessageContaining("重新探测");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
+    void harborRouteRequiresThePlatformIngressEvenWhenIstiodIsHealthy() {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        var row = new ComponentStatusDTO();
+        row.setCode("istio");
+        row.setState(ClusterComponentService.HEALTHY);
+        row.setFeatureBlocks(Map.of("harbor-route", "缺少 external-gateway"));
+        when(components.status("c1")).thenReturn(List.of(row));
+        assertThatThrownBy(() -> service().apply(harborRequest(
+                new HarborInstallRequest("route", "harbor.example.com", 30002, 80)), "admin"))
+                .hasMessageContaining("external-gateway");
         verify(mapper, never()).insert(any());
     }
 

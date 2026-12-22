@@ -33,14 +33,12 @@ import java.util.List;
  *
  * <h2>mesh-status 的来源（S1.2 收口后）</h2>
  * 组件布尔 {@code hasIstio} / {@code istioAmbient} 从 {@link ClusterComponentService} 的组件清单派生
- * （组件 {@code istio}，<b>要求 {@code INSTALLED_HEALTHY}</b>）；{@code hasGatewayApi} 与
+ * （前者展示安装情况，后者要求 {@code INSTALLED_HEALTHY}）；{@code hasGatewayApi} 与
  * {@code gatewayApiVersions} 都来自 {@code k8s_cluster.capability} 列。
  * <p>Gateway API 已并入 {@code istio} 组件（2026-10-19）：安装契约里包含 Gateway API CRD
  * （release {@code platform-gateway-api}），但 Istio 的探测判据只认 istiod —— 多判据是 ANY-命中，
  * CRD 还在而 istiod 没了时会被误判成「已安装」。是否可用由 capability 的 group 版本回答。
- * <p>{@code istioAmbient} 跟着 {@code istio} 一起判定：ambient 数据面（cni/ztunnel）与 istiod 在同一个
- * 安装单元里（2026-10-18 合并为单个组件，不再单列 {@code istio-ambient}）。手工按 sidecar 模式装的
- * Istio 会显示为 ambient —— 平台自己装的永远是 ambient，这是有意的简化。
+ * <p>{@code istioAmbient} 还要确认 CNI 与 ztunnel 探测通过，不能只看 istiod。
  * <p>收口前这三条有两个来源（capability 列 + ztunnel 活探），与 CI / 网络 / HPA 四处各判一次。
  * 现在派生实现只有 {@link ClusterComponentService} 一份，本层只做投影。
  * <p><b>对外 shape 不变</b>：{@code MeshStatusDTO} 仍是四个字段，前端零改动；变的只是这四个字段在
@@ -62,6 +60,7 @@ public class MeshService {
     private final ComponentInstallService installService;
     /** Telemetry CR 的下发/查询走组件安装的 k8s-server 端点 */
     private final K8sComponentClient componentClient;
+    private final GatewayFeatureGuard gatewayGuard;
 
     // ==================== GatewayClass CRUD（平台管理面） ====================
 
@@ -78,10 +77,12 @@ public class MeshService {
     }
 
     public GatewayClassDTO createGatewayClass(GatewayClassDTO body) {
+        gatewayGuard.requireClass(body);
         return k8s.createGatewayClass(body);
     }
 
     public GatewayClassDTO updateGatewayClass(GatewayClassDTO body) {
+        gatewayGuard.requireClass(body);
         return k8s.updateGatewayClass(body);
     }
 
@@ -130,7 +131,9 @@ public class MeshService {
         dto.setHasIstio(installed(components, "istio")
                 || (unknown(components, "istio") && capabilityService.hasIstio(clusterId)));
         dto.setGatewayApiVersions(gatewayVersions);
-        dto.setIstioAmbient(installed(components, "istio"));
+        dto.setIstioAmbient(components.stream().anyMatch(s -> "istio".equals(s.getCode())
+                && ClusterComponentService.HEALTHY.equals(s.getState())
+                && (s.getFeatureBlocks() == null || !s.getFeatureBlocks().containsKey(ComponentFeatureGuard.AMBIENT_MESH))));
         return dto;
     }
 
@@ -196,7 +199,10 @@ public class MeshService {
     /** 开/关该 waypoint 的 Telemetry；采样率取 OTel 组件上次成功快照（缺省 10） */
     public boolean setWaypointTracing(WaypointTracingRequest req) {
         requireTracingTarget(req);
-        int sampling = installService.otelSamplingPercentage(req.getClusterId());
+        if (req.isEnabled()) {
+            gatewayGuard.requireTracing(req.getClusterId());
+        }
+        int sampling = req.isEnabled() ? installService.otelSamplingPercentage(req.getClusterId()) : 0;
         return componentClient.applyOtelTelemetry(req.getClusterId(), req.getNamespace(),
                 telemetryName(req.getGatewayName()), req.getGatewayName(), sampling, req.isEnabled());
     }

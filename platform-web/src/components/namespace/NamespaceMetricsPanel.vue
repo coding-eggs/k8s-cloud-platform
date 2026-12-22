@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 /** 命名空间指标面板：4 图（CPU/内存/网络/磁盘），每图独立时间范围。
  * 集群级、无租户；跨该命名空间全部 pod 聚合。刷新由父级「全局刷新」驱动（defineExpose.refresh）。 */
 import { onMounted, reactive, watch } from 'vue'
@@ -59,6 +60,7 @@ defineExpose({ refresh: fetchAll })
 
 <template>
   <section class="metrics-panel">
+    <MonitoringAvailability :cluster-id="clusterId" />
     <div class="mp-head">
       <h3 class="mp-title">监控指标</h3>
     </div>

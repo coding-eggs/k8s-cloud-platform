@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { serviceMonitorApi, serviceApi, serviceMonitorRelabelApi } from '@/api'
 import type { K8sService, K8sServiceMonitor, K8sServicePort, K8sSmEndpoint, K8sSmMatchExpression, K8sSmRelabeling } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LabelEditor from '@/components/workload/LabelEditor.vue'
@@ -16,6 +17,9 @@ const { state, ready, currentTenant, currentCluster, namespacesOfCluster, load }
 
 /** ?name= → 编辑回填；无 name → 创建 */
 const editing = ref<string | null>(route.query.name as string | null)
+
+const components = useClusterComponents(computed(() => editing.value ? null : state.clusterId))
+const createIssue = computed(() => editing.value ? '' : components.unavailableReason('servicemonitor'))
 
 const ctx3 = computed(() => ({
   tenantId: state.tenantId!,
@@ -437,7 +441,7 @@ function assembleEndpoint(e: EndpointRow): K8sSmEndpoint {
 }
 
 async function submit(): Promise<void> {
-  if (!ready.value || saving.value) return
+  if (!ready.value || saving.value || createIssue.value) return
   const name = form.name.trim()
   if (!name) { ElMessage.warning('请输入名称'); return }
   if (!RFC1123_RE.test(name)) { ElMessage.warning('名称需符合 RFC1123：小写字母/数字/-，且以字母或数字开头结尾'); return }
@@ -516,6 +520,11 @@ const contextDesc = computed(() => {
 
     <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后，再创建或编辑 ServiceMonitor。" />
 
+    <el-alert v-else-if="createIssue" :type="components.loading.value ? 'info' : 'warning'" :closable="false"
+              show-icon :title="createIssue">
+      <el-button v-if="!components.loading.value && components.canRead.value" link type="primary"
+                 @click="components.load()">重新探测</el-button>
+    </el-alert>
     <template v-else>
       <div v-if="formVisible" class="editor-body">
         <!-- 基础信息 -->

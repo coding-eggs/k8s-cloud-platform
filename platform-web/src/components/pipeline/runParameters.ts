@@ -13,6 +13,18 @@ export function javaOptions(node: PipelineCanvasNode) {
   }
 }
 
+/** 仅检查本次运行选中的推送节点。失效的仓库仍可保留在草稿和已屏蔽的节点中。 */
+export function imageRegistryIssue(active: PipelineCanvasNode[], connections: PipelineConnection[]): string {
+  for (const node of active) {
+    if (node.type !== 'image') continue
+    const target = connections.find(c => c.id === node.config?.registryConnectionId?.trim())
+    const name = node.name?.trim() || node.id
+    if (!target) return '镜像节点「' + name + '」未选择可用的仓库连接，请检查配置和授权'
+    if (target.componentIssue) return '镜像节点「' + name + '」的仓库「' + target.name + '」不可用，' + target.componentIssue
+  }
+  return ''
+}
+
 export function imageRepo(node: PipelineCanvasNode, connections: PipelineConnection[]) {
   const connection = connections.find(c => c.id === node.config.registryConnectionId)
   const repo = node.config.imageName?.trim()

@@ -2,6 +2,14 @@ import type { GpuOption } from '../api/namespaceGpu'
 
 type Spec = Pick<GpuOption, 'mode' | 'hard' | 'allocatable'>
 
+// 配额看节点上报的整卡总量，不以空闲量或 GPU Operator 的安装方式为准。
+export function gpuAllocationReason(row: Spec) {
+  if (row.mode !== 'DRA') return '此规格当前不可用，请检查设备和 DeviceClass 状态'
+  if (row.allocatable == null) return '无法确认可分配总量，请检查 GPU 设备上报后刷新'
+  if (row.allocatable <= 0) return '当前没有可分配的 GPU，请检查节点状态和 DRA 驱动'
+  return ''
+}
+
 export function canRequest(row?: Spec) {
   return row?.mode === 'DRA' && row.allocatable != null && row.allocatable > (row.hard ?? 0)
 }

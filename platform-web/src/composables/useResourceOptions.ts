@@ -2,7 +2,8 @@ import { configMapApi, namespaceApi, pvcApi, secretApi, storageClassApi } from '
 import { apiCodes } from '@/apiCodes'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
-import { createResourceOptions, storageClassNames } from './resourceOptionScope'
+import { createResourceOptions, storageClassOptions } from './resourceOptionScope'
+export { storageProblem } from './resourceOptionScope'
 
 const { state, ready } = useResourceContext()
 const perm = usePermission()
@@ -20,11 +21,11 @@ export const useResourceOptions = createResourceOptions(
       perm.has(apiCodes.configmapList) ? names(configMapApi.list(ctx)) : [],
       perm.has(apiCodes.secretList) ? secretApi.list(ctx).catch(() => []) : [],
       perm.has(apiCodes.pvcList) ? names(pvcApi.list(ctx)) : [],
-      storageClassNames(ctx, perm, storageClassApi).catch(() => []),
+      storageClassOptions(ctx, perm, storageClassApi),
       perm.has(apiCodes.allocationList) ? names(namespaceApi.list(ctx.clusterId)) : [],
     ])
     return {
-      configMaps, pvcs, storageClasses, namespaces,
+      configMaps, pvcs, ...storageClasses, namespaces,
       secrets: secs.filter(s => s.purpose === 'GENERAL').map(s => s.name),
       keySecrets: secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'DEPENDENCY').map(s => s.name),
       fileSecrets: secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'TLS').map(s => s.name),

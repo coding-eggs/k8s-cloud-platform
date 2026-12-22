@@ -10,7 +10,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MeshStatusBanner from '@/components/mesh/MeshStatusBanner.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
-import { useMeshStatus } from '@/composables/useMeshStatus'
+import { useGatewayAccess } from '@/composables/useGatewayAccess'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import { kindMeta, parseRouteKind, ROUTE_KINDS, type RouteCtx, type RouteKind, type RouteRow } from '@/utils/routeKinds'
@@ -31,7 +31,6 @@ const route = useRoute()
 const router = useRouter()
 const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
 const perm = usePermission()
-const mesh = useMeshStatus(computed(() => state.clusterId ?? null))
 
 const ctxParams = computed<RouteCtx>(() => ({
   tenantId: state.tenantId!,
@@ -51,8 +50,8 @@ const kindFilter = ref<'all' | RouteKind>(parseRouteKind(route.query.kind) ?? 'a
 const filtered = computed(() =>
   kindFilter.value === 'all' ? rows.value : rows.value.filter((r) => r._kind === kindFilter.value),
 )
-/** 创建门禁与旧 5 个列表页一致：集群得装了 Gateway API */
-const canCreate = computed(() => mesh.hasGatewayApi.value)
+/** 按组件、Gateway API 以及实际父资源控制创建与编辑。 */
+const { mesh, canCreate, routeReason } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctxParams })
 /** 创建下拉：有 create 能力位、且该 kind 当前可用 */
 const creatable = computed(() =>
   permitted.value.filter((k) => perm.has(k.createCode) && !unavailable.value.includes(k.key)),
@@ -72,12 +71,14 @@ const emptyDescription = computed(() => {
 
 async function refresh(): Promise<void> {
   if (!ready.value) return
+  const scope = ctxParams.value
   loading.value = true
   try {
     const targets = permitted.value.filter((k) => !unavailable.value.includes(k.key))
     const settled = await Promise.allSettled(
-      targets.map(async (k) => (await k.list(ctxParams.value)).map((r) => ({ ...(r as object), _kind: k.key }) as RouteRow)),
+      targets.map(async (k) => (await k.list(scope)).map((r) => ({ ...(r as object), _kind: k.key }) as RouteRow)),
     )
+    if (scope !== ctxParams.value) return
     const out: RouteRow[] = []
     settled.forEach((s, i) => {
       if (s.status === 'fulfilled') {
@@ -91,7 +92,7 @@ async function refresh(): Promise<void> {
     })
     rows.value = out
   } finally {
-    loading.value = false
+    if (scope === ctxParams.value) loading.value = false
   }
 }
 
@@ -101,14 +102,14 @@ async function refreshAll(): Promise<void> {
   await refresh()
 }
 
-watch([() => ready.value, () => state.clusterId, () => state.namespace], ([r]) => {
-  if (!r) return
-  void refresh()
+watch([ready, ctxParams], ([r]) => {
+  rows.value = []
+  if (r) void refresh()
 }, { immediate: true })
 
 /** 某个 CRD 装没装是**集群**属性，与命名空间无关：只有换集群（或用户点刷新）才重置「不可用」，
  *  否则每切一次命名空间就重发那几个注定失败的 list、重炸一串与用户操作无关的红条。 */
-watch(() => state.clusterId, () => { unavailable.value = [] })
+watch(() => state.clusterId, () => { unavailable.value = [] }, { flush: 'sync' })
 
 // ---------- 导航 ----------
 function goCreate(key: RouteKind): void { router.push({ name: 'route-editor', query: { kind: key } }) }
@@ -219,7 +220,7 @@ usePaletteAction({
       <el-button
         v-else-if="kindFilter !== 'all' && perm.has(kindMeta(kindFilter).createCode)"
         type="primary"
-        :disabled="!ready || !canCreate"
+        :disabled="!ready || !canCreate || unavailable.includes(kindFilter)"
         @click="goCreate(kindFilter)"
       >
         创建 {{ kindMeta(kindFilter).label }}
@@ -228,6 +229,7 @@ usePaletteAction({
 
     <MeshStatusBanner
       v-if="ready && state.clusterId"
+      :reason="mesh.routeReason.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"
@@ -293,7 +295,7 @@ usePaletteAction({
                   <el-dropdown-item @click="openDetail(row, 'info')">查看</el-dropdown-item>
                   <el-dropdown-item @click="openDetail(row, 'yaml')">YAML</el-dropdown-item>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row)" @click="goEdit(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item :disabled="isManaged(row) || !!routeReason(row.parentRefs)" @click="goEdit(row)">编辑</el-dropdown-item>
                   <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>

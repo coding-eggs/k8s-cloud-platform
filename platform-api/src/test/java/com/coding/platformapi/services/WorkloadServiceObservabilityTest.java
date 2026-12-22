@@ -21,7 +21,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -39,7 +41,31 @@ class WorkloadServiceObservabilityTest {
     private final K8sClient k8s = mock(K8sClient.class);
     private final ComponentFeatureGuard guard = mock(ComponentFeatureGuard.class);
     private final WorkloadService svc = new WorkloadService(k8s, mock(K8sWorkloadClient.class),
-            mock(WorkloadValidator.class), mock(GatewayService.class), guard);
+            mock(WorkloadValidator.class), mock(GatewayService.class), guard, mock(StorageClassService.class));
+
+    @Test
+    void switchingFromFileToAppLogsRequiresTheNewAgentBeforeWriting() {
+        WorkloadDTO existing = workload();
+        existing.getPodTemplate().getAnnotations().put("sidecar.opentelemetry.io/inject", "monitor/platform-otel-sidecar");
+        when(k8s.get(any(WorkloadDTO.class))).thenReturn(existing);
+        doThrow(new IllegalStateException("OTel 不可用")).when(guard)
+                .require("c1", "otel-collection", "开启链路追踪或应用日志探针");
+        assertThatThrownBy(() -> svc.observability(request("java", false, true, "movie")))
+                .hasMessageContaining("OTel 不可用");
+        verify(k8s, never()).update(any(WorkloadDTO.class));
+    }
+
+    @Test
+    void directTemplateUpdateCannotHideANewSidecarBehindExistingAgentLogs() {
+        WorkloadDTO existing = workload();
+        existing.getPodTemplate().getAnnotations().put(INJECT_JAVA, "platform-instrumentation-logs");
+        WorkloadDTO next = workload();
+        next.getPodTemplate().getAnnotations().put("sidecar.opentelemetry.io/inject", "monitor/platform-otel-sidecar");
+        when(k8s.get(any(WorkloadDTO.class))).thenReturn(existing);
+        doThrow(new IllegalStateException("未启用应用日志")).when(guard).require("c1", "otel-logs", "开启日志采集");
+        assertThatThrownBy(() -> svc.update(next)).hasMessageContaining("未启用应用日志");
+        verify(k8s, never()).update(any(WorkloadDTO.class));
+    }
 
     @Test
     void tracingAndLogsSelectTheAllInstrumentationAndSetTheServiceName() {

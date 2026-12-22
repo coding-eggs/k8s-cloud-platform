@@ -26,6 +26,7 @@ import type {
   PipelineSourceRef,
 } from '@/types'
 import { usePipelineNodeTypes } from '@/composables/usePipelineNodeTypes'
+import { usePipelineCapability } from '@/composables/usePipelineCapability'
 import PipelineNodeVue from './PipelineNodeVue.vue'
 import PipelineDeployTarget from './PipelineDeployTarget.vue'
 import PipelineRevisionSelect from './PipelineRevisionSelect.vue'
@@ -33,7 +34,7 @@ import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
 import {
   buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagError, imageTagLabels, imageTagPreview,
-  javaOptions, previousParameters, profileError, runSummary,
+  imageRegistryIssue, javaOptions, previousParameters, profileError, runSummary,
 } from './runParameters'
 import { useRunPreview } from './useRunPreview'
 
@@ -52,6 +53,7 @@ const emit = defineEmits<{
   (e: 'started'): void
 }>()
 const perm = usePermission()
+const gate = usePipelineCapability(computed(() => props.clusterId), undefined, computed(() => props.tenantId))
 const canDeploy = computed(() => perm.has(apiCodes.applicationWrite))
 const draft = ref(emptyParameters())
 
@@ -300,18 +302,30 @@ watch(images, nodes => {
   }
 })
 
-let fetchingConnections = false
-watch(() => !!deploy.value, async enabled => {
-  if (!enabled || fetchingConnections || connections.value.length) return
-  fetchingConnections = true
-  try {
-    connections.value = await pipelineApi.registryConnections()
-  } catch {
-    // 拦截器已提示
-  } finally {
-    fetchingConnections = false
-  }
+const fetchingConnections = ref(false)
+const connectionError = ref('')
+const registryIssue = computed(() => {
+  if (!images.value.length) return ''
+  if (fetchingConnections.value) return '正在检查镜像仓库连接…'
+  return connectionError.value || imageRegistryIssue(images.value, connections.value)
 })
+let connectionRequest = 0
+async function loadConnections() {
+  const current = ++connectionRequest
+  connections.value = []
+  connectionError.value = ''
+  fetchingConnections.value = props.modelValue && images.value.length > 0
+  if (!fetchingConnections.value) return
+  try {
+    const next = await pipelineApi.registryConnections()
+    if (current === connectionRequest) connections.value = next ?? []
+  } catch {
+    if (current === connectionRequest) connectionError.value = '无法读取镜像仓库连接，请重新探测'
+  } finally {
+    if (current === connectionRequest) fetchingConnections.value = false
+  }
+}
+watch([() => props.modelValue && !!images.value.length, () => props.tenantId], loadConnections, { immediate: true })
 
 async function reuseLast() {
   reusing.value = true
@@ -339,7 +353,9 @@ async function reuseLast() {
 }
 
 const blocked = computed(() => {
+  if (gate.available.value !== true) return gate.reason.value || '无法确认流水线运行条件'
   if (!props.pipelineId || !runnableCount.value) return '请选择要运行的节点'
+  if (registryIssue.value) return registryIssue.value
   if (tagError.value) return '请检查共用镜像 Tag'
   if (javaError.value) return '请检查 Java 构建参数'
   if (deploy.value && (!canDeploy.value || !validTarget.value || !parameters.value.autoDeploy)) return '请选择应用、服务和对应的镜像节点'
@@ -361,6 +377,8 @@ async function confirm() {
     emit('started')
   } catch {
     // 拦截器已提示，保留本次填写的参数。
+    void gate.load()
+    void loadConnections()
   } finally {
     submitting.value = false
   }
@@ -537,6 +555,8 @@ async function confirm() {
           </template>
         </div>
         <div class="run-actions">
+          <el-button v-if="gate.available.value !== true" :loading="gate.loading.value" @click="gate.load()">重新探测</el-button>
+          <el-button v-else-if="registryIssue" :loading="fetchingConnections" @click="loadConnections">重新探测仓库</el-button>
           <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
           <el-button type="primary" :icon="CaretRight" :disabled="Boolean(blocked) || reusing" :loading="submitting" @click="confirm">
             {{ deploy ? '运行并自动部署' : '触发运行' }}

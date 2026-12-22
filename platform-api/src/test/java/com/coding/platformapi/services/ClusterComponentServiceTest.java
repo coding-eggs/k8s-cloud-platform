@@ -447,6 +447,33 @@ class ClusterComponentServiceTest {
     }
 
     @Test
+    void gateReasonsDistinguishMissingUnhealthyAndIncompleteProbes() {
+        String feature = "hpa-resource-metrics";
+        assertThat(svc(List.of()).flags("c1").get(feature).reason()).contains("未安装", "metrics-server");
+        assertThat(svc(List.of(probe("kube-system", true, 0, 1, "v1"))).flags("c1").get(feature).reason())
+                .contains("运行异常", "检查");
+        assertThat(svc(List.of(probe("kube-system", true, null, null, "v1"))).flags("c1").get(feature).reason())
+                .contains("重新探测");
+        assertThat(svcThrowing(new IllegalStateException("timeout")).flags("c1").get(feature).reason())
+                .contains("重新探测").doesNotContain("未安装");
+    }
+
+    @Test
+    void anOperatorAloneDoesNotProvideAmbientOrAnOtelCollector() {
+        var results = aligned(List.of(probe("istio-system", true, 1, 1, "v1"),
+                probe("opentelemetry-operator-system", true, 1, 1, "v1")));
+        results.stream().filter(r -> "ztunnel".equals(r.getName())
+                || "platform-otel-gateway-collector".equals(r.getName())).forEach(r -> r.setFound(false));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(results);
+        var flags = svcWith(client, DEFAULT_GROUPS).flags("c1");
+        assertThat(flags.get("service-mesh").available()).isTrue();
+        assertThat(flags.get("ambient-mesh").reason()).contains("ztunnel");
+        assertThat(flags.get("otel-collection").reason()).contains("Collector");
+        assertThat(flags.get("otel-logs").available()).isFalse();
+    }
+
+    @Test
     void theOtelLogsFlagRequiresLogsEnabledInTheLastSuccessfulInstall() {
         // 只装 operator 不开「应用日志」→ gateway 没有 logs 管道；工作负载页要据此禁掉日志开关
         PlatformComponentOperationMapper ops = operationMapper();
@@ -1155,6 +1182,12 @@ class ClusterComponentServiceTest {
                         : "在平台已知的位置（" + p.namespace() + "）没有找到");
                 out.add(miss);
             }
+        }
+        for (var feature : ClusterComponentService.FEATURE_PROBES) {
+            var item = probe(feature.target().namespace(), true, 1, 1, null);
+            item.setKind(feature.target().kind());
+            item.setName(feature.target().name());
+            out.add(item);
         }
         return out;
     }

@@ -186,7 +186,7 @@ public final class AppSettings {
         out.removeAll(required(before));
         String wp = waypoint(after);
         String old = waypoint(before);
-        if (wp != null && old != null && !wp.equals(old)) {
+        if (wp != null && !wp.equals(old)) {
             out.add(AppServiceFeatures.AMBIENT_MESH);
         }
         return out;

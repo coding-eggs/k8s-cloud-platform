@@ -243,29 +243,35 @@ const targetOptions = computed<TargetOption[]>(() => {
   return opts
 })
 
+let optionRequest = 0
 async function loadOptions(): Promise<void> {
+  const request = ++optionRequest
   if (!ready.value) return
   optsLoading.value = true
   try {
     const [ws, hs] = await Promise.all([workloadApi.list(ctx3.value), hpaApi.list(ctx3.value)])
+    if (request !== optionRequest) return
     workloadOptions.value = ws.filter((w) => w.kind === 'deployment' || w.kind === 'statefulset')
     boundKeys.value = new Set(hs.map((h) => canonicalKey(h.scaleTargetRef?.kind, h.scaleTargetRef?.name)))
   } catch {
     /* 拦截器已提示 */
   } finally {
-    optsLoading.value = false
+    if (request === optionRequest) optsLoading.value = false
   }
 }
 
 // ---------- 编辑回填 ----------
 const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
 
+let detailRequest = 0
 async function loadDetail(): Promise<void> {
+  const request = ++detailRequest
   if (!editing.value || !ready.value) return
   detailState.value = 'loading'
   try {
     // 列表行深度不足（不含完整 metrics/behavior）→ 必须走 get
     const d = await hpaApi.get(editing.value, ctx3.value)
+    if (request !== detailRequest) return
     form.name = d.name
     ownKey.value = canonicalKey(d.scaleTargetRef?.kind, d.scaleTargetRef?.name)
     ownKind.value = d.scaleTargetRef?.kind ?? ''
@@ -274,13 +280,13 @@ async function loadDetail(): Promise<void> {
     form.minReplicas = d.minReplicas ?? null
     form.maxReplicas = d.maxReplicas ?? null
     form.metrics = (d.metrics ?? []).map(k8sToRow)
-    originalGroups.value = new Set(form.metrics.map((m) => TYPE_GROUP[m.type as MetricType]).filter(Boolean))
     if (form.metrics.length === 0) form.metrics = [newMetricRow()]
+    originalGroups.value = new Set(form.metrics.map((m) => TYPE_GROUP[m.type as MetricType]).filter(Boolean))
     form.scaleUp = k8sRuleToForm(d.behavior?.scaleUp)
     form.scaleDown = k8sRuleToForm(d.behavior?.scaleDown)
     detailState.value = 'loaded'
   } catch {
-    detailState.value = 'error'
+    if (request === detailRequest) detailState.value = 'error'
   }
 }
 
@@ -303,18 +309,21 @@ onMounted(() => {
   initForm()
   if (ready.value) { void loadOptions(); if (editing.value) void loadDetail() }
 })
-// 上下文晚于挂载才选齐时补拉（选项 + 自身占用键随之刷新）
-watch(ready, (r) => {
-  if (!r) return
-  void loadOptions()
-  if (editing.value && detailState.value === 'idle') void loadDetail()
-})
-// 新建态换集群/命名空间 → 目标与已绑定集失效，清空重选（编辑态目标恒等于自身，不受影响）
-// 终审 Important#1：ready 全程为 true 的批量切换不会触发 watch(ready) → 此处必须重拉选项，
-// 否则下拉/已绑定集停留在旧命名空间，提交会造出指向错误 ns 的 HPA
-watch([() => state.clusterId, () => state.namespace], () => {
-  if (!editing.value) { form.targetKey = ''; ownKey.value = '' }
-  if (ready.value) void loadOptions()
+// 切换上下文后，原对象已在用的指标来源不能作为新对象的豁免依据。
+watch([ready, () => state.tenantId, () => state.clusterId, () => state.namespace], () => {
+  ++optionRequest
+  ++detailRequest
+  optsLoading.value = false
+  detailState.value = 'idle'
+  originalGroups.value = new Set()
+  workloadOptions.value = []
+  boundKeys.value = new Set()
+  form.targetKey = ''
+  ownKey.value = ''
+  if (ready.value) {
+    void loadOptions()
+    if (editing.value) void loadDetail()
+  }
 })
 
 const formVisible = computed(() => !editing.value || detailState.value === 'loaded')
@@ -340,6 +349,11 @@ const typeHint = (t: MetricType) => {
   return TYPE_HINT[TYPE_GROUP[t]]
 }
 
+const metricProblem = computed(() => {
+  const unavailable = form.metrics.find(m => !typeAvailable(m.type))
+  return unavailable ? typeHint(unavailable.type) : ''
+})
+
 const METRIC_TYPE_DESC: Record<MetricType, string> = {
   Resource: 'Resource=按 Pod 整体资源（cpu/memory）利用率',
   ContainerResource: 'ContainerResource=按指定容器的资源',
@@ -353,6 +367,7 @@ const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 const saving = ref(false)
 
 async function submit(): Promise<void> {
+  if (metricProblem.value) { ElMessage.warning(metricProblem.value); return }
   if (!ready.value || saving.value) return
   const name = form.name.trim()
   if (!name) { ElMessage.warning('请输入名称'); return }
@@ -485,6 +500,7 @@ const contextDesc = computed(() => {
             class="cap-tip"
             title="集群 API 能力尚未探测，按不可用处理（自定义/外部指标不可选）；可点列表页「刷新能力」。"
           />
+          <el-alert v-if="metricProblem" :title="metricProblem" type="warning" :closable="false" show-icon />
           <div v-for="(m, idx) in form.metrics" :key="idx" class="metric-block">
             <div class="metric-head">
               <span class="metric-idx">指标 #{{ idx + 1 }}</span>
@@ -616,7 +632,7 @@ const contextDesc = computed(() => {
 
         <div class="form-actions">
           <el-button @click="goBack">取消 / 返回</el-button>
-          <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!!metricProblem" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
         </div>
       </div>
 

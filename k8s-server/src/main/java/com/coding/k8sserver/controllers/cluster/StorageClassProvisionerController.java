@@ -77,6 +77,9 @@ public class StorageClassProvisionerController implements AccessBoundaryAware {
                     StorageClassProvisionerDTO view = new StorageClassProvisionerDTO();
                     view.setName(sc.getName());
                     view.setProvisioner(sc.getProvisioner());
+                    view.setIsDefault(sc.getIsDefault());
+                    view.setUnavailableReason(sc.getUnavailableReason());
+                    view.setSnapshotUnavailableReason(sc.getSnapshotUnavailableReason());
                     view.setAllowVolumeExpansion(sc.getAllowVolumeExpansion());
                     view.setExpansion(sc.getExpansion());
                     return view;

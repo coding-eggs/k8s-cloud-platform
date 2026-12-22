@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { prometheusRuleApi, notificationChannelApi, notificationUserApi } from '@/api'
 import type { K8sPrometheusRule, K8sPrometheusRuleGroup, K8sPrometheusRuleRule, NotificationChannelOption } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import FieldHelper from '@/components/FieldHelper.vue'
@@ -16,6 +17,9 @@ const { state, ready, load } = useResourceContext()
 
 /** ?name= → 编辑回填；无 name → 创建 */
 const editing = ref<string | null>((route.query.name as string | null) ?? null)
+
+const components = useClusterComponents(computed(() => editing.value ? null : state.clusterId))
+const createIssue = computed(() => editing.value ? '' : components.unavailableReason('servicemonitor'))
 
 const ctx3 = computed(() => ({
   tenantId: state.tenantId!,
@@ -300,7 +304,7 @@ function toGroupDto(g: GroupRow): K8sPrometheusRuleGroup {
 }
 
 async function submit(): Promise<void> {
-  if (!ready.value || saving.value) return
+  if (!ready.value || saving.value || createIssue.value) return
   const err = validate()
   if (err) {
     ElMessage.warning(err)
@@ -350,6 +354,11 @@ function goBack(): void {
       description="请在顶栏依次选择租户、集群、命名空间后，再创建或编辑 PrometheusRule。"
     />
 
+    <el-alert v-else-if="createIssue" :type="components.loading.value ? 'info' : 'warning'" :closable="false"
+              show-icon :title="createIssue">
+      <el-button v-if="!components.loading.value && components.canRead.value" link type="primary"
+                 @click="components.load()">重新探测</el-button>
+    </el-alert>
     <template v-else>
       <div v-if="formVisible" class="editor-body">
         <!-- 基础信息 -->

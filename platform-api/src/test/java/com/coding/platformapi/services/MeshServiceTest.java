@@ -34,7 +34,7 @@ class MeshServiceTest {
     private final MeshService svc =
             new MeshService(mock(com.coding.platformapi.k8s.K8sMeshClient.class), componentService, capabilityService,
                     mock(ComponentInstallService.class),
-                    mock(com.coding.platformapi.k8s.K8sComponentClient.class));
+                    mock(com.coding.platformapi.k8s.K8sComponentClient.class), mock(GatewayFeatureGuard.class));
 
     @Test
     void meshStatus_derives_from_the_component_states() {
@@ -64,6 +64,18 @@ class MeshServiceTest {
         assertThat(dto.isIstioAmbient()).isFalse();
         assertThat(dto.isHasIstio()).isTrue();
         assertThat(dto.isHasGatewayApi()).isTrue();
+    }
+
+    @Test
+    void missingDataPlaneBlocksAmbientEvenWhenIstiodIsHealthy() {
+        stubCapability(null);
+        var istio = status("istio", ClusterComponentService.HEALTHY);
+        istio.setFeatureBlocks(java.util.Map.of("ambient-mesh", "缺少 ztunnel"));
+        when(componentService.status("c1")).thenReturn(List.of(istio));
+
+        MeshStatusDTO dto = svc.meshStatus("c1");
+        assertThat(dto.isHasIstio()).isTrue();
+        assertThat(dto.isIstioAmbient()).isFalse();
     }
 
     @Test
@@ -139,6 +151,14 @@ class MeshServiceTest {
         assertThat(dto.isHasGatewayApi()).isTrue();
         assertThat(dto.isHasIstio()).isFalse();
         assertThat(dto.isIstioAmbient()).isFalse();
+    }
+
+    @Test
+    void unhealthyIstioDoesNotAllowAmbient() {
+        when(componentService.status("c1")).thenReturn(List.of(status("istio", ClusterComponentService.UNHEALTHY)));
+        var status = svc.meshStatus("c1");
+        assertThat(status.isHasIstio()).isTrue();
+        assertThat(status.isIstioAmbient()).isFalse();
     }
 
     private static ComponentStatusDTO status(String code, String state) {

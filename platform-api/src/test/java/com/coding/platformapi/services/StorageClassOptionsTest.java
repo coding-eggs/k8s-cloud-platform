@@ -7,9 +7,13 @@ import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.k8s.K8sStorageClassClient;
+import com.coding.platformapi.models.ComponentFlagDTO;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
+import com.coding.platformapi.k8s.VolumeSnapshotClassClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,8 +24,68 @@ class StorageClassOptionsTest {
     private final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
     private final K8sPipelineClient projected = mock(K8sPipelineClient.class);
     private final K8sClient full = mock(K8sClient.class);
+    private final ClusterComponentService components = mock(ClusterComponentService.class);
     private final StorageClassService storage = new StorageClassService(full, projected, mock(K8sStorageClassClient.class),
-            auth, tenants);
+            auth, tenants, components);
+
+    private StorageClassProvisionerDTO sc(String name, String driver, boolean isDefault) {
+        var sc = new StorageClassProvisionerDTO();
+        sc.setName(name);
+        sc.setProvisioner(driver);
+        sc.setIsDefault(isDefault);
+        return sc;
+    }
+
+    @Test
+    void blocksUnavailableDriverUnderAnyClassNameIncludingDefaultButLeavesOtherCsiUsable() {
+        var stale = sc("fast","driver.longhorn.io",true);
+        var other = sc("longhorn","ebs.csi.aws.com",false);
+        when(projected.storageClassProvisioners("c")).thenReturn(List.of(stale,other));
+        when(components.flags("c")).thenReturn(Map.of("longhorn-storage",
+                new ComponentFlagDTO(false,"Longhorn 未安装",List.of("Longhorn"))));
+        var service = new PvcService(full,storage,mock(VolumeSnapshotClassClient.class));
+        var claim = new PersistentVolumeClaimDTO(); claim.setClusterId("c");
+        assertThatThrownBy(() -> service.create(claim)).hasMessageContaining("Longhorn 未安装");
+        claim.setStorageClassName("fast");
+        assertThatThrownBy(() -> service.create(claim)).hasMessageContaining("Longhorn 未安装");
+        verify(full,never()).create(any());
+        claim.setStorageClassName("longhorn");
+        service.create(claim);
+        verify(full).create(claim);
+    }
+
+    @Test
+    void failedProbeDisablesOnlyManagedDriversAndSkipsStaticVolumes() {
+        var nfs = sc("cloud","nfs.csi.k8s.io",false);
+        when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs));
+        when(components.flags("c")).thenThrow(new IllegalStateException("offline"));
+        assertThatThrownBy(() -> storage.requireAvailable("c","cloud","创建")).hasMessageContaining("重新探测");
+        storage.requireAvailable("c",null,"创建");
+        assertThatThrownBy(() -> storage.requireAvailable("c","removed","创建")).hasMessageContaining("未找到存储类");
+    }
+
+    @Test
+    void componentStorageRejectsMissingDefaultOrStaticProvisionerButAllowsExternalProviders() {
+        var local = sc("static", "kubernetes.io/no-provisioner", false);
+        var dynamic = sc("cloud", "external.csi", false);
+        when(projected.storageClassProvisioners("c")).thenReturn(List.of(local, dynamic));
+        assertThatThrownBy(() -> storage.requireProvisioning("c", java.util.Set.of(""), "安装")).hasMessageContaining("没有默认");
+        assertThatThrownBy(() -> storage.requireProvisioning("c", java.util.Set.of("static"), "安装")).hasMessageContaining("不支持动态供给");
+        dynamic.setIsDefault(true);
+        storage.requireProvisioning("c", java.util.Set.of("", "cloud"), "安装");
+        verifyNoInteractions(components);
+    }
+
+    @Test
+    void unavailableSnapshotControllerDoesNotBlockProvisioning() {
+        var nfs = sc("cloud","nfs.csi.k8s.io",false);
+        nfs.setSnapshotUnavailableReason("快照控制器未就绪");
+        when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs));
+        when(components.flags("c")).thenReturn(Map.of("volume-snapshot",new ComponentFlagDTO(true,null,List.of())));
+        storage.requireAvailable("c","cloud","创建");
+        nfs.setUnavailableReason("驱动未注册");
+        assertThatThrownBy(() -> storage.requireAvailable("c","cloud","创建")).hasMessageContaining("驱动未注册");
+    }
 
     @Test
     void tenantAndPlatformDelegateCanSelectStorageByNameOnly() {

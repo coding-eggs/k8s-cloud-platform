@@ -152,6 +152,8 @@ const canvas = computed<PipelineCanvas | null>(
 // ---- 重试：计划由服务端算，前端只读 ----
 
 const plan = ref<PipelineRetryPlan | null>(null)
+const planStatus = ref('')
+let planGeneration = 0
 const maskedSet = computed(() => new Set(parseIds(run.value?.maskedNodesJson)))
 const reusedSet = computed(() => new Set(parseIds(run.value?.reusedNodesJson)))
 /** 父运行的**名字**：血缘链接要它（run_get 只给了 parentRunId） */
@@ -169,15 +171,21 @@ function parseIds(json: string | null | undefined): string[] {
 
 /** 重试计划：按钮能不能点、点了会跑哪些，全听服务端的 */
 async function loadPlan(): Promise<void> {
+  const current = ++planGeneration
+  plan.value = null
+  planStatus.value = ''
   const r = run.value
   if (!r || !canRun.value || r.status === 'RUNNING' || r.status === 'SUCCEEDED') {
-    plan.value = null
     return
   }
+  planStatus.value = '正在检查 Tekton 和重试工作区…'
   try {
-    plan.value = await pipelineApi.retryPlan(r.runName, effectiveTenantId.value)
+    const next = await pipelineApi.retryPlan(r.runName, effectiveTenantId.value)
+    if (current !== planGeneration || runName.value !== r.runName) return
+    plan.value = next
+    planStatus.value = next?.retryable ? '' : next?.reason || '无法确认重试条件，请重新探测'
   } catch {
-    plan.value = null
+    if (current === planGeneration) planStatus.value = '重试条件探测失败，请重新探测'
   }
 }
 
@@ -203,7 +211,7 @@ async function loadParentRunName(): Promise<void> {
 async function retryNode(nodeId: string): Promise<void> {
   const r = run.value
   const p = plan.value
-  if (!r || !p) return
+  if (!r || !p?.retryable || !p.retryableNodes.includes(nodeId)) return
   const nodes = canvas.value?.nodes ?? []
   const labelOf = (id: string) => {
     const n = nodes.find((x) => x.id === id)
@@ -221,11 +229,12 @@ async function retryNode(nodeId: string): Promise<void> {
     { type: 'warning', confirmButtonText: '继续', cancelButtonText: '算了' },
   )
   try {
+    if (plan.value !== p || runName.value !== r.runName) return
     const newRunName = await pipelineApi.retryRun(r.runName, nodeId, effectiveTenantId.value)
     ElMessage.success(`已触发重试：${newRunName}`)
     await router.push({ path: '/pipelines/run', query: { name: newRunName, id: r.pipelineId } })
   } catch {
-    /* 拦截器已提示 */
+    void loadPlan()
   }
 }
 
@@ -555,13 +564,15 @@ function tagType(s: string): string {
 
 async function load(): Promise<void> {
   if (!runName.value) return
+  const requested = runName.value
   loading.value = true
   try {
-    run.value = await pipelineApi.runGet(runName.value)
+    const next = await pipelineApi.runGet(requested)
+    if (requested === runName.value) run.value = next
   } catch {
-    run.value = null
+    if (requested === runName.value) run.value = null
   } finally {
-    loading.value = false
+    if (requested === runName.value) loading.value = false
   }
 }
 
@@ -589,6 +600,9 @@ async function init(): Promise<void> {
  */
 watch(runName, async () => {
   stopPolling()
+  planGeneration++
+  planStatus.value = ''
+  plan.value = null
   run.value = null
   logs.value = ''
   logNodeId.value = ''
@@ -596,7 +610,6 @@ watch(runName, async () => {
   logLive.value = false
   liveSteps.value = []
   runYamlText.value = ''
-  plan.value = null
   parentRunName.value = ''
   await init()
 })
@@ -888,8 +901,9 @@ function jumpToLogBottom(): void {
            真正的报错是后端从**失败那个节点**的 TaskRun 上带下来的原话 -->
       <el-alert v-if="failed && run.reason" type="error" :closable="false" show-icon :title="run.reason" />
       <!-- 整条运行不能重试时把原因说出来（成功的运行、老运行没有工作区、还在跑） -->
-      <el-alert v-if="plan && !plan.retryable && plan.reason" type="info" :closable="false"
-                show-icon :title="plan.reason" />
+      <el-alert v-if="planStatus" type="info" :closable="false" show-icon :title="planStatus">
+        <el-button link type="primary" @click="loadPlan">重新探测</el-button>
+      </el-alert>
 
       <div v-if="isRunning" class="dim">
         正在跑 —— 每 2 秒自动刷新节点状态；点开某个节点后，它的日志会自己往下接，不用重新点。

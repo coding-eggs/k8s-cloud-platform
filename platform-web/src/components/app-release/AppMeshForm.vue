@@ -55,8 +55,8 @@ const waypoint = computed<string>({
   set: (v) => emit('update:modelValue', { mode: 'l7', ...(v ? { waypoint: v } : {}) }),
 })
 
-/** ambient 不可用时，只有原本就是该模式的才保留可选 */
-const l4Locked = computed(() => !props.meshAvailable && props.original?.mode !== 'l4')
+/** 已有 L7 降为 L4 仅移除 waypoint，不会开启新功能。 */
+const l4Locked = computed(() => !props.meshAvailable && props.original?.mode !== 'l4' && props.original?.mode !== 'l7')
 const canaryLocked = computed(() => (props.canaryKeys?.length ?? 0) > 0)
 const wasL7 = computed(() => props.original?.mode === 'l7')
 const l7Locked = computed(() => (!props.meshAvailable && !wasL7.value) || (canaryLocked.value && !wasL7.value))
@@ -113,10 +113,10 @@ const MODE_TIP: Record<string, string> = {
       </el-radio-group>
       <div class="form-tip">{{ MODE_TIP[mode] ?? '' }} <AppMeshGuide /></div>
       <div v-if="canaryLocked" class="form-tip warn">有服务在灰度中（{{ canaryKeys?.join('、') }}），{{ wasL7 ? '网格设置' : 'L7' }}暂不能改：先全量或回退。</div>
-      <div v-if="!meshAvailable && (l4Locked || l7Locked)" class="form-tip warn">ambient 网格不可用（{{ meshReason || '依赖的集群组件未安装或未就绪' }}）：只能选跟随或不加入。</div>
+      <div v-if="!meshAvailable" class="form-tip warn">{{ meshReason || '依赖的集群组件未安装或未就绪' }}。无法新加入网格、绑定或更换 waypoint。</div>
     </el-form-item>
     <el-form-item v-if="mode === 'l7'" label="Waypoint" required>
-      <el-select v-model="waypoint" style="width: 320px" placeholder="选择 waypoint">
+      <el-select v-model="waypoint" :disabled="!meshAvailable" style="width: 320px" placeholder="选择 waypoint">
         <el-option v-for="r in waypointUsable" :key="r.name" :label="waypointOptionLabel(r)" :value="r.name" />
         <el-option v-if="currentUnusableWaypoint" :key="`current-${currentUnusableWaypoint.name}`"
                    :label="`${waypointOptionLabel(currentUnusableWaypoint)}｜不会生效`"

@@ -9,6 +9,16 @@
  * 命名空间、StorageClass、版本由页面用后端下发的可选项渲染，不在这里声明。
  */
 
+/** Redis、Nacos 可不持久化；其他中间件即使表单没有容量字段也会使用卷。 */
+export function middlewareStorageIssue(
+  code: string | undefined, size: unknown, storageClass: string | undefined,
+  issues: Record<string, string> | undefined,
+): string {
+  if (!code || (['redis', 'nacos'].includes(code) && !(Number(size) > 0))) return ''
+  const key = storageClass || ''
+  return issues && Object.prototype.hasOwnProperty.call(issues, key) ? issues[key] ?? '' : ''
+}
+
 export interface MiddlewareField {
   key: string
   label: string

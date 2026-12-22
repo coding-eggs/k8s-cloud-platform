@@ -183,7 +183,7 @@ interface ApplyDialog {
   showThanosInstall: boolean
   thanos: K8sThanosInstall
   initialThanosInstall: string
-  storageClasses: string[]
+  storageStatus: string
   storageDetails: K8sStorageClass[]
   secretOptions: SecretRefOption[]
   /** Istio 对外入口 Gateway 的证书候选（istio-system） */
@@ -607,7 +607,7 @@ const applyDialog = ref<ApplyDialog>({
   showThanos: false, thanosUrl: '', initialThanos: '',
   showThanosInstall: false, thanos: { ...EMPTY_THANOS },
   initialThanosInstall: JSON.stringify(EMPTY_THANOS),
-  storageClasses: [], storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
+  storageStatus: '', storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
   otelMinioSecretOptions: [], esSecretOptions: [],
   calico: undefined,
   showTektonProfile: false, tektonProfile: 'all', initialTektonProfile: 'all',
@@ -619,13 +619,32 @@ const applyDialog = ref<ApplyDialog>({
 })
 
 const istioHttpsFields = ref<InstanceType<typeof IstioHttpsFields>[]>([])
-watch(() => props.clusterId, () => {
-  if (['istio', 'longhorn'].includes(applyDialog.value.code) || applyDialog.value.calico) applyDialog.value.visible = false
-})
+watch(() => props.clusterId, () => { applyDialog.value.visible = false })
 const gpuDetailsOpen = ref(false)
 const gpuValidationOpen = ref(false)
 const longhornFields = ref<InstanceType<typeof LonghornFields>>()
 const longhornRow = computed(() => props.statuses.find(row => row.code === 'longhorn'))
+const platformImageIssue = computed(() => props.loading ? '正在检查平台镜像仓库…'
+  : props.statuses.length ? props.statuses[0]?.platformImageIssue : '无法获取平台镜像仓库状态，请重新探测')
+function dependencyIssue(code: string, name: string): string {
+  if (props.loading) return '正在检查集群组件状态…'
+  const status = props.statuses.find(row => row.code === code)
+  switch (status?.state) {
+    case 'INSTALLED_HEALTHY': return ''
+    case 'INSTALLED_UNHEALTHY': return name + ' 运行异常，请检查组件状态'
+    case 'NOT_INSTALLED': return '请先安装 ' + name
+    default: return '暂时无法获取 ' + name + ' 状态，请重新探测'
+  }
+}
+const certIssue = computed(() => dependencyIssue('cert-manager', 'cert-manager'))
+const routeIssue = computed(() => dependencyIssue('istio', 'Istio')
+  || props.statuses.find(row => row.code === 'istio')?.featureBlocks?.['harbor-route'] || '')
+const dependencyBlock = computed(() => {
+  const d = applyDialog.value
+  if (d.showOtel && certIssue.value) return certIssue.value
+  if (d.showHarbor && d.harbor.exposeMode === 'route') return routeIssue.value
+  return !d.showHarbor && d.imageMirroring && d.imageSource === 'PLATFORM' ? platformImageIssue.value : ''
+})
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
 const gpuApplyBlock = computed(() => {
@@ -893,7 +912,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     showThanosInstall: !!row.thanosInstall,
     thanos,
     initialThanosInstall: JSON.stringify(thanos),
-    storageClasses: [], storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
+    storageStatus: '', storageDetails: [], secretOptions: [], gatewaySecretOptions: [],
     otelMinioSecretOptions: [], esSecretOptions: [],
     calico: calicoForm(row, action),
     showTektonProfile: !!row.tektonProfile,
@@ -907,7 +926,7 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     seaweed,
     initialSeaweed: JSON.stringify(seaweed),
     showHarbor: !!row.harborRegistry,
-    imageSource: row.imageMirroring === false ? 'OFFICIAL' : (row.imageSourceCurrent ?? 'PLATFORM'),
+    imageSource: row.imageMirroring === false || row.platformImageIssue ? 'OFFICIAL' : (row.imageSourceCurrent ?? 'PLATFORM'),
     // 自举类组件（calico）固定官方：表单里不给「平台 Harbor」选项
     imageMirroring: row.imageMirroring !== false,
     harbor,
@@ -986,19 +1005,61 @@ async function loadEsSecrets(): Promise<void> {
   }
 }
 
-/** 存储类候选：集群里有什么就列什么；拿不到就留空（仍可手输） */
+/** 组件安装需动态供给，停用的存储类保留在下拉里说明原因。 */
 async function loadStorageClassOptions(): Promise<void> {
   const d = applyDialog.value
+  d.storageStatus = '正在检查存储类及驱动状态…'
   try {
-    d.storageDetails = (await props.loadStorageClasses?.()) ?? []
-    d.storageClasses = d.storageDetails.map(sc => sc.name)
+    d.storageDetails = ((await props.loadStorageClasses?.()) ?? []).map(sc => ({
+      ...sc,
+      unavailableReason: sc.unavailableReason || (!sc.provisioner || sc.provisioner === 'kubernetes.io/no-provisioner'
+        ? '不支持动态供给' : ''),
+    }))
+    d.storageStatus = d.storageDetails.length ? '' : '当前集群没有可选存储类，请先配置可动态供给的存储类'
   } catch {
-    d.storageClasses = []
+    d.storageStatus = '暂时无法获取存储类状态，请重新打开表单后重试'
   }
 }
 
+const storageBlock = computed(() => {
+  const d = applyDialog.value
+  const requested: string[] = []
+  if (d.showSeaweed) {
+    const prev: K8sSeaweedInstall = JSON.parse(d.initialSeaweed)
+    const next = d.seaweed
+    if (d.action === 'INSTALL' || next.storageClass !== prev.storageClass ||
+        next.masterReplicas > prev.masterReplicas || next.volumeReplicas > prev.volumeReplicas ||
+        next.masterSize !== prev.masterSize || next.volumeSize !== prev.volumeSize || next.filerSize !== prev.filerSize) {
+      if (!next.storageClass) return d.storageStatus || '请选择对象存储的 StorageClass（PVC 需要动态供给）'
+      requested.push(next.storageClass)
+    }
+  }
+  if (d.showHarbor) {
+    // 只检查这次启用的盘。已有盘会在后端按真实 PVC 对齐。
+    const install = d.action === 'INSTALL'
+    if (install) requested.push(hv(hk.registrySc), hv(hk.jobserviceSc))
+    if (d.harbor.databaseMode !== 'external' && (install || initialHarbor.value.databaseMode === 'external')) requested.push(hv(hk.dbSc))
+    if (d.harbor.redisMode !== 'external' && (install || initialHarbor.value.redisMode === 'external')) requested.push(hv(hk.redisSc))
+    if (d.values[hk.trivyEnabled] && (install || d.initial[hk.trivyEnabled] !== 'true')) requested.push(hv(hk.trivySc))
+  } else if (d.action === 'INSTALL' && !d.chartVersion) {
+    for (const f of d.fields) {
+      if (f.type === 'storageClass') requested.push(String(d.values[f.key] ?? '').trim())
+    }
+  }
+  for (const name of requested) {
+    if (d.storageStatus) return d.storageStatus
+    const matches = d.storageDetails.filter(sc => name ? sc.name === name : sc.isDefault)
+    if (!matches.length) return name ? '未找到存储类 ' + name + '，请重新选择' : '集群没有默认存储类，请明确选择可用的存储类'
+    const unavailable = matches.find(sc => sc.unavailableReason)
+    if (unavailable) return '存储类 ' + unavailable.name + ' 不可用，' + unavailable.unavailableReason
+  }
+  return ''
+})
+
 function confirmApply(): void {
   const d = applyDialog.value
+  if (dependencyBlock.value) { ElMessage.warning(dependencyBlock.value); return }
+  if (storageBlock.value) { ElMessage.warning(storageBlock.value); return }
   if (d.showWebhook && !d.alertGateways.includes(d.webhookUrl)) {
     ElMessage.error(d.alertGateways.length ? '请选择当前集群可访问的告警网关' : '请先配置平台告警网关 ALERT_GATEWAY_URLS')
     return
@@ -1569,6 +1630,9 @@ function copyImage(text: string): void {
           <!-- ⚠️ detail 必须显示：Review Focus #4（"在平台已知的位置没有找到"）与 #5（"命中 2 个，取 X"）
                都只活在这个字段里。藏掉它们 = UI 变回「断言没装」/「静默挑一个」。 -->
           <div v-if="row.code !== 'gpu-operator' && showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
+          <template v-if="row.state === 'INSTALLED_HEALTHY'">
+            <div v-for="(problem, feature) in row.featureBlocks" :key="feature" class="cc-issue">{{ problem }}</div>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right">
@@ -1580,6 +1644,7 @@ function copyImage(text: string): void {
           <el-tooltip v-else-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
             <span class="cc-readonly">暂不可安装或升级</span>
           </el-tooltip>
+          <span v-else-if="row.code === 'otel-operator' && certIssue" class="cc-issue">{{ certIssue }}</span>
           <template v-else-if="row.state === 'NOT_INSTALLED' && installable(row)">
             <el-button link type="primary" :loading="props.applying === row.code"
                        @click="openInstall(row)">
@@ -1762,10 +1827,12 @@ function copyImage(text: string): void {
                              :min="1" :max="1000" :step="1" :precision="0" controls-position="right" />
             <!-- 存储类：候选来自集群的 StorageClass；清空 = 跟随集群默认存储类（不提交该键） -->
             <el-select v-else-if="f.type === 'storageClass'" v-model="applyDialog.values[f.key]"
-                       filterable allow-create clearable style="width: 100%"
+                       filterable clearable style="width: 100%"
                        :disabled="applyDialog.action === 'EDIT'"
                        placeholder="跟随集群默认存储类">
-              <el-option v-for="sc in applyDialog.storageClasses" :key="sc" :label="sc" :value="sc" />
+              <el-option v-for="sc in applyDialog.storageDetails" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
+                {{ sc.name }} {{ sc.unavailableReason }}
+              </el-option>
             </el-select>
             <el-input v-else-if="f.type === 'size'" v-model="applyDialog.values[f.key]"
                       placeholder="如 50Gi" spellcheck="false"
@@ -1842,7 +1909,7 @@ function copyImage(text: string): void {
         <div class="cc-form-control">
           <el-radio-group v-model="applyDialog.imageSource"
                           :disabled="applyDialog.showHarbor || !applyDialog.imageMirroring">
-            <el-radio-button value="PLATFORM">平台 Harbor</el-radio-button>
+            <el-radio-button value="PLATFORM" :disabled="!!platformImageIssue">平台 Harbor</el-radio-button>
             <el-radio-button value="OFFICIAL">官方</el-radio-button>
           </el-radio-group>
           <div class="cc-form-hint">
@@ -1850,6 +1917,7 @@ function copyImage(text: string): void {
               Harbor 组件本身永远走官方（镜像不可能从自己拉）
             </template>
             <template v-else-if="!applyDialog.imageMirroring">该组件固定使用官方镜像。</template>
+            <template v-else-if="platformImageIssue">{{ platformImageIssue }}。可选择官方镜像。</template>
             <template v-else-if="applyDialog.code === 'longhorn' && applyDialog.imageSource === 'PLATFORM'">
               请先执行 <code>python scripts/harbor-replication.py --longhorn --trigger</code>，包含节点预检镜像。未配置平台仓库时使用官方源。
             </template>
@@ -1876,10 +1944,11 @@ function copyImage(text: string): void {
           <el-select v-model="applyDialog.harbor.exposeMode" style="width: 100%">
             <el-option label="NodePort（节点 IP + 端口，不需要 istio）" value="nodePort" />
             <el-option label="LoadBalancer（外部地址，不需要 istio）" value="loadBalancer" />
-            <el-option label="HTTPRoute（域名，经 istio external-gateway）" value="route" />
+            <el-option label="HTTPRoute（域名，经 istio external-gateway）" value="route" :disabled="!!routeIssue" />
           </el-select>
           <div class="cc-form-hint">
-            route 走 <code>istio-system/external-gateway</code>（必须是域名）；另两种直接用节点/LB 地址。
+            <template v-if="routeIssue">HTTPRoute 暂不可用：{{ routeIssue }}。可选择 NodePort 或 LoadBalancer。</template>
+            <template v-else>route 走 <code>istio-system/external-gateway</code>（必须是域名）；另两种直接用节点/LB 地址。</template>
             选 HTTP 时 docker/podman 客户端要配 <code>insecure-registries</code>
           </div>
         </div>
@@ -2058,7 +2127,7 @@ function copyImage(text: string): void {
           </div>
           <HarborStorageFields v-else label="内置 PostgreSQL 存储"
                                :storage-class="hv(hk.dbSc)" :size="hv(hk.dbSize)"
-                               :options="applyDialog.storageClasses"
+                               :options="applyDialog.storageDetails"
                                :storage-class-disabled="applyDialog.action === 'EDIT' && initialHarbor.databaseMode === 'internal'"
                                :size-disabled="applyDialog.action === 'EDIT' && initialHarbor.databaseMode === 'internal'"
                                size-placeholder="5Gi"
@@ -2093,7 +2162,7 @@ function copyImage(text: string): void {
           </div>
           <HarborStorageFields v-else label="内置 Redis 存储"
                                :storage-class="hv(hk.redisSc)" :size="hv(hk.redisSize)"
-                               :options="applyDialog.storageClasses"
+                               :options="applyDialog.storageDetails"
                                :storage-class-disabled="applyDialog.action === 'EDIT' && initialHarbor.redisMode === 'internal'"
                                :size-disabled="applyDialog.action === 'EDIT' && initialHarbor.redisMode === 'internal'"
                                size-placeholder="1Gi"
@@ -2112,7 +2181,7 @@ function copyImage(text: string): void {
         <div class="cc-form-control">
           <HarborStorageFields label="镜像数据"
                                :storage-class="hv(hk.registrySc)" :size="hv(hk.registrySize)"
-                               :options="applyDialog.storageClasses"
+                               :options="applyDialog.storageDetails"
                                :storage-class-disabled="applyDialog.action === 'EDIT'"
                                :size-disabled="false"
                                size-placeholder="20Gi"
@@ -2126,7 +2195,7 @@ function copyImage(text: string): void {
         <div class="cc-form-control">
           <HarborStorageFields label="jobservice 日志"
                                :storage-class="hv(hk.jobserviceSc)" :size="hv(hk.jobserviceSize)"
-                               :options="applyDialog.storageClasses"
+                               :options="applyDialog.storageDetails"
                                :storage-class-disabled="applyDialog.action === 'EDIT'"
                                :size-disabled="false"
                                size-placeholder="1Gi"
@@ -2144,7 +2213,7 @@ function copyImage(text: string): void {
                      @update:model-value="(v: boolean) => setHv(hk.trivyEnabled, v)" />
           <HarborStorageFields v-if="applyDialog.values[hk.trivyEnabled]" label="扫描器数据"
                                :storage-class="hv(hk.trivySc)" :size="hv(hk.trivySize)"
-                               :options="applyDialog.storageClasses"
+                               :options="applyDialog.storageDetails"
                                :storage-class-disabled="applyDialog.action === 'EDIT'"
                                :size-disabled="applyDialog.action === 'EDIT'"
                                size-placeholder="5Gi"
@@ -2166,9 +2235,11 @@ function copyImage(text: string): void {
       <div v-if="applyDialog.showSeaweed" class="cc-form-row">
         <span class="cc-form-label">StorageClass</span>
         <div class="cc-form-control">
-          <el-select v-model="applyDialog.seaweed.storageClass" filterable allow-create
+          <el-select v-model="applyDialog.seaweed.storageClass" filterable
                      placeholder="选择集群的 StorageClass" class="cc-sf-select">
-            <el-option v-for="sc in applyDialog.storageClasses" :key="sc" :label="sc" :value="sc" />
+            <el-option v-for="sc in applyDialog.storageDetails" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
+              {{ sc.name }} {{ sc.unavailableReason }}
+            </el-option>
           </el-select>
           <div class="cc-form-hint">
             三块 PVC（master 的 Raft 数据 / volume 数据盘 / filer 元数据）共用；
@@ -2585,8 +2656,9 @@ function copyImage(text: string): void {
         该组件没有可编辑配置，将使用平台默认值安装。
       </div>
       <template #footer>
+        <el-alert v-if="storageBlock" :title="storageBlock" type="warning" :closable="false" />
         <el-button @click="applyDialog.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!!gpuApplyBlock"
+        <el-button type="primary" :disabled="!!gpuApplyBlock || !!dependencyBlock || !!storageBlock"
                    @click="confirmApply">确定</el-button>
       </template>
     </el-dialog>

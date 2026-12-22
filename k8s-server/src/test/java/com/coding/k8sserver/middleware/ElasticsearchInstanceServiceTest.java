@@ -188,6 +188,24 @@ class ElasticsearchInstanceServiceTest {
     }
 
     @Test
+    void missingServiceMonitorBlocksBeforeCreatingOrUpdatingAnyResources() {
+        api.get(MONITORING, Map.of("kind", "APIResourceList", "apiVersion", "v1",
+                "groupVersion", "monitoring.coreos.com/v1", "resources", List.of()));
+        var edit = editRequest();
+        edit.setMetricsEnabled(true);
+        assertThatThrownBy(() -> service.scale(edit)).hasMessageContaining("ServiceMonitor API");
+        var create = new MiddlewareCreateRequestDTO();
+        create.setClusterId("c");
+        create.setNamespace("demo");
+        create.setTenantId("tenant");
+        create.setName(NAME);
+        create.setCode("elasticsearch");
+        create.setMetricsEnabled(true);
+        assertThatThrownBy(() -> service.create(create)).hasMessageContaining("ServiceMonitor API");
+        assertThat(api.written("PATCH", ES)).isNull();
+    }
+
+    @Test
     void enablingMetricsUsesDiscoveryWithoutReadingClusterCrdsOrKibana() {
         api.forbid(KIBANA);
         api.forbid("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/servicemonitors.monitoring.coreos.com");

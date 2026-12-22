@@ -16,7 +16,8 @@ import {
   WAYPOINT_FOR_VALUES,
   waypointOptionLabel,
 } from '@/utils/waypoint'
-import type { K8sGateway, K8sGatewayClass, K8sGatewayListener, K8sLabelSelector, WaypointRef } from '@/types'
+import { useGatewayAccess } from '@/composables/useGatewayAccess'
+import type { K8sGateway, K8sGatewayListener, K8sLabelSelector, WaypointRef } from '@/types'
 
 /**
  * Gateway 独立编辑页（命名空间级、租户域）。
@@ -89,21 +90,8 @@ function looksLikeWaypointClass(name: string | null | undefined): boolean {
 const ROUTE_KINDS = ['HTTPRoute', 'GRPCRoute', 'TCPRoute', 'TLSRoute', 'UDPRoute'] as const
 const NS_FROM = ['Same', 'All', 'Selector', 'None'] as const
 
-/** GatewayClass 引用候选（窄投影：name/controllerName/description；按集群归属检查） */
-const classOptions = ref<K8sGatewayClass[]>([])
-const classLoading = ref(false)
-
-async function loadClasses(): Promise<void> {
-  if (!ready.value) return
-  classLoading.value = true
-  try {
-    classOptions.value = await meshApi.gatewayClassRefs(state.clusterId!)
-  } catch {
-    classOptions.value = [] // 候选拉取失败 → 退化为手填（下拉 filterable + allow-create）
-  } finally {
-    classLoading.value = false
-  }
-}
+const { mesh, classOptions, classLoading, gatewayReason } =
+  useGatewayAccess(computed(() => state.clusterId), { loadClasses: true })
 
 /** 证书候选：当前命名空间的 Secret（UI 只编辑 name；group/kind/namespace 原样回传） */
 const secretOptions = ref<string[]>([])
@@ -229,13 +217,16 @@ const existingWaypoints = ref<WaypointRef[]>([])
 const waypointCheck = ref<'idle' | 'checking' | 'done' | 'unknown'>('idle')
 
 async function loadNamespaceWaypoints(): Promise<void> {
-  if (!waypointMode.value || !ready.value) {
+  const scope = ctx3.value
+  existingWaypoints.value = []
+  if (!waypointMode.value || !ready.value || mesh.waypointReason.value) {
     waypointCheck.value = 'idle'
     return
   }
   waypointCheck.value = 'checking'
   try {
-    const list = await gatewayApi.list({ ...ctx3.value })
+    const list = await gatewayApi.list(scope)
+    if (scope !== ctx3.value || !waypointMode.value || mesh.waypointReason.value) return
     existingWaypoints.value = list
       .filter((g) => looksLikeWaypointClass(g.gatewayClassName))
       .filter((g) => editing.value !== g.name)      // 编辑自己不算"已有"
@@ -243,11 +234,11 @@ async function loadNamespaceWaypoints(): Promise<void> {
       .sort((a, b) => a.name.localeCompare(b.name))
     waypointCheck.value = 'done'
   } catch {
-    waypointCheck.value = 'unknown'
+    if (scope === ctx3.value) waypointCheck.value = 'unknown'
   }
 }
 
-watch([waypointMode, () => ready.value], () => { void loadNamespaceWaypoints() }, { immediate: true })
+watch([waypointMode, ready, ctx3, mesh.waypointReason], () => { void loadNamespaceWaypoints() }, { immediate: true })
 
 /** 已有同名（同类型）waypoint → 提示（不阻断）：两者都会被 istio 当成可选项，注意别选错 */
 const sameTypeWarning = computed(() => {
@@ -326,8 +317,10 @@ function fromListener(l: K8sGatewayListener): ListenerRow {
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
   detailState.value = 'loading'
+  const scope = ctx3.value
   try {
-    const d = await gatewayApi.get(editing.value, ctx3.value)
+    const d = await gatewayApi.get(editing.value, scope)
+    if (scope !== ctx3.value) return
     form.name = d.name
     form.gatewayClassName = d.gatewayClassName ?? ''
     form.listeners = (d.listeners ?? []).map(fromListener)
@@ -340,30 +333,35 @@ async function loadDetail(): Promise<void> {
     detailState.value = 'loaded'
     void loadTracing()
   } catch {
-    detailState.value = 'error'
+    if (scope === ctx3.value) detailState.value = 'error'
   }
 }
 
-/** waypoint 的链路追踪状态（Telemetry CR 是否存在）；读不到按关闭处理 */
+// Telemetry 是独立资源。未改动开关或无法确认原值时不写回，避免误清配置。
+const originalTracing = ref(false)
+const tracingLoading = ref(false)
+const tracingUnknown = ref(false)
 async function loadTracing(): Promise<void> {
   if (!editing.value || !waypointMode.value) return
+  const scope = ctx3.value
+  tracingLoading.value = true
   try {
-    form.tracing = await meshApi.waypointTracing({
-      tenantId: state.tenantId!,
-      clusterId: state.clusterId!,
-      namespace: state.namespace!,
-      gatewayName: editing.value,
-    })
+    const enabled = await meshApi.waypointTracing({ ...scope, gatewayName: editing.value })
+    if (scope === ctx3.value) originalTracing.value = form.tracing = enabled
   } catch {
-    form.tracing = false
+    if (scope === ctx3.value) tracingUnknown.value = true
+  } finally {
+    if (scope === ctx3.value) tracingLoading.value = false
   }
 }
 
-watch([() => ready.value, () => state.namespace], ([r]) => {
-  if (!r) return
-  void loadClasses()
-  if (editing.value) void loadDetail()
+watch([ready, ctx3], ([r]) => {
+  tracingLoading.value = tracingUnknown.value = originalTracing.value = form.tracing = false
+  if (r && editing.value) void loadDetail()
 }, { immediate: true })
+
+const blockedReason = computed(() => gatewayReason(form.gatewayClassName.trim())
+  || (waypointMode.value && form.tracing && !originalTracing.value ? mesh.tracingReason.value : ''))
 
 // ---------- 提交 ----------
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
@@ -432,7 +430,11 @@ const listenersToSubmit = computed<K8sGatewayListener[]>(() =>
 
 const saving = ref(false)
 async function submit(): Promise<void> {
-  if (saving.value || !ready.value) return
+  if (saving.value || !ready.value || tracingLoading.value) return
+  if (blockedReason.value) { ElMessage.warning(blockedReason.value); return }
+  const scope = ctx3.value
+  const changeTracing = waypointMode.value && !tracingUnknown.value && form.tracing !== originalTracing.value
+  const tracing = form.tracing
   const err = validate()
   if (err) { ElMessage.warning(err); return }
 
@@ -459,16 +461,12 @@ async function submit(): Promise<void> {
     }
     // waypoint 的链路追踪是独立对象（Telemetry），Gateway 保存成功后再下发；
     // 失败只提示，不回滚 Gateway（对象已经存在，用户可在编辑页重试）
-    if (waypointMode.value) {
+    if (changeTracing) {
       try {
         const enabled = await meshApi.setWaypointTracing({
-          tenantId: state.tenantId!,
-          clusterId: state.clusterId!,
-          namespace: state.namespace!,
-          gatewayName: (editing.value ?? form.name).trim(),
-          enabled: form.tracing,
+          ...scope, gatewayName: body.name, enabled: tracing,
         })
-        if (form.tracing && !enabled) {
+        if (tracing && !enabled) {
           ElMessage.warning('链路追踪未生效：集群缺少 Istio Telemetry CRD 或 OTel collector')
         }
       } catch {
@@ -502,6 +500,7 @@ onMounted(() => {
     <PageHeader :title="pageTitle" :description="contextDesc">
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" show-icon :closable="false" />
 
     <EmptyState
       v-if="detailState === 'error'"
@@ -575,7 +574,10 @@ onMounted(() => {
           </el-form-item>
 
           <el-form-item label="链路追踪">
-            <el-switch v-model="form.tracing" />
+            <el-switch v-model="form.tracing"
+              :disabled="tracingLoading || tracingUnknown || (!form.tracing && !!mesh.tracingReason.value)" />
+            <span v-if="tracingUnknown">无法获取追踪状态，本次不改动追踪设置。</span>
+            <span v-else-if="mesh.tracingReason.value">{{ mesh.tracingReason.value }}，仅可关闭已有追踪。</span>
             <FieldHelp tip="开：平台下发一条 Telemetry（targetRefs 指向本 waypoint，provider 为 OTel collector），waypoint 对 L7 流量产生 span；关：删除该 Telemetry。ztunnel 是 L4，不产生 span、不受此开关影响。采样率取 OTel 组件安装时填的值（默认 10%）。" />
           </el-form-item>
 
@@ -696,7 +698,7 @@ onMounted(() => {
         </template>
 
         <el-form-item class="submit-row">
-          <el-button type="primary" :loading="saving" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!!blockedReason || tracingLoading" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           <el-button @click="goBack">取消</el-button>
           <!-- 仅创建态：误点「创建 Waypoint」后能改回普通 Gateway（编辑态不给 —— 不允许把 waypoint 改成入口网关） -->
           <el-button v-if="waypointMode && !editing" link type="primary" @click="unlockWaypoint">改为普通 Gateway</el-button>

@@ -16,7 +16,7 @@ import { ElMessage } from 'element-plus'
 import { appDependencyApi, middlewareApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
-import { MIDDLEWARE_FIELDS, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
+import { MIDDLEWARE_FIELDS, middlewareStorageIssue, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
 import type { AppCopyItem, AppDependencyRequest, MiddlewareCatalogItem, MiddlewareInstance } from '@/types'
 import {
   CREATE_EXCLUDED, dependencyModes, emptyExternal, externalPayload, keyProblem, type DependencyMode, type ExternalForm,
@@ -66,12 +66,14 @@ const keyHint = computed(() => {
 const ALLOWED_FIELDS = ['replicas', 'cpuRequest', 'cpuLimit', 'memoryRequest', 'memoryLimit', 'storageSize']
 const catalog = ref<MiddlewareCatalogItem[]>([])
 const storageClasses = ref<string[]>([])
+const storageIssues = ref<Record<string, string>>({})
 const catalogLoading = ref(false)
 const code = ref('')
 const shape = ref('')
 const version = ref('')
 const storageClass = ref('')
 const values = ref<Record<string, number | undefined>>({})
+const storageIssue = computed(() => middlewareStorageIssue(code.value, values.value.storageSize, storageClass.value, storageIssues.value))
 const units = ref<Record<string, string>>({})
 
 const creatable = computed(() => catalog.value.filter((c) => !CREATE_EXCLUDED.includes(c.code)
@@ -84,7 +86,11 @@ const minReplicas = computed(() => modeInfo.value?.minReplicas ?? 1)
 const fields = computed<MiddlewareField[]>(() =>
   (item.value ? (MIDDLEWARE_FIELDS[item.value.code] ?? []) : []).filter((f) => ALLOWED_FIELDS.includes(f.key)))
 
-async function loadCreateOptions(): Promise<void> {
+async function loadCreateOptions(stale: () => boolean): Promise<void> {
+  catalog.value = []
+  storageClasses.value = []
+  storageIssues.value = {}
+  resetCreate()
   if (!props.clusterId) return
   catalogLoading.value = true
   try {
@@ -92,12 +98,15 @@ async function loadCreateOptions(): Promise<void> {
       middlewareApi.catalog(props.clusterId, props.tenantId),
       middlewareApi.formOptions(props.clusterId, props.tenantId).catch(() => null),
     ])
+    if (stale()) return
     catalog.value = c ?? []
     storageClasses.value = o?.storageClasses ?? []
+    storageIssues.value = o ? o.storageClassIssues ?? {} : { '': '无法确认存储状态，请重新打开对话框' }
+    resetCreate()
   } catch (e) {
-    error.value = errMsg(e, '中间件清单加载失败')
+    if (!stale()) error.value = errMsg(e, '中间件清单加载失败')
   } finally {
-    catalogLoading.value = false
+    if (!stale()) catalogLoading.value = false
   }
 }
 
@@ -201,7 +210,7 @@ const extForm = ref<{ valid: boolean; reload: () => Promise<void> } | null>(null
 // ---------------- 提交 ----------------
 const canSubmit = computed(() => {
   if (!modeAllowed.value || !perm.has(apiCodes.applicationWrite) || !key.value || keyHint.value || submitting.value) return false
-  if (mode.value === 'CREATE') return !!code.value && !!item.value && itemReady(item.value)
+  if (mode.value === 'CREATE') return !catalogLoading.value && !storageIssue.value && !!code.value && !!item.value && itemReady(item.value)
   if (mode.value === 'BIND') return bindable.value.some(i => i.id === instanceId.value)
   return !!extForm.value?.valid
 })
@@ -254,10 +263,17 @@ watch(() => props.modelValue, (open) => {
   instances.value = []
   ext.value = emptyExternal()
 })
-watch([visible, mode, modeAllowed], ([open, m, allowed]) => {
+watch([visible, mode, modeAllowed, () => props.clusterId, () => props.tenantId], ([open, m, allowed], _, onCleanup) => {
   if (!open || !allowed) return
   error.value = ''
-  if (m === 'CREATE') void loadCreateOptions().then(resetCreate)
+  if (m === 'CREATE') {
+    let stale = false
+    onCleanup(() => {
+      stale = true
+      catalogLoading.value = false
+    })
+    void loadCreateOptions(() => stale)
+  }
   if (m === 'BIND' && !instLoading.value && !instances.value.length) void loadInstances()
   // 外部表单在切到 EXTERNAL 后才渲染：等它挂上再拉 Secret 候选
   if (m === 'EXTERNAL') void nextTick(() => extForm.value?.reload())
@@ -324,8 +340,11 @@ watch([visible, mode, modeAllowed], ([open, m, allowed]) => {
             </el-form-item>
             <el-form-item label="StorageClass">
               <el-select v-model="storageClass" clearable placeholder="集群默认" style="width: 100%">
-                <el-option v-for="sc in storageClasses" :key="sc" :label="sc" :value="sc" />
+                <el-option v-for="sc in storageClasses" :key="sc" :label="sc" :value="sc" :disabled="!!storageIssues[sc]">
+                  {{ sc }} {{ storageIssues[sc] }}
+                </el-option>
               </el-select>
+              <div v-if="storageIssue" class="app-dep-dlg__tip" role="status">{{ storageIssue }}</div>
             </el-form-item>
           </template>
         </div>

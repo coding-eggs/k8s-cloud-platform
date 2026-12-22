@@ -29,6 +29,9 @@ public class ComponentFeatureGuard {
     public static final String HPA_RESOURCE_METRICS = "hpa-resource-metrics";
     /** Prometheus Operator 的 CRD（ServiceMonitor / PodMonitor / PrometheusRule）共用这一个功能码 */
     public static final String SERVICE_MONITOR = "servicemonitor";
+    public static final String CERTIFICATES = "gateway-tls";
+    public static final String OBJECT_STORAGE = "object-storage";
+    public static final String REGISTRY = "container-registry";
 
     private final ClusterComponentService componentService;
 
@@ -59,13 +62,16 @@ public class ComponentFeatureGuard {
      */
     public void require(String clusterId, String feature, String action) {
         ComponentFlagDTO flag = componentService.flags(clusterId).get(feature);
-        if (flag != null && flag.available()) {
-            return;
+        String reason = unavailableReason(flag);
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "无法" + action + "：" + reason);
         }
-        String reason = flag == null || flag.reason() == null || flag.reason().isBlank()
-                ? "依赖的集群组件未安装或未就绪"
-                : flag.reason();
-        throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
-                "无法" + action + "：" + reason);
+    }
+
+    public static String unavailableReason(ComponentFlagDTO flag) {
+        if (flag != null && flag.available()) return null;
+        return flag == null || flag.reason() == null || flag.reason().isBlank()
+                ? "暂时无法获取依赖的集群组件状态，请重新探测" : flag.reason();
     }
 }

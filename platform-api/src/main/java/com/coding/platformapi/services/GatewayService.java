@@ -11,7 +11,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Gateway 业务层：六操作透传 + <b>waypoint 判定与「处理哪类流量」投影</b>（平台侧唯一实现）。
+ * Gateway 业务层：创建与更新门禁 + <b>waypoint 判定与「处理哪类流量」投影</b>（平台侧唯一实现）。
  *
  * <h2>判定口径：看 {@code spec.gatewayClassName}</h2>
  * 依据 Istio 源码 {@code pkg/config/constants/constants.go}：
@@ -72,6 +72,7 @@ public class GatewayService {
     private static final List<String> WORKLOAD_CAPABLE = List.of("workload", "all");
 
     private final K8sClient k8s;
+    private final GatewayFeatureGuard gatewayGuard;
 
     public List<GatewayDTO> list(GatewayDTO query) {
         return k8s.list(query);
@@ -86,10 +87,12 @@ public class GatewayService {
     }
 
     public GatewayDTO create(GatewayDTO body) {
+        gatewayGuard.requireGateway(body);
         return k8s.create(body);
     }
 
     public GatewayDTO update(GatewayDTO body) {
+        gatewayGuard.requireGateway(body);
         return k8s.update(body);
     }
 

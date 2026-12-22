@@ -8,16 +8,17 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * GRPCRoute 业务层：当前为纯透传（六操作全部落到 {@link K8sClient}），按分层约定仍与本资源一一对应
+ * GRPCRoute 业务层：创建与更新先校验控制器可用性，再由 {@link K8sClient} 下发
  * （docs/development/backend-layering.md §1.2）。
  * <p>rules/matches/filters/backendRefs 的未建模子字段保全在 k8s-core 的
- * {@code GrpcRouteConverter.convertForUpdate}（fetch-overlay），本层不参与 —— 它没有额外规则要加。
+ * {@code GrpcRouteConverter.convertForUpdate}（fetch-overlay），本层不参与。
  */
 @Service
 @RequiredArgsConstructor
 public class GrpcRouteService {
 
     private final K8sClient k8s;
+    private final GatewayFeatureGuard gatewayGuard;
 
     public List<GrpcRouteDTO> list(GrpcRouteDTO query) {
         return k8s.list(query);
@@ -32,10 +33,12 @@ public class GrpcRouteService {
     }
 
     public GrpcRouteDTO create(GrpcRouteDTO body) {
+        gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.create(body);
     }
 
     public GrpcRouteDTO update(GrpcRouteDTO body) {
+        gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.update(body);
     }
 

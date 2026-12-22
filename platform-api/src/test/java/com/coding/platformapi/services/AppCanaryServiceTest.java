@@ -74,7 +74,7 @@ class AppCanaryServiceTest {
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),
                 mock(PlatformTransactionManager.class),
                 new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags,
-                        mock(GatewayService.class)),
+                        mock(GatewayService.class), mock(StorageClassService.class)),
                 mock(IngressPortService.class), mock(AppCopyBindings.class), mock(ReleaseArtifactLookup.class));
         metrics = mock(com.coding.platformapi.metrics.MetricsService.class);
         canary = new AppCanaryService(apps, services, releaseService, pipeline, metrics,

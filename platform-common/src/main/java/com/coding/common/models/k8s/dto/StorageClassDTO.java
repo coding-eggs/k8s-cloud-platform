@@ -15,6 +15,10 @@ public class StorageClassDTO extends BaseResources {
     /** 供应方驱动（如 standard、kubernetes.io/aws-ebs） */
     private String provisioner;
 
+    private String unavailableReason;
+
+    private String snapshotUnavailableReason;
+
     /** 回收策略：Retain / Delete */
     private String reclaimPolicy;
 
