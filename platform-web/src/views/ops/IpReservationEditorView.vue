@@ -18,7 +18,7 @@ const router = useRouter()
 // ---- 上下文：集群级（clusterId 来自 query + 下拉切换）；?name= → 编辑回填，无 name → 创建 ----
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref((route.query.clusterId as string) || '')
-const { hasCalico, calicoReason, hasCalicoCrd, ipamReason } = useClusterCapability(clusterId)
+const { hasCalico, calicoReason, hasCalicoCrd, ipamReason, ipamNotice } = useClusterCapability(clusterId)
 const editing = ref<string | null>(route.query.name as string | null)
 
 async function loadClusters(): Promise<void> {
@@ -309,7 +309,7 @@ onMounted(async () => {
       </el-select>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="ipamNotice" :title="ipamNotice" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该保留 IP 可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
@@ -344,9 +344,8 @@ onMounted(async () => {
         </el-form-item>
 
         <!-- picker：从空闲块点选 → 加整块 CIDR；jump-to 定位单 IP -->
-        <el-form-item label="快速添加">
-          <div v-if="!hasCalicoCrd" class="muted">{{ ipamReason }}</div>
-          <div v-else class="picker">
+        <el-form-item v-if="hasCalicoCrd" label="快速添加">
+          <div class="picker">
             <div class="picker-head">
               <span class="muted">① 从所选池的空闲块点选（点块展开块内所有 IP，勾选空闲项）：</span>
               <el-button size="small" :icon="Refresh" circle :loading="loadingFree || loadingClaimed" @click="loadPickerSources" />

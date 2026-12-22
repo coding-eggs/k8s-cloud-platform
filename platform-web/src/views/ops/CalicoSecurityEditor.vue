@@ -20,7 +20,7 @@ const page = computed(() => calicoPages[props.kind])
 const name = computed(() => String(route.query.name ?? ''))
 const policy = computed(() => props.kind === 'globalNetworkPolicy')
 const id = computed(() => String(route.query.clusterId ?? ''))
-const { policyReason } = useClusterCapability(id)
+const { policyReason, policyNotice } = useClusterCapability(id)
 const cluster = ref<K8sCluster>()
 const nodes = ref<NodeAddress[]>([])
 const draft = ref(securityDraft())
@@ -112,7 +112,7 @@ async function save() {
     <PageHeader :title="title" :description="page.kind + ' · ' + (cluster?.clusterName || id)">
       <el-button @click="back">返回列表</el-button>
     </PageHeader>
-    <el-alert v-if="policyReason" :title="policyReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="policyNotice" :title="policyNotice" type="warning" :closable="false" show-icon />
     <EmptyState v-if="failed" title="无法打开编辑器" description="请核对目标集群和资源名称。为避免误操作，不会自动切换到其他集群。">
       <el-button @click="load">重新加载</el-button>
     </EmptyState>

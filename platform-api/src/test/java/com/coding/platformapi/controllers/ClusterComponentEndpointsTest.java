@@ -57,14 +57,18 @@ class ClusterComponentEndpointsTest {
 
     @Test
     void theFlagsPathDelegates() throws Exception {
-        when(svc.flags("c1")).thenReturn(Map.of("ci",
-                new ComponentFlagDTO(false, "缺 Tekton Pipelines", List.of("Tekton Pipelines"))));
+        when(svc.flags("c1")).thenReturn(Map.of(
+                "ci", new ComponentFlagDTO(false, "缺 Tekton Pipelines", List.of("Tekton Pipelines")),
+                "network", new ComponentFlagDTO(true, null, List.of(), "Calico 节点代理未完全就绪")));
 
         mvc().perform(post("/cluster/component-flags").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.ci.available").value(false))
-                .andExpect(jsonPath("$.data.ci.missing[0]").value("Tekton Pipelines"));
+                .andExpect(jsonPath("$.data.ci.missing[0]").value("Tekton Pipelines"))
+                .andExpect(jsonPath("$.data.network.available").value(true))
+                .andExpect(jsonPath("$.data.network.reason").doesNotExist())
+                .andExpect(jsonPath("$.data.network.warning").value("Calico 节点代理未完全就绪"));
 
         verify(svc).flags("c1");
     }

@@ -13,6 +13,10 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.DeploymentList;
 import io.fabric8.kubernetes.api.model.apps.DeploymentListBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetList;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetListBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.V1ApiextensionAPIGroupDSL;
 import io.fabric8.kubernetes.client.dsl.ApiextensionsAPIGroupDSL;
@@ -153,6 +157,33 @@ class WorkloadProbeOperationsTest {
     }
 
     @Test
+    void exactNameWinsOverEarlierHealthyWorkloadWithTheSameImage() {
+        var ops = seaweed(weedRole("filer", 1), weedRole("master", 0), weedRole("volume", 1));
+        var hit = ops.probe(List.of(target("platform-storage", "statefulset", "chrislusf/seaweedfs", "seaweedfs-master"))).getFirst();
+        assertThat(hit.getName()).isEqualTo("seaweedfs-master");
+        assertThat(hit.getReady()).isZero();
+        assertThat(hit.getDetail()).isEqualTo("0/1 就绪");
+    }
+
+    @Test
+    void missingMasterDoesNotMatchFilerOrVolumeForANameOnlyProbe() {
+        var ops = seaweed(weedRole("filer", 1), weedRole("volume", 1));
+        var results = ops.probe(List.of(
+                target("platform-storage", "statefulset", null, "seaweedfs-master"),
+                target("platform-storage", "statefulset", null, "seaweedfs-filer")));
+        assertThat(results.getFirst().isFound()).isFalse();
+        assertThat(results.getFirst().getError()).isNull();
+        assertThat(results.getLast().getName()).isEqualTo("seaweedfs-filer");
+    }
+
+    @Test
+    void configuredImageFallbackStillFindsRevisionNamedDeployments() {
+        var ops = opsWithDeployments(List.of(withImage("istiod-1-30", "istio-system", "docker.io/istio/pilot:1.30")));
+        var hit = ops.probe(List.of(target("istio-system", "deployment", "istio/pilot", "istiod"))).getFirst();
+        assertThat(hit.getName()).isEqualTo("istiod-1-30");
+    }
+
+    @Test
     void multipleHitsPickTheNameSortedFirstAndSaySoInDetail() {
         // Review Focus #5：升级残留 / 新旧两版并存时静默挑一个会让人对着不知道是哪台的版本号发愁
         Deployment a = withImage("calico-typha-b", "calico-system", "docker.io/calico/typha:v3.30.3");
@@ -284,6 +315,27 @@ class WorkloadProbeOperationsTest {
         t.setImageRepo(imageRepo);
         t.setName(name);
         return t;
+    }
+
+    private static StatefulSet weedRole(String role, int ready) {
+        return new StatefulSetBuilder()
+                .withNewMetadata().withNamespace("platform-storage").withName("seaweedfs-" + role).endMetadata()
+                .withNewSpec().withNewTemplate().withNewSpec()
+                    .addNewContainer().withName(role).withImage("docker.io/chrislusf/seaweedfs:4.48").endContainer()
+                .endSpec().endTemplate().endSpec()
+                .withNewStatus().withReplicas(1).withReadyReplicas(ready).endStatus().build();
+    }
+
+    private static WorkloadProbeOperations seaweed(StatefulSet... items) {
+        KubernetesClient client = mock();
+        AppsAPIGroupDSL apps = mock();
+        MixedOperation<StatefulSet, StatefulSetList, RollableScalableResource<StatefulSet>> sets = mock();
+        NonNamespaceOperation<StatefulSet, StatefulSetList, RollableScalableResource<StatefulSet>> scope = mock();
+        when(client.apps()).thenReturn(apps);
+        when(apps.statefulSets()).thenReturn(sets);
+        when(sets.inNamespace("platform-storage")).thenReturn(scope);
+        when(scope.list()).thenReturn(new StatefulSetListBuilder().withItems(items).build());
+        return new WorkloadProbeOperations(client);
     }
 
     private static Deployment withImage(String name, String ns, String image) {

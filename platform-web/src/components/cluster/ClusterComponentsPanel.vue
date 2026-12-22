@@ -1504,6 +1504,9 @@ function copyImage(text: string): void {
           <el-tag v-if="row.state === 'NOT_INSTALLED'" size="small" type="info">未安装</el-tag>
           <el-tag v-else-if="row.state === 'UNKNOWN'" size="small" type="info" effect="plain">未探测</el-tag>
           <div v-if="row.namespace" class="cc-code" title="命名空间">{{ row.namespace }}</div>
+          <div v-if="row.code === 'seaweedfs' && row.workloadName" class="cc-guide">
+            主服务 · {{ row.workloadName }}
+          </div>
           <div v-if="canRefresh">
             <el-button link type="primary" @click="emit('extensions', row.code)">关联资源</el-button>
           </div>
@@ -1631,6 +1634,7 @@ function copyImage(text: string): void {
                都只活在这个字段里。藏掉它们 = UI 变回「断言没装」/「静默挑一个」。 -->
           <div v-if="row.code !== 'gpu-operator' && showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
           <template v-if="row.state === 'INSTALLED_HEALTHY'">
+            <div v-if="row.featureWarning" class="cc-issue" role="status">{{ row.featureWarning }}</div>
             <div v-for="(problem, feature) in row.featureBlocks" :key="feature" class="cc-issue">{{ problem }}</div>
           </template>
         </template>

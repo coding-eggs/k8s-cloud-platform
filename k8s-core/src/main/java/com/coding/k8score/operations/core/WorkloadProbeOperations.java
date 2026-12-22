@@ -30,7 +30,7 @@ import java.util.Optional;
  * 真集群实测：相当一部分基础设施工作负载的名字带 Helm release 前缀
  * （{@code ps-kube-prometheus-stack-operator} / {@code th-thanos-query}）。按名字写死，
  * 用户换个 release 名就探测不到 —— 而"找得到"正是这个功能要解决的问题。
- * 名字只当快路径（istiod / ztunnel / calico-node 这些名字稳定，能少比几次）。
+ * 指定名称时优先精确匹配。未命中时，只有配置了镜像片段的候选才按镜像回退。
  */
 @RequiredArgsConstructor
 public class WorkloadProbeOperations {
@@ -167,9 +167,7 @@ public class WorkloadProbeOperations {
     }
 
     private WorkloadProbeResultDTO match(WorkloadProbeTargetDTO t, List<Cand> listed) {
-        // 名字序排序：命中多个时取谁必须稳定（否则同一个集群每次刷新看到的版本号会跳）
-        List<Cand> matched = listed.stream().filter(c -> matches(t, c))
-                .sorted(Comparator.comparing(Cand::name)).toList();
+        List<Cand> matched = candidates(t, listed);
 
         WorkloadProbeResultDTO r = new WorkloadProbeResultDTO();
         r.setNamespace(t.getNamespace());
@@ -206,18 +204,20 @@ public class WorkloadProbeOperations {
         return r;
     }
 
-    /** 镜像仓库片段命中**任一**容器的镜像即算（多容器组件存在，如 whisker） */
-    private static boolean matches(WorkloadProbeTargetDTO t, Cand c) {
-        if (t.getName() != null && !t.getName().isBlank() && t.getName().equals(c.name())) {
-            return true;
+    /** 同一命名空间、类型下名称唯一。镜像可能命中多个工作负载，此时按名称稳定排序。 */
+    private static List<Cand> candidates(WorkloadProbeTargetDTO target, List<Cand> listed) {
+        String name = target.getName();
+        if (name != null && !name.isBlank()) {
+            for (Cand c : listed) {
+                if (name.equals(c.name())) return List.of(c);
+            }
         }
-        if (t.getImageRepo() == null || t.getImageRepo().isBlank()) {
-            return false;
-        }
-        return c.containers().stream()
-                .map(Container::getImage)
-                .filter(Objects::nonNull)
-                .anyMatch(img -> img.contains(t.getImageRepo()));
+        String repo = target.getImageRepo();
+        if (repo == null || repo.isBlank()) return List.of();
+        return listed.stream()
+                .filter(c -> c.containers().stream().map(Container::getImage)
+                        .filter(Objects::nonNull).anyMatch(img -> img.contains(repo)))
+                .sorted(Comparator.comparing(Cand::name)).toList();
     }
 
     /**

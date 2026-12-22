@@ -61,7 +61,7 @@ class ClusterComponentServiceTest {
 
         service.refresh("c1");
         verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
-                entries -> entries.containsKey("cluster:components:c1") && !entries.get("cluster:components:c1").isEmpty()),
+                entries -> entries.containsKey("cluster:components:v2:c1") && !entries.get("cluster:components:v2:c1").isEmpty()),
                 any(Duration.class));
         verify(client).probe(eq("c1"), any());
         verifyNoMoreInteractions(client);
@@ -177,6 +177,80 @@ class ClusterComponentServiceTest {
         assertThat(unavailable.getHealthIssues().getFirst().category()).isEqualTo("UNKNOWN");
         assertThat(unavailable.getReady()).isEqualTo(3);
         verify(client, times(2)).diagnoseComponents(anyString(), any());
+    }
+
+    @Test
+    void calicoDegradationIsVisibleWithoutDisablingTheControllerOrDisclosingClusterDetails() {
+        var controller = probe("calico-system", true, 1, 1, "v3.30.3");
+        controller.setName("calico-kube-controllers");
+        var nodes = probe("calico-system", true, 3, 4, "v3.30.3");
+        nodes.setKind("daemonset");
+        nodes.setDetail("节点 gpu-node1 离线");
+        var operator = probe("tigera-operator", true, 0, 1, "v1.2.3");
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(controller, nodes, operator)));
+        var service = svcWith(client, DEFAULT_GROUPS);
+        var flags = service.flags("c1");
+        var network = flags.get("network");
+        assertThat(network.available()).isTrue();
+        assertThat(network.missing()).isEmpty();
+        assertThat(network.reason()).isNull();
+        assertThat(network.warning()).contains("节点代理", "3/4", "Tigera Operator", "0/1", "仍可操作")
+                .doesNotContain("calico-system", "tigera-operator", "gpu-node1", "v3.30.3", "v1.2.3");
+        assertThat(flags.get("ipam")).isEqualTo(network);
+        assertThat(flags.get("ci").warning()).isNull();
+        assertThat(find(service.status("c1"), "calico").getFeatureWarning()).isEqualTo(network.warning());
+        ArgumentCaptor<List<WorkloadProbeTargetDTO>> targets = ArgumentCaptor.forClass(List.class);
+        verify(client, org.mockito.Mockito.atLeastOnce()).probe(eq("c1"), targets.capture());
+        assertThat(targets.getValue()).filteredOn(p -> !"crd".equals(p.getKind()))
+                .allSatisfy(p -> assertThat(com.coding.common.constants.ProbeNamespaces.DEFAULT).contains(p.getNamespace()));
+        assertThat(targets.getValue()).filteredOn(p -> "seaweedfs-master".equals(p.getName()))
+                .singleElement().satisfies(p -> assertThat(p.getImageRepo()).isNull());
+        verify(client, org.mockito.Mockito.never()).diagnoseComponents(anyString(), any());
+    }
+
+    @Test
+    void calicoDegradationIsScopedToTheInstallationAndNeverOverridesAHardBlock() {
+        var controller = probe("calico-system", true, 1, 1, null);
+        var nodes = probe("calico-system", true, 4, 4, null);
+        nodes.setKind("daemonset");
+        var operator = probe("tigera-operator", true, 0, 1, null);
+        var healthy = svc(List.of(controller, nodes)).flags("c1").get("network");
+        assertThat(healthy.available()).isTrue();
+        assertThat(healthy.warning()).isNull();
+        var degraded = svc(List.of(controller, nodes, operator)).flags("c1").get("ipam");
+        assertThat(degraded.warning()).contains("Tigera Operator").doesNotContain("节点代理");
+        var error = probe("tigera-operator", false, null, null, null, "internal-token-123");
+        var unknown = svc(List.of(controller, nodes, error)).flags("c1").get("network");
+        assertThat(unknown.available()).isTrue();
+        assertThat(unknown.warning()).contains("状态未知").doesNotContain("internal-token-123");
+        var legacy = probe("kube-system", true, 2, 2, null);
+        legacy.setKind("daemonset");
+        assertThat(svc(List.of(legacy, operator)).flags("c1").get("network").warning()).isNull();
+        controller.setReady(0);
+        var blocked = svc(List.of(controller, nodes, operator)).flags("c1").get("network");
+        assertThat(blocked.available()).isFalse();
+        assertThat(blocked.reason()).contains("Calico", "运行异常");
+        assertThat(blocked.warning()).isNull();
+    }
+
+    @Test
+    void seaweedRequiresTheMasterEvenWhenAllOtherServicesAreReady() {
+        var master = probe("platform-storage", true, 0, 1, "4.17");
+        master.setKind("statefulset");
+        master.setName("seaweedfs-master");
+        var unhealthy = svc(List.of(master));
+        assertThat(unhealthy.seaweedUnavailableReason("c1")).contains("SeaweedFS", "运行异常");
+        assertThat(svc(List.of()).seaweedUnavailableReason("c1")).contains("未安装", "SeaweedFS");
+        master.setReady(1);
+        var healthy = svc(List.of(master));
+        assertThat(healthy.seaweedInstalled("c1")).isTrue();
+        assertThat(find(healthy.status("c1"), "seaweedfs").getWorkloadName()).isEqualTo("seaweedfs-master");
+        var results = aligned(List.of(master));
+        results.stream().filter(r -> "seaweedfs-s3".equals(r.getName())).forEach(r -> r.setFound(false));
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(results);
+        assertThat(svcWith(client, DEFAULT_GROUPS).seaweedUnavailableReason("c1")).contains("S3");
     }
 
     @Test
@@ -1189,6 +1263,9 @@ class ClusterComponentServiceTest {
             item.setName(feature.target().name());
             out.add(item);
         }
+        var operator = ClusterComponentService.TIGERA_OPERATOR;
+        out.add(overrides.stream().filter(r -> operator.namespace().equals(r.getNamespace())).findFirst()
+                .orElseGet(() -> probe(operator.namespace(), false, null, null, null)));
         return out;
     }
 

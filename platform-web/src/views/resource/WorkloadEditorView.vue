@@ -199,8 +199,8 @@ const replicas = computed<number | undefined>({
 })
 
 // ---------- 固定 IP（Calico ipAddrs 注解；双栈 v4+v6） ----------
-/** capability 门禁：集群无 projectcalico.org → 整字段隐藏 */
-const { hasCalico, hasCalicoCrd, calicoReason, components: meshComponents } =
+/** 固定 IP 依赖网络能力，只有集群管理员还会发起 IPAM 点查。 */
+const { hasCalico, hasCalicoCrd, calicoReason, calicoNotice, ipamNotice, components: meshComponents } =
   useClusterCapability(computed(() => state.clusterId ?? null))
 const originalStaticIps = ref<string[]>([])
 /** 启用门禁：kind ∈ {deploy, sts} && replicas==1（未填按 K8s 默认 1）；不满足则禁用 + 说明 */
@@ -226,6 +226,7 @@ const reservedIpsTruncated = ref(false)
 const filteredOutPoolNames = ref<string[]>([])
 let reservedIpsLoadedFor: string | null = null
 const perm = usePermission()
+const staticIpNotice = computed(() => perm.has(apiCodes.clusterManage) ? ipamNotice.value : calicoNotice.value)
 
 async function loadReservedIpOptions(): Promise<void> {
   const clusterId = state.clusterId
@@ -1018,6 +1019,7 @@ const contextDesc = computed(() => {
                   <div v-if="!hasCalico" class="form-tip warn">{{ calicoReason }}，仅可清除已有固定 IP。</div>
                   <div v-else-if="!staticIpAllowed" class="form-tip warn">仅单副本（replicas=1）的 Deployment/StatefulSet 可配置固定 IP（当前：{{ form.kind === 'daemonset' ? 'DaemonSet 不支持' : `replicas=${form.replicas ?? 1}` }}）</div>
                   <template v-else>
+                    <div v-if="staticIpNotice" class="form-tip warn">{{ staticIpNotice }}</div>
                     <div v-if="perm.has(apiCodes.clusterManage) && allowedPoolNames.length > 0" class="form-tip">本命名空间可用池：{{ allowedPoolNames.join('、') }}<template v-if="reservedIpOptions.length === 0"><template v-if="filteredOutPoolNames.length">——集群已有保留 IP，但都不在以上池内（当前涉及：{{ filteredOutPoolNames.join('、') }}），请在「保留 IP」页把目标 IP 保留到上述池</template><template v-else>——暂无保留 IP 候选，请先在「保留 IP」页从这些池保留目标 IP</template></template></div>
                     <div v-else-if="!perm.has(apiCodes.clusterManage)" class="form-tip">无集群管理权限，取不到保留 IP 候选（已有值仍可回显提交）</div>
                     <div v-if="reservedIpsTruncated" class="form-tip">部分保留段超过 {{ RESERVED_IP_CAP_PER_CIDR }} 个 IP，未全部展开</div>

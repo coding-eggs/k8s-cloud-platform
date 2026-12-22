@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import CalicoListNotice from './CalicoListNotice.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { calicoApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
@@ -101,10 +102,8 @@ async function remove(row: CalicoSecurityResource) {
       <el-button v-if="canEdit" type="primary" :icon="Plus" :disabled="!canCreate" @click="open('editor')">创建{{ page.name }}</el-button>
     </PageHeader>
 
-    <div v-if="clusterId && !supported" class="cap-banner">
-      {{ cap.policyReason.value }}，创建和编辑已禁用。
-      <el-button v-if="cap.canRefresh.value" size="small" @click="cap.refresh()">刷新能力</el-button>
-    </div>
+    <CalicoListNotice v-if="clusterId" :notice="cap.policyNotice.value" :blocked="!supported"
+                      :can-refresh="cap.canRefresh.value" @refresh="cap.refresh" />
     <el-table v-loading="loading" :data="filtered" stripe :row-key="'name'">
       <el-table-column label="名称" min-width="220">
         <template #default="{ row }">
@@ -163,6 +162,5 @@ async function remove(row: CalicoSecurityResource) {
 </template>
 
 <style scoped>
-.cap-banner { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; color: var(--el-color-warning); font-size: 13px; }
 .muted { font-size: 12px; color: var(--text-3); line-height: 1.6; }
 </style>

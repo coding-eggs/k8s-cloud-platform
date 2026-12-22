@@ -29,7 +29,7 @@ public class ClusterComponentCatalog {
     /**
      * ⚠️ 顺序即展示顺序（单测钉住）。工作负载判据的 {@code imageRepo} 按**镜像仓库片段**写：
      * Helm release 名可变（{@code ps-kube-prometheus-stack-operator}），仓库路径不变。
-     * {@code name} 只给名字稳定的组件当快路径（istiod / ztunnel / calico-node）。
+     * 名称稳定时优先匹配 {@code name}。若不同角色共用镜像，省略 {@code imageRepo} 以严格按名称识别。
      */
     private static final List<ComponentDef> COMPONENTS = List.of(
             new ComponentDef("metrics-server", "metrics-server", "metrics.k8s.io",
@@ -75,11 +75,9 @@ public class ClusterComponentCatalog {
                             "opentelemetry-operator/opentelemetry-operator", null)),
                     List.of("otel-collection")),
             // 对象存储：集群级一套服务（master / volume / filer / s3 网关），桶与 AK/SK 后续按租户分配。
-            // 没有 CRD：chart 直接下发工作负载，所以判据只有活的工作负载 —— 认 StatefulSet seaweedfs-master
-            // （chart 的 fullnameOverride 钉成 seaweedfs，release 名变了也不影响探测）。
+            // master、filer、volume 共用镜像。chart 固定 fullnameOverride，必须单独识别 master。
             new ComponentDef("seaweedfs", "对象存储（SeaweedFS）", null,
-                    List.of(new ComponentProbe("platform-storage", "statefulset",
-                            "chrislusf/seaweedfs", "seaweedfs-master")),
+                    List.of(new ComponentProbe("platform-storage", "statefulset", null, "seaweedfs-master")),
                     List.of("object-storage")),
             // 镜像仓库：chart 直接下发工作负载，判据只有活的工作负载。
             // 认 Deployment harbor-core（chart 的 fullnameOverride 钉成 harbor，release 名变了也不影响探测）。

@@ -71,7 +71,8 @@ public class ClusterComponentService {
     public static final String NOT_INSTALLED = "NOT_INSTALLED";
     public static final String UNKNOWN = "UNKNOWN";
 
-    private static final String KEY_PREFIX = "cluster:components:";
+    // 旧探测缓存可能将 SeaweedFS Admin 当成 Master，滚动发布期间也不复用。
+    private static final String KEY_PREFIX = "cluster:components:v2:";
     /** 45s —— 组件是分钟级变化的东西；装完想看最新状态走「重新探测」（探完覆写缓存） */
     private static final Duration TTL = Duration.ofSeconds(45);
     private static final TypeReference<List<ComponentStatusDTO>> LIST_TYPE = new TypeReference<>() {};
@@ -186,16 +187,20 @@ public class ClusterComponentService {
             List<ComponentDef> deps = catalog.componentsOf(feature);
             List<String> missing = new ArrayList<>();
             List<String> reasons = new ArrayList<>();
+            List<String> warnings = new ArrayList<>();
             for (ComponentDef dep : deps) {
                 ComponentStatusDTO row = all.stream().filter(s -> dep.code().equals(s.getCode())).findFirst().orElse(null);
                 String reason = reasonOf(row, dep.name(), feature);
                 if (reason != null) {
                     missing.add(dep.name());
                     reasons.add(reason);
+                } else if (row.getFeatureWarning() != null) {
+                    warnings.add(row.getFeatureWarning());
                 }
             }
             out.put(feature, new ComponentFlagDTO(missing.isEmpty(),
-                    reasons.isEmpty() ? null : String.join("；", reasons), missing));
+                    reasons.isEmpty() ? null : String.join("；", reasons), missing,
+                    missing.isEmpty() && !warnings.isEmpty() ? String.join("；", warnings) : null));
         }
         ComponentFlagDTO collection = out.get(ComponentFeatureGuard.OTEL_COLLECTION);
         if (collection != null) out.put("otel-logs", collection.available() ? otelLogsFlag(clusterId) : collection);
@@ -264,6 +269,9 @@ public class ClusterComponentService {
     // 同一次批量探测内按功能检查依赖；不参与组件本身的“任一探针命中”安装判定。
     record FeatureProbe(String feature, String label, ComponentProbe target) {}
     static final String HARBOR_ROUTE = "harbor-route";
+    // 外部部署可以没有 Tigera Operator。它的就绪状态只影响降级提示，不能作为安装判据。
+    static final ComponentProbe TIGERA_OPERATOR =
+            new ComponentProbe("tigera-operator", "deployment", null, "tigera-operator");
     static final List<FeatureProbe> FEATURE_PROBES = List.of(
             new FeatureProbe(HARBOR_ROUTE, "Istio external-gateway",
                     new ComponentProbe("istio-system", "deployment", null, "external-gateway")),
@@ -290,6 +298,29 @@ public class ClusterComponentService {
         return null;
     }
 
+    private static String calicoWarning(String namespace, WorkloadProbeResultDTO nodes, WorkloadProbeResultDTO operator) {
+        List<String> issues = new ArrayList<>();
+        appendReadiness(issues, "节点代理", nodes, true);
+        if ("calico-system".equals(namespace)) {
+            appendReadiness(issues, "Tigera Operator", operator, false);
+        }
+        if (issues.isEmpty()) return null;
+        return "Calico " + String.join("，", issues) + "。仍可操作，配置可能延迟生效，请检查组件状态。";
+    }
+
+    private static void appendReadiness(List<String> issues, String label, WorkloadProbeResultDTO probe,
+                                        boolean required) {
+        if (probe == null || probe.getError() != null) {
+            issues.add(label + "状态未知");
+        } else if (!probe.isFound()) {
+            if (required) issues.add("未探测到" + label);
+        } else if (probe.getDesired() == null || probe.getReady() == null) {
+            issues.add(label + "就绪数未知");
+        } else if (probe.getDesired() <= 0 || probe.getReady() < probe.getDesired()) {
+            issues.add(label + "未完全就绪（" + probe.getReady() + "/" + probe.getDesired() + "）");
+        }
+    }
+
     private List<ComponentStatusDTO> probe(String clusterId) {
         Map<String, List<String>> groups = capabilityService.groups(clusterId);
         // 画像决定可用 recipe；读不到就按"没有 recipe"处理（版本列留空），不让探测整体失败
@@ -306,6 +337,10 @@ public class ClusterComponentService {
         }
 
         FEATURE_PROBES.forEach(p -> targets.add(targetOf(p.target())));
+        int operatorIndex = targets.size();
+        targets.add(targetOf(TIGERA_OPERATOR));
+        WorkloadProbeResultDTO operator = null;
+        Map<String, WorkloadProbeResultDTO> calicoNodes = new HashMap<>();
         Map<String, String> problems = new LinkedHashMap<>();
         Map<String, WorkloadProbeResultDTO> byCode = new HashMap<>();
         if (!targets.isEmpty()) {
@@ -333,7 +368,12 @@ public class ClusterComponentService {
                         ? results.get(i)
                         : incompleteResult(targets.get(i));
                 byCode.merge(codes.get(i), r, ClusterComponentService::prefer);
+                var target = targets.get(i);
+                if ("calico".equals(codes.get(i)) && "daemonset".equals(target.getKind())) {
+                    calicoNodes.put(target.getNamespace(), r);
+                }
             }
+            if (operatorIndex < results.size()) operator = results.get(operatorIndex);
             for (int i = 0; i < FEATURE_PROBES.size(); i++) {
                 FeatureProbe probe = FEATURE_PROBES.get(i);
                 int index = codes.size() + i;
@@ -351,6 +391,10 @@ public class ClusterComponentService {
                         || recipes.supportsProfile(s.getCode(), profile))
                 .toList();
         for (ComponentStatusDTO row : statuses) {
+            if ("calico".equals(row.getCode()) && HEALTHY.equals(row.getState())) {
+                // 只检查本次命中的安装位置，不能混用新旧两套 Calico 的节点副本。
+                row.setFeatureWarning(calicoWarning(row.getNamespace(), calicoNodes.get(row.getNamespace()), operator));
+            }
             var blocked = new LinkedHashMap<String, String>();
             for (String code : row.getFeatures()) {
                 if (problems.containsKey(code)) blocked.put(code, problems.get(code));

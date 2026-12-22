@@ -1425,6 +1425,8 @@ export interface K8sComponentStatus {
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   platformImageIssue?: string | null
   featureBlocks?: Record<string, string> | null
+  /** 依赖降级但功能仍可使用。 */
+  featureWarning?: string | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
   harborCurrent?: K8sHarborInstall | null
   /** Istio 组件当前的应用网关域名和 Secret 名，不回填 PEM。 */
@@ -1785,6 +1787,8 @@ export interface K8sComponentOperation {
 export interface K8sComponentFlag {
   available: boolean
   reason?: string | null
+  /** 功能仍可用时的降级提示，不参与禁用判断。 */
+  warning?: string | null
   missing: string[]
 }
 

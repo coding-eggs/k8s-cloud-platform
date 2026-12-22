@@ -20,7 +20,7 @@ const name = computed(() => (route.query.name as string) || '')
 
 // ---- capability 门禁：crd.projectcalico.org（ipamblocks）缺失 → IPAM 派生段降级「—」----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, calicoReason, hasCalicoCrd, ipamReason } = useClusterCapability(capClusterId)
+const { hasCalico, hasCalicoCrd, ipamNotice } = useClusterCapability(capClusterId)
 
 async function loadClusters(): Promise<void> {
   clusters.value = await clusterApi.list()
@@ -184,6 +184,7 @@ watch(clusterId, () => {
   void refresh()
 })
 watch(hasCalicoCrd, (v) => {
+  if (!v && activeTab.value === 'ipam') activeTab.value = 'overview'
   if (!v || !name.value) return
   void loadSummary()
   if (activeTab.value === 'ipam' && !blocksLoaded.value) void loadBlocks()
@@ -202,7 +203,7 @@ watch(hasCalicoCrd, (v) => {
       <el-button type="primary" :disabled="!pool || !hasCalico" @click="goReserve">保留 IP</el-button>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="ipamNotice" :title="ipamNotice" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="loadError" title="加载失败" description="该地址池可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
@@ -231,25 +232,22 @@ watch(hasCalicoCrd, (v) => {
               </section>
             </aside>
 
-            <main class="ov-main">
+            <main v-if="hasCalicoCrd" class="ov-main">
               <h3 class="info-title">IPAM 汇总（派生，非 CRD）</h3>
-              <div v-if="hasCalicoCrd && summaryTiles" class="stat-grid">
+              <div v-if="summaryTiles" class="stat-grid">
                 <div v-for="t in summaryTiles" :key="t.label" class="stat-tile">
                   <div class="stat-value">{{ t.value }}</div>
                   <div class="stat-label">{{ t.label }}</div>
                 </div>
               </div>
-              <div v-else-if="!hasCalicoCrd" class="muted notice">{{ ipamReason }}</div>
               <div v-else class="muted notice">IPAM 汇总加载中…</div>
             </main>
           </div>
         </el-tab-pane>
 
         <!-- IP 分配 / 可保留（★ M 锚定派生；空闲靠缺席判定，永不枚举补集） -->
-        <el-tab-pane label="IP 分配 / 可保留" name="ipam">
-          <div v-if="!hasCalicoCrd" class="muted notice pad">{{ ipamReason }}</div>
-
-          <div v-else class="ipam-panel">
+        <el-tab-pane label="IP 分配 / 可保留" name="ipam" :disabled="!hasCalicoCrd">
+          <div v-if="hasCalicoCrd" class="ipam-panel">
             <!-- 点查：单 CIDR/IP 是否空闲 -->
             <div class="check-bar">
               <el-input v-model="checkInput" placeholder="输入 CIDR 或单个 IP，判断是否空闲（如 10.48.0.5 或 10.48.0.0/26）" style="width: 440px" clearable @keyup.enter="doCheck" />
@@ -363,7 +361,6 @@ watch(hasCalicoCrd, (v) => {
 /* IPAM tab */
 .ipam-panel { padding: 4px 0; }
 .notice { font-size: 13px; line-height: 1.6; }
-.pad { padding: 12px 0; }
 .check-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .free-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .free-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }

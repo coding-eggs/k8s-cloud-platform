@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, MoreFilled } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import CalicoListNotice from './CalicoListNotice.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { clusterApi, calicoApi } from '@/api'
 import { useClusterCapability } from '@/composables/useClusterCapability'
@@ -24,7 +25,7 @@ async function loadClusters(): Promise<void> {
 
 // ---- capability 门禁：hasCalico（create）/ hasCalicoCrd（IPAM 派生，含利用率列）----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, calicoReason, hasCalicoCrd, ipamReason, refresh: refreshCap } = useClusterCapability(capClusterId)
+const { hasCalico, hasCalicoCrd, ipamNotice, canRefresh, refresh: refreshCap } = useClusterCapability(capClusterId)
 
 // ---- 池列表 + 利用率（每池一次 summary：M 锚定 + 后端 45s TTL 缓存，单池失败降级「—」）----
 const loading = ref(false)
@@ -122,11 +123,8 @@ usePaletteAction({
       <el-button type="primary" :icon="Plus" :disabled="!hasCalico" @click="onCreate">创建地址池</el-button>
     </PageHeader>
 
-    <div v-if="clusterId && !hasCalico" class="cap-banner">
-      <span>{{ calicoReason }}，创建和编辑已禁用。</span>
-      <el-button size="small" @click="refreshCap">刷新能力</el-button>
-    </div>
-    <div v-else-if="clusterId && !hasCalicoCrd" class="cap-banner">{{ ipamReason }}，无法查看 IPAM 利用率。</div>
+    <CalicoListNotice v-if="clusterId" :notice="ipamNotice" :blocked="!hasCalico"
+                      :can-refresh="canRefresh" @refresh="refreshCap" />
 
     <el-table v-loading="loading" :data="pools" stripe class="pool-table">
       <el-table-column label="名称" min-width="180">
@@ -178,23 +176,11 @@ usePaletteAction({
       </el-table-column>
     </el-table>
 
-    <EmptyState v-if="!loading && !pools.length" title="暂无地址池" description="该集群下没有 IPPool，或尚未探测到 Calico 能力。" />
+    <EmptyState v-if="!loading && !pools.length" title="暂无地址池" description="该集群下没有 IPPool。" />
   </div>
 </template>
 
 <style scoped>
-.cap-banner {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--el-color-warning-light-5);
-  border-radius: 8px;
-  background: var(--el-color-warning-light-9);
-  color: var(--text-2);
-  font-size: 13px;
-}
 .pool-table { margin-top: 4px; }
 .mono { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 12.5px; }
 .muted { color: var(--text-3); }

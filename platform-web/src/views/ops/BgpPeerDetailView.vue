@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useClusterCapability } from '@/composables/useClusterCapability'
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
@@ -16,6 +17,7 @@ const router = useRouter()
 // ---- 上下文：集群级（clusterId 来自 query + 下拉切换）；name 来自 query，不可改 ----
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref((route.query.clusterId as string) || '')
+const { calicoNotice } = useClusterCapability(clusterId)
 const name = (route.query.name as string) || ''
 
 function goBack(): void {
@@ -77,6 +79,7 @@ onMounted(async () => {
       <el-button :icon="Refresh" circle size="small" :disabled="!clusterId" @click="load" />
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
+    <el-alert v-if="clusterId && calicoNotice" :title="calicoNotice" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="loadError" title="加载失败" description="该 BGP 对等体可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>

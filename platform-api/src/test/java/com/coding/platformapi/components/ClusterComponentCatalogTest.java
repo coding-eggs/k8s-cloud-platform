@@ -36,6 +36,18 @@ class ClusterComponentCatalogTest {
     }
 
     @Test
+    void seaweedRequiresTheChartMasterEvenWhenOtherRolesShareItsImage() {
+        var probes = catalog.byCode("seaweedfs").probes();
+        assertThat(probes).containsExactly(new ComponentProbe("platform-storage", "statefulset", null, "seaweedfs-master"));
+        var recipes = new ComponentRecipeCatalog();
+        for (String profile : List.of("BUSINESS", "MANAGEMENT")) {
+            var release = recipes.recipeOf("seaweedfs", profile).releases().getFirst();
+            assertThat(probes.getFirst().namespace()).isEqualTo(release.namespace());
+            assertThat(probes.getFirst().name()).isEqualTo(release.contractValues().get("fullnameOverride") + "-master");
+        }
+    }
+
+    @Test
     void everyComponentHasAtLeastOneJudge() {
         // 两个判据都没有的组件永远答不出"装没装"，是不完整的定义
         for (ComponentDef d : catalog.all()) {

@@ -3,6 +3,7 @@ import { clusterApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import { useClusterComponents } from '@/composables/useClusterComponents'
+import { useCalicoCapability } from './useCalicoCapability'
 import type { K8sClusterCapability } from '@/types'
 
 /**
@@ -87,29 +88,12 @@ export function useClusterCapability(clusterId: Ref<string | null | undefined>) 
   const metricsAvailable = computed(() =>
     hasMetricsServer.value || hasCustomMetrics.value || hasExternalMetrics.value)
 
-  // API 可能在卸载后残留。资源写入和 IPAM 都要求对应组件就绪。
-  const calicoV3 = computed(() => cap.value['projectcalico.org']?.includes('v3'))
-  const calicoV1 = computed(() => cap.value['crd.projectcalico.org']?.includes('v1'))
-  function apiIssue(missing: string): string {
-    if (loading.value) return '正在检查集群 API 能力…'
-    if (!probed.value) return '暂时无法获取集群 API 能力，请重新探测'
-    return missing ? '未探测到 ' + missing + '，请检查 Calico 安装状态并刷新集群能力' : ''
-  }
-  const calicoReason = computed(() => comp.unavailableReason('network')
-    || apiIssue(calicoV3.value ? '' : 'projectcalico.org/v3'))
-  const ipamReason = computed(() => comp.unavailableReason('ipam')
-    || apiIssue(!calicoV3.value ? 'projectcalico.org/v3' : !calicoV1.value ? 'crd.projectcalico.org/v1' : ''))
-  const policyReason = computed(() => comp.unavailableReason('network')
-    || apiIssue(calicoV3.value || calicoV1.value ? '' : 'projectcalico.org/v3 或 crd.projectcalico.org/v1'))
-  const hasCalico = computed(() => !calicoReason.value)
-  const hasCalicoCrd = computed(() => !ipamReason.value)
-
   watch([clusterId, canRead], () => { void load() }, { immediate: true, flush: 'sync' })
 
   return {
     cap, loading, probed, hasMetricsServer, metricsServerReason, hasCustomMetrics, hasExternalMetrics,
-    hpaSupportsBehavior, metricsAvailable, hasCalico, hasCalicoCrd,
-    calicoReason, ipamReason, policyReason, components: comp,
+    hpaSupportsBehavior, metricsAvailable, components: comp,
+    ...useCalicoCapability(cap, loading, comp),
     /** 当前身份是否有权读能力快照（消费方可在无权限时隐藏/改写门禁提示，而不是让它静默恒真） */
     canRead: computed(() => canRead()),
     /** 当前身份是否有权刷新能力（写操作，仅平台管理员） */

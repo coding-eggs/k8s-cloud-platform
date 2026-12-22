@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, MoreFilled } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import CalicoListNotice from './CalicoListNotice.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { calicoApi } from '@/api'
 import { useClusterCapability } from '@/composables/useClusterCapability'
@@ -19,7 +20,7 @@ const { clusters, clusterId } = useClusterListSelection()
 
 // ---- capability 门禁：hasCalico（无 Calico 能力时禁用创建）----
 const capClusterId = computed(() => clusterId.value || null)
-const { hasCalico, calicoReason, refresh: refreshCap } = useClusterCapability(capClusterId)
+const { hasCalico, calicoNotice, canRefresh, refresh: refreshCap } = useClusterCapability(capClusterId)
 
 // ---- 列表（写权限 platform:cluster:manage，进本页即可写）----
 const loading = ref(false)
@@ -102,10 +103,8 @@ usePaletteAction({
       <el-button type="primary" :icon="Plus" :disabled="!hasCalico" @click="onCreate">创建 BGP 对等体</el-button>
     </PageHeader>
 
-    <div v-if="clusterId && !hasCalico" class="cap-banner">
-      <span>{{ calicoReason }}，创建和编辑已禁用。</span>
-      <el-button size="small" @click="refreshCap">刷新能力</el-button>
-    </div>
+    <CalicoListNotice v-if="clusterId" :notice="calicoNotice" :blocked="!hasCalico"
+                      :can-refresh="canRefresh" @refresh="refreshCap" />
 
     <el-table v-loading="loading" :data="items" stripe class="list-table">
       <el-table-column label="名称" min-width="180">
@@ -147,16 +146,11 @@ usePaletteAction({
       </el-table-column>
     </el-table>
 
-    <EmptyState v-if="!loading && !items.length" title="暂无 BGP 对等体" description="该集群下没有 BGPPeer，或尚未探测到 Calico 能力。" />
+    <EmptyState v-if="!loading && !items.length" title="暂无 BGP 对等体" description="该集群下没有 BGPPeer。" />
   </div>
 </template>
 
 <style scoped>
-.cap-banner {
-  display: flex; align-items: center; gap: 12px; margin-bottom: 12px;
-  padding: 10px 14px; border: 1px solid var(--el-color-warning-light-5); border-radius: 8px;
-  background: var(--el-color-warning-light-9); color: var(--text-2); font-size: 13px;
-}
 .list-table { margin-top: 4px; }
 .mono { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 12.5px; }
 .muted { color: var(--text-3); }

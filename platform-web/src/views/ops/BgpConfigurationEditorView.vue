@@ -17,7 +17,7 @@ const router = useRouter()
 // ---- 上下文：集群级（clusterId 来自 query + 下拉切换）；?name= → 编辑回填，无 name → 创建 ----
 const clusters = ref<K8sCluster[]>([])
 const clusterId = ref((route.query.clusterId as string) || '')
-const { hasCalico, calicoReason } = useClusterCapability(clusterId)
+const { hasCalico, calicoReason, calicoNotice } = useClusterCapability(clusterId)
 const editing = ref<string | null>(route.query.name as string | null)
 
 async function loadClusters(): Promise<void> {
@@ -186,7 +186,7 @@ onMounted(async () => {
       </el-select>
       <el-button @click="goBack()">返回</el-button>
     </PageHeader>
-    <el-alert v-if="!hasCalico" :title="calicoReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="calicoNotice" :title="calicoNotice" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该 BGP 配置可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack()">返回列表</el-button>

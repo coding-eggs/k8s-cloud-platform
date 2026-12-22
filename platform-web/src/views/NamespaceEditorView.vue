@@ -69,7 +69,7 @@ function resetForm(): void {
 }
 
 // ---- Calico 绑定池（B3 §11；ns annotation cni.projectcalico.org/ipv{4,6}pools）----
-const { hasCalico, calicoReason, components } = useClusterCapability(clusterId)
+const { hasCalico, calicoNotice, components } = useClusterCapability(clusterId)
 const initialPools = { v4: [] as string[], v6: [] as string[] }
 const perm = usePermission()
 const ippools = ref<K8sIpool[]>([])
@@ -352,7 +352,9 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
             <el-form-item>
               <template #label>绑定地址池（Calico）<FieldHelp tip="圈定该命名空间 Pod 自动分配 IP 使用的地址池（ns annotation cni.projectcalico.org/ipv{4,6}pools）。留空 = Calico 默认分配；引用的池须已存在。IPv6 池仅双栈集群（IPV4_AND_IPV6）可选，单栈集群隐藏对应族。工作负载「固定 IP」只能选本命名空间绑定池（未绑定则默认池）中的保留 IP。" /></template>
               <div class="pool-selects">
-                <div v-if="!hasCalico" class="form-tip warn">{{ calicoReason }}，仅可清除已有地址池绑定。</div>
+                <div v-if="calicoNotice" class="form-tip warn">
+                  {{ calicoNotice }}<template v-if="!hasCalico">，仅可清除已有地址池绑定。</template>
+                </div>
                 <el-select v-if="v4PoolAllowed" v-model="form.ipv4Pools" :disabled="!hasCalico && !form.ipv4Pools.length" multiple filterable clearable placeholder="IPv4 池（留空 = 默认分配）" style="width: 100%">
                   <el-option v-for="p in hasCalico ? v4PoolOptions : []" :key="p.name" :label="`${p.name}（${p.cidr}）`" :value="p.name" />
                 </el-select>

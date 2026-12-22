@@ -10,6 +10,10 @@ import java.util.List;
  * @param available 该功能依赖的组件**全部**处于 INSTALLED_HEALTHY
  * @param reason    人读的一句话（缺什么 / 探测不到），展示用
  * @param missing   缺的组件**展示名**列表（前端可据此高亮）
+ * @param warning   仍可使用时的降级提示，不能当成禁用原因
  */
-public record ComponentFlagDTO(boolean available, String reason, List<String> missing) {
+public record ComponentFlagDTO(boolean available, String reason, List<String> missing, String warning) {
+    public ComponentFlagDTO(boolean available, String reason, List<String> missing) {
+        this(available, reason, missing, null);
+    }
 }

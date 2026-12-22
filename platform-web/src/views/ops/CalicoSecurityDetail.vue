@@ -21,7 +21,7 @@ const route = useRoute()
 const perm = usePermission()
 const page = computed(() => calicoPages[props.kind])
 const clusterId = computed(() => String(route.query.clusterId ?? ''))
-const { policyReason } = useClusterCapability(clusterId)
+const { policyReason, policyNotice } = useClusterCapability(clusterId)
 const name = computed(() => String(route.query.name ?? ''))
 const row = ref<CalicoSecurityResource>()
 const tab = ref('detail')
@@ -65,7 +65,7 @@ watch([clusterId, name, () => props.kind], () => {
                  type="primary" :disabled="!!policyReason" @click="router.push({ path: page.path + '/editor', query: { clusterId, name } })">编辑</el-button>
       <el-button @click="router.push({ path: page.path, query: { clusterId } })">返回列表</el-button>
     </PageHeader>
-    <el-alert v-if="policyReason" :title="policyReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="policyNotice" :title="policyNotice" type="warning" :closable="false" show-icon />
     <div v-if="row" class="detail">
       <el-tabs v-model="tab" @tab-change="load">
         <el-tab-pane label="详情" name="detail">
