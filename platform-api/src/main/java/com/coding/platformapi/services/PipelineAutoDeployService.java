@@ -1,5 +1,9 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.audit.AuditAction;
+import com.coding.common.audit.AuditRecorder;
+import com.coding.common.audit.AuditTrail;
+import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -89,6 +93,7 @@ public class PipelineAutoDeployService {
     private String dataKey = "data";
     private final JwtDecoder decoder;
     private final StringRedisTemplate redis;
+    private final AuditRecorder audit;
     private final AtomicBoolean scanning = new AtomicBoolean();
 
     /** 触发方只有流水线运行权限时，不能通过代发绕过应用发布权限。 */
@@ -114,7 +119,12 @@ public class PipelineAutoDeployService {
         Duration ttl = Duration.between(Instant.now(), jwt.getExpiresAt());
         if (ttl.toMillis() <= 0) throw error(EXPIRED);
         try {
+            var origin = new PlatformAuditLog();
+            origin.setTenantId(run.getTenantId());
+            AuditTrail.mode(origin, authentication, auth.hatTenantId());
             redis.opsForValue().set(KEY + run.getRunName(), JSON.createObjectNode()
+                    .put("viewType", origin.getViewType()).put("accessMode", origin.getAccessMode())
+                    .put("requestId", AuditTrail.validId(AuditTrail.requestId()))
                     .put("allocation", app.getAllocationId()).put("namespaceUid", app.getNamespaceUid())
                     .put("live", live).put("token", jwt.getTokenValue()).toString(), ttl);
         } catch (RuntimeException e) {
@@ -255,8 +265,25 @@ public class PipelineAutoDeployService {
                 if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
                         "已提交应用发布", executionId) != 1) throw error("自动部署已处理或运行已删除");
             });
-            K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () ->
-                    releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic));
+            K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () -> {
+                Long id = releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic);
+                // 自动发布不经过 HTTP 发布入口。事务成功后补写一条真实提交记录，供后台执行按 ID 关联。
+                var row = new PlatformAuditLog();
+                row.setOccurredAt(new java.util.Date());
+                row.setAction(AuditAction.APPLICATION_AUTO_SUBMIT);
+                row.setResult("SUCCESS");
+                row.setTargetName(app.getId());
+                row.setActorUsername(run.getTriggeredBy());
+                row.setTenantId(app.getTenantId());
+                row.setClusterId(app.getClusterId());
+                row.setNamespace(app.getNamespace());
+                row.setViewType(data.path("viewType").asString(null));
+                row.setAccessMode(data.path("accessMode").asString(null));
+                row.setRequestId(AuditTrail.validId(data.path("requestId").asString(null)));
+                row.setExecutionId(String.valueOf(id));
+                row.setExecutionIdentity("NONE");
+                audit.record(row);
+            });
         } finally {
             SecurityContextHolder.setContext(previous);
         }

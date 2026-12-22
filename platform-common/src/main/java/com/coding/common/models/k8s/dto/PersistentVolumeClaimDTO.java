@@ -17,6 +17,8 @@ import java.util.List;
 public class PersistentVolumeClaimDTO extends BaseResources {
     /** Immutable Kubernetes identity returned by the API server. */
     private String uid;
+    /** 仅用于读取实际绑定，不用于创建 PVC。 */
+    private String volumeName;
 
     private String storageClassName;
 

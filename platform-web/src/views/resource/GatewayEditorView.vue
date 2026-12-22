@@ -89,7 +89,7 @@ function looksLikeWaypointClass(name: string | null | undefined): boolean {
 const ROUTE_KINDS = ['HTTPRoute', 'GRPCRoute', 'TCPRoute', 'TLSRoute', 'UDPRoute'] as const
 const NS_FROM = ['Same', 'All', 'Selector', 'None'] as const
 
-/** GatewayClass 引用候选（窄投影：name/controllerName/description；任何登录用户可读） */
+/** GatewayClass 引用候选（窄投影：name/controllerName/description；按集群归属检查） */
 const classOptions = ref<K8sGatewayClass[]>([])
 const classLoading = ref(false)
 

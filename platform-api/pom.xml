@@ -19,11 +19,10 @@
         <java.version>21</java.version>
     </properties>
     <dependencies>
-        <!-- 镜像纳管的护栏测试要读内置 chart 的 values.yaml（Jackson 3，版本由 Spring Boot BOM 管理） -->
+        <!-- 校验返回的 PV YAML 与已授权的绑定一致，并读取内置 chart 的 values.yaml（Jackson 3，版本由 Spring Boot BOM 管理） -->
         <dependency>
             <groupId>tools.jackson.dataformat</groupId>
             <artifactId>jackson-dataformat-yaml</artifactId>
-            <scope>test</scope>
         </dependency>
 
         <dependency>

@@ -75,7 +75,7 @@
 
   <select id="latestSubmission" resultMap="BaseResultMap">
     SELECT <include refid="Base_Column_List"/> FROM platform_audit_log
-    WHERE execution_id=#{executionId} AND http_method IS NOT NULL AND result='SUCCESS'
+    WHERE execution_id=#{executionId} AND (http_method IS NOT NULL OR action='application:auto-submit') AND result='SUCCESS'
       AND action != 'application:release-cancel'
     ORDER BY occurred_at DESC, id DESC LIMIT 1
   </select>

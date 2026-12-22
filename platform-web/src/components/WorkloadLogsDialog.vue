@@ -19,7 +19,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { K8sPod } from '@/types'
 import { getAccessToken } from '@/auth/oauth'
 import EmptyState from '@/components/EmptyState.vue'
-import { prefixOf, compareTs, sortByTs, takeNewLines, type LogLine } from '@/utils/logLines'
+import { logAccessDenied, prefixOf, compareTs, sortByTs, takeNewLines, type LogLine } from '@/utils/logLines'
 import { toHtml, escapeHtml } from '@/utils/logColor'
 
 const props = defineProps<{
@@ -182,14 +182,16 @@ async function fetchSource(s: Source, sinceTime?: string): Promise<string> {
   })
   const ctype = resp.headers.get('content-type') ?? ''
   if (!resp.ok || ctype.includes('application/json')) {
+    let code: number | undefined
     let msg = `HTTP ${resp.status}`
     try {
-      const body = (await resp.json()) as { msg?: string }
+      const body = (await resp.json()) as { code?: number; msg?: string }
+      code = body.code
       if (body.msg) msg = body.msg
     } catch {
       /* 保留 HTTP 状态 */
     }
-    if (resp.status === 401 || resp.status === 403) {
+    if (logAccessDenied(resp.status, code)) {
       throw new LogAccessDenied('当前账号已无法读取日志，已停止刷新。请核对登录状态和访问权限。')
     }
     throw new Error(msg)

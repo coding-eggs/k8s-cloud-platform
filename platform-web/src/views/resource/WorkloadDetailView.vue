@@ -32,6 +32,7 @@ import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
 import WorkloadScaleDialog from '@/components/workload/WorkloadScaleDialog.vue'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
+import { pageCodes } from '@/pageCodes'
 
 const perm = usePermission()
 const scaleDialog = ref<InstanceType<typeof WorkloadScaleDialog> | null>(null)
@@ -412,7 +413,7 @@ const contextDesc = computed(() => {
       <span v-if="ambiguousName">此空间内有其他类型的同名工作负载，本页仅供查看。</span>
       <el-button size="small" @click="goBack">返回</el-button>
       <el-tooltip v-if="detail?.kind === 'deployment'" :content="isOpManaged ? '由 Operator 管理，不可操作' : ''" :disabled="!isOpManaged" placement="bottom">
-        <el-button size="small" :disabled="!detail || isOpManaged || ambiguousName" @click="togglePause">{{ detail?.paused ? '恢复更新' : '暂停更新' }}</el-button>
+        <el-button size="small" :disabled="!perm.has(apiCodes.workloadUpdate) || !detail || isOpManaged || ambiguousName" @click="togglePause">{{ detail?.paused ? '恢复更新' : '暂停更新' }}</el-button>
       </el-tooltip>
       <!-- 看日志是**只读**动作，排在主操作「编辑」前面；没有 Pod 时没日志可看 -->
       <el-button size="small" :disabled="!pods.length" @click="workloadLogsVisible = true">
@@ -420,12 +421,12 @@ const contextDesc = computed(() => {
       </el-button>
       <el-tooltip :disabled="otelAvailable" placement="bottom"
                   :content="`工作负载可观测不可开启（${otelReason}）；已开启的仍可在这里关闭`">
-        <el-button size="small" :disabled="!detail || isOpManaged || ambiguousName" @click="observabilityVisible = true">
+        <el-button size="small" :disabled="!perm.has(apiCodes.workloadUpdate) || !detail || isOpManaged || ambiguousName" @click="observabilityVisible = true">
           可观测
         </el-button>
       </el-tooltip>
       <el-tooltip :content="isOpManaged ? '由 Operator 管理，不可编辑' : ''" :disabled="!isOpManaged" placement="bottom">
-        <el-button size="small" type="primary" :disabled="!detail || isOpManaged || ambiguousName" @click="goEditor">编辑</el-button>
+        <el-button size="small" type="primary" :disabled="!perm.has(pageCodes.workload.edit) || !perm.has(apiCodes.workloadUpdate) || !detail || isOpManaged || ambiguousName" @click="goEditor">编辑</el-button>
       </el-tooltip>
 
     </PageHeader>
@@ -566,7 +567,7 @@ const contextDesc = computed(() => {
                       <el-dropdown-item command="logs">日志</el-dropdown-item>
                       <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                       <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
-                      <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
+                      <el-dropdown-item v-if="perm.has(apiCodes.podDelete)" divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>

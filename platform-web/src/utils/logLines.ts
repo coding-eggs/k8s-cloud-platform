@@ -106,3 +106,8 @@ export function sortByTs(lines: LogLine[]): LogLine[] {
 export function prefixOf(pod: string, container: string): string {
   return `[pod/${pod}/${container}] `
 }
+
+/** HTTP 拒绝和平台业务码都可能表示授权失效。普通上游故障仍按原策略重试。 */
+export function logAccessDenied(status: number, code?: number): boolean {
+  return status === 401 || status === 403 || (code !== undefined && [401, 403, 4003, 10006, 10008].includes(code))
+}

@@ -27,6 +27,12 @@ public class K8sMeshClient {
 
     // ==================== GatewayClass（/gatewayclasses，集群级 CRUD） ====================
 
+    /** 仅返回编辑器候选，不调用平台管理接口。 */
+    public List<GatewayClassDTO> gatewayClassRefs(String clusterId) {
+        return gateway.exchange(HttpMethod.POST, "/gatewayclasses/refs", queryOf(clusterId), null,
+                gateway.listResponseType(GatewayClassDTO.class));
+    }
+
     /**列出 GatewayClass：POST /gatewayclasses/list（clusterId/labelSelector 在 body） */
     public List<GatewayClassDTO> listGatewayClasses(GatewayClassDTO query) {
         return gateway.exchange(HttpMethod.POST, "/gatewayclasses/list", null, query,

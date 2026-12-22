@@ -35,6 +35,7 @@ public class PersistentVolumeDTO extends BaseResources {
 
     /** 绑定的 PVC 名称（来自 spec.claimRef，仅查询返回） */
     private String claimName;
+    private String claimUid;
 
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
     private String creationTime;

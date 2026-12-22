@@ -20,7 +20,12 @@ def namespace(value):
     return value
 
 
-def render(ns, app, nodes, monitor):
+def render(ns, app, nodes, monitor, *, istio_namespace=None, istio_gateway=None):
+    if (istio_namespace is None) != (istio_gateway is None):
+        raise ValueError("Specify both the Istio namespace and gateway workload label")
+    if istio_gateway is not None:
+        namespace(istio_namespace)
+        label(istio_gateway)
     if len(set(nodes.values())) != len(nodes):
         raise ValueError("Each platform service must have a distinct workload key")
 
@@ -36,6 +41,9 @@ def render(ns, app, nodes, monitor):
         sources = [peer(ns, selector(src)) for src in SOURCES[service]]
         if service == "gateway":
             sources.append(peer(monitor, {"app.kubernetes.io/name": "alertmanager"}))
+            # An Istio TCPRoute establishes a new connection from the gateway Pod.
+            if istio_gateway:
+                sources.append(peer(istio_namespace, {"istio": istio_gateway, "app": istio_gateway}))
         policies.append({
             "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"namespace": ns, "name": "platform-" + service + "-ingress"},
@@ -50,9 +58,14 @@ if __name__ == "__main__":
     parser.add_argument("--namespace", type=namespace, default="platform-system")
     parser.add_argument("--monitor", type=namespace, default="monitor")
     parser.add_argument("--app-id", type=label, required=True)
+    parser.add_argument("--istio-namespace", type=namespace)
+    parser.add_argument("--istio-gateway", type=label, help="Shared value of the ingress Pod app and istio labels")
     services = ["web", *PORTS]
     for key in services:
         parser.add_argument("--" + key, type=label, required=True, dest=key)
     args = parser.parse_args()
-    print(json.dumps(render(args.namespace, args.app_id, {s: vars(args)[s] for s in services}, args.monitor),
+    if bool(args.istio_namespace) != bool(args.istio_gateway):
+        parser.error("--istio-namespace and --istio-gateway must be supplied together")
+    print(json.dumps(render(args.namespace, args.app_id, {s: vars(args)[s] for s in services}, args.monitor,
+                            istio_namespace=args.istio_namespace, istio_gateway=args.istio_gateway),
                      indent=2))

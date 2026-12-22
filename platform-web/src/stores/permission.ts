@@ -6,6 +6,8 @@ import {
   switchTenant,
   type TenantContext,
 } from '@/auth/oauth'
+import { visiblePermissions } from '@/apiCodes'
+import { pageCodes } from '@/pageCodes'
 import { userApi } from '@/api'
 
 
@@ -46,7 +48,8 @@ async function load(): Promise<void> {
   try {
     const me = await userApi.me()
     if (request !== generation) return
-    state.permissions = me.permissions ?? []
+    // 菜单、快捷入口和路由共用同一份可用页面集合，缺少读取权限时不进入空页面。
+    state.permissions = visiblePermissions(me.permissions ?? [], pageCodes)
     state.platformRoles = me.platformRoles ?? []
     state.canSwitchToPlatform = !!me.canSwitchToPlatform || state.platformRoles.length > 0
   } catch {

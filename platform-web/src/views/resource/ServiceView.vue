@@ -8,6 +8,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { serviceApi, workloadApi } from '@/api'
 import type { K8sService } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import { pageCodes } from '@/pageCodes'
 import { useMeshStatus } from '@/composables/useMeshStatus'
@@ -25,7 +26,7 @@ const router = useRouter()
 const route = useRoute()
 const perm = usePermission()
 /** 「创建 Service」= 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
-const canCreate = computed(() => perm.has(pageCodes.service.edit))
+const canCreate = computed(() => perm.has(pageCodes.service.edit) && perm.has(apiCodes.serviceCreate))
 /** 从工作负载详情跳来（?open=）时，首次加载后自动打开对应抽屉 */
 let autoOpened = false
 
@@ -293,8 +294,8 @@ usePaletteAction({
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row)" @click="goEditor(row.name)">编辑</el-dropdown-item>
-                  <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
+                  <el-dropdown-item :disabled="!perm.has(apiCodes.serviceUpdate) || !perm.has(pageCodes.service.edit) || isManaged(row)" @click="goEditor(row.name)">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="perm.has(apiCodes.serviceDelete)" divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

@@ -66,6 +66,7 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
             }
         }
         if (pvc.getSpec() != null) {
+            dto.setVolumeName(pvc.getSpec().getVolumeName());
             dto.setStorageClassName(pvc.getSpec().getStorageClassName());
             dto.setAccessModes(pvc.getSpec().getAccessModes());
             if (pvc.getSpec().getResources() != null && pvc.getSpec().getResources().getRequests() != null) {

@@ -238,7 +238,7 @@ const contextDesc = computed(() => {
                   <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
                   <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                   <!-- 删除 Pod 不受受管保护限制：控制器会按原模板重建副本，不改任何配置 -->
-                  <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
+                  <el-dropdown-item v-if="perm.has(apiCodes.podDelete)" divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

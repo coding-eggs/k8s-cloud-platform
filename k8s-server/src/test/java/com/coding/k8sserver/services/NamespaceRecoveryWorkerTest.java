@@ -9,6 +9,7 @@ import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
@@ -66,6 +67,25 @@ class NamespaceRecoveryWorkerTest {
         verify(client, never()).pods();
         verify(client, never()).resourceQuotas();
     }
+    @Test void recoveryOnlyWakesSetsBlockedByItsOwnQuota() {
+        var rs = new io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder()
+                .withNewMetadata().withName("demo").endMetadata()
+                .withNewSpec().withReplicas(1).endSpec()
+                .withNewStatus().withReplicas(0)
+                .addNewCondition().withType("ReplicaFailure").withStatus("True").withReason("FailedCreate")
+                .withMessage("exceeded quota: platform-recovery, requested: count/pods=1").endCondition()
+                .endStatus().build();
+        assertThat(NamespaceRecoveryWorker.blockedByRecoveryQuota(rs)).isTrue();
+        rs.getSpec().setReplicas(0);
+        assertThat(NamespaceRecoveryWorker.blockedByRecoveryQuota(rs)).isFalse();
+        rs.getSpec().setReplicas(1);
+        rs.getStatus().setReplicas(1);
+        assertThat(NamespaceRecoveryWorker.blockedByRecoveryQuota(rs)).isFalse();
+        rs.getStatus().setReplicas(0);
+        rs.getStatus().getConditions().getFirst().setMessage("exceeded quota: tenant, requested: count/pods=1");
+        assertThat(NamespaceRecoveryWorker.blockedByRecoveryQuota(rs)).isFalse();
+    }
+
     @Test void zeroingRequiresAnAdmissionDenialFromTheRecoveryQuota() {
         var pod = mock(io.fabric8.kubernetes.client.dsl.NamespaceableResource.class);
         doReturn(pod).when(client).resource(any(io.fabric8.kubernetes.api.model.Pod.class));

@@ -445,12 +445,7 @@ const meshAvailable = computed(() => components.available('ambient-mesh'))
 const meshReason = computed(() => components.unavailableReason('ambient-mesh'))
 /** 工作负载写权限：编辑/伸缩/网格开关/改镜像/回滚共用同一个动词码 */
 const canWrite = computed(() => perm.has(apiCodes.workloadUpdate))
-/**
- * 「创建工作负载」= 进入编辑器页，门禁与路由 `requiresPerm` **同源**（pageCodes.workload.edit）。
- * 用 API 码 `tenant:workload:create` 会漏掉"有 API 码但没页面码"的组合 —— 那种情况点下去会被守卫弹回总览。
- * 只读角色（tenant-member）没有这个码：按钮不渲染，而不是渲染成一个点了没用的按钮。
- */
-const canCreate = computed(() => perm.has(pageCodes.workload.edit))
+const canCreate = computed(() => perm.has(pageCodes.workload.edit) && perm.has(apiCodes.workloadCreate))
 
 /**
  * 网格菜单项是否可点：**与「编辑」同口径** —— 由 Operator/Helm 管理的对象（有 ownerReferences）不写。
@@ -745,17 +740,17 @@ usePaletteAction({
                          :loading="logsBusy === row.name || observabilityBusy === row.name" />
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="edit" :disabled="isOpManaged(row)">编辑</el-dropdown-item>
-                  <el-dropdown-item v-if="row.kind === 'deployment'" :command="row.paused ? 'resume' : 'pause'" :disabled="isOpManaged(row)">
+                  <el-dropdown-item command="edit" :disabled="!canWrite || !perm.has(pageCodes.workload.edit) || isOpManaged(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="row.kind === 'deployment'" :command="row.paused ? 'resume' : 'pause'" :disabled="!canWrite || isOpManaged(row)">
                     {{ row.paused ? '恢复更新' : '暂停更新' }}
                   </el-dropdown-item>
                   <el-dropdown-item v-if="row.kind !== 'daemonset'" command="scale" :disabled="!canWrite || isOpManaged(row)">伸缩</el-dropdown-item>
                   <!-- 回滚：选一个历史版本，把它的 pod template 覆盖回工作负载本身。op 管理的不给（同上） -->
                   <el-dropdown-item command="rollback" :disabled="!canWrite || isOpManaged(row)">回滚</el-dropdown-item>
-                  <el-dropdown-item v-if="row.kind !== 'daemonset' && !hpaNameOf(row)" command="addHpa">添加 HPA</el-dropdown-item>
+                  <el-dropdown-item v-if="row.kind !== 'daemonset' && !hpaNameOf(row) && perm.has(pageCodes.hpa.edit) && perm.has(apiCodes.hpaCreate)" command="addHpa">添加 HPA</el-dropdown-item>
                   <!-- 可观测：写 pod template 的注入注解 / OTEL_SERVICE_NAME（共享 tenant:workload:update）。
                        集群没开 OTel 采集栈时仍可进入（已开启的要能关掉），弹窗里只锁「从关到开」 -->
-                  <el-dropdown-item command="observability" :disabled="!canWrite">
+                  <el-dropdown-item command="observability" :disabled="!canWrite || isOpManaged(row)">
                     可观测{{ otelAvailable ? '' : '（仅可关闭）' }}
                   </el-dropdown-item>
                   <el-dropdown-item v-if="!otelAvailable" disabled>
@@ -788,7 +783,7 @@ usePaletteAction({
                     <el-dropdown-item v-if="waypointLabel(row)" command="l7-follow" :disabled="!meshEditable(row)">回到跟随命名空间</el-dropdown-item>
                   </template>
 
-                  <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete" :disabled="isOpManaged(row)">删除</el-dropdown-item>
+                  <el-dropdown-item divided style="color: var(--el-color-danger)" v-if="perm.has(apiCodes.workloadDelete)" command="delete" :disabled="isOpManaged(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

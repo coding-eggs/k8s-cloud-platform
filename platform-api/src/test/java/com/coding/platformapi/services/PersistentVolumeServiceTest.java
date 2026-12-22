@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PersistentVolumeDTO;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sClient;
@@ -40,7 +41,54 @@ class PersistentVolumeServiceTest {
         d.setClusterId("c1");
         d.setClaimNamespace(claimNamespace);
         d.setClaimName(claimName);
+        d.setPhase("Bound");
+        d.setClaimUid("uid-" + claimName);
         return d;
+    }
+
+    private PersistentVolumeClaimDTO claim(String suffix) {
+        var claim = new PersistentVolumeClaimDTO();
+        claim.setName("pvc-" + suffix);
+        claim.setNamespace("ns-" + suffix);
+        claim.setUid("uid-" + claim.getName());
+        claim.setPhase("Bound");
+        claim.setVolumeName("pv-" + suffix);
+        return claim;
+    }
+
+    @Test
+    void rejectsPreviousAllocationAndReboundClaims() {
+        when(auth.hatTenantId()).thenReturn("t1");
+        allocationsOf("t1", "c1", "ns-a");
+        var old = pv("pv-a", "ns-a", "pvc-a");
+        var current = claim("a");
+        when(k8s.list(any(PersistentVolumeDTO.class))).thenReturn(List.of(old));
+        when(k8s.get(any(PersistentVolumeDTO.class))).thenReturn(old);
+        when(k8s.list(any(PersistentVolumeClaimDTO.class))).thenReturn(List.of(current));
+        when(k8s.get(any(PersistentVolumeClaimDTO.class))).thenReturn(current);
+        old.setPhase("Released");
+        assertThat(svc.list(query())).isEmpty();
+        old.setPhase("Bound");
+        current.setUid("replacement");
+        assertThat(svc.list(query())).isEmpty();
+        assertThatThrownBy(() -> svc.get("pv-a", "t1", "c1")).isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> svc.yaml("pv-a", "t1", "c1")).isInstanceOf(CloudPlatformException.class);
+        verify(k8s, never()).yaml(any());
+        current.setUid(old.getClaimUid());
+        current.setVolumeName("different-pv");
+        assertThat(svc.list(query())).isEmpty();
+    }
+
+    @Test
+    void verifiesBindingAgainOnYamlResponse() {
+        when(auth.hatTenantId()).thenReturn("t1");
+        allocationsOf("t1", "c1", "ns-a");
+        when(k8s.get(any(PersistentVolumeDTO.class))).thenReturn(pv("pv-a", "ns-a", "pvc-a"));
+        when(k8s.get(any(PersistentVolumeClaimDTO.class))).thenReturn(claim("a"));
+        String yaml = "metadata: {name: pv-a}\nspec: {claimRef: {namespace: ns-a, name: pvc-a, uid: uid-pvc-a}}\nstatus: {phase: Bound}";
+        when(k8s.yaml(any())).thenReturn(yaml, yaml.replace("uid-pvc-a", "changed"));
+        assertThat(svc.yaml("pv-a", "t1", "c1")).isEqualTo(yaml);
+        assertThatThrownBy(() -> svc.yaml("pv-a", "t1", "c1")).isInstanceOf(CloudPlatformException.class);
     }
 
     private PersistentVolumeDTO query() {
@@ -58,6 +106,11 @@ class PersistentVolumeServiceTest {
             a.setNamespace(clusterNamespacePairs[i + 1]);
             rows.add(a);
         }
+        when(k8s.list(any(PersistentVolumeClaimDTO.class))).thenAnswer(inv -> {
+            PersistentVolumeClaimDTO q = inv.getArgument(0);
+            return List.of(claim(q.getNamespace().substring(3)));
+        });
+        when(k8s.get(any(PersistentVolumeClaimDTO.class))).thenReturn(claim("a"));
         when(allocationMapper.listByTenantAndCluster(tenantId, "c1")).thenReturn(rows);
     }
 

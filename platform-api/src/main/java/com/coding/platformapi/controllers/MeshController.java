@@ -1,5 +1,9 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.GatewayClassDTO;
@@ -43,6 +47,8 @@ import java.util.List;
 public class MeshController {
 
     private final MeshService mesh;
+    private final AuthContext auth;
+    private final PlatformTenantMapper tenants;
     private final MetricsService metricsService;
 
     // ==================== GatewayClass CRUD（平台管理面） ====================
@@ -98,6 +104,11 @@ public class MeshController {
     @PostMapping("/gatewayclass-refs")
     @Operation(summary = "GatewayClass 引用候选（窄投影：name/controllerName/description；供 Gateway 编辑器选 gatewayClassName）")
     public ResponseData<List<GatewayClassDTO>> gatewayClassRefs(@RequestParam String clusterId) {
+        String tenant = auth.hatTenantId();
+        if (tenant == null ? !auth.isPlatformSide() : !tenants.hasClusterAccess(tenant, clusterId)) {
+            throw new CloudPlatformException(
+                    EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
+        }
         return new ResponseData<>(mesh.gatewayClassRefs(clusterId));
     }
 

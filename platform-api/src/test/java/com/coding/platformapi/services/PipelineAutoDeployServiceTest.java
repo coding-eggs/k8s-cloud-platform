@@ -52,8 +52,9 @@ class PipelineAutoDeployServiceTest {
     private final JwtDecoder decoder = mock();
     private final StringRedisTemplate redis = mock();
     private final ValueOperations<String, String> values = mock();
+    private final com.coding.common.audit.AuditRecorder audit = mock(com.coding.common.audit.AuditRecorder.class);
     private final PipelineAutoDeployService service = new PipelineAutoDeployService(
-            runs, apps, executions, releases, credentials, permissions, auth, decoder, redis);
+            runs, apps, executions, releases, credentials, permissions, auth, decoder, redis, audit);
     private final PipelineAutoDeployService.Target target = new PipelineAutoDeployService.Target("push", "app", "api");
     private final PlatformPipelineRun run = new PlatformPipelineRun();
     private final PlatformApplication app = new PlatformApplication();
@@ -263,7 +264,7 @@ class PipelineAutoDeployServiceTest {
         var sql = new SqlSessionTemplate(factory.getObject());
         var records = sql.getMapper(PlatformPipelineRunMapper.class);
         var worker = new PipelineAutoDeployService(records, apps, sql.getMapper(PlatformAppExecutionMapper.class),
-                releases, credentials, permissions, auth, decoder, redis);
+                releases, credentials, permissions, auth, decoder, redis, audit);
         String status = "select deploy_status from platform_pipeline_run where id = 'r'";
         records.listPendingDeployments().forEach(worker::advance);
         assertThat(db.queryForObject(status, String.class)).isEqualTo("FAILED");
@@ -302,6 +303,12 @@ class PipelineAutoDeployServiceTest {
         service.advance(run);
         assertThat(auth.current()).isNull();
         assertThat(K8sServerGateway.delegatedAuthorization()).isNull();
+        verify(audit).record(org.mockito.ArgumentMatchers.argThat(row ->
+                "42".equals(row.getExecutionId()) && "alice".equals(row.getActorUsername())
+                && "TENANT_MEMBER".equals(row.getAccessMode()) && "TENANT".equals(row.getViewType())
+                && "tenant".equals(row.getTenantId()) && "ns".equals(row.getNamespace())
+                && "c".equals(row.getClusterId()) && "application:auto-submit".equals(row.getAction())
+                && row.getHttpMethod() == null && "NONE".equals(row.getExecutionIdentity())));
         verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("DEPLOYING"), anyString(), eq(42L));
         verify(redis).delete(KEY);
         var stale = new PlatformPipelineRun();

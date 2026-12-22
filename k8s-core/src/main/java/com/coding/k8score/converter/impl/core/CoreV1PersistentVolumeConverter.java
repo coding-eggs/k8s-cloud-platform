@@ -58,6 +58,7 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
             if (spec.getClaimRef() != null) {
                 dto.setClaimNamespace(spec.getClaimRef().getNamespace());
                 dto.setClaimName(spec.getClaimRef().getName());
+                dto.setClaimUid(spec.getClaimRef().getUid());
             }
         }
         if (pv.getStatus() != null) {

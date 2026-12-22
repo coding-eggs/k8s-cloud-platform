@@ -15,7 +15,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { K8sPod } from '@/types'
 import { getAccessToken } from '@/auth/oauth'
-import { takeNewLines } from '@/utils/logLines'
+import { logAccessDenied, takeNewLines } from '@/utils/logLines'
 import { toAnsi } from '@/utils/logColor'
 
 const props = defineProps<{
@@ -146,17 +146,25 @@ async function fetchLogs(sinceTime?: string, tailLinesParam?: number): Promise<s
   if (previous.value) q.set('previous', 'true')
   if (since) q.set('sinceTime', since)
   else if (tailLinesParam != null) q.set('tailLines', String(tailLinesParam))
+  const session = logAbort!
   const resp = await fetch(
     `${basePath}?${q.toString()}`,
-    { headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` }, signal: logAbort!.signal },
+    { headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` }, signal: session.signal },
   )
   const ctype = resp.headers.get('content-type') ?? ''
   if (!resp.ok || ctype.includes('application/json')) {
+    let code: number | undefined
     let msg = `HTTP ${resp.status}`
     try {
       const body = (await resp.json()) as { code?: number; msg?: string }
+      code = body.code
       if (body.msg) msg = body.msg
     } catch { /* 保留 HTTP 状态 */ }
+    if (logAccessDenied(resp.status, code) && session === logAbort) {
+      stopPolling()
+      msg = '当前账号已无法读取日志，已停止刷新。请核对登录状态和访问权限。'
+      if (sinceTime) term?.write(`\r\n[错误] ${msg}\r\n`)
+    }
     throw new Error(msg)
   }
   return await resp.text()

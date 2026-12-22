@@ -78,16 +78,20 @@ auth 的 `/internal/**` 不能只靠 NetworkPolicy 隔离：auth 的协议端点
 ```bash
 kubectl get pods -n platform-system -L platform.coding/app,platform.coding/app-node
 kubectl get pods -n monitor -l app.kubernetes.io/name=alertmanager
+# 告警经 Istio TCPRoute 直达 Gateway 时，先确认匹配入口 Pod，再启用以下两行。
+extra=()
+# kubectl get pods -n istio-system -l app=external-gateway,istio=external-gateway
+# extra=(--istio-namespace istio-system --istio-gateway external-gateway)
 python3 platform-gateway/deploy/platform_ingress.py --app-id "$APP_ID" \
   --web "$WEB_KEY" --gateway "$GATEWAY_KEY" --api "$API_KEY" \
-  --auth "$AUTH_KEY" --k8s-server "$SERVER_KEY" > platform-ingress.json
+  --auth "$AUTH_KEY" --k8s-server "$SERVER_KEY" "${extra[@]}" > platform-ingress.json
 kubectl apply --dry-run=server -f platform-ingress.json
 kubectl diff -f platform-ingress.json
 ```
 
 | 目标 Pod 和 TCP 端口 | 允许来源 |
 | --- | --- |
-| Gateway 8090 | Web、monitor 空间的 Alertmanager |
+| Gateway 8090 | Web、monitor 空间的 Alertmanager，以及显式配置的 Istio 入口 Pod |
 | API 8081 | Gateway |
 | k8s-server 8080 | API |
 | Auth 9527 | Web、Gateway、API、k8s-server |

@@ -25,7 +25,7 @@ import java.util.List;
  * <ul>
  *   <li>{@code list/get/yaml/create/update/delete} —— 平台管理面（权限码 {@code platform:cluster:manage}）。
  *       GatewayClass 是集群级基础设施（controllerName 决定谁接管流量），按租户域开放没有意义。</li>
- *   <li>{@link #gatewayClassRefs} —— <b>窄投影只读</b>，任何登录用户可读。租户在 Gateway 编辑器里要选
+ *   <li>{@link #gatewayClassRefs} —— <b>窄投影只读</b>，当前集群有有效分配的租户和平台可读。租户在 Gateway 编辑器里要选
  *       {@code gatewayClassName}，需要的是"有哪些 class、各自谁实现"，<b>不是</b>整张 GatewayClass 表。
  *       按 frontend-permission-conventions.md §5：页面需要什么数据就开一个与那份数据同粒度的端点，
  *       不要"先借一个权限更高的端点再用前端门控兜住"。</li>
@@ -97,18 +97,7 @@ public class MeshService {
      * 与 metadata —— 它们对"选哪个 class"无用，却是唯一可能带实现私有配置引用的部分。
      */
     public List<GatewayClassDTO> gatewayClassRefs(String clusterId) {
-        GatewayClassDTO query = new GatewayClassDTO();
-        query.setClusterId(clusterId);
-        return k8s.listGatewayClasses(query).stream().map(MeshService::toRef).toList();
-    }
-
-    private static GatewayClassDTO toRef(GatewayClassDTO src) {
-        GatewayClassDTO ref = new GatewayClassDTO();
-        ref.setName(src.getName());
-        ref.setControllerName(src.getControllerName());
-        ref.setDescription(src.getDescription());
-        ref.setCreationTime(src.getCreationTime());
-        return ref;
+        return k8s.gatewayClassRefs(clusterId);
     }
 
     // ==================== 网格状态 ====================

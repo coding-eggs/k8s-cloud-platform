@@ -9,6 +9,10 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
+import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuotaBuilder;
@@ -175,6 +179,7 @@ public class NamespaceRecoveryWorker {
                         client.resource(cron).lockResourceVersion().update();
                     }
                 }
+                wakeBlockedReplicaSets(client, ns);
                 existing = resource.get();
                 if (existing != null) requireBinding(existing, sa, role);
                 if (existing == null) client.rbac().roleBindings().inNamespace(ns).resource(new RoleBindingBuilder()
@@ -186,6 +191,42 @@ public class NamespaceRecoveryWorker {
             }
             default -> throw new IllegalStateException(state);
         }
+    }
+
+    // 停止期间反复被回收配额拒绝的 ReplicaSet 可能仍在退避。仅触发一次重新协调，
+    // 不修改副本数或 Pod 模板。即使更新冲突，原生控制器仍会重试，不阻塞恢复授权。
+    private void wakeBlockedReplicaSets(KubernetesClient client, String ns) {
+        try {
+            var sets = client.apps().replicaSets().inNamespace(ns);
+            for (var rs : sets.list().getItems()) {
+                if (!blockedByRecoveryQuota(rs)) continue;
+                var meta = rs.getMetadata();
+                try {
+                    var patch = Map.of("metadata", Map.of(
+                            "resourceVersion", meta.getResourceVersion(),
+                            "uid", meta.getUid(),
+                            "annotations", Map.of("platform.coding.com/recovery-retry", meta.getResourceVersion())));
+                    sets.withName(meta.getName()).patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
+                } catch (KubernetesClientException e) {
+                    log.warn("等待 ReplicaSet 自行重试 {}/{} code={}", ns, meta.getName(), e.getCode());
+                }
+            }
+        } catch (KubernetesClientException e) {
+            log.warn("无法检查待恢复的 ReplicaSet namespace={} code={}", ns, e.getCode());
+        }
+    }
+
+    static boolean blockedByRecoveryQuota(ReplicaSet rs) {
+        if (rs.getMetadata().getDeletionTimestamp() != null || rs.getSpec() == null || rs.getStatus() == null
+                || !Objects.equals(0, rs.getStatus().getReplicas())
+                || Objects.requireNonNullElse(rs.getSpec().getReplicas(), 0) <= 0) return false;
+        return rs.getStatus().getConditions().stream().anyMatch(c ->
+                "ReplicaFailure".equals(c.getType()) && "True".equals(c.getStatus())
+                        && "FailedCreate".equals(c.getReason()) && recoveryQuotaMessage(c.getMessage()));
+    }
+
+    private static boolean recoveryQuotaMessage(String message) {
+        return message != null && message.contains("exceeded quota: " + QUOTA + ",") && message.contains("count/pods");
     }
 
     private String expectedRole(PlatformTenantNamespace row) {
@@ -269,7 +310,7 @@ public class NamespaceRecoveryWorker {
             client.resource(probe).dryRun().create();
         } catch (KubernetesClientException e) {
             String reason = Objects.toString(e.getMessage(), "");
-            if (e.getCode() == 403 && reason.contains("exceeded quota: " + QUOTA + ",") && reason.contains("count/pods")) return;
+            if (e.getCode() == 403 && recoveryQuotaMessage(reason)) return;
             throw new IllegalStateException("无法验证回收配额的准入结果：" + reason, e);
         }
         throw new IllegalStateException("集群仍允许创建 Pod，等待回收配额生效");

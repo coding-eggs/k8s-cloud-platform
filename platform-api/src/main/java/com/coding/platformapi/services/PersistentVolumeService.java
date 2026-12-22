@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
@@ -11,6 +12,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import tools.jackson.dataformat.yaml.YAMLMapper;
+
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,19 +29,13 @@ import java.util.Set;
  * 两者相加 = 任意租户成员可列出<b>全集群 PV</b>，含他租户 PVC 的 {@code claimRef}（namespace + name），
  * 部分 CSI 驱动的 PV annotation 还可能带凭据。故在本层按归属过滤（V2026_10_07 批次的安全修复）。
  *
- * <p><b>归属判据</b>：{@code spec.claimRef.namespace ∈ 本租户在该集群的有效分配的命名空间集合}。
- * 未绑定的 PV（{@code claimNamespace == null}）属集群存储池，是平台资源，<b>对租户不可见</b>。
- *
- * <p><b>平台管理员不过滤</b>：无租户帽的 base token（{@link AuthContext#hatTenantId()} 为 null）看到全量。
- *
- * <p><b>信任边界</b>：本过滤在 platform-api（业务层）。k8s-server 的 {@code /persistentvolumes}
- * 对任何已认证 token 可达——它按内网可信服务对待。若 k8s-server 日后对外暴露，须在该侧加同款收窄。
- * 见 docs/development/backend-layering.md。
+ * <p>租户只看有效分配中与当前 PVC 双向绑定的 PV。平台视图保留全集群读取能力。
  */
 @Service
 @RequiredArgsConstructor
 public class PersistentVolumeService {
 
+    private static final YAMLMapper YAML = new YAMLMapper();
     private final K8sClient k8s;
     private final AuthContext auth;
     private final PlatformTenantNamespaceMapper allocationMapper;
@@ -49,8 +48,17 @@ public class PersistentVolumeService {
             return all; // base token（平台管理员）：不过滤
         }
         Set<String> owned = ownedNamespaces(tenantId, query.getClusterId());
+        // 只查询有候选 PV 的空间，每个空间最多调用一次，避免逐卷跨服务请求。
+        Map<String, Map<String, PersistentVolumeClaimDTO>> cache = new HashMap<>();
         return all.stream()
-                .filter(pv -> pv.getClaimNamespace() != null && owned.contains(pv.getClaimNamespace()))
+                .filter(pv -> candidate(pv, owned))
+                .filter(pv -> bound(pv, cache.computeIfAbsent(pv.getClaimNamespace(), ns -> {
+                    var claims = new HashMap<String, PersistentVolumeClaimDTO>();
+                    for (var claim : k8s.list(claimQuery(tenantId, query.getClusterId(), ns))) {
+                        claims.put(claim.getName(), claim);
+                    }
+                    return claims;
+                }).get(pv.getClaimName())))
                 .toList();
     }
 
@@ -60,16 +68,26 @@ public class PersistentVolumeService {
         return pv;
     }
 
-    /**
-     * 查询 PV YAML（只读展示）。
-     * <p>先取对象做归属校验、再取 YAML —— 两次调用换来"按名字探测"不可绕过列表过滤，
-     * 这是读取路径上的必要代价（yaml 端点本身不回带 claimRef，无法就地判断）。
-     */
+    /** 先校验当前 PVC，再核对 YAML 自身的 claimRef，防止读取期间同名卷被替换。 */
     public String yaml(String name, String tenantId, String clusterId) {
         PersistentVolumeDTO pv = k8s.get(dto(name, tenantId, clusterId));
         if (pv == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         assertClaimVisible(pv, clusterId);
-        return k8s.yaml(dto(name, tenantId, clusterId));
+        String yaml = k8s.yaml(dto(name, tenantId, clusterId));
+        if (auth.hatTenantId() != null) {
+            if (!StringUtils.hasText(yaml)) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            // 两次读取间 PV 可能已按同名重建，必须复核实际返回的清单。
+            var manifest = YAML.readTree(yaml);
+            var ref = manifest.at("/spec/claimRef");
+            if (!name.equals(manifest.at("/metadata/name").asString(""))
+                    || !"Bound".equals(manifest.at("/status/phase").asString(""))
+                    || !pv.getClaimUid().equals(ref.path("uid").asString(""))
+                    || !pv.getClaimNamespace().equals(ref.path("namespace").asString(""))
+                    || !pv.getClaimName().equals(ref.path("name").asString(""))) {
+                throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            }
+        }
+        return yaml;
     }
 
     /**
@@ -85,9 +103,32 @@ public class PersistentVolumeService {
             return; // 平台管理员
         }
         String claimNs = pv.getClaimNamespace();
-        if (claimNs == null || !ownedNamespaces(tenantId, clusterId).contains(claimNs)) {
-            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "持久卷不存在: " + pv.getName());
+        if (candidate(pv, ownedNamespaces(tenantId, clusterId))) {
+            var query = claimQuery(tenantId, clusterId, claimNs);
+            query.setName(pv.getClaimName());
+            if (bound(pv, k8s.get(query))) return;
         }
+        throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+    }
+
+    private boolean candidate(PersistentVolumeDTO pv, Set<String> owned) {
+        return "Bound".equals(pv.getPhase()) && StringUtils.hasText(pv.getClaimUid())
+                && StringUtils.hasText(pv.getClaimName()) && pv.getClaimNamespace() != null
+                && owned.contains(pv.getClaimNamespace());
+    }
+
+    private boolean bound(PersistentVolumeDTO pv, PersistentVolumeClaimDTO claim) {
+        return claim != null && "Bound".equals(claim.getPhase())
+                && pv.getClaimUid().equals(claim.getUid()) && pv.getName().equals(claim.getVolumeName())
+                && pv.getClaimName().equals(claim.getName()) && pv.getClaimNamespace().equals(claim.getNamespace());
+    }
+
+    private PersistentVolumeClaimDTO claimQuery(String tenantId, String clusterId, String namespace) {
+        var query = new PersistentVolumeClaimDTO();
+        query.setTenantId(tenantId);
+        query.setClusterId(clusterId);
+        query.setNamespace(namespace);
+        return query;
     }
 
     /**本租户在指定集群的有效分配的命名空间集合；clusterId 缺失时返回空集（fail-closed，避免跨集群放行） */

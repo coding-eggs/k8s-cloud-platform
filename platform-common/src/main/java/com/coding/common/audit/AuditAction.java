@@ -284,6 +284,7 @@ public final class AuditAction {
     public static final String APPLICATION_SETTINGS_UPDATE = "application:settings-update";
 
     /** 创建发布（勾选的服务 key 记在 target 里） */
+    public static final String APPLICATION_AUTO_SUBMIT = "application:auto-submit";
     public static final String APPLICATION_EXECUTION = "application:execution";
     public static final String APPLICATION_APPLY = "application:apply";
     public static final String TERMINAL_CONNECT = "pod:terminal-connect";

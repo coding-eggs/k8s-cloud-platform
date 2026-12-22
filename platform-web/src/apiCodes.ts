@@ -39,6 +39,14 @@ export const apiCodes = {
    *  与 list 的 tenant:xxx:list 是**两套独立授权** —— 全局视图会回带所有命名空间的对象
    *  （含不属于任何租户的命名空间），是显式的数据面扩张，可单独授予/收回。 */
   configmapListAll: 'platform:configmap:list-all',
+  podDelete: 'tenant:pod:delete',
+  serviceCreate: 'tenant:service:create',
+  serviceUpdate: 'tenant:service:update',
+  serviceDelete: 'tenant:service:delete',
+  workloadCreate: 'tenant:workload:create',
+  workloadDelete: 'tenant:workload:delete',
+  tenantTraceSearch: 'tenant:trace:search',
+  platformTraceSearch: 'platform:trace:search',
   podExec: 'tenant:pod:exec',
   platformPodExec: 'platform:pod:exec',
   podListAll: 'platform:pod:list-all',
@@ -97,6 +105,7 @@ export const apiCodes = {
   gatewayList: 'tenant:gateway:list',
   /** HPA 详情读（应用服务概览的「自动扩缩容」行） */
   hpaGet: 'tenant:hpa:get',
+  hpaCreate: 'tenant:hpa:create',
 
   // ---- CI（流水线）----
   /** 定义与运行历史（只读）—— 列表/详情/节点元数据/预览/运行历史共用一个码 */
@@ -139,4 +148,15 @@ export const apiCodes = {
 /** POST /alert/list 接受平台或租户任一授权，查询范围由后端收窄。 */
 export function canListAlerts(has: (code: string) => boolean) {
   return has(apiCodes.alertListTenant) || has(apiCodes.alertRead)
+}
+
+/** 观测页面只有在具备必要的读取能力时才可用。 */
+export function visiblePermissions(codes: string[], pages: { alert: string; mesh: { trace: string; traceTenant: string } }) {
+  const has = (code: string) => codes.includes(code)
+  return codes.filter(code => {
+    if (code === pages.alert) return canListAlerts(has)
+    if (code === pages.mesh.traceTenant) return has(apiCodes.tenantTraceSearch)
+    if (code === pages.mesh.trace) return has(apiCodes.platformTraceSearch)
+    return true
+  })
 }
