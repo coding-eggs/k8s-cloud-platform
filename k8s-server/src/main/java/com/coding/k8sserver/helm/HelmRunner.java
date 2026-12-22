@@ -51,6 +51,10 @@ public class HelmRunner {
     /** 单次 helm 调用的超时（超过则 destroyForcibly） */
     private final Duration timeout;
 
+    // 升级和自动回滚各有独立的 10 分钟等待期。上游组件 HTTP 调用限时 30 分钟。
+    @Value("${platform.components.helm-upgrade-timeout:25m}")
+    private Duration componentUpgradeTimeout = Duration.ofMinutes(25);
+
     /** 生产构造器。类里有第二个构造器，Spring 不会自己挑 —— 必须标 @Autowired。 */
     @Autowired
     public HelmRunner(@Value("${platform.components.helm-binary:helm}") String binary,
@@ -143,8 +147,18 @@ public class HelmRunner {
     }
 
     private static List<String> renderArgs(Path chartDir, Path valuesFile, String namespace, boolean upgrade) {
+        return renderArgs(chartDir, valuesFile, namespace, upgrade, "precheck");
+    }
+
+    /** 组件预检需要完整清单，避免大 Chart 的 DaemonSet 被日志截断。 */
+    public HelmResult renderComponent(String kubeconfig, Path chartDir, Path valuesFile, String release,
+                                      String namespace, boolean upgrade) {
+        return exec(kubeconfig, renderArgs(chartDir, valuesFile, namespace, upgrade, release), false);
+    }
+
+    private static List<String> renderArgs(Path chartDir, Path valuesFile, String namespace, boolean upgrade, String release) {
         List<String> args = new ArrayList<>(List.of(
-                "template", "precheck", chartDir.toString(),
+                "template", release, chartDir.toString(),
                 "--namespace", namespace,
                 "--values", valuesFile.toString()));
         if ("gpu-operator".equals(namespace) && chartDir.toString().contains("gpu-operator")) {
@@ -181,8 +195,20 @@ public class HelmRunner {
      */
     public HelmResult apply(String kubeconfig, Path chartDir, Path valuesFile,
                             String release, String namespace, Map<String, String> labels) {
+        return applyComponent(kubeconfig, chartDir, valuesFile, release, namespace, labels, null);
+    }
+
+    @FunctionalInterface
+    public interface ComponentWait {
+        /** 仅接收指定版本的实际清单。成功时输出为页面提示。 */
+        HelmResult await(String manifest, Duration limit);
+    }
+
+    public HelmResult applyComponent(String kubeconfig, Path chartDir, Path valuesFile,
+                                     String release, String namespace, Map<String, String> labels,
+                                     ComponentWait wait) {
         return apply(kubeconfig, chartDir, valuesFile, release, namespace,
-                new InstallOptions(false, false, labels));
+                new InstallOptions(false, false, labels), wait, componentUpgradeTimeout);
     }
 
     /** 安装选项：租户路径要收掉 chart 自带的 CRD 与 hook。 */
@@ -191,19 +217,29 @@ public class HelmRunner {
 
     public HelmResult apply(String kubeconfig, Path chartPath, Path valuesFile,
                             String release, String namespace, InstallOptions options) {
+        return apply(kubeconfig, chartPath, valuesFile, release, namespace, options, null, timeout);
+    }
+
+    private HelmResult apply(String kubeconfig, Path chartPath, Path valuesFile,
+                             String release, String namespace, InstallOptions options, ComponentWait wait,
+                             Duration upgradeTimeout) {
         // 先把「中止/被杀打断」留下的 pending-* 收尾，否则下面这句 upgrade 一律被拒：
         // Error: another operation (install/upgrade/rollback) is in progress
         ReleaseHistory history = history(kubeconfig, release, namespace);
         String recovered = recoverPendingRelease(kubeconfig, release, namespace, history);
+        if (wait != null && recovered != null) history = history(kubeconfig, release, namespace);
         boolean deployed = recovered != null || history.hasSuccessfulRevision();
         List<String> args = new ArrayList<>(List.of(
                 "upgrade", "--install", release, chartPath.toString(),
                 "--namespace", namespace,
                 "--create-namespace",
                 "--values", valuesFile.toString(),
-                deployed ? "--rollback-on-failure" : "--wait",
-                "--timeout", "10m"));
+                // Helm 4 的 rollback-on-failure 会强制把 hookOnly 改回 watcher。
+                wait != null ? "--wait=hookOnly" : deployed ? "--rollback-on-failure" : "--wait",
+                "--timeout", wait != null ? "5m" : "10m"));
         args.addAll(SERVER_APPLY);
+        String marker = wait == null ? null : "platform-check-" + java.util.UUID.randomUUID();
+        if (marker != null) args.addAll(List.of("--description", marker));
         // The GPU Operator pre-upgrade hook updates CRDs before the new GPUCluster is applied.
         if ("gpu-operator".equals(options.labels().get("platform.coding/component")) && gpuRelease(release, namespace))
             args.add("--disable-openapi-validation");
@@ -219,14 +255,58 @@ public class HelmRunner {
             args.add("--labels");
             args.add(String.join(",", kv));
         }
-        HelmResult result = exec(kubeconfig, args);
+        HelmResult result = exec(kubeconfig, args, true, wait == null && deployed ? upgradeTimeout : timeout);
+        if (wait != null) return verifyComponent(kubeconfig, release, namespace, history, wait, result, marker);
         return recovered == null || result == null
                 ? result
                 : new HelmResult(result.ok(), result.exitCode(),
                         recovered + "\n" + (result.output() == null ? "" : result.output()));
     }
 
-    private record ReleaseHistory(String state, long latest, long deployed, long superseded) {
+    private HelmResult verifyComponent(String kubeconfig, String release, String namespace, ReleaseHistory before,
+                                       ComponentWait wait, HelmResult upgrade, String marker) {
+        long revision = before.latest() + 1;
+        HelmResult result = upgrade.ok()
+                ? awaitComponent(kubeconfig, release, namespace, revision, wait, Duration.ofMinutes(10))
+                : upgrade;
+        if (result.ok() || !before.hasSuccessfulRevision()) return result;
+
+        // 预检失败没有创建新版本，或期间另有操作时，不能回滚别人的版本。
+        ReleaseHistory current = history(kubeconfig, release, namespace);
+        // Helm 自己报错时会用失败原因替换 description。非零退出绝不回滚已成功的版本。
+        boolean ours = upgrade.ok() ? "deployed".equals(current.state()) && marker.equals(current.description())
+                : "failed".equals(current.state()) && !upgrade.output().contains("another operation");
+        if (current.latest() != revision || !ours) {
+            return new HelmResult(false, -1, result.output() + "。未确认本次写入的版本，已跳过回滚，请核对 Helm 历史。");
+        }
+        long target = before.deployed() > 0 ? before.deployed() : before.superseded();
+        List<String> args = new ArrayList<>(List.of("rollback", release, String.valueOf(target),
+                "--namespace", namespace, "--wait=hookOnly", "--timeout", "5m"));
+        args.addAll(SERVER_APPLY);
+        HelmResult rollback = exec(kubeconfig, args);
+        if (rollback.ok()) {
+            rollback = awaitComponent(kubeconfig, release, namespace, revision + 1, wait, Duration.ofMinutes(5));
+        }
+        return new HelmResult(false, -1, result.output() + (rollback.ok()
+                ? "。已回滚到版本 " + target + "。" + rollback.output()
+                : "。回滚未完成，请核对 " + release + "。 " + rollback.output()));
+    }
+
+    private HelmResult awaitComponent(String kubeconfig, String release, String namespace, long revision,
+                                      ComponentWait wait, Duration limit) {
+        var manifest = exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace,
+                "--revision", String.valueOf(revision)), false);
+        if (!manifest.ok()) return new HelmResult(false, -1, "无法读取 " + release + " 的发布清单");
+        try {
+            return wait.await(manifest.output(), limit);
+        } catch (RuntimeException e) {
+            // 清单里可能有 Secret，不将解析器的原始报错写入操作记录。
+            log.warn("组件 {} 就绪检查异常 {}", release, e.getClass().getSimpleName());
+            return new HelmResult(false, -1, "无法核验 " + release + " 的资源状态，请检查集群连接和清单");
+        }
+    }
+
+    private record ReleaseHistory(String state, long latest, long deployed, long superseded, String description) {
         boolean hasSuccessfulRevision() {
             return !"uninstalled".equals(state) && (deployed > 0 || superseded > 0);
         }
@@ -245,11 +325,12 @@ public class HelmRunner {
             // 不存在的 release 也会返回非零退出码。再查名确认，不能把查询异常当成首次安装。
             HelmResult list = exec(kubeconfig, List.of("list", "--namespace", namespace,
                     "--filter", "^" + release + "$", "--short"));
-            if (list.ok() && list.output().isBlank()) return new ReleaseHistory("", 0, 0, 0);
+            if (list.ok() && list.output().isBlank()) return new ReleaseHistory("", 0, 0, 0, "");
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "无法查询 " + release + " 的部署历史：" + truncate(result.output()));
         }
         String state = "";
+        String description = "";
         long latest = 0, deployed = 0, superseded = 0;
         // CLI 的 stderr 与 stdout 合并，跳过 JSON 之前的 Kubernetes 警告。
         JsonNode items;
@@ -267,11 +348,12 @@ public class HelmRunner {
             if (revision > latest) {
                 latest = revision;
                 state = status;
+                description = item.path("description").asString("");
             }
             if ("deployed".equals(status)) deployed = Math.max(deployed, revision);
             if ("superseded".equals(status)) superseded = Math.max(superseded, revision);
         }
-        return new ReleaseHistory(state, latest, deployed, superseded);
+        return new ReleaseHistory(state, latest, deployed, superseded, description);
     }
 
     /** 被中止的安装会留下 pending 状态，下一次 upgrade 前先恢复。 */
@@ -335,6 +417,10 @@ public class HelmRunner {
 
     /** 完整清单和 Helm 历史 JSON 不能按日志长度截断。 */
     private HelmResult exec(String kubeconfig, List<String> args, boolean truncateOutput) {
+        return exec(kubeconfig, args, truncateOutput, timeout);
+    }
+
+    private HelmResult exec(String kubeconfig, List<String> args, boolean truncateOutput, Duration limit) {
         Path kubeconfigFile = null;
         try {
             kubeconfigFile = writeTemp(kubeconfig);
@@ -347,7 +433,7 @@ public class HelmRunner {
             command.addAll(args);
             command.add("--kubeconfig");
             command.add(kubeconfigFile.toString());
-            return run(command, args, truncateOutput);
+            return run(command, args, truncateOutput, limit);
         } catch (Exception e) {
             return new HelmResult(false, -1, "helm 执行失败: " + e.getMessage());
         } finally {
@@ -356,10 +442,10 @@ public class HelmRunner {
     }
 
     private HelmResult run(List<String> command, List<String> logicalArgs) throws IOException, InterruptedException {
-        return run(command, logicalArgs, true);
+        return run(command, logicalArgs, true, timeout);
     }
 
-    private HelmResult run(List<String> command, List<String> logicalArgs, boolean truncateOutput)
+    private HelmResult run(List<String> command, List<String> logicalArgs, boolean truncateOutput, Duration limit)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.redirectErrorStream(true);
@@ -377,17 +463,17 @@ public class HelmRunner {
             }
         });
 
-        boolean finished = p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        boolean finished = p.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS);
         if (!finished) {
             p.destroyForcibly();
             reader.join(2000);
-            return new HelmResult(false, -1, "helm 超时（" + timeout.toSeconds() + " 秒）");
+            return new HelmResult(false, -1, "helm 超时（" + limit.toSeconds() + " 秒）");
         }
         reader.join(5000);
         int exit = p.exitValue();
         String output = out.toString();
         log.info("helm {} 退出码 {}（{} 字节输出）", logicalArgs.get(0), exit, output.length());
-        return new HelmResult(exit == 0, exit, truncateOutput ? truncate(output) : output);
+        return new HelmResult(exit == 0, exit, truncateOutput || exit != 0 ? truncate(output) : output);
     }
 
     private Path writeTemp(String kubeconfig) throws IOException {

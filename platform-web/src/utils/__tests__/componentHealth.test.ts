@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { healthSummary, replicaStatus } from '../componentHealth.ts'
+import { componentDimension, componentSummary, healthSummary, replicaStatus } from '../componentHealth.ts'
 import type { K8sComponentStatus } from '../../types.ts'
 
 const calico: K8sComponentStatus = {
@@ -24,4 +24,71 @@ test('无副本和过期的探测结果单独说明', () => {
   assert.equal(replicaStatus({ ...calico, ready: 0, desired: 0, healthIssues: [] }), '无就绪副本')
   assert.equal(healthSummary({ ...calico, healthIssues: [{ category: 'STALE', message: '重新探测' }] }), '待重新探测')
   assert.equal(healthSummary({ ...calico, healthIssues: null }), '部分可用')
+})
+
+const operator = { name: 'operator', kind: 'deployment', namespace: 'monitor', ready: 1, desired: 1 }
+const exporter = { name: 'node-exporter', kind: 'daemonset', namespace: 'monitor',
+  ready: 3, desired: 4, issues: calico.healthIssues }
+const monitoring: K8sComponentStatus = {
+  name: 'Prometheus', code: 'prometheus-operator', features: [], state: 'INSTALLED_HEALTHY',
+  coreServices: [operator], nodeCoverage: [exporter],
+}
+
+test('离线节点不影响核心服务，概览和关联资源仍提示覆盖不足', () => {
+  const core = componentDimension(monitoring, 'coreServices')
+  assert.equal(core.label, '已就绪')
+  assert.equal(core.counts, '1/1 副本')
+  const coverage = componentDimension(monitoring, 'nodeCoverage')
+  assert.equal(coverage.label, '部分覆盖')
+  assert.equal(coverage.counts, '3/4 节点')
+  assert.match(coverage.issues[0]!.message, /gpu-node1/)
+  assert.equal(healthSummary(monitoring), '核心服务已就绪 · 节点部分覆盖 · 节点离线')
+  assert.match(componentSummary([monitoring]), /1 个组件的节点覆盖需检查/)
+  assert.doesNotMatch(componentSummary([monitoring]), /核心服务未/)
+})
+
+test('多个 DaemonSet 各用自己的目标节点数，零目标不会掩盖其他节点的异常', () => {
+  const idle = { ...exporter, name: 'wsl', ready: 0, desired: 0,
+    issues: [{ category: 'CONFIG' as const, message: '没有 WSL 节点' }] }
+  const row = { ...monitoring, nodeCoverage: [idle, exporter, { ...exporter, name: 'cni', ready: 4, issues: [] }] }
+  const nodes = componentDimension(row, 'nodeCoverage')
+  assert.equal(nodes.counts, '1/2 项')
+  assert.deepEqual(nodes.items.map(item => item.counts), ['0/0 节点', '3/4 节点', '4/4 节点'])
+  assert.equal(nodes.issues[0]?.category, 'OFFLINE')
+  assert.equal(componentDimension({ ...row, nodeCoverage: [idle] }, 'nodeCoverage').label, '无目标节点')
+  assert.equal(componentDimension({ ...row, nodeCoverage: [{ ...exporter, ready: 0, desired: 1 }] },
+    'nodeCoverage').label, '未覆盖')
+})
+
+test('副本数相等但存在待更新提示时，核心服务不能展示已就绪', () => {
+  const pending = { ...operator, issues: [{ category: 'PENDING' as const, message: '正在更新' }] }
+  const row = { ...monitoring, coreServices: [pending], nodeCoverage: [] }
+  assert.equal(componentDimension(row, 'coreServices').level, 'warning')
+  assert.equal(componentDimension(row, 'nodeCoverage').label, '无需逐节点部署')
+  assert.match(componentSummary([row]), /核心服务未完全就绪/)
+  assert.doesNotMatch(componentSummary([row]), /节点覆盖需检查/)
+})
+
+test('未安装、探测失败和没有目标工作负载各自处理，旧版 DaemonSet 不充当核心服务', () => {
+  assert.equal(componentDimension({ ...monitoring, state: 'NOT_INSTALLED' }, 'coreServices').label, '—')
+  assert.equal(componentDimension({ ...monitoring, state: 'UNKNOWN' }, 'coreServices').label, '未探测')
+  assert.equal(componentDimension({ ...monitoring, coreServices: [] }, 'coreServices').label, '无独立服务')
+  assert.equal(componentDimension({ ...monitoring, nodeCoverage: null }, 'nodeCoverage').level, 'unknown')
+  const unknown = { ...monitoring, coreServices: [{ ...operator, ready: null }] }
+  assert.equal(componentDimension(unknown, 'coreServices').level, 'unknown')
+  const legacy = { ...calico, workloadName: 'calico-node', workloadKind: 'daemonset' }
+  assert.equal(componentDimension(legacy, 'nodeCoverage').counts, '3/4 节点')
+  assert.equal(componentDimension(legacy, 'coreServices').level, 'unknown')
+  assert.equal(componentDimension({ ...legacy, coreServices: null, nodeCoverage: null },
+    'nodeCoverage').counts, '3/4 节点')
+})
+
+test('明确缺失的必需工作负载与读取失败都没有副本数，展示不同结果', () => {
+  const missing = { ...operator, ready: null, desired: null,
+    issues: [{ category: 'WORKLOAD' as const, message: '未找到预期的工作负载' }] }
+  assert.equal(componentDimension({ ...monitoring, coreServices: [missing] }, 'coreServices').label, '未就绪')
+  const unknown = { ...missing, issues: [{ category: 'UNKNOWN' as const, message: '读取失败' }] }
+  assert.equal(componentDimension({ ...monitoring, coreServices: [unknown] }, 'coreServices').label, '状态未知')
+  const absentDaemon = { ...missing, name: 'exporter', kind: 'daemonset' }
+  assert.equal(componentDimension({ ...monitoring, nodeCoverage: [absentDaemon] }, 'nodeCoverage').label, '未覆盖')
 })

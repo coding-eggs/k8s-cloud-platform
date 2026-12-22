@@ -42,19 +42,22 @@ public class ComponentHealthController implements AccessBoundaryAware {
 
     // GPU Operator 来自管理员预检，不能把它的命名空间加入租户可访问的共享清单。
     private boolean allowed(ComponentHealth.Target t) {
-        return namespaces.contains(t.namespace()) || (GpuOperatorPolicy.CODE.equals(t.code())
-                && GpuOperatorPolicy.CODE.equals(t.namespace()) && "deployment".equals(t.kind()));
+        if (t == null || t.namespace() == null || t.name() == null
+                || t.kind() == null || !Set.of("deployment", "daemonset", "statefulset").contains(t.kind())) return false;
+        if (GpuOperatorPolicy.CODE.equals(t.namespace())) {
+            if (!GpuOperatorPolicy.CODE.equals(t.code()) || "statefulset".equals(t.kind())) return false;
+        } else if (!namespaces.contains(t.namespace())) return false;
+        if ((t.ready() == null) != (t.desired() == null)) return false;
+        // 仅实时查询接受前缀，不能把通配符用于按名字查询历史快照。
+        if (t.ready() == null && t.name().endsWith("*")) return t.name().matches("[a-z0-9][a-z0-9.-]{2,252}\\*");
+        return t.name().matches("[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?");
     }
 
     @PostMapping
-    @Operation(summary = "按工作负载归属诊断集群组件未就绪原因")
+    @Operation(summary = "批量读取组件工作负载就绪情况，诊断未就绪原因")
     public ResponseData<List<ComponentHealth>> diagnose(@RequestBody ComponentHealth.Query query) {
         access.assertClusterAccess(query.clusterId());
-        if (query.targets() == null || query.targets().size() > 64 || query.targets().stream().anyMatch(t ->
-                t == null || t.namespace() == null || !allowed(t)
-                        || t.kind() == null || !Set.of("deployment", "daemonset", "statefulset").contains(t.kind())
-                        || t.name() == null || !t.name().matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
-                        || t.ready() == null || t.desired() == null)) {
+        if (query.targets() == null || query.targets().size() > 64 || !query.targets().stream().allMatch(this::allowed)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "组件诊断目标无效或超出允许探测的范围");
         }
         var diagnostics = new ComponentDiagnostics(clients.getAdminClient(query.clusterId()));

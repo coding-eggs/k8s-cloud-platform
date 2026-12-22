@@ -12,7 +12,9 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
-import { replicaStatus } from '@/utils/componentHealth'
+import { componentSummary } from '@/utils/componentHealth'
+import { fmtDate } from '@/utils/format'
+import ComponentHealthCell from './ComponentHealthCell.vue'
 import LonghornFields from './LonghornFields.vue'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -20,7 +22,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
 import type {
   ComponentImageItem,
-  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sComponentState, K8sComponentStatus, K8sEditableField,
+  K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sComponentStatus, K8sEditableField,
   K8sEsConfig, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall, K8sTempoStorage,
   K8sThanosInstall, SecretRefOption, K8sIstioHttps, K8sIstioHttpsInstall,
 } from '@/types'
@@ -52,6 +54,7 @@ const props = defineProps<{
   canRefresh: boolean
   /** 各组件最近一次操作（由页面统一加载） */
   operations: Record<string, K8sComponentOperation>
+  operationsFailed?: boolean
   /** 正在执行的组件 code（按钮 loading） */
   applying?: string | null
   /** 集群 StorageClass 候选名称（安装表单的存储类下拉；由页面提供，面板不发请求） */
@@ -91,18 +94,6 @@ const emit = defineEmits<{
   /** 中止一条进行中的操作（由页面调接口并刷新操作列表） */
   (e: 'abandon', id: number): void
 }>()
-
-/** 四态 → 徽标。⚠️ UNKNOWN 用虚线边（effect=plain）与 NOT_INSTALLED（实心灰）区分开 */
-const STATE: Record<K8sComponentState, {
-  label: string
-  type: 'success' | 'warning' | 'info'
-  effect: 'light' | 'plain'
-}> = {
-  INSTALLED_HEALTHY: { label: '正常', type: 'success', effect: 'light' },
-  INSTALLED_UNHEALTHY: { label: '未就绪', type: 'warning', effect: 'light' },
-  NOT_INSTALLED: { label: '未安装', type: 'info', effect: 'light' },
-  UNKNOWN: { label: '未探测', type: 'info', effect: 'plain' },
-}
 
 /** 功能 code → 展示文案。code 是稳定 id（门控按它查），文案改这里不影响门控 */
 const FEATURE_LABELS: Record<string, string> = {
@@ -1290,7 +1281,7 @@ const OP_STATUS: Record<K8sComponentOperation['status'], {
   RUNNING: { label: '进行中', type: 'warning' },
   SUCCESS: { label: '成功', type: 'success' },
   FAILED: { label: '失败', type: 'danger' },
-  UNKNOWN: { label: '中断', type: 'info' },
+  UNKNOWN: { label: '结果未知', type: 'info' },
   CANCELED: { label: '已中止', type: 'info' },
 }
 
@@ -1306,8 +1297,9 @@ function opTag(code: string): {
     return { present: false, label: '', type: 'info', tooltip: '' }
   }
   const meta = OP_STATUS[op.status]
-  return { present: true, label: op.action === 'REUSE' ? `复用${meta.label}` : meta.label, type: meta.type,
-    tooltip: `${op.finishedAt ?? '进行中'} · ${op.operator ?? ''}` }
+  const action = op.action === 'REUSE' ? '复用' : OP_LABEL[op.action]
+  return { present: true, label: `${action}${meta.label}`, type: meta.type,
+    tooltip: [fmtDate(op.finishedAt ?? op.startedAt), op.operator, '点击查看详情'].filter(Boolean).join(' · ') }
 }
 
 const operationDialog = ref<{
@@ -1322,6 +1314,15 @@ function openOperation(row: K8sComponentStatus): void {
   operationDialog.value = { visible: true, name: row.name, op }
 }
 
+// 打开详情等待结果时，同步本次任务的最终状态和提示，避免继续显示「中止操作」。
+watch(() => props.operations, (operations) => {
+  const { visible, op } = operationDialog.value
+  if (!visible || !op) return
+  const current = operations[op.componentCode]
+  if (current?.id === op.id) operationDialog.value.op = current
+})
+watch(() => props.clusterId, () => { operationDialog.value.visible = false })
+
 /**
  * 中止进行中的操作：只把平台侧记录置为终态（CANCELED），**不会 kill helm**。
  * 典型场景：安装途中重启了 platform-api，worker 随进程消失，记录一直占着并发锁。
@@ -1331,9 +1332,8 @@ async function abandonOperation(): Promise<void> {
   if (!op) return
   try {
     await ElMessageBox.confirm(
-      '中止只会释放平台侧的并发锁，不会终止正在运行的 helm。\n'
-      + '如果 helm 其实还在执行，下一次提交会被 helm 的 release 锁拒绝（报错可见，不会静默并发）；'
-      + '稍后可在集群里确认 release 状态。',
+      '中止只会解除平台操作锁，不会停止正在执行的 Helm 命令。'
+      + '再次提交时，平台会尝试回滚未完成的发布。请先确认 Helm 已停止安装、升级或回滚。',
       '中止操作',
       { type: 'warning', confirmButtonText: '中止', cancelButtonText: '取消' },
     )
@@ -1368,32 +1368,12 @@ async function copyLog(): Promise<void> {
 
 const rows = computed(() => props.statuses)
 
-const installedCount = computed(() =>
-  props.statuses.filter((s) => s.state === 'INSTALLED_HEALTHY' || s.state === 'INSTALLED_UNHEALTHY').length)
-const missingCount = computed(() => props.statuses.filter((s) => s.state === 'NOT_INSTALLED').length)
-const unknownCount = computed(() => props.statuses.filter((s) => s.state === 'UNKNOWN').length)
-/** 缺组件波及的功能数（去重） —— 这就是台账说的"新的那一层" */
-const affectedFeatures = computed(() => {
-  const codes = new Set<string>()
-  for (const s of props.statuses) {
-    if (s.state === 'NOT_INSTALLED') s.features.forEach((f) => codes.add(f))
-  }
-  return codes.size
-})
-
-/** 摘要一行：`11 个组件中 10 个已装，缺 1 个会影响 1 项平台功能` */
 const summary = computed(() => {
-  if (!props.statuses.length) return props.loading ? '正在探测…' : '—'
-  const total = props.statuses.length
-  const parts = [`${total} 个组件中 ${installedCount.value} 个已装`]
-  const unhealthy = props.statuses.filter(s => s.state === 'INSTALLED_UNHEALTHY').length
-  if (unhealthy) parts.push(`${unhealthy} 个需关注`)
-  if (missingCount.value) parts.push(`缺 ${missingCount.value} 个会影响 ${affectedFeatures.value} 项平台功能`)
-  if (unknownCount.value) parts.push(`${unknownCount.value} 个未探测`)
-  return parts.join('，')
+  if (!props.statuses.length) return props.loading ? '正在探测…' : '暂未获取组件状态'
+  return componentSummary(props.statuses)
 })
 
-const anyUnknown = computed(() => unknownCount.value > 0)
+const anyUnknown = computed(() => props.statuses.some(s => s.state === 'UNKNOWN'))
 
 // ---------- 镜像清单（内置 chart 用到的镜像 + 平台 Harbor 地址） ----------
 const imageDialog = ref(false)
@@ -1445,7 +1425,7 @@ function copyImage(text: string): void {
     </div>
 
     <div v-if="anyUnknown" class="cc-warn">
-      集群当前探测不到，以下标记「未探测」的组件状态可能不准确。
+      部分组件暂时无法确认安装状态，请检查探测详情后重试。
     </div>
 
     <el-dialog v-model="gpuValidationOpen" title="GPU 计算测试" width="min(960px, 94vw)" append-to-body>
@@ -1456,11 +1436,13 @@ function copyImage(text: string): void {
       <GpuOperatorPreflightPanel v-if="gpuRow && gpuDetailsOpen" :row="gpuRow" />
     </el-dialog>
 
-    <el-table v-loading="loading" :data="rows" size="small">
+    <el-table v-loading="loading" :data="rows" size="small" row-key="code">
       <el-table-column label="组件" min-width="190">
         <template #default="{ row }">
-          <span class="cc-name">{{ row.name }}</span>
-          <code class="cc-code">{{ row.code }}</code>
+          <span class="cc-name" :title="row.code">{{ row.name }}</span>
+          <el-tag v-if="row.state === 'NOT_INSTALLED'" size="small" type="info">未安装</el-tag>
+          <el-tag v-else-if="row.state === 'UNKNOWN'" size="small" type="info" effect="plain">未探测</el-tag>
+          <div v-if="row.namespace" class="cc-code" title="命名空间">{{ row.namespace }}</div>
           <div v-if="canRefresh">
             <el-button link type="primary" @click="emit('extensions', row.code)">关联资源</el-button>
           </div>
@@ -1469,26 +1451,48 @@ function copyImage(text: string): void {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="状态与就绪副本" min-width="270">
+      <el-table-column label="核心服务" min-width="164">
+        <template #header>
+          <span class="cc-ver-head">核心服务
+            <el-tooltip content="显示服务当前的就绪情况。点击数字可查看各工作负载的副本和异常原因。" placement="top">
+              <el-icon class="cc-ver-help"><QuestionFilled /></el-icon>
+            </el-tooltip>
+          </span>
+        </template>
         <template #default="{ row }">
-          <!-- 四态各一态：UNKNOWN 用虚线边与 NOT_INSTALLED 区分开 -->
-          <el-tag size="small" :type="STATE[row.state as K8sComponentState].type"
-                  :effect="STATE[row.state as K8sComponentState].effect">
-            {{ row.state === 'INSTALLED_UNHEALTHY' ? replicaStatus(row) : STATE[row.state as K8sComponentState].label }}
-          </el-tag>
-          <span v-if="row.ready != null && row.desired != null" class="cc-replicas">{{ row.ready }}/{{ row.desired }} 就绪</span>
-          <template v-if="row.state === 'INSTALLED_UNHEALTHY'">
-            <div v-for="(issue, index) in row.healthIssues?.slice(0, 2)" :key="index"
-                 class="cc-issue" :class="{ 'cc-failure': issue.category === 'WORKLOAD' }">{{ issue.message }}</div>
-            <details v-if="row.healthIssues?.length > 2" class="cc-issue">
-              <summary>其余 {{ row.healthIssues.length - 2 }} 条原因</summary>
-              <div v-for="(issue, index) in row.healthIssues.slice(2)" :key="index">{{ issue.message }}</div>
-            </details>
-            <div v-if="!row.healthIssues?.length" class="cc-issue">尚未获取原因，请重新探测。</div>
-          </template>
+          <ComponentHealthCell :row="row" dimension="coreServices" />
         </template>
       </el-table-column>
-      <el-table-column label="版本" width="190">
+      <el-table-column label="节点覆盖" min-width="176">
+        <template #header>
+          <span class="cc-ver-head">节点覆盖
+            <el-tooltip content="每个 DaemonSet 单独统计就绪节点与目标节点。点击数字可查看各项覆盖情况和未就绪原因。" placement="top">
+              <el-icon class="cc-ver-help"><QuestionFilled /></el-icon>
+            </el-tooltip>
+          </span>
+        </template>
+        <template #default="{ row }">
+          <ComponentHealthCell :row="row" dimension="nodeCoverage" />
+        </template>
+      </el-table-column>
+      <el-table-column label="上次操作" width="128">
+        <template #header>
+          <span class="cc-ver-head">上次操作
+            <el-tooltip content="最近一次平台操作的执行结果。当前运行情况请查看核心服务与节点覆盖。" placement="top">
+              <el-icon class="cc-ver-help"><QuestionFilled /></el-icon>
+            </el-tooltip>
+          </span>
+        </template>
+        <template #default="{ row }">
+          <el-tooltip v-if="opTag(row.code).present" :content="opTag(row.code).tooltip" placement="top">
+            <button type="button" class="cc-op-tag" @click="openOperation(row)">
+              <el-tag size="small" effect="plain" :type="opTag(row.code).type">{{ opTag(row.code).label }}</el-tag>
+            </button>
+          </el-tooltip>
+          <span v-else class="cc-readonly">{{ operationsFailed ? '读取失败' : '暂无记录' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="版本" width="160">
         <template #header>
           <span class="cc-ver-head">
             版本
@@ -1539,22 +1543,7 @@ function copyImage(text: string): void {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="命名空间" width="180">
-        <template #default="{ row }">{{ row.namespace ?? '—' }}</template>
-      </el-table-column>
-      <el-table-column label="上次操作" width="100">
-        <template #default="{ row }">
-          <el-tooltip v-if="opTag(row.code).present" :content="opTag(row.code).tooltip" placement="top">
-            <el-tag size="small" effect="plain" class="cc-op-tag"
-                    :type="opTag(row.code).type"
-                    @click="openOperation(row)">
-              {{ opTag(row.code).label }}
-            </el-tag>
-          </el-tooltip>
-          <span v-else class="cc-readonly">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="影响的功能" min-width="260">
+      <el-table-column label="影响的功能" min-width="206">
         <template #default="{ row }">
           <span v-for="f in row.features" :key="f" class="cc-feature">{{ featureLabel(f) }}</span>
           <!-- 缺组件给指引；安装按钮在右侧「操作」列 -->
@@ -1598,7 +1587,8 @@ function copyImage(text: string): void {
             </el-button>
           </template>
           <template v-else-if="row.state === 'INSTALLED_HEALTHY' || row.state === 'INSTALLED_UNHEALTHY'">
-            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : row.code === 'longhorn' ? !row.longhorn : !operations[row.code]" content="当前组件由外部维护" placement="top">
+            <el-tooltip v-if="row.code === 'gpu-operator' ? row.gpuPreflight?.releaseOwnership !== 'PLATFORM' : row.code === 'longhorn' ? !row.longhorn : !operations[row.code]"
+                        :content="operationsFailed ? '未能读取操作记录，请刷新后重试' : '当前组件由外部维护'" placement="top">
               <span class="cc-readonly">只读</span>
             </el-tooltip>
             <template v-else>
@@ -2616,7 +2606,8 @@ function copyImage(text: string): void {
           <span>操作人：{{ operationDialog.op.operator || '—' }}</span>
           <span>时间：{{ operationDialog.op.startedAt || '—' }} ~ {{ operationDialog.op.finishedAt || '未结束' }}</span>
         </div>
-        <div v-if="operationDialog.op.message" class="cc-op-message">{{ operationDialog.op.message }}</div>
+        <div v-if="operationDialog.op.message" class="cc-op-message"
+             :class="{ 'cc-failure': operationDialog.op.status === 'FAILED' }">{{ operationDialog.op.message }}</div>
         <div v-if="operationDialog.op.action !== 'REUSE'" class="cc-op-log-head">
           <span>helm 输出</span>
           <el-button size="small" link type="primary" :disabled="!operationDialog.op.logTail"
@@ -2652,8 +2643,9 @@ function copyImage(text: string): void {
 <style scoped>
 .cc-harbor-ext { display: grid; gap: 8px; margin-top: 8px; }
 .cc-panel { display: flex; flex-direction: column; gap: 10px; }
-.cc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.cc-summary { font-size: 13px; color: var(--text-2); }
+.cc-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cc-head .el-button + .el-button { margin-left: 0; }
+.cc-summary { flex: 1 1 460px; font-size: 13px; color: var(--text-2); }
 .cc-warn {
   font-size: 12px;
   color: var(--warning);
@@ -2666,10 +2658,7 @@ function copyImage(text: string): void {
 .cc-feature { margin-right: 8px; font-size: 12px; color: var(--text-2); }
 .cc-guide { margin-top: 4px; font-size: 12px; color: var(--text-3); }
 .cc-detail { font-style: italic; }
-.cc-replicas { margin-left: 8px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .cc-issue { margin-top: 5px; line-height: 1.55; font-size: 12px; overflow-wrap: anywhere; color: var(--warning); }
-.cc-failure { color: var(--el-color-danger); }
-.cc-issue summary { color: var(--el-color-primary); cursor: pointer; }
 .cc-readonly { font-size: 12px; color: var(--text-3); }
 /* 版本列：应用版本（探测）与 chart 版本（平台安装）分两行各自标注 */
 .cc-ver-head { display: inline-flex; align-items: center; gap: 4px; }
@@ -2737,9 +2726,10 @@ function copyImage(text: string): void {
 }
 .cc-port-head span { font-size: 11px; color: var(--text-3); }
 .cc-port-na { font-size: 12px; color: var(--text-3); text-align: center; }
-.cc-op-tag { cursor: pointer; }
+.cc-op-tag { border: 0; padding: 0; background: transparent; cursor: pointer; }
 .cc-op-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
-.cc-op-message { font-size: 13px; color: var(--danger); margin-bottom: 10px; white-space: pre-wrap; }
+.cc-op-message { font-size: 13px; color: var(--text-2); margin-bottom: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cc-op-message.cc-failure { color: var(--el-color-danger); }
 .cc-op-log-head {
   display: flex; align-items: center; justify-content: space-between;
   font-size: 13px; color: var(--text-2); margin-bottom: 6px;

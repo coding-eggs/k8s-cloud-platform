@@ -26,8 +26,9 @@ const component = computed(() => {
   return focus.type === 'component' ? props.components.find(c => c.code === focus.code) : undefined
 })
 function stateLabel(row: K8sComponentStatus) {
-  if (row.state === 'INSTALLED_UNHEALTHY') return healthSummary(row)
-  return { INSTALLED_HEALTHY: '运行正常', UNKNOWN: '未探测', NOT_INSTALLED: '未探测到' }[row.state]
+  if (row.state === 'UNKNOWN') return '未探测'
+  if (row.state === 'NOT_INSTALLED') return '未安装'
+  return healthSummary(row)
 }
 const matches = computed(() => item.value ? extensionComponents(item.value, props.components) : [])
 const showHooks = computed(() => !item.value || 'group' in item.value)

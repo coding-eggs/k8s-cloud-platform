@@ -2,6 +2,7 @@ package com.coding.platformapi.components;
 
 import com.coding.common.constants.ProbeCrds;
 import com.coding.common.constants.ProbeNamespaces;
+import com.coding.platformapi.models.ComponentStatusDTO;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,6 +34,39 @@ class ClusterComponentCatalogTest {
             assertThat(d.apiGroup() != null || !d.probes().isEmpty())
                     .as("组件 %s 没有任何判据", d.code()).isTrue();
         }
+    }
+
+    @Test
+    void allInstalledComponentsFitOneAdminProbeWithoutExpandingTenantAccess() {
+        var coverage = new java.util.LinkedHashSet<String>();
+        int count = 0;
+        for (var def : catalog.all()) {
+            var row = new ComponentStatusDTO();
+            row.setCode(def.code());
+            row.setInstalledChartVersion("1.0");
+            row.setThanosInstall(true);
+            row.setTempoInstall(true);
+            row.setWorkloadKind("deployment");
+            row.setNamespace(def.probes().isEmpty() ? "gpu-operator" : def.probes().getFirst().namespace());
+            row.setWorkloadName(def.code().equals("prometheus-operator") ? "platform-kps-kube-promethe-operator" : "controller");
+            var probes = ComponentWorkloads.forComponent(row);
+            assertThat(probes).isNotEmpty();
+            count += probes.size();
+            for (var part : probes) {
+                var t = part.target();
+                if ("daemonset".equals(t.kind())) coverage.add(t.code());
+                if ("gpu-operator".equals(t.namespace())) assertThat(t.code()).isEqualTo("gpu-operator");
+                else assertThat(ProbeNamespaces.DEFAULT).contains(t.namespace());
+            }
+            if ("prometheus-operator".equals(def.code())) {
+                assertThat(probes).filteredOn(ComponentWorkloads.Probe::required).extracting(p -> p.target().name())
+                        .contains("platform-thanos-receive", "platform-kps-prometheus-node-exporter");
+            }
+        }
+        assertThat(count).isLessThanOrEqualTo(64);
+        assertThat(coverage).containsExactlyInAnyOrder("prometheus-operator", "istio", "calico",
+                "csi-driver-nfs", "gpu-operator", "longhorn");
+        assertThat(ProbeNamespaces.DEFAULT).doesNotContain("gpu-operator");
     }
 
     @Test

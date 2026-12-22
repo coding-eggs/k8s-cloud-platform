@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.ComponentHealth.Issue;
 import com.coding.common.models.k8s.dto.ComponentHealth.Target;
+import com.coding.common.models.k8s.dto.ComponentHealth.Workload;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Node;
@@ -14,31 +15,87 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** 一次管理员请求一个实例。只查异常组件所在的命名空间，按控制器 UID 核对 Pod 归属。 */
+/** 一次管理员请求一个实例。工作负载按命名空间和类型批量读取，仅异常时按控制器 UID 追查 Pod。 */
 @Slf4j
 @RequiredArgsConstructor
 final class ComponentDiagnostics {
     private final KubernetesClient client;
+    private record Scope(String namespace, String kind) {}
+    private final Map<Scope, Optional<List<? extends HasMetadata>>> workloads = new HashMap<>();
     private final Map<String, List<Pod>> pods = new HashMap<>();
     private final Map<String, List<ReplicaSet>> sets = new HashMap<>();
     private Map<String, String> nodeIssues;
 
     ComponentHealth inspect(Target t) {
         try {
+            if (t.ready() == null && t.desired() == null) return live(t);
             return new ComponentHealth(t.code(), diagnose(t));
         } catch (RuntimeException e) {
             log.warn("无法诊断组件 {}/{}", t.namespace(), t.name(), e);
             return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取副本状态，请重新探测。")));
         }
+    }
+
+    private ComponentHealth live(Target t) {
+        var scope = new Scope(t.namespace(), t.kind());
+        var items = workloads.computeIfAbsent(scope, this::loadWorkloads);
+        if (items.isEmpty()) return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取工作负载列表，请重新探测。")));
+        boolean prefix = t.name().endsWith("*");
+        String name = prefix ? t.name().substring(0, t.name().length() - 1) : t.name();
+        var matches = items.get().stream()
+                .filter(w -> prefix ? w.getMetadata().getName().startsWith(name) : name.equals(w.getMetadata().getName()))
+                .sorted(Comparator.comparing(w -> w.getMetadata().getName()))
+                .map(w -> details(t, w)).toList();
+        return new ComponentHealth(t.code(), List.of(), matches);
+    }
+
+    private Optional<List<? extends HasMetadata>> loadWorkloads(Scope scope) {
+        try {
+            var apps = client.apps();
+            return Optional.of(switch (scope.kind()) {
+                case "daemonset" -> apps.daemonSets().inNamespace(scope.namespace()).list().getItems();
+                case "deployment" -> apps.deployments().inNamespace(scope.namespace()).list().getItems();
+                case "statefulset" -> apps.statefulSets().inNamespace(scope.namespace()).list().getItems();
+                default -> throw new IllegalArgumentException("不支持的工作负载类型");
+            });
+        } catch (RuntimeException e) {
+            log.warn("读取组件工作负载列表失败 {}/{}", scope.namespace(), scope.kind(), e);
+            return Optional.empty();
+        }
+    }
+
+    private Workload details(Target t, HasMetadata obj) {
+        var meta = obj.getMetadata();
+        var live = ComponentReplicas.read(obj);
+        var issues = new ArrayList<Issue>();
+        if (live.ready() == null || live.desired() == null) {
+            issues.add(new Issue("UNKNOWN", "控制器尚未上报副本状态。"));
+        } else if (live.ready() < live.desired() || live.desired() == 0 && !"daemonset".equals(t.kind())) {
+            var current = new Target(t.code(), t.namespace(), t.kind(), meta.getName(), live.ready(), live.desired());
+            try {
+                issues.addAll(diagnose(current, new Controller(meta.getUid(), live.ready(), live.desired(), live.desired())));
+            } catch (RuntimeException e) {
+                log.warn("无法诊断组件 {}/{}", t.namespace(), meta.getName(), e);
+                issues.add(new Issue("UNKNOWN", "无法读取副本详情，请重新探测。"));
+            }
+        }
+        if (meta.getDeletionTimestamp() != null) {
+            issues.add(new Issue("PENDING", "工作负载正在删除。"));
+        } else if (live.pending() != null) {
+            issues.add(new Issue("PENDING", live.pending()));
+        }
+        return new Workload(meta.getName(), t.namespace(), t.kind(), live.ready(), live.desired(), List.copyOf(issues));
     }
 
     private record Controller(String uid, Integer ready, Integer desired, Integer configured) {}
@@ -66,7 +123,10 @@ final class ComponentDiagnostics {
     }
 
     private List<Issue> diagnose(Target t) {
-        var workload = controller(t);
+        return diagnose(t, controller(t));
+    }
+
+    private List<Issue> diagnose(Target t, Controller workload) {
         // 组件列表有短期缓存，不能把最新的 Pod 故障强行解释成上一次的数量差异。
         if (workload == null || workload.uid() == null || !t.ready().equals(Objects.requireNonNullElse(workload.ready(), 0))
                 || !t.desired().equals(Objects.requireNonNullElse(workload.desired(), 0)))
@@ -94,7 +154,8 @@ final class ComponentDiagnostics {
                     || "Succeeded".equals(p.getStatus().getPhase()) || "Failed".equals(p.getStatus().getPhase())
                     || condition(p, "Ready", "True")) continue;
             affected++;
-            failures.computeIfAbsent(reason(p), ignored -> new ArrayList<>()).add(p.getMetadata().getName());
+            String node = "daemonset".equals(t.kind()) ? DaemonSetReadiness.targetNode(p) : p.getSpec().getNodeName();
+            failures.computeIfAbsent(reason(p, node), ignored -> new ArrayList<>()).add(p.getMetadata().getName());
         }
         failures.forEach((reason, names) -> {
             String prefix = names.size() == 1 ? "Pod " + names.getFirst() : names.size() + " 个副本";
@@ -130,8 +191,7 @@ final class ComponentDiagnostics {
         return p.getStatus().getConditions().stream().anyMatch(c -> type.equals(c.getType()) && status.equals(c.getStatus()));
     }
 
-    private Issue reason(Pod p) {
-        String node = p.getSpec().getNodeName();
+    private Issue reason(Pod p, String node) {
         if (node != null && !node.isBlank()) {
             if (nodeIssues == null) nodeIssues = loadNodeIssues();
             String state = nodeIssues.get(node);

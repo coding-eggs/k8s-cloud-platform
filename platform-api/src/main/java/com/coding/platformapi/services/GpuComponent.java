@@ -25,27 +25,33 @@ final class GpuComponent {
         if (!p.getControllers().isEmpty()) {
             var c = p.getControllers().getFirst();
             row.setNamespace(c.getNamespace());
+            row.setWorkloadKind("deployment");
+            row.setWorkloadName(c.getName());
             row.setVersion(c.getVersion());
             row.setDesired(c.getDesiredReplicas());
             row.setReady(c.getReadyReplicas() == null ? 0 : c.getReadyReplicas());
             if (Boolean.FALSE.equals(c.getReady())) {
                 if (row.getDesired() != null && row.getDesired() > 0 && row.getReady() >= row.getDesired()) {
                     row.setHealthIssues(List.of(new ComponentHealth.Issue("PENDING", "副本已就绪，控制器尚未完成更新或可用性检查。")));
-                } else if (GpuOperatorPolicy.CODE.equals(c.getNamespace()) && row.getDesired() != null) {
-                    row.setWorkloadKind("deployment");
-                    row.setWorkloadName(c.getName());
-                } else {
+                } else if (!GpuOperatorPolicy.CODE.equals(c.getNamespace()) || row.getDesired() == null) {
                     row.setHealthIssues(List.of(new ComponentHealth.Issue("UNKNOWN",
                             "控制器 " + c.getNamespace() + "/" + c.getName() + " 未就绪，请查看 GPU 预检与部署事件。")));
                 }
             }
             if (c.getReady() != null) row.setState(Boolean.TRUE.equals(c.getReady())
                     ? ClusterComponentService.HEALTHY : ClusterComponentService.UNHEALTHY);
+            if (!GpuOperatorPolicy.CODE.equals(c.getNamespace())) {
+                row.setCoreServices(List.of(new ComponentHealth.Workload(c.getName(), c.getNamespace(),
+                        "deployment", row.getReady(), row.getDesired(), row.getHealthIssues() == null
+                        ? List.of() : row.getHealthIssues())));
+            }
         } else if ("ABSENT".equals(p.getOperatorOwnership())) {
             row.setState(ClusterComponentService.NOT_INSTALLED);
         } else if ("PLATFORM".equals(p.getReleaseOwnership()) || "EXTERNAL".equals(p.getReleaseOwnership())) {
             row.setState(ClusterComponentService.UNHEALTHY);
             row.setHealthIssues(List.of(new ComponentHealth.Issue("WORKLOAD", "检测到 Helm 安装记录，但未找到 GPU Operator 控制器。")));
+            row.setCoreServices(List.of(new ComponentHealth.Workload("GPU Operator", "gpu-operator",
+                    "deployment", null, null, row.getHealthIssues())));
         }
         row.setDetail(summary(p));
         if (!"PLATFORM".equals(p.getReleaseOwnership())) row.setInstalledChartVersion(null);

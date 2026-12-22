@@ -33,6 +33,9 @@ public class ComponentStatusDTO {
     private String workloadName;
     /** 仅在管理端按需补充，不写入共享缓存。 */
     private List<ComponentHealth.Issue> healthIssues;
+    /** 管理端实时探测，按控制器分别列出，不将同一节点上的多个 DaemonSet 相加。 */
+    private List<ComponentHealth.Workload> coreServices;
+    private List<ComponentHealth.Workload> nodeCoverage;
     private Integer ready;
     private Integer desired;
     /** 人读的一句话：命中数 / "n/m 就绪" / "在平台已知的位置没找到" */

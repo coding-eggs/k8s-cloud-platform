@@ -1,0 +1,59 @@
+package com.coding.k8sserver.controllers.cluster;
+
+import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
+
+import java.util.Objects;
+
+/** 就绪数与更新进度分开上报。滚动期间的实际副本总数不能充当期望数。 */
+record ComponentReplicas(Integer ready, Integer desired, String pending) {
+    static ComponentReplicas read(HasMetadata workload) {
+        return switch (workload) {
+            case Deployment d -> {
+                int desired = Objects.requireNonNullElse(d.getSpec().getReplicas(), 1);
+                var s = d.getStatus();
+                if (s == null) yield new ComponentReplicas(null, desired, null);
+                String pending = updating(d, s.getObservedGeneration(), s.getUpdatedReplicas(), desired);
+                if (pending == null && s.getReplicas() != null && s.getReplicas() > desired) pending = "旧副本尚未退出。";
+                yield counts(s.getReadyReplicas(), desired, s.getAvailableReplicas(), pending);
+            }
+            case StatefulSet sts -> {
+                int desired = Objects.requireNonNullElse(sts.getSpec().getReplicas(), 1);
+                var s = sts.getStatus();
+                if (s == null) yield new ComponentReplicas(null, desired, null);
+                var strategy = sts.getSpec().getUpdateStrategy();
+                int partition = strategy == null || strategy.getRollingUpdate() == null ? 0
+                        : Objects.requireNonNullElse(strategy.getRollingUpdate().getPartition(), 0);
+                int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired - partition;
+                yield counts(s.getReadyReplicas(), desired, s.getAvailableReplicas(),
+                        updating(sts, s.getObservedGeneration(), s.getUpdatedReplicas(), target));
+            }
+            case DaemonSet ds -> {
+                var s = ds.getStatus();
+                if (s == null || s.getDesiredNumberScheduled() == null) yield new ComponentReplicas(null, null, null);
+                var strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
+                int desired = s.getDesiredNumberScheduled();
+                int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired;
+                yield counts(s.getNumberReady(), desired, s.getNumberAvailable(),
+                        updating(ds, s.getObservedGeneration(), s.getUpdatedNumberScheduled(), target));
+            }
+            default -> throw new IllegalArgumentException("不支持的工作负载类型");
+        };
+    }
+
+    private static ComponentReplicas counts(Integer ready, int desired, Integer available, String pending) {
+        int n = Objects.requireNonNullElse(ready, 0);
+        if (pending == null && n >= desired && available != null && available < desired) pending = "副本已就绪，正在等待可用性检查。";
+        return new ComponentReplicas(n, desired, pending);
+    }
+
+    private static String updating(HasMetadata workload, Long observed, Integer updated, int target) {
+        var generation = workload.getMetadata().getGeneration();
+        if (generation != null && (observed == null || observed < generation)) return "控制器尚未处理最新配置。";
+        if ((observed != null || updated != null) && Objects.requireNonNullElse(updated, 0) < target)
+            return "仍有副本未更新到目标版本。";
+        return null;
+    }
+}

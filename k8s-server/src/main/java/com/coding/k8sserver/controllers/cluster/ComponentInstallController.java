@@ -157,6 +157,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
         List<ComponentInstallResultDTO.ReleaseStatusDTO> statuses = new ArrayList<>();
+        var readinessNotes = new java.util.LinkedHashSet<String>();
         boolean allOk = true;
         String firstError = null;
 
@@ -202,11 +203,9 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
                     rendered = helm.renderFull(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
                             kubeVersion(client), admissionPolicyApiVersions(client));
-                } else if (longhorn || "gpu-operator".equals(spec.getChartCode())) {
-                    rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace(),
-                            "UPGRADE".equals(request.getAction()));
                 } else {
-                    rendered = helm.render(kubeconfig, chartDir, valuesFile, spec.getNamespace());
+                    rendered = helm.renderComponent(kubeconfig, chartDir, valuesFile, spec.getReleaseName(),
+                            spec.getNamespace(), "UPGRADE".equals(request.getAction()) || "EDIT".equals(request.getAction()));
                 }
                 if (!rendered.ok()) {
                     st.setStatus("FAILED");
@@ -264,9 +263,18 @@ public class ComponentInstallController implements AccessBoundaryAware {
                             chartDir, request.getAction(), spec);
                 }
                 Path preparedValues = valuesFile;
-                java.util.function.Supplier<HelmResult> install = () -> helm.apply(kubeconfig, chartDir, preparedValues,
-                        spec.getReleaseName(), spec.getNamespace(), labels(request));
+                // Longhorn 自有节点、磁盘及 CSI 验收，保持严格等待。
+                var wait = longhorn ? null : ComponentReadiness.prepare(clientFactory.getAdminClient(request.getClusterId()),
+                        spec.getNamespace(), rendered.output());
+                java.util.function.Supplier<HelmResult> install = () -> wait == null
+                        ? helm.apply(kubeconfig, chartDir, preparedValues, spec.getReleaseName(), spec.getNamespace(), labels(request))
+                        : helm.applyComponent(kubeconfig, chartDir, preparedValues, spec.getReleaseName(),
+                                spec.getNamespace(), labels(request), wait);
                 HelmResult applied = storage == null ? install.get() : storage.install(install);
+                if (wait != null && applied.ok() && !isBlank(applied.output())) {
+                    readinessNotes.add(applied.output());
+                    st.setMessage(isBlank(st.getMessage()) ? applied.output() : applied.output() + " " + st.getMessage());
+                }
                 if (applied.ok()) hostEndpoints.ifPresent(CalicoHostEndpoints::apply);
                 boolean gateway = "istio".equals(request.getComponentCode()) && "istio-gateway".equals(spec.getChartCode());
                 boolean monitoring = "prometheus-operator".equals(request.getComponentCode())
@@ -311,7 +319,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
 
         ComponentInstallResultDTO out = new ComponentInstallResultDTO();
         out.setSuccess(allOk);
-        out.setMessage(firstError);
+        out.setMessage(allOk && !readinessNotes.isEmpty() ? String.join(" ", readinessNotes) : firstError);
         out.setReleases(statuses);
         return new ResponseData<>(out);
     }

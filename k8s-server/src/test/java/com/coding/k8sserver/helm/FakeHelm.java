@@ -1,10 +1,12 @@
 package com.coding.k8sserver.helm;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 
 /**
  * 测试用的"假 helm"：把 argv 原样写进 FAKE_HELM_LOG，再按 FAKE_HELM_EXIT 退出。
@@ -18,6 +20,7 @@ import java.nio.file.attribute.PosixFilePermissions;
  *   <li>{@code FAKE_HELM_SLEEP_MS} —— 睡眠再退出，用来验证超时真的会 kill 进程；</li>
  *   <li>{@code FAKE_HELM_PERM_LOG} —— 把 {@code --kubeconfig} 文件的权限写进去，
  *       用来断言临时文件是 0600（非 POSIX 文件系统写 {@code n/a}）。</li>
+ *   <li>{@code FAKE_HELM_RELEASE_DIR} —— 用测试目录模拟安装前后的历史和各版本清单。</li>
  * </ul>
  */
 public final class FakeHelm {
@@ -60,6 +63,12 @@ public final class FakeHelm {
             Thread.sleep(sleepMs);
         }
 
+        String releaseDir = System.getenv("FAKE_HELM_RELEASE_DIR");
+        if (releaseDir != null) {
+            simulateRelease(Path.of(releaseDir), List.of(args));
+            return;
+        }
+
         // 模拟 helm template 的 stdout（用来验证 renderFull 不截断、render 截断 64KB）
         String stdoutFile = System.getenv("FAKE_HELM_STDOUT_FILE");
         // 首装查询 history 时 Helm 返回非零，随后 list --short 成功且输出为空。
@@ -86,5 +95,36 @@ public final class FakeHelm {
         }
 
         System.exit(Integer.parseInt(System.getenv().getOrDefault("FAKE_HELM_EXIT", "0")));
+    }
+
+    private static void simulateRelease(Path dir, List<String> args) throws IOException {
+        Path history = dir.resolve("history.json");
+        switch (args.getFirst()) {
+            case "history" -> {
+                if (Files.notExists(history)) {
+                    System.err.println("Error: release: not found");
+                    System.exit(1);
+                }
+                System.out.print(Files.readString(history));
+            }
+            case "list" -> { /* 首次安装，尚无记录 */ }
+            case "upgrade", "rollback" -> {
+                // 每次 Helm 调用各自启动 JVM，借文件保留状态，回显本次操作的随机标识。
+                Path next = dir.resolve("after-" + args.getFirst() + ".json");
+                if (Files.exists(next)) {
+                    int flag = args.indexOf("--description");
+                    String description = flag < 0 ? "" : args.get(flag + 1);
+                    Files.writeString(history, Files.readString(next).replace("@description@", description));
+                }
+            }
+            case "get" -> {
+                if (!"manifest".equals(args.get(1)) || !args.contains("--revision")) {
+                    throw new IllegalArgumentException("expected get manifest --revision");
+                }
+                String revision = args.get(args.indexOf("--revision") + 1);
+                System.out.print(Files.readString(dir.resolve("manifest-" + revision + ".yaml")));
+            }
+            default -> throw new IllegalArgumentException("unexpected helm command: " + args.getFirst());
+        }
     }
 }

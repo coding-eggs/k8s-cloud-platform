@@ -1,5 +1,6 @@
 import { ref, watch, type Ref } from 'vue'
 import { clusterApi } from '@/api'
+import { pollComponentOperation } from '@/utils/componentOperation'
 import type {
   K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
   K8sThanosInstall, K8sIstioHttpsInstall,
@@ -8,28 +9,33 @@ import type {
 /**
  * 组件安装/升级操作（S3.6）。
  *
- * <p>「最近一次操作」按组件 code 索引；轮询用 operationId。轮询间隔 2s，
- * 上限 15 分钟（与 HelmRunner 的进程超时一致：helm 自身 10m + 余量）——
- * 到点不再轮询，页面显示"仍未结束"。
+ * <p>「最近一次操作」按组件 code 索引；轮询用 operationId。
  *
  * <p>返回普通对象（非 reactive）：消费方显式写 `.value`（同其它 composable 的约定）。
  */
 export function useComponentOperations(clusterId: Ref<string | null | undefined>) {
   const latest = ref<Record<string, K8sComponentOperation>>({})
   const loading = ref(false)
+  const failed = ref(false)
+  let loadId = 0
 
   async function load(): Promise<void> {
+    const current = ++loadId
     const id = clusterId.value
-    if (!id) { latest.value = {}; return }
+    if (!id) { latest.value = {}; loading.value = false; failed.value = false; return }
     loading.value = true
     try {
       const rows = await clusterApi.componentOperations(id)
-      if (clusterId.value !== id) return
+      if (clusterId.value !== id || current !== loadId) return
+      failed.value = false
       latest.value = Object.fromEntries((rows ?? []).map((r) => [r.componentCode, r]))
     } catch {
-      if (clusterId.value === id) latest.value = {}
+      if (clusterId.value === id && current === loadId) {
+        failed.value = true
+        latest.value = {}
+      }
     } finally {
-      if (clusterId.value === id) loading.value = false
+      if (current === loadId) loading.value = false
     }
   }
 
@@ -61,22 +67,22 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
     return operationId
   }
 
-  /** 轮询到终态；超时抛错由调用方展示 */
-  async function wait(operationId: number, timeoutMs = 15 * 60 * 1000): Promise<K8sComponentOperation> {
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      const op = await clusterApi.componentOperation({ operationId })
-      if (op && op.status !== 'PENDING' && op.status !== 'RUNNING') {
-        await load()
-        return op
+  async function wait(operationId: number): Promise<K8sComponentOperation | null> {
+    const op = await pollComponentOperation(async () => {
+      const current = await clusterApi.componentOperation({ operationId })
+      if (current && current.clusterId === clusterId.value && latest.value[current.componentCode]?.id === current.id) {
+        latest.value = { ...latest.value, [current.componentCode]: current }
       }
-      if (Date.now() > deadline) {
-        throw new Error('操作仍未结束（超过 15 分钟），请稍后刷新查看')
-      }
-      await new Promise((r) => setTimeout(r, 2000))
-    }
+      return current
+    })
+    await load()
+    return op
   }
 
-  watch(clusterId, () => void load(), { immediate: true })
-  return { latest, loading, load, apply, wait }
+  watch(clusterId, () => {
+    latest.value = {}
+    failed.value = false
+    void load()
+  }, { immediate: true })
+  return { latest, loading, failed, load, apply, wait }
 }

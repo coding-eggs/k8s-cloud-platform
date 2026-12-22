@@ -61,7 +61,10 @@ public class ClusterComponentCatalog {
             // 老的 calico.yaml / 早期 tigera-operator 在 kube-system。只认前者会让「已经装了 Calico」
             // 的集群显示"未安装"，用户点安装就会撞已有 CRD/对象的 ownership 冲突（2026-10-22）。
             new ComponentDef("calico", "Calico", "crd.projectcalico.org",
-                    List.of(new ComponentProbe("calico-system", "daemonset", "calico/node", "calico-node"),
+                    // 优先使用控制器判断服务状态。早期安装只探到节点代理时仍能识别安装。
+                    List.of(new ComponentProbe("calico-system", "deployment", "calico/kube-controllers", "calico-kube-controllers"),
+                            new ComponentProbe("kube-system", "deployment", "calico/kube-controllers", "calico-kube-controllers"),
+                            new ComponentProbe("calico-system", "daemonset", "calico/node", "calico-node"),
                             new ComponentProbe("kube-system", "daemonset", "calico/node", "calico-node")),
                     List.of("network", "ipam")),
             new ComponentDef("cert-manager", "cert-manager", "cert-manager.io",
@@ -90,8 +93,9 @@ public class ClusterComponentCatalog {
                     List.of(new ComponentProbe("kube-system", "deployment", "sig-storage/nfsplugin", "csi-nfs-controller")),
                     List.of("volume-snapshot")),
             new ComponentDef("longhorn", "Longhorn 分布式块存储", "longhorn.io",
-                    List.of(new ComponentProbe("longhorn-system", "daemonset", "longhornio/longhorn-manager", "longhorn-manager"),
-                            new ComponentProbe("longhorn-system", "deployment", "longhornio/longhorn-ui", "longhorn-ui")),
+                    List.of(new ComponentProbe("longhorn-system", "deployment", null, "longhorn-driver-deployer"),
+                            new ComponentProbe("longhorn-system", "deployment", "longhornio/longhorn-ui", "longhorn-ui"),
+                            new ComponentProbe("longhorn-system", "daemonset", "longhornio/longhorn-manager", "longhorn-manager")),
                     List.of("longhorn-storage")),
             // 全命名空间控制器和 Helm 归属由管理员专用预检读取。
             new ComponentDef("gpu-operator", "NVIDIA GPU Operator", "nvidia.com",

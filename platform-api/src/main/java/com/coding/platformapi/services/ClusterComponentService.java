@@ -12,6 +12,7 @@ import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.components.ClusterComponentCatalog;
 import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
+import com.coding.platformapi.components.ComponentWorkloads;
 import com.coding.platformapi.components.HboneWindows;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.MonitoringStorage;
@@ -93,53 +94,66 @@ public class ClusterComponentService {
 
     /** 仅管理员组件页需要的实时配置和归属信息，不能改动共享探测缓存。 */
     public List<ComponentStatusDTO> adminStatus(String clusterId) {
-        var rows = new ArrayList<>(status(clusterId));
-        for (int i = 0; i < rows.size(); i++) {
-            var row = rows.get(i);
+        var rows = new ArrayList<ComponentStatusDTO>();
+        for (var cached : status(clusterId)) {
+            var row = new ComponentStatusDTO();
+            org.springframework.beans.BeanUtils.copyProperties(cached, row);
+            rows.add(row);
             if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
-                var calico = new ComponentStatusDTO();
-                org.springframework.beans.BeanUtils.copyProperties(row, calico);
-                calico.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
-                rows.set(i, calico);
+                row.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
                 continue;
             }
             if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) continue;
-            var gpu = new ComponentStatusDTO();
-            org.springframework.beans.BeanUtils.copyProperties(row, gpu);
             try {
-                GpuComponent.project(gpu, client.gpuPreflight(clusterId));
+                GpuComponent.project(row, client.gpuPreflight(clusterId));
             } catch (RuntimeException unavailable) {
                 log.warn("GPU 预检不可用，集群 {}: {}", clusterId, unavailable.getMessage());
-                GpuComponent.project(gpu, null);
+                GpuComponent.project(row, null);
             }
-            rows.set(i, gpu);
         }
-        diagnoseUnhealthy(clusterId, rows);
+        diagnoseWorkloads(clusterId, rows);
         return rows;
     }
 
-    private void diagnoseUnhealthy(String clusterId, List<ComponentStatusDTO> rows) {
-        var targets = rows.stream().filter(row -> UNHEALTHY.equals(row.getState())
-                        && row.getWorkloadName() != null && row.getWorkloadKind() != null && row.getNamespace() != null)
-                .map(row -> new ComponentHealth.Target(row.getCode(), row.getNamespace(), row.getWorkloadKind(),
-                        row.getWorkloadName(), row.getReady(), row.getDesired())).toList();
-        if (targets.isEmpty()) return;
-        Map<String, List<ComponentHealth.Issue>> diagnostics = new HashMap<>();
+    /** 实时健康只补充管理端。安装状态、版本、操作结果和租户功能开关各有自己的数据源。 */
+    private void diagnoseWorkloads(String clusterId, List<ComponentStatusDTO> rows) {
+        var probes = rows.stream().filter(row -> HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))
+                .flatMap(row -> ComponentWorkloads.forComponent(row).stream()).toList();
+        if (probes.isEmpty()) return;
+        List<ComponentHealth> results;
         try {
-            for (var result : client.diagnoseComponents(clusterId, targets)) {
-                diagnostics.put(result.code(), result.issues());
-            }
+            results = client.diagnoseComponents(clusterId, probes.stream().map(ComponentWorkloads.Probe::target).toList());
         } catch (RuntimeException unavailable) {
             log.warn("集群 {} 的组件副本诊断暂不可用，保留原探测结果", clusterId, unavailable);
+            results = List.of();
         }
-        for (int i = 0; i < rows.size(); i++) {
-            var original = rows.get(i);
-            if (!UNHEALTHY.equals(original.getState()) || original.getHealthIssues() != null) continue;
-            var row = new ComponentStatusDTO();
-            org.springframework.beans.BeanUtils.copyProperties(original, row);
-            row.setHealthIssues(diagnostics.getOrDefault(row.getCode(),
-                    List.of(new ComponentHealth.Issue("UNKNOWN", "暂时无法读取副本状态，请重新探测。"))));
-            rows.set(i, row);
+        Map<String, List<ComponentHealth.Workload>> byCode = new LinkedHashMap<>();
+        for (int i = 0; i < probes.size(); i++) {
+            var probe = probes.get(i);
+            var target = probe.target();
+            var workloads = byCode.computeIfAbsent(target.code(), ignored -> new ArrayList<>());
+            var result = results != null && results.size() == probes.size() ? results.get(i) : null;
+            if (result == null || !target.code().equals(result.code()) || result.workloads() == null) {
+                var issues = result != null && target.code().equals(result.code())
+                        && result.issues() != null && !result.issues().isEmpty() ? result.issues()
+                        : List.of(new ComponentHealth.Issue("UNKNOWN", "暂时无法读取工作负载，请重新探测。"));
+                workloads.add(new ComponentHealth.Workload(target.name(), target.namespace(), target.kind(), null, null, issues));
+            } else if (result.workloads().isEmpty() && probe.required()) {
+                workloads.add(new ComponentHealth.Workload(target.name(), target.namespace(), target.kind(), null, null,
+                        List.of(new ComponentHealth.Issue("WORKLOAD", "未找到预期的工作负载，请检查组件部署。"))));
+            } else {
+                workloads.addAll(result.workloads());
+            }
+        }
+        for (var row : rows) {
+            var workloads = byCode.get(row.getCode());
+            if (workloads == null) continue;
+            row.setCoreServices(workloads.stream().filter(w -> !"daemonset".equals(w.kind())).toList());
+            row.setNodeCoverage(workloads.stream().filter(w -> "daemonset".equals(w.kind())).toList());
+            if (row.getHealthIssues() == null && UNHEALTHY.equals(row.getState())) {
+                row.setHealthIssues(workloads.stream().filter(w -> row.getWorkloadName().equals(w.name()))
+                        .flatMap(w -> w.issues().stream()).toList());
+            }
         }
     }
 

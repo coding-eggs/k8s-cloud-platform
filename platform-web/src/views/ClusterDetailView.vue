@@ -35,6 +35,8 @@ import { usePermission } from '@/stores/permission'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
+import { componentOperationNotice } from '@/utils/componentOperation'
+import { componentSummary } from '@/utils/componentHealth'
 import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
 import { clusterVersion, probeMessage, type VersionField } from '@/utils/clusterVersions'
@@ -194,15 +196,15 @@ async function onApply(p: {
       p.alertWebhookUrl, p.thanosReceiveUrl, p.thanosInstall, p.calicoInstall, p.tektonProfile, p.otel,
       p.seaweed, p.harbor, p.imageSource, istioHttps).finally(clearIstioPem)
     const op = await operations.wait(id)
-    if (op.status === 'SUCCESS') {
-      ElMessage.success('操作完成，正在刷新探测…')
-      if (targetCluster === clusterId.value) {
-        inventory.hooks.refreshIfUsed()
-        inventory.crds.refreshIfUsed()
-        await refreshVersions(false)
-      }
+    ElMessage({ ...componentOperationNotice(op), showClose: !!op?.message })
+    if (targetCluster !== clusterId.value) return
+    if (op?.status === 'SUCCESS') {
+      inventory.hooks.refreshIfUsed()
+      inventory.crds.refreshIfUsed()
+      await refreshVersions(false)
     } else {
-      ElMessage.error(`${op.message || '操作失败'}（可在组件列表的「上次操作」查看详情）`)
+      // 升级失败时旧版本仍可能正常运行，回读当前状态。
+      await components.loadStatuses()
     }
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -215,7 +217,7 @@ async function onApply(p: {
 async function onAbandon(id: number): Promise<void> {
   try {
     await clusterApi.componentAbandon(id)
-    ElMessage.success('已中止，可重新提交安装/升级')
+    ElMessage.success('已解除平台操作锁。重试前请确认 Helm 已停止执行。')
     await operations.load()
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -228,6 +230,7 @@ function versionInfo(field: VersionField) {
 
 async function refreshVersions(notify = true) {
   const target = clusterId.value
+  if (notify) void operations.load()
   const saved = await components.refresh()
   if (!saved || target !== clusterId.value) return
   const updated = await clusterApi.get(target)
@@ -240,11 +243,7 @@ async function refreshVersions(notify = true) {
 const overviewComponentSummary = computed(() => {
   const all = components.statuses.value
   if (!all.length) return components.statusesLoading.value ? '正在探测…' : '尚未探测'
-  const missing = all.filter(s => s.state === 'NOT_INSTALLED').length
-  const unknown = all.filter(s => s.state === 'UNKNOWN').length
-  const unhealthy = all.filter(s => s.state === 'INSTALLED_UNHEALTHY').length
-  return [`${all.length} 个组件`, unhealthy && `${unhealthy} 个需关注`,
-    `${missing} 个未安装`, unknown && `${unknown} 个未探测`].filter(Boolean).join('，')
+  return componentSummary(all)
 })
 
 /**
@@ -289,6 +288,7 @@ async function refresh(): Promise<void> {
 }
 
 async function refreshAll(): Promise<void> {
+  void operations.load()
   await refresh()
   if (activeTab.value === 'crds') void crdRef.value?.refresh()
   if (activeTab.value === 'policies') void policyRef.value?.refresh()
@@ -414,6 +414,20 @@ function ageText(seconds?: number | null): string {
 
 // ---- Tab 3：资源明细（懒加载）----
 const activeTab = ref('overview')
+// 重新打开页面时，仅在查看组件且有未完成操作时跟踪。当前页面发起的操作由 wait 跟踪。
+watch([activeTab, clusterId, operations.latest, applying], ([tab, id, latest, local], _, onCleanup) => {
+  if (tab !== 'components' || !id || local) return
+  const pending = Object.values(latest).filter(op => op.status === 'PENDING' || op.status === 'RUNNING')
+  if (!pending.length) return
+  const timer = setTimeout(async () => {
+    await operations.load()
+    if (id === clusterId.value && pending.some(op => {
+      const current = operations.latest.value[op.componentCode]
+      return current && current.status !== 'PENDING' && current.status !== 'RUNNING'
+    })) void components.loadStatuses()
+  }, 5000)
+  onCleanup(() => clearTimeout(timer))
+})
 const breakdown = ref<K8sNamespaceStatEntry[] | null>(null)
 const breakdownLoading = ref(false)
 const breakdownLoaded = ref(false)
@@ -948,6 +962,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :loading="components.statusesLoading.value || components.refreshing.value"
             :can-refresh="components.canManage.value"
             :operations="operations.latest.value"
+            :operations-failed="operations.failed.value"
             :applying="applying"
             :load-storage-classes="loadComponentStorageClasses"
             :load-nodes="() => nodeApi.list({ clusterId })"

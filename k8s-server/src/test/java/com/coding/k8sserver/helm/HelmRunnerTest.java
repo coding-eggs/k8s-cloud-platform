@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,7 +124,90 @@ class HelmRunnerTest {
         // 升级失败要回滚到上一个成功版本（--rollback-on-failure 同时把 wait 默认成 watcher）
         assertThat(argv).contains("--rollback-on-failure");
         assertThat(Files.readAllLines(log)).containsSequence("--server-side=true", "--force-conflicts");
-        assertThat(argv).doesNotContain("--wait");
+        assertThat(argv).doesNotContain("--wait", "--description", "manifest");
+    }
+
+    private HelmResult applyWithPlatformWait(HelmRunner.ComponentWait wait) throws Exception {
+        var helm = runner(tmp.resolve("argv.log"), 0, Map.of("FAKE_HELM_RELEASE_DIR", tmp.toString()),
+                Duration.ofMinutes(1));
+        return helm.applyComponent("k", chart(), tmp.resolve("values.yaml"), "platform-kps", "monitor",
+                Map.of("platform.coding/component", "prometheus-operator"), wait);
+    }
+
+    private void existingRelease(String description) throws Exception {
+        // 已部署的是 18，不能回到更新的 superseded 或 failed 版本。
+        Files.writeString(tmp.resolve("history.json"), """
+                [{"revision":18,"status":"deployed"},{"revision":19,"status":"superseded"},
+                 {"revision":20,"status":"failed"}]
+                """);
+        Files.writeString(tmp.resolve("after-upgrade.json"), """
+                [{"revision":18,"status":"superseded"},
+                 {"revision":21,"status":"deployed","description":"%s"}]
+                """.formatted(description));
+    }
+
+    @Test
+    void platformWaitKeepsHooksAndReadsTheCompleteNewRevision() throws Exception {
+        existingRelease("@description@");
+        String manifest = "# " + "x".repeat(100_000) + "\n---\nkind: DaemonSet\n";
+        Files.writeString(tmp.resolve("manifest-21.yaml"), manifest);
+        var result = applyWithPlatformWait((actual, limit) -> {
+            assertThat(actual).isEqualTo(manifest);
+            return new HelmResult(true, 0, "offline: gpu-node1");
+        });
+        assertThat(result.ok()).isTrue();
+        assertThat(result.output()).contains("gpu-node1").doesNotContain("kind: DaemonSet");
+        var args = Files.readAllLines(tmp.resolve("argv.log"));
+        assertThat(args).contains("--wait=hookOnly", "--description")
+                .containsSequence("--server-side=true", "--force-conflicts")
+                .containsSequence("get", "manifest", "platform-kps", "--namespace", "monitor", "--revision", "21")
+                .doesNotContain("--rollback-on-failure", "--wait", "--no-hooks", "rollback", "uninstall");
+        assertThat(args.get(args.indexOf("--description") + 1)).isNotBlank();
+    }
+
+    @Test
+    void failedCheckRollsBackToPreviouslyDeployedRevisionAndChecksTheRollbackManifest() throws Exception {
+        existingRelease("@description@");
+        Files.writeString(tmp.resolve("manifest-21.yaml"), "new");
+        Files.writeString(tmp.resolve("manifest-22.yaml"), "restored");
+        List<String> checks = new ArrayList<>();
+        var result = applyWithPlatformWait((manifest, limit) -> {
+            checks.add(manifest);
+            return manifest.equals("new") ? new HelmResult(false, 1, "node1 failed")
+                    : new HelmResult(true, 0, "previous ready");
+        });
+        assertThat(checks).containsExactly("new", "restored");
+        assertThat(result.ok()).isFalse();
+        assertThat(result.output()).contains("node1 failed", "18", "previous ready");
+        var args = Files.readAllLines(tmp.resolve("argv.log"));
+        assertThat(args).containsSubsequence("upgrade", "--wait=hookOnly", "get", "manifest", "--revision", "21",
+                        "history", "rollback", "platform-kps", "18", "--namespace", "monitor", "--wait=hookOnly",
+                        "--server-side=true", "--force-conflicts", "get", "manifest", "--revision", "22")
+                .doesNotContain("--rollback-on-failure", "uninstall");
+    }
+
+    @Test
+    void matchingRevisionWithAnotherOperationDescriptionMustNotBeRolledBack() throws Exception {
+        existingRelease("someone-else");
+        Files.writeString(tmp.resolve("manifest-21.yaml"), "other");
+        var result = applyWithPlatformWait((manifest, limit) -> new HelmResult(false, 1, "not ready"));
+        assertThat(result.ok()).isFalse();
+        assertThat(result.output()).contains("not ready", "跳过回滚");
+        assertThat(Files.readAllLines(tmp.resolve("argv.log"))).containsSubsequence("upgrade", "history")
+                .doesNotContain("rollback", "uninstall");
+    }
+
+    @Test
+    void firstInstallCheckFailureLeavesResourcesAndDoesNotExposeManifest() throws Exception {
+        Files.writeString(tmp.resolve("manifest-1.yaml"), "private-manifest-content");
+        var result = applyWithPlatformWait((manifest, limit) -> {
+            throw new IllegalArgumentException("parse failed " + manifest);
+        });
+        assertThat(result.ok()).isFalse();
+        assertThat(result.output()).contains("无法核验").doesNotContain("private-manifest-content");
+        assertThat(Files.readAllLines(tmp.resolve("argv.log")))
+                .containsSubsequence("history", "list", "upgrade", "--wait=hookOnly", "get", "manifest", "--revision", "1")
+                .doesNotContain("--rollback-on-failure", "rollback", "uninstall");
     }
 
     @Test

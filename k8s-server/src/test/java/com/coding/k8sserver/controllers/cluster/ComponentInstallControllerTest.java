@@ -41,7 +41,7 @@ class ComponentInstallControllerTest {
     void bothInstallOrdersCheckTheGatewayMonitor(String component, String chart, String release) {
         var helm = mock(HelmRunner.class);
         var ok = new HelmResult(true, 0, "ok");
-        when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
         when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
         var kube = mock(io.fabric8.kubernetes.client.KubernetesClient.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
@@ -69,7 +69,7 @@ class ComponentInstallControllerTest {
     @Test
     void itRendersThenAppliesAndReportsSuccess() {
         HelmRunner helm = mock(HelmRunner.class);
-        when(helm.render(anyString(), any(), any(), anyString()))
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(true, 0, "rendered"));
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
                 .thenReturn(new HelmResult(true, 0, "dry-ok"));
@@ -84,9 +84,30 @@ class ComponentInstallControllerTest {
     }
 
     @Test
+    void reportsOfflineNodesInBothTheOperationAndRelease() throws Exception {
+        try (var api = new KubernetesApiFixture()) {
+            api.get("/api/v1/nodes", Map.of("apiVersion", "v1", "kind", "NodeList", "items", List.of(Map.of(
+                    "metadata", Map.of("name", "gpu-node1", "uid", "wsl"),
+                    "status", Map.of("conditions", List.of(Map.of("type", "Ready", "status", "Unknown",
+                            "reason", "NodeStatusUnknown")))))));
+            var helm = mock(HelmRunner.class);
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+                    .thenReturn(new HelmResult(true, 0, "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: exporter}\n"));
+            when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
+                    .thenReturn(new HelmResult(true, 0, ""));
+            when(helm.applyComponent(anyString(), any(), any(), anyString(), anyString(), anyMap(), any(HelmRunner.ComponentWait.class)))
+                    .thenReturn(new HelmResult(true, 0, "节点 gpu-node1 已离线"));
+            var result = controller(helm, api.client).apply(request()).getData();
+            assertThat(result.isSuccess()).isTrue();
+            assertThat(result.getMessage()).contains("gpu-node1");
+            assertThat(result.getReleases().getFirst().getMessage()).contains("gpu-node1");
+        }
+    }
+
+    @Test
     void aRenderFailureStopsBeforeTouchingTheCluster() {
         HelmRunner helm = mock(HelmRunner.class);
-        when(helm.render(anyString(), any(), any(), anyString()))
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(false, 1, "values path not found"));
 
         ComponentInstallResultDTO r = controller(helm).apply(request()).getData();
@@ -123,7 +144,7 @@ class ComponentInstallControllerTest {
     private static HelmRunner calicoHelm(Runnable onApply, boolean success) {
         var helm = mock(HelmRunner.class);
         var ok = new HelmResult(true, 0, "ok");
-        when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
         when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
             onApply.run();
@@ -565,7 +586,7 @@ class ComponentInstallControllerTest {
             var ok = new HelmResult(true, 0, "");
             boolean installed = !"INSTALL".equals(action);
             when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
-            when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
             when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
             var withConfig = new java.util.ArrayList<Boolean>();
             when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
@@ -598,7 +619,7 @@ class ComponentInstallControllerTest {
             tempo.setChartCode("tempo");
             req.setReleases(List.of(bootstrap, tempo, complete));
             when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
-            when(helm.render(anyString(), any(), any(), anyString())).thenReturn(ok);
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
             when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
             var applied = new java.util.ArrayList<String>();
             when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {

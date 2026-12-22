@@ -787,6 +787,21 @@ class ComponentInstallServiceTest {
     }
 
     @Test
+    void aSuccessfulUpgradePreservesTheOfflineNodeNotice() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(mapper.countAttempted("c1", "metrics-server")).thenReturn(1);
+        var result = successResult();
+        result.setMessage("节点 gpu-node1 离线，恢复后请检查组件状态。");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(result);
+
+        service().apply(new ComponentApplyRequest(
+                "c1", "metrics-server", "UPGRADE", null, Map.of()), "admin");
+
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "SUCCESS".equals(op.getStatus()) && result.getMessage().equals(op.getMessage())));
+    }
+
+    @Test
     void aFailedRunRecordsTheHelmMessage() throws Exception {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "metrics-server")).thenReturn(0);
@@ -1821,16 +1836,17 @@ class ComponentInstallServiceTest {
     }
 
     @Test
-    void staleRunningOperationsAreMarkedUnknown() {
+    void listingOperationsAllowsTheFullThirtyMinuteCallBeforeReleasingStaleLocks() {
         PlatformComponentOperation stale = new PlatformComponentOperation();
         stale.setId(7L);
         stale.setStatus("RUNNING");
-        when(mapper.selectStaleRunning(15)).thenReturn(List.of(stale));
+        when(mapper.selectStaleRunning(35)).thenReturn(List.of(stale));
 
-        service().markStaleRunning();
+        service().latestByCluster("c1");
 
         verify(mapper).updateById(org.mockito.ArgumentMatchers.argThat(
-                op -> "UNKNOWN".equals(op.getStatus())));
+                op -> "UNKNOWN".equals(op.getStatus()) && op.getId().equals(7L)
+                        && op.getMessage().contains("35 分钟") && op.getFinishedAt() != null));
     }
 
     // ==================== OTel 采集栈（批次一） ====================

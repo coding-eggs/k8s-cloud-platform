@@ -14,12 +14,6 @@ export interface ComparisonRow {
 }
 
 const notApplicable = '不适用'
-const componentStates = {
-  INSTALLED_HEALTHY: '已安装 · 健康',
-  INSTALLED_UNHEALTHY: '已安装 · 异常',
-  NOT_INSTALLED: '未安装',
-  UNKNOWN: null,
-}
 
 // 只投影规格类的表单项。任意 JSON / 自由文本可能包含凭据或长片段。
 const settingTypes = new Set(['number', 'boolean', 'resources', 'size', 'storageClass', 'select',
@@ -62,8 +56,10 @@ export function compareClusters(clusters: K8sCluster[], components: Record<strin
   })
   for (const [code, name] of catalog) {
     const statuses = snapshots.map(snapshot => snapshot.get(code))
-    add(code + ':state', name + ' · 状态', '组件探测', statuses.map(s =>
-      s?.state === 'INSTALLED_UNHEALTHY' ? healthSummary(s) : s && componentStates[s.state]))
+    add(code + ':state', name + ' · 状态', '组件探测', statuses.map(s => {
+      if (!s || s.state === 'UNKNOWN') return null
+      return s.state === 'NOT_INSTALLED' ? '未安装' : healthSummary(s)
+    }))
     if (!statuses.some(s => s?.state.startsWith('INSTALLED_'))) continue
     for (const [field, label, source] of [
       ['version', '应用版本', '组件探测'], ['namespace', '命名空间', '组件探测'],

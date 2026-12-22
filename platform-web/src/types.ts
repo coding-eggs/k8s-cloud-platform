@@ -1316,7 +1316,19 @@ export interface ComponentHealthIssue {
   message: string
 }
 
+export interface ComponentWorkload {
+  name: string
+  namespace: string
+  kind: string
+  ready?: number | null
+  desired?: number | null
+  issues?: ComponentHealthIssue[] | null
+}
+
 export interface K8sComponentStatus {
+  /** 空数组表示不涉及该类工作负载。没有数据时保留未知状态。 */
+  coreServices?: ComponentWorkload[] | null
+  nodeCoverage?: ComponentWorkload[] | null
   workloadName?: string | null
   workloadKind?: string | null
   healthIssues?: ComponentHealthIssue[] | null

@@ -88,8 +88,8 @@ public class ComponentInstallService {
     public static final String FAILED = "FAILED";
     public static final String UNKNOWN = "UNKNOWN";
 
-    /** 超过这个分钟数仍 RUNNING → 判定为中断 */
-    private static final int STALE_MINUTES = 15;
+    /** 组件调用的读超时为 30 分钟，另给排队、前后置操作和记录结果留 5 分钟。 */
+    private static final int STALE_MINUTES = 35;
 
     /** Thanos chart 的 global.objstore.secretName（recipe 里固定为它） */
     private static final String THANOS_OBJSTORE_SECRET = "platform-thanos-objstore";
@@ -2373,10 +2373,10 @@ public class ComponentInstallService {
             if (GpuOperatorPolicy.CODE.equals(componentCode) && result.isSuccess()) {
                 try {
                     var after = client.gpuPreflight(clusterId);
-                    done.setMessage(truncate(done.getMessage() + "；" + GpuComponent.summary(after)
-                            + "。节点 CUDA 验收待执行", 1000));
+                    done.setMessage(truncate(joinNotes(done.getMessage(), GpuComponent.summary(after)
+                            + "。节点 CUDA 验收待执行"), 1000));
                 } catch (RuntimeException unavailable) {
-                    done.setMessage(truncate(done.getMessage() + "；Helm 已完成，节点状态待重新探测", 1000));
+                    done.setMessage(truncate(joinNotes(done.getMessage(), "Helm 已完成，节点状态待重新探测"), 1000));
                 }
             }
             done.setFinishedAt(new Date());
@@ -2745,14 +2745,14 @@ public class ComponentInstallService {
         return joined.length() <= 8192 ? joined : joined.substring(joined.length() - 8192);
     }
 
-    /** 启动时调用：超过 15 分钟仍 RUNNING 的标 UNKNOWN（进程重启/超时中断） */
+    /** 启动或读取操作列表时，释放长期没有结果的 PENDING / RUNNING 记录占用的锁。 */
     public int markStaleRunning() {
         List<PlatformComponentOperation> stale = mapper.selectStaleRunning(STALE_MINUTES);
         for (PlatformComponentOperation op : stale) {
             PlatformComponentOperation upd = new PlatformComponentOperation();
             upd.setId(op.getId());
             upd.setStatus(UNKNOWN);
-            upd.setMessage("操作中断（进程重启或超时）：请查看 release 状态后重试");
+            upd.setMessage("超过 " + STALE_MINUTES + " 分钟未收到操作结果。请先检查 Helm 发布状态，确认没有进行中的操作后再重试。");
             upd.setFinishedAt(new Date());
             mapper.updateById(upd);
         }
@@ -2787,9 +2787,8 @@ public class ComponentInstallService {
     /**
      * 管理员中止一条进行中的操作：只把平台侧记录置为终态 {@code CANCELED}，**不 kill helm 进程**。
      *
-     * <p>存在的理由：worker 随进程重启消失后，RUNNING 记录会一直占着并发锁（要等 15 分钟标定）；
-     * 或者 helm 早已失败/退出、但调用链没有回来。释放锁之后用户可以改配置重试；
-     * 如果 helm 其实还在跑，下一次提交会被 helm 的 release 锁拒绝（报错可见），不会静默并发。
+     * <p>worker 随进程重启消失或 Helm 已退出但调用未返回时，允许提前释放锁。
+     * 必须先确认没有在途操作，因为下一次提交会尝试恢复 pending 的 release。
      */
     public void abandon(Long id, String operator) {
         PlatformComponentOperation op = mapper.selectByPrimaryKey(id);

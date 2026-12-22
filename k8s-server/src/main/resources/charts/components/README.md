@@ -27,6 +27,7 @@ charts/components/<chart>/
 | `seaweedfs`（对象存储） | [seaweedfs/README.md](seaweedfs/README.md) |
 | `harbor`（镜像仓库） | [harbor/README.md](harbor/README.md) |
 | `csi-driver-nfs`（卷快照） | [csi-driver-nfs/README.md](csi-driver-nfs/README.md) |
+| `longhorn` | [Longhorn 内置 Chart](longhorn/1.12.2/chart/) |
 
 > `gateway-api` 于 2026-10-19 并入 `istio` 组件（同一个安装单元），没有独立组件行；
 > 它的 chart 级说明在 `gateway-api/README.md`，组件总文档仍在 `istio-base/README.md`。
@@ -54,7 +55,7 @@ k8s-server `POST /components/apply` → helm**。
 - platform-api 先落一条 `platform_component_operation`（`PENDING`），虚拟线程执行，前端轮询；
 - 执行中 `RUNNING`，结束 `SUCCESS` / `FAILED`；
 - 同一组件同时只允许一个操作：DB 生成列 `running_lock` 唯一键兜底并发；
-- 进程重启/超时中断的 `RUNNING`，启动时超过 15 分钟标 `UNKNOWN`；
+- `RUNNING` 超过 35 分钟仍未收到执行结果时，平台在启动或读取操作列表时标记为 `UNKNOWN`。重试前先确认 Helm 进程已经结束。
 - 管理员可「中止操作」：只把平台侧记录置 `CANCELED`，**不 kill helm 进程**；
 - **失败可重试**：`FAILED` / `UNKNOWN` 也算「平台装过」（`countAttempted`），不会把组件永久锁成外部安装。
   这条是用户报「该组件不是平台安装的，平台不接管」之后补的。
@@ -66,16 +67,27 @@ k8s-server 对每个 release 依次：
 1. `helm template`（客户端渲染）—— **硬门禁**；
 2. `helm upgrade --install --dry-run=server` —— **只记警告**。同一份 manifest 同时有 CRD 和 CR 时
    （kube-prometheus-stack、TektonConfig、OTel CR）会报「CRD 尚不存在」的假阴性；
-3. `helm upgrade --install --force-conflicts --timeout 10m` + 一个失败开关：
-   - release **已经成功部署过** → `--rollback-on-failure`（升级失败回滚到上一个成功版本）；
-   - **首次安装** → `--wait`（失败**不卸载**，release 与已建对象留在集群里，重试就是 upgrade）。
+3. 通常执行 `helm upgrade --install --server-side=true --force-conflicts --timeout 10m`。已有成功版本时使用 `--rollback-on-failure`，首次安装用 `--wait` 保留失败现场。
+4. 如果渲染结果含 DaemonSet 且操作前已有离线节点，Helm 用 `--wait=hookOnly` 执行钩子。此时 Helm 可能先显示 deployed，随后平台按实际发布版本的清单检查资源。升级检查失败后，平台核对版本归属，再尝试恢复上一个成功版本并重新检查。Longhorn 保留原有的 Helm 等待、所选存储节点预检、磁盘和 CSI 验收。
 
 - 多个 release **顺序执行、失败即停**（Tekton / OTel 的两阶段靠这个）；
 - Helm 4 没有 `--atomic`；`--rollback-on-failure` 对 **install** 的语义是 uninstall，
   所以首次安装不用它 —— 否则装到一半的 PVC/Service 会被拆掉（带 `resource-policy: keep`
   的盘还得手工删了才能重试），2026-10-27 就这么撞过一次。
 - `--force-conflicts` 接管手工 `helm install` 残留的 CRD；
-- 平台**不提供卸载**；手工 `helm uninstall` 不删 CRD，CRD 残留不等于组件还在跑。
+- Longhorn 单独提供带依赖检查的卸载入口。判断组件是否安装时，不能只看集群中是否还有 CRD。
+
+#### 如何看组件状态
+
+| 列 | 回答的问题 | 例子 |
+|---|---|---|
+| 核心服务 | 现在有哪些服务就绪，哪些仍在更新或缺少副本 | Prometheus、Alertmanager 和 Operator 各自检查。管理集群还检查 Thanos。 |
+| 节点覆盖 | 每个 DaemonSet 的目标节点中有多少已经就绪 | node-exporter 为 3/4，点开可查看离线节点。Istio CNI 和 ztunnel 各自计数。 |
+| 上次操作 | 最近一次安装、升级或卸载执行结果如何 | 升级失败并回滚后，原版本的核心服务仍可能全部就绪。 |
+
+覆盖数的分母取自 DaemonSet 的目标节点数。0/0 表示没有符合条件的节点。0/1 表示唯一目标节点上的服务不可用。仅在能够确认缺失副本都属于操作前就离线、当前仍离线的同一批节点，且在线副本已完成更新时，平台才会带提示通过该项检查。新离线、在线节点故障、核心控制器未就绪或无法核实副本归属时仍需等待或排查。
+
+新增或升级 Chart 时，在 `platform-api` 的 `ComponentWorkloads` 核对实际工作负载名称和可选项。管理页按命名空间和类型批量查询，节点名及 Pod 故障原因只在管理端显示。
 
 ### 2.3 values 合并顺序
 

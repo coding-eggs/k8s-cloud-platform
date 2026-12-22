@@ -158,21 +158,82 @@ class ClusterComponentServiceTest {
         node.setKind("daemonset");
         node.setName("calico-node");
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of(node, probe("monitor", true, 1, 1, "1"))));
-        var target = new ComponentHealth.Target("calico", "calico-system", "daemonset", "calico-node", 3, 4);
         var diagnosis = new ComponentHealth.Issue("OFFLINE", "节点 gpu-node1 离线，1 个副本未就绪");
-        when(client.diagnoseComponents("c1", List.of(target)))
-                .thenReturn(List.of(new ComponentHealth("calico", List.of(diagnosis))))
+        when(client.diagnoseComponents(eq("c1"), any()))
+                .thenAnswer(inv -> inv.<List<ComponentHealth.Target>>getArgument(1).stream().map(t ->
+                        new ComponentHealth(t.code(), List.of(), "calico-node".equals(t.name())
+                                ? List.of(new ComponentHealth.Workload(t.name(), t.namespace(), t.kind(), 3, 4,
+                                List.of(diagnosis))) : List.of())).toList())
                 .thenThrow(new IllegalStateException("timeout"));
         var service = svcWith(client, DEFAULT_GROUPS);
         assertThat(service.flags("c1").get("network").available()).isFalse();
         var calico = find(service.adminStatus("c1"), "calico");
         assertThat(calico.getState()).isEqualTo("INSTALLED_UNHEALTHY");
         assertThat(calico.getHealthIssues()).containsExactly(diagnosis);
+        assertThat(calico.getNodeCoverage().getFirst().issues()).containsExactly(diagnosis);
+        assertThat(find(service.status("c1"), "calico").getNodeCoverage()).isNull();
         assertThat(find(service.status("c1"), "calico").getHealthIssues()).isNull();
         var unavailable = find(service.adminStatus("c1"), "calico");
         assertThat(unavailable.getHealthIssues().getFirst().category()).isEqualTo("UNKNOWN");
         assertThat(unavailable.getReady()).isEqualTo(3);
         verify(client, times(2)).diagnoseComponents(anyString(), any());
+    }
+
+    @Test
+    void controllerHealthIsIndependentOfNodeCoverageAndLastOperation() {
+        var client = mock(K8sComponentClient.class);
+        var calico = probe("calico-system", true, 1, 1, "v3.33.0");
+        calico.setName("calico-kube-controllers");
+        var node = probe("calico-system", true, 3, 4, "v3.33.0");
+        node.setKind("daemonset");
+        node.setName("calico-node");
+        var istio = probe("istio-system", true, 1, 1, "1.31.3");
+        istio.setName("istiod");
+        var prom = probe("monitor", true, 1, 1, "0.94.1");
+        prom.setName("platform-kps-kube-promethe-operator");
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(calico, node, istio, prom)));
+        var issue = new ComponentHealth.Issue("OFFLINE", "节点 gpu-node1 离线");
+        when(client.diagnoseComponents(eq("c1"), any())).thenAnswer(inv ->
+                inv.<List<ComponentHealth.Target>>getArgument(1).stream().map(t -> {
+                    boolean ds = "daemonset".equals(t.kind());
+                    boolean offline = ds && !"istio-cni-node".equals(t.name());
+                    return new ComponentHealth(t.code(), List.of(), List.of(new ComponentHealth.Workload(
+                            t.name(), t.namespace(), t.kind(), offline ? 3 : ds ? 4 : 1, ds ? 4 : 1,
+                            offline ? List.of(issue) : List.of())));
+                }).toList());
+        var service = svcWith(client, DEFAULT_GROUPS);
+        var rows = service.adminStatus("c1");
+        var network = find(rows, "calico");
+        assertThat(network.getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(network.getCoreServices()).allMatch(w -> w.ready() == 1 && w.issues().isEmpty());
+        assertThat(network.getNodeCoverage()).allMatch(w -> w.ready() == 3 && w.issues().contains(issue));
+        assertThat(service.flags("c1").get("network").available()).isTrue();
+        assertThat(find(rows, "istio").getNodeCoverage()).extracting(ComponentHealth.Workload::ready).containsExactly(4, 3);
+        var monitoring = find(rows, "prometheus-operator");
+        assertThat(monitoring.getCoreServices()).extracting(ComponentHealth.Workload::name)
+                .contains("prometheus-platform-kps-kube-promethe-prometheus", "alertmanager-platform-kps-kube-promethe-alertmanager")
+                .doesNotContain("platform-thanos-query");
+        assertThat(monitoring.getNodeCoverage()).singleElement().satisfies(w -> assertThat(w.issues()).containsExactly(issue));
+        assertThat(find(service.status("c1"), "prometheus-operator").getCoreServices()).isNull();
+        verify(client).diagnoseComponents(eq("c1"), any());
+    }
+
+    @Test
+    void unavailableCoverageDoesNotOverwriteInstallationOrHealthyWorkloads() {
+        var client = mock(K8sComponentClient.class);
+        var istio = probe("istio-system", true, 1, 1, "1.31.3");
+        istio.setName("istiod");
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of(istio)));
+        when(client.diagnoseComponents(eq("c1"), any())).thenAnswer(inv ->
+                inv.<List<ComponentHealth.Target>>getArgument(1).stream().map(t ->
+                        "daemonset".equals(t.kind())
+                                ? new ComponentHealth(t.code(), List.of(new ComponentHealth.Issue("UNKNOWN", "无法探测")))
+                                : new ComponentHealth(t.code(), List.of(), List.of(new ComponentHealth.Workload(
+                                        t.name(), t.namespace(), t.kind(), 1, 1, List.of())))).toList());
+        var row = find(svcWith(client, DEFAULT_GROUPS).adminStatus("c1"), "istio");
+        assertThat(row.getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(row.getNodeCoverage()).hasSize(2).allMatch(w -> w.ready() == null && w.issues().size() == 1);
+        assertThat(row.getCoreServices()).allMatch(w -> w.ready() == 1 && w.issues().isEmpty());
     }
 
     @Test
@@ -186,9 +247,11 @@ class ClusterComponentServiceTest {
         p.getControllers().add(c);
         when(client.gpuPreflight("c1")).thenReturn(p);
         var svc = svcWith(client, DEFAULT_GROUPS);
-        var target = new ComponentHealth.Target("gpu-operator","gpu-operator","deployment","controller",0,1);
         var issue = new ComponentHealth.Issue("OFFLINE","节点离线");
-        when(client.diagnoseComponents("c1",List.of(target))).thenReturn(List.of(new ComponentHealth("gpu-operator",List.of(issue))));
+        when(client.diagnoseComponents(eq("c1"),any())).thenAnswer(inv -> inv.<List<ComponentHealth.Target>>getArgument(1)
+                .stream().map(t -> new ComponentHealth(t.code(), List.of(), "controller".equals(t.name())
+                        ? List.of(new ComponentHealth.Workload(t.name(), t.namespace(), t.kind(), 0, 1, List.of(issue)))
+                        : List.of())).toList());
         assertThat(find(svc.adminStatus("c1"), "gpu-operator").getHealthIssues()).containsExactly(issue);
         p.getControllers().clear();
         assertThat(find(svc.adminStatus("c1"), "gpu-operator").getHealthIssues().getFirst().message()).contains("未找到");
