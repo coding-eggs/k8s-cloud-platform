@@ -150,6 +150,7 @@ function onNodeClick(e: { node: { id: string } }) {
 
 function resetAll() {
   selected.value = new Set((props.nodes ?? []).map((n) => n.id))
+  if (deploy.value) void showDeployment()
 }
 
 /** 图上的节点：坐标、卡片与编辑器一致；未选中的显示为「已屏蔽」 */
@@ -200,6 +201,8 @@ const masked = computed(() => (props.nodes ?? []).filter((n) => !selected.value.
 const active = computed<PipelineCanvasNode[]>(() => (props.nodes ?? []).filter(n => selected.value.has(n.id))
   .map(n => n.config ? n : { ...n, config: {} }))
 const images = computed(() => active.value.filter(n => n.type === 'image'))
+const hasImageNodes = computed(() => props.nodes.some(n => n.type === 'image'))
+const deploymentSection = ref<HTMLElement>()
 // 屏蔽全部镜像只暂停本次部署，保留弹窗内的开关和目标应用。
 const deploy = computed(() => images.value.length ? deployDraft.value : undefined)
 const builds = computed(() => active.value
@@ -225,6 +228,12 @@ function canDiff(s: PipelineSourceRef): boolean {
 function enableDeploy(on: boolean) {
   validTarget.value = false
   deployDraft.value = on ? defaultDeployment(images.value) : undefined
+  if (on) void showDeployment()
+}
+
+async function showDeployment() {
+  await nextTick()
+  deploymentSection.value?.scrollIntoView({ block: 'start', behavior: 'instant' })
 }
 
 watch(images, nodes => {
@@ -304,6 +313,7 @@ async function confirm() {
 <template>
   <el-dialog
     :model-value="modelValue"
+    class="pipeline-run-dialog"
     :title="title ?? '触发运行'"
     width="min(1040px, 94vw)" top="5vh"
     @opened="viewportHelper.viewportInitialized && fitView({ padding: 0.15 })"
@@ -407,26 +417,20 @@ async function confirm() {
         </div>
       </section>
 
-      <div v-if="images.length && canDeploy" class="sources">
-        <div class="param-row">
-          <b>自动部署</b>
-          <el-switch :model-value="Boolean(deploy)" aria-label="自动部署"
-                     @update:model-value="(on: boolean) => enableDeploy(on)" />
-          <span v-if="!deploy" class="src-note">关闭时只构建，不发布</span>
-        </div>
-        <PipelineDeployTarget v-if="deploy" :model-value="deploy" @update:model-value="deployDraft = $event"
+      <section v-if="deploy && canDeploy" ref="deploymentSection" class="sources" aria-label="部署目标">
+        <h3 class="sources-title">部署目标</h3>
+        <PipelineDeployTarget :model-value="deploy" @update:model-value="deployDraft = $event"
                               class="deployment" :nodes="images" :masked-nodes="masked" :connections="connections"
                               :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
                               @valid="validTarget = $event" />
-        <label v-if="deploy" class="build-field deployment-note">
+        <label class="build-field deployment-note">
           <span>发布补充说明（可选）</span>
           <el-input v-model="deployNote" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
                     maxlength="512" show-word-limit placeholder="可填写发布原因、影响范围或验证事项" />
           <span class="src-note">构建成功后，平台会将本次可核实的 Git 提交说明自动写入发布记录。</span>
         </label>
-      </div>
+      </section>
 
-      <div v-else-if="deployDraft && canDeploy" class="hint">镜像节点已全部屏蔽，本次不会部署。恢复镜像节点后，请重新勾选要部署的服务。</div>
       <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会隐藏对应的 Tag 和部署服务，并取消相关勾选。</div>
       <div class="graph">
         <VueFlow
@@ -461,7 +465,17 @@ async function confirm() {
     </div>
     <template #footer>
       <div class="toolbar">
-        <span>{{ blocked || (deploy ? '构建成功后将一起发布 ' + deploy.targets.length + ' 个服务' : '') }}</span>
+        <div class="param-row run-status">
+          <template v-if="hasImageNodes && canDeploy">
+            <el-switch :model-value="Boolean(deploy)" aria-label="自动部署" active-text="自动部署"
+                       :disabled="!images.length || submitting || reusing" @update:model-value="enableDeploy(Boolean($event))" />
+            <el-button v-if="deploy" link type="primary" :disabled="submitting || reusing" @click="showDeployment">
+              {{ deploy.targets.length ? '已选 ' + deploy.targets.length + ' 个服务' : '选择部署服务' }}
+            </el-button>
+          </template>
+          <span v-if="blocked">{{ blocked }}</span>
+          <span v-else-if="hasImageNodes && canDeploy && !images.length">请恢复镜像节点后再部署</span>
+        </div>
         <div>
           <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
           <el-button type="primary" :disabled="Boolean(blocked) || reusing" :loading="submitting" @click="confirm">
@@ -474,8 +488,17 @@ async function confirm() {
 </template>
 
 <style scoped>
+:global(.pipeline-run-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+:global(.pipeline-run-dialog > .el-dialog__body) {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .dialog-body {
-  max-height: calc(90vh - 132px);
   overflow: auto;
   padding-right: 4px;
 }
@@ -491,7 +514,8 @@ async function confirm() {
 .dialog-body .toolbar { margin-bottom: 12px; }
 .param-row { column-gap: 16px; }
 .node-name { flex: 0 1 22%; overflow-wrap: anywhere; }
-.param-row + .param-row, .param-row + .deployment { margin-top: 8px; }
+.param-row + .param-row { margin-top: 8px; }
+.run-status { flex: 1 1 260px; }
 .deployment-note { margin-top: 12px; font-size: 13px; }
 .build-row {
   display: grid;
