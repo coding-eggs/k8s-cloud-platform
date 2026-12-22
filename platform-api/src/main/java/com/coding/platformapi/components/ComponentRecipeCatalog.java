@@ -293,6 +293,9 @@ public class ComponentRecipeCatalog {
 
     // ==================== tekton ====================
 
+    // 两步安装和健康检查共用 Chart 的资源名。Helm release 另带 platform- 前缀。
+    static final String TEKTON_OPERATOR_FULLNAME = "tekton-operator";
+
     /**
      * Tekton profile 的可选值与默认值（operator 官方语义，v0.81.2 文档）：
      * {@code lite} = 只有 TektonPipeline；{@code basic} = + Trigger / Result / Chain；
@@ -411,13 +414,13 @@ public class ComponentRecipeCatalog {
             // operator 自己注册的 webhook 配置**硬编码** service `tekton-operator-webhook`
             // （官方默认 release 名）；我们的 release 带 platform- 前缀，不覆盖的话资源名对不上，
             // TektonConfig 会被 webhook 拒（service not found）。2026-10-18 实装踩到。
-            "fullnameOverride", "tekton-operator",
+            "fullnameOverride", TEKTON_OPERATOR_FULLNAME,
             // TektonConfig 由平台下发：关掉 operator 的自动安装，否则两边抢同一个 config
             "operator", Map.of("autoInstallComponents", false));
 
     private static final Map<String, Object> TEKTON_FULL_VALUES = Map.of(
             "installCRDs", true,
-            "fullnameOverride", "tekton-operator",
+            "fullnameOverride", TEKTON_OPERATOR_FULLNAME,
             "operator", Map.of("autoInstallComponents", false),
             "extraObjects", List.of(TEKTON_CONFIG));
 

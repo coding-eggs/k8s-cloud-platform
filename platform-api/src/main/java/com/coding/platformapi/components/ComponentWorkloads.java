@@ -67,7 +67,8 @@ public final class ComponentWorkloads {
             }
             case "tekton" -> {
                 probes.core(ns, "deployment", "tekton-pipelines-webhook");
-                probes.core("tekton-operator", "deployment", "platform-tekton-operator", "platform-tekton-operator-webhook");
+                String operator = ComponentRecipeCatalog.TEKTON_OPERATOR_FULLNAME;
+                probes.core("tekton-operator", "deployment", operator, operator + "-webhook");
             }
             case "cert-manager" -> probes.core(ns, "deployment", primary + "-cainjector", primary + "-webhook");
             case "otel-operator" -> {

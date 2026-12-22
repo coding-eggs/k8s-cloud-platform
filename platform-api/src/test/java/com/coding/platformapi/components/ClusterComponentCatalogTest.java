@@ -3,7 +3,15 @@ package com.coding.platformapi.components;
 import com.coding.common.constants.ProbeCrds;
 import com.coding.common.constants.ProbeNamespaces;
 import com.coding.platformapi.models.ComponentStatusDTO;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -67,6 +75,57 @@ class ClusterComponentCatalogTest {
         assertThat(coverage).containsExactlyInAnyOrder("prometheus-operator", "istio", "calico",
                 "csi-driver-nfs", "gpu-operator", "longhorn");
         assertThat(ProbeNamespaces.DEFAULT).doesNotContain("gpu-operator");
+    }
+
+    private List<ComponentWorkloads.Probe> tektonProbes(ReleaseSpec release) {
+        var primary = catalog.byCode("tekton").probes().getFirst();
+        var row = new ComponentStatusDTO();
+        row.setCode("tekton");
+        row.setInstalledChartVersion(release.chartVersion());
+        row.setWorkloadKind(primary.kind());
+        row.setNamespace(primary.namespace());
+        row.setWorkloadName(primary.name());
+        return ComponentWorkloads.forComponent(row);
+    }
+
+    @Test
+    void managedTektonRequiresBothPipelineAndOperatorDeployments() {
+        var release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
+        var targets = tektonProbes(release);
+        assertThat(targets).hasSize(4).allMatch(ComponentWorkloads.Probe::required);
+        assertThat(targets).extracting(p -> p.target().namespace(), p -> p.target().kind(), p -> p.target().name())
+                .containsExactlyInAnyOrder(
+                        tuple("tekton-pipelines", "deployment", "tekton-pipelines-controller"),
+                        tuple("tekton-pipelines", "deployment", "tekton-pipelines-webhook"),
+                        tuple("tekton-operator", "deployment", "tekton-operator"),
+                        tuple("tekton-operator", "deployment", "tekton-operator-webhook"));
+    }
+
+    @Test
+    void tektonOperatorProbesMatchRenderedChart() throws Exception {
+        // 两个 Pipeline Deployment 由 Operator 创建，只有 Operator 的两个 Deployment 来自 Helm。
+        var release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
+        var chart = Path.of("../k8s-server/src/main/resources/charts/components",
+                release.chartCode(), release.chartVersion(), "chart");
+        Process helm;
+        try {
+            helm = new ProcessBuilder("helm", "template", release.releaseName(), chart.toString(),
+                    "--namespace", release.namespace(), "--show-only", "templates/deployment.yaml",
+                    "--set-string", "fullnameOverride=" + release.contractValues().get("fullnameOverride"))
+                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        } catch (IOException missingHelm) {
+            Assumptions.abort("未安装 Helm，跳过实际 Chart 渲染");
+            return;
+        }
+        var manifest = new String(helm.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(helm.waitFor()).as("渲染 Tekton Operator Chart").isZero();
+        var names = new ArrayList<String>();
+        for (var doc : new Yaml().loadAll(manifest)) {
+            if (doc instanceof Map<?, ?> obj && "Deployment".equals(obj.get("kind"))
+                    && obj.get("metadata") instanceof Map<?, ?> meta) names.add((String) meta.get("name"));
+        }
+        assertThat(tektonProbes(release)).filteredOn(p -> release.namespace().equals(p.target().namespace()))
+                .extracting(p -> p.target().name()).containsExactlyInAnyOrderElementsOf(names);
     }
 
     @Test
