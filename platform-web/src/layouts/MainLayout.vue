@@ -274,7 +274,7 @@ async function handleLogout(): Promise<void> {
     <el-container class="body" direction="vertical">
       <header class="topbar">
         <!-- 域 tab：总览固定在最左，其后是当前视图的域集合（平台 4 / 租户 7） -->
-        <nav class="domain-tabs">
+        <nav class="domain-tabs" aria-label="功能分类">
           <button
             type="button"
             class="domain-tab"
@@ -303,13 +303,13 @@ async function handleLogout(): Promise<void> {
           <TenantSwitcher />
           <!-- 主题按钮：宽屏独立展示；窄屏收进用户下拉，给级联让位 -->
           <el-tooltip v-if="!narrow" content="切换主题" placement="bottom">
-            <button class="icon-btn" @click="onToggleTheme">
+            <button class="icon-btn" aria-label="切换主题" @click="onToggleTheme">
               <el-icon><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
             </button>
           </el-tooltip>
           <!-- 用户按钮：头像 + 名称，下拉展示角色与退出 -->
           <el-dropdown trigger="click" @command="onUserCommand">
-            <button type="button" class="user-btn">
+            <button type="button" class="user-btn" :aria-label="userName">
               <span class="avatar">{{ userInitial }}</span>
               <span class="user-name">{{ userName }}</span>
               <el-icon class="caret"><ArrowDown /></el-icon>
@@ -332,7 +332,7 @@ async function handleLogout(): Promise<void> {
         </div>
       </header>
 
-      <main class="content px-4 py-2.5">
+      <main class="content">
         <router-view />
       </main>
     </el-container>
@@ -347,6 +347,7 @@ async function handleLogout(): Promise<void> {
 <style scoped>
 .layout {
   height: 100vh;
+  height: 100dvh;
 }
 
 /* ---------- 侧边栏 ---------- */
@@ -428,7 +429,6 @@ async function handleLogout(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .logo-text {
   font-size: 15px;
@@ -440,7 +440,7 @@ async function handleLogout(): Promise<void> {
 .menu {
   --el-menu-bg-color: transparent;
   --el-menu-text-color: var(--text-2);
-  --el-menu-active-color: var(--accent);
+  --el-menu-active-color: var(--info);
   --el-menu-hover-bg-color: var(--panel-hover);
   flex: 1;
   border-right: none;
@@ -458,23 +458,13 @@ async function handleLogout(): Promise<void> {
   margin: 2px 0;
 }
 .menu :deep(.el-menu-item.is-active) {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--info) 12%, var(--bg-elevated));
+  color: var(--info);
   font-weight: 600;
 }
-.menu :deep(.el-menu-item.is-active::before) {
-  content: '';
-  position: absolute;
-  left: -8px;
-  top: 25%;
-  bottom: 25%;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent-grad);
-}
-/* 折叠态：左侧竖条会被菜单裁剪区切掉，隐藏之（选中态靠底色/字色表达） */
-.sidebar.is-collapsed .menu :deep(.el-menu-item.is-active::before) {
-  display: none;
+.menu :deep(.el-menu-item:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
 }
 
 /* 侧栏当前域名（折叠态退化为一条分隔线） */
@@ -550,36 +540,22 @@ async function handleLogout(): Promise<void> {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
-/* 选中：主色字 + 自下而上的微光 + 2px 渐变指示线，三样是一件事而不是三种装饰 */
 .domain-tab.is-active {
-  color: var(--accent);
+  color: var(--info);
   font-weight: 600;
-  background: linear-gradient(180deg, transparent 35%, color-mix(in srgb, var(--accent) 14%, transparent) 100%);
-}
-.domain-tab.is-active:hover {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, transparent) 35%, color-mix(in srgb, var(--accent) 18%, transparent) 100%);
 }
 .domain-tab.is-active::after {
   content: '';
   position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 0;
+  inset: auto 10px 0;
   height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent-grad);
-  box-shadow: 0 -2px 10px -2px color-mix(in srgb, var(--accent) 70%, transparent);
-}
-/* 深色：顶栏加一点抬升感（微渐变 + 软阴影），避免与内容区平贴成一片黑 */
-:global(html.dark) .topbar {
-  background: linear-gradient(180deg, #13203c 0%, var(--bg-elevated) 92%);
-  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .6);
+  background: currentColor;
 }
 .topbar-right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   flex-shrink: 0;
 }
 .icon-btn {
@@ -605,9 +581,9 @@ async function handleLogout(): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 12px 0 9px;
-  border-radius: 999px;
+  height: 34px;
+  padding: 0 10px 0 7px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text-2);
@@ -632,6 +608,9 @@ async function handleLogout(): Promise<void> {
   justify-content: center;
 }
 .user-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 500;
 }
@@ -649,7 +628,32 @@ async function handleLogout(): Promise<void> {
 .content {
   flex: 1;
   min-height: 0; /* 允许内部滚动而非撑破布局 */
+  padding: 18px var(--section-inset);
   background: var(--bg);
   overflow-y: auto;
+}
+@media (max-width: 1080px) {
+  .topbar, .topbar-right { gap: 8px; }
+  .user-name { display: none; }
+  .domain-tab { padding-inline: 9px; }
+  .topbar :deep(.scope-chip) { max-width: 144px; }
+}
+/* 小窗口中导航单占一行，确保当前租户与资源范围仍可见。 */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; height: auto; padding: 8px 12px 0; }
+  .domain-tabs { order: 1; flex: 0 0 100%; }
+  .domain-tab { height: 38px; }
+  .topbar :deep(.ctx-cascader) { flex: 1 1 0; min-width: 0; }
+  .user-btn { padding: 4px; }
+  .user-btn .caret { display: none; }
+  .content { padding: 14px 12px; }
+}
+@media (max-width: 540px) {
+  .topbar :deep(.ctx-cascader) { flex-basis: 100%; max-width: 100%; order: 2; margin-bottom: 8px; }
+  .topbar:has(.ctx-cascader) .domain-tabs { order: 3; }
+  .topbar-right { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar.is-overlay, .sidebar-backdrop { animation: none; transition: none; }
 }
 </style>

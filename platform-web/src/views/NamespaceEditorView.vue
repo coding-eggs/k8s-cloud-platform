@@ -424,20 +424,6 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
 </template>
 
 <style scoped>
-/* 编辑器骨架样式自 HpaEditorView 复制（仓库无共享编辑器样式表，各编辑器各自复制为既有惯例） */
-.editor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.sec-card :deep(.el-card__header) {
-  padding: 10px 16px;
-}
-.sec-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-}
 .sub-editor {
   width: 100%;
 }
@@ -451,7 +437,6 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
   margin: 0 0 8px 200px;
   max-width: 620px;
 }
-/* 与 WorkloadEditorView 同名同款（仓库无共享编辑器样式表，各页复制为既有惯例） */
 .form-tip {
   width: 100%;
   color: var(--text-3);
@@ -460,12 +445,6 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
 }
 .form-tip.warn {
   color: var(--el-color-warning);
-}
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 4px 0 16px;
 }
 .loading-tip {
   padding: 48px;

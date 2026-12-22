@@ -737,7 +737,7 @@ const contextDesc = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-right: 12px;
+  margin-right: 2px;
 }
 
 /* 页面占满一屏：PageHeader 固定 + grid 撑满剩余，三列各自内部滚动（宽屏） */
@@ -775,19 +775,9 @@ const contextDesc = computed(() => {
 /* 窄屏：恢复单列堆叠 + 整页滚动（不固定一屏高） */
 @media (max-width: 1180px) {
   .wl-page { height: auto; overflow: visible; }
-  .wl-page :deep(.page-header) { flex-wrap: wrap; gap: 12px; }
-  .wl-page :deep(.ph-actions) { max-width: 100%; flex-wrap: wrap; }
-  .wl-page :deep(.ph-actions .el-button + .el-button) { margin-left: 0; }
   .wl-detail { flex: none; grid-template-columns: minmax(0, 1fr); align-items: start; }
   .col, .col-side, .col-main { overflow: visible; }
   .main-board { flex: none; overflow: visible; }
-}
-.info-title {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: .04em;
-  color: var(--text-2);
 }
 .info-name {
   font-family: Consolas, 'JetBrains Mono', monospace;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * Git 凭据管理（spec §3.2）。本页**只管 Git 连接** —— 镜像仓库类的连接在「镜像仓库」页，
  * 那边按 host 归属到具体的仓库下面。
@@ -210,12 +211,11 @@ usePaletteAction({
 
 <template>
   <div class="credential-page">
-    <div class="page-head">
-      <h2>Git 凭据管理</h2>
+    <PageHeader title="Git 凭据管理">
       <el-button type="primary" :disabled="!canWrite" @click="openCreate">
         新建凭据
       </el-button>
-    </div>
+    </PageHeader>
 
     <el-alert
       type="info"
@@ -366,16 +366,6 @@ usePaletteAction({
 <style scoped>
 .credential-page {
   padding: 16px;
-}
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.page-head h2 {
-  margin: 0;
-  font-size: 18px;
 }
 .hint {
   margin-bottom: 12px;

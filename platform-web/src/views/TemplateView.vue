@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -177,11 +178,11 @@ usePaletteAction({
 
 <template>
   <div>
-    <div class="toolbar">
-      <el-button type="primary" @click="openCreate">创建模板</el-button>
-      <el-button :loading="syncing" @click="onSyncAll">重下发全部模板</el-button>
+    <PageHeader title="RBAC 模板">
       <el-button @click="load">刷新</el-button>
-    </div>
+      <el-button :loading="syncing" @click="onSyncAll">重下发全部模板</el-button>
+      <el-button type="primary" @click="openCreate">创建模板</el-button>
+    </PageHeader>
 
     <el-table v-loading="loading" :data="list" stripe>
       <el-table-column label="模板名" min-width="200">
@@ -258,9 +259,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.toolbar {
-  margin-bottom: 16px;
-}
 .k8s-tag {
   margin-left: 8px;
 }

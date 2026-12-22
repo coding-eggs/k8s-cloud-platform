@@ -700,7 +700,7 @@ async function removePipeline() {
 
 <template>
   <div class="page">
-    <div class="bar">
+    <div class="bar panel">
       <!-- 回列表：以前只能靠浏览器后退（运行详情页有，编辑页漏了） -->
       <el-button link type="primary" @click="router.push('/pipelines')">← 流水线</el-button>
       <el-input v-model="form.name" placeholder="流水线名（小写字母/数字/连字符）" style="width: 220px" />
@@ -900,10 +900,11 @@ async function removePipeline() {
 }
 .bar {
   display: flex;
+  flex-wrap: wrap;
+  padding: 12px 16px;
   gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
-  padding: 8px 0;
+  margin-bottom: 12px;
 }
 .loc {
   font-size: 12px;

@@ -221,9 +221,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.table-panel {
-  padding: 8px;
-}
 .muted {
   color: var(--el-text-color-placeholder);
 }

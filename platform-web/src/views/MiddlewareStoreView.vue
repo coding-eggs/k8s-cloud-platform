@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 中间件商店（批①-1：固定清单 + Redis 实例链）。
  *
@@ -439,22 +440,16 @@ usePaletteAction({
 
 <template>
   <div v-loading="loading">
-    <div class="page-header">
-      <div>
-        <h2 class="ph-title">中间件</h2>
-        <p class="ph-desc">固定清单：Operator 中间件由平台维护，实例由管理员与租户创建</p>
-      </div>
-      <div class="ph-actions">
-        <el-button :disabled="!clusterId" @click="refresh">刷新</el-button>
-        <el-button @click="router.push('/apps/instances')">实例列表</el-button>
-      </div>
-    </div>
+    <PageHeader title="中间件" description="固定清单：Operator 中间件由平台维护，实例由管理员与租户创建">
+      <el-button :disabled="!clusterId" @click="refresh">刷新</el-button>
+      <el-button @click="router.push('/apps/instances')">实例列表</el-button>
+    </PageHeader>
 
     <el-tabs v-model="tab" class="mw-tabs">
       <!-- ============ 商店 ============ -->
       <el-tab-pane label="商店" name="store">
         <div class="mw-grid">
-          <div v-for="item in catalog" :key="item.code" class="mw-card">
+          <div v-for="item in catalog" :key="item.code" class="panel mw-card">
             <div class="mw-card-head">
               <MiddlewareIcon :name="item.name" :chart-name="item.code" />
               <div class="mw-card-title">
@@ -733,15 +728,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.ph-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--text-1); }
-.ph-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
-.ph-actions { display: flex; gap: 10px; align-items: center; }
 .mw-tabs { margin-top: -4px; }
 .mw-resource-row { display: flex; align-items: center; gap: 8px; }
 /* 表单统一左对齐：label 顶格、控件从同一列开始 */
@@ -765,15 +751,10 @@ usePaletteAction({
   flex-direction: column;
   gap: 10px;
   padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--panel);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  transition: border-color .15s ease;
 }
 .mw-card:hover {
-  border-color: var(--border-strong);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
-  transform: translateY(-1px);
+  border-color: var(--info);
 }
 .mw-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mw-card-title { min-width: 0; flex: 1; }

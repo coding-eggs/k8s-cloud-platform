@@ -27,20 +27,19 @@ defineProps<{
 }
 .es-icon {
   font-size: 40px;
-  color: var(--text-3);
-  opacity: .6;
+  color: var(--info);
   margin-bottom: 14px;
 }
 .es-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--text-1);
 }
 .es-desc {
   margin: 8px 0 0;
   font-size: 13px;
-  color: var(--text-3);
+  color: var(--muted);
   max-width: 420px;
   line-height: 1.6;
 }

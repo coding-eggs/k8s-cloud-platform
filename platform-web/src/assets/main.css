@@ -37,16 +37,210 @@ body {
   background: transparent;
 }
 
-/* ---------- 通用面板（新页面统一卡片容器） ---------- */
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-panel);
+/* 布局与 Element Plus 的公共样式。颜色和尺寸由 theme.css 提供。 */
+::selection {
+  background: color-mix(in srgb, var(--info) 28%, transparent);
+  color: var(--text-1);
+}
+:where(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 
-/* EP 表格：无外层卡片时也呈面板观感 */
+/* 列表、详情和表单区块共用面板，内嵌表格只保留行分隔线。 */
+.panel, .el-card {
+  background: var(--panel-raised);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--panel-radius);
+  min-width: 0;
+}
+.el-card {
+  --el-card-border-color: var(--panel-line);
+  --el-card-padding: var(--section-inset);
+  --el-card-border-radius: var(--panel-radius);
+  --el-card-bg-color: var(--panel-raised);
+}
+.el-card__header {
+  padding: 15px var(--section-inset);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text-1);
+}
 .el-table {
-  background: var(--panel);
-  border-radius: 10px;
+  --el-table-bg-color: var(--panel-raised);
+  --el-table-tr-bg-color: var(--panel-raised);
+  --el-table-header-bg-color: var(--field-bg);
+  --el-table-row-hover-bg-color: var(--panel-hover);
+  --el-table-border-color: var(--panel-line);
+  --el-table-text-color: var(--muted);
+  --el-table-header-text-color: var(--text-2);
+  --el-table-current-row-bg-color: color-mix(in srgb, var(--panel) 91%, var(--info));
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+}
+.el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: 13px;
+}
+.el-table--default .el-table__cell { padding-block: 10px; }
+.el-table--small .el-table__cell { padding-block: 6px; }
+.el-table__body .el-table__row--striped > td.el-table__cell {
+  --el-fill-color-lighter: var(--panel);
+}
+.el-table .el-link--primary, .el-table .el-button--primary.is-link {
+  --el-link-text-color: var(--info);
+  --el-button-text-color: var(--info);
+}
+.panel.table-panel { padding: 12px; }
+.table-panel > .el-table, .content > * > .el-table, .el-dialog__body > .el-table {
+  border: 1px solid var(--panel-line);
+  border-radius: var(--panel-radius);
+}
+.table-panel > .el-table { border-radius: 7px; }
+.panel.table-panel:has(> .el-table:only-child) { padding: 0; }
+.panel.table-panel > .el-table:only-child { border: none; border-radius: inherit; }
+.table-panel > :is(.search-bar, .field-pair, .filter-bar) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+.el-tabs {
+  --el-tabs-header-height: 42px;
+}
+.el-tabs__item.is-active { color: var(--info); font-weight: 600; }
+.el-tabs__active-bar { background-color: var(--info); }
+.el-tabs__nav-wrap::after { height: 1px; background-color: var(--panel-line); }
+
+/* 保持紧凑控件的尺寸，表单输入与说明文字分层。 */
+.el-input, .el-textarea, .el-select {
+  --el-input-bg-color: var(--field-bg);
+  --el-input-text-color: var(--text-1);
+  --el-input-hover-border-color: color-mix(in srgb, var(--info) 65%, var(--border-strong));
+  --el-select-input-color: var(--text-1);
+  --el-select-border-color-hover: color-mix(in srgb, var(--info) 65%, var(--border-strong));
+}
+.el-select__wrapper {
+  background-color: var(--field-bg);
+}
+.el-select__selected-item:not(.is-transparent) { color: var(--text-1); }
+.el-form-item__label {
+  color: var(--text-1);
+  font-weight: 500;
+}
+.el-form-item--label-top > .el-form-item__label { font-weight: 600; }
+.el-form-item__content { min-width: 0; }
+/* 自动补全会把指定宽度同时写到外层和输入框。 */
+.el-form-item__content > .el-autocomplete,
+.el-form-item__content > .el-autocomplete > .el-input { max-width: 100%; }
+.el-button:not(.is-link, .is-text) { font-weight: 500; }
+
+/* 资源编辑器的模块、分区标题和操作行 */
+.res-editor .editor-body, .editor-layout .module-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+}
+.sec-card .sec-title, .info-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-1);
+}
+.info-title { margin: 0 0 12px; }
+.sec-card .sec-head { flex-wrap: wrap; }
+.sec-card > .el-card__body > .el-form > .el-form-item:last-child { margin-bottom: 0; }
+:is(.res-editor .editor-body, .editor-layout .editor-main) > .form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 16px 0;
+  border-top: 1px solid var(--panel-line);
+}
+:is(.editor-body, .editor-main) > .form-actions > .el-button:not(.el-button--small, .is-link) {
+  min-height: 38px;
+  padding-inline: 20px;
+}
+:is(.editor-body, .editor-main) > .form-actions > .el-button + .el-button { margin-left: 0; }
+
+/* 弹窗保持标题与操作可见。全屏、日志、制品和扩容弹窗自带滚动区。 */
+.el-dialog:not(:where(.is-fullscreen, .log-dialog, .wl-logs, .artifact-viewer, .quota-expansion-dialog, .pipeline-run-dialog)) {
+  --el-dialog-padding-primary: clamp(14px, 2vw, 24px);
+  --el-dialog-margin-top: 6vh;
+  --el-dialog-bg-color: var(--panel);
+  --el-dialog-border-radius: var(--dialog-radius);
+  --el-dialog-title-font-size: 20px;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 24px);
+  max-height: 88vh;
+  margin-bottom: 4vh;
+  padding: 0;
+  border: 1px solid var(--panel-line);
+
+  > .el-dialog__header {
+    padding: 21px 54px 18px var(--el-dialog-padding-primary);
+    flex: none;
+    overflow-wrap: anywhere;
+  }
+  .el-dialog__title { font-weight: 600; line-height: 1.4; }
+  > .el-dialog__header > .el-dialog__headerbtn {
+    top: 12px;
+    right: 10px;
+    width: 40px;
+    height: 40px;
+  }
+  > .el-dialog__body {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px var(--el-dialog-padding-primary) 20px;
+  }
+  > .el-dialog__footer {
+    flex: none;
+    border-top: 1px solid var(--panel-line);
+    padding: 16px var(--el-dialog-padding-primary);
+  }
+}
+.el-dialog__footer > .el-button:not(.el-button--small, .is-link),
+.el-drawer__footer > .el-button:not(.el-button--small, .is-link) {
+  min-height: 38px;
+  padding-inline: 20px;
+}
+.el-drawer {
+  --el-drawer-bg-color: var(--panel);
+  --el-drawer-padding-primary: var(--section-inset);
+  max-width: 100vw;
+}
+.el-drawer__header {
+  color: var(--text-1);
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--panel-line);
+  padding-bottom: 16px;
+}
+.el-drawer__title { font-size: 19px; font-weight: 600; }
+.el-drawer__footer {
+  border-top: 1px solid var(--panel-line);
+  padding-top: 16px;
+}
+
+@media (max-width: 680px) {
+  .el-dialog__footer > .el-button:not(.el-button--small, .is-link) { padding-inline: 12px; }
+  .panel.table-panel { padding: 8px; }
+  :is(.sec-card, .el-dialog__body, .el-drawer__body, .editor-panel) .el-form:not(.el-form--inline) > .el-form-item {
+    display: block;
+  }
+  :is(.sec-card, .el-dialog__body, .el-drawer__body, .editor-panel) .el-form:not(.el-form--inline) > .el-form-item > .el-form-item__label {
+    justify-content: flex-start;
+    height: auto;
+    line-height: 20px;
+    margin-bottom: 6px;
+    max-width: 100%;
+  }
+  :is(.sec-card, .el-dialog__body, .el-drawer__body, .editor-panel) .el-form-item__content > :is(.el-input, .el-select, .el-textarea) {
+    max-width: 100%;
+  }
 }

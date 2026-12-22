@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 平台总览：运行态、集群排查、容量与租户资源分布。
  */
@@ -168,13 +169,9 @@ onMounted(load)
 
 <template>
   <div class="platform-overview">
-    <header class="page-header">
-      <div>
-        <h1>平台总览</h1>
-        <p>全平台 · 服务、集群与资源状态</p>
-      </div>
+    <PageHeader title="平台总览" description="全平台 · 服务、集群与资源状态" icon="DataBoard">
       <RefreshControl :updated-at="updatedAt" :loading="loading" :failed="refreshFailed && updatedAt != null" @refresh="load" />
-    </header>
+    </PageHeader>
 
     <QuickActions :actions="quickActions" face="platform" />
     <AllocateNamespaceDialog v-model="allocDialogVisible" @success="load" />
@@ -326,10 +323,8 @@ onMounted(load)
 
 <style scoped>
 .platform-overview { container-type: inline-size; }
-.page-header, .section-head { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
-.page-header { align-items: center; margin-bottom: 12px; }
-.page-header h1 { margin: 0; color: var(--text-1); font-size: 24px; font-weight: 700; line-height: 1.3; }
-.page-header p, .section-head p { margin: 4px 0 0; font-size: 12px; color: var(--text-2); }
+.section-head { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.section-head p { margin: 4px 0 0; font-size: 12px; color: var(--text-2); }
 .health, .overview-split, .resource-panel, .cluster-panel { margin-top: 14px; }
 .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
 .health-cell { display: grid; align-content: start; gap: 5px; padding: 13px 16px; min-width: 0; }

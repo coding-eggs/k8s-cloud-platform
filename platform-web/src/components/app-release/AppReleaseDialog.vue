@@ -183,8 +183,11 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="发布" width="min(760px, 96vw)" class="app-rel-dlg" destroy-on-close>
-    <div class="app-rel-dlg__lead">勾选本次要发布的服务。没勾选的服务不会被重启；只想发新版本时，直接改 tag 即可。</div>
+  <el-dialog v-model="visible" title="发布" width="min(860px, 96vw)" class="app-rel-dlg" destroy-on-close>
+    <div class="app-rel-dlg__lead">
+      <h3><el-icon aria-hidden="true"><Box /></el-icon>发布服务</h3>
+      <span>勾选要发布的服务，修改 Tag 会自动勾选该服务。</span>
+    </div>
 
     <el-table :data="services" size="small" row-key="key">
       <el-table-column width="46">
@@ -209,10 +212,10 @@ async function submit(): Promise<void> {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="线上 tag" width="120">
+      <el-table-column label="线上 Tag" width="168">
         <template #default="{ row }"><code :title="row.liveImage">{{ tagLabel(imageTag(row.liveImage)) || '—' }}</code></template>
       </el-table-column>
-      <el-table-column label="发布 tag" width="200">
+      <el-table-column label="发布 Tag" width="240">
         <template #default="{ row }">
           <span v-if="isDeleted(row)" class="app-rel-dlg__muted">将从集群删除</span>
           <code v-else-if="artifact && artifact.serviceKey === row.key" class="app-rel-dlg__artifact" :title="artifact.imageRef">{{ imageTag(artifact.imageRef) }}</code>
@@ -272,7 +275,7 @@ async function submit(): Promise<void> {
       />
 
       <template v-if="preview && selected.length">
-        <h4>本次改动</h4>
+        <h4><el-icon aria-hidden="true"><List /></el-icon>本次改动</h4>
         <div v-if="!preview.changes.length" class="app-rel-dlg__muted">没有发现配置差异。</div>
         <ul v-else class="app-rel-dlg__changes">
           <li v-for="c in preview.changes" :key="c.key" :class="{ 'is-out': !preview.selectedKeys.includes(c.key) }">
@@ -320,6 +323,7 @@ async function submit(): Promise<void> {
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
 
     <template #footer>
+      <span class="app-rel-dlg__summary">已选 <b>{{ selected.filter(key => key !== APP_SETTINGS_KEY).length }}</b> / {{ services.length }} 个服务</span>
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="!canConfirm" @click="submit">确认发布</el-button>
     </template>
@@ -328,14 +332,41 @@ async function submit(): Promise<void> {
 
 <style>
 /* el-dialog 内部节点没有 data-v-*，scoped 打不到；唯一前缀 app-rel-dlg */
-.app-rel-dlg .app-rel-dlg__lead { color: var(--el-text-color-secondary); font-size: 13px; margin-bottom: 10px; }
+.app-rel-dlg .app-rel-dlg__lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.app-rel-dlg .app-rel-dlg__lead h3, .app-rel-dlg .app-rel-dlg__preview h4 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.app-rel-dlg :is(h3, h4) .el-icon { color: var(--info); font-size: 18px; }
+.app-rel-dlg > .el-dialog__footer { display: flex; align-items: center; flex-wrap: wrap; row-gap: 8px; }
+.app-rel-dlg__summary { font-size: 13px; color: var(--muted); margin-right: auto; }
+.app-rel-dlg__summary b { color: var(--text-1); }
 .app-rel-dlg .app-rel-dlg__tag { margin-left: 8px; }
 .app-rel-dlg .app-rel-dlg__newtag { display: block; font-size: 12px; margin-top: 2px; }
 .app-rel-dlg .app-rel-dlg__muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .app-rel-dlg .app-rel-dlg__app { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .app-rel-dlg .app-rel-dlg__empty { margin: 10px 0; color: var(--el-text-color-secondary); font-size: 13px; }
 .app-rel-dlg .app-rel-dlg__preview { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; min-height: 24px; }
-.app-rel-dlg .app-rel-dlg__preview h4 { margin: 6px 0 0; font-size: 13px; }
+.app-rel-dlg .app-rel-dlg__preview:has(h4) {
+  margin-top: var(--section-gap);
+  padding: 16px var(--section-inset);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--panel-radius);
+  background: var(--panel-raised);
+  gap: 12px;
+}
 .app-rel-dlg .app-rel-dlg__changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .app-rel-dlg .app-rel-dlg__changes li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .app-rel-dlg .app-rel-dlg__changes li.is-out { opacity: 0.6; }
@@ -343,7 +374,8 @@ async function submit(): Promise<void> {
 .app-rel-dlg .app-rel-dlg__obj { font-family: var(--el-font-family-mono, monospace); font-size: 12px; }
 .app-rel-dlg .app-rel-dlg__obj.is-add { color: var(--el-color-success); }
 .app-rel-dlg .app-rel-dlg__obj.is-del { color: var(--el-color-danger); }
-.app-rel-dlg .app-rel-dlg__note { margin-top: 12px; }
+.app-rel-dlg .app-rel-dlg__note { margin-top: var(--section-gap); }
+.app-rel-dlg .app-rel-dlg__note .el-form-item { margin-bottom: 0; }
 .app-rel-dlg .app-rel-dlg__heading { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; font-size: 13px; }
 .app-rel-dlg .app-rel-dlg__commits {
   margin: 8px 0 12px;

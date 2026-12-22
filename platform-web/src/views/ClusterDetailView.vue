@@ -718,7 +718,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
 
           <div class="overview-grid">
             <aside class="ov-side">
-              <section class="info-card">
+              <section class="panel info-card">
                 <h3 class="section-title">基本信息</h3>
                 <div class="info-rows">
                   <div class="info-row"><span class="k">集群名称</span><span class="v">{{ cluster.clusterName }}</span></div>
@@ -750,7 +750,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             </aside>
 
             <main class="ov-main">
-              <section class="info-card">
+              <section class="panel info-card">
                 <h3 class="section-title">集群组件</h3>
                 <div class="info-rows">
                   <!-- 版本显示**实测值**；人工登记值降为 tooltip（spec §6.2 ②）。
@@ -838,7 +838,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             资源明细不可用（集群未连接或聚合超时）——本段显示「—」。
           </div>
           <template v-else>
-            <section class="info-card">
+            <section class="panel info-card">
               <h3 class="section-title">Top-10 命名空间（按内存用量）</h3>
               <div v-if="!topNamespaces.length" class="muted">暂无数据</div>
               <div v-else class="top-list">
@@ -909,7 +909,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
 
         <!-- ===== Tab 4：工作负载 ===== -->
         <el-tab-pane label="工作负载" name="workloads">
-          <section class="info-card">
+          <section class="panel info-card">
             <h3 class="section-title">对象计数</h3>
             <div v-if="aggregateUnavailable" class="muted notice">聚合不可用，本段数据暂不可用（显示「—」）。</div>
             <div v-else class="stat-grid">
@@ -1086,7 +1086,7 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
 .overview-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
 .ov-side, .ov-main { min-width: 0; }
 @media (max-width: 960px) { .overview-grid { grid-template-columns: 1fr; } }
-.info-card { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.info-card { padding: 16px; }
 .info-rows { display: flex; flex-direction: column; gap: 12px; }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
 .info-row.col-row { flex-direction: column; align-items: flex-start; gap: 6px; }

@@ -281,7 +281,7 @@ onMounted(async () => {
   <div class="trace-page">
     <PageHeader title="链路追踪" description="查询管理集群 Tempo 的调用链；范围取顶栏的租户 / 集群 / 命名空间" />
 
-    <div class="trace-toolbar">
+    <div class="panel trace-toolbar">
       <div class="trace-toolbar-main">
         <div class="trace-field">
           <span class="trace-label">服务</span>
@@ -343,7 +343,7 @@ onMounted(async () => {
 
     <el-alert v-if="error" :title="error" type="warning" :closable="false" show-icon class="trace-alert" />
 
-    <div class="trace-result">
+    <div class="panel trace-result">
       <div class="trace-result-head">
         <div class="trace-result-title">
           查询结果
@@ -496,18 +496,17 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.trace-page { display: flex; flex-direction: column; gap: 14px; }
+.trace-page { display: flex; flex-direction: column; gap: var(--section-gap); }
+.trace-page > .page-header { margin-bottom: 0; }
 
 /* ---------- 工具栏 ---------- */
 .trace-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
-  padding: 14px 16px;
-  border: 1px solid var(--border); border-radius: 10px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%);
+  padding: 16px var(--section-inset);
 }
 .trace-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .trace-field { display: flex; align-items: center; gap: 8px; }
-.trace-label { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.trace-label { font-size: 13px; font-weight: 500; color: var(--text-1); white-space: nowrap; }
 .trace-unit { font-size: 12px; color: var(--text-3); }
 
 .trace-toolbar-direct {
@@ -527,10 +526,10 @@ onMounted(async () => {
 .trace-tip p:last-child { margin-bottom: 0; }
 
 /* ---------- 结果 ---------- */
-.trace-result { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.trace-result { overflow: hidden; }
 .trace-result-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 14px; background: var(--bg);
+  padding: 14px var(--section-inset); border-bottom: 1px solid var(--panel-line); flex-wrap: wrap;
 }
 .trace-result-title { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .trace-result-count {

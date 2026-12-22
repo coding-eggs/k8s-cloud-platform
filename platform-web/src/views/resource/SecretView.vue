@@ -294,9 +294,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.table-panel {
-  padding: 8px;
-}
 .search-bar {
   margin-bottom: 10px;
 }

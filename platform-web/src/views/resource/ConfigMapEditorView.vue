@@ -258,19 +258,6 @@ const contextDesc = computed(() => {
 </template>
 
 <style scoped>
-.editor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.sec-card :deep(.el-card__header) {
-  padding: 10px 16px;
-}
-.sec-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-}
 .form-tip {
   width: 100%;
   color: var(--text-3);
@@ -281,7 +268,7 @@ const contextDesc = computed(() => {
   width: 100%;
 }
 .kv-editor {
-  width: 60rem;
+  width: min(60rem, 100%);
 }
 .kv-row {
   display: flex;
@@ -347,16 +334,15 @@ const contextDesc = computed(() => {
 .add-row-btn {
   width: auto;
 }
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 4px 0 16px;
-}
 .loading-tip {
   padding: 48px;
   text-align: center;
   font-size: 13px;
   color: var(--text-3);
+}
+@media (max-width: 820px) {
+  .kv-row, .bin-row-top { flex-wrap: wrap; }
+  .kv-key { width: 100%; }
+  .bin-preview { padding-left: 0; }
 }
 </style>

@@ -214,16 +214,16 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
 .error { color: var(--danger); }
 .run-target { grid-template-columns: minmax(0, 1fr); gap: 15px; }
 .run-target .app-picker .el-select { width: min(100%, 355px); }
-.run-target .note { color: var(--run-muted); }
+.run-target .note { color: var(--muted); }
 .run-target .error { color: var(--danger); }
 .app-label { flex: 0 0 64px; font-size: 14px; }
-.namespace { color: var(--run-muted); overflow-wrap: anywhere; }
+.namespace { color: var(--muted); overflow-wrap: anywhere; }
 .namespace b { margin-left: 6px; font-weight: 500; color: var(--text-2); }
 .selection-count { margin-left: auto; white-space: nowrap; }
 .selection-count b, .repo code { color: var(--info); }
 .service-list {
   min-width: 0;
-  border: 1px solid var(--run-line);
+  border: 1px solid var(--panel-line);
   border-radius: 8px;
   background: var(--panel);
   overflow: hidden;
@@ -237,7 +237,7 @@ watch(() => Boolean(!error.value && selectedApp.value && overview.value && selec
   padding: 6px 15px;
   overflow-wrap: anywhere;
 }
-.service-row + .service-row { border-top: 1px solid var(--run-line); }
+.service-row + .service-row { border-top: 1px solid var(--panel-line); }
 .service-head { min-height: 38px; background: color-mix(in srgb, var(--panel) 90%, var(--info)); }
 .service-row .el-checkbox { height: auto; max-width: 100%; }
 .service-row :deep(.el-checkbox__label) { font-size: 13px; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }

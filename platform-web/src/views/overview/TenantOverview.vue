@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 租户视图总览 = 我的租户（原「组织 › 我的租户」并入，2026-11-06）。
  *
@@ -64,14 +65,10 @@ const quickActions = computed(() =>
 
 <template>
   <div>
-    <div class="page-header">
-      <div>
-        <h1 class="ph-title">租户总览 · {{ tenantName }}</h1>
-        <p class="ph-desc">
-          <template v-if="perm.isAdmin">当前代管 · {{ tenantName }}</template>
-          <template v-else>当前租户 · {{ tenantName }}</template>
-        </p>
-      </div>
+    <PageHeader :title="'租户总览 · ' + tenantName" icon="DataBoard">
+      <template #description>
+        {{ perm.isAdmin ? '当前代管' : '当前租户' }} · {{ tenantName }}
+      </template>
       <RefreshControl
         v-if="tenant && canView"
         :updated-at="updatedAt"
@@ -79,7 +76,7 @@ const quickActions = computed(() =>
         :failed="refreshFailed"
         @refresh="refresh"
       />
-    </div>
+    </PageHeader>
 
     <QuickActions :actions="quickActions" face="tenant" />
 
@@ -96,25 +93,3 @@ const quickActions = computed(() =>
     />
   </div>
 </template>
-
-<style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-.ph-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--text-1);
-}
-.ph-desc {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--text-3);
-}
-</style>

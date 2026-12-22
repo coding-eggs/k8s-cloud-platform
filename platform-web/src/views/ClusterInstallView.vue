@@ -334,12 +334,12 @@ function prev(): void {
         <!-- 第 5 步「部署包」：拓扑、校验、部署包文件都在这里，前四步只管填 -->
         <template v-if="step === STEPS.length - 1">
           <div class="install__review">
-            <div class="install__card">
+            <div class="panel install__card">
               <div class="install__card-title">拓扑</div>
               <TopologyPreview :form="form" />
             </div>
 
-            <div class="install__card">
+            <div class="panel install__card">
               <div class="install__card-title">
                 校验
                 <el-tag v-if="errors.length" type="danger" size="small">{{ errors.length }} 个错误</el-tag>
@@ -357,7 +357,7 @@ function prev(): void {
               <div v-else class="install__ok">没有发现问题</div>
             </div>
 
-            <div v-if="showArtifacts" class="install__card install__card--wide">
+            <div v-if="showArtifacts" class="panel install__card install__card--wide">
               <div class="install__card-title">部署包文件</div>
               <p class="install__card-hint">
                 这就是要拷进 kubespray 检出里 inventory/ 的文件（目录层次已排好）。选好文件点「全屏查看」读全文，「下载」存单个文件。
@@ -410,12 +410,7 @@ function prev(): void {
 .install__card--wide {
   grid-column: 1 / -1;
 }
-.install__card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  padding: 12px;
-  background: var(--el-bg-color);
-}
+.install__card { padding: 16px var(--section-inset); }
 .install__card-hint {
   margin: -4px 0 10px;
   font-size: 12.5px;
@@ -426,7 +421,7 @@ function prev(): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--el-text-color-primary);
   margin-bottom: 10px;

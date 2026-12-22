@@ -346,7 +346,6 @@ watch([name, ctxParams, nodeName, () => route.query.kind], () => {
   .col, .col-side, .col-main { overflow: visible; }
   .main-board { flex: none; overflow: visible; }
 }
-.info-title { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .04em; color: var(--text-2); }
 .info-name {
   font-family: Consolas, 'JetBrains Mono', monospace;
   font-size: 16px; font-weight: 600; color: var(--text-1);
@@ -361,6 +360,7 @@ watch([name, ctxParams, nodeName, () => route.query.kind], () => {
 .refresh-bar { display: inline-flex; align-items: center; gap: 8px; margin-right: 12px; }
 .mono { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 12.5px; }
 
+.group-head .info-title { margin-bottom: 0; }
 .group-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
 .count { font-size: 12px; }
 .container-list { display: flex; flex-direction: column; gap: 10px; }

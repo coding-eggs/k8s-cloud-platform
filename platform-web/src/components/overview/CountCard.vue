@@ -255,10 +255,10 @@ const bar = computed(() => {
 .ov-count-card {
   flex: 1;
   display: block;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
-  background: var(--el-bg-color, transparent);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--panel-radius);
+  padding: 16px;
+  background: var(--panel-raised);
   min-width: 0;
   color: inherit;
   text-decoration: none;

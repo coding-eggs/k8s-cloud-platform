@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 个人中心：改**自己**的密码、改**自己**的资料。
  *
@@ -92,10 +93,7 @@ async function saveProfile(): Promise<void> {
 
 <template>
   <div class="profile-page">
-    <div class="page-head">
-      <h2>个人中心</h2>
-      <span class="dim">{{ username }}</span>
-    </div>
+    <PageHeader title="个人中心" icon="User" :description="username" />
 
     <el-alert
       type="info"
@@ -164,16 +162,6 @@ async function saveProfile(): Promise<void> {
 .profile-page {
   display: flex;
   flex-direction: column;
-}
-.page-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.page-head h2 {
-  margin: 0;
-  font-size: 18px;
 }
 .hint {
   margin-bottom: 12px;

@@ -587,7 +587,6 @@ watch(name, () => { if (clusterId.value) void refresh() })
 .name-link { cursor: pointer; color: var(--accent); }
 .name-link:hover { text-decoration: underline; }
 .info-card { padding: 16px; }
-.info-title { margin: 0 0 12px; font-size: 13px; font-weight: 700; letter-spacing: .04em; color: var(--text-2); }
 .info-name { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 16px; font-weight: 600; color: var(--text-1); word-break: break-all; margin-bottom: 14px; }
 .info-rows { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }

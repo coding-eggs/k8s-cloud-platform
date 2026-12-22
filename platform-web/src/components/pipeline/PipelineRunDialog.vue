@@ -549,19 +549,17 @@ async function confirm() {
 
 <style scoped>
 :global(.pipeline-run-dialog.el-dialog) {
-  --run-line: color-mix(in srgb, var(--border-strong) 72%, var(--border));
-  --run-muted: color-mix(in srgb, var(--text-2) 85%, var(--text-3));
   --el-dialog-padding-primary: clamp(12px, 2vw, 24px);
   --el-component-size: 38px;
-  --el-text-color-placeholder: var(--run-muted);
+  --el-text-color-placeholder: var(--muted);
   display: flex;
   flex-direction: column;
   max-height: 95vh;
   margin-bottom: 2.5vh;
   padding-block: 0;
   overflow: hidden;
-  border: 1px solid var(--run-line);
-  border-radius: 15px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--dialog-radius);
   background: var(--panel);
 }
 :global(.pipeline-run-dialog > .el-dialog__body) { min-height: 0; overflow-y: auto; }
@@ -574,7 +572,7 @@ async function confirm() {
 :global(.pipeline-run-dialog > .el-dialog__footer) {
   margin-inline: calc(-1 * var(--el-dialog-padding-primary));
   padding: 18px var(--el-dialog-padding-primary);
-  border-top: 1px solid var(--run-line);
+  border-top: 1px solid var(--panel-line);
 }
 .run-header, .run-footer, .panel-heading, .node-count, .run-status, h3, .repo-name, .src-row {
   display: flex;
@@ -590,13 +588,13 @@ async function confirm() {
 .el-button.is-link:disabled { color: var(--text-3); }
 .dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 20px; }
 .run-panel {
-  --el-fill-color-blank: color-mix(in srgb, var(--bg) 38%, var(--panel));
+  --el-fill-color-blank: var(--field-bg);
   --el-text-color-regular: var(--text-1);
   padding: 18px clamp(12px, 1.75vw, 22px);
-  background: color-mix(in srgb, var(--panel-hover) 22%, var(--panel));
-  border: 1px solid var(--run-line);
-  border-radius: 11px;
-  color: var(--run-muted);
+  background: var(--panel-raised);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--panel-radius);
+  color: var(--muted);
   font-size: 13px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -629,7 +627,7 @@ async function confirm() {
 .src-details { grid-column: 1 / -1; min-width: 0; }
 .src-bad { color: var(--danger); }
 .src-warn { color: var(--warning); }
-.source-grid + .java-options { border-top: 1px solid var(--run-line); margin-top: 14px; padding-top: 12px; }
+.source-grid + .java-options { border-top: 1px solid var(--panel-line); margin-top: 14px; padding-top: 12px; }
 .java-options .el-button { gap: 6px; color: var(--text-2); padding: 0; }
 .java-options .expand { transition: transform .15s; }
 .java-options .expanded { transform: rotate(90deg); }
@@ -697,7 +695,7 @@ async function confirm() {
 .panel-heading h3 { gap: 9px; color: var(--text-1); font-size: 16px; font-weight: 600; }
 .panel-heading h3 .el-icon { color: var(--info); font-size: 18px; }
 .pipeline-graph { overflow: hidden; padding: 0; }
-.pipeline-graph .panel-heading { padding: 16px clamp(12px, 1.75vw, 22px); border-bottom: 1px solid var(--run-line); }
+.pipeline-graph .panel-heading { padding: 16px clamp(12px, 1.75vw, 22px); border-bottom: 1px solid var(--panel-line); }
 .node-count { margin-left: auto; gap: 6px; white-space: nowrap; color: var(--text-2); }
 .node-count .el-button { margin-left: 8px; border-left: 1px solid var(--border-strong); padding-left: 14px; border-radius: 0; }
 .graph {

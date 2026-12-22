@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 中间件实例详情（参考工作负载详情页：概览 / 资源对象 / YAML / 操作记录）。
  *
@@ -596,29 +597,24 @@ watch(tenantId, () => void load())
 
 <template>
   <div v-loading="loading" class="mw-detail">
-    <div class="page-header">
-      <div>
-        <el-button link @click="router.push('/apps/instances')">← 返回实例列表</el-button>
-        <h2 class="mw-title">
-          {{ instance?.displayName || instance?.name || '实例详情' }}
-          <el-tag v-if="instance" size="small" :type="STATUS_TAG[instance.status]?.type ?? 'info'">
-            {{ STATUS_TAG[instance.status]?.label ?? instance.status }}
-          </el-tag>
-        </h2>
-        <p class="mw-sub">
-          {{ instance?.code }} · {{ instance?.mode }} · {{ instance?.namespace }}/{{ instance?.name }}
-          <span v-if="instance?.message" class="mw-msg">｜{{ instance.message }}</span>
-        </p>
-      </div>
-      <div class="ph-actions">
-        <el-button v-if="canChangePassword" @click="changePassword">改密码</el-button>
-        <el-button @click="openEdit">编辑</el-button>
-        <el-button v-if="!instance?.appName" type="danger" plain @click="remove">删除</el-button>
-        <el-tooltip v-else content="该实例由应用创建，请在应用的依赖里移除并选择删除实例" placement="bottom">
-          <el-button type="danger" plain disabled>删除</el-button>
-        </el-tooltip>
-      </div>
-    </div>
+    <PageHeader :title="instance?.displayName || instance?.name || '实例详情'" icon="Box">
+      <template #status>
+        <el-tag v-if="instance" size="small" :type="STATUS_TAG[instance.status]?.type ?? 'info'">
+          {{ STATUS_TAG[instance.status]?.label ?? instance.status }}
+        </el-tag>
+      </template>
+      <template #description>
+        {{ instance?.code }} · {{ instance?.mode }} · {{ instance?.namespace }}/{{ instance?.name }}
+        <span v-if="instance?.message" class="mw-msg">｜{{ instance.message }}</span>
+      </template>
+      <el-button link @click="router.push('/apps/instances')">← 返回实例列表</el-button>
+      <el-button v-if="canChangePassword" @click="changePassword">改密码</el-button>
+      <el-button @click="openEdit">编辑</el-button>
+      <el-button v-if="!instance?.appName" type="danger" plain @click="remove">删除</el-button>
+      <el-tooltip v-else content="该实例由应用创建，请在应用的依赖里移除并选择删除实例" placement="bottom">
+        <el-button type="danger" plain disabled>删除</el-button>
+      </el-tooltip>
+    </PageHeader>
 
     <el-alert
       v-if="detail?.liveError"
@@ -1122,11 +1118,7 @@ watch(tenantId, () => void load())
 <style scoped>
 .mw-op-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mw-detail { padding-bottom: 24px; }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
-.mw-title { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 18px; }
-.mw-sub { margin: 0; color: var(--text-3); font-size: 12.5px; }
 .mw-msg { color: var(--warning, #e6a23c); }
-.ph-actions { display: flex; gap: 10px; }
 .mw-alert { margin-bottom: 12px; }
 .mw-warn-line { font-size: 12.5px; line-height: 1.7; }
 .mw-tabs { margin-top: 4px; }

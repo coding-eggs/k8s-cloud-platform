@@ -241,7 +241,7 @@ usePaletteAction({
 <template>
   <div class="role-layout">
     <!-- 左列：角色（PLATFORM / TENANT 分组） -->
-    <div class="role-col" v-loading="rolesLoading">
+    <div class="panel role-col" v-loading="rolesLoading">
       <div class="role-col-head">
         <span class="role-col-title">角色</span>
         <el-button size="small" type="primary" @click="createVisible = true">新建</el-button>
@@ -297,7 +297,7 @@ usePaletteAction({
     </div>
 
     <!-- 右列：权限勾选列表（按域分 tab，域内按 code 平铺） -->
-    <div class="perm-col">
+    <div class="panel perm-col">
       <template v-if="selectedRole">
         <div class="perm-head">
           <div>
@@ -414,13 +414,14 @@ usePaletteAction({
   min-height: calc(100vh - 140px);
 }
 .role-col {
-  width: 300px;
+  width: clamp(220px, 24%, 300px);
   flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elevated);
   padding: 10px;
   overflow-y: auto;
+}
+@media (max-width: 760px) {
+  .role-layout { flex-direction: column; }
+  .role-col { width: 100%; max-height: 42vh; }
 }
 .role-col-head {
   display: flex;
@@ -429,7 +430,8 @@ usePaletteAction({
   padding: 4px 6px 10px;
 }
 .role-col-title {
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--text-1);
 }
 .role-group-title {
@@ -481,9 +483,6 @@ usePaletteAction({
 .perm-col {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elevated);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;

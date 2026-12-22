@@ -567,9 +567,6 @@ const clusterDesc = computed(() => {
 .src-more {
   margin-left: 6px;
 }
-.table-panel {
-  padding: 8px;
-}
 .res-name {
   font-family: Consolas, 'JetBrains Mono', monospace;
   font-size: 13px;

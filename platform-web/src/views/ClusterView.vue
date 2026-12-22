@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -287,12 +288,12 @@ usePaletteAction({
 
 <template>
   <div>
-    <div class="toolbar">
-      <el-button type="primary" @click="openCreate">接入集群</el-button>
-      <el-button type="primary" plain @click="router.push('/clusters/new')">新建集群</el-button>
+    <PageHeader title="集群管理">
       <el-button :disabled="list.length < 2" @click="comparing = true">版本与配置对比</el-button>
       <el-button @click="load">刷新</el-button>
-    </div>
+      <el-button type="primary" plain @click="router.push('/clusters/new')">新建集群</el-button>
+      <el-button type="primary" @click="openCreate">接入集群</el-button>
+    </PageHeader>
 
     <el-table v-loading="loading" :data="list" stripe>
       <el-table-column label="集群名称" min-width="140">
@@ -476,9 +477,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.toolbar {
-  margin-bottom: 16px;
-}
 .kubeconfig-input :deep(textarea) {
   font-family: 'Consolas', 'Monaco', monospace;
   font-size: 12px;

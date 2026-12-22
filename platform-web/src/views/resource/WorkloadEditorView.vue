@@ -1086,7 +1086,7 @@ const contextDesc = computed(() => {
               <template #header>
                 <div class="sec-head">
                   <span class="sec-title">容器 containers</span>
-                  <el-button plain size="medium" @click="mainTabsRef?.add()">+ 添加容器</el-button>
+                  <el-button plain @click="mainTabsRef?.add()">+ 添加容器</el-button>
                 </div>
               </template>
               <ContainerListEditor
@@ -1201,7 +1201,7 @@ const contextDesc = computed(() => {
         </div>
 
         <!-- 右侧模块导航：一整块面板 + el-menu（:collapse 驱动 icon 轨 / 完整两态，与左侧主菜单同机制） -->
-        <nav class="editor-nav" :class="{ 'is-collapsed': collapsed }">
+        <nav class="editor-nav panel" :class="{ 'is-collapsed': collapsed }">
           <el-menu
             class="module-menu"
             :collapse="collapsed"
@@ -1248,12 +1248,7 @@ const contextDesc = computed(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-.module-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  gap: var(--section-gap);
 }
 /* PVC 保留策略：whenDeleted / whenScaled 各带 label + 下拉 */
 .retention-row {
@@ -1299,18 +1294,18 @@ const contextDesc = computed(() => {
   flex-shrink: 0;
   position: sticky;
   top: 16px;
-  background: var(--bg-elevated);
-  border-radius: 10px;
+  padding: 6px;
   transition: width .2s ease;
 }
 /* 收起态：EP el-menu collapse 的 icon 轨（64px）+ 面板留白 → 65px */
 .editor-nav.is-collapsed {
-  width: 65px;
+  width: 66px;
+  padding-inline: 0;
 }
 .module-menu {
   --el-menu-bg-color: transparent;
   --el-menu-text-color: var(--text-2);
-  --el-menu-active-color: var(--accent);
+  --el-menu-active-color: var(--info);
   --el-menu-hover-bg-color: var(--panel-hover);
   border-right: none;
 
@@ -1323,8 +1318,8 @@ const contextDesc = computed(() => {
   margin: 2px 0;
 }
 .module-menu :deep(.el-menu-item.is-active) {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--info) 12%, var(--panel));
+  color: var(--info);
   font-weight: 600;
 }
 /* 展开/收起切换按钮：贴在面板左缘垂直中间（= 内容区右边缘正中） */
@@ -1355,29 +1350,22 @@ const contextDesc = computed(() => {
    只锚定 top（不设 bottom）→ 高度 = 自身菜单内容，恒定，不随内容区高度拉伸 */
 @media (max-width: 1024px) {
   .editor-nav:not(.is-collapsed) {
+    position: absolute;
     right: 0;
-    top: 0px;
+    top: 0;
     box-shadow: -8px 0 24px -8px rgba(0, 0, 0, .35);
     z-index: 20;
   }
 }
-.sec-card :deep(.el-card__header) {
-  padding: 10px 16px;
-}
-.sec-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-}
 .sub-editor {
   width: 100%;
 }
-/* 与 NamespaceEditorView 的绑定池选择器同款（仓库无共享编辑器样式表，各页复制为既有惯例） */
+/* 与 NamespaceEditorView 的绑定池选择器同款 */
 .pool-selects {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 420px;
+  width: min(420px, 100%);
 }
 .form-tip {
   width: 100%;
@@ -1425,14 +1413,6 @@ const contextDesc = computed(() => {
 }
 .gpu-total.over-limit { color: var(--el-color-danger); }
 .gpu-total.low-balance { color: var(--el-color-warning-dark-2); }
-.form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 4px 0 16px;
-}
 .loading-tip {
   padding: 48px;
   text-align: center;

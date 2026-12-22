@@ -181,9 +181,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.table-panel {
-  padding: 8px;
-}
 .res-name {
   font-family: Consolas, 'JetBrains Mono', monospace;
   font-size: 13px;

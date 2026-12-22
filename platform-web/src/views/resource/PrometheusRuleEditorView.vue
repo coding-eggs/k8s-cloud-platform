@@ -535,19 +535,6 @@ function goBack(): void {
 </template>
 
 <style scoped>
-.editor-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.sec-card :deep(.el-card__header) {
-  padding: 10px 16px;
-}
-.sec-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-}
 .group-head {
   display: flex;
   align-items: center;
@@ -594,12 +581,6 @@ function goBack(): void {
 }
 .sub-editor {
   width: 100%;
-}
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 16px 0 32px;
 }
 .loading-tip {
   padding: 32px;

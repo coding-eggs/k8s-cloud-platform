@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 审计日志页（S0.1，平台管理面，仅 admin）。
  *
@@ -205,13 +206,9 @@ onMounted(async () => {
 
 <template>
   <div>
-    <div class="page-header">
-      <div>
-        <h2 class="ph-title">审计日志</h2>
-        <p class="ph-desc">写操作与 403 被拒请求的留痕；按时间倒序，游标分页</p>
-      </div>
+    <PageHeader title="审计日志" description="写操作与 403 被拒请求的留痕；按时间倒序，游标分页">
       <el-button type="danger" plain @click="purge">按时间范围删除</el-button>
-    </div>
+    </PageHeader>
 
     <div class="panel filters">
       <el-date-picker
@@ -326,23 +323,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.ph-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-1);
-}
-.ph-desc {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--text-3);
-}
 .filters {
   display: flex;
   flex-wrap: wrap;

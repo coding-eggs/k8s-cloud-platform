@@ -348,9 +348,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.table-panel {
-  padding: 8px;
-}
 .vs-gate {
   padding: 24px;
   color: var(--text-2);

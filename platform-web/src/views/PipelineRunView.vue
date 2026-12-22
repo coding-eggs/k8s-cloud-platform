@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 运行历史（**列表**）。
  *
@@ -163,13 +164,11 @@ async function removeRun(r: PipelineRun): Promise<void> {
 
 <template>
   <div class="page">
-    <div class="bar">
+    <PageHeader :title="pipeline?.name ?? '—'" icon="Operation">
       <el-button link type="primary" @click="router.push('/pipelines')">← 流水线</el-button>
-      <span class="title">{{ pipeline?.name ?? '—' }}</span>
-      <div class="spacer" />
       <el-button @click="load">刷新</el-button>
       <el-button v-if="canRun" type="primary" @click="openRunDialog">运行</el-button>
-    </div>
+    </PageHeader>
 
     <el-table v-loading="loading" :data="runs" row-key="id">
       <el-table-column label="运行" min-width="260">
@@ -244,19 +243,7 @@ async function removeRun(r: PipelineRun): Promise<void> {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   height: 100%;
-}
-.bar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.title {
-  font-weight: 600;
-}
-.spacer {
-  flex: 1;
 }
 /* 点运行名进详情 —— 与集群/命名空间那几个列表页同一套（res-name + name-link） */
 .res-name {
@@ -285,6 +272,7 @@ async function removeRun(r: PipelineRun): Promise<void> {
   padding: 12px 0;
 }
 .pager {
+  margin-top: 12px;
   display: flex;
   justify-content: flex-end;
 }

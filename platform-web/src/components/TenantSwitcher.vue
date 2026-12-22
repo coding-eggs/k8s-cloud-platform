@@ -203,7 +203,7 @@ onMounted(() => {
   height: 34px;
   padding: 0 10px 0 7px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--text-1);
   font: inherit;

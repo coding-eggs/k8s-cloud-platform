@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 对象存储（SeaweedFS 集群组件）。
  *
@@ -726,31 +727,26 @@ usePaletteAction({
 
 <template>
   <div v-loading="loading">
-    <div class="page-header">
-      <div>
-        <h2 class="ph-title">对象存储</h2>
-        <p class="ph-desc">
+    <PageHeader title="对象存储">
+      <template #description>
           S3 桶与访问凭据（SeaweedFS 集群组件）；应用侧用 endpoint + 桶名 + AK/SK 直连，
           <code>{{ s3Hint }}</code>
-        </p>
-      </div>
-      <div class="ph-actions">
-        <el-select v-model="clusterId" placeholder="选择集群" style="width: 200px" @change="refresh">
-          <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" />
-        </el-select>
-        <el-select v-if="perm.isAdmin" v-model="tenantFilter" clearable placeholder="全部租户"
-                   style="width: 170px" @change="refresh">
-          <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
-        </el-select>
-        <el-button :disabled="!clusterId" @click="objBucket ? loadObjects() : refresh()">刷新</el-button>
-        <el-button v-if="perm.isAdmin && quota && !objBucket" @click="openQuota">
-          配额 {{ quota.used }}/{{ quota.maxBuckets }}
-        </el-button>
-        <el-button v-if="perm.isAdmin && !objBucket" type="primary" :disabled="!clusterId" @click="openCreate">
-          创建桶
-        </el-button>
-      </div>
-    </div>
+      </template>
+      <el-select v-model="clusterId" placeholder="选择集群" style="width: 200px" @change="refresh">
+        <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" />
+      </el-select>
+      <el-select v-if="perm.isAdmin" v-model="tenantFilter" clearable placeholder="全部租户"
+                 style="width: 170px" @change="refresh">
+        <el-option v-for="t in tenants" :key="t.id" :label="t.name" :value="t.id" />
+      </el-select>
+      <el-button :disabled="!clusterId" @click="objBucket ? loadObjects() : refresh()">刷新</el-button>
+      <el-button v-if="perm.isAdmin && quota && !objBucket" @click="openQuota">
+        配额 {{ quota.used }}/{{ quota.maxBuckets }}
+      </el-button>
+      <el-button v-if="perm.isAdmin && !objBucket" type="primary" :disabled="!clusterId" @click="openCreate">
+        创建桶
+      </el-button>
+    </PageHeader>
 
     <p v-if="perm.isAdmin && !tenantFilter && !objBucket" class="os-hint">
       当前显示全部租户的桶。要设置配额或代建桶，请先在右上角选择租户。
@@ -988,15 +984,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.ph-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--text-1); }
-.ph-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
-.ph-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .os-hint { margin: 0 0 10px; font-size: 12.5px; color: var(--text-3); }
 .os-bucket { display: flex; align-items: baseline; gap: 8px; }
 .os-quota-row { display: flex; gap: 8px; align-items: center; }

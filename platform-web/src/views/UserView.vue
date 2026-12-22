@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 用户管理（Task 20）：平台用户列表 + 新建 / 编辑 / 删除 + 平台角色授予/回收（带回显）。
  * 权限点 platform:user:manage（/user/list|create|update|delete|get|platformRole/grant|revoke|list 同码，见 seed）。
@@ -205,11 +206,11 @@ usePaletteAction({
 
 <template>
   <div>
-    <div class="toolbar">
-      <el-button type="primary" @click="openCreate">新建用户</el-button>
-      <el-button @click="load">刷新</el-button>
+    <PageHeader title="用户管理">
       <el-input v-model="keyword" placeholder="搜索用户名 / 显示名 / 邮箱" clearable class="search" />
-    </div>
+      <el-button @click="load">刷新</el-button>
+      <el-button type="primary" @click="openCreate">新建用户</el-button>
+    </PageHeader>
 
     <el-table v-loading="loading" :data="filtered" stripe>
       <el-table-column prop="username" label="用户名" min-width="130" />
@@ -312,12 +313,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.toolbar {
-  margin-bottom: 16px;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
 .form-hint {
   width: 100%;
   font-size: 12px;

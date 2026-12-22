@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { useRouter } from 'vue-router'
@@ -132,22 +133,12 @@ usePaletteAction({
 
 <template>
   <div class="page">
-    <div class="page__header">
-      <div>
-        <h2>应用</h2>
-        <p class="page__hint">应用是平台上可发布的单位：配置服务与依赖，按服务勾选发布，随时回滚。</p>
-      </div>
-      <div class="page__actions">
-        <!-- 应用按租户展示：集群与命名空间在新建表单里选 -->
-        <el-button type="primary" :disabled="!canWrite" :title="canWrite ? '' : '没有应用写权限'" @click="openCreate">新建应用</el-button>
-      </div>
-    </div>
-
-    <div class="page__filters">
+    <PageHeader title="应用" description="应用是平台上可发布的单位：配置服务与依赖，按服务勾选发布，随时回滚。">
       <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 140px">
         <el-option v-for="(m, k) in statusMeta" :key="k" :label="m.text" :value="k" />
       </el-select>
-    </div>
+      <el-button type="primary" :disabled="!canWrite" :title="canWrite ? '' : '没有应用写权限'" @click="openCreate">新建应用</el-button>
+    </PageHeader>
 
     <el-table
       v-loading="loading"
@@ -212,29 +203,7 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.page__filters {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.page__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-.page__hint {
-  margin: 4px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
 .muted {
   color: var(--el-text-color-secondary);
-}
-.page__actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
 }
 </style>

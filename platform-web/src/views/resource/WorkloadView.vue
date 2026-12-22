@@ -628,7 +628,7 @@ usePaletteAction({
       :context="'镜像更新 · ' + rolloutError.name" />
     <div v-if="ready" class="panel table-panel">
       <div class="field-pair">
-        <div class="kind-filter ">
+        <div class="kind-filter">
           <el-radio-group v-model="kindFilter" >
             <el-radio-button size="small" v-for="k in KINDS" :key="k.value" :value="k.value">{{ k.label }}</el-radio-button>
           </el-radio-group>
@@ -660,7 +660,7 @@ usePaletteAction({
             <el-tag  :effect="tagLabel(row.kind)">{{ kindLabel(row.kind) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="名称" width="320">
+        <el-table-column label="名称" min-width="196">
           <template #default="{ row }">
             <code class="res-name name-link" @click="goDetail(row.name)">{{ row.name }}</code>
             <AppOwnerLink v-if="appIdOf(row.labels)" :app-id="appIdOf(row.labels)" :cluster-id="state.clusterId" :tenant-id="state.tenantId" />
@@ -692,7 +692,7 @@ usePaletteAction({
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="镜像" min-width="500">
+        <el-table-column label="镜像" min-width="284">
           <template #default="{ row }">
             <div v-for="(c, i) in containerRows(row)" :key="i" class="img-row">
               <span v-if="c.name" class="img-container">{{ c.name }}</span>
@@ -715,7 +715,7 @@ usePaletteAction({
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="120">
+        <el-table-column label="状态" width="138">
           <template #default="{ row }">
             <StatusBadgeTip :label="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).label" :type="workloadStatus(row.kind, row.replicas, row.readyReplicas, row.statusReason).type" :reason="row.statusReason" />
             <AdmissionFailure compact :scope="ctxParams" :message="row.statusReason" :terminating="row.terminatingReplicas" :context="row.name" />
@@ -873,14 +873,8 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.table-panel {
-  padding: 8px;
-}
-.kind-filter {
-  padding: 0.25rem;
-  padding-top: 0;
-  min-width: 300px;
-}
+.kind-filter { min-width: 0; }
+.kind-filter :deep(.el-radio-group) { row-gap: 6px; }
 .row-caret {
   margin-left: 2px;
   vertical-align: -2px;
@@ -926,7 +920,7 @@ usePaletteAction({
   display: flex;
   align-items: center;
   gap: 8px;
-  line-height: 1.9;
+  line-height: 1.6;
 }
 .img-container {
   color: var(--text-3);
@@ -934,6 +928,7 @@ usePaletteAction({
   min-width: 64px;
 }
 .img-edit {
+  flex: none;
   cursor: pointer;
   color: var(--accent);
   font-size: 13px;
@@ -954,6 +949,8 @@ usePaletteAction({
 }
 .img-cell {
   display: inline-block;
+  overflow-wrap: anywhere;
+  font-size: 13px;
 }
 .muted {
   color: var(--text-3);
@@ -968,11 +965,18 @@ usePaletteAction({
 }
 .toolbar-right {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
 }
 .search-input {
   width: 240px;
+  max-width: 100%;
+}
+@media (max-width: 540px) {
+  .toolbar-right { width: 100%; }
+  .toolbar-right .search-input { flex: 1 1 130px; }
 }
 
 /* 镜像补全下拉：左侧完整镜像串（长了省略号截断），右侧来源连接名 */

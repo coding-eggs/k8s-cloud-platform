@@ -840,7 +840,7 @@ function jumpToLogBottom(): void {
 
 <template>
   <div class="page" v-loading="loading">
-    <div class="bar">
+    <div class="bar panel">
       <!-- 回列表：详情拆出来之后必须有它（否则只能靠浏览器后退） -->
       <el-button link type="primary" @click="backToList">← 运行历史</el-button>
       <span class="run-name">{{ runName }}</span>
@@ -1022,6 +1022,8 @@ function jumpToLogBottom(): void {
 }
 .bar {
   display: flex;
+  flex-wrap: wrap;
+  padding: 12px 16px;
   gap: 8px;
   align-items: center;
 }
@@ -1029,6 +1031,7 @@ function jumpToLogBottom(): void {
 .deployment-note { flex-basis: 100%; display: grid; gap: 4px; font-size: 13px; }
 .deployment-note span { white-space: pre-wrap; max-height: 10em; overflow: auto; }
 .run-name {
+  font-size: 16px;
   font-weight: 600;
   word-break: break-all;
 }

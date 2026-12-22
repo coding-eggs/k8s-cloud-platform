@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 镜像仓库页（spec §3.3）：左栏是「仓库」（一个 host 一行），右栏是选中仓库的
  * 连接 / 项目 / 浏览三块。
@@ -363,7 +364,7 @@ onMounted(loadWarehouses)
 
 <template>
   <div class="registry-page">
-    <div class="page-head"><h2>镜像仓库</h2></div>
+    <PageHeader title="镜像仓库" />
 
     <div class="registry-body" v-loading="loading">
       <aside class="wh-list">
@@ -586,13 +587,6 @@ onMounted(loadWarehouses)
 <style scoped>
 .registry-page {
   padding: 16px;
-}
-.page-head {
-  margin-bottom: 12px;
-}
-.page-head h2 {
-  margin: 0;
-  font-size: 18px;
 }
 .registry-body {
   display: flex;

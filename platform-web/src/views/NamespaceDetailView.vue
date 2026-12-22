@@ -424,7 +424,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
           </section>
           <div class="overview-grid">
             <aside class="ov-side">
-              <section class="info-card">
+              <section class="panel info-card">
                 <h3 class="info-title">基本信息</h3>
                 <div class="info-name">{{ ns.name }}</div>
                 <div class="info-rows">
@@ -636,8 +636,7 @@ watch([clusterId, name], () => { ns.value = null; if (ready.value) void refresh(
 @media (max-width: 960px) {
   .overview-grid { grid-template-columns: 1fr; }
 }
-.info-card { padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
-.info-title { margin: 0 0 12px; font-size: 13px; font-weight: 700; letter-spacing: .04em; color: var(--text-2); }
+.info-card { padding: 16px; }
 .info-name { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 16px; font-weight: 600; color: var(--text-1); word-break: break-all; margin-bottom: 14px; }
 .info-rows { display: flex; flex-direction: column; gap: 12px; }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }

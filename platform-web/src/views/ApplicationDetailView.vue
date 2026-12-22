@@ -771,14 +771,16 @@ watch(appId, () => {
   font-size: 13px;
 }
 .app-detail__banner { margin-bottom: 12px; }
-.app-detail__sec { padding: 14px 16px; margin-bottom: 16px; }
+.app-detail__sec { padding: 18px var(--section-inset); margin-bottom: var(--section-gap); }
 .app-detail__sec-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
 }
-.app-detail__sec-head h3 { margin: 0; font-size: 15px; }
+.app-detail__sec-head h3 { margin: 0; font-size: 16px; font-weight: 600; }
 .app-detail__kind { margin-left: 8px; }
 .app-detail__newtag { margin-left: 8px; }
 .app-detail__expose { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }

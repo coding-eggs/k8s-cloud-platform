@@ -2689,13 +2689,13 @@ function copyImage(text: string): void {
 .cc-upgrade-option { display: block; margin: 6px 0; }
 .cc-form-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
 .cc-section-title {
-  margin: 18px 0 10px; padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; color: var(--text-2);
+  margin: 24px 0 16px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--panel-line);
+  font-size: 16px; font-weight: 600; color: var(--text-1);
 }
 .cc-section-title:first-of-type { margin-top: 4px; }
 /* 240px：最长的「NFS 服务地址（必填，安装后不可改）」一行放得下，不再折成两行 */
-.cc-form-label { flex: 0 0 240px; font-size: 13px; color: var(--text-2); padding-top: 6px; }
+.cc-form-label { flex: 0 0 240px; font-size: 14px; color: var(--text-1); padding-top: 6px; }
 .cc-form-control { flex: 1 1 auto; min-width: 300px; }
 .cc-sf-select { max-width: 360px; width: 100%; }
 /* 对象存储表单：三列字段，label 在上、控件在下，宽度统一 */
@@ -2704,7 +2704,13 @@ function copyImage(text: string): void {
 .cc-sf-label { font-size: 12px; color: var(--text-3); }
 .cc-sf-input { width: 140px; }
 .cc-sf-endpoint { max-width: 420px; }
-.cc-form-hint { margin-top: 4px; font-size: 12px; color: var(--text-3); }
+.cc-form-hint { margin-top: 5px; font-size: 13px; line-height: 20px; color: var(--muted); }
+@media (max-width: 760px) {
+  .cc-form-row { flex-direction: column; gap: 6px; }
+  .cc-form-label { flex: none; padding-top: 0; }
+  .cc-form-control { min-width: 0; width: 100%; overflow-wrap: anywhere; }
+  .cc-form-control > :is(.el-input, .el-select, .el-input-number) { max-width: 100%; }
+}
 /* 分组说明：紧贴小节标题、在字段之前 */
 .cc-section-hint { margin: -4px 0 12px; line-height: 1.6; }
 .cc-inline-unit { display: flex; align-items: center; gap: 8px; }

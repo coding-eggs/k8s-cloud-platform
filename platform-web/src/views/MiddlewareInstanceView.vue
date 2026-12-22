@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 中间件实例列表（独立页面）。
  *
@@ -202,16 +203,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-loading="loading">
-    <div class="page-header">
-      <div>
-        <h2 class="ph-title">中间件实例</h2>
-        <p class="ph-desc">已创建的中间件实例：查看详情、修改规格、取连接方式、删除</p>
-      </div>
-      <div class="ph-actions">
-        <el-button @click="refresh">刷新</el-button>
-        <el-button type="primary" @click="router.push('/apps')">去商店创建</el-button>
-      </div>
-    </div>
+    <PageHeader title="中间件实例" description="已创建的中间件实例：查看详情、修改规格、取连接方式、删除">
+      <el-button @click="refresh">刷新</el-button>
+      <el-button type="primary" @click="router.push('/apps')">去商店创建</el-button>
+    </PageHeader>
 
     <div class="mw-filter">
       <span class="mw-filter-label">类型</span>
@@ -293,15 +288,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.ph-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--text-1); }
-.ph-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
-.ph-actions { display: flex; gap: 10px; align-items: center; }
 .mw-filter { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .mw-filter-gap { margin-left: 12px; }
 .mw-filter-label { color: var(--text-3); font-size: 12.5px; }

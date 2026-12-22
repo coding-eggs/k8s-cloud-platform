@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 /**
  * 流水线列表（**租户级** —— 跨集群/命名空间展示，不挂顶栏级联）。
  *
@@ -272,16 +273,15 @@ usePaletteAction({
 
 <template>
   <div class="page">
-    <div class="bar">
+    <PageHeader title="流水线">
       <el-input v-model="keyword" placeholder="按名字筛选" clearable style="width: 220px" />
       <el-checkbox v-if="activitySupported" v-model="onlyActive" class="active-filter">
         只看执行中（{{ active.length }}）
       </el-checkbox>
       <span v-if="activityStale" class="stale" role="status">任务状态刷新失败，显示上次结果</span>
-      <div class="spacer" />
       <el-button @click="load">刷新</el-button>
       <el-button v-if="canManage" type="primary" @click="toEditor()">新建流水线</el-button>
-    </div>
+    </PageHeader>
 
     <el-table
       v-loading="loading"
@@ -378,23 +378,8 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  align-items: center;
-}
 .active-filter { margin-right: 0; }
-.bar .el-button + .el-button { margin-left: 0; }
 .stale { font-size: 12px; color: var(--warning); }
-.spacer {
-  flex: 1;
-}
 .name-cell {
   display: flex;
   align-items: center;

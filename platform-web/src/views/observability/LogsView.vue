@@ -328,7 +328,7 @@ watch(() => [state.tenantId, state.clusterId, state.namespace], () => {
   <div class="logs-page">
     <PageHeader title="日志查询" description="查询应用日志（OTel → ES）；范围取顶栏的租户 / 集群 / 命名空间，另可按工作负载 / 关键词 / 时间过滤" />
 
-    <div class="logs-toolbar">
+    <div class="panel logs-toolbar">
       <div class="logs-toolbar-main">
         <div class="logs-field">
           <span class="logs-label">工作负载</span>
@@ -387,7 +387,7 @@ watch(() => [state.tenantId, state.clusterId, state.namespace], () => {
 
     <el-alert v-if="error" :title="error" type="warning" :closable="false" show-icon class="logs-alert" />
 
-    <div class="logs-result">
+    <div class="panel logs-result">
       <div class="logs-result-head">
         <div class="logs-result-title">
           查询结果
@@ -530,18 +530,17 @@ watch(() => [state.tenantId, state.clusterId, state.namespace], () => {
 </template>
 
 <style scoped>
-.logs-page { display: flex; flex-direction: column; gap: 14px; }
+.logs-page { display: flex; flex-direction: column; gap: var(--section-gap); }
+.logs-page > .page-header { margin-bottom: 0; }
 
 /* ---------- 工具栏 ---------- */
 .logs-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
-  padding: 14px 16px;
-  border: 1px solid var(--border); border-radius: 10px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%);
+  padding: 16px var(--section-inset);
 }
 .logs-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .logs-field { display: flex; align-items: center; gap: 8px; }
-.logs-label { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.logs-label { font-size: 13px; font-weight: 500; color: var(--text-1); white-space: nowrap; }
 .logs-toolbar-hint { flex-basis: 100%; }
 .logs-hint-inline {
   display: inline-flex; align-items: center; gap: 4px;
@@ -553,10 +552,10 @@ watch(() => [state.tenantId, state.clusterId, state.namespace], () => {
 .logs-tip p:last-child { margin-bottom: 0; }
 
 /* ---------- 结果 ---------- */
-.logs-result { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.logs-result { overflow: hidden; }
 .logs-result-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 14px; background: var(--bg);
+  padding: 14px var(--section-inset); border-bottom: 1px solid var(--panel-line); flex-wrap: wrap;
 }
 .logs-result-title { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .logs-result-count {

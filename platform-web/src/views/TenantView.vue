@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -171,14 +172,14 @@ usePaletteAction({
 
 <template>
   <div>
-    <div class="toolbar">
-      <el-button type="primary" @click="openCreate">创建租户</el-button>
-      <el-button @click="load">刷新</el-button>
-      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 120px; margin-left: 12px">
+    <PageHeader title="租户管理">
+      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 120px">
         <el-option label="启用" value="1" />
         <el-option label="停用" value="0" />
       </el-select>
-    </div>
+      <el-button @click="load">刷新</el-button>
+      <el-button type="primary" @click="openCreate">创建租户</el-button>
+    </PageHeader>
 
     <el-table v-loading="loading" :data="shown" stripe>
       <el-table-column prop="name"  label="租户名称" min-width="140" >
@@ -288,9 +289,6 @@ usePaletteAction({
 </template>
 
 <style scoped>
-.toolbar {
-  margin-bottom: 16px;
-}
 .tenant-drawer-header {
   display: flex;
   flex: 1;
