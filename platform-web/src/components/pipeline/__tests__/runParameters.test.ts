@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
   buildParameters, deploymentActive, imageRepo, javaOptions, parameterError, previewPins, previousParameters, runSummary,
-  defaultDeployment, deploymentPlan, deploymentRows, selectAllServices,
+  defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices,
 } from '../runParameters.ts'
 
 const git = { id: 'git', type: 'git', config: { revision: 'main', repo: 'https://git.example.com/project' } }
@@ -147,6 +147,18 @@ test('屏蔽上游后隐藏所有下游镜像对应的服务，原本不匹配�
   const restored = deploymentRows(services, [image, worker], connections)
   assert.equal(restored.length, 4)
   assert.deepEqual(selectAllServices(restored, new Map()), plan.targets)
+})
+
+test('全部屏蔽后保留部署应用，恢复镜像不自动勾选之前的服务', () => {
+  const draft = { appId: 'app', targets: [
+    { serviceKey: 'api', nodeId: image.id }, { serviceKey: 'job', nodeId: '' },
+  ] }
+  const paused = deploymentAfterMask(draft, [])
+  assert.deepEqual(paused, { appId: 'app', targets: [] })
+  assert.equal(buildParameters([git, java], { autoDeploy: paused }).autoDeploy, undefined)
+  const restored = deploymentAfterMask(paused, [image])
+  assert.deepEqual(restored, { appId: 'app', targets: [] })
+  assert.equal(buildParameters(nodes, { autoDeploy: restored }).autoDeploy, undefined)
 })
 
 test('同仓库还有运行节点时保留服务，全选和镜像 Tag 仅使用运行中的节点', () => {

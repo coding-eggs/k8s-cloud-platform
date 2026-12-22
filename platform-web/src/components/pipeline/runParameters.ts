@@ -57,6 +57,13 @@ export function defaultDeployment(images: PipelineCanvasNode[], appId?: string):
   return { appId: app, targets: Array.from(defaults, ([serviceKey, nodeId]) => ({ serviceKey, nodeId })) }
 }
 
+/** 只取消被屏蔽服务的勾选。仍有镜像时，待选来源由服务列表按仓库匹配。 */
+export function deploymentAfterMask(draft: PipelineDeployTarget, images: PipelineCanvasNode[]): PipelineDeployTarget {
+  const ids = new Set(images.map(n => n.id))
+  const targets = draft.targets.filter(t => ids.size > 0 && (!t.nodeId || ids.has(t.nodeId)))
+  return targets.length === draft.targets.length ? draft : { ...draft, targets }
+}
+
 /** 只隐藏所有镜像来源都被屏蔽的服务。原本就没有匹配节点的服务保留不可选原因。 */
 export function deploymentRows(
   services: AppServiceRow[], images: PipelineCanvasNode[], connections: PipelineConnection[],

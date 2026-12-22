@@ -32,7 +32,7 @@ import PipelineDeployTarget from './PipelineDeployTarget.vue'
 import PipelineRevisionSelect from './PipelineRevisionSelect.vue'
 import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
-import { buildParameters, defaultDeployment, emptyParameters, imageTagHint, javaOptions, parameterError, previousParameters, runSummary } from './runParameters'
+import { buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagHint, javaOptions, parameterError, previousParameters, runSummary } from './runParameters'
 import { useRunPreview } from './useRunPreview'
 
 const props = defineProps<{
@@ -58,7 +58,7 @@ function setTestPolicy(id: string, value: string | number | boolean) {
   else delete draft.value.skipTests[id]
 }
 
-const deploy = ref<DeployTarget>()
+const deployDraft = ref<DeployTarget>()
 // 独立于目标选择器，切换服务、勾选节点或复用历史参数时保留用户刚输入的内容。
 const deployNote = ref('')
 const connections = ref<PipelineConnection[]>([])
@@ -200,6 +200,8 @@ const masked = computed(() => (props.nodes ?? []).filter((n) => !selected.value.
 const active = computed<PipelineCanvasNode[]>(() => (props.nodes ?? []).filter(n => selected.value.has(n.id))
   .map(n => n.config ? n : { ...n, config: {} }))
 const images = computed(() => active.value.filter(n => n.type === 'image'))
+// 屏蔽全部镜像只暂停本次部署，保留弹窗内的开关和目标应用。
+const deploy = computed(() => images.value.length ? deployDraft.value : undefined)
 const builds = computed(() => active.value
   .filter(node => node.type === 'image' || node.type === 'java')
   .map(node => ({
@@ -222,16 +224,16 @@ function canDiff(s: PipelineSourceRef): boolean {
 
 function enableDeploy(on: boolean) {
   validTarget.value = false
-  deploy.value = on ? defaultDeployment(images.value) : undefined
+  deployDraft.value = on ? defaultDeployment(images.value) : undefined
 }
 
 watch(images, nodes => {
-  if (!deploy.value) return
-  if (!nodes.length) return enableDeploy(false)
-  const targets = deploy.value.targets.filter(t => !t.nodeId || nodes.some(n => n.id === t.nodeId))
-  if (targets.length !== deploy.value.targets.length) {
-    deploy.value = { ...deploy.value, targets }
-    ElMessage.info('已移除被屏蔽镜像节点对应的部署服务')
+  if (!deployDraft.value) return
+  if (!nodes.length) validTarget.value = false
+  const next = deploymentAfterMask(deployDraft.value, nodes)
+  if (next !== deployDraft.value) {
+    deployDraft.value = next
+    if (nodes.length) ElMessage.info('已移除被屏蔽镜像节点对应的部署服务')
   }
 })
 
@@ -257,7 +259,7 @@ async function reuseLast() {
     if (!props.modelValue) return
     const previous = previousParameters(active.value, run)
     draft.value = previous.draft
-    deploy.value = canDeploy.value ? previous.autoDeploy : undefined
+    if (images.value.length) deployDraft.value = canDeploy.value ? previous.autoDeploy : undefined
     // 即使两次参数完全相同，也要获取新提交。引用变化时由 useRunPreview 自动刷新。
     if (gitNodes.value.length) {
       await nextTick()
@@ -412,7 +414,8 @@ async function confirm() {
                      @update:model-value="(on: boolean) => enableDeploy(on)" />
           <span v-if="!deploy" class="src-note">关闭时只构建，不发布</span>
         </div>
-        <PipelineDeployTarget v-if="deploy" v-model="deploy" class="deployment" :nodes="images" :masked-nodes="masked" :connections="connections"
+        <PipelineDeployTarget v-if="deploy" :model-value="deploy" @update:model-value="deployDraft = $event"
+                              class="deployment" :nodes="images" :masked-nodes="masked" :connections="connections"
                               :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
                               @valid="validTarget = $event" />
         <label v-if="deploy" class="build-field deployment-note">
@@ -423,6 +426,7 @@ async function confirm() {
         </label>
       </div>
 
+      <div v-else-if="deployDraft && canDeploy" class="hint">镜像节点已全部屏蔽，本次不会部署。恢复镜像节点后，请重新勾选要部署的服务。</div>
       <div class="hint">点击节点可屏蔽它和全部下游，再点恢复它和上游。屏蔽镜像节点会隐藏对应的 Tag 和部署服务，并取消相关勾选。</div>
       <div class="graph">
         <VueFlow
