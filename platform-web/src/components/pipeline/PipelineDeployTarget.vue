@@ -6,7 +6,7 @@ import type {
   ApplicationView, AppOverview, PipelineCanvasNode, PipelineConnection,
   PipelineDeployTarget, PipelineServiceTarget,
 } from '@/types'
-import { defaultDeployment, deploymentRows, imageRepo, imageTagHint, selectAllServices } from './runParameters'
+import { defaultDeployment, deploymentRows, imageRepo, imageTagPreview, selectAllServices } from './runParameters'
 
 const props = defineProps<{
   nodes: PipelineCanvasNode[]
@@ -16,7 +16,7 @@ const props = defineProps<{
   namespace?: string
   connections: PipelineConnection[]
   modelValue: PipelineDeployTarget
-  imageTag?: string
+  sharedTag?: ReturnType<typeof imageTagPreview>
   editing?: boolean
 }>()
 const emit = defineEmits<{
@@ -52,10 +52,9 @@ function chooseApp(appId: string) {
 type Row = ReturnType<typeof deploymentRows>[number]
 function tagPreview(row: Row) {
   if (row.reason) return ''
-  if (props.imageTag) return ':' + props.imageTag
   const source = row.candidates.find(node => node.id === (selected.value.get(row.serviceKey) || row.singleSource))
-  if (!source) return ''
-  return (source.config.tagSource === 'fixed' ? ':' : ' · ') + imageTagHint(source)
+  const tag = props.sharedTag ?? (source && imageTagPreview(source))
+  return tag ? (tag.fixed ? ':' : ' · ') + tag.label : ''
 }
 
 function chooseService(row: Row, checked: boolean, nodeId?: string) {

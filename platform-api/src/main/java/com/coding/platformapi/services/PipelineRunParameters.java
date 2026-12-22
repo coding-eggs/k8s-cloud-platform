@@ -21,9 +21,11 @@ public record PipelineRunParameters(Map<String, String> revisionOverrides,
                                     Map<String, String> mavenProfiles,
                                     Map<String, Boolean> skipTests,
                                     Map<String, String> imageTags,
+                                    Map<String, String> imageTagSources,
                                     PipelineAutoDeployService.Target autoDeploy) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Pattern TAG = Pattern.compile("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}");
+    private static final Set<String> DYNAMIC_TAG_SOURCES = Set.of("time", "git-sha", "run-id");
 
     /** 预览与运行从相同的已保存定义开始，各自只修改内存中的副本。 */
     String apply(String canvas, Set<String> masked, boolean preview) {
@@ -65,6 +67,20 @@ public record PipelineRunParameters(Map<String, String> revisionOverrides,
                     throw invalid("跳过测试需要布尔值，且自定义命令必须引用 ${SKIP_TESTS}：" + id);
                 }
                 config.put("skipTests", skip.toString());
+            });
+        }
+        // 动态 Tag 由镜像节点按本次渲染时间、实际提交或运行名生成，不在 API 侧提前求值。
+        if (imageTagSources != null) {
+            imageTagSources.forEach((id, source) -> {
+                ObjectNode config = config(nodes, id, "image");
+                if (source == null || !DYNAMIC_TAG_SOURCES.contains(source)) {
+                    throw invalid("无效的镜像 Tag 来源：" + id);
+                }
+                if (imageTags != null && imageTags.containsKey(id)) {
+                    throw invalid("镜像节点不能同时指定固定 Tag 和动态来源：" + id);
+                }
+                config.put("tagSource", source);
+                config.remove("fixedTag");
             });
         }
         if (imageTags != null) {

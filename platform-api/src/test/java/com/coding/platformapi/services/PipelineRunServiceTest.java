@@ -12,11 +12,15 @@ import com.coding.data.models.system.PlatformPipelineRunLog;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.models.PipelineRunContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -224,7 +228,7 @@ class PipelineRunServiceTest {
     void previewRunAndHistoryShareTheSelectedSourceWithoutMutatingTheDefinition() {
         var pipeline = pipeline(PARAMETER_CANVAS);
         var params = new PipelineRunParameters(Map.of("src", "feature/login", "lib", ""),
-                Map.of("build", "test,fast"), Map.of("build", false), Map.of("image", "v2.0-rc1"), null);
+                Map.of("build", "test,fast"), Map.of("build", false), Map.of("image", "v2.0-rc1"), null, null);
         var preview = ArgumentCaptor.forClass(String.class);
         svc.preview("p1", pipeline.getCanvasJson(), List.of("other"), true, params);
         verify(sourcePreview).preview(eq("p1"), preview.capture(), any(), eq(true));
@@ -253,23 +257,73 @@ class PipelineRunServiceTest {
         verify(deployment, never()).prepare(any(), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"time", "git-sha", "run-id"})
+    void dynamicImageTagSourcesOnlyChangeThisRunsActiveImages(String source) {
+        String definition = """
+                {"nodes":[
+                  {"id":"web","type":"image","config":{"tagSource":"fixed","fixedTag":"old"}},
+                  {"id":"api","type":"image","config":{"imageName":"example/api"}},
+                  {"id":"skip","type":"image","config":{"tagSource":"fixed","fixedTag":"keep"}}],
+                 "edges":[]}
+                """;
+        var pipeline = pipeline(definition);
+        var json = JsonMapper.builder().build();
+        var sources = Map.of("web", source, "api", source);
+        var params = json.convertValue(Map.of("imageTagSources", sources), PipelineRunParameters.class);
+        assertThat(params.imageTagSources()).isEqualTo(sources);
+        assertThat(json.readTree(params.apply(definition, Set.of("skip"), true))).isEqualTo(json.readTree(definition));
+        svc.run(pipeline, "alice", ctx, List.of("skip"), Map.of(), params);
+        var row = ArgumentCaptor.forClass(PlatformPipelineRun.class);
+        var sent = ArgumentCaptor.forClass(String.class);
+        verify(runMapper).insert(row.capture());
+        verify(k8s).createRun(eq("c1"), eq("t1"), eq("ns1"), anyString(), sent.capture(), any(), anyString(), eq(false));
+        var nodes = json.readTree(sent.getValue()).path("nodes");
+        assertThat(nodes.size()).isEqualTo(2);
+        for (var node : nodes) {
+            assertThat(node.path("config").path("tagSource").asString()).isEqualTo(source);
+            assertThat(node.path("config").has("fixedTag")).isFalse();
+        }
+        assertThat(row.getValue().getCanvasJson()).contains("keep", "example/api").doesNotContain("old");
+        String retry = PipelineRunParameters.forRetry(row.getValue().getParametersJson());
+        assertThat(json.readValue(retry, PipelineRunParameters.class).imageTagSources()).isEqualTo(sources);
+        assertThat(pipeline.getCanvasJson()).isEqualTo(definition);
+    }
+
+    @Test
+    void rejectUnknownConflictingOrMaskedTagSources() {
+        String canvas = """
+                {"nodes":[{"id":"img","type":"image"},{"id":"git","type":"git"}],"edges":[]}
+                """;
+        for (var sources : List.of(Map.of("img", "fixed"), Map.of("img", "unknown"),
+                Map.of("git", "time"), Map.of("missing", "time"))) {
+            var params = new PipelineRunParameters(null, null, null, null, sources, null);
+            assertThatThrownBy(() -> params.apply(canvas, Set.of(), false)).isInstanceOf(CloudPlatformException.class);
+        }
+        var sources = Map.of("img", "time");
+        var conflict = new PipelineRunParameters(null, null, null, Map.of("img", "v1"), sources, null);
+        assertThatThrownBy(() -> conflict.apply(canvas, Set.of(), false)).hasMessageContaining("同时指定");
+        var masked = new PipelineRunParameters(null, null, null, null, sources, null);
+        assertThatThrownBy(() -> masked.apply(canvas, Set.of("img"), false)).hasMessageContaining("已屏蔽");
+    }
+
     @Test
     void invalidOverridesAndHiddenOrMaskedControlsAreRejected() {
         var p = pipeline(PARAMETER_CANVAS);
         for (var params : List.of(
-                new PipelineRunParameters(Map.of("src", "bad..branch"), null, null, null, null),
-                new PipelineRunParameters(Map.of("src", "$(tasks.foo)"), null, null, null, null),
-                new PipelineRunParameters(Map.of("other", "main"), null, null, null, null),
-                new PipelineRunParameters(null, Map.of("other", "qa"), null, null, null),
-                new PipelineRunParameters(null, Map.of("build", "dev -X"), null, null, null),
-                new PipelineRunParameters(null, Map.of("build", "qa"), Map.of("other", false), null, null),
-                new PipelineRunParameters(null, Map.of("build", "qa"), null, Map.of("image", "tag/invalid"), null),
-                new PipelineRunParameters(null, null, null, null, null))) {
+                new PipelineRunParameters(Map.of("src", "bad..branch"), null, null, null, null, null),
+                new PipelineRunParameters(Map.of("src", "$(tasks.foo)"), null, null, null, null, null),
+                new PipelineRunParameters(Map.of("other", "main"), null, null, null, null, null),
+                new PipelineRunParameters(null, Map.of("other", "qa"), null, null, null, null),
+                new PipelineRunParameters(null, Map.of("build", "dev -X"), null, null, null, null),
+                new PipelineRunParameters(null, Map.of("build", "qa"), Map.of("other", false), null, null, null),
+                new PipelineRunParameters(null, Map.of("build", "qa"), null, Map.of("image", "tag/invalid"), null, null),
+                new PipelineRunParameters(null, null, null, null, null, null))) {
             assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of(), Map.of(), params))
                     .isInstanceOf(CloudPlatformException.class);
         }
         var target = new PipelineAutoDeployService.Target("image", "app", "api");
-        var maskedDeploy = new PipelineRunParameters(null, null, null, null, target);
+        var maskedDeploy = new PipelineRunParameters(null, null, null, null, null, target);
         assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of("build"), Map.of(), maskedDeploy))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("已屏蔽");
         verify(runMapper, never()).insert(any());
@@ -280,7 +334,7 @@ class PipelineRunServiceTest {
     void autoDeployRequiresPinsAndCleansUpOnInsertFailure() {
         var p = pipeline(PARAMETER_CANVAS);
         var target = new PipelineAutoDeployService.Target("image", "app", "api");
-        var params = new PipelineRunParameters(null, Map.of("build", "qa"), null, null, target);
+        var params = new PipelineRunParameters(null, Map.of("build", "qa"), null, null, null, target);
         when(sourcePreview.gitNodes(anyString())).thenReturn(List.of(
                 new SourcePreviewService.GitNode("src", "https://git.example.org/app.git", "main", "")));
         assertThatThrownBy(() -> svc.run(p, "alice", ctx, List.of("lib"), Map.of(), params))

@@ -23,7 +23,7 @@ import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import type {
   PipelineCanvasEdge, PipelineCanvasNode, PipelineConnection, PipelineDeployTarget as DeployTarget,
-  PipelineRunParameters, PipelineSourceRef,
+  PipelineSourceRef,
 } from '@/types'
 import { usePipelineNodeTypes } from '@/composables/usePipelineNodeTypes'
 import PipelineNodeVue from './PipelineNodeVue.vue'
@@ -32,7 +32,7 @@ import PipelineRevisionSelect from './PipelineRevisionSelect.vue'
 import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
 import {
-  buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagError, imageTagHint,
+  buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagError, imageTagLabels, imageTagPreview,
   javaOptions, previousParameters, profileError, runSummary,
 } from './runParameters'
 import { useRunPreview } from './useRunPreview'
@@ -167,7 +167,7 @@ function nodeCaption(node: PipelineCanvasNode) {
     const sha = pinnedShas.value[node.id]?.slice(0, 7)
     return [branch || '默认分支', sha].filter(Boolean).join(' · ')
   }
-  if (node.type === 'image') return '构建并推送 · ' + (draft.value.imageTag.trim() || imageTagHint(node))
+  if (node.type === 'image') return '构建并推送 · ' + (sharedTag.value ?? imageTagPreview(node)).label
   return labelOf(node.type)
 }
 
@@ -231,12 +231,8 @@ const active = computed<PipelineCanvasNode[]>(() => (props.nodes ?? []).filter(n
   .map(n => n.config ? n : { ...n, config: {} }))
 const images = computed(() => active.value.filter(n => n.type === 'image'))
 const hasImageNodes = computed(() => props.nodes.some(n => n.type === 'image'))
-const tagError = computed(() => images.value.length ? imageTagError(draft.value.imageTag) : '')
-const tagHint = computed(() => {
-  const hints = new Set(images.value.map(imageTagHint))
-  const [hint] = hints
-  return hints.size === 1 ? '留空使用' + hint : '留空沿用各节点配置'
-})
+const customTag = computed(() => draft.value.imageTagMode === 'fixed')
+const tagError = computed(() => images.value.length && customTag.value ? imageTagError(draft.value.imageTag) : '')
 // 屏蔽全部镜像只暂停本次部署，保留弹窗内的开关和目标应用。
 const deploy = computed(() => images.value.length ? deployDraft.value : undefined)
 const javaExpanded = ref(false)
@@ -257,6 +253,29 @@ const parameters = computed(() => buildParameters(active.value, {
 const {
   gitNodes, sources, pinnedShas, previewLoading, diffLoading, previewError, loadPreview, patchLoader,
 } = useRunPreview(props, active, masked, parameters)
+const sharedTag = computed(() => {
+  const image = images.value[0]
+  if (!image || draft.value.imageTagMode === 'inherit') return
+  if (tagError.value) return { fixed: false, label: '待填写有效 Tag' }
+  return imageTagPreview(image, parameters.value)
+})
+const tagHint = computed(() => {
+  const count = images.value.length
+  if (!count) return '所有镜像节点已屏蔽，恢复后可设置'
+  switch (draft.value.imageTagMode) {
+    case 'time': return `${count} 个镜像共用本次运行的时间戳（yyyyMMddHHmmss）`
+    case 'run-id': return `${count} 个镜像共用本次 PipelineRun 的名称`
+    case 'git-sha':
+      if (!gitNodes.value.length) return '未选择 Git 节点，无法读取提交时使用 manual'
+      if (gitNodes.value.length > 1) return '多个仓库共用工作区，使用构建时工作区记录的短 SHA'
+      return `${count} 个镜像共用本次 Git 提交的短 SHA`
+    case 'fixed': return ''
+    default: {
+      const labels = new Set(images.value.map(node => imageTagPreview(node).label))
+      return labels.size === 1 ? `本次 ${count} 个镜像使用 ${[...labels][0]}` : `本次 ${count} 个镜像分别沿用各自的配置`
+    }
+  }
+})
 const sourceRows = computed(() => gitNodes.value.map(node => ({
   node,
   source: sources.value.find(s => s.nodeId === node.id),
@@ -401,17 +420,18 @@ async function confirm() {
               <div v-if="source.warning" class="src-warn">{{ source.warning }}</div>
             </div>
           </template>
-          <label v-if="hasImageNodes" class="tag-field" :class="{ 'has-error': tagError }">
+          <div v-if="hasImageNodes" class="tag-field" :class="{ 'has-error': tagError }">
             <span class="field-title">共用镜像 Tag</span>
-            <el-input v-model="draft.imageTag" clearable maxlength="128" :prefix-icon="PriceTag"
-                      :disabled="!images.length" aria-label="共用镜像 Tag" :aria-invalid="!!tagError"
-                      :aria-describedby="flowId + '-tag'" placeholder="选填，如 v1.8.2" />
-            <span :id="flowId + '-tag'">
-              <span v-if="tagError" role="alert" class="src-bad">{{ tagError }}</span>
-              <template v-else-if="images.length">本次 {{ images.length }} 个镜像共用，{{ tagHint }}</template>
-              <template v-else>所有镜像节点已屏蔽，恢复后可填写</template>
-            </span>
-          </label>
+            <el-select v-model="draft.imageTagMode" :disabled="!images.length" aria-label="共用镜像 Tag">
+              <template #prefix><el-icon><PriceTag /></el-icon></template>
+              <el-option v-for="(label, mode) in imageTagLabels" :key="mode" :value="mode" :label="label" />
+            </el-select>
+            <el-input v-if="customTag && images.length" v-model="draft.imageTag" clearable maxlength="128"
+                      aria-label="固定镜像 Tag" :aria-invalid="!!tagError" :aria-describedby="tagError ? flowId + '-tag' : undefined"
+                      :placeholder="'为 ' + images.length + ' 个镜像填写 Tag，如 v1.8.2'" />
+            <span v-if="tagError" :id="flowId + '-tag'" role="alert" class="src-bad">{{ tagError }}</span>
+            <span v-else-if="tagHint">{{ tagHint }}</span>
+          </div>
           <div v-if="previewError" class="src-details src-bad">源码预览不可用，{{ previewError }}</div>
         </div>
 
@@ -496,7 +516,7 @@ async function confirm() {
         <template v-if="deploy">
           <PipelineDeployTarget :model-value="deploy" @update:model-value="deployDraft = $event"
                                 :nodes="images" :masked-nodes="masked" :connections="connections"
-                                :image-tag="draft.imageTag.trim()" :tenant-id="tenantId" :cluster-id="clusterId"
+                                :shared-tag="sharedTag" :tenant-id="tenantId" :cluster-id="clusterId"
                                 :namespace="namespace" @valid="validTarget = $event" />
           <label class="deployment-note">
             <span title="发布记录会自动包含本次可核实的 Git 提交说明">发布说明</span>
@@ -592,6 +612,7 @@ async function confirm() {
 .repo-field, .revision-field, .tag-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .repo-field { grid-column: 1; }
 .tag-field { grid-column: -2; grid-row: 1; }
+.tag-field .el-input { --el-component-size: 32px; }
 .source-grid h3, .field-title { color: var(--text-1); font-size: 14px; font-weight: 600; }
 .source-grid :deep(.el-select__wrapper), .deployment :deep(.app-picker .el-select__wrapper) { min-height: var(--el-component-size); }
 .repo-name { height: 38px; font-size: 16px; font-weight: 600; color: var(--text-1); gap: 10px; }

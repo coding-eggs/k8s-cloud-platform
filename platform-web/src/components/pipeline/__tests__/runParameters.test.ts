@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
-  buildParameters, deploymentActive, imageRepo, imageTagError, javaOptions, profileError, previewPins, previousParameters, runSummary,
+  buildParameters, deploymentActive, imageRepo, imageTagError, imageTagPreview, javaOptions, profileError, previewPins, previousParameters, runSummary,
   defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices,
 } from '../runParameters.ts'
 
@@ -38,7 +38,7 @@ test('空分支表示仓库 HEAD，false 表示执行测试，留空和被屏蔽
   assert.deepEqual(buildParameters(nodes, { revisionOverrides: { git: 'main' }, imageTag: ' ' }), {})
   const params = buildParameters([git, java], {
     revisionOverrides: { git: '', masked: 'develop' }, skipTests: { java: false },
-    imageTag: 'unused', autoDeploy,
+    imageTagMode: 'fixed', imageTag: 'unused', autoDeploy,
   })
   assert.deepEqual(params, { revisionOverrides: { git: '' }, skipTests: { java: false } })
 })
@@ -57,7 +57,7 @@ test('复用上次参数保留分支和发布目标，忽略历史 SHA、已换�
   assert.deepEqual(previous.autoDeploy, { appId: 'app', targets: [{ nodeId: image.id, serviceKey: 'backend' }] })
   assert.deepEqual(previous.draft, {
     revisionOverrides: { git: 'feature/login' }, mavenProfiles: { java: 'ci' }, skipTests: { java: false },
-    imageTag: 'v1',
+    imageTagMode: 'fixed', imageTag: 'v1',
   })
   const changed = previousParameters([
     { ...git, config: { repo: 'other' } },
@@ -76,6 +76,7 @@ test('旧运行可从快照恢复分支和固定 Tag，运行序号等动态 Tag
   })
   assert.deepEqual(draft.revisionOverrides, { git: 'staging' })
   assert.equal(draft.imageTag, 'stable')
+  assert.equal(draft.imageTagMode, 'fixed')
   assert.equal(previousParameters(nodes, { ...lastRun, parametersJson: null }).draft.imageTag, '')
 })
 
@@ -120,17 +121,60 @@ test('画布摘要展示本次运行的值，原始配置保持不变', () => {
 const connections = [{ id: 'reg', name: 'reg', endpoint: 'https://harbor.example', project: 'proj' }]
 const worker = { ...image, id: 'worker', config: { ...image.config, imageName: 'worker' } }
 
-test('共用 Tag 只传给本次构建的镜像，恢复节点后共享同一个值，清空后沿用各自配置', () => {
-  const draft = { imageTag: '  v1.8.2  ' }
+test('固定 Tag 必填，只传给本次构建的镜像，切回继承时忽略手填值', () => {
+  const draft = { imageTagMode: 'fixed' as const, imageTag: '  v1.8.2  ' }
   assert.equal(imageTagError(draft.imageTag), '')
-  assert.equal(imageTagError(' '), '')
+  assert.ok(imageTagError(' '))
   assert.equal(imageTagError('a'.repeat(128)), '')
   assert.deepEqual(buildParameters([git, java], draft), {})
   assert.deepEqual(buildParameters(nodes, draft), { imageTags: { image: 'v1.8.2' } })
   const all = buildParameters([...nodes, worker], draft)
   assert.deepEqual(all, { imageTags: { image: 'v1.8.2', worker: 'v1.8.2' } })
   assert.equal(runSummary(worker, all), 'v1.8.2 · worker')
-  assert.deepEqual(buildParameters([...nodes, worker], { imageTag: '' }), {})
+  assert.deepEqual(buildParameters([...nodes, worker], { ...draft, imageTagMode: 'inherit' }), {})
+})
+
+test('动态 Tag 只覆盖运行中的镜像，画布、部署预览和复用历史保持所选规则', () => {
+  const fixed = { ...image, config: { ...image.config, tagSource: 'fixed', fixedTag: 'old' } }
+  const active = [git, java, fixed, worker]
+  for (const [mode, label] of [['time', '时间戳'], ['git-sha', 'Git 短 SHA'], ['run-id', '本次运行序号']] as const) {
+    const draft = { imageTagMode: mode, imageTag: 'unused' }
+    const params = buildParameters(active, draft)
+    assert.deepEqual(params, { imageTagSources: { image: mode, worker: mode } })
+    assert.deepEqual(buildParameters([git, worker], draft), { imageTagSources: { worker: mode } })
+    assert.deepEqual(buildParameters([git, java], draft), {})
+    assert.deepEqual(imageTagPreview(fixed, params), { fixed: false, label })
+    assert.equal(runSummary(fixed, params), label + ' · backend')
+    const run = { ...lastRun, canvasJson: JSON.stringify({ nodes: active }), parametersJson: JSON.stringify(params) }
+    const restored = previousParameters(active, run)
+    assert.equal(restored.draft.imageTagMode, mode)
+    assert.equal(restored.draft.imageTag, '')
+    assert.deepEqual(buildParameters(active, restored.draft).imageTagSources, params.imageTagSources)
+  }
+  assert.deepEqual(imageTagPreview(fixed), { fixed: true, label: 'old' })
+})
+
+test('上次沿用节点配置时保留继承模式，不把某个节点的固定值设成共用 Tag', () => {
+  const fixed = { ...image, config: { ...image.config, tagSource: 'fixed', fixedTag: 'old' } }
+  const run = { ...lastRun, canvasJson: JSON.stringify({ nodes: [fixed, worker] }), parametersJson: '{}' }
+  const restored = previousParameters([fixed, worker], run)
+  assert.equal(restored.tagNotRestored, false)
+  assert.equal(restored.draft.imageTagMode, 'inherit')
+  assert.deepEqual(buildParameters([fixed, worker], restored.draft), {})
+})
+
+test('动态来源不一致或与同名固定值混用时，复用历史不替用户选择', () => {
+  for (const params of [
+    { imageTagSources: { image: 'time', worker: 'run-id' } },
+    { imageTagSources: { image: 'time' }, imageTags: { worker: 'time' } },
+    { imageTagSources: { image: 'git-sha' } },
+  ]) {
+    const run = { ...lastRun, canvasJson: JSON.stringify({ nodes: [image, worker] }), parametersJson: JSON.stringify(params) }
+    const restored = previousParameters([image, worker], run)
+    assert.equal(restored.tagNotRestored, true)
+    assert.equal(restored.draft.imageTagMode, 'inherit')
+    assert.deepEqual(buildParameters([image, worker], restored.draft), {})
+  }
 })
 
 test('复用历史时不把不同或部分镜像的 Tag 套用到所有节点', () => {
@@ -196,7 +240,7 @@ test('同仓库还有运行节点时保留服务，全选和镜像 Tag 仅使用
   const rows = deploymentRows([service('api', 'backend'), service('cron', 'worker')], [alternate], connections, [image, worker])
   assert.deepEqual(rows.map(row => row.serviceKey), ['api'])
   assert.deepEqual(selectAllServices(rows, new Map([['api', image.id]])), [{ serviceKey: 'api', nodeId: alternate.id }])
-  assert.deepEqual(buildParameters([alternate], { imageTag: 'new' }),
+  assert.deepEqual(buildParameters([alternate], { imageTagMode: 'fixed', imageTag: 'new' }),
     { imageTags: { alternate: 'new' } })
 })
 

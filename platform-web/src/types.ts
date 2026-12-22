@@ -3136,12 +3136,16 @@ export interface PipelineDeployTarget {
   note?: string
 }
 
+export type PipelineDynamicTagSource = 'time' | 'git-sha' | 'run-id'
+
 /** 键为画布节点 id。缺省沿用节点配置，显式空 revision 选择仓库默认分支。 */
 export interface PipelineRunParameters {
   revisionOverrides?: Record<string, string>
   mavenProfiles?: Record<string, string>
   skipTests?: Record<string, boolean>
   imageTags?: Record<string, string>
+  /** 同一节点只能指定动态来源或固定值之一。 */
+  imageTagSources?: Record<string, PipelineDynamicTagSource>
   /** 旧版只有单个节点与服务，读取历史时仍需兼容。 */
   autoDeploy?: PipelineDeployTarget | (PipelineServiceTarget & { appId: string; note?: string })
 }

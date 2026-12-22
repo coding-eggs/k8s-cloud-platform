@@ -1,6 +1,6 @@
 import type {
   AppServiceRow, PipelineCanvas, PipelineCanvasNode, PipelineConnection, PipelineDeployTarget, PipelineRun, PipelineRunParameters,
-  PipelineSourceRef,
+  PipelineDynamicTagSource, PipelineSourceRef,
 } from '@/types'
 
 export function javaOptions(node: PipelineCanvasNode) {
@@ -23,13 +23,24 @@ export function imageRepo(node: PipelineCanvasNode, connections: PipelineConnect
   return host ? host + '/' + prefix + repo : ''
 }
 
-export function imageTagHint(node: PipelineCanvasNode) {
-  switch (node.config?.tagSource) {
-    case 'fixed': return node.config.fixedTag || 'latest'
-    case 'time': return '时间戳'
-    case 'run-id': return '本次运行序号'
-    default: return 'Git 短 SHA'
-  }
+export type ImageTagMode = 'inherit' | PipelineDynamicTagSource | 'fixed'
+
+export const imageTagLabels: Record<ImageTagMode, string> = {
+  inherit: '沿用节点配置',
+  time: '时间戳',
+  'git-sha': 'Git 短 SHA',
+  'run-id': '本次运行序号',
+  fixed: '自定义固定值',
+}
+
+/** 节点配置与本次覆盖共用同一套展示规则。动态值在构建时确定。 */
+export function imageTagPreview(node: PipelineCanvasNode, params?: PipelineRunParameters) {
+  const id = node.id
+  const tag = params?.imageTags?.[id]
+  if (tag) return { fixed: true, label: tag }
+  const source = params?.imageTagSources?.[id] ?? node.config?.tagSource
+  if (source === 'fixed') return { fixed: true, label: node.config.fixedTag || 'latest' }
+  return { fixed: false, label: imageTagLabels[source === 'time' || source === 'run-id' ? source : 'git-sha'] }
 }
 
 export function deploymentPlan(value: PipelineRunParameters['autoDeploy']): PipelineDeployTarget | undefined {
@@ -122,7 +133,7 @@ export function runSummary(node: PipelineCanvasNode, params: PipelineRunParamete
     return [revision || '仓库默认分支', config.repo].filter(Boolean).join(' · ')
   }
   if (node.type === 'image') {
-    const tag = params.imageTags?.[id]?.trim() || imageTagHint(node)
+    const tag = imageTagPreview(node, params).label
     return [tag, config.imageName].filter(Boolean).join(' · ')
   }
   if (node.type === 'java') {
@@ -137,7 +148,10 @@ export function runSummary(node: PipelineCanvasNode, params: PipelineRunParamete
 }
 
 /** 运行弹窗只有一个镜像 Tag。提交时再按实际参与构建的节点展开。 */
-type RunDraft = Omit<PipelineRunParameters, 'imageTags'> & { imageTag?: string }
+type RunDraft = Omit<PipelineRunParameters, 'imageTags' | 'imageTagSources'> & {
+  imageTagMode?: ImageTagMode
+  imageTag?: string
+}
 
 export function profileError(node: PipelineCanvasNode, draft: RunDraft) {
   if (node.type === 'java' && javaOptions(node).profile) {
@@ -152,7 +166,8 @@ export function profileError(node: PipelineCanvasNode, draft: RunDraft) {
 
 export function imageTagError(value: string) {
   const tag = value.trim()
-  if (tag && !/^[\w][\w.-]{0,127}$/.test(tag)) {
+  if (!tag) return '请填写固定 Tag，或选择其他生成方式'
+  if (!/^[\w][\w.-]{0,127}$/.test(tag)) {
     return 'Tag 以字母、数字或下划线开头，可含点和短横线，最多 128 个字符'
   }
   return ''
@@ -163,13 +178,15 @@ export function emptyParameters() {
     revisionOverrides: {} as Record<string, string>,
     mavenProfiles: {} as Record<string, string>,
     skipTests: {} as Record<string, boolean>,
+    imageTagMode: 'inherit' as ImageTagMode,
     imageTag: '',
   }
 }
 
-/** 只发送本次参与运行的节点，空白 Profile/Tag 恢复继承，false 和空分支都有独立语义。 */
+/** 只发送本次参与运行的节点。切换到动态来源或沿用配置时不提交之前手填的值。 */
 export function buildParameters(nodes: PipelineCanvasNode[], draft: RunDraft): PipelineRunParameters {
   const params: PipelineRunParameters = {}
+  const mode = draft.imageTagMode ?? 'inherit'
   const tag = draft.imageTag?.trim()
   for (const node of nodes) {
     const id = node.id
@@ -184,7 +201,13 @@ export function buildParameters(nodes: PipelineCanvasNode[], draft: RunDraft): P
       if (options.profile && profile) (params.mavenProfiles ??= {})[id] = profile
       if (options.tests && skip != null) (params.skipTests ??= {})[id] = skip
     }
-    if (node.type === 'image' && tag) (params.imageTags ??= {})[id] = tag
+    if (node.type === 'image' && mode !== 'inherit') {
+      if (mode === 'fixed') {
+        if (tag) (params.imageTags ??= {})[id] = tag
+      } else {
+        (params.imageTagSources ??= {})[id] = mode
+      }
+    }
   }
   const deploy = activeDeployment(draft.autoDeploy, new Set(nodes.filter(n => n.type === 'image').map(n => n.id)))
   if (deploy) params.autoDeploy = deploy
@@ -211,6 +234,7 @@ export function previousParameters(nodes: PipelineCanvasNode[], run: PipelineRun
   const draft = emptyParameters()
   const imageIds = new Set<string>()
   const tags = new Set<string>()
+  const modes = new Set<ImageTagMode>()
   for (const node of nodes) {
     const id = node.id
     const old = canvas.nodes?.find(n => n.id === id && n.type === node.type)
@@ -228,15 +252,23 @@ export function previousParameters(nodes: PipelineCanvasNode[], run: PipelineRun
     }
     if (node.type === 'image' && old.config?.imageName && old.config.imageName === node.config.imageName
         && old.config.registryConnectionId === node.config.registryConnectionId) {
-      const tag = last.imageTags?.[id]?.trim() || (old.config.tagSource === 'fixed' ? imageTagHint(old) : '')
-      tags.add(tag)
+      const source = last.imageTagSources?.[id]
+      // 有参数快照时，未覆盖就表示沿用各节点配置。只有缺少快照的历史运行才从画布恢复固定值。
+      const legacyFixed = !run.parametersJson && old.config.tagSource === 'fixed'
+      const tag = last.imageTags?.[id]?.trim() || (legacyFixed ? old.config.fixedTag || 'latest' : '')
+      modes.add(source ?? (tag ? 'fixed' : 'inherit'))
+      if (!source && tag) tags.add(tag)
       imageIds.add(id)
     }
   }
   // 旧运行可逐个指定 Tag。仅在所有当前镜像均匹配且取值一致时复用，避免覆盖新仓库的配置。
-  const [tag] = tags
-  const tagNotRestored = tags.size > 1 || (Boolean(tag) && imageIds.size !== nodes.filter(n => n.type === 'image').length)
-  if (tag && !tagNotRestored) draft.imageTag = tag
+  const [mode = 'inherit'] = modes
+  const tagNotRestored = modes.size > 1 || tags.size > 1 ||
+    (mode !== 'inherit' && imageIds.size !== nodes.filter(n => n.type === 'image').length)
+  if (!tagNotRestored) {
+    draft.imageTagMode = mode
+    draft.imageTag = [...tags][0] ?? ''
+  }
   // 历史补充说明属于当次发布，复用时仅恢复应用与目标服务。
   const previous = activeDeployment(last.autoDeploy, imageIds)
   const autoDeploy = previous && { appId: previous.appId, targets: previous.targets }
