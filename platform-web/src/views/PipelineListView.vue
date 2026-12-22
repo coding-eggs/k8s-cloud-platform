@@ -350,14 +350,18 @@ usePaletteAction({
       </el-table-column>
       <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="toEditor(row)">编辑</el-button>
-          <el-button link type="primary" @click="toRuns(row)">运行历史</el-button>
-          <el-tooltip v-if="canRun" :content="runIssue(row) || '运行'" placement="top">
-            <span><el-button link type="primary" aria-label="运行" :disabled="!!runIssue(row)" @click="openRun(row)">
-              <el-icon :size="18"><VideoPlay /></el-icon>
-            </el-button></span>
-          </el-tooltip>
-          <el-button v-if="canManage" link type="danger" @click="remove(row)">删除</el-button>
+          <div class="row-ops">
+            <el-button link type="primary" @click="toEditor(row)">编辑</el-button>
+            <el-button link type="primary" @click="toRuns(row)">运行历史</el-button>
+            <el-tooltip v-if="canRun" :content="runIssue(row) || '运行'" placement="top">
+              <span class="run-action">
+                <el-button link type="primary" aria-label="运行" :disabled="!!runIssue(row)" @click="openRun(row)">
+                  <el-icon :size="18"><VideoPlay /></el-icon>
+                </el-button>
+              </span>
+            </el-tooltip>
+            <el-button v-if="canManage" link type="danger" @click="remove(row)">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -378,6 +382,14 @@ usePaletteAction({
 </template>
 
 <style scoped>
+.row-ops {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+}
+.row-ops .el-button + .el-button { margin-left: 0; }
+.run-action { display: inline-flex; }
 .active-filter { margin-right: 0; }
 .stale { font-size: 12px; color: var(--warning); }
 .name-cell {
