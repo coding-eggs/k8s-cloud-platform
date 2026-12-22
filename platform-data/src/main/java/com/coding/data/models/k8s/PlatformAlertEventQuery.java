@@ -3,7 +3,6 @@ package com.coding.data.models.k8s;
 import lombok.Data;
 
 import java.util.Date;
-import java.util.List;
 
 /**
  * 告警查询条件：筛选 + 游标分页（照 {@code PlatformAuditLogQuery} 的范式）。
@@ -19,11 +18,8 @@ public class PlatformAlertEventQuery {
     /** 必填（端点一定带上下文） */
     private String clusterId;
 
-    /**
-     * 租户侧收窄用。<b>null = 不限（管理员）；空 list = 一条都不返回</b> ——
-     * 后者不能退化成"不过滤"，那会让一个没有任何命名空间分配的租户看到全平台告警。
-     */
-    private List<String> namespaces;
+    /** 服务端从当前视图确定。租户查询仅包含有效分配期间产生的告警，平台视图传 null。 */
+    private String tenantId;
 
     /** firing | resolved */
     private String status;

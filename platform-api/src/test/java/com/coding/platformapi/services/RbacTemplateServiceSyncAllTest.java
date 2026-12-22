@@ -1,5 +1,12 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ClusterRoleDTO;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.k8s.K8sCluster;
+import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.models.TemplateCreateRequest;
+import com.coding.common.models.k8s.dto.PolicyRuleDTO;
 import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
@@ -8,6 +15,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -54,5 +64,61 @@ class RbacTemplateServiceSyncAllTest {
         svc.syncAll();
 
         verify(provisioning, times(0)).syncTemplateToAllEnabledClusters(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void savedTemplateReportsOnlyClustersThatNeedAnotherSync() {
+        var req = new TemplateCreateRequest();
+        req.setName("reader");
+        var rule = new PolicyRuleDTO();
+        rule.setApiGroups(List.of(""));
+        rule.setResources(List.of("pods"));
+        rule.setVerbs(List.of("get"));
+        req.setRules(List.of(rule));
+        when(provisioning.syncTemplateToAllEnabledClusters(any())).thenReturn(List.of("offline"));
+
+        var result = svc.create(req);
+        verify(templateMapper).insert(any());
+        assertThat(result.getSyncFailedClusters()).containsExactly("offline");
+    }
+
+    @Test
+    void failedClusterIsReportedAndDoesNotBlockOtherClustersOrTemplates() {
+        var offline = cluster("offline", 1);
+        var healthy = cluster("healthy", 1);
+        var disabled = cluster("disabled", 0);
+        var clusters = mock(K8sClusterMapper.class);
+        when(clusters.listAll()).thenReturn(List.of(offline, healthy, disabled));
+        var client = mock(K8sClient.class);
+        when(client.get(any(ClusterRoleDTO.class))).thenAnswer(call -> {
+            var dto = call.getArgument(0, ClusterRoleDTO.class);
+            if ("offline".equals(dto.getClusterId())) throw new IllegalStateException("internal error details");
+            return null;
+        });
+        var json = JsonMapper.builder().build();
+        var service = new RbacTemplateService(templateMapper, allocationMapper,
+                new K8sProvisioningService(client, clusters, json), json);
+        var a = template("t-a", "tenant-namespace-admin");
+        var b = template("t-b", "only-read");
+        for (var t : List.of(a, b)) {
+            t.setRules("""
+                    {"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get"]}]}
+                    """);
+        }
+        when(templateMapper.listAll()).thenReturn(List.of(a, b));
+
+        assertThatThrownBy(service::syncAll).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("offline").hasMessageContaining("tenant-namespace-admin")
+                .hasMessageContaining("only-read").hasMessageNotContaining("internal error details");
+        verify(client, times(4)).get(any(ClusterRoleDTO.class));
+        verify(client, times(2)).create(any(ClusterRoleDTO.class));
+    }
+
+    private K8sCluster cluster(String id, int enabled) {
+        var c = new K8sCluster();
+        c.setClusterId(id);
+        c.setClusterName(id);
+        c.setEnabled(enabled);
+        return c;
     }
 }

@@ -22,6 +22,21 @@
     labels, annotations, starts_at, ends_at, received_at
   </sql>
 
+  <!-- 按告警首次发生时间判断归属，旧告警重发或恢复不会重置 starts_at。
+       两端均为 DATETIME。缺少分配时间时无法确认归属，仅在平台视图可见。 -->
+  <sql id="CurrentAlertAllocation">
+    <if test="tenantId != null">
+      and exists (
+        select 1 from platform_tenant_namespace n
+        where n.tenant_id = #{tenantId}
+          and n.cluster_id = platform_alert_event.cluster_id
+          and n.`namespace` = platform_alert_event.`namespace`
+          and n.create_time &lt;= platform_alert_event.starts_at
+          and <include refid="com.coding.data.mapper.auth.PlatformTenantNamespaceMapper.ActiveAllocation" />
+      )
+    </if>
+  </sql>
+
   <!-- 幂等键 uk_alert_episode (cluster_id, fingerprint, starts_at)；命中则只更新可变字段。
        alertname / fingerprint / starts_at 是幂等键的一部分，刻意不在 update 列表里。 -->
   <insert id="upsert" parameterType="com.coding.data.models.k8s.PlatformAlertEvent">
@@ -52,14 +67,7 @@
     from platform_alert_event
     <where>
       <if test="clusterId != null">and cluster_id = #{clusterId,jdbcType=VARCHAR}</if>
-      <!-- 租户侧收窄：null = 不限；空 list = 一条都不给（绝不能退化成"不过滤"） -->
-      <if test="namespaces != null and namespaces.size() > 0">
-        and `namespace` in
-        <foreach collection="namespaces" item="ns" open="(" separator="," close=")">#{ns}</foreach>
-      </if>
-      <if test="namespaces != null and namespaces.size() == 0">
-        and 1 = 0
-      </if>
+      <include refid="CurrentAlertAllocation" />
       <if test="status != null">and `status` = #{status,jdbcType=VARCHAR}</if>
       <if test="severity != null">and severity = #{severity,jdbcType=VARCHAR}</if>
       <if test="namespace != null">and `namespace` = #{namespace,jdbcType=VARCHAR}</if>
@@ -81,7 +89,9 @@
   </delete>
 
   <select id="lockEvent" resultMap="BaseResultMap">
-    select <include refid="Base_Column_List"/> from platform_alert_event where id=#{id} for update
+    select <include refid="Base_Column_List"/> from platform_alert_event where id=#{id}
+    <include refid="CurrentAlertAllocation" />
+    for update
   </select>
 
   <select id="findIdsByAlertname" resultType="java.lang.Long">
@@ -112,6 +122,7 @@
   <select id="countFiringByNamespace" resultMap="NamespaceSeverityCountMap">
     select `namespace`, severity, count(*) cnt from platform_alert_event
     where status = 'firing' and alertname &lt;&gt; 'Watchdog'
+    <include refid="CurrentAlertAllocation" />
     <if test="clusterId != null">and cluster_id = #{clusterId}</if>
     <if test="namespaces != null">
       <choose>

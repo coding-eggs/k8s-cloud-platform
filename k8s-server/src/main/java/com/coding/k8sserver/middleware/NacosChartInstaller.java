@@ -65,11 +65,6 @@ public class NacosChartInstaller {
         }
     }
 
-    /** release 是否存在（Nacos 的 Service 名是 chart 硬编码的，不能拿实例名去查）。 */
-    public boolean exists(String clusterId, String namespace, String release) {
-        return helm.manifest(clients.adminKubeconfig(clusterId), release, namespace).ok();
-    }
-
     public void delete(String clusterId, String namespace, String release) {
         HelmResult r = helm.uninstall(clients.adminKubeconfig(clusterId), release, namespace);
         if (!r.ok() && !r.output().contains("not found")) {

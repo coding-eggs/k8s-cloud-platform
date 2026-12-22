@@ -37,13 +37,15 @@ public class NamespaceStatOperations {
         if (!StringUtils.hasText(namespace)) {
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
+        // 老版本权限模板可能缺少 resourcequotas 的 list 权限，先读配额，避免失败前加载整批 Pod 和工作负载。
+        var quotas = client.resourceQuotas().inNamespace(namespace).list().getItems();
         ClusterObjects objects = new ClusterObjects(
                 client.pods().inNamespace(namespace).list().getItems(),
                 client.apps().deployments().inNamespace(namespace).list().getItems(),
                 client.apps().statefulSets().inNamespace(namespace).list().getItems(),
                 client.apps().daemonSets().inNamespace(namespace).list().getItems(),
                 client.services().inNamespace(namespace).list().getItems(),
-                client.resourceQuotas().inNamespace(namespace).list().getItems(),
+                quotas,
                 client.persistentVolumeClaims().inNamespace(namespace).list().getItems(),
                 List.of(), List.of());
         return ClusterAggregationOperations.namespaceSnapshots(objects, Instant.now().getEpochSecond())

@@ -193,7 +193,7 @@ class PlatformOverviewServiceTest {
         when(apps.countByStatus(eq("B"), any())).thenReturn(List.of(ready));
         when(apps.countByStatus(eq(null), any())).thenReturn(List.of(ready, ready));
 
-        when(alerts.countFiringByNamespace("A", null)).thenReturn(List.of(
+        when(alerts.countFiringByNamespace("A", null, null)).thenReturn(List.of(
                 new PlatformAlertEventMapper.NamespaceSeverityCount("demo", "critical", 3)));
         PlatformOverviewView overview = service.overview();
 
@@ -203,8 +203,8 @@ class PlatformOverviewServiceTest {
             assertThat(scope.clusterId()).isEqualTo("A");
             assertThat(scope.namespace()).isEqualTo("demo");
         });
-        verify(alerts, never()).countFiringByNamespace(eq(null), any());
-        verify(alerts, never()).countFiringByNamespace(eq("B"), any());
+        verify(alerts, never()).countFiringByNamespace(eq(null), any(), any());
+        verify(alerts, never()).countFiringByNamespace(eq("B"), any(), any());
     }
 
     @Test

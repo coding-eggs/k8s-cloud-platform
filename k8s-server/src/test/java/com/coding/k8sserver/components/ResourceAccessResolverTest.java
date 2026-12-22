@@ -6,6 +6,8 @@ import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
+import com.coding.k8sserver.controllers.cluster.NamespaceMembershipCheckController;
+import com.coding.k8sserver.services.CertificateAllocationGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -25,15 +27,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/**
- * 边界解析的三条不变式（2026-10-31 收窄后）：
- * <ol>
- *   <li><b>平台身份优先</b>：token 有 {@code PLATFORM_SCOPE} 就用 admin client，<b>戴不戴租户帽子都一样</b>
- *       —— 否则租户把角色模板改坏会把管理员一起锁在外面；</li>
- *   <li><b>平台路径不查分配表</b>：能不能碰一个 ns 由身份决定，不由那张归属表决定；</li>
- *   <li><b>租户路径一点不能松</b>：没有 {@code PLATFORM_SCOPE} 就必须过分配表三元组。</li>
- * </ol>
- */
+/** 平台视图校验归属。选中租户时按有效分配使用对应 SA。 */
 class ResourceAccessResolverTest {
 
     private final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
@@ -45,7 +39,6 @@ class ResourceAccessResolverTest {
 
     @BeforeEach
     void aRegisteredCluster() {
-        // 平台路径只校验「集群已登记」，不碰分配表
         when(clusters.selectByPrimaryKey(anyString())).thenReturn(new K8sCluster());
     }
 
@@ -110,7 +103,32 @@ class ResourceAccessResolverTest {
         }
     }
 
-    // ---------- ① 平台身份优先 ----------
+    @Test
+    void firstMemberPreflightIsScopedToTheSelectedTenantAndStillChecksSigningKeys() {
+        var checks = mock(CertificateAllocationGuard.class);
+        var controller = new NamespaceMembershipCheckController(resolver, checks);
+        assertThat(AccessBoundaryAware.boundaryOf(controller)).isEqualTo(AccessBoundary.TENANT);
+        try {
+            var context = SecurityContextHolder.getContext();
+            context.setAuthentication(tenantToken("t1"));
+            controller.checkCaMembership("t1");
+            verify(checks).checkMembership("t1");
+            context.setAuthentication(platformToken("t1"));
+            assertThatThrownBy(() -> controller.checkCaMembership("t2")).isInstanceOf(CloudPlatformException.class);
+            context.setAuthentication(tenantToken(null));
+            assertThatThrownBy(() -> controller.checkCaMembership("t2")).isInstanceOf(CloudPlatformException.class);
+            verify(checks, never()).checkMembership("t2");
+
+            context.setAuthentication(platformToken(null));
+            controller.checkCaMembership("t2");
+            verify(checks).checkMembership("t2");
+            context.setAuthentication(tenantToken("t1"));
+            org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(checks).checkMembership("t1");
+            assertThatThrownBy(() -> controller.checkCaMembership("t1")).hasMessage("CA");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
 
     @Test
     void selectedTenantAlwaysUsesItsOwnAllocationAndServiceAccount() {

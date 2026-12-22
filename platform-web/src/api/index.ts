@@ -453,11 +453,7 @@ export const templateApi = {
   update: (payload: { id: string; description?: string; rules: RbacTemplate['rules'] }) =>
     http.post<never, RbacTemplate>('/rbacTemplate/update', payload),
   delete: (id: string) => http.post<never, void>('/rbacTemplate/delete', { id }),
-  /**
-   * 重下发全部模板到所有启用集群（DB 是唯一真相）：保存单个模板时也会同步，
-   * 本动作用于「库里的 rules 被迁移/手工改过」后一次性推平 —— 例如迁移给租户 SA 补了
-   * controllerrevisions 读权限，不重下发的话各集群已有的 tn-tpl-* ClusterRole 还是旧 rules。
-   */
+  /** 重下发全部模板，有失败时由接口提示对应模板和集群。 */
   syncAll: () => http.post<never, number>('/rbacTemplate/sync-all'),
 }
 
@@ -595,8 +591,9 @@ export const pvcApi = {
     http.post<never, K8sPvc>(`/pvcs/${encodeURIComponent(name)}/resize`, { ...ctx, storage }),
 }
 
-/** StorageClass /storageclasses（集群级；无 namespace。设为/取消默认是管理员动作） */
+/** 完整存储类仅平台管理可读，租户表单按目标命名空间查询名称。 */
 export const storageClassApi = {
+  options: (ctx: Ctx3) => http.post<never, string[]>('/storageclasses/options', ctx),
   list: (ctx: Ctx2) => http.post<never, K8sStorageClass[]>('/storageclasses/list', ctx),
   get: (name: string, ctx: Ctx2) => http.get<never, K8sStorageClass>(`/storageclasses/${encodeURIComponent(name)}`, { params: ctx }),
   getYaml: (name: string, ctx: Ctx2) => http.get<never, string>(`/storageclasses/${encodeURIComponent(name)}/yaml`, { params: ctx }),

@@ -1,7 +1,11 @@
 package com.coding.platformapi.services;
 
-import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.components.cache.RedisJsonCache;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sNamespaceStatClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +17,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 命名空间切片的**唯一读写入口**：缓存优先、未命中采样、必要时补采。
@@ -34,43 +40,82 @@ public class NamespaceStatService {
 
     private final RedisJsonCache cache;
     private final K8sNamespaceStatClient client;
+    private final AuthContext auth;
 
-    private static String key(String clusterId, String namespace) {
-        return "ns:" + clusterId + ":" + namespace;
+    private String key(String tenantId, String clusterId, String namespace) {
+        String prefix = tenantId == null ? "ns:" : "ns-" + view(tenantId) + ":";
+        return prefix + clusterId + ":" + namespace;
+    }
+
+    /** 平台代管也是显式传 tenantId，但向集群提交请求的身份与租户 SA 不同。 */
+    private String view(String tenantId) {
+        if (tenantId == null) return "platform";
+        boolean delegated = auth.hatTenantId() == null && auth.isPlatformSide();
+        return (delegated ? "delegate:" : "tenant:") + tenantId;
     }
 
     public NamespaceSnapshotDTO row(String tenantId, String clusterId, String namespace) {
-        return cache.get(key(clusterId, namespace), TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
+        return cache.get(key(tenantId, clusterId, namespace), TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
     }
 
     /** 扩容审批按分配记录采样，不能复用重新分配前同名空间的缓存。 */
     public NamespaceSnapshotDTO rowForAllocation(String allocationId, String tenantId, String clusterId, String namespace) {
-        return cache.get("ns-allocation:" + allocationId, TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
+        return cache.get("ns-allocation:" + view(tenantId) + ":" + allocationId,
+                TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
     }
 
     public List<NamespaceSnapshotDTO> rows(String tenantId, String clusterId, Collection<String> namespaces) {
-        List<String> wanted = namespaces == null ? List.of() : namespaces.stream().sorted().toList();
-        if (wanted.isEmpty()) {
-            return List.of();
+        if (namespaces == null || namespaces.isEmpty()) return List.of();
+        Map<String, String> keys = new TreeMap<>();
+        namespaces.forEach(ns -> keys.put(ns, key(tenantId, clusterId, ns)));
+        return collect(tenantId, clusterId, keys, null);
+    }
+
+    record Batch(List<NamespaceSnapshotDTO> rows, Map<String, String> errors) {}
+
+    /** 只复用同一视图、分配记录及角色模板下读取的快照。批量命中仍只需一次 MGET。 */
+    Batch rowsForAllocations(String tenantId, String clusterId, List<PlatformTenantNamespace> allocations) {
+        String prefix = "ns-overview:" + view(tenantId) + ":" + clusterId + ":";
+        Map<String, String> keys = new TreeMap<>();
+        for (var allocation : allocations) {
+            keys.put(allocation.getNamespace(), prefix + allocation.getId() + ":" + allocation.getRoleTemplateId());
         }
-        Map<String, NamespaceSnapshotDTO> hits = cache.getMany(
-                wanted.stream().map(ns -> key(clusterId, ns)).toList(), TYPE);
-        Map<String, NamespaceSnapshotDTO> byNs = new LinkedHashMap<>();
-        for (String ns : wanted) {
-            NamespaceSnapshotDTO cached = hits.get(key(clusterId, ns));
-            if (cached != null) {
-                byNs.put(ns, cached);
-            }
-        }
-        long newest = byNs.values().stream().mapToLong(NamespaceSnapshotDTO::getSampledAt).max().orElse(0L);
+        Map<String, String> errors = new LinkedHashMap<>();
+        return new Batch(collect(tenantId, clusterId, keys, errors), errors);
+    }
+
+    /** 仅租户概览能显式报告缺数。其他消费者遇到错误继续抛出，避免静默少算。 */
+    private List<NamespaceSnapshotDTO> collect(String tenantId, String clusterId, Map<String, String> keys,
+                                               Map<String, String> errors) {
+        Map<String, NamespaceSnapshotDTO> hits = cache.getMany(keys.values(), TYPE);
+        long newest = hits.values().stream().mapToLong(NamespaceSnapshotDTO::getSampledAt).max().orElse(0L);
         Map<String, NamespaceSnapshotDTO> toWrite = new LinkedHashMap<>();
         List<NamespaceSnapshotDTO> out = new ArrayList<>();
-        for (String ns : wanted) {
-            NamespaceSnapshotDTO s = byNs.get(ns);
-            boolean stale = s != null && newest - s.getSampledAt() > SKEW_TOLERANCE_MILLIS;
-            if (s == null || stale) {
-                s = sample(tenantId, clusterId, ns);   // 未命中 或 过旧 → 本次请求内补齐
-                toWrite.put(key(clusterId, ns), s);
+        String clusterError = null;
+        for (var entry : keys.entrySet()) {
+            String ns = entry.getKey();
+            NamespaceSnapshotDTO s = hits.get(entry.getValue());
+            if (s == null || newest - s.getSampledAt() > SKEW_TOLERANCE_MILLIS) {
+                // 已确认连接故障后不再逐个等待超时，仍保留其他未过期的缓存行。
+                if (clusterError != null) {
+                    errors.put(ns, clusterError);
+                    continue;
+                }
+                try {
+                    s = sample(tenantId, clusterId, ns);
+                } catch (RuntimeException ex) {
+                    if (errors == null) throw ex;
+                    var issue = samplingIssue(ex);
+                    errors.put(ns, issue.reason());
+                    if (issue.clusterWide()) clusterError = issue.reason();
+                    continue;
+                }
+                if (s != null) toWrite.put(entry.getValue(), s);
+            }
+            if (errors != null && (s == null || s.getStat() == null || !ns.equals(s.getStat().getNamespace()))) {
+                errors.put(ns, "未取得有效的命名空间快照");
+                toWrite.remove(entry.getValue());
+                continue;
             }
             out.add(s);
         }
@@ -78,13 +123,34 @@ public class NamespaceStatService {
         return out;
     }
 
-    /**
-     * 按"有没有租户上下文"选 k8s-server 入口：{@code tenantId != null} → 租户边界（{@code GET /namespacestats/{namespace}}）；
-     * {@code tenantId == null} → 平台模式（{@code POST /namespacestats/platform/get}，PLATFORM + admin client）。
-     * <p><b>{@code tenantId == null} 的语义就是"平台模式"</b>，不是"忘了传"：平台侧页面（集群概览明细、命名空间详情页）
-     * 读的是不含租户维度的行。两个入口写的是**同一个** {@code ns:<clusterId>:<namespace>} 键（本类的 {@link #key}），
-     * 故"一个事实一个键"不受影响。
-     */
+    private record Issue(String reason, boolean clusterWide) {}
+
+    /** 上游原文可能包含集群地址、服务账号或请求参数，只向前端返回固定描述。 */
+    private static Issue samplingIssue(RuntimeException ex) {
+        Integer code = ex instanceof CloudPlatformException c ? c.getCode() : null;
+        String message = String.valueOf(ex.getMessage()).toLowerCase(Locale.ROOT);
+        if (EnumResponseType.K8S_RBAC_FORBIDDEN.getCode().equals(code)) {
+            return new Issue(message.contains("resourcequotas")
+                    ? "缺少读取资源配额的权限，请联系管理员检查 RBAC 模板"
+                    : "缺少读取命名空间资源的权限，请联系管理员检查 RBAC 模板", false);
+        }
+        if (EnumResponseType.NAMESPACE_NOT_ACCESSIBLE.getCode().equals(code)
+                || EnumResponseType.TENANT_MISMATCH.getCode().equals(code)) {
+            return new Issue("无法访问命名空间，请联系管理员核对分配记录", false);
+        }
+        if (EnumResponseType.CLUSTER_DISABLED.getCode().equals(code)) return new Issue("集群已停用", true);
+        if (message.contains("timeout") || message.contains("timed out") || message.contains("超时")) {
+            return new Issue("读取集群资源超时，请稍后重试", true);
+        }
+        if (EnumResponseType.K8S_CONNECT_FAILED.getCode().equals(code)
+                || EnumResponseType.CLUSTER_NOT_EXIST.getCode().equals(code)
+                || message.startsWith("调用 k8s-server 失败") || message.contains("connection refused")) {
+            return new Issue("无法连接集群或资源服务，请稍后重试", true);
+        }
+        return new Issue("读取命名空间资源失败，请稍后重试", false);
+    }
+
+    /** tenantId 为空走平台入口。租户视图与平台代管走按命名空间核验归属的入口。 */
     private NamespaceSnapshotDTO sample(String tenantId, String clusterId, String namespace) {
         return tenantId == null
                 ? client.platformRow(clusterId, namespace)
@@ -93,7 +159,7 @@ public class NamespaceStatService {
 
     /**
      * 一次采样填 N 个键（同一个 {@code sampledAt}）—— 由集群那次聚合的切片来，
-     * 窄读（租户概览 / 命名空间页）永远不必为此再扫全集群。
+     * 平台概览与平台命名空间页复用，租户概览单独采样。
      * <p><b>ns 键的拼法只在这里出现一次</b>：调用方（{@code ClusterService}）只管给切片，
      * 键由本方法拼 —— 不许在别处再写一遍 {@code "ns:" + clusterId + ":" + ns}。
      */
@@ -102,7 +168,7 @@ public class NamespaceStatService {
             return;
         }
         Map<String, NamespaceSnapshotDTO> values = new LinkedHashMap<>();
-        slices.forEach(s -> values.put(key(clusterId, s.getStat().getNamespace()), s));
+        slices.forEach(s -> values.put(key(null, clusterId, s.getStat().getNamespace()), s));
         cache.setMany(values, TTL);
     }
 }

@@ -6,6 +6,19 @@
 import type { AppDependencyRequest, AppDependencyRow, AppServiceDesired, AppServiceRow } from '@/types'
 import type { Tone } from './releaseUtil'
 
+export type DependencyMode = 'CREATE' | 'BIND' | 'EXTERNAL'
+
+/** 仅影响添加依赖的入口。复制时保留源依赖类型，缺少权限时不替用户改成其他连接。 */
+export function dependencyModes(readMiddleware: boolean, copyKind?: string): {
+  initial: DependencyMode; allowed: DependencyMode[]
+} {
+  if (copyKind === 'EXTERNAL') return { initial: 'EXTERNAL', allowed: ['EXTERNAL'] }
+  if (copyKind) return { initial: 'BIND', allowed: readMiddleware ? ['CREATE', 'BIND'] : [] }
+  return readMiddleware
+    ? { initial: 'CREATE', allowed: ['CREATE', 'BIND', 'EXTERNAL'] }
+    : { initial: 'EXTERNAL', allowed: ['EXTERNAL'] }
+}
+
 export const KEY_PATTERN = /^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$/
 export const RESERVED_SUFFIXES = ['-env', '-secret', '-headless', '-files']
 export const HOST_PATTERN = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/

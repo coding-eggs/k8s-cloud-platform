@@ -112,13 +112,7 @@ public class AppDependencySecretService {
             throw new CloudPlatformException(EnumResponseType.ERROR, "依赖的凭据 Secret 不存在：" + source);
         }
         scope.requireSource(from, copy.getSourceNamespace(), copy.getSourceName(), copy.getTargetName());
-        var data = new java.util.LinkedHashMap<String, String>();
-        for (var key : keys) {
-            if (from.getData() == null || !from.getData().containsKey(key)) {
-                throw new CloudPlatformException(EnumResponseType.ERROR, "依赖凭据 " + source + " 缺少连接键 " + key);
-            }
-            data.put(key, from.getData().get(key));
-        }
+        var data = BusinessCredentials.mirrorData(from, keys, source);
         Secret existing = client.secrets().inNamespace(namespace).withName(copy.getTargetName()).get();
         if (existing != null && !ours(existing, appId)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

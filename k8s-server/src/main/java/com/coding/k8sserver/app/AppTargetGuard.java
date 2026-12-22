@@ -51,7 +51,7 @@ public class AppTargetGuard {
                 || !ctx.appId().equals(appId)) {
             throw deny("发布目标不完整或不匹配，请核对应用与命名空间分配");
         }
-        access.assertApplicationTenant(ctx.tenantId());
+        access.assertTenantOrPlatform(ctx.tenantId());
         var app = applications.selectById(ctx.appId());
         var allocation = allocations.selectByTenantClusterNs(ctx.tenantId(), cluster, namespace);
         if (app == null || app.getDeletedAt() != null || !ctx.equals(AppExecutionContext.from(app))

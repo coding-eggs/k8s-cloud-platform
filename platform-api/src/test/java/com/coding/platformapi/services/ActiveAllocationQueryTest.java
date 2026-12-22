@@ -2,9 +2,12 @@ package com.coding.platformapi.services;
 
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.data.models.k8s.PlatformAlertEventQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -14,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +27,7 @@ class ActiveAllocationQueryTest {
     private PlatformTenantMapper tenants;
     private PlatformApplicationMapper apps;
     private PlatformMiddlewareInstanceMapper middleware;
+    private PlatformAlertEventMapper alerts;
 
     @BeforeEach
     void setup() throws Exception {
@@ -65,6 +70,7 @@ class ActiveAllocationQueryTest {
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
                 new ClassPathResource("mapper/auth/PlatformTenantMapper.xml"),
+                new ClassPathResource("mapper/k8s/PlatformAlertEventMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformMiddlewareInstanceMapper.xml"));
         var session = new SqlSessionTemplate(factory.getObject());
@@ -72,6 +78,49 @@ class ActiveAllocationQueryTest {
         allocations = session.getMapper(PlatformTenantNamespaceMapper.class);
         apps = session.getMapper(PlatformApplicationMapper.class);
         middleware = session.getMapper(PlatformMiddlewareInstanceMapper.class);
+        alerts = session.getMapper(PlatformAlertEventMapper.class);
+    }
+
+    @Test void alertReadsHandlingAndCountsRespectTheCurrentAllocationAtEventStart() {
+        db.execute("""
+                create table platform_alert_event(id bigint primary key, cluster_id varchar, namespace varchar,
+                  alertname varchar default 'HighCPU', severity varchar default 'critical', status varchar default 'firing',
+                  fingerprint varchar, labels varchar, annotations varchar, starts_at timestamp(3), ends_at timestamp,
+                  received_at timestamp default current_timestamp)
+                """);
+        db.update("update platform_tenant_namespace set create_time='2026-02-01' where cluster_id='c'");
+        db.update("update platform_tenant_namespace set create_time='2026-01-01' where cluster_id='d'");
+        db.execute("""
+                insert into platform_alert_event(id,cluster_id,namespace,starts_at) values
+                  (1,'c','demo','2026-01-31 23:59:59.999'),
+                  (2,'c','demo','2026-02-01 00:00:00'),
+                  (3,'c','overdue','2026-02-02'),
+                  (4,'c','other','2026-02-02'),
+                  (5,'d','demo','2026-01-25')
+                """);
+        var q = new PlatformAlertEventQuery();
+        q.setClusterId("c");
+        q.setTenantId("a");
+        q.setLimit(1);
+        assertThat(alerts.query(q)).extracting(PlatformAlertEvent::getId).containsExactly(2L);
+        assertThat(alerts.lockEvent(1L, "a")).isNull();
+        assertThat(alerts.lockEvent(2L, "a")).isNotNull();
+        assertThat(alerts.countFiringByNamespace("c", List.of("demo", "other"), "a"))
+                .containsExactly(new PlatformAlertEventMapper.NamespaceSeverityCount("demo", "critical", 1));
+        q.setTenantId("unallocated");
+        assertThat(alerts.query(q)).isEmpty();
+        q.setTenantId("a");
+        q.setNamespace("other");
+        assertThat(alerts.query(q)).isEmpty();
+        q.setNamespace("demo");
+        q.setClusterId("d");
+        assertThat(alerts.query(q)).extracting(PlatformAlertEvent::getId).containsExactly(5L);
+
+        db.update("update platform_tenant_namespace set create_time=null where id='live'");
+        assertThat(alerts.lockEvent(2L, "a")).isNull();
+        assertThat(alerts.lockEvent(1L, null)).isNotNull();
+        assertThat(alerts.countFiringByNamespace("c", List.of("demo"), null))
+                .containsExactly(new PlatformAlertEventMapper.NamespaceSeverityCount("demo", "critical", 2));
     }
 
     @Test void businessReadsExcludeExpiredRowsBeforeReconciliationButManagementRetainsThem() {

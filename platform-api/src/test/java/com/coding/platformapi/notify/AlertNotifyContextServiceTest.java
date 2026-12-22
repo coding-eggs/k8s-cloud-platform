@@ -45,6 +45,7 @@ class AlertNotifyContextServiceTest {
         e.setClusterId("c1");
         e.setNamespace(ns);
         e.setAlertname(alertname);
+        e.setStartsAt(new java.util.Date(1000));
         return e;
     }
 
@@ -59,7 +60,8 @@ class AlertNotifyContextServiceTest {
         PlatformTenantNamespace a = new PlatformTenantNamespace();
         a.setNamespace(ns);
         a.setTenantId(tenantId);
-        when(allocs.listByCluster("c1")).thenReturn(List.of(a));
+        a.setCreateTime(new java.util.Date(1000));
+        when(allocs.listActiveByCluster("c1")).thenReturn(List.of(a));
     }
 
     /** 命名空间 → 分配表 → 租户显示名（邮箱正文与详情页都要「哪个租户」）。 */
@@ -78,11 +80,23 @@ class AlertNotifyContextServiceTest {
         assertThat(ctx.tenantName(1L)).isEqualTo("平台默认租户");
     }
 
-    /** 没分配给任何租户的命名空间 → 不编一个租户出来（详情页显示「不属于任何租户」）。 */
+    @Test
+    void an_old_replayed_alert_is_not_assigned_to_the_new_tenant() {
+        allocation("monitor", "new");
+        var previous = event(1, "monitor", "HighCPU");
+        previous.setStartsAt(new java.util.Date(999));
+        previous.setReceivedAt(new java.util.Date(3000));
+        var current = event(2, "monitor", "HighCPU");
+        var ctx = svc.ownership("c1", List.of(previous, current));
+
+        assertThat(ctx.tenantId(1L)).isNull();
+        assertThat(ctx.tenantId(2L)).isEqualTo("new");
+    }
+
     @Test
     void an_unallocated_namespace_has_no_tenant() {
         cluster("coding-cluster", null);
-        when(allocs.listByCluster("c1")).thenReturn(List.of());
+        when(allocs.listActiveByCluster("c1")).thenReturn(List.of());
 
         NotifyContext ctx = svc.ownership("c1", List.of(event(1, "orphan", "HighCPU")));
 
@@ -131,7 +145,7 @@ class AlertNotifyContextServiceTest {
     @Test
     void infrastructure_failures_degrade_instead_of_throwing() {
         when(clusters.selectByPrimaryKey("c1")).thenThrow(new RuntimeException("db down"));
-        when(allocs.listByCluster("c1")).thenThrow(new RuntimeException("db down"));
+        when(allocs.listActiveByCluster("c1")).thenThrow(new RuntimeException("db down"));
 
         NotifyContext ctx = svc.ownership("c1", List.of(event(1, "monitor", "HighCPU")));
 

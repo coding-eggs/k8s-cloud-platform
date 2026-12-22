@@ -5,7 +5,7 @@ import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
-import com.coding.common.models.k8s.dto.StorageClassDTO;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
@@ -15,7 +15,6 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
 import com.coding.common.components.cache.RedisJsonCache;
-import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
@@ -49,7 +48,7 @@ class MiddlewareServiceTest {
     private final PlatformMiddlewareOperationMapper operations = mock(PlatformMiddlewareOperationMapper.class);
     private final PlatformMiddlewareOperatorMapper operators = mock(PlatformMiddlewareOperatorMapper.class);
     private final K8sMiddlewareClient client = mock(K8sMiddlewareClient.class);
-    private final K8sClient k8s = mock(K8sClient.class);
+    private final StorageClassService storageClasses = mock(StorageClassService.class);
     private final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     private final RedisJsonCache cache = mock(RedisJsonCache.class);
     private final com.coding.platformapi.metrics.MetricsService metricsService =
@@ -68,7 +67,7 @@ class MiddlewareServiceTest {
 
     private final MiddlewareService service = new MiddlewareService(
             instances, operations, operators, client, catalog,
-            JsonMapper.builder().build(), k8s, allocations, cache, metricsService,
+            JsonMapper.builder().build(), storageClasses, allocations, cache, metricsService,
             objectStorage, components, referenceGuard, imageRegistry,
             org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
 
@@ -288,7 +287,7 @@ class MiddlewareServiceTest {
     }
 
     @Test
-    void formOptionsFilterNamespacesByTenantAndReadStorageClasses() {
+    void tenantFormReadsStorageClassNamesWithoutPlatformOnlyListPermission() {
         PlatformTenantNamespace mine = new PlatformTenantNamespace();
         mine.setTenantId("t1");
         mine.setClusterId("c1");
@@ -297,20 +296,23 @@ class MiddlewareServiceTest {
         other.setTenantId("t2");
         other.setNamespace("other-ns");
         when(allocations.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(mine, other));
-        StorageClassDTO sc = new StorageClassDTO();
-        sc.setName("nfs-client");
-        when(k8s.list(any())).thenReturn(List.of(sc));
+        StorageClassProvisionerDTO nfs = new StorageClassProvisionerDTO();
+        nfs.setName("nfs-csi");
+        StorageClassProvisionerDTO local = new StorageClassProvisionerDTO();
+        local.setName("local-client");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(nfs, local));
 
         var options = service.formOptions("c1", "t1");
 
         assertThat(options.getNamespaces()).containsExactly("demo");
-        assertThat(options.getStorageClasses()).containsExactly("nfs-client");
+        assertThat(options.getStorageClasses()).containsExactly("local-client", "nfs-csi");
+        verify(storageClasses, never()).list(any());
     }
 
     @Test
     void formOptionsDegradesWhenStorageClassReadFails() {
         when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
-        when(k8s.list(any())).thenThrow(new RuntimeException("cluster down"));
+        when(storageClasses.provisioners("c1")).thenThrow(new RuntimeException("cluster down"));
 
         assertThat(service.formOptions("c1", null).getStorageClasses()).isEmpty();
     }

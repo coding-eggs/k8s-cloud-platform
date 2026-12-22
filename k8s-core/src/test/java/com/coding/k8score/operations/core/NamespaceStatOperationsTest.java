@@ -1,6 +1,7 @@
 package com.coding.k8score.operations.core;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.k8score.operations.core.ClusterAggregationOperations.ClusterObjects;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaimList;
@@ -25,6 +26,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -119,6 +122,17 @@ class NamespaceStatOperationsTest {
         DeploymentList list = new DeploymentList();
         list.setItems(deployments);
         return list;
+    }
+
+    @Test
+    void missingQuotaPermissionStopsBeforeFetchingPodAndWorkloadLists() {
+        KubernetesClient client = clientServing(List.of(), List.of());
+        var denied = new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN);
+        when(client.resourceQuotas().inNamespace(NS).list()).thenThrow(denied);
+
+        assertThat(catchThrowable(() -> new NamespaceStatOperations(client).row(NS))).isSameAs(denied);
+        verify(client, never()).pods();
+        verify(client, never()).apps();
     }
 
     /**

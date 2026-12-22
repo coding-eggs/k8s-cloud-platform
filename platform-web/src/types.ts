@@ -373,6 +373,8 @@ export interface K8sTenantClusterSummary {
   namespaceCount: number
   /** 本次请求是否取到该集群的切片 */
   available: boolean
+  /** 本次未计入统计的命名空间，以及面向用户的原因。 */
+  namespaceErrors?: Record<string, string>
   /** 该集群的切片小计（复用 K8sClusterResourceTotal）；available=false 时为 null */
   total?: K8sClusterResourceTotal | null
 }
@@ -403,7 +405,7 @@ export interface K8sTenantOverview {
   namespacesWithoutQuota: string[]
   /** 有配额但缺 requests.cpu / requests.memory 任一 key 的命名空间名（QuotaState.PARTIAL） */
   namespacesPartialQuota: string[]
-  /** 任一已采样命名空间缺少 requests 配额时为 true，包含受保护命名空间 */
+  /** 部分命名空间未成功采样，或 requests 配额未覆盖所有命名空间 */
   requestsQuotaCoverageIncomplete?: boolean
   /** 异常 Pod 总数（全量，未封顶） */
   abnormalPodTotal: number
@@ -417,7 +419,9 @@ export interface K8sTenantOverview {
   unhealthyWorkloads: K8sUnhealthyWorkload[]
   /** 逐集群小计（含不可用集群，其 available=false、total=null） */
   clusters: K8sTenantClusterSummary[]
-  /** 取数时节不可用的集群 id 列表（其余集群照常出数） */
+  /** 与合计同批采样。旧服务或明细单独授权时仍走明细接口。 */
+  breakdown?: K8sNamespaceStatEntry[] | null
+  /** 本次没有任何可用快照的集群 id */
   unavailableClusters: string[]
 }
 
@@ -652,6 +656,7 @@ export interface K8sResourceQuota {
 /** RBAC 模板视图（rules 已解析为结构化规则） */
 export interface RbacTemplate {
   id: string
+  syncFailedClusters?: string[]
   name: string
   description?: string | null
   rules: PolicyRule[]

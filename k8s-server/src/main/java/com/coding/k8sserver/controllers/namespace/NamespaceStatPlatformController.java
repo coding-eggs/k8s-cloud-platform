@@ -30,9 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 本类走 {@link ResourceAccessResolver#resolvePlatformNamespacedAccess(String)}：只校验集群已登记、不查分配表，
  * 身份由平台侧校验守门，client 取 admin。
  *
- * <p><b>只是采样</b>：不碰缓存、不设阈值（缓存键与新鲜度规则在 platform-api 的 {@code NamespaceStatService}，
- * 位置不变）。两个入口（本端点与 {@link NamespaceStatController}）写的是**同一个** {@code ns:<clusterId>:<namespace>} 键，
- * 所以"一个事实一个键"不受影响。
+ * <p>这里只采样。platform-api 的 NamespaceStatService 按平台、代管和租户视图分别缓存，
+ * 避免平台凭据读取的结果覆盖租户侧的采样。
  */
 @Tag(name = "平台管理域-命名空间统计", description = "单命名空间快照（平台侧：集群概览明细 / 命名空间详情页），边界=集群可达性 + 平台侧身份")
 @RestController

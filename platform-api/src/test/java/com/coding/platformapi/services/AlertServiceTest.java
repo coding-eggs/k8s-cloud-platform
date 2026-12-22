@@ -3,7 +3,6 @@ package com.coding.platformapi.services;
 import com.coding.data.models.system.UserTenantInfo;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
-import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.PlatformAlertEventQuery;
 import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import com.coding.data.models.k8s.AlertSource;
@@ -18,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
@@ -63,13 +63,6 @@ class AlertServiceTest {
         return r;
     }
 
-    private static PlatformTenantNamespace alloc(String tenantId, String ns) {
-        PlatformTenantNamespace r = new PlatformTenantNamespace();
-        r.setTenantId(tenantId);
-        r.setNamespace(ns);
-        return r;
-    }
-
     /** 让 authContext.current() 返回一个带 tenantInfo 的身份。 */
     private void asTenant(String tenantId) {
         var info = mock(com.coding.data.models.system.TokenUserInfo.class);
@@ -84,6 +77,7 @@ class AlertServiceTest {
         var info = mock(com.coding.data.models.system.TokenUserInfo.class);
         when(info.getTenantInfo()).thenReturn(null);
         when(auth.current()).thenReturn(info);
+        when(auth.isPlatformSide()).thenReturn(true);
     }
 
     /**
@@ -93,15 +87,13 @@ class AlertServiceTest {
     @Test
     void a_tenant_token_can_only_see_its_own_namespaces() {
         asTenant("t1");
-        when(allocs.listByTenantAndCluster("t1", "c1"))
-                .thenReturn(List.of(alloc("t1", "ns-a"), alloc("t1", "ns-b")));
-
         AlertQueryRequest r = req();
-        r.setNamespace("someone-elses-ns");     // ← 入参想越界，应被无视
+        r.setNamespace("someone-elses-ns");
         svc.list(r);
 
         PlatformAlertEventQuery q = capturedQuery();
-        assertThat(q.getNamespaces()).containsExactlyInAnyOrder("ns-a", "ns-b");
+        assertThat(q.getTenantId()).isEqualTo("t1");
+        assertThat(q.getNamespace()).isEqualTo("someone-elses-ns");
     }
 
     /** 平台管理员（无租户 claim）→ 不过滤，看全部（含不属于任何租户的）。 */
@@ -111,46 +103,23 @@ class AlertServiceTest {
 
         svc.list(req());
 
-        assertThat(capturedQuery().getNamespaces()).isNull();   // null = 不过滤
+        assertThat(capturedQuery().getTenantId()).isNull();
     }
 
-    /**
-     * ⚠️ **本批最危险的一条**：租户在本集群**一个命名空间都没分配** → 必须返回空，
-     * **绝不能退化成"不过滤"**（那会让它看到全平台的告警）。
-     */
     @Test
-    void a_tenant_with_no_allocations_sees_nothing_not_everything() {
+    void an_unselected_account_cannot_query_platform_alerts() {
+        when(auth.current()).thenReturn(mock(com.coding.data.models.system.TokenUserInfo.class));
+        assertThatThrownBy(() -> svc.list(req())).isInstanceOf(IllegalArgumentException.class);
+        verify(mapper, never()).query(any());
+    }
+
+    @Test
+    void handling_checks_the_tenant_before_loading_or_modifying_notes() {
         asTenant("t1");
-        when(allocs.listByTenantAndCluster("t1", "c1")).thenReturn(List.of());
-
-        svc.list(req());
-
-        assertThat(capturedQuery().getNamespaces()).isEmpty();  // 空 list，**不是** null
-    }
-
-    /** 分配表里有重复/空白项时要去重去空（否则拼进 in (...) 会带上 NULL）。 */
-    @Test
-    void duplicate_and_blank_namespaces_are_collapsed() {
-        asTenant("t1");
-        when(allocs.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(
-                alloc("t1", "ns-a"), alloc("t1", "ns-a"), alloc("t1", "  ")));
-
-        svc.list(req());
-
-        assertThat(capturedQuery().getNamespaces()).containsExactly("ns-a");
-    }
-
-    /** 一个命名空间分给两个租户 → 各自都查得到（所以归属不能定死一个 tenantId）。 */
-    @Test
-    void a_shared_namespace_is_visible_to_both_tenants() {
-        asTenant("t2");
-        // ns-shared 同时分给 t1 和 t2 —— mapper 返回两行，但本层的查询条件是"t2 自己的 ns 列表"，
-        // 所以 t2 照样查得到它。
-        when(allocs.listByTenantAndCluster("t2", "c1")).thenReturn(List.of(alloc("t2", "ns-shared")));
-
-        svc.list(req());
-
-        assertThat(capturedQuery().getNamespaces()).containsExactly("ns-shared");
+        assertThatThrownBy(() -> svc.handling(10, "CLAIM", null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("没有可访问");
+        verify(mapper).lockEvent(10, "t1");
+        verify(mapper, never()).handling(10);
     }
 
     /** limit 由本层钳制：0/null → 50，> 200 → 200。 */
@@ -214,7 +183,6 @@ class AlertServiceTest {
     @Test
     void tenant_path_resolves_the_source_rule_via_namespace_list() {
         asTenant("t1");
-        when(allocs.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(alloc("t1", "mon-app")));
         when(mapper.query(any())).thenReturn(List.of(event("mon-app", "HighCPU")));
         doReturn(List.of(cr("mon-app", "app-rules", "app", "HighCPU"))).when(k8s).list(any());
 
@@ -244,7 +212,6 @@ class AlertServiceTest {
     @Test
     void a_failed_source_lookup_leaves_sources_empty_without_breaking_the_list() {
         asTenant("t1");
-        when(allocs.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(alloc("t1", "mon-app")));
         when(mapper.query(any())).thenReturn(List.of(event("mon-app", "HighCPU")));
         doThrow(new RuntimeException("k8s down")).when(k8s).list(any());
 

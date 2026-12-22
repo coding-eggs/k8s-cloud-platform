@@ -20,6 +20,7 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Date;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -53,8 +54,9 @@ public class RbacTemplateService {
         template.setUpdatedAt(now);
         templateMapper.insert(template);
 
-        provisioning.syncTemplateToAllEnabledClusters(template);
-        return toVO(template);
+        var result = toVO(template);
+        result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(template));
+        return result;
     }
 
     public List<RbacTemplateVO> list() {
@@ -69,12 +71,19 @@ public class RbacTemplateService {
      * 没有这一步，租户回滚 StatefulSet/DaemonSet 会因缺权限 403。
      * <p>方向是单向的：DB 是唯一真相，集群侧的手工改动会被覆盖（与保存模板同一语义）。
      *
-     * @return 处理过的模板数（下发失败只告警，见 {@link K8sProvisioningService#syncTemplateToAllEnabledClusters}）
+     * @return 全部下发成功时返回处理过的模板数。部分失败时汇总报告，其他集群和模板继续执行。
      */
     public int syncAll() {
         List<PlatformRbacTemplate> templates = templateMapper.listAll();
+        var failures = new ArrayList<String>();
         for (PlatformRbacTemplate t : templates) {
-            provisioning.syncTemplateToAllEnabledClusters(t);
+            var failed = provisioning.syncTemplateToAllEnabledClusters(t);
+            if (!failed.isEmpty()) failures.add(t.getName() + "（" + String.join("、", failed) + "）");
+        }
+        if (!failures.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "以下模板未能同步到括号中的集群，请检查连接和权限后重试。"
+                            + String.join("、", failures));
         }
         log.info("RBAC 模板重下发：{} 个模板", templates.size());
         return templates.size();
@@ -106,10 +115,11 @@ public class RbacTemplateService {
         templateMapper.updateByPrimaryKeySelective(upd);
 
         PlatformRbacTemplate reloaded = templateMapper.selectByPrimaryKey(existing.getId());
+        var result = toVO(reloaded);
         if (req.getRules() != null) {
-            provisioning.syncTemplateToAllEnabledClusters(reloaded);
+            result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(reloaded));
         }
-        return toVO(reloaded);
+        return result;
     }
 
     /**

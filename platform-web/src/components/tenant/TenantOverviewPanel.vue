@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 租户总览与代管抽屉共用。快照、命名空间明细和用量趋势独立加载。
+ * 租户总览与代管抽屉共用。资源快照与用量趋势独立加载。
  */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -22,6 +22,7 @@ import InventoryStrip, { type InventoryItem } from '@/components/overview/Invent
 import OverviewAlertSummary from '@/components/overview/OverviewAlertSummary.vue'
 import { middlewareNsCountsOf, nsCountsOf, podSegments, segmentsOf, workloadSegments, type Segment } from '@/components/overview/labels'
 import type { ScopeSummary } from '@/types/overview'
+import { overviewCoverage } from './overviewCoverage'
 
 const props = defineProps<{ tenantId: string; canRequestSpace?: boolean }>()
 /** loaded：快照取数成功（带时刻）；failed：刷新失败但保留了上一次的数（总览页头据此显示「更新于 / 刷新失败」） */
@@ -48,10 +49,8 @@ const overview = ref<K8sTenantOverview | null>(null)
 const loading = ref(false)
 const loadError = ref(false)
 
-/** 该租户分配到的命名空间总数（范围，来自分配表）—— 为 0 才是「无命名空间」空态。 */
-const allocatedNamespaceCount = computed(() =>
-  (overview.value?.clusters ?? []).reduce((sum, c) => sum + (c.namespaceCount ?? 0), 0),
-)
+const coverage = computed(() => overviewCoverage(overview.value?.clusters ?? []))
+const hasSamples = computed(() => coverage.value.sampled > 0)
 const workloadCount = computed(() => {
   const t = overview.value?.total
   return t ? t.deploymentCount + t.statefulsetCount + t.daemonsetCount : null
@@ -92,7 +91,9 @@ async function loadTenantMwRows() {
  */
 const quotaCoverage = computed<'all' | 'none' | 'partial'>(() => {
   const o = overview.value
-  if (!o || (o.quotaCpuHard == null && o.quotaMemHard == null)) return 'none'
+  if (!o) return 'none'
+  if (coverage.value.problems.length) return 'partial'
+  if (o.quotaCpuHard == null && o.quotaMemHard == null) return 'none'
   const incomplete = o.requestsQuotaCoverageIncomplete
     ?? (o.namespacesWithoutQuota.length > 0 || o.namespacesPartialQuota.length > 0)
   return incomplete ? 'partial' : 'all'
@@ -209,6 +210,15 @@ async function loadOverview(): Promise<void> {
     const data = await tenantApi.overview({ tenantId: target })
     if (target !== props.tenantId) return // 期间切了租户：丢弃这次结果
     overview.value = data
+    if (data.breakdown == null && hasSamples.value) {
+      // 旧版接口或平台为明细单独设置权限时，仍使用受保护的明细端点。
+      breakdown.value = null
+      void loadBreakdown()
+    } else {
+      breakdown.value = data.breakdown ?? []
+      breakdownLoaded.value = true
+      breakdownLoading.value = false
+    }
     emit('loaded', Date.now())
   } catch {
     if (target === props.tenantId) {
@@ -221,7 +231,7 @@ async function loadOverview(): Promise<void> {
   }
 }
 
-// ==================== 2. 明细表（进面板即拉 = 「首次渲染时拉」）====================
+// ==================== 2. 明细表 ====================
 const breakdown = ref<K8sNamespaceStatEntry[] | null>(null)
 const breakdownLoading = ref(false)
 const breakdownLoaded = ref(false)
@@ -237,9 +247,9 @@ function inventoryScopes(field: 'svcCount' | 'pvcCount'): InventoryItem['scopes'
     }))
 }
 const inventory = computed<InventoryItem[]>(() => [
-  { label: 'Service', value: overview.value?.total.serviceCount, to: '/resources/services', scopes: inventoryScopes('svcCount') },
-  { label: 'PVC', value: overview.value?.total.pvcCount, to: '/resources/pvcs', scopes: inventoryScopes('pvcCount') },
-  { label: '命名空间', value: summary.value?.namespaceCount ?? allocatedNamespaceCount.value },
+  { label: 'Service', value: hasSamples.value ? overview.value?.total.serviceCount : null, to: '/resources/services', scopes: inventoryScopes('svcCount') },
+  { label: 'PVC', value: hasSamples.value ? overview.value?.total.pvcCount : null, to: '/resources/pvcs', scopes: inventoryScopes('pvcCount') },
+  { label: '命名空间', value: summary.value?.namespaceCount ?? coverage.value.total },
   { label: '成员', value: summary.value?.memberCount },
 ])
 
@@ -323,7 +333,6 @@ function onRangeChange(key: CurveKey, v: number): void {
 // ==================== 加载编排 ====================
 function reloadAll(): void {
   void loadOverview()
-  void loadBreakdown()
   void loadCurve('cpu')
   void loadCurve('memory')
 }
@@ -369,24 +378,31 @@ defineExpose({ reloadAll })
 
     <!-- 该租户没有任何命名空间（范围=0） -->
     <EmptyState
-      v-else-if="allocatedNamespaceCount === 0"
+      v-else-if="coverage.total === 0"
       title="尚未分配命名空间"
       :description="canRequestSpace ? '申请获批后即可进入空间。' : '请联系平台管理员分配命名空间。'"
     ><el-button v-if="canRequestSpace" type="primary" @click="emit('requestSpace')">申请命名空间</el-button></EmptyState>
 
     <template v-else>
-      <!-- 降级：某集群数据不可用（其余照常出数） -->
       <el-alert
-        v-if="overview.unavailableClusters.length"
+        v-if="coverage.problems.length"
         class="unavail"
         type="warning"
         :closable="false"
         show-icon
       >
         <template #title>
-          集群 {{ overview.unavailableClusters.map(clusterNameOf).join('、') }} 数据不可用（其余集群照常）。
-          <el-button link type="primary" :icon="Refresh" @click="reloadAll">重试</el-button>
+          {{ hasSamples ? `资源统计仅包含 ${coverage.total} 个命名空间中的 ${coverage.sampled} 个` : '暂时无法读取命名空间资源统计' }}
+          <el-button link type="primary" :icon="Refresh" :loading="loading" @click="reloadAll">重试</el-button>
         </template>
+        <div v-for="issue in coverage.problems" :key="issue.cluster + '/' + issue.reason" class="missing-resources">
+          {{ issue.cluster }} · {{ issue.reason }}
+          <span v-if="issue.namespaces.length && issue.namespaces.length <= 3">（{{ issue.namespaces.join('、') }}）</span>
+          <details v-else-if="issue.namespaces.length">
+            <summary>查看未计入的 {{ issue.namespaces.length }} 个命名空间</summary>
+            {{ issue.namespaces.join('、') }}
+          </details>
+        </div>
       </el-alert>
 
       <div class="tenant-first">
@@ -461,8 +477,8 @@ defineExpose({ reloadAll })
             </div>
           </div>
           <p v-if="!hasResourceAttention && !summary?.alerts?.total" class="attention-empty"
-            :class="{ healthy: breakdown != null && !overview.unavailableClusters.length }">
-            {{ breakdown == null || overview.unavailableClusters.length ? '暂无可展示的待处理项，部分资源数据未就绪' : '当前没有需要关注的项目' }}
+            :class="{ healthy: breakdown != null && !coverage.problems.length }">
+            {{ breakdown == null || coverage.problems.length ? '资源数据不完整，暂时无法确认所有待处理项' : '当前没有需要关注的项目' }}
           </p>
         </section>
 
@@ -490,7 +506,7 @@ defineExpose({ reloadAll })
           <span class="sampled muted">数据截至 {{ sampledAtText }}</span>
         </div>
 
-        <div class="cap-bullets">
+        <div v-if="hasSamples" class="cap-bullets">
             <CapacityBullet
               v-for="b in bullets"
               :key="b.key"
@@ -511,7 +527,7 @@ defineExpose({ reloadAll })
         </div>
       </section>
 
-      <section class="card">
+      <section v-if="hasSamples" class="card">
         <h2 class="section-title">运行资源</h2>
         <StatusCards class="resource-summary">
           <CountCard title="工作负载" kind="workload" :total="workloadCount" :segments="tenantWorkloadSegments" :ns-rows="tenantNsRows" />
@@ -559,7 +575,7 @@ defineExpose({ reloadAll })
       </section>
 
       <!-- ===== 明细表 ===== -->
-      <section class="card">
+      <section v-if="hasSamples" class="card">
         <h3 class="section-title">命名空间资源明细（{{ breakdown?.length ?? 0 }}）</h3>
         <!-- 「还没拉」与「不可用」是两个结论，用 breakdownLoaded 区分 -->
         <div v-if="!breakdownLoaded || breakdownLoading" class="muted notice">加载中…</div>
@@ -642,6 +658,8 @@ defineExpose({ reloadAll })
 .unavail {
   margin: 4px 0 12px;
 }
+.missing-resources { overflow-wrap: anywhere; }
+.missing-resources summary { cursor: pointer; }
 
 .card {
   padding: 16px;

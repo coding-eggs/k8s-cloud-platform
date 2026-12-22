@@ -150,7 +150,8 @@ public class ScopeSummaryService {
                 c.add(OverviewBuckets.pipelines(orEmpty(pipelines.countLatestRunStatus(clusterId, ns))));
             }
             if (canAlerts) {
-                al.addAll(OverviewBuckets.namespaceAlerts(clusterId, orEmpty(alerts.countFiringByNamespace(clusterId, ns))));
+                al.addAll(OverviewBuckets.namespaceAlerts(clusterId,
+                        orEmpty(alerts.countFiringByNamespace(clusterId, ns, tenantId))));
             }
             if (canMw) {
                 m.add(middlewareOf(clusterId, ns, tenantId));

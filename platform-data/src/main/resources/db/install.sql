@@ -1352,6 +1352,7 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_res_pvc_delete', 'API', 'platform-api', '/pvcs/{name}', 'DELETE', 'tenant:pvc:delete', '删除 PVC'),
   ('perm_res_pvc_get', 'API', 'platform-api', '/pvcs/{name}', 'GET', 'tenant:pvc:get', '查看 PVC 详情'),
   ('perm_res_pvc_list', 'API', 'platform-api', '/pvcs/list', 'POST', 'tenant:pvc:list', '列出 PVC'),
+  ('perm_res_sc_options', 'API', 'platform-api', '/storageclasses/options', 'POST', 'tenant:pvc:list', '查询存储类名称候选'),
   ('perm_res_pvc_resize', 'API', 'platform-api', '/pvcs/{name}/resize', 'POST', 'tenant:pvc:update', '扩容 PVC（在线扩容量，只能往大改；与 update 共享动词）'),
   ('perm_res_pvc_update', 'API', 'platform-api', '/pvcs/{name}', 'PUT', 'tenant:pvc:update', '更新 PVC'),
   ('perm_res_pvc_yaml', 'API', 'platform-api', '/pvcs/{name}/yaml', 'GET', 'tenant:pvc:yaml', '查看 PVC YAML'),
@@ -1570,6 +1571,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('33a3fff8c6ff3e27', 'builtin_role_admin', 'perm_cluster_metrics_disk'),
   ('33f773fcd67d901e', 'builtin_role_admin', 'perm_res_sec_yaml'),
   ('35b3f7ffe7efe592', 'builtin_role_admin', 'perm_res_pvc_list'),
+  ('rp_admin_sc_options', 'builtin_role_admin', 'perm_res_sc_options'),
   ('35b5fbddeeff2373', 'builtin_role_admin', 'perm_calico_bgp_filter_delete'),
   ('35b7f7dbcffbbd1e', 'builtin_role_admin', 'perm_page_ops_ipres_edit'),
   ('35f7ffd9c67e3038', 'builtin_role_admin', 'perm_perm_create'),
@@ -2297,6 +2299,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('rp_tadmin_res_perm_res_pvc_delete', 'builtin_role_tenant_admin', 'perm_res_pvc_delete'),
   ('rp_tadmin_res_perm_res_pvc_get', 'builtin_role_tenant_admin', 'perm_res_pvc_get'),
   ('rp_tadmin_res_perm_res_pvc_list', 'builtin_role_tenant_admin', 'perm_res_pvc_list'),
+  ('rp_tadmin_sc_options', 'builtin_role_tenant_admin', 'perm_res_sc_options'),
   ('rp_tadmin_res_perm_res_pvc_update', 'builtin_role_tenant_admin', 'perm_res_pvc_update'),
   ('rp_tadmin_res_perm_res_pvc_yaml', 'builtin_role_tenant_admin', 'perm_res_pvc_yaml'),
   ('rp_tadmin_res_perm_res_sec_create', 'builtin_role_tenant_admin', 'perm_res_sec_create'),
@@ -2509,6 +2512,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('rp_tmember_res_perm_res_pv_yaml', 'builtin_role_tenant_member', 'perm_res_pv_yaml'),
   ('rp_tmember_res_perm_res_pvc_get', 'builtin_role_tenant_member', 'perm_res_pvc_get'),
   ('rp_tmember_res_perm_res_pvc_list', 'builtin_role_tenant_member', 'perm_res_pvc_list'),
+  ('rp_tmember_sc_options', 'builtin_role_tenant_member', 'perm_res_sc_options'),
   ('rp_tmember_res_perm_res_pvc_yaml', 'builtin_role_tenant_member', 'perm_res_pvc_yaml'),
   ('rp_tmember_res_perm_res_sm_get', 'builtin_role_tenant_member', 'perm_res_sm_get'),
   ('rp_tmember_res_perm_res_sm_list', 'builtin_role_tenant_member', 'perm_res_sm_list'),
@@ -2559,7 +2563,7 @@ INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
   ('rp_ttov_builtin_role_tenant_member_perm_tov_overview', 'builtin_role_tenant_member', 'perm_tov_overview');
 
 INSERT INTO platform_rbac_template (id,name,description,rules,built_in) VALUES
-  ('builtin_tenant_ns_admin', 'tenant-namespace-admin', '内置模板：命名空间内全量权限（默认）', '{"rules": [{"verbs": ["*"], "apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services", "serviceaccounts", "configmaps", "secrets", "persistentvolumeclaims", "endpoints"]}, {"verbs": ["*"], "apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets", "controllerrevisions"]}, {"verbs": ["*"], "apiGroups": ["batch"], "resources": ["jobs", "cronjobs"]}, {"verbs": ["*"], "apiGroups": ["networking.k8s.io"], "resources": ["ingresses"]}, {"verbs": ["*"], "apiGroups": ["monitoring.coreos.com"], "resources": ["servicemonitors", "podmonitors"]}, {"verbs": ["*"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes", "grpcroutes", "tcproutes", "tlsroutes", "udproutes"]}, {"verbs": ["*"], "apiGroups": ["tekton.dev"], "resources": ["pipelineruns", "taskruns"]}, {"verbs": ["*"], "apiGroups": ["redis.redis.opstreelabs.in"], "resources": ["redis", "redisreplications", "redissentinels", "redisclusters"]}, {"verbs": ["*"], "apiGroups": ["ps.percona.com"], "resources": ["perconaservermysqls"]}, {"verbs": ["*"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkas", "kafkanodepools"]}, {"verbs": ["*"], "apiGroups": ["elasticsearch.k8s.elastic.co"], "resources": ["elasticsearches"]}, {"verbs": ["get", "create", "patch", "delete"], "apiGroups": ["kibana.k8s.elastic.co"], "resources": ["kibanas"]}, {"verbs": ["*"], "apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters", "backups", "scheduledbackups", "poolers"]}, {"verbs": ["*"], "apiGroups": ["rabbitmq.com"], "resources": ["rabbitmqclusters"]}, {"verbs": ["get", "list", "watch"], "apiGroups": [""], "resources": ["events"]}, {"verbs": ["*"], "apiGroups": ["milvus.io"], "resources": ["milvuses", "milvusclusters", "milvusupgrades"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkausers"]}, {"verbs": ["*"], "apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshots"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["listenersets"]}, {"verbs": ["get"], "apiGroups": ["resource.k8s.io"], "resources": ["resourceclaims"]}]}', '1');
+  ('builtin_tenant_ns_admin', 'tenant-namespace-admin', '内置模板：命名空间内全量权限（默认）', '{"rules": [{"verbs": ["*"], "apiGroups": [""], "resources": ["pods", "pods/log", "pods/exec", "services", "serviceaccounts", "configmaps", "secrets", "persistentvolumeclaims", "endpoints"]}, {"verbs": ["*"], "apiGroups": ["apps"], "resources": ["deployments", "replicasets", "statefulsets", "daemonsets", "controllerrevisions"]}, {"verbs": ["*"], "apiGroups": ["batch"], "resources": ["jobs", "cronjobs"]}, {"verbs": ["*"], "apiGroups": ["networking.k8s.io"], "resources": ["ingresses"]}, {"verbs": ["*"], "apiGroups": ["monitoring.coreos.com"], "resources": ["servicemonitors", "podmonitors"]}, {"verbs": ["*"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["gateways", "httproutes", "grpcroutes", "tcproutes", "tlsroutes", "udproutes"]}, {"verbs": ["*"], "apiGroups": ["tekton.dev"], "resources": ["pipelineruns", "taskruns"]}, {"verbs": ["*"], "apiGroups": ["redis.redis.opstreelabs.in"], "resources": ["redis", "redisreplications", "redissentinels", "redisclusters"]}, {"verbs": ["*"], "apiGroups": ["ps.percona.com"], "resources": ["perconaservermysqls"]}, {"verbs": ["*"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkas", "kafkanodepools"]}, {"verbs": ["*"], "apiGroups": ["elasticsearch.k8s.elastic.co"], "resources": ["elasticsearches"]}, {"verbs": ["get", "create", "patch", "delete"], "apiGroups": ["kibana.k8s.elastic.co"], "resources": ["kibanas"]}, {"verbs": ["*"], "apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters", "backups", "scheduledbackups", "poolers"]}, {"verbs": ["*"], "apiGroups": ["rabbitmq.com"], "resources": ["rabbitmqclusters"]}, {"verbs": ["get", "list", "watch"], "apiGroups": [""], "resources": ["events"]}, {"verbs": ["*"], "apiGroups": ["milvus.io"], "resources": ["milvuses", "milvusclusters", "milvusupgrades"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkausers"]}, {"verbs": ["*"], "apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshots"]}, {"verbs": ["get", "list", "watch"], "apiGroups": ["gateway.networking.k8s.io"], "resources": ["listenersets"]}, {"verbs": ["get"], "apiGroups": ["resource.k8s.io"], "resources": ["resourceclaims"]}, {"verbs": ["list"], "apiGroups": [""], "resources": ["resourcequotas"]}, {"verbs": ["get", "list", "create", "patch", "delete"], "apiGroups": ["monitoring.coreos.com"], "resources": ["prometheusrules"]}, {"verbs": ["create", "patch", "delete"], "apiGroups": ["kafka.strimzi.io"], "resources": ["kafkausers"]}, {"verbs": ["get", "list", "create", "patch", "update"], "apiGroups": ["postgresql.cnpg.io"], "resources": ["databaseroles"]}, {"verbs": ["get", "list", "watch", "create", "patch", "update", "delete"], "apiGroups": ["autoscaling"], "resources": ["horizontalpodautoscalers"]}]}', '1');
 
 INSERT INTO oauth2_registered_client (id,client_id,client_name,client_authentication_methods,authorization_grant_types,redirect_uris,scopes,client_settings,token_settings) VALUES
   ('builtin_platform_web','platform-web-client','Platform Web','none','authorization_code,urn:coding:grant-type:session-renewal',CONCAT(TRIM(TRAILING '/' FROM COALESCE(@platform_origin,'http://localhost:50000')),'/callback'),'openid,profile','{"@class":"java.util.Collections$UnmodifiableMap","oauth2.jwt.type":"JWS","oauth2.jws.alg":"RS256","settings.client.require-authorization-consent":false,"platform.client.builtin":true,"settings.client.require-proof-key":true}','{"@class":"java.util.Collections$UnmodifiableMap","settings.token.reuse-refresh-tokens":false,"settings.token.x509-certificate-bound-access-tokens":false,"settings.token.id-token-signature-algorithm":["org.springframework.security.oauth2.jose.jws.SignatureAlgorithm","RS256"],"settings.token.access-token-time-to-live":["java.time.Duration","PT2H"],"settings.token.access-token-format":{"@class":"org.springframework.security.oauth2.server.authorization.settings.OAuth2TokenFormat","value":"self-contained"},"settings.token.refresh-token-time-to-live":["java.time.Duration","PT24H"],"settings.token.authorization-code-time-to-live":["java.time.Duration","PT5M"],"settings.token.device-code-time-to-live":["java.time.Duration","PT5M"]}');
@@ -2752,15 +2756,6 @@ ON DUPLICATE KEY UPDATE code=VALUES(code),description=VALUES(description);
 INSERT IGNORE INTO platform_role_permission(id,role_id,permission_id) VALUES
  ('rp_tenant_admin_pod_exec','builtin_role_tenant_admin','perm_tenant_pod_exec'),
  ('rp_admin_pod_exec','builtin_role_admin','perm_platform_pod_exec');
-
--- 只更新内置模板。升级后重新同步集群上的模板 ClusterRole。
-UPDATE platform_rbac_template
-SET rules = JSON_ARRAY_APPEND(rules, '$.rules', JSON_OBJECT('apiGroups', JSON_ARRAY('autoscaling'),
-    'resources', JSON_ARRAY('horizontalpodautoscalers'),
-    'verbs', JSON_ARRAY('get','list','watch','create','patch','update','delete')))
-WHERE id='builtin_tenant_ns_admin' AND built_in=1
-  AND NOT JSON_CONTAINS(rules, JSON_OBJECT('apiGroups', JSON_ARRAY('autoscaling'),
-    'resources', JSON_ARRAY('horizontalpodautoscalers')), '$.rules');
 
 -- 独立授权，默认不授予任何角色。
 INSERT INTO platform_permission(id,domain,service,resource,action,code,description) VALUES

@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.admin.ResourceContextDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -13,6 +14,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ResourceContextServiceTest {
@@ -20,8 +22,9 @@ class ResourceContextServiceTest {
     private final PlatformTenantMapper tenantMapper = mock(PlatformTenantMapper.class);
     private final K8sClusterMapper clusterMapper = mock(K8sClusterMapper.class);
     private final PlatformTenantNamespaceMapper allocationMapper = mock(PlatformTenantNamespaceMapper.class);
+    private final AuthContext auth = mock(AuthContext.class);
     private final ResourceContextService svc =
-            new ResourceContextService(tenantMapper, clusterMapper, allocationMapper);
+            new ResourceContextService(tenantMapper, clusterMapper, allocationMapper, auth);
 
     private PlatformTenant tenant(String id, String name) {
         PlatformTenant t = new PlatformTenant();
@@ -55,9 +58,16 @@ class ResourceContextServiceTest {
     }
 
     @Test
-    void base_token_returns_all_tenants() {
+    void before_tenant_selection_an_ordinary_account_sees_no_resources() {
+        assertThat(svc.build().getTenants()).isEmpty();
+        verifyNoInteractions(tenantMapper, clusterMapper, allocationMapper);
+    }
+
+    @Test
+    void platform_view_returns_all_active_tenants() {
         givenTwoTenants();
-        ResourceContextDTO dto = svc.build(null);
+        when(auth.isPlatformSide()).thenReturn(true);
+        ResourceContextDTO dto = svc.build();
         assertThat(dto.getTenants()).extracting(ResourceContextDTO.TenantNode::getTenantId)
                 .containsExactly("t1", "t2");
     }
@@ -65,8 +75,9 @@ class ResourceContextServiceTest {
     @Test
     void tenant_hat_only_returns_own_tenant() {
         givenTwoTenants();
+        when(auth.hatTenantId()).thenReturn("t2");
         when(allocationMapper.listActiveByTenant("t2")).thenReturn(List.of(alloc("t2", "c1", "ns-b")));
-        ResourceContextDTO dto = svc.build("t2");
+        ResourceContextDTO dto = svc.build();
         assertThat(dto.getTenants()).extracting(ResourceContextDTO.TenantNode::getTenantId)
                 .containsExactly("t2");
         assertThat(dto.getTenants().get(0).getClusters().get(0).getNamespaces())
@@ -76,6 +87,7 @@ class ResourceContextServiceTest {
     @Test
     void hat_for_tenant_without_allocations_yields_empty_tree() {
         givenTwoTenants();
-        assertThat(svc.build("t-none").getTenants()).isEmpty();
+        when(auth.hatTenantId()).thenReturn("t-none");
+        assertThat(svc.build().getTenants()).isEmpty();
     }
 }

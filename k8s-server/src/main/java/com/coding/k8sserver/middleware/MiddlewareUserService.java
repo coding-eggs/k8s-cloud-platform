@@ -9,7 +9,6 @@ import com.coding.common.models.middleware.MiddlewareUserListRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserPasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserRules;
 import com.coding.common.models.middleware.MiddlewareUserView;
-import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.springframework.stereotype.Service;
 
@@ -21,8 +20,7 @@ import java.util.stream.Collectors;
 /**
  * 用户管理的执行层：按 code 分派到各家的 {@link MiddlewareUserAdapter}。
  *
- * <p><b>身份</b>：一律 admin client —— 租户 SA 的 RBAC 模板里没有 {@code pods/exec}。
- * 授权在 platform-api 层做（实例归属 + 分配表），这里不再判。
+ * <p>实例归属由 platform-api 校验，集群访问与实例详情使用同一套命名空间和身份判定。
  *
  * <p><b>口令去向</b>：平台建的账号写 Secret {@code <实例名>-users}（key = 用户名）；
  * 内置账号由适配器写回各自的凭据 Secret，**不进** {@code -users} ——
@@ -32,9 +30,9 @@ import java.util.stream.Collectors;
 public class MiddlewareUserService {
 
     private final Map<String, MiddlewareUserAdapter> adapters;
-    private final KubernetesClientFactory clients;
+    private final MiddlewareClients clients;
 
-    public MiddlewareUserService(List<MiddlewareUserAdapter> adapters, KubernetesClientFactory clients) {
+    public MiddlewareUserService(List<MiddlewareUserAdapter> adapters, MiddlewareClients clients) {
         this.adapters = adapters.stream()
                 .collect(Collectors.toMap(MiddlewareUserAdapter::code, Function.identity(), (a, b) -> a));
         this.clients = clients;
@@ -42,7 +40,8 @@ public class MiddlewareUserService {
 
     public List<MiddlewareUserView> list(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
-        return adapter.list(client(req.getClusterId()), ref(req.getName(), req.getNamespace(), req.getInstanceId()));
+        return adapter.list(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
+                ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
 
     public MiddlewareUserCredentialDTO create(String code, MiddlewareUserCreateRequestDTO req) {
@@ -51,7 +50,7 @@ public class MiddlewareUserService {
         MiddlewareUserRules.requireUsername(req.getUsername());
         MiddlewareUserRules.requirePasswordLength(req.getPassword());
 
-        KubernetesClient client = client(req.getClusterId());
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         // 适配器返回"生效的口令"：Kafka 是 operator 生成的，和传进去的不一样
         String effective = adapter.create(client, ref(req.getName(), req.getNamespace(), req.getInstanceId()),
                 req.getUsername(), req.getPassword(), req.getRole());
@@ -72,7 +71,7 @@ public class MiddlewareUserService {
         requirePasswordChangeable(code);
         MiddlewareUserRules.requirePasswordLength(req.getNewPassword());
 
-        KubernetesClient client = client(req.getClusterId());
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         MiddlewareUserRef ref = ref(req.getName(), req.getNamespace(), req.getInstanceId());
         String effective = adapter.changePassword(client, ref, req.getUsername(), req.getNewPassword());
         String password = effective == null || effective.isBlank() ? req.getNewPassword() : effective;
@@ -92,14 +91,14 @@ public class MiddlewareUserService {
 
     public List<String> roles(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
-        return adapter.roles(client(req.getClusterId()),
+        return adapter.roles(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
                 ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
 
     public void drop(String code, MiddlewareUserDeleteRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         requireDeletable(code);
-        KubernetesClient client = client(req.getClusterId());
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         // 只删平台建的账号：不在 -users 里的（内置账号、别人手工建的）平台不接管
         if (!UsersSecret.passwords(UsersSecret.read(client, req.getNamespace(), req.getName()))
                 .containsKey(req.getUsername())) {
@@ -142,13 +141,6 @@ public class MiddlewareUserService {
 
     private static boolean isRedis(String code) {
         return "redis".equals(code);
-    }
-
-    private KubernetesClient client(String clusterId) {
-        if (clusterId == null || clusterId.isBlank()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "请选择集群");
-        }
-        return clients.getAdminClient(clusterId);
     }
 
     private static MiddlewareUserRef ref(String name, String namespace, String instanceId) {

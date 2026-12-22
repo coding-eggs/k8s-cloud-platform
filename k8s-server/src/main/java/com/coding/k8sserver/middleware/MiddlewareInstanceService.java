@@ -13,9 +13,7 @@ import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
-import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
-import com.coding.k8sserver.components.ResourceAccessResolver;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
@@ -41,27 +39,19 @@ import java.util.stream.Collectors;
 /**
  * 中间件实例的执行层：创建/扩容/删除 CR，写凭据 Secret，读实时状态。
  *
- * <p><b>身份</b>：{@link ResourceAccessResolver#resolveNamespacedAccessOrPlatform} ——
- * 租户 token 用租户 client（K8s RBAC 第二道闸）+ 分配表；管理员不带租户时用 admin client（不受分配表限制）。
- *
- * <p><b>配额预检用 admin client 读 ResourceQuota</b>：租户 RBAC 模板里没有 `resourcequotas`
- * （2026-10-22 复审实锤：`kubectl auth can-i list resourcequotas` 对租户 SA 是 no），
- * 用租户 client 读会先 403，用户看到的是权限错误而不是「配额不足」。
+ * <p>配额预检、实例读写和账号管理都通过 {@link MiddlewareClients} 选择当前视图的凭据。
  */
 @Service
 @Slf4j
 public class MiddlewareInstanceService {
 
-    private final ResourceAccessResolver accessResolver;
-    private final KubernetesClientFactory clients;
+    private final MiddlewareClients clients;
     private final NacosChartInstaller nacos;
     private final Map<String, MiddlewareAdapter> adapters;
 
-    public MiddlewareInstanceService(ResourceAccessResolver accessResolver,
-                                     KubernetesClientFactory clients,
+    public MiddlewareInstanceService(MiddlewareClients clients,
                                      NacosChartInstaller nacos,
                                      List<MiddlewareAdapter> adapters) {
-        this.accessResolver = accessResolver;
         this.clients = clients;
         this.nacos = nacos;
         this.adapters = adapters.stream()
@@ -76,15 +66,16 @@ public class MiddlewareInstanceService {
      * 只把那一块记进 {@code warnings}，其余照常返回 —— 否则一个 403 会让整页变成"读不到"。
      */
     public MiddlewareInstanceLiveDTO detail(MiddlewareDetailRequestDTO req) {
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
-        MiddlewareAdapter adapter = adapter(req.getCode());
-
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         MiddlewareInstanceLiveDTO out = new MiddlewareInstanceLiveDTO();
         List<String> warnings = new ArrayList<>();
         out.setWarnings(warnings);
+        if (isNacos(req.getCode())) {
+            // Nacos 由 Chart 部署，没有 Operator 的实例 CR。
+            return detailResources(client, req, out, nacosPodSelector(req.getName()), null);
+        }
 
+        MiddlewareAdapter adapter = adapter(req.getCode());
         // Redis 哨兵、Kafka 等可能有多个实例 CR。主对象的读取错误仍交给调用方处理。
         GenericKubernetesResource live = null;
         List<MiddlewareInstanceLiveDTO.CrView> related = new ArrayList<>();
@@ -136,13 +127,22 @@ public class MiddlewareInstanceService {
 
         String selector = adapter.statusSelector(req.getName(),
                 live == null ? null : live.getKind(), req.getInstanceId());
+        return detailResources(client, req, out, selector, adapter.pvcSelector(req.getName(), req.getInstanceId()));
+    }
+
+    private MiddlewareInstanceLiveDTO detailResources(KubernetesClient client, MiddlewareDetailRequestDTO req,
+                                                       MiddlewareInstanceLiveDTO out, String selector, String pvcSelector) {
+        List<String> warnings = out.getWarnings();
         block(warnings, "Pod", () -> out.setPods(client.pods().inNamespace(req.getNamespace())
                 .withLabelSelector(selector)
                 .list().getItems().stream().map(MiddlewareInstanceService::toPodView).toList()));
 
-        block(warnings, "PVC", () -> out.setPvcs(client.persistentVolumeClaims().inNamespace(req.getNamespace())
-                .withLabelSelector(adapter.pvcSelector(req.getName(), req.getInstanceId()))
-                .list().getItems().stream().map(MiddlewareInstanceService::toPvcView).toList()));
+        block(warnings, "PVC", () -> {
+            var pvcs = isNacos(req.getCode()) ? nacosPvcs(client, req.getNamespace(), req.getName())
+                    : client.persistentVolumeClaims().inNamespace(req.getNamespace())
+                            .withLabelSelector(pvcSelector).list().getItems();
+            out.setPvcs(pvcs.stream().map(MiddlewareInstanceService::toPvcView).toList());
+        });
 
         block(warnings, "Service", () -> {
             // Service 名都比实例名多一段后缀（-master/-haproxy/-kafka-bootstrap…）；Nacos 固定叫 nacos-cs
@@ -379,10 +379,8 @@ public class MiddlewareInstanceService {
     }
 
     public void create(MiddlewareCreateRequestDTO req) {
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
-        assertQuota(req);
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
+        assertQuota(client, req);
 
         if (isNacos(req.getCode())) {
             nacos.create(req);
@@ -443,9 +441,7 @@ public class MiddlewareInstanceService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "暂不支持扩容存储（PVC 扩容依赖各中间件的 Operator 能力），请重建实例或手工扩卷");
         }
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled());
         if (isNacos(req.getCode())) {
             if (enableMetrics) {
@@ -552,20 +548,13 @@ public class MiddlewareInstanceService {
     }
 
     public void delete(MiddlewareDeleteRequestDTO req) {
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
 
         if (isNacos(req.getCode())) {
             nacos.delete(req.getClusterId(), req.getNamespace(), req.getName());
             deleteMetricsResourcesQuietly(client, req.getNamespace(), req.getName());
             if (!req.isKeepPvc()) {
-                // chart 的 PVC 没有 labels（volumeClaimTemplates 只写了 name），只能按名字前缀找：
-                // STS 卷名 = <claimName>-<stsName>-<ordinal>，claimName 固定是 data
-                String prefix = "data-" + req.getName() + "-";
-                client.persistentVolumeClaims().inNamespace(req.getNamespace()).list().getItems().stream()
-                        .filter(p -> p.getMetadata() != null && p.getMetadata().getName() != null
-                                && p.getMetadata().getName().startsWith(prefix))
+                nacosPvcs(client, req.getNamespace(), req.getName())
                         .forEach(p -> client.persistentVolumeClaims().inNamespace(req.getNamespace())
                                 .withName(p.getMetadata().getName()).delete());
             }
@@ -615,9 +604,7 @@ public class MiddlewareInstanceService {
         if (!notBlank(req.getName()) || !notBlank(req.getNamespace()) || !notBlank(req.getNewPassword())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "改密码参数不完整");
         }
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         String authSecret = req.getName() + MilvusMiddlewareAdapter.AUTH_SECRET_SUFFIX;
         Secret secret = client.secrets().inNamespace(req.getNamespace()).withName(authSecret).get();
         if (secret == null) {
@@ -653,9 +640,7 @@ public class MiddlewareInstanceService {
     }
 
     public List<MiddlewareStatusResultDTO> status(MiddlewareStatusRequestDTO req) {
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        KubernetesClient client = clientOf(req.getClusterId(), ctx);
+        KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
 
         if (isNacos(req.getCode())) {
             return nacosStatus(client, req);
@@ -757,9 +742,7 @@ public class MiddlewareInstanceService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "只有 Elasticsearch 实例支持索引查询");
         }
-        var ctx = accessResolver.resolveNamespacedAccessOrPlatform(
-                req.getTenantId(), req.getClusterId(), req.getNamespace());
-        return clientOf(req.getClusterId(), ctx);
+        return clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
     }
 
     /** 从 CR 的 status 里读硬失败：ECK 的 health=red、以及各类 Operator 的 Ready/Available=False condition。 */
@@ -828,51 +811,45 @@ public class MiddlewareInstanceService {
         }
     }
 
-    /** Nacos 不是 CR：有没有对象看 Service 在不在，就绪看 Pod。 */
+    private static String nacosPodSelector(String name) {
+        return "app.kubernetes.io/instance=" + name;
+    }
+
+    /** Chart 卷名固定为 data-<StatefulSet 名>-<序号>，不能把同前缀的其他卷一起展示或删除。 */
+    private static List<PersistentVolumeClaim> nacosPvcs(KubernetesClient client, String namespace, String name) {
+        var volumeName = java.util.regex.Pattern.compile("data-" + java.util.regex.Pattern.quote(name) + "-[0-9]+");
+        return client.persistentVolumeClaims().inNamespace(namespace).list().getItems().stream()
+                .filter(p -> p.getMetadata() != null && p.getMetadata().getName() != null
+                        && volumeName.matcher(p.getMetadata().getName()).matches())
+                .toList();
+    }
+
+    /** Chart 的服务名固定为 nacos-cs，StatefulSet 使用平台生成的 mw-nacos-… 实例名。 */
     private List<MiddlewareStatusResultDTO> nacosStatus(KubernetesClient client, MiddlewareStatusRequestDTO req) {
         List<MiddlewareStatusResultDTO> out = new ArrayList<>();
         for (String name : req.getNames()) {
             MiddlewareStatusResultDTO dto = new MiddlewareStatusResultDTO();
             dto.setName(name);
-            // 不能按 Service 名判断：chart 的 Service 固定叫 nacos-cs，与 release 名无关
-            boolean exists = nacos.exists(req.getClusterId(), req.getNamespace(), name);
-            if (!exists) {
+            var sts = client.apps().statefulSets().inNamespace(req.getNamespace()).withName(name).get();
+            if (sts == null) {
                 dto.setStatus("FAILED");
-                dto.setMessage("实例不存在（release 可能已被删除）");
+                dto.setMessage("未找到 Nacos StatefulSet " + name);
                 out.add(dto);
                 continue;
             }
             List<Pod> pods = client.pods().inNamespace(req.getNamespace())
-                    .withLabel("app.kubernetes.io/instance=" + name).list().getItems();
+                    .withLabelSelector(nacosPodSelector(name)).list().getItems();
             long ready = pods.stream().filter(MiddlewareInstanceService::podReady).count();
             dto.setReplicas(pods.size());
             dto.setReadyReplicas((int) ready);
-            // chart 实例的版本同样只能看线上（STS 的镜像 tag）
             dto.setVersion(MiddlewareAdapter.imageTag(MiddlewareAdapter.firstImage(pods)));
-            if (pods.isEmpty()) {
-                dto.setStatus("CREATING");
-                dto.setMessage("等待 Pod 创建");
-            } else if (ready == pods.size()) {
-                dto.setStatus("READY");
-                dto.setMessage("运行中");
-            } else {
-                dto.setStatus("DEGRADED");
-                dto.setMessage(ready + "/" + pods.size() + " 就绪");
-            }
+            var verdict = MiddlewareStatusEvaluator.evaluate(pods.size(), ready,
+                    sts.getSpec() == null ? null : sts.getSpec().getReplicas(), false, null);
+            dto.setStatus(verdict.status());
+            dto.setMessage(verdict.message());
             out.add(dto);
         }
         return out;
-    }
-
-    private KubernetesClient clientOf(String clusterId, ResourceAccessResolver.AccessContext ctx) {
-        KubernetesClient client = ctx.adminMode()
-                ? clients.getAdminClient(clusterId)
-                : clients.getTenantClient(clusterId, ctx.tenantId());
-        if (client == null) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "租户上下文不可用（租户可能已停用），请联系管理员");
-        }
-        return client;
     }
 
     private MiddlewareAdapter adapter(String code) {
@@ -1031,10 +1008,8 @@ public class MiddlewareInstanceService {
         return req.getName() + "-credentials";
     }
 
-    /** 配额预检：admin client 读 ResourceQuota（租户 SA 没有 resourcequotas 权限）。 */
-    private void assertQuota(MiddlewareCreateRequestDTO req) {
-        KubernetesClient admin = clients.getAdminClient(req.getClusterId());
-        List<ResourceQuota> quotas = admin.resourceQuotas()
+    private void assertQuota(KubernetesClient client, MiddlewareCreateRequestDTO req) {
+        List<ResourceQuota> quotas = client.resourceQuotas()
                 .inNamespace(req.getNamespace()).list().getItems();
         if (quotas.isEmpty()) {
             return;

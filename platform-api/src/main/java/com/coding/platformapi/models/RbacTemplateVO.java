@@ -23,6 +23,9 @@ public class RbacTemplateVO {
     @Schema(description = "权限规则列表")
     private List<PolicyRuleDTO> rules;
 
+    @Schema(description = "本次保存后同步失败的集群，非下发操作不返回")
+    private List<String> syncFailedClusters;
+
     @Schema(description = "是否内置：0 否，1 是")
     private Integer builtIn;
 

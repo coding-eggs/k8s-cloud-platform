@@ -1,12 +1,17 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sStorageClassClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 
@@ -26,6 +31,23 @@ public class StorageClassService {
     private final K8sClient k8s;
     private final K8sPipelineClient pipeline;
     private final K8sStorageClassClient storageClassClient;
+    private final AuthContext auth;
+    private final PlatformTenantMapper tenants;
+
+    /** 租户表单只需要名称。先确认当前有效分配，避免把存储参数、驱动或其他集群的配置返回给用户。 */
+    public List<String> options(String tenantId, String clusterId, String namespace) {
+        String selected = auth.hatTenantId();
+        if (selected != null && !selected.equals(tenantId)) {
+            throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
+        }
+        if ((selected == null && !auth.isPlatformSide()) || !StringUtils.hasText(tenantId)
+                || !StringUtils.hasText(clusterId) || !StringUtils.hasText(namespace)
+                || !tenants.hasNamespaceAccess(tenantId, clusterId, namespace)) {
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
+        }
+        return provisioners(clusterId).stream().map(StorageClassProvisionerDTO::getName)
+                .filter(StringUtils::hasText).distinct().sorted().toList();
+    }
 
     public List<StorageClassDTO> list(StorageClassDTO query) {
         return k8s.list(query);

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
@@ -47,7 +48,7 @@ class ElasticsearchInstanceServiceTest {
                 .thenReturn(new ResourceAccessResolver.AccessContext("tenant", false));
         var clients = mock(KubernetesClientFactory.class);
         when(clients.getTenantClient("c", "tenant")).thenReturn(api.client);
-        service = new MiddlewareInstanceService(access, clients, null, List.of(new ElasticsearchMiddlewareAdapter()));
+        service = new MiddlewareInstanceService(new MiddlewareClients(access, clients), null, List.of(new ElasticsearchMiddlewareAdapter()));
         api.get(ES, ES_CR);
     }
 
@@ -74,6 +75,19 @@ class ElasticsearchInstanceServiceTest {
         req.setName(NAME);
         req.setCode("elasticsearch");
         return req;
+    }
+
+    @Test
+    void creationChecksQuotaUsingTheSameTenantCredentialsAsTheInstance() {
+        var request = new MiddlewareCreateRequestDTO();
+        request.setCode("elasticsearch");
+        request.setClusterId("c");
+        request.setNamespace("demo");
+        request.setTenantId("tenant");
+        request.setName(NAME);
+        api.forbid(CORE + "resourcequotas");
+        assertThatThrownBy(() -> service.create(request)).isInstanceOfSatisfying(
+                KubernetesClientException.class, e -> assertThat(e.getCode()).isEqualTo(403));
     }
 
     @Test

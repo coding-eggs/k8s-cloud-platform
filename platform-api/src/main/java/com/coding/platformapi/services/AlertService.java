@@ -38,13 +38,8 @@ import java.util.Objects;
 /**
  * 告警列表。
  *
- * <p><b>租户边界在这一层</b>（照 {@code NamespaceAllocationService.list} 的口径）：
- * token 带 tenantInfo 时**入参一概不算数**，只按该租户在本集群的命名空间分配去查；
- * 没有租户 claim（平台管理员）才不过滤。
- *
- * <p>⚠️ 租户在本集群一个命名空间都没分配 → 传**空 list**（不是 null）。
- * 空 list 在 mapper 里变成 {@code and 1 = 0}，返回空集；传 null 会退化成"不过滤"，
- * 等于让这个租户看到全平台的告警。
+ * <p>列表和处理操作均按当前身份传入租户 ID，由查询在分页或加锁前核对告警对应的分配。
+ * 只有平台视图可以查看尚未分配的空间和历史分配的告警。
  */
 @Slf4j
 @Service
@@ -120,12 +115,22 @@ public class AlertService {
         this.selfBaseUrl = selfBaseUrl;
     }
 
+    private String alertTenant(TokenUserInfo actor) {
+        if (actor != null) {
+            if (actor.getTenantInfo() != null) {
+                String tenantId = actor.getTenantInfo().getTenantId();
+                if (StringUtils.hasText(tenantId)) return tenantId;
+            } else if (authContext.isPlatformSide()) {
+                return null;
+            }
+        }
+        throw new IllegalArgumentException("请先选择有权访问的租户或平台视图");
+    }
+
     @org.springframework.transaction.annotation.Transactional
     public List<PlatformAlertEventMapper.HandlingEntry> handling(long id, String action, String note) {
-        PlatformAlertEvent row = mapper.lockEvent(id);
         var actor = authContext.current();
-        if (actor == null || row == null || (actor.getTenantInfo() == null && !authContext.isPlatformSide()) || (actor.getTenantInfo() != null && (row.getNamespace() == null ||
-                allocs.selectByTenantClusterNs(actor.getTenantInfo().getTenantId(), row.getClusterId(), row.getNamespace()) == null))) {
+        if (mapper.lockEvent(id, alertTenant(actor)) == null) {
             throw new IllegalArgumentException("没有可访问的告警记录");
         }
         var entries = mapper.handling(id);
@@ -158,18 +163,8 @@ public class AlertService {
         q.setCursorId(req.getCursorId());
         q.setLimit(clamp(req.getLimit()));
 
-        TokenUserInfo info = authContext.current();
-        String tokenTenantId = (info != null && info.getTenantInfo() != null)
-                ? info.getTenantInfo().getTenantId() : null;
-        if (StringUtils.hasText(tokenTenantId)) {
-            List<String> ns = allocs.listByTenantAndCluster(tokenTenantId, req.getClusterId()).stream()
-                    .map(PlatformTenantNamespace::getNamespace)
-                    .filter(StringUtils::hasText)
-                    .distinct()
-                    .toList();
-            q.setNamespaces(ns);
-        }
-        // 无租户 claim（平台管理员）→ namespaces 保持 null = 不过滤
+        String tokenTenantId = alertTenant(authContext.current());
+        q.setTenantId(tokenTenantId);
         List<PlatformAlertEvent> rows = mapper.query(q);
         attachSources(rows, req.getClusterId(), tokenTenantId);
         attachNotifyChannel(rows);

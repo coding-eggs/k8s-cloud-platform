@@ -14,10 +14,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { appDependencyApi, middlewareApi } from '@/api'
+import { apiCodes } from '@/apiCodes'
+import { usePermission } from '@/stores/permission'
 import { MIDDLEWARE_FIELDS, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
 import type { AppCopyItem, AppDependencyRequest, MiddlewareCatalogItem, MiddlewareInstance } from '@/types'
 import {
-  CREATE_EXCLUDED, emptyExternal, externalPayload, keyProblem, type ExternalForm,
+  CREATE_EXCLUDED, dependencyModes, emptyExternal, externalPayload, keyProblem, type DependencyMode, type ExternalForm,
 } from './dependencyUtil'
 import { errMsg } from './releaseUtil'
 import type { SecretCtx } from './useNamespaceSecrets'
@@ -45,8 +47,10 @@ const visible = computed({
   set: (v) => emit('update:modelValue', v),
 })
 
-type Mode = 'CREATE' | 'BIND' | 'EXTERNAL'
-const mode = ref<Mode>('CREATE')
+const perm = usePermission()
+const modes = computed(() => dependencyModes(perm.has(apiCodes.middlewareRead), props.copyItem?.kind))
+const mode = ref<DependencyMode>('CREATE')
+const modeAllowed = computed(() => modes.value.allowed.includes(mode.value))
 const key = ref('')
 const submitting = ref(false)
 const error = ref('')
@@ -196,7 +200,7 @@ const extForm = ref<{ valid: boolean; reload: () => Promise<void> } | null>(null
 
 // ---------------- 提交 ----------------
 const canSubmit = computed(() => {
-  if (!key.value || keyHint.value || submitting.value) return false
+  if (!modeAllowed.value || !perm.has(apiCodes.applicationWrite) || !key.value || keyHint.value || submitting.value) return false
   if (mode.value === 'CREATE') return !!code.value && !!item.value && itemReady(item.value)
   if (mode.value === 'BIND') return bindable.value.some(i => i.id === instanceId.value)
   return !!extForm.value?.valid
@@ -242,7 +246,7 @@ async function submit(): Promise<void> {
 
 watch(() => props.modelValue, (open) => {
   if (!open) return
-  mode.value = props.copyItem ? (props.copyItem.kind === 'EXTERNAL' ? 'EXTERNAL' : 'BIND') : 'CREATE'
+  mode.value = modes.value.initial
   key.value = props.copyItem?.logicalName ?? ''
   bindType.value = props.copyItem?.productType ?? ''
   error.value = ''
@@ -250,8 +254,8 @@ watch(() => props.modelValue, (open) => {
   instances.value = []
   ext.value = emptyExternal()
 })
-watch([visible, mode], ([open, m]) => {
-  if (!open) return
+watch([visible, mode, modeAllowed], ([open, m, allowed]) => {
+  if (!open || !allowed) return
   error.value = ''
   if (m === 'CREATE') void loadCreateOptions().then(resetCreate)
   if (m === 'BIND' && !instLoading.value && !instances.value.length) void loadInstances()
@@ -265,10 +269,13 @@ watch([visible, mode], ([open, m]) => {
     <el-form label-width="96px" @submit.prevent>
       <el-form-item label="来源">
         <el-radio-group v-model="mode">
-          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="CREATE">新建实例</el-radio-button>
-          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="BIND">绑定已有实例</el-radio-button>
+          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="CREATE" :disabled="!modes.allowed.includes('CREATE')">新建实例</el-radio-button>
+          <el-radio-button v-if="copyItem?.kind !== 'EXTERNAL'" value="BIND" :disabled="!modes.allowed.includes('BIND')">绑定已有实例</el-radio-button>
           <el-radio-button v-if="!copyItem || copyItem.kind === 'EXTERNAL'" value="EXTERNAL">外部连接</el-radio-button>
         </el-radio-group>
+        <div v-if="copyItem?.kind !== 'EXTERNAL' && !modes.allowed.includes('CREATE')" class="app-dep-dlg__tip">
+          新建或绑定中间件实例需要中间件读取权限，请联系管理员授权。
+        </div>
       </el-form-item>
       <el-form-item label="依赖名" required>
         <el-input v-model="key" :readonly="!!copyItem" maxlength="20" spellcheck="false" placeholder="如 order-db（创建后不可改，引用时写成 ${order-db.host}）" />
@@ -276,7 +283,7 @@ watch([visible, mode], ([open, m]) => {
       </el-form-item>
 
       <!-- 新建 -->
-      <template v-if="mode === 'CREATE'">
+      <template v-if="modeAllowed && mode === 'CREATE'">
         <div v-loading="catalogLoading">
           <el-form-item label="中间件" required>
             <el-select v-model="code" placeholder="选择中间件类型" style="width: 100%" @change="applyCode">
@@ -325,7 +332,7 @@ watch([visible, mode], ([open, m]) => {
       </template>
 
       <!-- 绑定 -->
-      <template v-else-if="mode === 'BIND'">
+      <template v-else-if="modeAllowed && mode === 'BIND'">
         <el-form-item v-if="copyItem" label="中间件类型" required>
           <span v-if="copyItem.productType">{{ copyItem.productType }}</span>
           <el-select v-else v-model="bindType" placeholder="待选择类型" @change="instanceId = ''">
@@ -347,7 +354,7 @@ watch([visible, mode], ([open, m]) => {
       </template>
 
       <!-- 外部 -->
-      <AppExternalForm v-else ref="extForm" v-model="ext" :ctx="secretCtx" />
+      <AppExternalForm v-else-if="modeAllowed && mode === 'EXTERNAL'" ref="extForm" v-model="ext" :ctx="secretCtx" />
 
       <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
     </el-form>

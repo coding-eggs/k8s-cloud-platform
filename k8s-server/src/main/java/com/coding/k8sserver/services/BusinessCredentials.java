@@ -51,6 +51,19 @@ public class BusinessCredentials {
         return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message);
     }
 
+    /** 跨空间预览与实际复制使用同一份连接键清单，运维字段只保留在来源 Secret。 */
+    public static Map<String, String> mirrorData(Secret source, Set<String> keys, String sourceName) {
+        if (keys == null || keys.isEmpty()) throw deny("依赖凭据 " + sourceName + " 没有可复制的连接键");
+        var data = new java.util.LinkedHashMap<String, String>();
+        for (var key : keys) {
+            if (source.getData() == null || !source.getData().containsKey(key)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "依赖凭据 " + sourceName + " 缺少连接键 " + key);
+            }
+            data.put(key, source.getData().get(key));
+        }
+        return data;
+    }
+
     private record Key(String namespace, String name) {}
     private record Grant(String sourceNamespace, String sourceName, String targetName) {}
 
@@ -214,7 +227,8 @@ public class BusinessCredentials {
                                 .withName(mirror.sourceName).get();
                         if (source == null) throw deny(field + " 找不到依赖凭据 " + mirror.sourceName);
                         requireSource(source, mirror.sourceNamespace, mirror.sourceName, name);
-                        available.put(key, source.getData() == null ? Set.of() : source.getData().keySet());
+                        available.put(key, mirrorData(source, connectionKeys.get(key),
+                                mirror.sourceNamespace + "/" + mirror.sourceName).keySet());
                         return "DEPENDENCY";
                     }
                 }

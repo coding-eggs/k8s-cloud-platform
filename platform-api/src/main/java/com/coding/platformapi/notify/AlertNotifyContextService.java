@@ -52,13 +52,13 @@ public class AlertNotifyContextService {
             log.warn("读集群信息失败（cluster={}）: {}", clusterId, e.getMessage());
         }
 
-        Map<String, String> nsToTenant = new HashMap<>();
+        Map<String, PlatformTenantNamespace> allocations = new HashMap<>();
         try {
-            List<PlatformTenantNamespace> rows = allocs.listByCluster(clusterId);
+            List<PlatformTenantNamespace> rows = allocs.listActiveByCluster(clusterId);
             if (rows != null) {
                 for (PlatformTenantNamespace r : rows) {
                     if (StringUtils.hasText(r.getNamespace()) && StringUtils.hasText(r.getTenantId())) {
-                        nsToTenant.putIfAbsent(r.getNamespace(), r.getTenantId());
+                        allocations.putIfAbsent(r.getNamespace(), r);
                     }
                 }
             }
@@ -73,10 +73,13 @@ public class AlertNotifyContextService {
             if (e == null || e.getId() == null || !StringUtils.hasText(e.getNamespace())) {
                 continue;
             }
-            String tenantId = nsToTenant.get(e.getNamespace());
-            if (tenantId == null) {
-                continue;                      // 没分配给任何租户：不编一个出来
+            var allocation = allocations.get(e.getNamespace());
+            // 与告警列表的 CurrentAlertAllocation 一致。重发的旧告警不归给同名空间的新租户。
+            if (allocation == null || allocation.getCreateTime() == null || e.getStartsAt() == null
+                    || e.getStartsAt().before(allocation.getCreateTime())) {
+                continue;
             }
+            String tenantId = allocation.getTenantId();
             tenantIds.put(e.getId(), tenantId);
             tenantNames.put(e.getId(), nameCache.computeIfAbsent(tenantId, this::tenantName));
         }

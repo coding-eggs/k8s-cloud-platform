@@ -21,6 +21,8 @@ class OverviewPermissionMigrationTest {
 
     private static final String[][] ROWS = {
             // id, resource, action, code, roles...
+            {"perm_res_sc_options", "/storageclasses/options", "POST", "tenant:pvc:list",
+                    "builtin_role_admin", "builtin_role_tenant_admin", "builtin_role_tenant_member"},
             {"perm_cluster_policy_list", "/cluster/admission-policies", "POST", "platform:cluster:manage", "builtin_role_admin"},
             {"perm_cluster_policy_preview", "/cluster/admission-policies/preview", "POST", "platform:cluster:policy:manage", "builtin_role_admin"},
             {"perm_cluster_policy_change", "/cluster/admission-policies/change", "POST", "platform:cluster:policy:manage", "builtin_role_admin"},

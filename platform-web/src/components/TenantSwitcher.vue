@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { tenantSwitchPath } from '@/router/tenantSwitch'
+import { canSwitchView, tenantSwitchPath } from '@/router/tenantSwitch'
 import { switchTenant } from '@/auth/oauth'
 import { userApi } from '@/api'
 import { usePermission } from '@/stores/permission'
@@ -17,15 +17,13 @@ const loading = ref(false)
 const switching = ref(false)
 const open = ref(false)
 
-/** my-tenants 非空即显示（0 个→隐藏，平台视图即其常态，spec §4.5） */
-const visible = computed(() => tenants.value.length > 0)
-
 /** 当前租户 id；平台视图是 '' */
 const currentId = computed(() => perm.currentTenant?.tenantId ?? '')
 const isPlatformView = computed(() => perm.currentTenant == null)
 
-/** 有切换余地才给交互：管理员总能回平台视图；非管理员只有多于一个租户时才有意义 */
-const canSwitch = computed(() => perm.canSwitchToPlatform || tenants.value.length > 1)
+const canSwitch = computed(() => canSwitchView(currentId.value, perm.canSwitchToPlatform, tenants.value))
+// 即使租户列表临时加载失败，已进入租户的管理员也能切回平台。
+const visible = computed(() => tenants.value.length > 0 || canSwitch.value)
 
 /** 非管理员在 base token 的极短瞬间（bootstrap 尚未落进租户）不谎称「平台视图」 */
 const displayName = computed(() => {
@@ -47,7 +45,7 @@ async function loadTenants(): Promise<void> {
   try {
     tenants.value = sortTenantsDefaultFirst(await userApi.myTenants())
   } catch {
-    // 拉不到（会话失效由 http.ts 统一跳登录）→ 保持隐藏，不打扰
+    // 保留已加载的选项。会话失效由 http.ts 统一处理。
   } finally {
     loading.value = false
   }
@@ -166,8 +164,10 @@ onMounted(() => {
           </span>
           <el-icon v-if="isPlatformView" class="scope-check"><Check /></el-icon>
         </button>
-        <div class="scope-divider" />
-        <div class="scope-section">我的租户</div>
+        <template v-if="tenants.length">
+          <div class="scope-divider" />
+          <div class="scope-section">我的租户</div>
+        </template>
       </template>
 
       <button

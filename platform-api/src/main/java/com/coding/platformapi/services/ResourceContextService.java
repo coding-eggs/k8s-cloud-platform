@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.admin.ResourceContextDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -24,9 +25,8 @@ import java.util.stream.Collectors;
  * </ul>
  * 无任何 K8s 调用；没有分配的租户不出现在级联里（其资源无从操作）。
  *
- * <p>帽过滤：带租户上下文（session-renewal+tenant_id 签发的帽子 token）时只输出该租户的节点——
- * 端点虽在 /resource/** 豁免下（登录即可），目录也不该让成员枚举他人租户的集群/命名空间布局。
- * base token（管理员未切换/代管）返回全量。
+ * <p>租户视图只输出当前租户，平台视图可跨租户。普通用户首次登录尚未选择租户时，
+ * 可切换的租户由 /user/my-tenants 提供，此处不返回资源目录。
  */
 @Service
 @RequiredArgsConstructor
@@ -35,8 +35,13 @@ public class ResourceContextService {
     private final PlatformTenantMapper tenantMapper;
     private final K8sClusterMapper clusterMapper;
     private final PlatformTenantNamespaceMapper allocationMapper;
+    private final AuthContext auth;
 
-    public ResourceContextDTO build(String hatTenantId) {
+    public ResourceContextDTO build() {
+        String hatTenantId = auth.hatTenantId();
+        if (hatTenantId == null && !auth.isPlatformSide()) {
+            return new ResourceContextDTO();
+        }
         Map<String, K8sCluster> enabledClusters = clusterMapper.listAll().stream()
                 .filter(c -> c.getEnabled() == 1)
                 .collect(Collectors.toMap(K8sCluster::getClusterId, Function.identity()));

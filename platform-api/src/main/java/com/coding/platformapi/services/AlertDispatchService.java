@@ -19,12 +19,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 告警投递引擎：告警落库后决定「用哪个渠道、发给谁、发没发出去」。
@@ -158,106 +155,92 @@ public class AlertDispatchService {
                 continue;
             }
 
-            // 2.1 幂等领取：只有第一次才发
-            List<AlertDelivery> claimed = new ArrayList<>();
+            // 按投递记录去重，同一渠道只有租户和收件人均相同的告警才合并发送。
+            Map<RuleScope, List<String>> recipientsByRule = new HashMap<>();
+            Map<Audience, List<Pending>> groups = new LinkedHashMap<>();
             for (PlatformAlertEvent e : batch) {
+                String tenantId = context.tenantId(e.getId());
+                if (StringUtils.hasText(channel.getTenantId()) && !channel.getTenantId().equals(tenantId)) {
+                    continue;
+                }
                 AlertDelivery d = new AlertDelivery();
                 d.setEventId(e.getId());
                 d.setChannelCode(channel.getCode());
                 d.setAlertStatus(e.getStatus());
                 d.setStatus("PENDING");
                 d.setCreatedAt(new Date());
-                if (deliveries.insertIfAbsent(d) == 1) {
-                    claimed.add(d);
+                if (deliveries.insertIfAbsent(d) != 1) continue;
+
+                // 异步投递没有用户会话，优先从规则注解获取 CR 名。
+                String ruleName = mapValue(e.getAnnotations(), "platform_rule");
+                if (!StringUtils.hasText(ruleName)) {
+                    ruleName = ruleSourceResolver.crNameOf(clusterId, tenantId, e);
                 }
-            }
-            if (claimed.isEmpty()) {
-                continue;
-            }
-
-            // ⚠️ 投递只带**本次真正领取成功**的那几条。
-            // Alertmanager 的 groupBy 是 (namespace, alertname)：一个已 firing 的组里新加入一条告警时，
-            // 它会把**整组**重推过来 —— 用整个 batch 发信，用户会再收到一封把老告警又列一遍的邮件，
-            // 而且 recipients 是对整个 batch 取并集，会把 A 规则的告警发给 B 规则的收件人。
-            Set<Long> claimedIds = new HashSet<>();
-            for (AlertDelivery d : claimed) {
-                claimedIds.add(d.getEventId());
-            }
-            List<PlatformAlertEvent> mailEvents =
-                    batch.stream().filter(ev -> claimedIds.contains(ev.getId())).toList();
-
-            // 2.2 收件人
-            List<String> recipients = recipientsFor(clusterId, mailEvents, context);
-            if (recipients.isEmpty()) {
-                claimed.forEach(d -> deliveries.markFailed(d.getId(), "无有效收件人", 0));
-                continue;
-            }
-
-            // 2.3 发送 + 重试
-            NotificationSender sender = senders.get(channel.getType());
-            if (sender == null) {
-                String reason = "不支持的通知类型: " + channel.getType();
-                claimed.forEach(d -> deliveries.markFailed(d.getId(), reason, 0));
-                continue;
-            }
-            int attempts = 0;
-            Exception last = null;
-            for (int i = 0; i < MAX_ATTEMPTS; i++) {
-                attempts++;
-                try {
-                    sender.send(channel, recipients, mailEvents, context);
-                    last = null;
-                    break;
-                } catch (Exception ex) {
-                    last = ex;
-                    log.warn("告警投递失败（channel={} attempt={}）: {}",
-                            channel.getCode(), attempts, ex.getMessage());
-                    if (i < MAX_ATTEMPTS - 1) {
-                        sleep(BACKOFF_MS[i]);
-                    }
+                var rule = new RuleScope(tenantId, e.getNamespace(), ruleName);
+                var recipients = recipientsByRule.computeIfAbsent(rule, key -> recipientsFor(clusterId, key));
+                if (recipients.isEmpty()) {
+                    deliveries.markFailed(d.getId(), "无有效收件人", 0);
+                    continue;
                 }
+                groups.computeIfAbsent(new Audience(tenantId, recipients), key -> new ArrayList<>())
+                        .add(new Pending(e, d));
             }
-            if (last == null) {
-                claimed.forEach(d -> deliveries.markSent(d.getId()));
-            } else {
-                String msg = truncate(last.getMessage() == null
-                        ? last.getClass().getSimpleName() : last.getMessage());
-                int n = attempts;
-                claimed.forEach(d -> deliveries.markFailed(d.getId(), msg, n));
-            }
+            groups.forEach((audience, pending) -> sendBatch(channel, audience.recipients(), pending, context));
         }
     }
 
-    /**
-     * 收件人：绑定表的 user_ids（按 CR 名反查）→ 没有则该命名空间所属租户的管理员
-     * → 还**一个能发的邮箱都没有**时兜底到平台管理员（租户没管理员 / 都没填邮箱 /
-     * 命名空间压根不属于任何租户 —— 后者是集群级告警的常态）。
-     * 最后统一过滤掉没填邮箱的用户。
-     */
-    private List<String> recipientsFor(String clusterId, List<PlatformAlertEvent> batch,
-                                       NotifyContext context) {
-        Set<String> userIds = new LinkedHashSet<>();
-        for (PlatformAlertEvent e : batch) {
-            String tenantId = context.tenantId(e.getId());
-            // CR 名优先取规则自带的 platform_rule **注解** —— 投递在 @Async 线程上跑，
-            // 没有请求上下文就没有 Authorization，去集群反查只会拿到 401。
-            String ruleName = mapValue(e.getAnnotations(), "platform_rule");
-            if (!StringUtils.hasText(ruleName)) {
-                ruleName = ruleSourceResolver.crNameOf(clusterId, tenantId, e);
+    private record RuleScope(String tenantId, String namespace, String ruleName) {}
+    private record Audience(String tenantId, List<String> recipients) {}
+    private record Pending(PlatformAlertEvent event, AlertDelivery delivery) {}
+
+    private void sendBatch(NotificationChannel channel, List<String> recipients, List<Pending> pending,
+                           NotifyContext context) {
+        var mailEvents = pending.stream().map(Pending::event).toList();
+        var claimed = pending.stream().map(Pending::delivery).toList();
+        NotificationSender sender = senders.get(channel.getType());
+        if (sender == null) {
+            String reason = "不支持的通知类型: " + channel.getType();
+            claimed.forEach(d -> deliveries.markFailed(d.getId(), reason, 0));
+            return;
+        }
+        int attempts = 0;
+        Exception last = null;
+        for (int i = 0; i < MAX_ATTEMPTS; i++) {
+            attempts++;
+            try {
+                sender.send(channel, recipients, mailEvents, context);
+                last = null;
+                break;
+            } catch (Exception ex) {
+                last = ex;
+                log.warn("告警投递失败（channel={} attempt={}）: {}",
+                        channel.getCode(), attempts, ex.getMessage());
+                if (i < MAX_ATTEMPTS - 1) {
+                    sleep(BACKOFF_MS[i]);
+                }
             }
-            RuleNotify binding = ruleName == null
-                    ? null : bindings.selectByRule(clusterId, e.getNamespace(), ruleName);
-            if (binding != null) {
-                userIds.addAll(parseIds(binding.getUserIds()));
-            } else if (tenantId != null) {
-                userIds.addAll(userService.tenantAdminUserIds(tenantId));
-            }
+        }
+        if (last == null) {
+            claimed.forEach(d -> deliveries.markSent(d.getId()));
+        } else {
+            String msg = truncate(last.getMessage() == null
+                    ? last.getClass().getSimpleName() : last.getMessage());
+            int n = attempts;
+            claimed.forEach(d -> deliveries.markFailed(d.getId(), msg, n));
+        }
+    }
+
+    private List<String> recipientsFor(String clusterId, RuleScope rule) {
+        RuleNotify binding = rule.ruleName() == null ? null
+                : bindings.selectByRule(clusterId, rule.namespace(), rule.ruleName());
+        List<String> userIds = binding == null ? List.of()
+                : userService.boundRecipientIds(rule.tenantId(), parseIds(binding.getUserIds()));
+        if (userIds.isEmpty() && rule.tenantId() != null) {
+            userIds = userService.tenantAdminUserIds(rule.tenantId());
         }
         List<String> emails = userService.emailsOf(userIds);
-        if (!emails.isEmpty()) {
-            return emails;
-        }
-        return userService.emailsOf(userService.platformAdminUserIds());
+        if (emails.isEmpty()) emails = userService.emailsOf(userService.platformAdminUserIds());
+        return emails.stream().distinct().sorted().toList();
     }
 
     private List<String> parseIds(String jsonIds) {

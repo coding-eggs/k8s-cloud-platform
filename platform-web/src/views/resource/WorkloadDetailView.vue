@@ -430,6 +430,10 @@ const contextDesc = computed(() => {
 
     </PageHeader>
 
+    <el-alert v-if="ready && !loadError && detail?.scaleUpBlockedReason"
+      class="scale-notice" type="warning" :closable="false" show-icon
+      :title="`当前工作负载暂不能扩容，仍可缩容。${detail.scaleUpBlockedReason}`" />
+
     <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后查看工作负载详情。" />
 
     <template v-else-if="loadError">
@@ -439,8 +443,6 @@ const contextDesc = computed(() => {
     </template>
 
     <div v-else-if="detail" class="wl-detail">
-      <el-alert v-if="detail.scaleUpBlockedReason" type="warning" :closable="false" show-icon
-        title="当前模板暂不能扩容，仍可缩容" :description="detail.scaleUpBlockedReason" />
       <!-- 左：基本信息 -->
       <aside class="col col-side">
         <section class="panel info-card">
@@ -739,6 +741,7 @@ const contextDesc = computed(() => {
 
 /* 页面占满一屏：PageHeader 固定 + grid 撑满剩余，三列各自内部滚动（宽屏） */
 .wl-page { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.scale-notice { flex: none; margin-bottom: 16px; overflow-wrap: anywhere; }
 
 .wl-detail {
   flex: 1 1 auto;
@@ -771,7 +774,10 @@ const contextDesc = computed(() => {
 /* 窄屏：恢复单列堆叠 + 整页滚动（不固定一屏高） */
 @media (max-width: 1180px) {
   .wl-page { height: auto; overflow: visible; }
-  .wl-detail { flex: none; grid-template-columns: 1fr; align-items: start; }
+  .wl-page :deep(.page-header) { flex-wrap: wrap; gap: 12px; }
+  .wl-page :deep(.ph-actions) { max-width: 100%; flex-wrap: wrap; }
+  .wl-page :deep(.ph-actions .el-button + .el-button) { margin-left: 0; }
+  .wl-detail { flex: none; grid-template-columns: minmax(0, 1fr); align-items: start; }
   .col, .col-side, .col-main { overflow: visible; }
   .main-board { flex: none; overflow: visible; }
 }

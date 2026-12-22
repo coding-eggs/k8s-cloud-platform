@@ -111,8 +111,8 @@ public class ResourceAccessResolver {
                 && platformTenantMapper.hasNamespaceAccess(tenantId, clusterId, namespace);
     }
 
-    /** 高风险集群变更仅允许内置平台管理员执行。 */
-    public void assertApplicationTenant(String tenantId) {
+    /** 平台视图可代管，租户视图必须与服务端确认的目标租户一致。 */
+    public void assertTenantOrPlatform(String tenantId) {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         String current = tokenTenantIdFrom(auth);
         if (!StringUtils.hasText(current)) {

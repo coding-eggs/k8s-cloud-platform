@@ -2,7 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
-import com.coding.common.models.k8s.dto.StorageClassDTO;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.EsIndexDetailDTO;
 import com.coding.common.models.middleware.EsIndexSummaryDTO;
 import com.coding.common.models.middleware.MiddlewareCatalogItemDTO;
@@ -33,7 +33,6 @@ import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
 import com.coding.data.models.system.PlatformMiddlewareOperator;
 import com.coding.common.components.cache.RedisJsonCache;
-import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
@@ -82,7 +81,7 @@ public class MiddlewareService {
     private final K8sMiddlewareClient client;
     private final MiddlewareCatalog catalog;
     private final JsonMapper jsonMapper;
-    private final K8sClient k8s;
+    private final StorageClassService storageClasses;
     private final PlatformTenantNamespaceMapper allocations;
     private final RedisJsonCache cache;
     private final com.coding.platformapi.metrics.MetricsService metrics;
@@ -106,7 +105,7 @@ public class MiddlewareService {
                              K8sMiddlewareClient client,
                              MiddlewareCatalog catalog,
                              JsonMapper jsonMapper,
-                             K8sClient k8s,
+                             StorageClassService storageClasses,
                              PlatformTenantNamespaceMapper allocations,
                              RedisJsonCache cache,
                              com.coding.platformapi.metrics.MetricsService metrics,
@@ -124,7 +123,7 @@ public class MiddlewareService {
         this.client = client;
         this.catalog = catalog;
         this.jsonMapper = jsonMapper;
-        this.k8s = k8s;
+        this.storageClasses = storageClasses;
         this.allocations = allocations;
         this.cache = cache;
         this.metrics = metrics;
@@ -181,7 +180,7 @@ public class MiddlewareService {
     }
 
     /**
-     * 创建表单的可选项：命名空间按租户分配表收窄；StorageClass 走管理端读（租户 SA 无此权限）。
+     * 创建表单的可选项：命名空间按租户分配表收窄，存储类只取名称，不能调用平台专属的完整列表接口。
      * 读失败降级为空列表，不让一个存储类查询把整个表单打挂。
      */
     public MiddlewareFormOptionsDTO formOptions(String clusterId, String tenantId) {
@@ -195,10 +194,8 @@ public class MiddlewareService {
                 .filter(Objects::nonNull)
                 .distinct().sorted().toList());
         try {
-            StorageClassDTO query = new StorageClassDTO();
-            query.setClusterId(clusterId);
-            out.setStorageClasses(k8s.list(query).stream()
-                    .map(StorageClassDTO::getName)
+            out.setStorageClasses(storageClasses.provisioners(clusterId).stream()
+                    .map(StorageClassProvisionerDTO::getName)
                     .filter(Objects::nonNull)
                     .sorted().toList());
         } catch (RuntimeException e) {

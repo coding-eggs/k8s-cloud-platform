@@ -26,7 +26,7 @@ class PostgresqlUserAdapterTest {
         assertThat(cr.getApiVersion()).isEqualTo("postgresql.cnpg.io/v1");
         assertThat(spec(cr))
                 .containsEntry("name", "alice")
-                .containsEntry("cluster", "mw-pg-abcdefgh")
+                .containsEntry("cluster", Map.of("name", "mw-pg-abcdefgh"))
                 .containsEntry("login", true)
                 .containsEntry("ensure", "present");
         assertThat((Map<String, Object>) spec(cr).get("passwordSecret"))

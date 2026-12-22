@@ -50,6 +50,7 @@ class AppTargetGuardTest {
                 new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build(),
                 new NamespaceBuilder().withNewMetadata().withUid("new").endMetadata().build());
         assertThat(guard.client(ctx, "c")).isSameAs(tenant);
+        verify(access).assertTenantOrPlatform("t");
         assertThatThrownBy(() -> guard.client(ctx, "c")).hasMessageContaining("重建");
         allocation.setId("new");
         assertThatThrownBy(() -> guard.client(ctx, "c")).hasMessageContaining("分配");

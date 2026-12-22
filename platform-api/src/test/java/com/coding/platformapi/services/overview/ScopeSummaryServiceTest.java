@@ -74,9 +74,9 @@ class ScopeSummaryServiceTest {
         when(tenantOverview.allocationsByCluster("t1")).thenReturn(Map.of("c1", List.of("a"), "c2", List.of("b")));
         when(apps.countByStatus(eq("c1"), any())).thenReturn(List.of(count("READY", 2)));
         when(apps.countByStatus(eq("c2"), any())).thenReturn(List.of(count("READY", 1)));
-        when(alerts.countFiringByNamespace("c1", List.of("a"))).thenReturn(List.of(
+        when(alerts.countFiringByNamespace("c1", List.of("a"), "t1")).thenReturn(List.of(
                 new PlatformAlertEventMapper.NamespaceSeverityCount("a", "warning", 2)));
-        when(alerts.countFiringByNamespace("c2", List.of("b"))).thenReturn(List.of(
+        when(alerts.countFiringByNamespace("c2", List.of("b"), "t1")).thenReturn(List.of(
                 new PlatformAlertEventMapper.NamespaceSeverityCount("b", "critical", 1)));
 
         ScopeSummaryView v = service.tenant("t1");

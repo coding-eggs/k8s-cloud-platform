@@ -1,7 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive, ref } from 'vue'
-import { tenantSwitchPath, useTenantApplicationId } from '../tenantSwitch.ts'
+import { canSwitchView, tenantSwitchPath, useTenantApplicationId } from '../tenantSwitch.ts'
+
+test('a single enabled tenant remains selectable if automatic sign-in did not finish', () => {
+  const tenants = [{ id: 't1', status: 1 }]
+  assert.equal(canSwitchView('', false, tenants), true)
+  assert.equal(canSwitchView('t1', false, tenants), false)
+  assert.equal(canSwitchView('', false, [{ id: 't1', status: 0 }]), false)
+  assert.equal(canSwitchView('t1', false, [...tenants, { id: 't2', status: 1 }]), true)
+  assert.equal(canSwitchView('t1', true, []), true)
+})
 
 test('switching tenants drops application and service deep links but keeps ordinary pages', () => {
   for (const route of ['application-detail', 'application-service']) {

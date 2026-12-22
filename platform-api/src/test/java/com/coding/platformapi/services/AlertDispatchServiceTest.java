@@ -49,6 +49,7 @@ class AlertDispatchServiceTest {
         resolver = mock(RuleSourceResolver.class);
         deliveries = mock(AlertDeliveryMapper.class);
         users = mock(NotificationUserService.class);
+        when(users.boundRecipientIds(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
         nsToTenant.clear();
         notifyContext = mock(com.coding.platformapi.notify.AlertNotifyContextService.class);
         // 租户口径由 nsToTenant 决定，与真实现（分配表）同形
@@ -358,7 +359,37 @@ class AlertDispatchServiceTest {
         verify(deliveries, never()).markSent(any());
     }
 
-    /** 一次 dispatch 里两条走同一渠道 → **合并成一封**。 */
+    @Test
+    void shared_channel_keeps_each_tenant_and_recipient_list_separate() throws Exception {
+        tenantOwns("first", "t1");
+        tenantOwns("second", "t2");
+        when(channels.resolveEnabled("global")).thenReturn(channel("global", null, true));
+        when(users.tenantAdminUserIds("t1")).thenReturn(List.of("u1"));
+        when(users.tenantAdminUserIds("t2")).thenReturn(List.of("u2"));
+        when(users.platformAdminUserIds()).thenReturn(List.of("platform"));
+        when(users.emailsOf(any())).thenAnswer(inv -> inv.<java.util.Collection<String>>getArgument(0)
+                .stream().map(uid -> uid + "@x.com").toList());
+        var first = event(1, "first", "{\"platform_notify\":\"global\"}", "firing");
+        var second = event(2, "second", first.getLabels(), "firing");
+        var third = event(3, "first", first.getLabels(), "firing");
+        var history = event(4, "previous", first.getLabels(), "resolved");
+        var binding = new RuleNotify();
+        binding.setUserIds("[\"u3\"]");
+        third.setAnnotations("{\"platform_rule\":\"custom\"}");
+        history.setAnnotations(third.getAnnotations());
+        when(bindings.selectByRule("c1", "first", "custom")).thenReturn(binding);
+        when(bindings.selectByRule("c1", "previous", "custom")).thenReturn(binding);
+
+        svc.dispatch("c1", List.of(first, second, third, history));
+
+        verify(sender).send(any(), eq(List.of("u1@x.com")), eq(List.of(first)), any());
+        verify(sender).send(any(), eq(List.of("u2@x.com")), eq(List.of(second)), any());
+        verify(sender).send(any(), eq(List.of("u3@x.com")), eq(List.of(third)), any());
+        verify(sender).send(any(), eq(List.of("platform@x.com")), eq(List.of(history)), any());
+        verify(deliveries, times(4)).markSent(any());
+    }
+
+    /** 同一租户、渠道与收件人，合并成一封。 */
     @Test
     void events_on_the_same_channel_are_sent_in_one_batch() throws Exception {
         tenantOwns("ns", "t1");

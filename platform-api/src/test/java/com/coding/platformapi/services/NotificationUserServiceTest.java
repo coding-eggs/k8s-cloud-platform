@@ -38,6 +38,7 @@ class NotificationUserServiceTest {
         u.setId(id);
         u.setDisplayName(name);
         u.setEmail(email);
+        u.setStatus((byte) 1);
         return u;
     }
 
@@ -82,6 +83,24 @@ class NotificationUserServiceTest {
         when(platformRoles.selectUserIdsByRoleCode("admin")).thenReturn(List.of("pa1"));
 
         assertThat(svc.platformAdminUserIds()).containsExactly("pa1");
+    }
+
+    @Test
+    void bound_recipients_must_still_belong_to_the_tenant_or_be_platform_admins() {
+        when(members.selectByTenantId("t1")).thenReturn(List.of(member("active")));
+        when(platformRoles.selectUserIdsByRoleCode("admin")).thenReturn(List.of("admin"));
+        var ids = List.of("active", "removed", "admin");
+
+        assertThat(svc.boundRecipientIds("t1", ids)).containsExactly("active", "admin");
+        assertThat(svc.boundRecipientIds(null, ids)).containsExactly("admin");
+    }
+
+    @Test
+    void disabled_users_do_not_receive_alerts() {
+        var disabled = user("u1", "停用", "x@x.com");
+        disabled.setStatus((byte) 0);
+        when(users.selectByIds(List.of("u1"))).thenReturn(List.of(disabled));
+        assertThat(svc.emailsOf(List.of("u1"))).isEmpty();
     }
 
     /** 投递用：没有邮箱的用户必须被过滤掉（否则会往空地址发）。 */

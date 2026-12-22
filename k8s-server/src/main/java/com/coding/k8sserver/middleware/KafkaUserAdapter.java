@@ -89,20 +89,30 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
                 .withName(username).get() != null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST, "用户已存在：" + username);
         }
+        if (client.secrets().inNamespace(ref.namespace()).withName(username).get() != null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST, "已有同名 Secret，请更换 Kafka 用户名");
+        }
     }
 
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
-        client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
-                .withName(username).delete();
+        var user = client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace()).withName(username);
+        var live = user.get();
+        if (live == null || live.getMetadata() == null || live.getMetadata().getLabels() == null
+                || !ref.instanceName().equals(live.getMetadata().getLabels().get(CLUSTER_LABEL))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "当前 Kafka 实例中找不到账号 " + username);
+        }
+        user.delete();
     }
 
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         // Strimzi 只在创建时生成 SCRAM 凭据：删了重建就是"重置口令"（新口令也是 operator 生成）
         requireScramListener(client, ref);
-        client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
-                .withName(username).delete();
+        if (!UsersSecret.passwords(UsersSecret.read(client, ref.namespace(), ref.instanceName())).containsKey(username)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "只能重置当前实例中由平台创建的 Kafka 账号");
+        }
+        drop(client, ref, username);
         awaitGone(client, ref, username);
         client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
                 .resource(userCr(username, ref.instanceName()))
@@ -180,6 +190,10 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         for (int i = 0; i < SECRET_WAIT_SECONDS; i++) {
             var secret = client.secrets().inNamespace(ref.namespace()).withName(username).get();
             if (secret != null && secret.getData() != null && secret.getData().get("password") != null) {
+                if (secret.getMetadata() == null || secret.getMetadata().getLabels() == null
+                        || !ref.instanceName().equals(secret.getMetadata().getLabels().get(CLUSTER_LABEL))) {
+                    throw new CloudPlatformException(EnumResponseType.ERROR, "同名 Secret 不属于当前 Kafka 实例");
+                }
                 return new String(java.util.Base64.getDecoder()
                         .decode(secret.getData().get("password")), java.nio.charset.StandardCharsets.UTF_8);
             }

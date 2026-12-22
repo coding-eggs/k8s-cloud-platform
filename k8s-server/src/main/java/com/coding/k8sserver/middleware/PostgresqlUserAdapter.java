@@ -60,7 +60,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         for (GenericKubernetesResource cr : client.genericKubernetesResources(ROLE_CRD)
                 .inNamespace(ref.namespace()).list().getItems()) {
             Map<String, Object> spec = spec(cr);
-            if (!ref.instanceName().equals(spec.get("cluster")) || "absent".equals(spec.get("ensure"))) {
+            if (!inCluster(spec, ref) || "absent".equals(spec.get("ensure"))) {
                 continue;
             }
             String username = String.valueOf(spec.get("name"));
@@ -80,7 +80,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         // ⚠️ 必须排在写 Secret 之前：重名时先写 Secret 就等于悄悄把别人的口令换掉了
         requireUserAbsent(client, ref, username);
         client.secrets().inNamespace(ref.namespace())
-                .resource(userSecret(secretName, username, password)).createOrReplace();
+                .resource(userSecret(secretName, username, password)).create();
         client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace())
                 .resource(databaseRole(username, ref.instanceName(), secretName, role))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
@@ -98,31 +98,57 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         }
     }
 
-    @Override
-    public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
-        if (appUsername(client, ref).equals(username)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "内置应用账号不允许删除：" + username);
-        }
+    private static boolean inCluster(Map<String, Object> spec, MiddlewareUserRef ref) {
+        return spec.get("cluster") instanceof Map<?, ?> cluster && ref.instanceName().equals(cluster.get("name"));
+    }
+
+    private static GenericKubernetesResource requireRoleOwner(KubernetesClient client, MiddlewareUserRef ref,
+                                                               String username) {
         var live = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace())
                 .withName(username).get();
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "账号不存在：" + username);
         }
+        var spec = spec(live);
+        if (!inCluster(spec, ref) || !username.equals(spec.get("name"))
+                || !(spec.get("passwordSecret") instanceof Map<?, ?> secret)
+                || !userSecretName(ref.instanceName(), username).equals(secret.get("name"))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "账号或凭据不属于当前 PostgreSQL 实例");
+        }
+        return live;
+    }
+
+    private static Secret accountSecret(KubernetesClient client, MiddlewareUserRef ref, String username, String name) {
+        Secret secret = client.secrets().inNamespace(ref.namespace()).withName(name).get();
+        if (secret != null && (secret.getData() == null || !Base64.getEncoder()
+                .encodeToString(username.getBytes(StandardCharsets.UTF_8)).equals(secret.getData().get("username")))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "PostgreSQL 凭据与账号不匹配：" + name);
+        }
+        return secret;
+    }
+
+    @Override
+    public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
+        if (appUsername(client, ref).equals(username)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "内置应用账号不允许删除：" + username);
+        }
+        var live = requireRoleOwner(client, ref, username);
+        String secretName = userSecretName(ref.instanceName(), username);
+        Secret secret = accountSecret(client, ref, username, secretName);
         // 只置 absent：CR 留着，误删可以再改回 present
         Map<String, Object> spec = new LinkedHashMap<>(spec(live));
         spec.put("ensure", "absent");
         live.getAdditionalProperties().put("spec", spec);
         client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace()).resource(live).update();
-        client.secrets().inNamespace(ref.namespace())
-                .withName(userSecretName(ref.instanceName(), username)).delete();
+        if (secret != null) client.secrets().inNamespace(ref.namespace()).withName(secretName).delete();
     }
 
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
-        String secretName = appUsername(client, ref).equals(username)
-                ? ref.instanceName() + APP_SECRET_SUFFIX
-                : userSecretName(ref.instanceName(), username);
-        Secret current = client.secrets().inNamespace(ref.namespace()).withName(secretName).get();
+        boolean builtin = appUsername(client, ref).equals(username);
+        if (!builtin) requireRoleOwner(client, ref, username);
+        String secretName = builtin ? ref.instanceName() + APP_SECRET_SUFFIX : userSecretName(ref.instanceName(), username);
+        Secret current = accountSecret(client, ref, username, secretName);
         if (current == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "找不到凭据 Secret：" + secretName);
         }
@@ -153,7 +179,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
                                                     String role, String ensure) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("name", username);
-        spec.put("cluster", cluster);
+        spec.put("cluster", Map.of("name", cluster));
         spec.put("login", true);
         spec.put("ensure", ensure);
         if (secretName != null) {

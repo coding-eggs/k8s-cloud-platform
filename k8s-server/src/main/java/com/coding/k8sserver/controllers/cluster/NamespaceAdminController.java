@@ -59,12 +59,6 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
-    @PostMapping("/check-ca-membership")
-    public ResponseData<Void> checkCaMembership(@org.springframework.web.bind.annotation.RequestParam("tenantId") String tenantId) {
-        caGuard.checkMembership(tenantId);
-        return new ResponseData<>();
-    }
-
     @PostMapping("/uid")
     public ResponseData<String> uid(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.namespaceUid(req.getClusterId(), req.getNamespace()));

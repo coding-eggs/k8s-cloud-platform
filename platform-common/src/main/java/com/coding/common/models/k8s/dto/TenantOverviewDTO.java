@@ -41,7 +41,7 @@ public class TenantOverviewDTO {
     private List<String> namespacesWithoutQuota;
     /** 有配额但缺 {@code requests.cpu} / {@code requests.memory} 任一 key 的命名空间名（{@code QuotaState.PARTIAL}）。 */
     private List<String> namespacesPartialQuota;
-    /** 已采样的命名空间中是否有 requests 配额未覆盖的行，包含受保护命名空间。 */
+    /** 有命名空间未采样成功，或 requests 配额未覆盖所有命名空间。 */
     private boolean requestsQuotaCoverageIncomplete;
 
     /** 异常 Pod 总数（全量，未封顶）。 */
@@ -59,6 +59,9 @@ public class TenantOverviewDTO {
     /** 逐集群小计（含不可用的集群，其 {@code available=false}、{@code total=null}）。 */
     private List<TenantClusterSummaryDTO> clusters;
 
-    /** 取数时节不可用的集群 id 列表（其余集群照常出数）。 */
+    /** 与首屏合计同批次的明细。明细另设访问权限时为空，改走独立接口。 */
+    private List<NamespaceStatEntry> breakdown;
+
+    /** 本次没有任何可用快照的集群 id。部分缺数见集群行的 namespaceErrors。 */
     private List<String> unavailableClusters;
 }

@@ -47,7 +47,7 @@ public class TenantOverviewController {
 
     @PostMapping
     @Operation(summary = "租户概览快照",
-            description = "合计 + 逐集群小计 + 异常 Pod / 不健康工作负载名单 + 配额三档；逐集群降级（某集群取不到数只标记、不整页失败）")
+            description = "按命名空间采样，汇总成功的数据并标注失败原因。明细与概览权限一致时一并返回。")
     public ResponseData<TenantOverviewDTO> overview(@RequestBody TenantOverviewRequest req) {
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
         return new ResponseData<>(overviewService.overview(tid));

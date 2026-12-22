@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -86,16 +87,20 @@ public class K8sProvisioningService {
      * 同步模板到所有启用集群（分配时还会 ensure，这里失败不阻断保存）。
      * 业务规则在本侧：tn-tpl-* 命名 + upsert（查 → 建/覆盖），k8s-server 只执行单点 CRUD。
      */
-    public void syncTemplateToAllEnabledClusters(PlatformRbacTemplate template) {
+    public List<String> syncTemplateToAllEnabledClusters(PlatformRbacTemplate template) {
         List<PolicyRuleDTO> rules = parseRules(template.getRules());
         String crName = K8sNaming.templateClusterRole(template.getName());
+        var failed = new ArrayList<String>();
         for (K8sCluster cluster : enabledClusters()) {
             try {
                 syncClusterRole(cluster.getClusterId(), crName, rules);
             } catch (Exception e) {
-                log.warn("同步模板 ClusterRole 到集群 {} 失败：{}", cluster.getClusterId(), e.getMessage());
+                failed.add(cluster.getClusterName() == null || cluster.getClusterName().isBlank()
+                        ? cluster.getClusterId() : cluster.getClusterName());
+                log.warn("同步模板 {} 到集群 {} 失败：{}", crName, cluster.getClusterId(), e.getMessage());
             }
         }
+        return failed;
     }
 
     /**

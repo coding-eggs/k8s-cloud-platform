@@ -141,7 +141,7 @@ public class PlatformOverviewService {
         List<NamespaceAlerts> alertParts = new ArrayList<>();
         for (String id : connectedIds) {
             appParts.add(OverviewBuckets.applications(orEmpty(apps.countByStatus(id, null))));
-            alertParts.addAll(OverviewBuckets.namespaceAlerts(id, orEmpty(alerts.countFiringByNamespace(id, null))));
+            alertParts.addAll(OverviewBuckets.namespaceAlerts(id, orEmpty(alerts.countFiringByNamespace(id, null, null))));
         }
 
         boolean any = connected > 0;   // 没有任何可用集群 → k8s 侧各块 null（前端「—」），不是 0

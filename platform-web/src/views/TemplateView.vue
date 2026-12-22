@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { templateApi } from '@/api'
 import type { PolicyRule, RbacTemplate } from '@/types'
 import { fmtDate } from '@/utils/format'
+import { cloneRules, syncMessage } from '@/utils/rbacTemplate'
 
 const loading = ref(false)
 const list = ref<RbacTemplate[]>([])
@@ -20,16 +21,10 @@ async function load(): Promise<void> {
 
 const syncing = ref(false)
 
-/**
- * 重下发全部模板到所有启用集群：DB 是唯一真相，覆盖各集群已有的 tn-tpl-* ClusterRole。
- * 保存单个模板时也会同步；本动作用于「库里的规则被迁移或手工改过」后一次性推平
- * —— 例如迁移给租户 SA 补了 controllerrevisions 读权限（工作负载回滚要用）。
- */
 async function onSyncAll(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '把当前全部模板的规则重新下发到所有启用集群（覆盖各集群已有的 tn-tpl-* ClusterRole）。'
-      + '用于「库里的规则被迁移或手工改过」后推平 —— 例如给租户 SA 补 controllerrevisions 读权限之后。是否继续？',
+      '将平台保存的全部模板同步到所有已启用的集群。集群中同名的 tn-tpl-* 角色会被覆盖，是否继续？',
       '重下发全部模板',
       { type: 'warning', confirmButtonText: '重下发', cancelButtonText: '取消' },
     )
@@ -48,13 +43,15 @@ async function onSyncAll(): Promise<void> {
 }
 
 // ---- 候选项（可自定义输入） ----
-const API_GROUP_OPTIONS = ['', 'apps', 'batch', 'networking.k8s.io', 'rbac.authorization.k8s.io', 'autoscaling', 'policy', 'extensions']
+const API_GROUP_OPTIONS = ['', 'apps', 'batch', 'networking.k8s.io', 'rbac.authorization.k8s.io', 'autoscaling', 'policy', 'extensions', 'monitoring.coreos.com', 'kafka.strimzi.io', 'postgresql.cnpg.io']
 const RESOURCE_OPTIONS = [
   'pods', 'pods/log', 'pods/exec', 'services', 'serviceaccounts', 'configmaps', 'secrets',
   'persistentvolumeclaims', 'endpoints', 'deployments', 'replicasets', 'statefulsets', 'daemonsets',
   // controllerrevisions 是 StatefulSet/DaemonSet 的版本历史（回滚要读），平台迁移会补进既有模板
   'controllerrevisions',
   'jobs', 'cronjobs', 'ingresses', 'namespaces',
+  'resourcequotas', 'horizontalpodautoscalers', 'prometheusrules', 'servicemonitors', 'podmonitors',
+  'kafkausers', 'databaseroles',
 ]
 const VERB_OPTIONS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete', 'deletecollection', '*']
 
@@ -88,12 +85,7 @@ function openEdit(row: RbacTemplate): void {
   form.id = row.id
   form.name = row.name
   form.description = row.description ?? ''
-  // 深拷贝，避免改动列表数据
-  form.rules = (row.rules ?? []).map((r) => ({
-    apiGroups: [...(r.apiGroups ?? [])],
-    resources: [...(r.resources ?? [])],
-    verbs: [...(r.verbs ?? [])],
-  }))
+  form.rules = cloneRules(row.rules ?? [])
   if (form.rules.length === 0) form.rules = [newRule()]
   dialogVisible.value = true
 }
@@ -131,22 +123,15 @@ async function submit(): Promise<void> {
     }
   }
 
-  // 组装请求体：空数组字段省略
-  const rules = form.rules.map((r) => {
-    const rule: PolicyRule = { apiGroups: r.apiGroups, verbs: r.verbs }
-    if (r.resources?.length) rule.resources = r.resources
-    return rule
-  })
-
   saving.value = true
   try {
-    if (isEdit.value) {
-      await templateApi.update({ id: form.id, description: form.description || undefined, rules })
-      ElMessage.success('已更新，各集群 ClusterRole 同步中')
-    } else {
-      await templateApi.create({ name: form.name.trim(), description: form.description || undefined, rules })
-      ElMessage.success('创建成功，ClusterRole（tn-tpl-<name>）已同步到各启用集群')
-    }
+    const payload = { description: form.description || undefined, rules: form.rules }
+    const saved = isEdit.value
+      ? await templateApi.update({ id: form.id, ...payload })
+      : await templateApi.create({ name: form.name.trim(), ...payload })
+    const warning = syncMessage(saved.syncFailedClusters)
+    if (warning) ElMessage.warning({ message: warning, duration: 8000, showClose: true })
+    else ElMessage.success('模板已保存')
     dialogVisible.value = false
     await load()
   } catch {
@@ -256,6 +241,9 @@ usePaletteAction({
                   <el-option v-for="v in VERB_OPTIONS" :key="v" :label="v" :value="v" />
                 </el-select>
               </el-form-item>
+              <div v-if="rule.resourceNames?.length" class="form-tip">
+                仅限资源 {{ rule.resourceNames.join('、') }}，保存时将保留此限制。
+              </div>
             </div>
             <el-button class="add-rule-btn" type="primary" plain @click="addRule">+ 添加规则</el-button>
           </div>

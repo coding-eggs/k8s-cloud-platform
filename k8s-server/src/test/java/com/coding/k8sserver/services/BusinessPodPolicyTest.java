@@ -161,6 +161,46 @@ class BusinessPodPolicyTest {
         assertThat(policy.scope("cluster", app).purpose(copy)).isEqualTo("BLOCKED");
     }
 
+    @Test void previewChecksExactlyTheConnectionKeysThatReleaseWillMirror() {
+        var row = new PlatformMiddlewareInstance();
+        row.setId("id");
+        row.setName("pg");
+        row.setTenantId("t");
+        row.setNamespace("store");
+        row.setAllocationId("source");
+        row.setCode("postgresql");
+        bind("store", "source");
+        when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
+        var dep = new PlatformAppDependency();
+        dep.setDepKey("db");
+        dep.setType("MIDDLEWARE");
+        dep.setInstanceId("id");
+        when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
+        String target = "mwdep-app-db-pg-app";
+        NonNamespaceOperation<Secret, SecretList, Resource<Secret>> store = mock();
+        Resource<Secret> source = mock();
+        when(client.secrets().inNamespace("store")).thenReturn(store);
+        when(store.withName("pg-app")).thenReturn(source);
+        var credential = new SecretBuilder().withNewMetadata().withName("pg-app").withNamespace("store")
+                .endMetadata().withType("Opaque").addToData("password", "eA==").build();
+        when(source.get()).thenReturn(credential);
+        when(namespace.withName(target)).thenReturn(mock(Resource.class));
+        assertThatThrownBy(() -> policy.scope("cluster", app).preview()
+                .require(client, "ns", target, BusinessCredentials.Use.ENV, "env", "password"))
+                .hasMessageContaining("缺少连接键 username");
+
+        credential.getData().put("username", "eA==");
+        credential.getData().put("operator-only", "eA==");
+        var preview = policy.scope("cluster", app).preview();
+        preview.require(client, "ns", target, BusinessCredentials.Use.ENV, "envFrom");
+        assertThatThrownBy(() -> preview.require(client, "ns", target, BusinessCredentials.Use.ENV, "env", "operator-only"))
+                .isInstanceOf(CloudPlatformException.class);
+        row.setTenantId("other");
+        assertThatThrownBy(() -> policy.scope("cluster", app).preview()
+                .require(client, "ns", target, BusinessCredentials.Use.ENV, "env", "password"))
+                .isInstanceOf(CloudPlatformException.class);
+    }
+
     private void bind(String ns, String id) {
         var binding = new PlatformTenantNamespace();
         binding.setId(id);

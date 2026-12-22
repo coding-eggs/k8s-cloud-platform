@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { applicationApi, configMapApi, pvcApi, secretApi, storageClassApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
+import { canReadOptions, storageClassNames } from '@/composables/resourceOptionScope'
 import type { AppCopyItem, AppCopyStatus, ApplicationView } from '@/types'
 import { errMsg } from './releaseUtil'
 import { copyChecklistRows, isCopyDependency } from './applicationCopy'
@@ -19,53 +20,74 @@ const labels: Record<string, string> = {
 const canBind = (item: AppCopyItem) => !!item.slotId && ['SECRET', 'CONFIG_MAP', 'PVC', 'STORAGE_CLASS', 'IMAGE_PULL_SECRET', 'CLUSTER_TRUST_BUNDLE'].includes(item.kind)
 const rows = computed(() => copyChecklistRows(props.status.items))
 const perm = usePermission()
-const binding = ref<AppCopyItem>()
+const binding = shallowRef<AppCopyItem>()
 const visible = ref(false)
 const options = ref<string[]>([])
 const targetValue = ref('')
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const target = computed(() => ({
+  clusterId: props.app.clusterId, namespace: props.app.namespace, tenantId: props.app.tenantId ?? props.tenantId ?? '',
+}))
+let generation = 0
+onScopeDispose(() => { ++generation })
+// 应用详情会定时刷新对象，只有实际目标或权限变化时才清空正在编辑的绑定。
+watch([
+  () => props.app.id, () => target.value.tenantId, () => target.value.clusterId, () => target.value.namespace,
+  () => perm.ready, () => perm.currentTenant?.tenantId, () => perm.permissions.join('|'),
+], () => {
+  ++generation
+  binding.value = undefined
+  options.value = []
+  targetValue.value = ''
+  error.value = ''
+  visible.value = loading.value = saving.value = false
+}, { flush: 'sync' })
 async function openBinding(item: AppCopyItem) {
+  const ctx = target.value
+  if (!props.editable || !canReadOptions(ctx, perm)) return
+  const request = ++generation
   binding.value = item
   targetValue.value = ''
   options.value = []
   error.value = ''
   visible.value = true
   loading.value = true
-  const ctx = { clusterId: props.app.clusterId, namespace: props.app.namespace, tenantId: props.app.tenantId ?? props.tenantId ?? '' }
   try {
     let names: string[] = []
     if (item.kind === 'PVC' && perm.has(apiCodes.pvcList)) names = (await pvcApi.list(ctx)).map(p => p.name)
     if (item.kind === 'CONFIG_MAP' && perm.has(apiCodes.configmapList)) names = (await configMapApi.list(ctx)).map(c => c.name)
-    if (item.kind === 'STORAGE_CLASS' && perm.has(apiCodes.clusterManage)) names = (await storageClassApi.list(ctx)).map(s => s.name)
+    if (item.kind === 'STORAGE_CLASS') names = await storageClassNames(ctx, perm, storageClassApi)
     if ((item.kind === 'SECRET' || item.kind === 'IMAGE_PULL_SECRET') && perm.has(apiCodes.secretList)) {
       names = (await secretApi.list(ctx)).filter(s => item.kind === 'SECRET'
         ? s.purpose === 'GENERAL' || s.purpose === 'TLS'
         : s.purpose === 'PULL').map(s => s.name)
     }
-    if (binding.value === item) options.value = names.sort()
+    if (generation === request) options.value = names.sort()
   } catch (e) {
-    if (binding.value === item) error.value = errMsg(e, '候选资源加载失败，可填写目标名称')
+    if (generation === request) error.value = errMsg(e, '候选资源加载失败，可填写目标名称')
   } finally {
-    if (binding.value === item) loading.value = false
+    if (generation === request) loading.value = false
   }
 }
 async function saveBinding() {
   const item = binding.value
-  if (!item?.slotId || !targetValue.value.trim() || saving.value) return
+  if (!item?.slotId || !targetValue.value.trim() || saving.value || !props.editable || !canReadOptions(target.value, perm)) return
+  const request = generation
   saving.value = true
   error.value = ''
   try {
     await applicationApi.bindCopyResource({ appId: props.app.id, tenantId: props.app.tenantId ?? props.tenantId,
       serviceKey: item.serviceKey, path: item.path, slotId: item.slotId, targetValue: targetValue.value.trim() })
+    if (generation !== request) return
     visible.value = false
     ElMessage.success('目标资源已绑定')
     emit('saved')
   } catch (e) {
-    error.value = errMsg(e, '绑定失败')
+    if (generation === request) error.value = errMsg(e, '绑定失败')
   } finally {
-    saving.value = false
+    if (generation === request) saving.value = false
   }
 }
 </script>
@@ -92,7 +114,7 @@ async function saveBinding() {
       <el-table-column label="操作" width="108">
         <template #default="{ row }">
           <el-button v-if="isCopyDependency(row.item)" link type="primary" :disabled="!editable" @click="emit('dependency', row.item)">配置依赖</el-button>
-          <el-button v-else-if="canBind(row.item)" link type="primary" :disabled="!editable" @click="openBinding(row.item)">绑定资源</el-button>
+          <el-button v-else-if="canBind(row.item)" link type="primary" :disabled="!editable || !canReadOptions(target, perm)" @click="openBinding(row.item)">绑定资源</el-button>
           <el-button v-else link type="primary" @click="emit('edit', row.item)">{{ row.item.kind === 'ENTRY_PORT' ? '配置入口' : '查看配置' }}</el-button>
         </template>
       </el-table-column>

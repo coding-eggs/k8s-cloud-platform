@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -68,10 +69,22 @@ public class NotificationUserService {
         return platformRoles.selectUserIdsByRoleCode(PLATFORM_ADMIN_ROLE_CODE);
     }
 
+    /** 收件人可能在规则保存后被移出该租户。历史告警没有当前归属时只保留平台管理员。 */
+    public List<String> boundRecipientIds(String tenantId, List<String> requested) {
+        if (requested.isEmpty()) return List.of();
+        var allowed = new HashSet<String>();
+        if (StringUtils.hasText(tenantId)) {
+            members.selectByTenantId(tenantId).forEach(member -> allowed.add(member.getUserId()));
+        }
+        if (!allowed.containsAll(requested)) allowed.addAll(platformAdminUserIds());
+        return requested.stream().filter(allowed::contains).distinct().toList();
+    }
+
     /** 投递用：id → 邮箱，**过滤空邮箱**并去重保序。 */
     public List<String> emailsOf(Collection<String> userIds) {
         if (userIds == null || userIds.isEmpty()) return List.of();
         return users.selectByIds(List.copyOf(userIds)).stream()
+                .filter(u -> Byte.valueOf((byte) 1).equals(u.getStatus()))
                 .map(PlatformUser::getEmail)
                 .filter(StringUtils::hasText)
                 .distinct()

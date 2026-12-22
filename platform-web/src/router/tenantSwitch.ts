@@ -1,5 +1,16 @@
 import { computed } from 'vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
+import type { PlatformTenant } from '@/types'
+
+/** 首次自动进入租户失败后，仍可手动选择唯一的启用租户。 */
+export function canSwitchView(
+  currentId: string,
+  canSwitchToPlatform: boolean,
+  tenants: readonly Pick<PlatformTenant, 'id' | 'status'>[],
+) {
+  return (currentId !== '' && canSwitchToPlatform)
+    || tenants.some((tenant) => tenant.status === 1 && tenant.id !== currentId)
+}
 
 /** 未指定落点时整页重载，保留当前页面与筛选。 */
 export function tenantSwitchPath(from: string, to: string, routeName: RouteLocationNormalizedLoaded['name']) {

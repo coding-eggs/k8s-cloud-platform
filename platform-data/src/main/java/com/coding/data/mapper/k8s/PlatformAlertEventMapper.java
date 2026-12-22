@@ -21,7 +21,7 @@ public interface PlatformAlertEventMapper {
 
     int deleteById(@Param("id") Long id);
 
-    PlatformAlertEvent lockEvent(@Param("id") long id);
+    PlatformAlertEvent lockEvent(@Param("id") long id, @Param("tenantId") String tenantId);
 
     record HandlingEntry(String actor, String kind, String note, Date createdAt) {}
 
@@ -44,9 +44,10 @@ public interface PlatformAlertEventMapper {
                                        @Param("fingerprint") String fingerprint,
                                        @Param("startsAt") Date startsAt);
 
-    /** 概览计数；clusterId 为 null = 全部集群，namespaces 为 null = 不限、空集合 = 无结果 */
+    /** 概览计数。租户视图还须按告警发生时间核对当前分配。 */
     List<NamespaceSeverityCount> countFiringByNamespace(@Param("clusterId") String clusterId,
-                                                       @Param("namespaces") Collection<String> namespaces);
+                                                       @Param("namespaces") Collection<String> namespaces,
+                                                       @Param("tenantId") String tenantId);
 
     record NamespaceSeverityCount(String namespace, String severity, long count) {}
 }

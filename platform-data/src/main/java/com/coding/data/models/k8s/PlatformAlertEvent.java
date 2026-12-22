@@ -14,8 +14,8 @@ import java.util.List;
  * <p><b>幂等键 = (clusterId, fingerprint, startsAt)</b>，理由见迁移文件的注释 —— 一句话：
  * fingerprint 单独不够（它跨会话不变），加 startsAt 才是一次会话。
  *
- * <p><b>刻意没有 tenantId</b>：归属在查询时 join platform_tenant_namespace 决定。
- * 冗余一份会漂，而且一个命名空间可以分配给多个租户，定死 tenantId 表达不了。
+ * <p>查询时按集群、命名空间和告警首次发生时间核对当前有效分配。
+ * 重复投递仅更新 receivedAt 等字段，不能将同名空间之前的告警归给新租户。
  *
  * <p>{@code namespace} 来自 Alertmanager payload 的 {@code labels.namespace}，是**规则作者自报的**。
  * 平台在下发 PrometheusRule 时代打这个标签（见 PrometheusRuleService），所以经平台建的规则可信；
