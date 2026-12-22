@@ -94,7 +94,10 @@
 
 - 通道：**全声明式**（不连数据库）。用户 = `databaseroles.postgresql.cnpg.io` CR：
   `login: true` + `passwordSecret` + `inRoles`；口令存每用户一个 `kubernetes.io/basic-auth` Secret，
-  CNPG 负责 reconcile 到数据库。
+  平台在创建和修改口令时为该 Secret 设置 `cnpg.io/reload: "true"`，让 CNPG 及时同步到数据库。
+  已有账号在下次改密时自动补齐标签。排查同步延迟时，可对比 DatabaseRole 的
+  `PasswordSecretChange` 条件中的 `message` 和该 Secret 的 `metadata.resourceVersion`。
+  两者一致表示 Operator 已观察到这版凭据，最终以新连接的登录结果为准。参见 [CNPG 角色管理](https://cloudnative-pg.io/docs/1.30/declarative_role_management/)。
 - 内置账号 = operator 的应用账号（`<实例名>-app`）；改它之前先验 operator 会不会回写。
 - 角色：`只读` → `pg_read_all_data`；`读写` → 再加 `pg_write_all_data`；`管理员` → DatabaseRole 的
   `superuser: true`（与 ES / Milvus 的管理员口径一致，建它的账号本身得是 superuser —— 默认账号已提为 SUPERUSER）。

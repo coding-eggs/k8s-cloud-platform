@@ -14,6 +14,7 @@ import YamlBlock from '@/components/YamlBlock.vue'
 import MiddlewareMetricsPanel from '@/components/middleware/MiddlewareMetricsPanel.vue'
 import MiddlewareExposePanel from '@/components/middleware/MiddlewareExposePanel.vue'
 import { kibanaChange, kibanaStatus } from '@/components/middleware/kibana'
+import { supportsUserManagement } from '@/components/middleware/users'
 import { useMiddlewareTenant } from '@/components/middleware/middlewareTenant'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
@@ -111,9 +112,6 @@ const memoryLimitBytes = computed(() => {
 })
 
 // ---------------- 用户管理 ----------------
-/** 能做用户管理的中间件；Kafka/Nacos 还要求实例已开启鉴权 */
-const USER_CODES = ['mysql', 'postgresql', 'redis', 'rabbitmq', 'elasticsearch', 'milvus', 'kafka']
-
 const users = ref<MiddlewareUser[]>([])
 const usersLoading = ref(false)
 const userRoles = ref<string[]>([])
@@ -123,12 +121,7 @@ const userDialog = reactive({ visible: false, mode: 'create' as 'create' | 'pass
 /** 一次性明文：只存在这个 reactive 里，关掉就清空，不进 store */
 const credential = reactive({ visible: false, username: '', password: '', secretName: '', secretKey: '' })
 
-const showUsers = computed(() => {
-  const code = instance.value?.code
-  if (!code || !USER_CODES.includes(code)) return false
-  if (code === 'kafka' || code === 'nacos') return detail.value?.spec?.authEnabled === true
-  return true
-})
+const showUsers = computed(() => supportsUserManagement(instance.value?.code, detail.value?.spec?.authEnabled))
 
 // ---------------- 索引（Elasticsearch） ----------------
 /**
@@ -925,7 +918,8 @@ watch(tenantId, () => void load())
         <div class="mw-users">
           <div class="mw-users-actions">
             <el-button type="primary" size="small" @click="openCreateUser">新增用户</el-button>
-            <span class="mw-form-help">内置账号只能改口令；平台建的账号可改可删。口令不明文展示，只在这里显示一次。</span>
+            <span v-if="instance?.code === 'kafka'" class="mw-form-help">仅列出平台创建的账号。使用账号连接时请选择 SCRAM-SHA-512 认证端口（默认 9093）。</span>
+            <span v-else class="mw-form-help">内置账号只能改口令，平台创建的账号可改口令或删除。新口令只显示一次。</span>
           </div>
           <el-table :data="users" v-loading="usersLoading" size="small">
             <el-table-column prop="username" label="用户名" min-width="160" />
@@ -1095,7 +1089,10 @@ watch(tenantId, () => void load())
             <el-option v-for="r in userRoles" :key="r" :label="r" :value="r" />
           </el-select>
         </el-form-item>
-        <el-form-item label="口令">
+        <el-form-item v-if="instance?.code === 'kafka'" label="口令">
+          <span class="mw-form-help">由 Kafka 自动生成，提交后只显示一次。</span>
+        </el-form-item>
+        <el-form-item v-else label="口令">
           <el-input v-model="userDialog.password" type="password" show-password placeholder="留空 = 平台生成" />
           <div class="mw-form-help">8~72 位</div>
         </el-form-item>
@@ -1112,7 +1109,8 @@ watch(tenantId, () => void load())
       <p class="mw-cred-line mono">{{ credential.username }} / {{ credential.password }}</p>
       <el-button size="small" @click="copyText(credential.password)">复制口令</el-button>
       <p class="mw-form-help">
-        已写入 Secret <code>{{ credential.secretName }}</code> 的 <code>{{ credential.secretKey }}</code> 键；关闭后不再显示。
+        已写入 Secret <code>{{ credential.secretName }}</code> 的 <code>{{ credential.secretKey }}</code> 键。关闭后不再显示。
+        <template v-if="instance?.code === 'postgresql'">CloudNativePG 会自动同步口令，请稍后再用新口令连接。</template>
       </p>
       <template #footer>
         <el-button type="primary" @click="clearCredential">知道了</el-button>

@@ -3,7 +3,9 @@ package com.coding.k8sserver.middleware;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -70,6 +72,32 @@ class MiddlewareUserOwnershipTest {
             api.write("DELETE", path, 200, OK);
             kafka.drop(api.client, INSTANCE, "alice");
             assertThat(api.written("DELETE", path)).isNotNull();
+        }
+    }
+
+    @Test
+    void postgresRotatesAnExistingPasswordAndEnablesReloadInTheSameUpdate() throws IOException {
+        try (var api = new KubernetesApiFixture()) {
+            var name = "orders-user-alice";
+            var path = SECRETS + name;
+            api.get(ROLES + "/alice", PostgresqlUserAdapter.databaseRole("alice", "orders", name, "只读"));
+            var original = Map.of("metadata", Map.of("name", name, "resourceVersion", "71",
+                            "labels", Map.of("team", "orders")),
+                    "type", "kubernetes.io/basic-auth",
+                    "data", Map.of("username", "YWxpY2U=", "password", "b2xk", "extra", "eA=="));
+            api.get(path, original);
+            api.write("PUT", path, 200, original);
+
+            assertThat(new PostgresqlUserAdapter().changePassword(api.client, INSTANCE, "alice", "changed123"))
+                    .isEqualTo("changed123");
+            var updated = new KubernetesSerialization().unmarshal(api.written("PUT", path), Secret.class);
+            assertThat(updated.getMetadata().getResourceVersion()).isEqualTo("71");
+            assertThat(updated.getMetadata().getLabels()).containsEntry("cnpg.io/reload", "true")
+                    .containsEntry("team", "orders");
+            assertThat(updated.getType()).isEqualTo("kubernetes.io/basic-auth");
+            assertThat(updated.getData()).containsEntry("username", "YWxpY2U=")
+                    .containsEntry("password", "Y2hhbmdlZDEyMw==").containsEntry("extra", "eA==");
+            assertThat(api.posted("/api/v1/namespaces/demo/secrets")).isNull();
         }
     }
 

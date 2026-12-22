@@ -46,6 +46,7 @@ class PostgresqlUserAdapterTest {
         var secret = PostgresqlUserAdapter.userSecret("alice-pw", "alice", "pw-123456");
 
         assertThat(secret.getType()).isEqualTo("kubernetes.io/basic-auth");
+        assertThat(secret.getMetadata().getLabels()).containsEntry("cnpg.io/reload", "true");
         assertThat(secret.getStringData())
                 .containsEntry("username", "alice")
                 .containsEntry("password", "pw-123456");

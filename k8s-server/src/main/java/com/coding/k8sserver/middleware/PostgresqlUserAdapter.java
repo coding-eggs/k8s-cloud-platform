@@ -36,6 +36,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
     static final String VERSION = "v1";
     static final String APP_SECRET_SUFFIX = "-app";
     static final String USER_SECRET_INFIX = "-user-";
+    private static final String RELOAD_LABEL = "cnpg.io/reload";
     /** 「管理员」= 数据库 superuser（与 ES / Milvus 的管理员口径一致） */
     static final List<String> ROLES = List.of("只读", "读写", "管理员");
 
@@ -189,11 +190,15 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         if (current == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "找不到凭据 Secret：" + secretName);
         }
-        Map<String, String> data = current.getData() == null
-                ? new LinkedHashMap<>() : new LinkedHashMap<>(current.getData());
-        data.put("password", Base64.getEncoder().encodeToString(newPassword.getBytes(StandardCharsets.UTF_8)));
+        var updated = new SecretBuilder(current)
+                .addToData("password", Base64.getEncoder().encodeToString(newPassword.getBytes(StandardCharsets.UTF_8)));
+        // 旧版创建的账号缺少重载标签。与口令一起更新，让 CNPG 立即收到同一版本的变更。
+        // 内置应用账号的 Secret 由 CNPG 自己管理。
+        if (!builtin) {
+            updated.editMetadata().addToLabels(RELOAD_LABEL, "true").endMetadata();
+        }
         client.secrets().inNamespace(ref.namespace())
-                .resource(new SecretBuilder(current).withData(data).build()).createOrReplace();
+                .resource(updated.build()).lockResourceVersion().update();
         return newPassword;
     }
 
@@ -230,7 +235,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
 
     static Secret userSecret(String secretName, String username, String password) {
         return new SecretBuilder()
-                .withNewMetadata().withName(secretName).endMetadata()
+                .withNewMetadata().withName(secretName).addToLabels(RELOAD_LABEL, "true").endMetadata()
                 .withType("kubernetes.io/basic-auth")
                 .addToStringData("username", username)
                 .addToStringData("password", password)
