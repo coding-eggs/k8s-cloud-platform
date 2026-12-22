@@ -87,7 +87,7 @@
   所以角色只有一个 `client`，UI 上写明"实例未启用授权，所有用户全权"。
 - 用户 = `kafkausers.kafka.strimzi.io` CR（`strimzi.io/cluster` 标签必须打，否则 operator 不生成凭据）；
   口令由 operator 生成，适配器把它**回传**给平台写入 `<实例名>-users`。
-- 改口令 = 删 CR 重建（Strimzi 只在创建时生成 SCRAM 凭据）。
+- 账号和实例统一使用 `kafka.strimzi.io/v1`。重置口令时，等旧 KafkaUser 和同名 Secret 均已删除，再重建账号并读取新凭据。
 - 迁移 `V2026_10_26_2` 给租户模板补 `kafkausers`（只读），跑完要**重下发全部模板**；存量实例重放一次才有 9093。
 - **没有 9093 的实例，平台直接拒绝建用户**（`requireScramListener` 读 Kafka CR 校验 listener）——
   operator 在那种实例上仍会生成凭据，但端口不存在，弹给用户的口令连不上。

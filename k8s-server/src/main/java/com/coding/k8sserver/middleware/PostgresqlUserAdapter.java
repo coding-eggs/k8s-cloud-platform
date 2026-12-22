@@ -18,13 +18,14 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * PostgreSQL（CNPG）的用户管理——全声明式，一个 JDBC 连接都不用建。
  *
  * <p>用户 = {@code databaseroles.postgresql.cnpg.io} CR（{@code login} + {@code passwordSecret}
  * + {@code inRoles}）；口令存在每用户一个 {@code kubernetes.io/basic-auth} Secret 里，
- * CNPG 会把它 reconcile 到数据库。删用户只把 {@code ensure} 置 {@code absent}，CR 留着便于回滚。
+ * CNPG 负责同步到数据库。显式删除账号时设置回收策略并删除 DatabaseRole，完成后清理凭据。
  *
  * <p>内置账号 = operator 生成的应用账号（Secret {@code <实例名>-app}）。
  */
@@ -60,7 +61,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         for (GenericKubernetesResource cr : client.genericKubernetesResources(ROLE_CRD)
                 .inNamespace(ref.namespace()).list().getItems()) {
             Map<String, Object> spec = spec(cr);
-            if (!inCluster(spec, ref) || "absent".equals(spec.get("ensure"))) {
+            if (!inCluster(spec, ref)) {
                 continue;
             }
             String username = String.valueOf(spec.get("name"));
@@ -135,12 +136,48 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         var live = requireRoleOwner(client, ref, username);
         String secretName = userSecretName(ref.instanceName(), username);
         Secret secret = accountSecret(client, ref, username, secretName);
-        // 只置 absent：CR 留着，误删可以再改回 present
-        Map<String, Object> spec = new LinkedHashMap<>(spec(live));
-        spec.put("ensure", "absent");
-        live.getAdditionalProperties().put("spec", spec);
-        client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace()).resource(live).update();
-        if (secret != null) client.secrets().inNamespace(ref.namespace()).withName(secretName).delete();
+        var roles = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace());
+        // CNPG 默认 retain。仅在明确删除账号时修改，保留普通 CR 清理时的默认行为。
+        if (!"delete".equals(spec(live).get("databaseRoleReclaimPolicy"))) {
+            if (live.getMetadata().getDeletionTimestamp() != null) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "角色正在按保留策略删除，请检查数据库账号 " + username);
+            }
+            spec(live).put("databaseRoleReclaimPolicy", "delete");
+            live = roles.resource(live).lockResourceVersion().update();
+            if (!"delete".equals(spec(live).get("databaseRoleReclaimPolicy"))) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "数据库角色删除策略未生效，已保留账号 " + username);
+            }
+        }
+        if (live.getMetadata().getDeletionTimestamp() == null) {
+            roles.resource(live).lockResourceVersion().delete();
+        }
+        awaitRoleDeletion(client, ref, username, live.getMetadata().getUid());
+        if (secret != null) {
+            client.secrets().inNamespace(ref.namespace()).resource(secret).lockResourceVersion().delete();
+        }
+    }
+
+    // DELETE 可先返回 202，等待 CNPG 完成回收。用 get 确认，无需额外授予 watch。
+    private static void awaitRoleDeletion(KubernetesClient client, MiddlewareUserRef ref, String username, String uid) {
+        var role = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace()).withName(username);
+        for (int attempt = 0; attempt <= 20; attempt++) {
+            var remaining = role.get();
+            if (remaining == null) {
+                return;
+            }
+            if (!Objects.equals(uid, remaining.getMetadata().getUid())) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "同名角色已重建，已停止清理凭据");
+            }
+            if (attempt == 20) break;
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new CloudPlatformException(EnumResponseType.ERROR, "等待账号删除时中断，已保留凭据");
+            }
+        }
+        throw new CloudPlatformException(EnumResponseType.ERROR,
+                "等待 PostgreSQL 删除账号 " + username + " 超时，已保留凭据，请检查 DatabaseRole 状态");
     }
 
     @Override
@@ -168,32 +205,18 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
     // ---------- 纯函数（单测直接断言） ----------
 
     static GenericKubernetesResource databaseRole(String username, String cluster, String secretName, String role) {
-        return roleCr(username, cluster, secretName, role, "present");
-    }
-
-    static GenericKubernetesResource absentRole(String username, String cluster) {
-        return roleCr(username, cluster, null, null, "absent");
-    }
-
-    private static GenericKubernetesResource roleCr(String username, String cluster, String secretName,
-                                                    String role, String ensure) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("name", username);
         spec.put("cluster", Map.of("name", cluster));
         spec.put("login", true);
-        spec.put("ensure", ensure);
-        if (secretName != null) {
-            spec.put("passwordSecret", Map.of("name", secretName));
-        }
-        if (role != null) {
-            if ("管理员".equals(role)) {
-                // superuser 已覆盖读写，不再叠 inRoles（叠了也只是噪音）
-                spec.put("superuser", true);
-            } else {
-                spec.put("inRoles", "只读".equals(role)
-                        ? List.of("pg_read_all_data")
-                        : List.of("pg_read_all_data", "pg_write_all_data"));
-            }
+        spec.put("ensure", "present");
+        spec.put("passwordSecret", Map.of("name", secretName));
+        if ("管理员".equals(role)) {
+            spec.put("superuser", true);
+        } else {
+            spec.put("inRoles", "只读".equals(role)
+                    ? List.of("pg_read_all_data")
+                    : List.of("pg_read_all_data", "pg_write_all_data"));
         }
         GenericKubernetesResource cr = new GenericKubernetesResource();
         cr.setApiVersion(GROUP + "/" + VERSION);

@@ -554,9 +554,11 @@ python scripts/backfill_namespace_uids.py --cluster-id <平台集群ID> --contex
 
 **存量环境上线顺序**
 
-1. 在已应用前序迁移的库执行 [V2026_12_22_2__tenant_business_rbac.sql](../../../platform-data/src/main/resources/db/migration/V2026_12_22_2__tenant_business_rbac.sql)。存储类候选沿用 `tenant:pvc:list`。内置租户模板补充 ResourceQuota 列表、PrometheusRule 管理、KafkaUser 写入及 DatabaseRole 账号管理所需的动作。自定义模板按业务逐项核对，脚本不会改写它们。
+1. 按顺序执行尚未应用的迁移。[V2026_12_22_2__tenant_business_rbac.sql](../../../platform-data/src/main/resources/db/migration/V2026_12_22_2__tenant_business_rbac.sql) 补充存储类候选、ResourceQuota 列表、PrometheusRule 管理、KafkaUser 写入及 DatabaseRole 读写权限。[V2026_12_22_4__tenant_databaserole_delete.sql](../../../platform-data/src/main/resources/db/migration/V2026_12_22_4__tenant_databaserole_delete.sql) 为内置租户模板补充单个 DatabaseRole 的 `delete` 权限。自定义模板需自行核对。
 2. 在平台视图打开「RBAC 模板」，执行「重下发全部模板」。这会同步到所有已启用的集群，覆盖同名的 `tn-tpl-*` 角色。逐集群核对结果。只执行 SQL 不会更新集群中的角色。可选一个已分配空间，用对应租户 SA 核对 `list resourcequotas` 允许、`patch resourcequotas` 拒绝。
 3. 依次发布 `k8s-server`、`platform-api` 和 `platform-web`，确认网关已重载接口权限。新安装使用更新后的 `install.sql`。
+
+若前三个迁移和对应服务已经上线，本次账号修复只需执行第 4 个增量脚本、重下发模板并发布 `k8s-server`。用隔离实例验证 Kafka 账号的列表、创建、重置口令和删除，以及 PostgreSQL 删除后角色与凭据均已回收。
 
 **环境回归待验证**　以下场景应覆盖普通租户账号、平台管理员切入租户、平台视图代管。使用隔离的测试实例验证写操作。
 

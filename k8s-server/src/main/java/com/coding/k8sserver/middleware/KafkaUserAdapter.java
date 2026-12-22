@@ -25,19 +25,12 @@ import java.util.Map;
 @Component
 public class KafkaUserAdapter implements MiddlewareUserAdapter {
 
-    static final String GROUP = "kafka.strimzi.io";
-    static final String VERSION = "v1beta2";
     static final String CLUSTER_LABEL = "strimzi.io/cluster";
     static final List<String> ROLES = List.of("client");
 
     static final CustomResourceDefinitionContext USER_CRD = new CustomResourceDefinitionContext.Builder()
-            .withGroup(GROUP).withVersion(VERSION)
+            .withGroup(KafkaMiddlewareAdapter.KAFKA.getGroup()).withVersion(KafkaMiddlewareAdapter.KAFKA.getVersion())
             .withPlural("kafkausers").withKind("KafkaUser").withScope("Namespaced")
-            .build();
-
-    static final CustomResourceDefinitionContext KAFKA_CRD = new CustomResourceDefinitionContext.Builder()
-            .withGroup(GROUP).withVersion(VERSION)
-            .withPlural("kafkas").withKind("Kafka").withScope("Namespaced")
             .build();
 
     /** 等 operator 生成用户 Secret 的上限（秒） */
@@ -129,7 +122,7 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
 
     static GenericKubernetesResource userCr(String username, String cluster) {
         GenericKubernetesResource cr = new GenericKubernetesResource();
-        cr.setApiVersion(GROUP + "/" + VERSION);
+        cr.setApiVersion(USER_CRD.getGroup() + "/" + USER_CRD.getVersion());
         cr.setKind("KafkaUser");
         ObjectMeta meta = new ObjectMeta();
         meta.setName(username);
@@ -157,7 +150,7 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
      * operator 仍会生成凭据，但 9093 根本不存在，用户拿到的口令连不上。这里直接拒绝，别产出"假的可用"。
      */
     private static void requireScramListener(KubernetesClient client, MiddlewareUserRef ref) {
-        GenericKubernetesResource kafka = client.genericKubernetesResources(KAFKA_CRD)
+        GenericKubernetesResource kafka = client.genericKubernetesResources(KafkaMiddlewareAdapter.KAFKA)
                 .inNamespace(ref.namespace()).withName(ref.instanceName()).get();
         if (kafka != null && hasScramListener(kafka)) {
             return;
@@ -205,15 +198,17 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
     }
 
     private static void awaitGone(KubernetesClient client, MiddlewareUserRef ref, String username) {
+        // KafkaUser 和同名 Secret 异步回收。过早重建可能读回旧口令。
         for (int i = 0; i < SECRET_WAIT_SECONDS; i++) {
             if (client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
-                    .withName(username).get() == null) {
+                    .withName(username).get() == null
+                    && client.secrets().inNamespace(ref.namespace()).withName(username).get() == null) {
                 return;
             }
             sleep();
         }
         throw new CloudPlatformException(EnumResponseType.ERROR,
-                "重置口令失败：旧账号 " + username + " 没有被删除（可能仍有 topic 权限绑定）");
+                "重置口令失败，旧账号 " + username + " 或同名 Secret 尚未删除，请检查 Kafka User Operator");
     }
 
     private static void sleep() {

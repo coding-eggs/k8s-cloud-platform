@@ -19,6 +19,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
     private final Map<String,Reply> paths = new ConcurrentHashMap<>();
     private final Map<String,Reply> writes = new ConcurrentHashMap<>();
     private final Map<String,String> posted = new ConcurrentHashMap<>();
+    private final Map<String,Runnable> afterWrite = new ConcurrentHashMap<>();
     private final HttpServer server;
     private final KubernetesSerialization json = new KubernetesSerialization();
     public final KubernetesClient client;
@@ -39,6 +40,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 posted.put(key, body);
                 reply = writes.getOrDefault(key, reply);
+                if (reply.status() / 100 == 2 && afterWrite.containsKey(key)) afterWrite.get(key).run();
             }
             byte[] data = reply.json().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type","application/json");
@@ -54,6 +56,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
         writes.put(method + " " + path, new Reply(status, json.asJson(body)));
     }
     public String written(String method, String path) { return posted.get(method + " " + path); }
+    public void afterWrite(String method, String path, Runnable action) { afterWrite.put(method + " " + path, action); }
     public void post(String path, Object body) { write("POST", path, 201, body); }
     public String posted(String path) { return written("POST", path); }
     public void get(String path, Object body) { paths.put(path,new Reply(200,json.asJson(body))); }

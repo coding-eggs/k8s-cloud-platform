@@ -42,13 +42,6 @@ class PostgresqlUserAdapterTest {
     }
 
     @Test
-    void absentMarksDeletionWithoutDroppingTheRecord() {
-        var cr = PostgresqlUserAdapter.absentRole("alice", "mw-pg-abcdefgh");
-
-        assertThat(spec(cr)).containsEntry("ensure", "absent");
-    }
-
-    @Test
     void userSecretIsBasicAuthWithUsernameAndPassword() {
         var secret = PostgresqlUserAdapter.userSecret("alice-pw", "alice", "pw-123456");
 

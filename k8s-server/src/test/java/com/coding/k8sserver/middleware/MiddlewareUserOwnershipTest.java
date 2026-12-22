@@ -2,6 +2,8 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.k8sserver.KubernetesApiFixture;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -14,9 +16,37 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MiddlewareUserOwnershipTest {
     private static final MiddlewareUserRef INSTANCE = new MiddlewareUserRef("orders", "demo", "instance");
     private static final String SECRETS = "/api/v1/namespaces/demo/secrets/";
-    private static final String KAFKA = "/apis/kafka.strimzi.io/v1beta2/namespaces/demo/";
+    private static final String KAFKA = "/apis/kafka.strimzi.io/v1/namespaces/demo/";
     private static final String ROLES = "/apis/postgresql.cnpg.io/v1/namespaces/demo/databaseroles";
     private static final Map<String, Object> OK = Map.of("kind", "Status", "apiVersion", "v1", "status", "Success");
+
+    @Test
+    void kafkaUsesTheServedApiForListingCreatingAndResettingAnAccount() throws IOException {
+        try (var api = new KubernetesApiFixture()) {
+            var kafka = new KafkaUserAdapter();
+            var user = KafkaUserAdapter.userCr("alice", "orders");
+            var path = KAFKA + "kafkausers/alice";
+            api.get(KAFKA + "kafkas/orders", Map.of("spec", Map.of("kafka",
+                    Map.of("listeners", KafkaMiddlewareAdapter.listeners()))));
+            api.write("PATCH", path, 201, user);
+            api.afterWrite("PATCH", path, () -> {
+                api.get(path, user);
+                api.get(SECRETS + "alice", Map.of("metadata", Map.of("labels", user.getMetadata().getLabels()),
+                        "data", Map.of("password", api.written("DELETE", path) == null ? "YQ==" : "Yg==")));
+            });
+            assertThat(kafka.create(api.client, INSTANCE, "alice", "unused", "client")).isEqualTo("a");
+            assertThat(api.written("PATCH", path)).contains("kafka.strimzi.io/v1").doesNotContain("v1beta2");
+            api.get(KAFKA + "kafkausers", Map.of("items", List.of(user)));
+            api.get(SECRETS + "orders-users", Map.of("data", Map.of("alice", "YQ==")));
+            assertThat(kafka.list(api.client, INSTANCE)).extracting("username").containsExactly("alice");
+            api.write("DELETE", path, 200, OK);
+            api.afterWrite("DELETE", path, () -> {
+                api.absent(path);
+                api.absent(SECRETS + "alice");
+            });
+            assertThat(kafka.changePassword(api.client, INSTANCE, "alice", "unused")).isEqualTo("b");
+        }
+    }
 
     @Test
     void kafkaCannotResetOrRemoveAnotherInstancesUser() throws IOException {
@@ -50,6 +80,8 @@ class MiddlewareUserOwnershipTest {
             var path = ROLES + "/alice";
             var secret = SECRETS + "orders-user-alice";
             var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+            own.getMetadata().setResourceVersion("41");
+            spec(own).put("databaseRoleReclaimPolicy", "retain");
             api.get(ROLES, Map.of("items", List.of(own,
                     PostgresqlUserAdapter.databaseRole("bob", "other", "other-user-bob", "只读"))));
             assertThat(pg.list(api.client, INSTANCE)).extracting("username").containsExactly("app", "alice");
@@ -68,14 +100,66 @@ class MiddlewareUserOwnershipTest {
             assertThatThrownBy(() -> pg.changePassword(api.client, INSTANCE, "alice", "changed"))
                     .isInstanceOf(CloudPlatformException.class);
             assertThat(api.written("PUT", path)).isNull();
+            assertThat(api.written("DELETE", path)).isNull();
             assertThat(api.written("PUT", secret)).isNull();
             assertThat(api.written("DELETE", secret)).isNull();
-            api.get(secret, Map.of("data", Map.of("username", "YWxpY2U=")));
+            api.get(secret, Map.of("metadata", Map.of("name", "orders-user-alice", "resourceVersion", "71"),
+                    "data", Map.of("username", "YWxpY2U=")));
+            own.getMetadata().setResourceVersion("42");
+            spec(own).put("databaseRoleReclaimPolicy", "delete");
             api.write("PUT", path, 200, own);
+            api.write("DELETE", path, 202, OK);
+            api.afterWrite("DELETE", path, () -> api.absent(path));
             api.write("DELETE", secret, 200, OK);
             pg.drop(api.client, INSTANCE, "alice");
-            assertThat(api.written("PUT", path)).contains("absent");
-            assertThat(api.written("DELETE", secret)).isNotNull();
+            assertThat(api.written("PUT", path)).contains("databaseRoleReclaimPolicy", "delete", "present")
+                    .doesNotContain("absent");
+            assertThat(api.written("DELETE", path)).contains("42");
+            assertThat(api.written("DELETE", secret)).contains("71");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> spec(GenericKubernetesResource role) {
+        return (Map<String, Object>) role.getAdditionalProperties().get("spec");
+    }
+
+    @Test
+    void postgresKeepsCredentialsIfDeletionIsRejected() throws IOException {
+        try (var api = new KubernetesApiFixture()) {
+            var pg = new PostgresqlUserAdapter();
+            var path = ROLES + "/alice";
+            var secret = SECRETS + "orders-user-alice";
+            var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+            spec(own).put("databaseRoleReclaimPolicy", "delete");
+            own.getMetadata().setResourceVersion("14");
+            api.get(path, own);
+            api.get(secret, Map.of("data", Map.of("username", "YWxpY2U=")));
+            api.write("DELETE", path, 403, Map.of("kind", "Status", "code", 403, "reason", "Forbidden"));
+            assertThatThrownBy(() -> pg.drop(api.client, INSTANCE, "alice"))
+                    .isInstanceOf(KubernetesClientException.class);
+            assertThat(api.written("PUT", path)).isNull();
+            assertThat(api.written("DELETE", path)).isNotNull();
+            assertThat(api.written("DELETE", secret)).isNull();
+        }
+    }
+
+    @Test
+    void postgresDoesNotRemoveCredentialsAfterRoleReplacement() throws IOException {
+        try (var api = new KubernetesApiFixture()) {
+            var path = ROLES + "/alice";
+            var secret = SECRETS + "orders-user-alice";
+            var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+            own.getMetadata().setResourceVersion("14");
+            own.getMetadata().setUid("original");
+            spec(own).put("databaseRoleReclaimPolicy", "delete");
+            api.get(path, own);
+            api.get(secret, Map.of("data", Map.of("username", "YWxpY2U=")));
+            api.write("DELETE", path, 202, OK);
+            api.afterWrite("DELETE", path, () -> api.get(path, Map.of("metadata", Map.of("uid", "replacement"))));
+            assertThatThrownBy(() -> new PostgresqlUserAdapter().drop(api.client, INSTANCE, "alice"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("同名角色已重建");
+            assertThat(api.written("DELETE", secret)).isNull();
         }
     }
 }

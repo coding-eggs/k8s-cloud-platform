@@ -98,4 +98,4 @@
 - 内置账号 = operator 的应用账号（`<实例名>-app`）；改它之前先验 operator 会不会回写。
 - 角色：`只读` → `pg_read_all_data`；`读写` → 再加 `pg_write_all_data`；`管理员` → DatabaseRole 的
   `superuser: true`（与 ES / Milvus 的管理员口径一致，建它的账号本身得是 superuser —— 默认账号已提为 SUPERUSER）。
-- 删除只把 `ensure` 置 `absent`（CR 留着可回滚），同时删该用户的 Secret。
+- 删除平台账号时，先核对所属实例和凭据，将 `databaseRoleReclaimPolicy` 设为 `delete`，再删除 DatabaseRole。确认角色资源消失后才清理该用户的 Secret。删除被拒绝或等待超时时保留凭据，请检查 DatabaseRole 状态。

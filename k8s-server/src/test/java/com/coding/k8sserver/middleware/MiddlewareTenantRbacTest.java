@@ -17,8 +17,8 @@ class MiddlewareTenantRbacTest {
         var kafka = KafkaUserAdapter.USER_CRD;
         rules.require(kafka.getGroup(), kafka.getPlural(), "get", "list", "create", "patch", "delete");
         var pg = PostgresqlUserAdapter.ROLE_CRD;
-        rules.require(pg.getGroup(), pg.getPlural(), "get", "list", "create", "patch", "update");
-        assertThat(rules.allows(pg.getGroup(), pg.getPlural(), "delete")).isFalse();
+        rules.require(pg.getGroup(), pg.getPlural(), "get", "list", "create", "patch", "update", "delete");
+        assertThat(rules.allows(pg.getGroup(), pg.getPlural(), "deletecollection")).isFalse();
     }
 
     @Test
