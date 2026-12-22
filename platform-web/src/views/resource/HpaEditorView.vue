@@ -6,6 +6,9 @@ import { hpaApi, workloadApi } from '@/api'
 import type { K8sHpa, K8sHpaBehavior, K8sHpaBehaviorRule, K8sHpaMetric, K8sHpaMetricTarget } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
 import { useResourceContext } from '@/stores/context'
+import { usePermission } from '@/stores/permission'
+import { canCreateHpa, canEditHpa } from '@/utils/hpaPermissions'
+import { isManaged, managedReason } from '@/utils/managedResource'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -16,7 +19,10 @@ const router = useRouter()
 const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
 
 /** ?name= → 编辑回填；无 name → 创建 */
-const editing = ref<string | null>(route.query.name as string | null)
+const editing = computed(() => typeof route.query.name === 'string' ? route.query.name : null)
+const perm = usePermission()
+const canWrite = computed(() => editing.value ? canEditHpa(perm.has) : canCreateHpa(perm.has))
+const managedMessage = ref('')
 /** ?targetKind&targetName → 预选目标（WorkloadView 传来的是小写原值；可切换，用户裁决） */
 const preTargetKind = ((route.query.targetKind as string | null) ?? '').trim().toLowerCase()
 const preTargetName = ((route.query.targetName as string | null) ?? '').trim()
@@ -272,6 +278,10 @@ async function loadDetail(): Promise<void> {
     // 列表行深度不足（不含完整 metrics/behavior）→ 必须走 get
     const d = await hpaApi.get(editing.value, ctx3.value)
     if (request !== detailRequest) return
+    if (isManaged(d)) {
+      managedMessage.value = managedReason(d)
+      return
+    }
     form.name = d.name
     ownKey.value = canonicalKey(d.scaleTargetRef?.kind, d.scaleTargetRef?.name)
     ownKind.value = d.scaleTargetRef?.kind ?? ''
@@ -307,20 +317,20 @@ function initForm(): void {
 onMounted(() => {
   void load()
   initForm()
-  if (ready.value) { void loadOptions(); if (editing.value) void loadDetail() }
+  if (ready.value && canWrite.value) { void loadOptions(); if (editing.value) void loadDetail() }
 })
 // 切换上下文后，原对象已在用的指标来源不能作为新对象的豁免依据。
-watch([ready, () => state.tenantId, () => state.clusterId, () => state.namespace], () => {
+watch([ready, canWrite, editing, () => state.tenantId, () => state.clusterId, () => state.namespace], () => {
   ++optionRequest
   ++detailRequest
   optsLoading.value = false
   detailState.value = 'idle'
+  managedMessage.value = ''
   originalGroups.value = new Set()
   workloadOptions.value = []
   boundKeys.value = new Set()
-  form.targetKey = ''
-  ownKey.value = ''
-  if (ready.value) {
+  initForm()
+  if (ready.value && canWrite.value) {
     void loadOptions()
     if (editing.value) void loadDetail()
   }
@@ -367,6 +377,7 @@ const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 const saving = ref(false)
 
 async function submit(): Promise<void> {
+  if (!canWrite.value || managedMessage.value || !formVisible.value) return
   if (metricProblem.value) { ElMessage.warning(metricProblem.value); return }
   if (!ready.value || saving.value) return
   const name = form.name.trim()
@@ -444,7 +455,9 @@ const contextDesc = computed(() => {
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
 
-    <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后，再创建或编辑 HPA。" />
+    <EmptyState v-if="!canWrite" :title="editing ? '没有编辑 HPA 的权限' : '没有创建 HPA 的权限'" />
+    <EmptyState v-else-if="managedMessage" title="此 HPA 由平台管理" :description="managedMessage" />
+    <EmptyState v-else-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后，再创建或编辑 HPA。" />
 
     <template v-else>
       <div v-if="formVisible" class="editor-body">

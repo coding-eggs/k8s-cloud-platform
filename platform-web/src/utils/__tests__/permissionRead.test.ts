@@ -2,7 +2,25 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apiCodes, visiblePermissions } from '../../apiCodes.ts'
 import { pageCodes } from '../../pageCodes.ts'
+import { canCreateHpa, canEditHpa } from '../hpaPermissions.ts'
 import { logAccessDenied } from '../logLines.ts'
+
+test('HPA 创建需要编辑页和创建权限，编辑还需读取详情，删除权限不开放编辑器', () => {
+  const edit = pageCodes.hpa.edit
+  const { hpaCreate, hpaUpdate, hpaGet, hpaDelete } = apiCodes
+  function check(codes: string[], create: boolean, update: boolean) {
+    const has = (code: string) => codes.includes(code)
+    assert.equal(canCreateHpa(has), create)
+    assert.equal(canEditHpa(has), update)
+  }
+  check([hpaGet, hpaDelete], false, false)
+  check([edit, hpaGet], false, false)
+  check([hpaCreate, hpaGet, hpaUpdate], false, false)
+  check([edit, hpaCreate], true, false)
+  check([edit, hpaUpdate], false, false)
+  check([edit, hpaGet, hpaUpdate], false, true)
+  check([edit, hpaGet, hpaUpdate, hpaCreate], true, true)
+})
 
 test('告警和链路页面同时要求页面和读取权限', () => {
   const pages = [pageCodes.alert, pageCodes.mesh.traceTenant]

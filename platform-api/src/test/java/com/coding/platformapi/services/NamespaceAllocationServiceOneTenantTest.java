@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -153,13 +154,26 @@ class NamespaceAllocationServiceOneTenantTest {
         when(adminClient.recoveryPreview("c1","demo")).thenReturn(
                 new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview("current",1,List.of(),List.of()));
         var request = req("t1","demo");
+        assertThatThrownBy(() -> svc.create(request))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> {
+                    var response = new com.coding.platformapi.configs.GlobalExceptionHandler().handleCloudPlatformException(ex);
+                    org.assertj.core.api.Assertions.assertThat(response.getCode())
+                            .isEqualTo(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
+                    org.assertj.core.api.Assertions.assertThat(response.getMsg()).contains("重新预览", "确认分配");
+                });
+        request.setExpectedUid("current");
+        assertThatThrownBy(() -> svc.create(request)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("完整的命名空间名称「demo」");
         request.setExpectedUid("old");
         request.setConfirmation("demo");
-        assertThatThrownBy(() -> svc.create(request)).hasMessageContaining("重新核对");
+        assertThatThrownBy(() -> svc.create(request)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("重新预览");
         request.setExpectedUid("current");
         when(allocationMapper.adoptionConflicts(any())).thenReturn(List.of("原租户应用"));
-        assertThatThrownBy(() -> svc.create(request)).hasMessageContaining("原租户应用");
+        assertThatThrownBy(() -> svc.create(request)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("原租户应用");
         verify(allocationMapper,never()).insert(any());
+        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 
     @Test void manualRetryGrantsOnlyAfterRecheckingTheOriginalAllocation() {

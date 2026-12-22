@@ -3,6 +3,7 @@ import { getAccessToken } from '@/auth/oauth'
 import { usePermission } from '@/stores/permission'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { pageCodes } from '@/pageCodes'
+import { canCreateHpa } from '@/utils/hpaPermissions'
 import type { NavDomainKey } from '@/nav'
 
 declare module 'vue-router' {
@@ -49,6 +50,8 @@ export interface PaletteActionMeta {
   keywords?: string[]
   /** 只给平台管理员（页面里该按钮本身就只对管理员显示） */
   adminOnly?: boolean
+  /** 与页面内操作共用授权条件。 */
+  allowed?: (has: (code: string) => boolean) => boolean
 }
 
 const router = createRouter({
@@ -166,7 +169,7 @@ const router = createRouter({
         { path: 'resources/pods', name: 'pods', component: () => import('@/views/resource/PodView.vue'), meta: { title: 'Pod', domain: 'resource', icon: 'Cpu', order: 2, context: 'full', requiresPerm: [pageCodes.pod.list], keywords: ['pod', 'po', 'container', '容器', 'log', '日志', 'exec', '终端'] } },
         { path: 'resources/pods/detail', name: 'pod-detail', component: () => import('@/views/resource/PodDetailView.vue'), meta: { title: 'Pod 详情', domain: 'resource', nav: 'hidden', context: 'full', requiresPerm: [pageCodes.pod.detail] } },
         { path: 'resources/pods/container', name: 'container-detail', component: () => import('@/views/resource/ContainerDetailView.vue'), meta: { title: '容器详情', domain: 'resource', nav: 'hidden', context: 'full', requiresPerm: [pageCodes.pod.container] } },
-        { path: 'resources/hpas', name: 'hpas', component: () => import('@/views/resource/HpaView.vue'), meta: { title: 'HPA', domain: 'resource', icon: 'TrendCharts', order: 3, context: 'full', requiresPerm: [pageCodes.hpa.list], keywords: ['hpa', 'horizontalpodautoscaler', 'autoscale', '弹性伸缩', '自动扩缩容'], actions: [{ key: 'create', title: '创建 HPA' }] } },
+        { path: 'resources/hpas', name: 'hpas', component: () => import('@/views/resource/HpaView.vue'), meta: { title: 'HPA', domain: 'resource', icon: 'TrendCharts', order: 3, context: 'full', requiresPerm: [pageCodes.hpa.list], keywords: ['hpa', 'horizontalpodautoscaler', 'autoscale', '弹性伸缩', '自动扩缩容'], actions: [{ key: 'create', title: '创建 HPA', allowed: canCreateHpa }] } },
         { path: 'resources/hpas/editor', name: 'hpa-editor', component: () => import('@/views/resource/HpaEditorView.vue'), meta: { title: 'HPA 编辑', domain: 'resource', nav: 'hidden', context: 'full', requiresPerm: [pageCodes.hpa.edit] } },
         { path: 'resources/configmaps', name: 'configmaps', component: () => import('@/views/resource/ConfigMapView.vue'), meta: { title: 'ConfigMap', domain: 'resource', icon: 'Document', order: 4, context: 'full', requiresPerm: [pageCodes.configmap.list], keywords: ['configmap', 'cm', '配置', 'config'], actions: [{ key: 'create', title: '创建 ConfigMap' }] } },
         { path: 'resources/configmaps/editor', name: 'configmap-editor', component: () => import('@/views/resource/ConfigMapEditorView.vue'), meta: { title: 'ConfigMap 编辑', domain: 'resource', nav: 'hidden', context: 'full', requiresPerm: [pageCodes.configmap.edit] } },

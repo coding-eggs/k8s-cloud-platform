@@ -6,7 +6,11 @@ import com.coding.auth.controller.InternalClientController;
 import com.coding.auth.controller.JwkController;
 import com.coding.auth.service.ClientAdminService;
 import com.coding.common.audit.ServletAuditConfiguration;
+import com.coding.common.components.jwt.AuthorizationView;
+import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.data.mapper.auth.Oauth2JwkMapper;
+import com.coding.data.mapper.auth.PlatformPermissionMapper;
+import com.coding.data.models.auth.PlatformPermission;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -33,9 +37,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * auth 的 {@code /internal/**} 切片：真内部安全链 + 真审计切面 + 两个内部 controller，
@@ -89,12 +95,16 @@ public class InternalSliceConfig {
     }
 
     public static String token(String audience) {
+        return token(audience, Map.of("username", "alice", "displayName", "Alice"));
+    }
+
+    static String token(String audience, Map<String, Object> data) {
         try {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                    .subject("alice")
+                    .subject((String) data.get("username"))
                     .audience(audience)
                     .expirationTime(Date.from(Instant.now().plusSeconds(300)))
-                    .claim("data", Map.of("username", "alice", "displayName", "Alice"))
+                    .claim("data", data)
                     .build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY.getKeyID()).build(), claims);
             jwt.sign(new RSASSASigner(KEY));
@@ -111,8 +121,39 @@ public class InternalSliceConfig {
             throw new IllegalStateException(e);
         }
     }
-    @org.springframework.context.annotation.Bean
-    com.coding.common.components.jwt.JwtPermissionResolver permissionResolver() {
-        return com.coding.common.components.jwt.JwtPermissionResolver.noop();
+
+    static final String VIEW = "platform:oauth-client:view";
+    static final String MANAGE = "platform:oauth-client:manage";
+    static final String JWK = "platform:jwk:manage";
+
+    @Bean
+    JwtPermissionResolver permissionResolver() {
+        var resolver = mock(JwtPermissionResolver.class);
+        when(resolver.view("alice", null)).thenReturn(new AuthorizationView(
+                List.of("admin"), List.of(VIEW, MANAGE, JWK)));
+        when(resolver.view("alice", "tenant")).thenReturn(new AuthorizationView(
+                List.of(), List.of("tenant:pod:list")));
+        return resolver;
+    }
+
+    static PlatformPermission rule(String path, String code) {
+        PlatformPermission p = new PlatformPermission();
+        p.setDomain("API");
+        p.setService("platform-auth");
+        p.setAction("POST");
+        p.setResource(path);
+        p.setCode(code);
+        return p;
+    }
+
+    @Bean
+    PlatformPermissionMapper permissionMapper() {
+        var mapper = mock(PlatformPermissionMapper.class);
+        when(mapper.selectActiveApiByService("platform-auth")).thenReturn(List.of(
+                rule("/internal/clients/list", VIEW),
+                rule("/internal/clients/create", MANAGE),
+                rule("/internal/clients/delete", MANAGE),
+                rule("/internal/jwk/generate", JWK)));
+        return mapper;
     }
 }

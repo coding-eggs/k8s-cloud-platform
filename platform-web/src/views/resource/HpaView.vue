@@ -10,7 +10,8 @@ import { hpaApi } from '@/api'
 import type { K8sHpa, K8sHpaMetricTarget } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
-import { pageCodes } from '@/pageCodes'
+import { apiCodes } from '@/apiCodes'
+import { canCreateHpa, canEditHpa } from '@/utils/hpaPermissions'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -20,8 +21,10 @@ import YamlBlock from '@/components/YamlBlock.vue'
 const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
 const router = useRouter()
 const perm = usePermission()
-/** 「创建 HPA」= 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
-const canCreate = computed(() => perm.has(pageCodes.hpa.edit))
+const canCreate = computed(() => canCreateHpa(perm.has))
+const canEdit = computed(() => canEditHpa(perm.has))
+const canDelete = computed(() => perm.has(apiCodes.hpaDelete))
+const canReadYaml = computed(() => perm.has(apiCodes.hpaYaml))
 
 const loading = ref(false)
 const list = ref<K8sHpa[]>([])
@@ -48,6 +51,7 @@ const cap = useClusterCapability(computed(() => state.clusterId))
 
 const refreshingCap = ref(false)
 async function onRefreshCapability(): Promise<void> {
+  if (!cap.canRefresh.value) return
   refreshingCap.value = true
   try {
     await cap.refresh()
@@ -61,19 +65,24 @@ async function onRefreshCapability(): Promise<void> {
 
 // ---------- 创建 / 编辑 → 独立编辑页 ----------
 function goCreate(): void {
+  if (!canCreate.value || !ready.value || !cap.metricsAvailable.value) return
   router.push({ name: 'hpa-editor' })
 }
 function goEdit(row: K8sHpa): void {
+  if (!canEdit.value || isManaged(row)) return
   router.push({ name: 'hpa-editor', query: { name: row.name } })
 }
 
 // ---------- 删除 ----------
 async function onDelete(row: K8sHpa): Promise<void> {
+  if (!canDelete.value || isManaged(row)) return
+  const original = ctxParams.value
   try {
     await ElMessageBox.confirm(`确认删除 HPA「${row.name}」？`, '提示', { type: 'warning' })
   } catch { return }
   try {
-    await hpaApi.delete(row.name, ctxParams.value)
+    if (!canDelete.value || original !== ctxParams.value) return
+    await hpaApi.delete(row.name, original)
     ElMessage.success('已删除')
     await refresh()
   } catch { /* 拦截器已提示 */ }
@@ -102,7 +111,7 @@ async function openDetail(row: K8sHpa): Promise<void> {
 }
 
 watch(detailTab, async (tab) => {
-  if (tab === 'yaml' && detail.value && !yamlText.value) {
+  if (tab === 'yaml' && canReadYaml.value && detail.value && !yamlText.value) {
     try { yamlText.value = await hpaApi.getYaml(detail.value.name, ctxParams.value) } catch { /* 拦截器已提示 */ }
   }
 })
@@ -161,7 +170,7 @@ usePaletteAction({
       <template #title>
         <div class="cap-banner-inner">
           <span>HPA 指标不可用，创建已禁用：{{ cap.metricsServerReason.value || '缺 metrics-server' }}；也未探测到 prometheus-adapter（custom / external）</span>
-          <el-button size="small" type="primary" plain :loading="refreshingCap" @click="onRefreshCapability">刷新能力</el-button>
+          <el-button v-if="cap.canRefresh.value" size="small" type="primary" plain :loading="refreshingCap" @click="onRefreshCapability">刷新能力</el-button>
         </div>
       </template>
     </el-alert>
@@ -173,8 +182,8 @@ usePaletteAction({
     >
       <template #title>
         <div class="cap-banner-inner">
-          <span>集群 API 能力尚未探测，自定义 / 外部指标按不可用处理；点「刷新能力」后按实际集群能力门禁。</span>
-          <el-button size="small" type="primary" plain :loading="refreshingCap" @click="onRefreshCapability">刷新能力</el-button>
+          <span>尚未探测集群的指标接口，暂时无法使用自定义或外部指标。</span>
+          <el-button v-if="cap.canRefresh.value" size="small" type="primary" plain :loading="refreshingCap" @click="onRefreshCapability">刷新能力</el-button>
         </div>
       </template>
     </el-alert>
@@ -183,7 +192,7 @@ usePaletteAction({
       v-if="ready && list.length === 0 && !loading"
       title="该命名空间下暂无 HPA"
       :description="
-        canCreate ? '点击右上「创建 HPA」为工作负载配置自动扩缩容。' : '当前账号在该租户内没有创建 HPA 的权限，只能查看。'
+        canCreate ? '点击右上「创建 HPA」为工作负载配置自动扩缩容。' : '当前账号没有创建 HPA 的权限。'
       "
     />
 
@@ -209,15 +218,15 @@ usePaletteAction({
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">{{ fmtDate(row.creationTime) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="64" fixed="right">
+      <el-table-column v-if="canEdit || canDelete" label="操作" width="64" fixed="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row)">
               <el-button link type="primary" :icon="MoreFilled" />
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item command="edit" :disabled="isManaged(row)">编辑</el-dropdown-item>
-                  <el-dropdown-item divided style="color: var(--el-color-danger)" command="delete" :disabled="isManaged(row)">删除</el-dropdown-item>
+                  <el-dropdown-item v-if="canEdit" command="edit" :disabled="isManaged(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="canDelete" :divided="canEdit" style="color: var(--el-color-danger)" command="delete" :disabled="isManaged(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -239,7 +248,7 @@ usePaletteAction({
           <div class="section-title">指标</div>
           <div class="muted">{{ metricSummary(detail!) }}</div>
         </el-tab-pane>
-        <el-tab-pane label="YAML（只读）" name="yaml">
+        <el-tab-pane v-if="canReadYaml" label="YAML（只读）" name="yaml">
           <YamlBlock v-if="yamlText" :yaml="yamlText" />
           <div v-else class="muted">加载中…</div>
         </el-tab-pane>

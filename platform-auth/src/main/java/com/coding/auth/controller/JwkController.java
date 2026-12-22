@@ -29,8 +29,7 @@ import java.util.Date;
 import java.util.UUID;
 
 /**
- * JWK 生成（签名 / 加密密钥按优先级入库）。挂在 {@code /internal/jwk} 下：只经网关可达，
- * 权限码 {@code platform:jwk:manage}（只绑 admin）由网关判 —— 能插高优先级签名密钥就能决定平台用哪把钥匙签 token。
+ * JWK 生成（签名 / 加密密钥按优先级入库）。网关和 Auth 均检查 {@code platform:jwk:manage}。
  * 以前在 {@code /jwk} 下走会话鉴权，任何登录用户都能调（2026-11-04 随网关收口）。
  */
 @RestController

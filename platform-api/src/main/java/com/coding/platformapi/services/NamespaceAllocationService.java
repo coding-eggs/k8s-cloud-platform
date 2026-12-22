@@ -60,12 +60,13 @@ public class NamespaceAllocationService {
                            java.util.List<String> conflicts) {}
 
     public Adoption preview(AllocationCreateRequest req) {
-        if (authContext.hatTenantId() != null) throw new IllegalArgumentException("请在平台视图操作");
+        if (authContext.hatTenantId() != null) throw new CloudPlatformException(
+                EnumResponseType.NON_AUTH_ENTRY_POINT, "请切换到平台视图后再分配命名空间");
         var tenant = requireEnabledTenant(req.getTenantId());
         requireEnabledCluster(req.getClusterId());
         K8sNaming.validateRawName(req.getNamespace(), "", "namespace");
         if (!allocationMapper.selectByClusterAndNs(req.getClusterId(),req.getNamespace()).isEmpty())
-            throw new IllegalArgumentException("该空间已有分配或正在回收");
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_ALREADY_ALLOCATED, "该命名空间已有分配或正在回收");
         var scope = new PlatformTenantNamespace();
         scope.setClusterId(req.getClusterId());
         scope.setNamespace(req.getNamespace());
@@ -75,9 +76,13 @@ public class NamespaceAllocationService {
         String uid = adminClient.namespaceUid(req.getClusterId(),req.getNamespace());
         if (uid == null) return new Adoption(null,0,List.of(),List.of(),List.of(),conflicts);
         var info = adminClient.recoveryPreview(req.getClusterId(),req.getNamespace());
-        if (!uid.equals(info.uid())) throw new IllegalStateException("空间已重建，请刷新");
+        if (!uid.equals(info.uid())) throw allocationValidation("命名空间已发生变化，请重新预览并确认分配");
         conflicts.addAll(info.ownershipWarnings());
         return new Adoption(uid,info.pods(),info.workloads(),info.volumes(),info.endpoints(),conflicts);
+    }
+
+    private static CloudPlatformException allocationValidation(String message) {
+        return new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, message);
     }
 
     private boolean invalidSystemAssignment(AllocationCreateRequest req, PlatformTenant tenant) {
@@ -136,7 +141,7 @@ public class NamespaceAllocationService {
         }
         K8sNaming.validateRawName(req.getNamespace(), "", "namespace");
         if (req.getExpiresAt() != null && req.getExpiresAt() <= System.currentTimeMillis()) {
-            throw new IllegalArgumentException("截止时间必须晚于当前时间");
+            throw allocationValidation("截止时间必须晚于当前时间");
         }
 
         // 先写分配行：RoleBinding 端点的边界校验以分配表为前提
@@ -152,10 +157,11 @@ public class NamespaceAllocationService {
         if (!requested && !resuming) {
             var impact = preview(req);
             if (!impact.conflicts().isEmpty())
-                throw new IllegalArgumentException("无法分配：" + String.join("、",impact.conflicts()));
-            if (!java.util.Objects.equals(req.getExpectedUid(),impact.uid())
-                    || (impact.uid() != null && !req.getNamespace().equals(req.getConfirmation())))
-                throw new IllegalArgumentException("请重新核对已有命名空间并确认分配");
+                throw allocationValidation("无法分配，" + String.join("、", impact.conflicts()));
+            if (!java.util.Objects.equals(req.getExpectedUid(), impact.uid()))
+                throw allocationValidation("请重新预览命名空间，核对资源归属后再确认分配");
+            if (impact.uid() != null && !req.getNamespace().equals(req.getConfirmation()))
+                throw allocationValidation("请输入完整的命名空间名称「" + req.getNamespace() + "」确认分配");
             row.setNamespaceUid(impact.uid());
         }
         if (requested) {

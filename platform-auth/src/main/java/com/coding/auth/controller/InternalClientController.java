@@ -19,7 +19,7 @@ import java.util.List;
 
 /**
  * 客户端管理的内部接口，挂在平台网关后面：浏览器 {@code /api/oauth-clients/**} → 网关 → 这里（网关 spec §7）。
- * 接口级权限由网关按权限表判（service=platform-auth 的行），本服务只认 JWT（见 {@code InternalApiSecurityConfig}）；
+ * 网关和 Auth 均按 platform-auth 的接口权限行校验（见 {@code InternalApiSecurityConfig}）。
  * 写操作审计在这里记（action / target 与原 api 转发层一致）。规则与读写都在 auth，
  * 因为对称密钥要用 auth 自己的加密密钥落库，私钥不出 auth（spec §4.6）。
  */

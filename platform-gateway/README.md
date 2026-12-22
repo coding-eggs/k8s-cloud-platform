@@ -64,8 +64,7 @@
    Alertmanager 若直连 api 推告警，webhook 地址同步改为带 `/api`。
    ⚠️ 顺序反了 = api 对所有登录用户全开（任何人直连 api 端口都不判权限码）。
 
-auth 的 `/internal/**` 不能只靠 NetworkPolicy 隔离：auth 的协议端点（登录、`/oauth2/**`）仍要 nginx 可达。
-所以 `/internal/` 靠 **nginx 对 `/auth/internal/` 回 404**（nginx 不转发该前缀）+ 网络上只有网关能直连 auth。
+Auth 的协议端点和管理接口共用 9527。Web 代理对 `/auth/internal/` 返回 404，只保护经过该代理的请求。跨环境登录的直连入口不经过 Web 或 Gateway。[Auth 内部安全链](../platform-auth/src/main/java/com/coding/auth/config/InternalApiSecurityConfig.java)会独立校验 JWT、平台视图和对应的接口权限码。
 
 ## 4. 通过 Calico 限制平台服务入站来源
 
@@ -73,7 +72,7 @@ auth 的 `/internal/**` 不能只靠 NetworkPolicy 隔离：auth 的协议端点
 
 1. 先检查平台及监控空间的 Pod 标签、实际监听端口、探活、监控抓取、后台任务和现有策略。只有平台维护者可以在这两个空间创建工作负载或修改受信标签，包括通过应用、流水线和代操作入口。不能保证这一点时先收紧写权限。核对叠加生效的其他放行策略，保留修改前的清单。
 2. 在 platform-api 配置环境变量 `ALERT_GATEWAY_URLS`。填写完整网关地址，多项用英文逗号分隔。例如同集群可用 `http://platform-gateway.platform-system.svc:8090/api/alert/webhook`，实际以 Service 名和端口为准。远端集群选择可达的 HTTPS 入口，经 Web 代理转到 Gateway。逐集群更新 Prometheus 组件，核对快照和 Alertmanager 实际配置。确认告警经 Gateway 到达 API、集群标识正确且错误密钥被拒绝。API 回环自测不覆盖这条链路。
-3. 同一平台应用下的五个工作负载按实际的 `platform.coding/app` 和 `platform.coding/app-node` 填写。下例用 Bash，在仓库根目录执行。每个变量都应来自已核对的 Pod 标签。
+3. 同一平台应用下的五个工作负载按实际的 `platform.coding/app` 和 `platform.coding/app-node` 填写。下例用 Bash，在仓库根目录执行。每个变量都应来自已核对的 Pod 标签。生成器默认输出四条规则。**若需保留 Istio 直连 Auth 的跨环境登录入口，先按下方说明选择规则**，否则默认的 Auth 来源限制会阻断该入口。
 
 ```bash
 kubectl get pods -n platform-system -L platform.coding/app,platform.coding/app-node
@@ -84,7 +83,10 @@ extra=()
 # extra=(--istio-namespace istio-system --istio-gateway external-gateway)
 python3 platform-gateway/deploy/platform_ingress.py --app-id "$APP_ID" \
   --web "$WEB_KEY" --gateway "$GATEWAY_KEY" --api "$API_KEY" \
-  --auth "$AUTH_KEY" --k8s-server "$SERVER_KEY" "${extra[@]}" > platform-ingress.json
+  --auth "$AUTH_KEY" --k8s-server "$SERVER_KEY" "${extra[@]}" > platform-ingress-all.json
+# 默认核对四条规则。如果像 coding-cluster 一样需要保留 20005 直连，改用下一行的 jq 命令。
+cp platform-ingress-all.json platform-ingress.json
+# jq 'del(.items[] | select(.metadata.name == "platform-auth-ingress"))' platform-ingress-all.json > platform-ingress.json
 kubectl apply --dry-run=server -f platform-ingress.json
 kubectl diff -f platform-ingress.json
 ```
@@ -98,7 +100,9 @@ kubectl diff -f platform-ingress.json
 
 可用 `--namespace`、`--monitor` 调整空间。分应用部署、自定义端口、其他合法入口和监控端口需按实际拓扑调整清单。逐项核对目标与来源选择器命中的 Pod 集合，不能仅凭 dry-run 成功判断。Auth 的管理接口和 JWKS 共用 9527，允许读取公钥的服务也能连接管理接口。两套 Web 代理均须拒绝 `/auth/internal/`，Auth 仍校验 JWT。
 
-4. 在维护窗口执行 `kubectl apply -f platform-ingress.json`。验证登录、JWKS、告警、终端、探活及采集。普通业务 Pod 直连 API、Auth 和执行端须失败。核对已有的网络策略、服务网格和代理是否改变实际来源。回滚时恢复原有同名策略，仅删除本次新建的策略。回退告警地址前先恢复对应网络路径。
+4. 先核对最终清单，再逐条下发并验证登录、JWKS、告警、终端、探活及采集。普通业务 Pod 直连 Gateway、API 和执行端须失败。仅在启用 Auth 策略时要求业务 Pod 直连 Auth 失败。过滤清单不会删除已下发的策略。核对已有的网络策略、服务网格和代理是否改变实际来源。回滚时恢复原有同名策略，仅删除本次新建的策略。回退告警地址前先恢复对应网络路径。
+
+跨环境登录例外见[第 02 项](../docs/superpowers/plans/2026-12-21-permission-remediation.md#02-内部服务访问边界)。保留直连时须部署含管理接口权限校验的 Auth。分别验证登录、未认证管理请求返回 401、无权限请求返回 403 和获授权的平台管理操作。
 
 ## 5. 长连接
 

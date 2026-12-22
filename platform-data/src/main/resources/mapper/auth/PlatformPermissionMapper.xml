@@ -28,6 +28,12 @@
     where deleted_at is null
     order by `domain`, code
   </select>
+  <select id="selectActiveApiByService" resultMap="BaseResultMap">
+    select
+    <include refid="Base_Column_List" />
+    from platform_permission
+    where deleted_at is null and `domain` = 'API' and service = #{service,jdbcType=VARCHAR}
+  </select>
   <select id="selectAllByCode" resultMap="BaseResultMap">
     select
     <include refid="Base_Column_List" />

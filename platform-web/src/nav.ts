@@ -166,6 +166,7 @@ export function buildSearchEntries(face: NavFace, perm: PermissionFacade, isAdmi
         out.push({ ...base, kind: 'page', title: item.title, keywords: meta?.keywords ?? [] })
         for (const a of meta?.actions ?? []) {
           if (a.adminOnly && !isAdmin) continue
+          if (a.allowed && !a.allowed(perm.has)) continue
           out.push({ ...base, kind: 'action', title: a.title, action: a.key, keywords: [...(a.keywords ?? []), ...(meta?.keywords ?? [])] })
         }
       }

@@ -106,6 +106,9 @@ export const apiCodes = {
   /** HPA 详情读（应用服务概览的「自动扩缩容」行） */
   hpaGet: 'tenant:hpa:get',
   hpaCreate: 'tenant:hpa:create',
+  hpaUpdate: 'tenant:hpa:update',
+  hpaDelete: 'tenant:hpa:delete',
+  hpaYaml: 'tenant:hpa:yaml',
 
   // ---- CI（流水线）----
   /** 定义与运行历史（只读）—— 列表/详情/节点元数据/预览/运行历史共用一个码 */

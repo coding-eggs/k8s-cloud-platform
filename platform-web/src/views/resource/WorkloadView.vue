@@ -18,6 +18,7 @@ import { useClusterComponents } from '@/composables/useClusterComponents'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
+import { canCreateHpa } from '@/utils/hpaPermissions'
 import { useImageSuggest } from '@/composables/useImageSuggest'
 import { nodeHost, useNodeAddresses } from '@/composables/useNodeAddresses'
 import {
@@ -586,6 +587,7 @@ function onRowCommand(cmd: string, row: K8sWorkload): void {
     case 'rollback': openRollback(row); break
     case 'observability': void openObservability(row); break
     case 'addHpa':
+      if (!canCreateHpa(perm.has)) return
       // 传小写原值 kind，编辑器 canonicalKey 统一小写 + KIND_CAP 还原大写
       router.push({ name: 'hpa-editor', query: { targetKind: row.kind, targetName: row.name } })
       break
@@ -747,7 +749,7 @@ usePaletteAction({
                   <el-dropdown-item v-if="row.kind !== 'daemonset'" command="scale" :disabled="!canWrite || isOpManaged(row)">伸缩</el-dropdown-item>
                   <!-- 回滚：选一个历史版本，把它的 pod template 覆盖回工作负载本身。op 管理的不给（同上） -->
                   <el-dropdown-item command="rollback" :disabled="!canWrite || isOpManaged(row)">回滚</el-dropdown-item>
-                  <el-dropdown-item v-if="row.kind !== 'daemonset' && !hpaNameOf(row) && perm.has(pageCodes.hpa.edit) && perm.has(apiCodes.hpaCreate)" command="addHpa">添加 HPA</el-dropdown-item>
+                  <el-dropdown-item v-if="row.kind !== 'daemonset' && !hpaNameOf(row) && canCreateHpa(perm.has)" command="addHpa">添加 HPA</el-dropdown-item>
                   <!-- 可观测：写 pod template 的注入注解 / OTEL_SERVICE_NAME（共享 tenant:workload:update）。
                        集群没开 OTel 采集栈时仍可进入（已开启的要能关掉），弹窗里只锁「从关到开」 -->
                   <el-dropdown-item command="observability" :disabled="!canWrite || isOpManaged(row)">

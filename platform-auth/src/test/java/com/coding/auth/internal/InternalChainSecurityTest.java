@@ -1,6 +1,8 @@
 package com.coding.auth.internal;
 
 import com.coding.auth.service.ClientAdminService;
+import com.coding.common.components.jwt.AuthorizationView;
+import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.Oauth2JwkMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -24,8 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * {@code /internal/**} 改由 JWT 认证（网关透传用户 token）：内部令牌头不再有任何作用；
- * JWK 生成挪进 {@code /internal/jwk}（nginx 对 /auth/internal/ 回 404，前门随之关闭）。
+ * 验证 Auth 内部管理接口的 JWT 认证与权限校验，包含直连和经网关请求使用的路径。
  */
 @SpringJUnitWebConfig(InternalSliceConfig.class)
 @TestPropertySource(properties = "platform.internal.jwt.audiences=" + InternalSliceConfig.AUDIENCE)
@@ -64,10 +66,54 @@ class InternalChainSecurityTest {
     }
 
     @Test
-    void validTokenPasses() throws Exception {
+    void platformUserWithViewPermissionPasses() throws Exception {
         mvc.perform(post("/internal/clients/list").header("Authorization", "Bearer " + InternalSliceConfig.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
+    }
+
+    @Test
+    void directAuthUsesCurrentPermissionsEvenWithTheSameJwt() throws Exception {
+        var resolver = ctx.getBean(JwtPermissionResolver.class);
+        var reader = new AuthorizationView(List.of("reader"), List.of(InternalSliceConfig.VIEW));
+        var revoked = new AuthorizationView(List.of("reader"), List.of());
+        when(resolver.view("reader", null)).thenReturn(reader);
+        String bearer = "Bearer " + InternalSliceConfig.token(InternalSliceConfig.AUDIENCE,
+                Map.of("username", "reader", "permissions", List.of(InternalSliceConfig.JWK)));
+        mvc.perform(post("/auth/internal/clients/list").contextPath("/auth").header("Authorization", bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        mvc.perform(post("/auth/internal/clients/delete").contextPath("/auth").header("Authorization", bearer))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(403));
+        mvc.perform(post("/auth/internal/jwk/generate").contextPath("/auth").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        when(resolver.view("reader", null)).thenReturn(revoked);
+        mvc.perform(post("/auth/internal/clients/list").contextPath("/auth").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verify(clientAdminService).list();
+        Mockito.verifyNoMoreInteractions(clientAdminService);
+        verify(jwkMapper, never()).insertSelective(any());
+    }
+
+    @Test
+    void tenantViewAndUnmappedEndpointsAreForbidden() throws Exception {
+        String tenant = InternalSliceConfig.token(InternalSliceConfig.AUDIENCE,
+                Map.of("username", "alice", "tenantInfo", Map.of("tenantId", "tenant")));
+        mvc.perform(post("/internal/clients/list").header("Authorization", "Bearer " + tenant))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/internal/clients/scopes").header("Authorization", "Bearer " + InternalSliceConfig.token()))
+                .andExpect(status().isForbidden());
+        Mockito.verifyNoInteractions(clientAdminService);
+    }
+
+    @Test
+    void publicAuthenticationRoutesDoNotRunInternalAuthorization() {
+        var proxy = ctx.getBean("springSecurityFilterChain", org.springframework.security.web.FilterChainProxy.class);
+        for (String path : List.of("/login.html", "/user/login", "/.well-known/openid-configuration",
+                "/oauth2/authorize", "/oauth2/token", "/oauth2/jwks")) {
+            var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/auth" + path);
+            request.setContextPath("/auth");
+            org.assertj.core.api.Assertions.assertThat(proxy.getFilterChains()).noneMatch(chain -> chain.matches(request));
+        }
     }
 
     /** 旧的共享密钥头不再被认：只带它不带 JWT → 401 */
