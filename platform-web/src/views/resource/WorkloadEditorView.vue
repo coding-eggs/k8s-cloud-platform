@@ -1161,7 +1161,7 @@ const contextDesc = computed(() => {
               <template #header><span class="sec-title">调度策略</span></template>
               <el-form label-width="220px" label-position="left">
                 <el-form-item>
-                  <template #label>节点名称（nodeName） <FieldHelp tip="把 Pod 固定调度到指定节点（一般不用）。设置后会忽略 nodeSelector / 亲和。" /></template>
+                  <template #label>节点名称（nodeName） <FieldHelp tip="直接绑定节点会绕过调度器。租户不能直接绑定控制面节点。如需按节点名调度，请使用节点选择器。" /></template>
                   <el-select
                     v-model="nodeName" filterable allow-create default-first-option clearable
                     :loading="nodeCatalog.loading" placeholder="可选，选择或输入某节点名" style="width: 280px"
@@ -1169,7 +1169,7 @@ const contextDesc = computed(() => {
                     <el-option v-for="n in nodeCatalog.nodeNames" :key="n" :label="n" :value="n" />
                   </el-select>
                   <div v-if="nodeName && hasGpu" class="form-tip warn">{{ directBindingError || '请清空「调度」中的「节点名称」，让 Kubernetes 自动选择有 GPU 的节点。' }}</div>
-                  <div v-else-if="nodeName" class="form-tip warn">设置 nodeName 后，nodeSelector / 亲和的节点选择将被忽略</div>
+                  <div v-else-if="nodeName" class="form-tip warn">直接绑定会忽略节点选择器和亲和性。租户只能直接绑定工作节点。</div>
                 </el-form-item>
                 <el-form-item>
                   <template #label>节点选择器（nodeSelector） <FieldHelp tip="按节点标签筛选可调度节点（所有键值须全部匹配）。键 / 值可从集群现有节点标签中选择，也可自行输入。" /></template>

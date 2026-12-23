@@ -59,7 +59,7 @@ public class AppCopyService {
         }
 
         AppCopyBindings.Prepared draft = bindings.prepare(liveSnapshot(source, request.releaseNo()));
-        controlPlane.assertAllowed(request.targetClusterId(), draft.services());
+        controlPlane.assertAllowed(draft.services());
         ApplicationCreateRequest target = new ApplicationCreateRequest();
         target.setClusterId(request.targetClusterId());
         target.setNamespace(request.targetNamespace());

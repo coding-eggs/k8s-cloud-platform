@@ -33,13 +33,13 @@ class ControlPlaneSchedulingTest {
     }
 
     @Test
-    void checksAllNativeAndCompactNodeAffinityTermsAndNodeSelectors() {
+    void selectorsAndNodeAffinityAreLeftToTheScheduler() {
         for (String key : List.of(CONTROL, MASTER)) {
-            deny(Map.of("nodeSelector", Map.of(key, "", "disk", "ssd")));
+            allow(Map.of("nodeSelector", Map.of(key, "", "disk", "ssd")));
             for (String operator : List.of("Exists", "In", "Gt", "Lt")) {
                 for (String field : List.of("required", "preferred",
                         "requiredDuringSchedulingIgnoredDuringExecution", "preferredDuringSchedulingIgnoredDuringExecution")) {
-                    deny(affinity(field, key, operator));
+                    allow(affinity(field, key, operator));
                 }
             }
         }

@@ -1,6 +1,5 @@
 package com.coding.k8sserver.app;
 
-import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
@@ -17,7 +16,6 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 
@@ -139,7 +137,7 @@ class AppWorkloadChartRenderTest {
     }
 
     @Test
-    void tenantGpuTemplatesRequireControlPlaneExclusionsInEveryPoolAfterHelmRender() throws Exception {
+    void tenantGpuTemplatesKeepGpuTolerationsWithoutForcedControlPlaneExclusions() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         var guard = new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
         var row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
@@ -148,13 +146,10 @@ class AppWorkloadChartRenderTest {
                     "gpuCards", 1, "gpuSpecId", row.specId(),
                     "tolerations", List.of(Map.of("key", "nvidia.com/gpu", "operator", "Exists"))));
             var values = AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row);
-            String old = renderYaml(values);
-            assertThatThrownBy(() -> guard.validateManifest("c1", old))
-                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("控制面排除条件");
-            guard.forApplication("c1").accept(at(values, "workload"));
+            guard.validateApplication("c1", at(values, "workload"));
             String guarded = renderYaml(values);
-            assertThat(guarded).contains("key: nvidia.com/gpu", "node-role.kubernetes.io/master",
-                    "node-role.kubernetes.io/control-plane", "DoesNotExist");
+            assertThat(guarded).contains("key: nvidia.com/gpu")
+                    .doesNotContain("node-role.kubernetes.io/master", "node-role.kubernetes.io/control-plane");
             guard.validateManifest("c1", guarded);
         }
     }

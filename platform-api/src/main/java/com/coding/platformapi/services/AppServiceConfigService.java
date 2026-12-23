@@ -115,7 +115,7 @@ public class AppServiceConfigService {
         String key = req.getServiceKey();
         assertValidKey(key);
         Map<String, Object> desired = withPlatformPullSecret(AppServiceDesired.normalize(req.getDesired()));
-        controlPlane.assertAllowed(app.getClusterId(), Map.of(key, desired));
+        controlPlane.assertAllowed(Map.of(key, desired));
         checkFeatures(app, null, desired);
         volumeGuard.assertAllowed(desired);
         if (dependencies.selectByKey(app.getId(), key) != null || copyBindings.reservedDependency(app.getId(), key)) {
@@ -171,7 +171,7 @@ public class AppServiceConfigService {
         if (!AppCopyBindings.hasUnboundPullSecret(desired)) {
             desired = withPlatformPullSecret(desired);
         }
-        controlPlane.assertAllowed(app.getClusterId(), Map.of(row.getServiceKey(), desired));
+        controlPlane.assertAllowed(Map.of(row.getServiceKey(), desired));
         checkFeatures(app, before, desired);
         volumeGuard.assertAllowed(desired);
         boolean deferPort = !Boolean.TRUE.equals(req.getConfirmEntryPort())

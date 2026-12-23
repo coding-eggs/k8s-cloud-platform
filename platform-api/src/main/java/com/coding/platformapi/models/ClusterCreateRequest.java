@@ -45,7 +45,4 @@ public class ClusterCreateRequest {
     @Schema(description = "集群画像：MANAGEMENT(平台自身所在集群) / BUSINESS(业务集群，默认)",
             example = "BUSINESS")
     private String clusterRole;
-
-    @Schema(description = "允许租户配置控制面调度，默认关闭。开启后租户负载可能与控制面共用节点和出口 IP。")
-    private Boolean allowTenantControlPlaneScheduling;
 }

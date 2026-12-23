@@ -40,10 +40,9 @@ public class ResourceAccessResolver {
     public record AccessContext(String tenantId, boolean adminMode) {
     }
 
-    /** 权限由签名身份和目标集群配置决定，不采用前端传来的租户字段作为豁免依据。 */
-    public boolean allowsControlPlaneScheduling(String clusterId) {
-        return isPlatformSide(SecurityContextHolder.getContext().getAuthentication())
-                || Boolean.TRUE.equals(k8sClusterMapper.selectAllowTenantControlPlaneScheduling(clusterId));
+    /** 仅平台视图可代管控制面容忍和直绑，切入租户后按租户校验。 */
+    public boolean isPlatformSide() {
+        return isPlatformSide(SecurityContextHolder.getContext().getAuthentication());
     }
 
     /**

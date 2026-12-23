@@ -404,20 +404,29 @@ kubectl -n tekton-pipelines get cm feature-flags -o jsonpath='{.data.coschedule}
 
 ### 6.1 租户控制面调度
 
-在「集群管理 → 接入或编辑集群 → 集群画像」设置「允许租户调度到控制面」。管理集群和业务集群默认均关闭。已有库先执行 [V2026_12_16_1](../../platform-data/src/main/resources/db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql)，再发布 `k8s-server`、`platform-api` 和 `platform-web`。只有具备集群管理权限的用户能更改开关。开启时须确认控制面资源占用和源 IP 共用风险，开启后仍由 Kubernetes 根据污点和调度规则选择节点。
+平台尊重集群的[污点和容忍配置](https://kubernetes.io/zh-cn/docs/concepts/scheduling-eviction/taint-and-toleration/)。集群表单不再提供控制面调度开关。普通工作负载、应用、灰度副本和初始化 Job 都不再自动追加排除控制面的节点亲和性。
 
-- 用纯租户账号验收。带平台权限的账号即使切到租户视图也保留平台身份。
-- 关闭时，提交控制面容忍、空键 `Exists` 通配容忍、控制面角色选择器或将工作负载固定到控制面节点，应收到拒绝提示。普通业务及 GPU 污点容忍仍可使用。
-- 普通租户提交工作负载、发布应用或运行应用初始化 Job 后，核对每个必选节点亲和性分支均要求 `node-role.kubernetes.io/control-plane` 和 `node-role.kubernetes.io/master` 不存在。即使控制面没有污点，只要具备标准角色标签，也会被排除。业务集群应核实所有控制面节点都带有相应角色标签。
-- 切换开关不会改写已有模板、驱逐 Pod 或设置节点污点。关闭后，旧工作负载扩容时若提示缺少排除条件，先重新保存。旧发布清单需要重新生成。开启后已有模板内的排除条件仍然有效。
-- 限制作用于平台的租户应用与工作负载入口。直接通过 Kubernetes API 写入、自建控制器和已有控制器自行补副本不经过此检查。若租户持有集群凭据，还应在集群内配置对应的准入策略。
+- **管理员决定控制面是否接收普通 Pod。** 如果希望保留控制面资源，请在升级前核对节点是否有 `node-role.kubernetes.io/control-plane:NoSchedule` 或旧版 `node-role.kubernetes.io/master:NoSchedule` 污点。仅有角色标签不会阻止普通 Pod 调度。没有这些污点的单节点测试集群，在资源和其他条件满足时可以运行业务 Pod。
+- **租户可以使用节点选择器和亲和性。** 调度器仍会检查污点。需要按主机名调度时可以指定 `kubernetes.io/hostname`。平台保留用户配置的节点偏好、GPU 约束与 Pod 亲和性。
+- **租户不能显式容忍控制面污点**，也不能用空键 `Exists` 匹配所有污点。普通业务和 GPU 污点容忍不受影响。`nodeName` 会绕过调度器，平台只允许租户直绑能确认角色的非控制面节点，GPU 仍有额外校验。
+- 平台管理员在平台视图代管时不受上述租户限制。切入租户后执行相同的租户校验。直接通过 Kubernetes API 或外部控制器写入的对象不经过平台入口。
+- 扩容时检查现有模板中的容忍和直绑，不要求存在旧版排除规则。旧模板若带有禁止的配置，先改正再扩容，仍可缩容、停机。
 
-### 6.2 升级前检查已有租户模板
+### 6.2 升级及存量模板核验
 
-1. 在租户视图打开 **工作负载 → 详情**，检查 Deployment 和 StatefulSet。调整副本数时也会重新读取模板。即使没有使用 GPU，租户的控制面调度策略也适用。检查本身不会修改资源。
-2. 如果提示当前模板暂不能扩容，可保留原副本数或缩容。需要扩容时，先检查固定节点、节点选择器与亲和性。按提示解除控制面绑定，在维护窗口重新保存独立工作负载。更新 Pod 模板可能触发滚动替换，应先检查可用容量和本地目录依赖。
-3. 应用托管的服务请从应用重新生成发布清单，核对调度约束后发布。直接重试旧发布单仍然要校验旧模板。不要为单个旧模板临时放开整个集群的控制面调度权限。
-4. 详情诊断只用于提示。提交时服务端按当前策略和实时模板再检查，避免读取后策略或副本数变化导致错误放行。
+1. 先发布新版 `k8s-server`，再发布 `platform-api` 和 `platform-web`。全部旧版后端退出且不再需要直接回滚旧版本后，已执行过 [V2026_12_16_1](../../platform-data/src/main/resources/db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql) 的旧库再执行 [V2026_12_23_1](../../platform-data/src/main/resources/db/migration/V2026_12_23_1__remove_tenant_control_plane_switch.sql) 删除废弃列。新版运行不依赖删列，按新版 `install.sql` 新装的库无需执行这条迁移。
+2. 升级不会自动改动运行中的 Pod。应用使用新版渲染器从原始配置重新发布，未勾选的服务可能仍保留旧模板。重试历史发布或回滚到旧的工作负载版本也可能带回旧条件，操作后重新核验。
+3. 对照应用的调度配置和实际 Pod 模板。旧版在必选节点亲和性的每个分支追加了两个 `DoesNotExist` 条件，键分别为 `node-role.kubernetes.io/control-plane` 和 `node-role.kubernetes.io/master`。旧模板未标记来源，用户明确填写的条件必须保留。独立工作负载或混合条件应逐项对照原始配置，保留其他表达式、选择器和分支，不能把必选分支改成空条件。
+4. 对已确认没有手写排除条件的应用 Deployment，可使用 [迁移工具](../../scripts/migrate_control_plane_affinity.py)。先确认 kubectl 当前上下文，逐个指定 Deployment 名称。以下为示例，实际应用 ID、命名空间和名称以目标环境为准。
+
+```bash
+kubectl config current-context
+python3 scripts/migrate_control_plane_affinity.py -n my-namespace --app-id app_example my-app-web my-app-api
+```
+
+默认只读，退出码 `0` 表示所列对象就绪且没有旧的排除条件，`2` 表示发现待核对项，`1` 表示核验失败。工具只处理指定应用下使用滚动更新、已就绪、必选规则恰好是上述一对条件的 Deployment。混合条件、其他控制器托管或归属不符的对象会中止操作。
+
+在维护窗口确认发布已结束、没有并发变更且集群有滚动余量后，按提示在原命令后追加 `--apply <本次摘要>`。工具校验对象 UID、版本和归属，保留软亲和及其他调度配置。每次只改一个 Deployment，等待就绪后再处理下一个。失败时停止，已完成的对象不会自动回滚。排除原因后重新只读检查，已处理的对象会跳过。最后再次运行不带 `--apply` 的命令，确认退出码为 `0`。
 
 ## 7. 网络资源核对
 

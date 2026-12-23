@@ -2,7 +2,6 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.security.AuthContext;
-import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.models.system.PlatformAppExecution;
@@ -52,7 +51,6 @@ class AppServiceConfigServiceTest {
     private NodePortAllocator nodePorts;
     private AppVolumeGuard guard;
     private final AuthContext auth = mock(AuthContext.class);
-    private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
     private AppCopyBindings bindings;
     private static final IngressPortService.PortRange POOL = new IngressPortService.PortRange(20000, 20999);
 
@@ -72,7 +70,7 @@ class AppServiceConfigServiceTest {
         guard = mock(AppVolumeGuard.class);
         bindings = mock(AppCopyBindings.class);
         service = new AppServiceConfigService(apps, services, deps, releases, executions, harbor, gate,
-                ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth, clusters));
+                ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth));
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -159,29 +157,26 @@ class AppServiceConfigServiceTest {
         verifyNoInteractions(nodePorts, ports);
         verify(services, never()).insert(any());
         verify(services, never()).updateWithVersion(any());
-        when(clusters.selectAllowTenantControlPlaneScheduling("c1")).thenReturn(true);
+        when(auth.isPlatformSide()).thenReturn(true);
         when(services.updateWithVersion(any())).thenReturn(1);
         assertThat(service.update(edit, "t1").desired()).containsKey("tolerations");
     }
 
     @Test
-    void defaultPolicyKeepsOrdinaryWorkerTolerationsAndSkipsPolicyReadsForUnscheduledServices() {
+    void tenantsCanSaveOrdinaryWorkloadsAndGpuTolerations() {
         service.create(req("cpu", web("1")), "t1");
-        verifyNoInteractions(clusters);
         var desired = web("2");
         desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "nvidia.com/gpu")));
         assertThat(service.create(req("cuda", desired), "t1").desired()).containsKey("tolerations");
-        verify(clusters).selectAllowTenantControlPlaneScheduling("c1");
     }
 
     @Test
-    void compactAffinityIsInspectedWhilePlatformOperatorsRemainExempt() {
+    void tenantCanSelectUntaintedControlPlaneThroughNormalScheduling() {
         var desired = web("1");
         desired.put("affinity", Map.of("nodeAffinity", Map.of("required", Map.of("nodeSelectorTerms",
                 List.of(Map.of("matchExpressions", List.of(Map.of("operator", "Exists",
                         "key", "node-role.kubernetes.io/control-plane"))))))));
-        assertThatThrownBy(() -> service.create(req("api", desired), "t1")).hasMessageContaining("控制面");
-        when(auth.isPlatformSide()).thenReturn(true);
+        desired.put("nodeSelector", Map.of("kubernetes.io/hostname", "master"));
         assertThat(service.create(req("api", desired), "t1").desired()).containsKey("affinity");
     }
 

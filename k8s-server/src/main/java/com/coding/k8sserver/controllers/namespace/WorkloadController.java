@@ -73,7 +73,6 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                     BusinessPodPolicy.enforce(spec, ns, client, credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId()));
                 })
                 .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
-                        spec -> scheduling.validateScale(clusterId, spec),
                         (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));
     }
 

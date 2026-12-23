@@ -26,13 +26,11 @@
     <result column="deleted_at" jdbcType="TIMESTAMP" property="deletedAt" />
     <result column="capability" jdbcType="VARCHAR" property="capability" />
     <result column="cluster_role" jdbcType="VARCHAR" property="clusterRole" />
-    <result column="allow_tenant_control_plane_scheduling" jdbcType="BOOLEAN" property="allowTenantControlPlaneScheduling" />
   </resultMap>
   <sql id="Base_Column_List">
     cluster_id, cluster_name, kubeconfig, connection_revision, probed_versions, version, istio_version, calico_version, container_runtime,
     prometheus_url, grafana_url, object_storage_url, image_registry_host, image_registry_project,
-    description, ip_stack, `status`, enabled, last_heartbeat_time, created_at, updated_at, deleted_at, capability, cluster_role,
-    allow_tenant_control_plane_scheduling
+    description, ip_stack, `status`, enabled, last_heartbeat_time, created_at, updated_at, deleted_at, capability, cluster_role
   </sql>
   <select id="selectByPrimaryKey" parameterType="java.lang.String" resultMap="BaseResultMap">
     select 
@@ -52,10 +50,6 @@
     select cluster_id, enabled, connection_revision from k8s_cluster
     where cluster_id = #{clusterId} and deleted_at is null
   </select>
-  <select id="selectAllowTenantControlPlaneScheduling" resultType="java.lang.Boolean">
-    select allow_tenant_control_plane_scheduling from k8s_cluster
-    where cluster_id = #{clusterId} and deleted_at is null
-  </select>
   <select id="listAll" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" /> from k8s_cluster where deleted_at is null
   </select>
@@ -71,15 +65,14 @@
       image_registry_host, image_registry_project,
       description, ip_stack, `status`,
       enabled, last_heartbeat_time, created_at,
-      updated_at, capability, cluster_role, allow_tenant_control_plane_scheduling)
+      updated_at, capability, cluster_role)
     values (#{clusterId,jdbcType=VARCHAR}, #{clusterName,jdbcType=VARCHAR}, #{kubeconfig,jdbcType=VARCHAR}, #{probedVersionsJson,jdbcType=VARCHAR}, #{version,jdbcType=VARCHAR},
       #{istioVersion,jdbcType=VARCHAR}, #{calicoVersion,jdbcType=VARCHAR}, #{containerRuntime,jdbcType=VARCHAR},
       #{prometheusUrl,jdbcType=VARCHAR}, #{grafanaUrl,jdbcType=VARCHAR}, #{objectStorageUrl,jdbcType=VARCHAR},
       #{imageRegistryHost,jdbcType=VARCHAR}, #{imageRegistryProject,jdbcType=VARCHAR},
       #{description,jdbcType=VARCHAR}, #{ipStack,jdbcType=VARCHAR}, #{status,jdbcType=VARCHAR},
       #{enabled,jdbcType=BOOLEAN}, #{lastHeartbeatTime,jdbcType=TIMESTAMP}, #{createdAt,jdbcType=TIMESTAMP},
-      #{updatedAt,jdbcType=TIMESTAMP}, #{capability,jdbcType=VARCHAR}, #{clusterRole,jdbcType=VARCHAR},
-      coalesce(#{allowTenantControlPlaneScheduling,jdbcType=BOOLEAN}, false))
+      #{updatedAt,jdbcType=TIMESTAMP}, #{capability,jdbcType=VARCHAR}, #{clusterRole,jdbcType=VARCHAR})
   </insert>
   <insert id="insertSelective" parameterType="com.coding.data.models.k8s.K8sCluster">
     insert into k8s_cluster
@@ -141,9 +134,6 @@
       <if test="clusterRole != null">
         cluster_role,
       </if>
-      <if test="allowTenantControlPlaneScheduling != null">
-        allow_tenant_control_plane_scheduling,
-      </if>
     </trim>
     <trim prefix="values (" suffix=")" suffixOverrides=",">
       <if test="clusterId != null">
@@ -202,9 +192,6 @@
       </if>
       <if test="clusterRole != null">
         #{clusterRole,jdbcType=VARCHAR},
-      </if>
-      <if test="allowTenantControlPlaneScheduling != null">
-        #{allowTenantControlPlaneScheduling,jdbcType=BOOLEAN},
       </if>
     </trim>
   </insert>
@@ -278,9 +265,6 @@
       <if test="clusterRole != null">
         cluster_role = #{clusterRole,jdbcType=VARCHAR},
       </if>
-      <if test="allowTenantControlPlaneScheduling != null">
-        allow_tenant_control_plane_scheduling = #{allowTenantControlPlaneScheduling,jdbcType=BOOLEAN},
-      </if>
     </set>
     where cluster_id = #{clusterId,jdbcType=VARCHAR}
   </update>
@@ -305,8 +289,7 @@
       created_at = #{createdAt,jdbcType=TIMESTAMP},
       updated_at = #{updatedAt,jdbcType=TIMESTAMP},
       capability = #{capability,jdbcType=VARCHAR},
-      cluster_role = #{clusterRole,jdbcType=VARCHAR},
-      allow_tenant_control_plane_scheduling = coalesce(#{allowTenantControlPlaneScheduling,jdbcType=BOOLEAN}, allow_tenant_control_plane_scheduling)
+      cluster_role = #{clusterRole,jdbcType=VARCHAR}
     where cluster_id = #{clusterId,jdbcType=VARCHAR}
   </update>
   <select id="countByRole" resultType="int">

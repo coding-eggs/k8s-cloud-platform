@@ -368,7 +368,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     /** 发布、回滚、复制晋级和灰度共用此入口，按最终快照复核所有可能重建的 Pod 模板。 */
     public List<String> problems(PlatformApplication app, AppSnapshot snapshot) {
         try {
-            controlPlane.assertAllowed(app.getClusterId(), snapshot.publishing());
+            controlPlane.assertAllowed(snapshot.publishing());
             for (var desired : snapshot.publishing().values()) {
                 volumes.assertAllowed(desired);
                 var canary = AppCanary.of(desired);

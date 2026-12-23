@@ -100,12 +100,7 @@ class AppInitServiceTest {
         assertThat(result.getLogTail()).isEqualTo("result");
         assertThat(calls).startsWith("POST jobs", "POST configmaps", "PATCH jobs/demo-init");
         assertThat(job.getSpec().getSuspend()).isTrue();
-        var required = job.getSpec().getTemplate().getSpec().getAffinity().getNodeAffinity()
-                .getRequiredDuringSchedulingIgnoredDuringExecution();
-        assertThat(required.getNodeSelectorTerms()).singleElement().satisfies(term ->
-                assertThat(term.getMatchExpressions()).filteredOn(r -> "DoesNotExist".equals(r.getOperator()))
-                        .extracting(r -> r.getKey()).contains("node-role.kubernetes.io/control-plane",
-                                "node-role.kubernetes.io/master"));
+        assertThat(job.getSpec().getTemplate().getSpec().getAffinity()).isNull();
         assertThat(activation).contains("/metadata/uid", "job-uid", "/spec/suspend", "false");
         assertThat(config.getMetadata().getOwnerReferences()).singleElement().satisfies(owner -> {
             assertThat(owner.getUid()).isEqualTo("job-uid");

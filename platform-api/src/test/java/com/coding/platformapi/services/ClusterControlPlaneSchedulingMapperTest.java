@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ClusterControlPlaneSchedulingMapperTest {
     @Test
-    void defaultsToDeniedAndChangesOnlyWhenExplicitlySet() throws Exception {
+    void clusterMapperWorksDuringRollingUpgradeAndAfterDroppingTheSwitch() throws Exception {
         var db = new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
         var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
         String path = "mapper/k8s/K8sClusterMapper.xml";
@@ -46,33 +46,27 @@ class ClusterControlPlaneSchedulingMapperTest {
                 sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             }
             var mapper = session.getMapper(K8sClusterMapper.class);
-            assertThat(mapper.selectAllowTenantControlPlaneScheduling("old")).isFalse();
             var cluster = new K8sCluster();
             cluster.setClusterId("new");
+            cluster.setClusterRole("BUSINESS");
             mapper.insert(cluster);
-            assertThat(mapper.selectByPrimaryKey("new").getAllowTenantControlPlaneScheduling()).isFalse();
-
-            cluster.setAllowTenantControlPlaneScheduling(true);
-            mapper.updateByPrimaryKeySelective(cluster);
-            assertThat(mapper.selectAllowTenantControlPlaneScheduling("new")).isTrue();
-            cluster.setAllowTenantControlPlaneScheduling(null);
+            assertThat(mapper.selectByPrimaryKey("new").getClusterRole()).isEqualTo("BUSINESS");
+            try (var migration = Resources.getResourceAsStream(
+                    "db/migration/V2026_12_23_1__remove_tenant_control_plane_switch.sql")) {
+                sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            assertThat(mapper.selectByPrimaryKey("old")).isNotNull();
             cluster.setDescription("updated");
             mapper.updateByPrimaryKeySelective(cluster);
-            assertThat(mapper.listAll()).filteredOn(c -> c.getClusterId().equals("new"))
-                    .extracting(K8sCluster::getAllowTenantControlPlaneScheduling).containsExactly(true);
-            cluster.setAllowTenantControlPlaneScheduling(false);
-            mapper.updateByPrimaryKeySelective(cluster);
-            assertThat(mapper.selectAllowTenantControlPlaneScheduling("new")).isFalse();
+            assertThat(mapper.selectByPrimaryKey("new").getDescription()).isEqualTo("updated");
             assertThat(mapper.selectConnectionState("new").getConnectionRevision()).isOne();
-
             cluster.setClusterId("custom");
-            cluster.setAllowTenantControlPlaneScheduling(true);
             mapper.insertSelective(cluster);
-            assertThat(mapper.selectAllowTenantControlPlaneScheduling("custom")).isTrue();
-            cluster.setAllowTenantControlPlaneScheduling(null);
-            cluster.setDeletedAt(new java.sql.Date(System.currentTimeMillis()));
-            mapper.updateByPrimaryKeySelective(cluster);
-            assertThat(mapper.selectAllowTenantControlPlaneScheduling("custom")).isNull();
+            assertThat(mapper.listAll()).extracting(K8sCluster::getClusterId)
+                    .containsExactlyInAnyOrder("old", "new", "custom");
+            cluster.setClusterId("full");
+            mapper.insert(cluster);
+            assertThat(mapper.selectByPrimaryKey("full").getClusterRole()).isEqualTo("BUSINESS");
         }
     }
 }

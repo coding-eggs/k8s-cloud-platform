@@ -9,7 +9,6 @@ import { clusterApi } from '@/api'
 import type { K8sCluster } from '@/types'
 import { clusterVersion, probeMessage } from '@/utils/clusterVersions'
 import { fmtDate } from '@/utils/format'
-import { controlPlaneSchedulingChange } from '@/utils/controlPlaneScheduling'
 import ClusterComparisonDialog from '@/components/cluster/ClusterComparisonDialog.vue'
 
 import { usePermission } from '@/stores/permission'
@@ -35,8 +34,6 @@ const dialogVisible = ref(false)
 const saving = ref(false)
 const isEdit = ref(false)
 const disabledBusiness = ref(false)
-const initialControlPlaneScheduling = ref<boolean>()
-const controlPlaneWarning = '租户 Pod 可能占用控制面资源，也可能共用控制面出口 IP，导致仅凭 IP 难以识别 API Server 的回调。此开关不会自动为 Pod 添加容忍。'
 const IP_STACKS: K8sCluster['ipStack'][] = ['IPV4', 'IPV6', 'IPV4_AND_IPV6']
 const form = reactive({
   clusterId: '',
@@ -54,7 +51,6 @@ const form = reactive({
   imageRegistryHost: '',
   imageRegistryProject: '',
   clusterRole: 'BUSINESS' as 'MANAGEMENT' | 'BUSINESS',
-  allowTenantControlPlaneScheduling: false,
 })
 
 function resetForm(): void {
@@ -73,8 +69,6 @@ function resetForm(): void {
   form.imageRegistryHost = ''
   form.imageRegistryProject = ''
   form.clusterRole = 'BUSINESS'
-  initialControlPlaneScheduling.value = undefined
-  form.allowTenantControlPlaneScheduling = false
 }
 
 function openCreate(): void {
@@ -102,8 +96,6 @@ function openEdit(row: K8sCluster): void {
   form.imageRegistryProject = row.imageRegistryProject ?? ''
   form.objectStorageUrl = row.objectStorageUrl ?? ''
   form.clusterRole = row.clusterRole ?? 'BUSINESS'
-  initialControlPlaneScheduling.value = row.allowTenantControlPlaneScheduling === true
-  form.allowTenantControlPlaneScheduling = initialControlPlaneScheduling.value
   // kubeconfig 留空 = 保留原值
   dialogVisible.value = true
 }
@@ -124,7 +116,6 @@ function commonPayload() {
     imageRegistryHost: form.imageRegistryHost.trim(),
     imageRegistryProject: form.imageRegistryProject.trim(),
     clusterRole: form.clusterRole,
-    ...controlPlaneSchedulingChange(initialControlPlaneScheduling.value, form.allowTenantControlPlaneScheduling),
   }
 }
 
@@ -138,17 +129,6 @@ async function submit(): Promise<void> {
     return
   }
   const payload = commonPayload()
-  if (payload.allowTenantControlPlaneScheduling) {
-    try {
-      await ElMessageBox.confirm(
-        controlPlaneWarning,
-        `允许「${payload.clusterName}」的租户调度到控制面？`,
-        { type: 'warning', confirmButtonText: '确认允许', cancelButtonText: '取消' },
-      )
-    } catch {
-      return
-    }
-  }
   // 编辑模式下填写了 kubeconfig → 重新探测 + 加密，需确认
   if (isEdit.value && form.kubeconfig.trim()) {
     try {
@@ -417,16 +397,6 @@ usePaletteAction({
           </el-select>
         </el-form-item>
 
-        <el-form-item label="租户调度">
-          <el-switch v-model="form.allowTenantControlPlaneScheduling"
-                     active-text="允许租户调度到控制面" aria-label="允许租户调度到控制面" />
-          <el-alert v-if="form.allowTenantControlPlaneScheduling" class="control-plane-warning"
-                    type="warning" :closable="false" show-icon :title="controlPlaneWarning" />
-          <div v-else class="form-hint">
-            租户默认不能容忍控制面污点。关闭此开关不会自动驱逐已运行的 Pod。
-          </div>
-        </el-form-item>
-
         <el-divider content-position="left">网络</el-divider>
         <el-form-item label="IP 栈">
           <el-select v-model="form.ipStack" style="width: 200px">
@@ -486,7 +456,6 @@ usePaletteAction({
 .name-link { cursor: pointer; color: var(--accent); }
 .name-link:hover { text-decoration: underline; }
 /* 表单项下的说明文字（字段含义比标签长，放输入框下面，不挤占标签宽度） */
-.control-plane-warning { margin-top: 6px; line-height: 1.5; }
 .form-hint {
   width: 100%;
   margin-top: 4px;

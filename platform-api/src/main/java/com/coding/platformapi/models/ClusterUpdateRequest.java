@@ -49,9 +49,6 @@ public class ClusterUpdateRequest {
             example = "BUSINESS")
     private String clusterRole;
 
-    @Schema(description = "允许租户配置控制面调度，未传时保留原值。开启后租户负载可能与控制面共用节点和出口 IP。")
-    private Boolean allowTenantControlPlaneScheduling;
-
     @Schema(description = "镜像仓库地址 host[:端口]（不带 scheme）；空串 = 清空（回退到 Harbor 安装记录/平台默认）")
     private String imageRegistryHost;
 

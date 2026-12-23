@@ -2,7 +2,6 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.security.AuthContext;
-import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
@@ -68,7 +67,7 @@ class AppCanaryServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
         AppReleaseService releaseService = new AppReleaseService(apps, services, depRows, releases, executions,
                 dependencies, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),

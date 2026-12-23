@@ -179,7 +179,7 @@ class WorkloadGpuServiceTest {
         var ops = mock(WorkloadOperations.class);
         when(factory.getWorkloadOperation("cluster", "tenant", false)).thenReturn(ops);
         when(ops.withPodGuard(any())).thenReturn(ops);
-        when(ops.withSchedulingGuards(any(), any(), any())).thenReturn(ops);
+        when(ops.withSchedulingGuards(any(), any())).thenReturn(ops);
         var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling, org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
         var body = workload(SKU, KEY, BigDecimal.ONE);
         body.setClusterId("other-cluster");
@@ -191,13 +191,10 @@ class WorkloadGpuServiceTest {
         controller.create("tenant", "cluster", body);
 
         ArgumentCaptor<Consumer<PodSpec>> write = ArgumentCaptor.forClass(Consumer.class);
-        ArgumentCaptor<Consumer<PodSpec>> scale = ArgumentCaptor.forClass(Consumer.class);
-        verify(ops).withSchedulingGuards(write.capture(), scale.capture(), any());
+        verify(ops).withSchedulingGuards(write.capture(), any());
         var podSpec = new PodSpec();
         write.getValue().accept(podSpec);
-        scale.getValue().accept(podSpec);
         verify(scheduling).enforce("cluster", podSpec);
-        verify(scheduling).validateScale("cluster", podSpec);
     }
 
     @Test void namespaceAccessIsResolvedBeforeClusterReads() {

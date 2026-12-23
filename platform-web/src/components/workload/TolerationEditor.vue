@@ -62,7 +62,7 @@ function secondsIgnored(t: Toleration): boolean {
       <el-button link type="danger" @click="remove(i)">删除</el-button>
     </div>
     <div v-if="model?.some(mayTolerateControlPlane)" class="control-plane-hint">
-      这些容忍可能匹配控制面污点，租户默认不可使用。请指定业务节点的污点键，或联系平台管理员。
+      租户不能容忍控制面污点，也不能留空污点键来匹配全部污点。请指定业务污点键，或联系平台管理员代管。
     </div>
     <el-button class="add-row-btn" plain @click="add">+ 添加容忍</el-button>
   </div>

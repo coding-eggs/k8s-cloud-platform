@@ -10,7 +10,6 @@ import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
 import com.coding.common.security.AuthContext;
-import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
@@ -98,7 +97,7 @@ class AppReleaseServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class), mock(K8sClusterMapper.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
@@ -1230,7 +1229,7 @@ class AppReleaseServiceTest {
     }
 
     @Test
-    void releaseAndRollbackRejectSnapshotsAfterTheClusterStopsAllowingControlPlaneTolerations() {
+    void tenantReleaseAndRollbackRejectSnapshotsWithWildcardTolerations() {
         var restricted = svc("1");
         restricted.put("tolerations", List.of(Map.of("operator", "Exists")));
         live(3, Map.of("api", svc("2")));

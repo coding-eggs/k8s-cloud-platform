@@ -30,7 +30,6 @@ CREATE TABLE `k8s_cluster` (
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
   `capability` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '集群 API 能力（JSON：group→versions）',
   `cluster_role` varchar(16) NOT NULL DEFAULT 'BUSINESS' COMMENT '集群画像：MANAGEMENT=平台自身所在集群（多装 Thanos 等底座）；BUSINESS=业务集群',
-  `allow_tenant_control_plane_scheduling` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否允许租户配置控制面调度，默认关闭',
   `management_lock` varchar(16) GENERATED ALWAYS AS (if(((`cluster_role` = _utf8mb4'MANAGEMENT') and (`deleted_at` is null)),_utf8mb4'M',NULL)) STORED,
   `object_storage_url` varchar(255) DEFAULT NULL COMMENT '平台访问该集群对象存储(S3)的地址；空 = 按组件安装位置推导集群内地址',
   `image_registry_host` varchar(255) DEFAULT NULL COMMENT '镜像仓库地址 host[:port]（空=平台默认）',

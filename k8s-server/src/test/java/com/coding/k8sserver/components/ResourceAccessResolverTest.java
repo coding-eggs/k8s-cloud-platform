@@ -87,17 +87,14 @@ class ResourceAccessResolverTest {
     }
 
     @Test
-    void tenantNeedsAnExplicitClusterOptInWhilePlatformIdentityRetainsAccess() {
-        when(clusters.selectAllowTenantControlPlaneScheduling("enabled")).thenReturn(true);
+    void onlyPlatformViewMayBypassTenantSchedulingChecks() {
         try {
             SecurityContextHolder.getContext().setAuthentication(tenantToken("t1"));
-            assertThat(resolver.allowsControlPlaneScheduling("default")).isFalse();
-            assertThat(resolver.allowsControlPlaneScheduling("enabled")).isTrue();
+            assertThat(resolver.isPlatformSide()).isFalse();
             SecurityContextHolder.getContext().setAuthentication(platformToken("t1"));
-            assertThat(resolver.allowsControlPlaneScheduling("default")).isFalse();
+            assertThat(resolver.isPlatformSide()).isFalse();
             SecurityContextHolder.getContext().setAuthentication(platformToken(null));
-            assertThat(resolver.allowsControlPlaneScheduling("admin")).isTrue();
-            verify(clusters, never()).selectAllowTenantControlPlaneScheduling("admin");
+            assertThat(resolver.isPlatformSide()).isTrue();
         } finally {
             SecurityContextHolder.clearContext();
         }

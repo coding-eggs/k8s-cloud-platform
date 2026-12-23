@@ -190,13 +190,11 @@ export const clusterApi = {
     clusterName: string; kubeconfig: string; description?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
-    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/create', payload),
   update: (payload: {
     clusterId: string; clusterName?: string; description?: string; kubeconfig?: string
     version?: string; istioVersion?: string; calicoVersion?: string; containerRuntime?: string
     ipStack?: K8sCluster['ipStack']; prometheusUrl?: string; grafanaUrl?: string; objectStorageUrl?: string
-    allowTenantControlPlaneScheduling?: boolean
   }) => http.post<never, K8sCluster>('/cluster/update', payload),
   toggleEnabled: (clusterId: string, enabled: number) =>
     http.post<never, K8sCluster>('/cluster/toggleEnabled', { clusterId, enabled }),

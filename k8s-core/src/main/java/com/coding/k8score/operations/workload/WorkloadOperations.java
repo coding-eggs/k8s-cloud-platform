@@ -55,26 +55,25 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         void enforce(KubernetesClient client, String namespace, PodSpec spec, boolean scaleOnly);
     }
     private final PodGuard podGuard;
-    private final Consumer<PodSpec> enforceScheduling;
-    private final Consumer<PodSpec> validateScale;
+    private final Consumer<PodSpec> validateScheduling;
     private final BiConsumer<HasMetadata, HasMetadata> validateUpdate;
 
     public WorkloadOperations(KubernetesClient client, WorkloadConverter converter) {
-        this(client, converter, (c, ns, spec, scale) -> {}, spec -> {}, spec -> {}, (old, next) -> {});
+        this(client, converter, (c, ns, spec, scale) -> {}, spec -> {}, (old, next) -> {});
     }
 
-    /** 每次请求绑定已授权集群的策略，不在共享 client 上存放租户上下文。 */
-    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp) {
-        return withSchedulingGuards(enforce, onScaleUp, validateUpdate);
+    /** 写入、扩容和详情诊断复用同一只读调度校验。 */
+    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> check) {
+        return withSchedulingGuards(check, validateUpdate);
     }
 
-    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> enforce, Consumer<PodSpec> onScaleUp,
+    public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> check,
                                                     BiConsumer<HasMetadata, HasMetadata> onUpdate) {
-        return new WorkloadOperations(client, converter, podGuard, enforce, onScaleUp, onUpdate);
+        return new WorkloadOperations(client, converter, podGuard, check, onUpdate);
     }
 
     public WorkloadOperations withPodGuard(PodGuard guard) {
-        return new WorkloadOperations(client, converter, guard, enforceScheduling, validateScale, validateUpdate);
+        return new WorkloadOperations(client, converter, guard, validateScheduling, validateUpdate);
     }
 
     private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
@@ -83,10 +82,10 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return updated;
     }
 
-    /** 必须在 converter 和历史模板替换之后执行，确保写回的是带有调度限制的最终 Pod 模板。 */
+    /** 创建和回滚均检查转换或替换后的最终模板。 */
     private <T extends HasMetadata> T enforceTemplate(T workload) {
         podGuard.enforce(client, workload.getMetadata().getNamespace(), podSpecOf(workload), false);
-        enforceScheduling.accept(podSpecOf(workload));
+        validateScheduling.accept(podSpecOf(workload));
         return workload;
     }
 
@@ -94,7 +93,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private void checkScaleUp(HasMetadata live, Integer replicas, int requested) {
         if (requested > 0 && (replicas == null || requested > replicas)) {
             podGuard.enforce(client, live.getMetadata().getNamespace(), podSpecOf(live), true);
-            validateScale.accept(podSpecOf(live));
+            validateScheduling.accept(podSpecOf(live));
         }
     }
 
@@ -162,7 +161,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         };
         if (!(resolved.object() instanceof DaemonSet)) {
             try {
-                validateScale.accept(podSpecOf(resolved.object()));
+                validateScheduling.accept(podSpecOf(resolved.object()));
             } catch (CloudPlatformException denied) {
                 result.setScaleUpBlockedReason(denied.getMessage());
             } catch (io.fabric8.kubernetes.client.KubernetesClientException unavailable) {

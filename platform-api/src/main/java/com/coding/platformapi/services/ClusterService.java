@@ -1,6 +1,5 @@
 package com.coding.platformapi.services;
 
-import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.CrdDTO;
@@ -29,8 +28,6 @@ import com.coding.platformapi.models.ClusterUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.authority.AuthorityUtils;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
@@ -75,19 +72,7 @@ public class ClusterService {
     @Value("${k8s.cloud.kubeconfig.aes-key:daXs1znnIStfQCVFyC8cvuS9OQZRTgeBJLLrrvu/hUM=}")
     private String AES_KEY;
 
-    /** 复用集群管理权限，避免直连 platform-api 时仅凭已登录身份放开控制面调度。 */
-    private static void requireClusterManagement() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || !AuthorityUtils.authorityListToSet(auth.getAuthorities())
-                .contains(PermissionAuthorityNames.perm("platform:cluster:manage"))) {
-            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "修改租户控制面调度开关需要集群管理权限");
-        }
-    }
-
     public K8sCluster create(ClusterCreateRequest req) {
-        if (Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling())) {
-            requireClusterManagement();
-        }
         if (!StringUtils.hasText(req.getClusterName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "集群名称不能为空");
         }
@@ -124,7 +109,6 @@ public class ClusterService {
         cluster.setStatus(K8sCluster.ClusterStatus.CONNECTED);
         cluster.setEnabled(1);
         cluster.setClusterRole(role);
-        cluster.setAllowTenantControlPlaneScheduling(Boolean.TRUE.equals(req.getAllowTenantControlPlaneScheduling()));
         cluster.setCreatedAt(now);
         cluster.setUpdatedAt(now);
         try {
@@ -188,9 +172,6 @@ public class ClusterService {
     }
 
     public K8sCluster update(ClusterUpdateRequest req) {
-        if (req.getAllowTenantControlPlaneScheduling() != null) {
-            requireClusterManagement();
-        }
         K8sCluster old = require(req.getClusterId());
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
@@ -209,7 +190,6 @@ public class ClusterService {
             }
         }
 
-        upd.setAllowTenantControlPlaneScheduling(req.getAllowTenantControlPlaneScheduling());
         upd.setClusterName(req.getClusterName());
         upd.setDescription(req.getDescription());
         upd.setVersion(req.getVersion());

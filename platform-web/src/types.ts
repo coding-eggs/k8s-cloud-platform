@@ -53,8 +53,6 @@ export interface K8sCluster {
   capability?: string | null
   /** 集群画像（S3.6）：MANAGEMENT=平台自身所在集群；BUSINESS=业务集群 */
   clusterRole?: 'MANAGEMENT' | 'BUSINESS' | null
-  /** 由平台配置，未设置时禁止租户调度到控制面。 */
-  allowTenantControlPlaneScheduling?: boolean | null
 }
 
 /**

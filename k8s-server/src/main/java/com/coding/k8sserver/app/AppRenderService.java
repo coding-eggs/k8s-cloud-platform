@@ -68,7 +68,6 @@ public class AppRenderService {
             List<AppNodeDTO> nodes = req.getSpec() == null || req.getSpec().getNodes() == null
                     ? List.of() : req.getSpec().getNodes();
             View quota = null;
-            var schedule = scheduling.forApplication(req.getClusterId());
             for (AppNodeDTO node : nodes) {
                 if (!"SERVICE".equals(node.getKind()) && !"WORKER".equals(node.getKind())) {
                     problems.add(AppProblemDTO.error(node.getKey(), "不支持的节点类型：" + node.getKind()));
@@ -84,7 +83,7 @@ public class AppRenderService {
                         req.getRevision() == null ? 0 : req.getRevision(), node, inject, row);
                 @SuppressWarnings("unchecked")
                 var workload = (Map<String, Object>) chartValues.get("workload");
-                schedule.accept(workload);
+                scheduling.validateApplication(req.getClusterId(), workload);
                 values = writeValues(chartValues);
                 HelmResult rendered;
                 try {
