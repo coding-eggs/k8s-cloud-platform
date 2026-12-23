@@ -69,6 +69,7 @@ class ComponentInstallServiceTest {
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
     private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
     private final StorageClassService storageClasses = mock(StorageClassService.class);
+    private final com.coding.common.components.jwt.ComponentAuthorization authorization = mock();
 
     @BeforeEach
     void insertReturnsAnId() {
@@ -95,7 +96,7 @@ class ComponentInstallServiceTest {
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
         var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
                 harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners,
-                org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class), storageClasses);
+                authorization, storageClasses);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "alertGatewayUrls",
                 "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,http://prev:8090/api/alert/webhook");
         return service;
@@ -814,6 +815,36 @@ class ComponentInstallServiceTest {
     }
 
     @Test
+    void revocationAfterQueueingCancelsBeforeApplyingAnything() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        org.mockito.Mockito.doThrow(new com.coding.common.components.jwt.ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
+                .when(authorization).checkBearer(any(), org.mockito.ArgumentMatchers.eq(false));
+        service().apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "CANCELED".equals(op.getStatus()) && op.getMessage().contains("已无权")
+                        && op.getLogTail().contains("platform-metrics-server：未执行")));
+        verify(client, org.mockito.Mockito.never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void partialRevocationShowsWhatRanAndWhatWasSkipped() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        var result = successResult();
+        var skipped = new com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO();
+        skipped.setReleaseName("next");
+        skipped.setStatus("SKIPPED");
+        skipped.setMessage("当前账号已无权管理集群组件");
+        result.setSuccess(false);
+        result.setMessage("next 未执行（当前账号已无权管理集群组件）");
+        result.setReleases(List.of(result.getReleases().getFirst(), skipped));
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(result);
+        service().apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
+        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+                op -> "CANCELED".equals(op.getStatus()) && op.getMessage().contains("next 未执行")
+                        && op.getLogTail().contains("platform-metrics-server：成功\nnext：未执行 — 当前账号已无权")));
+    }
+
+    @Test
     void aFailedRunRecordsTheHelmMessage() throws Exception {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "metrics-server")).thenReturn(0);
@@ -823,7 +854,8 @@ class ComponentInstallServiceTest {
                 "c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
 
         verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
-                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("预检")));
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("预检")
+                        && op.getLogTail().contains("platform-metrics-server：失败")));
     }
 
     @Test

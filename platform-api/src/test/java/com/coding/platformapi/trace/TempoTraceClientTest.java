@@ -119,7 +119,7 @@ class TempoTraceClientTest {
                     String query = java.net.URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
                             java.nio.charset.StandardCharsets.UTF_8);
-                    assertThat(query).contains("status = error").contains("duration > 1000ms");
+                    assertThat(query).contains("status = error").contains("duration >= 1000ms");
                 })
                 .andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));
 
@@ -220,6 +220,56 @@ class TempoTraceClientTest {
     }
 
     @Test
+    void tenantSummaryUsesTheMatchedSpanEvenWhenAnotherTenantOwnsTheRoot() {
+        server.expect(request -> assertThat(request.getURI().getQuery())
+                        .contains("select(resource.service.name, name)"))
+                .andRespond(withSuccess("""
+                        {"traces":[{"traceID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "rootServiceName":"private-root","rootTraceName":"GET /private","durationMs":110,
+                          "serviceStats":{"private-root":{"spanCount":1},"movie":{"spanCount":1}},
+                          "spanSets":[{"matched":1,"spans":[{
+                            "name":"GET /movies","startTimeUnixNano":"1000000000","durationNanos":"15000000",
+                            "attributes":[{"key":"service.name","value":{"stringValue":"movie"}}]
+                          }]}]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var rows = client.search(new TraceSearchRequest(),
+                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.getRootService()).isEqualTo("movie");
+            assertThat(row.getRootName()).isEqualTo("GET /movies");
+            assertThat(row.getDurationMs()).isEqualTo(15);
+            assertThat(row.getSpanCount()).isEqualTo(1);
+            assertThat(row.getServiceCount()).isNull();
+        });
+        server.verify();
+    }
+
+    @Test
+    void tenantSummarySupportsAttributeOnlyNamesAndNeverFallsBackToTheTraceRoot() {
+        server.expect(request -> { })
+                .andRespond(withSuccess("""
+                        {"traces":[
+                          {"traceID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanSet":{"spans":[{"attributes":[
+                            {"key":"resource.service.name","value":{"stringValue":"worker"}},
+                            {"key":"name","value":{"stringValue":"process"}}
+                          ]}]}},
+                          {"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                           "rootServiceName":"private-root","rootTraceName":"GET /private",
+                           "spanSet":{"spans":[{"startTimeUnixNano":"1000000000"}]}}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var rows = client.search(new TraceSearchRequest(),
+                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+
+        assertThat(rows).extracting(TraceSummaryDTO::getRootService).containsExactly("worker", null);
+        assertThat(rows).extracting(TraceSummaryDTO::getRootName).containsExactly("process", null);
+        server.verify();
+    }
+
+    @Test
     void aLargeTenantScopeIsSplitIntoSeveralTempoQueriesAndMerged() {
         // 12 个长命名空间 → 单条 query 超预算 → 切批。两批结果按 traceID 去重、按开始时间倒序
         String suffix = "x".repeat(24);
@@ -269,11 +319,48 @@ class TempoTraceClientTest {
                             java.nio.charset.StandardCharsets.UTF_8);
                     assertThat(query).contains("resource.k8s.namespace.name = \"movie-ns\"");
                 })
-                .andRespond(withSuccess("{\"tagValues\":[]}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("""
+                        {"tagValues":[{"type":"string","value":"movie"}]}
+                        """, MediaType.APPLICATION_JSON));
 
-        client.serviceNames("coding-cluster", 1000L, 2000L,
+        var services = client.serviceNames("coding-cluster", 1000L, 2000L,
                 java.util.List.of(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns")));
 
+        assertThat(services).containsExactly("movie");
+        server.verify();
+    }
+
+    @Test
+    void emptyTenantTagsUseOnlyMatchingSpansInTheSameScopeAndTimeRange() {
+        server.expect(request -> assertThat(request.getURI().getPath())
+                        .isEqualTo("/api/v2/search/tag/resource.service.name/values"))
+                .andRespond(withSuccess("{\"tagValues\":[]}", MediaType.APPLICATION_JSON));
+        server.expect(request -> {
+                    assertThat(request.getURI().getPath()).isEqualTo("/api/search");
+                    assertThat(request.getURI().getQuery())
+                            .contains("resource.cluster.name = \"business\"")
+                            .contains("resource.k8s.namespace.name = \"shared\"")
+                            .contains("resource.platform.allocation.id = \"alloc-movie\"")
+                            .contains("| select(resource.service.name)", "start=1000", "end=2000", "limit=200");
+                })
+                .andRespond(withSuccess("""
+                        {"traces":[
+                          {"rootServiceName":"private-root","serviceStats":{"private-root":{"spanCount":1}},
+                           "spanSets":[{"spans":[
+                             {"attributes":[{"key":"service.name","value":{"stringValue":"worker"}}]},
+                             {"attributes":[{"key":"service.name","value":{"stringValue":"movie"}}]}
+                           ]}]},
+                          {"spanSet":{"spans":[{"attributes":[
+                            {"key":"resource.service.name","value":{"stringValue":"movie"}}
+                          ]}]}},
+                          {"rootServiceName":"private-root","spanSet":{"spans":[{}]}}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        var services = client.serviceNames("business", "shared", 1000L, 2000L,
+                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+
+        assertThat(services).containsExactly("movie", "worker");
         server.verify();
     }
 

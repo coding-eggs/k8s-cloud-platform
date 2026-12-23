@@ -23,6 +23,6 @@ public class TraceSearchRequest {
     private Integer limit;
     /** 只看包含 error 状态的 span 的 trace（TraceQL {@code status = error}） */
     private Boolean errorsOnly;
-    /** 只看耗时超过该毫秒数的 trace（TraceQL {@code duration > Nms}） */
+    /** 匹配耗时至少为该毫秒数的 span，0 表示不限。 */
     private Integer minDurationMs;
 }

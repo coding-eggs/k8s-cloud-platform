@@ -44,7 +44,7 @@ public class TempoTraceClient {
      * 这里留足余量；超出就把租户范围切批查，再在平台侧合并。
      */
     private static final int MAX_SCOPE_QUERY_CHARS = 1400;
-
+    private static final int MAX_SEARCH_LIMIT = 200;
 
     private final RestClient restClient;
     private final String baseUrl;
@@ -85,7 +85,7 @@ public class TempoTraceClient {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "trace 查询的时间范围不合法（start 必须早于 end）");
         }
-        int limit = r.getLimit() == null ? 20 : Math.max(1, Math.min(200, r.getLimit()));
+        int limit = r.getLimit() == null ? 20 : Math.max(1, Math.min(MAX_SEARCH_LIMIT, r.getLimit()));
 
         List<String> queries = traceQlVariants(r.getClusterName(), r.getNamespace(), r.getServiceName(),
                 r.getErrorsOnly(), r.getMinDurationMs(), scopes);
@@ -94,27 +94,20 @@ public class TempoTraceClient {
         boolean tenant = scopes != null && !scopes.isEmpty();
         for (String q : queries) {
             if (tenant) q += " | select(resource.service.name, name)";
-            URI uri = UriComponentsBuilder.fromUriString(baseUrl)
-                    .path("/api/search")
-                    .queryParam("q", q)
-                    .queryParam("start", start)
-                    .queryParam("end", end)
-                    .queryParam("limit", limit)
-                    .build().encode().toUri();
-            JsonNode body = getJson(uri);
-            for (JsonNode t : body.path("traces")) {
+            for (JsonNode t : searchTraces(q, start, end, limit)) {
                 String traceId = text(t.path("traceID"));
                 if (traceId != null && !seen.add(traceId)) {
                     continue; // 切批后同一条 trace 可能被两批都命中
                 }
                 if (tenant) {
                     // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
-                    JsonNode set = t.path("spanSets").path(0);
-                    if (set.isMissingNode()) set = t.path("spanSet");
+                    JsonNode set = matchedSpanSet(t);
                     JsonNode match = set.path("spans").path(0);
                     Map<String, String> fields = attributes(match.path("attributes"));
-                    out.add(new TraceSummaryDTO(traceId, fields.get("resource.service.name"),
-                            fields.get("name"), text(match.path("startTimeUnixNano")),
+                    String operation = text(match.path("name"));
+                    out.add(new TraceSummaryDTO(traceId, matchedService(fields),
+                            StringUtils.hasText(operation) ? operation : fields.get("name"),
+                            text(match.path("startTimeUnixNano")),
                             match.has("durationNanos") ? match.path("durationNanos").asLong() / 1_000_000 : null,
                             null, set.has("matched") ? set.path("matched").asInt() : null));
                     continue;
@@ -138,6 +131,28 @@ public class TempoTraceClient {
             }
         }
         return out;
+    }
+
+    private JsonNode searchTraces(String query, long start, long end, int limit) {
+        URI uri = UriComponentsBuilder.fromUriString(baseUrl)
+                .path("/api/search")
+                .queryParam("q", query)
+                .queryParam("start", start)
+                .queryParam("end", end)
+                .queryParam("limit", limit)
+                .build().encode().toUri();
+        return getJson(uri).path("traces");
+    }
+
+    private static JsonNode matchedSpanSet(JsonNode trace) {
+        JsonNode set = trace.path("spanSets").path(0);
+        return set.isMissingNode() ? trace.path("spanSet") : set;
+    }
+
+    private static String matchedService(Map<String, String> fields) {
+        // TraceQL 选择 resource.service.name 后，Tempo 也可能用去掉前缀的 service.name 返回。
+        String service = fields.get("resource.service.name");
+        return StringUtils.hasText(service) ? service : fields.get("service.name");
     }
 
     /**
@@ -206,11 +221,20 @@ public class TempoTraceClient {
                     .queryParam("start", from)
                     .queryParam("end", to)
                     .build().encode().toUri();
-            JsonNode body = getJson(uri);
-            for (JsonNode item : body.path("tagValues")) {
+            JsonNode tags = getJson(uri).path("tagValues");
+            for (JsonNode item : tags) {
                 String value = text(item.path("value"));
                 if (value != null && !value.isBlank()) {
                     values.add(value);
+                }
+            }
+            // 历史链路可查时标签接口仍可能返回空。仅在本批租户范围内补查，不能用整条链路的服务统计。
+            if (tags.isEmpty() && scopes != null && !scopes.isEmpty()) {
+                for (JsonNode trace : searchTraces(q + " | select(resource.service.name)", from, to, MAX_SEARCH_LIMIT)) {
+                    for (JsonNode span : matchedSpanSet(trace).path("spans")) {
+                        String service = matchedService(attributes(span.path("attributes")));
+                        if (StringUtils.hasText(service)) values.add(service);
+                    }
                 }
             }
         }
@@ -362,7 +386,7 @@ public class TempoTraceClient {
             conditions.add("status = error");
         }
         if (minDurationMs != null && minDurationMs > 0) {
-            conditions.add("duration > " + minDurationMs + "ms");
+            conditions.add("duration >= " + minDurationMs + "ms");
         }
         String base = conditions.isEmpty() ? "" : String.join(" && ", conditions);
         List<String> clauses = scopeClauses(scopes);

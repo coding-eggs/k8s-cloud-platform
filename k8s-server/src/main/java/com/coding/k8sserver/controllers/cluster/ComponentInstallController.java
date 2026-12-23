@@ -161,13 +161,36 @@ public class ComponentInstallController implements AccessBoundaryAware {
         boolean allOk = true;
         String firstError = null;
 
-        for (ReleaseInstallSpecDTO spec : request.getReleases()) {
+        var releases = request.getReleases();
+        for (int index = 0; index < releases.size(); index++) {
+            ReleaseInstallSpecDTO spec = releases.get(index);
+            try {
+                authorization.checkCurrent(longhorn);
+            } catch (RuntimeException failure) {
+                String reason;
+                if (failure instanceof ComponentAuthorization.Denied denied) {
+                    reason = denied.getMessage();
+                } else {
+                    log.warn("组件操作权限复核失败 release={}", spec.getReleaseName(), failure);
+                    reason = "暂时无法核实组件管理权限";
+                }
+                allOk = false;
+                firstError = spec.getReleaseName() + " 未执行（" + reason + "），已停止后续操作";
+                for (var pending : releases.subList(index, releases.size())) {
+                    var skipped = new ComponentInstallResultDTO.ReleaseStatusDTO();
+                    skipped.setReleaseName(pending.getReleaseName());
+                    skipped.setChartVersion(pending.getChartVersion());
+                    skipped.setStatus("SKIPPED");
+                    skipped.setMessage(reason);
+                    statuses.add(skipped);
+                }
+                break;
+            }
             ComponentInstallResultDTO.ReleaseStatusDTO st = new ComponentInstallResultDTO.ReleaseStatusDTO();
             st.setReleaseName(spec.getReleaseName());
             st.setChartVersion(spec.getChartVersion());
             Path valuesFile = null;
             try {
-                authorization.checkCurrent(longhorn);
                 // 仅首装需要单独引导 CRD。重放首遍会让 Helm 删除现有采集器或 TektonConfig。
                 if (isOperatorBootstrap(request, spec)
                         && helm.hasSuccessfulRevision(kubeconfig, spec.getReleaseName(), spec.getNamespace())) {

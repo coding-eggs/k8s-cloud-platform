@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
@@ -102,6 +103,39 @@ class ComponentInstallControllerTest {
             assertThat(result.getMessage()).contains("gpu-node1");
             assertThat(result.getReleases().getFirst().getMessage()).contains("gpu-node1");
         }
+    }
+
+    @Test
+    void revocationBetweenReleasesKeepsCompletedResultsAndSkipsAllPendingOnes() {
+        var helm = mock(HelmRunner.class);
+        var ok = new HelmResult(true, 0, "ok");
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
+        var auth = mock(ComponentAuthorization.class);
+        org.mockito.Mockito.doNothing().doThrow(new ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
+                .when(auth).checkCurrent(false);
+        var req = request(null, "one");
+        req.setReleases(List.of(req.getReleases().getFirst(), request(null, "two").getReleases().getFirst(),
+                request(null, "three").getReleases().getFirst()));
+        var result = controller(helm, mock(ManifestApplier.class), kubeClient("1", "35"), auth).apply(req).getData();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getMessage()).contains("two 未执行", "已无权");
+        assertThat(result.getReleases()).extracting(r -> r.getReleaseName()).containsExactly("one", "two", "three");
+        assertThat(result.getReleases()).extracting(r -> r.getStatus()).containsExactly("SUCCESS", "SKIPPED", "SKIPPED");
+        org.mockito.Mockito.verify(helm).renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+        org.mockito.Mockito.verify(helm).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void aFailedAuthorizationLookupCannotRunHelmOrExposeInternalErrors() {
+        var helm = mock(HelmRunner.class);
+        var auth = mock(ComponentAuthorization.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("query diagnostic")).when(auth).checkCurrent(false);
+        var r = controller(helm, mock(ManifestApplier.class), kubeClient("1", "35"), auth).apply(request()).getData();
+        assertThat(r.getReleases().getFirst().getStatus()).isEqualTo("SKIPPED");
+        assertThat(r.getMessage()).contains("无法核实").doesNotContain("query diagnostic", "已无权");
+        org.mockito.Mockito.verifyNoInteractions(helm);
     }
 
     @Test
@@ -488,6 +522,11 @@ class ComponentInstallControllerTest {
 
     private static ComponentInstallController controller(
             HelmRunner helm, ManifestApplier manifests, io.fabric8.kubernetes.client.KubernetesClient kube) {
+        return controller(helm, manifests, kube, mock(ComponentAuthorization.class));
+    }
+
+    private static ComponentInstallController controller(HelmRunner helm, ManifestApplier manifests,
+            KubernetesClient kube, ComponentAuthorization auth) {
         KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
         when(factory.adminKubeconfig("c1")).thenReturn("apiVersion: v1\nkind: Config\n");
         when(factory.getAdminClient("c1")).thenReturn(kube);
@@ -496,7 +535,7 @@ class ComponentInstallControllerTest {
         when(bundle.chartDir("tigera-operator", "v3.33.0"))
                 .thenReturn(Path.of("src/main/resources/charts/components/tigera-operator/v3.33.0/chart"));
         return new ComponentInstallController(helm, manifests, bundle, factory,
-                mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class), org.mockito.Mockito.mock(com.coding.common.components.jwt.ComponentAuthorization.class));
+                mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class), auth);
     }
 
     @Test

@@ -6,10 +6,9 @@
  * 租户用户由后端按 `platform_tenant_namespace` 追加条件：列表在 Tempo 侧过滤，详情只返回
  * 落在其命名空间内的 span（Tempo 的 trace-by-ID 没有 span 级投影）。
  *
- * 注意：平台管理员的查询范围是整条中心 Tempo，不受顶栏租户/集群上下文影响（集群用页面里的
- * 下拉过滤，走 resource.cluster.name，gateway 统一 upsert）；租户用户的边界来自分配表。
+ * 列表和服务候选跟随顶栏范围，按 ID 查询详情时由后端根据当前登录身份裁剪。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, InfoFilled, Search } from '@element-plus/icons-vue'
@@ -40,7 +39,7 @@ const filters = reactive({
   limit: 20,
   /** 只看包含 error span 的 trace */
   errorsOnly: false,
-  /** 只看耗时 > N ms；0 = 不限 */
+  /** 只看耗时 ≥ N ms 的 span，0 = 不限 */
   minDurationMs: 0,
 })
 
@@ -56,6 +55,11 @@ const { state: resourceState, currentCluster, load: loadContext } = useResourceC
 /** 服务下拉：Tempo 里当前上下文下实际出现过的 resource.service.name（可手输） */
 const serviceOptions = ref<string[]>([])
 
+// 列表、候选、详情并行加载，各自只接收最后一次请求的结果。
+let serviceRequest = 0
+let searchRequest = 0
+let detailRequest = 0
+
 /** 筛选范围直接取顶栏三级（页面上不再重复摆租户/集群/命名空间） */
 function syncFromContext(): void {
   filters.tenantId = resourceState.tenantId ?? ''
@@ -64,22 +68,22 @@ function syncFromContext(): void {
 }
 
 async function loadServices(): Promise<void> {
+  const request = ++serviceRequest
   const end = Math.floor(Date.now() / 1000)
+  serviceOptions.value = []
   try {
-    serviceOptions.value = (await traceApi.services({
+    const options = await traceApi.services({
       tenantId: filters.tenantId || undefined,
       clusterName: String(filters.clusterName ?? '').trim() || undefined,
       namespace: String(filters.namespace ?? '').trim() || undefined,
       start: end - filters.range,
       end,
-    })) ?? []
+    })
+    if (request === serviceRequest) serviceOptions.value = options ?? []
   } catch {
-    serviceOptions.value = [] // 候选拿不到不影响手输
+    // 候选拿不到仍可手输服务名。
   }
 }
-
-// 换租户/集群/命名空间/改时间范围 → 重新取服务候选（服务名只在对应时间窗里有数据）。
-// 注册点放在 onMounted 首次加载之后，避免 mount 时重复请求一轮。
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -87,11 +91,12 @@ const detail = ref<TraceDetail | null>(null)
 const selectedSpan = ref<TraceSpan | null>(null)
 
 async function search(): Promise<void> {
+  const request = ++searchRequest
   loading.value = true
   error.value = null
   try {
     const end = Math.floor(Date.now() / 1000)
-    rows.value = await traceApi.search({
+    const results = await traceApi.search({
       tenantId: filters.tenantId || undefined,
       clusterName: String(filters.clusterName ?? '').trim() || undefined,
       namespace: String(filters.namespace ?? '').trim() || undefined,
@@ -102,12 +107,14 @@ async function search(): Promise<void> {
       errorsOnly: filters.errorsOnly || undefined,
       minDurationMs: filters.minDurationMs > 0 ? filters.minDurationMs : undefined,
     })
+    if (request === searchRequest) rows.value = results
   } catch (e) {
+    if (request !== searchRequest) return
     // 后端消息里可能是「租户没有分配任何命名空间」或「Tempo 不可达」，原样展示更有用
     error.value = (e as Error).message || 'Tempo 查询失败：检查 Tempo 是否已安装、platform.tempo.query-url 是否可达'
     rows.value = []
   } finally {
-    loading.value = false
+    if (request === searchRequest) loading.value = false
   }
 }
 
@@ -133,21 +140,25 @@ function syncTraceQuery(traceId?: string): void {
 }
 
 async function openTrace(row: TraceSummary): Promise<void> {
+  const request = ++detailRequest
   detailVisible.value = true
   detailLoading.value = true
   detail.value = null
   selectedSpan.value = null
   traceIdInput.value = row.traceId
   try {
-    detail.value = await traceApi.get(row.traceId)
+    const data = await traceApi.get(row.traceId)
+    if (request !== detailRequest || !detailVisible.value) return
+    detail.value = data
     selectedSpan.value = detail.value?.spans?.[0] ?? null
     syncTraceQuery(row.traceId)
   } catch (e) {
+    if (request !== detailRequest || !detailVisible.value) return
     // 后端已区分「未采样/过期」与「Tempo 查询失败」，原样展示更有用
     detailVisible.value = false
     ElMessage.error((e as Error).message || 'trace 不存在，或已超出 Tempo 保留期')
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 }
 
@@ -251,30 +262,45 @@ function statusType(code?: string | null): 'danger' | 'success' | 'info' {
 /** 属性面板可收起，收起后瀑布图占满宽度 */
 const attrsCollapsed = ref(false)
 
+function resetScope(): void {
+  filters.serviceName = ''
+  rows.value = []
+  traceIdInput.value = ''
+  ++detailRequest
+  detailVisible.value = false
+  detailLoading.value = false
+  detail.value = null
+  selectedSpan.value = null
+  if (route.query.trace != null || route.query.service != null) {
+    const query = { ...route.query }
+    delete query.trace
+    delete query.service
+    void router.replace({ query })
+  }
+}
+
+// 等顶栏资源树就绪再处理首次深链。同步注册监听，离开页面时 Vue 会自动停止监听。
+const initialized = ref(false)
 onMounted(async () => {
-  // 筛选范围 = 顶栏三级（租户/集群/命名空间）。必须等树加载完再映射 clusterId → clusterName。
   await loadContext()
+  initialized.value = true
+})
+watch(() => initialized.value ? [resourceState.tenantId, resourceState.clusterId, resourceState.namespace] : null, (scope, previous) => {
+  if (!scope) return
   syncFromContext()
-  // 深链（应用服务「链路」）：?service= 预填服务名；无参数行为不变
-  if (typeof route.query.service === 'string') filters.serviceName = route.query.service
+  if (previous) {
+    resetScope()
+  } else {
+    if (typeof route.query.service === 'string') filters.serviceName = route.query.service
+    const id = typeof route.query.trace === 'string' ? extractTraceId(route.query.trace) : null
+    if (id) void openTrace({ traceId: id } as TraceSummary)
+  }
   void loadServices()
   void search()
-
-  // 顶栏切换后跟着走。watcher 在首次 sync 之后再注册，避免 mount 时重复请求一轮。
-  watch(() => [resourceState.tenantId, resourceState.clusterId, resourceState.namespace], () => {
-    syncFromContext()
-    void loadServices()
-    void search()
-  })
-  // 页面里能改的只剩「服务 / 时间范围」；时间范围变化要重取服务候选
-  watch(() => filters.range, () => { void loadServices() })
-
-  // 分享链接 / 刷新：?trace=<id> 直接打开详情
-  const fromUrl = typeof route.query.trace === 'string' ? extractTraceId(route.query.trace) : null
-  if (fromUrl) {
-    traceIdInput.value = fromUrl
-    void openTrace({ traceId: fromUrl } as TraceSummary)
-  }
+})
+watch(() => filters.range, () => { void loadServices() })
+onBeforeUnmount(() => {
+  ++detailRequest
 })
 </script>
 
@@ -416,7 +442,7 @@ onMounted(async () => {
       </el-table>
     </div>
 
-    <el-drawer v-model="detailVisible" size="82%" class="trace-drawer" @closed="syncTraceQuery()">
+    <el-drawer v-model="detailVisible" size="82%" class="trace-drawer" @closed="!detailVisible && route.query.trace && syncTraceQuery()">
       <template #header>
         <div class="trace-drawer-head">
           <div class="trace-drawer-title">调用链详情</div>

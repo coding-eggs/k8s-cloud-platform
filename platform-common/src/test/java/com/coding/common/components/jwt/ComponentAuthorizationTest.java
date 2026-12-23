@@ -10,6 +10,17 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ComponentAuthorizationTest {
+    @Test void anExpiredBearerHasASafeCancellationReason() {
+        JwtDecoder decoder = mock();
+        PermissionClosureService live = mock();
+        var check = new ComponentAuthorization(decoder, live, "data");
+        when(decoder.decode("expired")).thenThrow(new org.springframework.security.oauth2.jwt.JwtException("decoder details"));
+        assertThatThrownBy(() -> check.checkBearer("Bearer expired", false))
+                .isInstanceOf(ComponentAuthorization.Denied.class)
+                .hasMessageContaining("已过期").hasMessageNotContaining("decoder details");
+        verifyNoInteractions(live);
+    }
+
     @Test void checksEachStageAndNeverTrustsStaleRoles() {
         JwtDecoder decoder = mock();
         PermissionClosureService live = mock();
@@ -21,7 +32,7 @@ class ComponentAuthorizationTest {
                 new AuthorizationView(List.of("admin"), List.of("platform:cluster:manage")),
                 new AuthorizationView(List.of("operator"), List.of("platform:cluster:manage")), null);
         check.checkBearer("Bearer old", true);
-        assertThatThrownBy(() -> check.checkBearer("Bearer old",true)).hasMessageContaining("无权");
+        assertThatThrownBy(() -> check.checkBearer("Bearer old",true)).isInstanceOf(ComponentAuthorization.Denied.class).hasMessageContaining("无权");
         assertThatThrownBy(() -> check.checkBearer("Bearer old",false)).hasMessageContaining("无权");
     }
 }

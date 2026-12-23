@@ -88,6 +88,7 @@ public class ComponentInstallService {
     public static final String RUNNING = "RUNNING";
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
+    private static final String CANCELED = "CANCELED";
     public static final String UNKNOWN = "UNKNOWN";
 
     /** 组件调用的读超时为 30 分钟，另给排队、前后置操作和记录结果留 5 分钟。 */
@@ -2405,7 +2406,7 @@ public class ComponentInstallService {
             postInstallNote = joinNotes(gatewayNote, postInstallNote);
             PlatformComponentOperation done = new PlatformComponentOperation();
             done.setId(id);
-            done.setStatus(result.isSuccess() ? SUCCESS : FAILED);
+            done.setStatus(operationStatus(result));
             done.setMessage(truncate(messageWith(result, postInstallNote), 1000));
             done.setLogTail(tailOf(result));
             if (GpuOperatorPolicy.CODE.equals(componentCode) && result.isSuccess()) {
@@ -2436,6 +2437,16 @@ public class ComponentInstallService {
                     log.warn("组件 {} 安装成功但刷新集群能力失败（不影响操作结果）: {}", id, e.getMessage());
                 }
             }
+        } catch (ComponentAuthorization.Denied denied) {
+            // Both API checks run before handing any release to k8s-server.
+            PlatformComponentOperation canceled = new PlatformComponentOperation();
+            canceled.setId(id);
+            canceled.setStatus(CANCELED);
+            canceled.setMessage("未执行 Helm 操作（" + denied.getMessage() + "）");
+            canceled.setLogTail(releases.stream().map(r -> r.releaseName() + "：未执行")
+                    .collect(Collectors.joining("\n")));
+            canceled.setFinishedAt(new Date());
+            mapper.updateById(canceled);
         } catch (Exception e) {
             log.warn("组件操作 {} 执行失败: {}", id, e.getMessage());
             PlatformComponentOperation failed = new PlatformComponentOperation();
@@ -2772,12 +2783,26 @@ public class ComponentInstallService {
         return null;
     }
 
+    private static String operationStatus(ComponentInstallResultDTO result) {
+        if (result.isSuccess()) return SUCCESS;
+        var releases = result.getReleases();
+        if (releases != null && releases.stream().anyMatch(r -> "SKIPPED".equals(r.getStatus()))
+                && releases.stream().noneMatch(r -> "FAILED".equals(r.getStatus()))) return CANCELED;
+        return FAILED;
+    }
+
     private static String tailOf(ComponentInstallResultDTO result) {
         if (result.getReleases() == null) {
             return null;
         }
         String joined = result.getReleases().stream()
-                .map(r -> r.getReleaseName() + ": " + r.getStatus()
+                .map(r -> r.getReleaseName() + "：" + switch (r.getStatus()) {
+                    case "SUCCESS" -> "成功";
+                    case "SKIPPED" -> "未执行";
+                    case "FAILED" -> "失败";
+                    case null -> "状态未知";
+                    default -> r.getStatus();
+                }
                         + (r.getMessage() == null ? "" : " — " + r.getMessage()))
                 .collect(Collectors.joining("\n"));
         return joined.length() <= 8192 ? joined : joined.substring(joined.length() - 8192);
@@ -2839,7 +2864,7 @@ public class ComponentInstallService {
         }
         PlatformComponentOperation upd = new PlatformComponentOperation();
         upd.setId(id);
-        upd.setStatus("CANCELED");
+        upd.setStatus(CANCELED);
         upd.setMessage("管理员中止" + (isBlank(operator) ? "" : "（" + operator + "）")
                 + "；仅释放平台侧并发锁。若 helm 被打断、release 停在 pending，下次安装会自动回滚收尾");
         upd.setFinishedAt(new Date());

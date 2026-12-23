@@ -36,3 +36,16 @@ test('等待到期只提示未收到结果，后台失败时仍展示具体原�
   assert.equal(failed.type, 'error')
   assert.match(failed.message, /回滚失败/)
 })
+
+test('撤权中止后停止轮询并提示未执行的 Release，不报 Helm 失败', async () => {
+  const canceled: K8sComponentOperation = {
+    ...running, status: 'CANCELED', message: 'lab-next 未执行（当前账号已无权管理集群组件），已停止后续操作',
+    logTail: 'lab-first：成功\nlab-next：未执行 — 当前账号已无权管理集群组件',
+  }
+  const done = await pollComponentOperation(async () => canceled)
+  assert.equal(done, canceled)
+  const notice = componentOperationNotice(done)
+  assert.equal(notice.type, 'warning')
+  assert.match(notice.message, /lab-next 未执行.*无权/)
+  assert.doesNotMatch(notice.message, /失败/)
+})

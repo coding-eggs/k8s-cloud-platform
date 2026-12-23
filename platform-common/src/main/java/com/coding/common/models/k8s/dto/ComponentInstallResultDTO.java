@@ -15,7 +15,7 @@ public class ComponentInstallResultDTO {
     public static class ReleaseStatusDTO {
         private String releaseName;
         private String chartVersion;
-        /** SUCCESS / FAILED */
+        /** SUCCESS / FAILED / SKIPPED (未执行) */
         private String status;
         private String message;
     }
