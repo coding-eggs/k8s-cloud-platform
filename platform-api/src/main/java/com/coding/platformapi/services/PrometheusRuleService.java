@@ -105,6 +105,7 @@ public class PrometheusRuleService {
 
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
+        notifyBinder.unbind(clusterId, namespace, name);
     }
 
     /**

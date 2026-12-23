@@ -25,7 +25,7 @@ import java.util.UUID;
  * 让每个收件人占一个 label 又会随人数膨胀，且**收件人一变就改标签集 → 告警 fingerprint 变 →
  * 同一次故障重新触发**。label 里只放渠道 code（只为展示与告警自带）。
  *
- * <p>规则改名/删除后绑定成为孤儿：告警里带着旧 code 时按默认渠道处理，不阻断保存。
+ * <p>集群删除规则成功后解除绑定，避免同名规则继承旧收件人。
  */
 @Slf4j
 @Service
@@ -36,6 +36,10 @@ public class RuleNotifyBinder {
     private final RuleNotifyMapper mapper;
     private final PlatformUserTenantMapper members;
     private final JsonMapper json = JsonMapper.builder().build();
+
+    public void unbind(String clusterId, String namespace, String ruleName) {
+        mapper.deleteByRule(clusterId, namespace, ruleName);
+    }
 
     /**
      * **无副作用**的前置校验：渠道存在、收件人是本租户成员。
@@ -68,7 +72,7 @@ public class RuleNotifyBinder {
             return;                                  // 不完整的定位：不是可绑定的对象
         }
         if (!StringUtils.hasText(channelCode)) {
-            mapper.deleteByRule(clusterId, namespace, ruleName);
+            unbind(clusterId, namespace, ruleName);
             return;
         }
 

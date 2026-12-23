@@ -561,12 +561,12 @@ const contextDesc = computed(() => {
             </el-table-column>
             <el-table-column  width="64" fixed="right">
               <template #default="{ row }">
-                <el-dropdown trigger="click" @command="(cmd: string) => onPodCommand(cmd, row)">
+                <el-dropdown trigger="click" @visible-change="perm.refreshOnOpen" @command="(cmd: string) => onPodCommand(cmd, row)">
                   <el-button link type="primary" :icon="MoreFilled" />
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="logs">日志</el-dropdown-item>
-                      <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
+                      <el-dropdown-item v-if="perm.canExecPod(ctxParams.tenantId)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                       <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                       <el-dropdown-item v-if="perm.has(apiCodes.podDelete)" divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
                     </el-dropdown-menu>
@@ -715,7 +715,7 @@ const contextDesc = computed(() => {
         <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
       </div>
       <PodTerminal
-        v-if="perm.has(apiCodes.podExec) && execVisible && execPod"
+        v-if="execVisible && execPod"
         :key="execContainer"
         :tenant-id="ctxParams.tenantId"
         :cluster-id="ctxParams.clusterId"

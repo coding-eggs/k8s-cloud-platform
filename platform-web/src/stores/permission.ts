@@ -6,7 +6,7 @@ import {
   switchTenant,
   type TenantContext,
 } from '@/auth/oauth'
-import { visiblePermissions } from '@/apiCodes'
+import { apiCodes, visiblePermissions } from '@/apiCodes'
 import { pageCodes } from '@/pageCodes'
 import { userApi } from '@/api'
 
@@ -17,7 +17,7 @@ const ADMIN_ROLE = 'admin'
 const TENANT_ENABLED = 1
 
 const state = reactive({
-  /** 权限数据是否已可用（decode 成功或 /user/me 兜底完成；路由守卫据此等待） */
+  /** 当前身份的 /user/me 请求是否已完成，路由守卫据此等待 */
   ready: false,
   canSwitchToPlatform: false,
   permissions: [] as string[],
@@ -28,9 +28,11 @@ const state = reactive({
 })
 
 let generation = 0
+let pending: Promise<boolean> | null = null
 
 function refreshPermission(): void {
   ++generation
+  pending = null
   state.permissions = []
   state.platformRoles = []
   state.canSwitchToPlatform = false
@@ -38,27 +40,32 @@ function refreshPermission(): void {
   state.ready = !getAccessToken()
 }
 
-// Never grant from embedded JWT roles. Ignore a late /me response from a previous view.
-async function load(): Promise<void> {
+// 多个终端同时断开时共用一次查询。切换身份后不复用旧请求或采纳旧结果。
+function load(): Promise<boolean> {
   if (!getAccessToken()) {
     refreshPermission()
-    return
+    return Promise.resolve(false)
   }
-  const request = ++generation
+  return pending ??= loadCurrent(generation)
+}
+
+async function loadCurrent(request: number): Promise<boolean> {
   try {
     const me = await userApi.me()
-    if (request !== generation) return
+    if (request !== generation) return false
     // 菜单、快捷入口和路由共用同一份可用页面集合，缺少读取权限时不进入空页面。
     state.permissions = visiblePermissions(me.permissions ?? [], pageCodes)
     state.platformRoles = me.platformRoles ?? []
     state.canSwitchToPlatform = !!me.canSwitchToPlatform || state.platformRoles.length > 0
+    return true
   } catch {
-    if (request !== generation) return
-    state.permissions = []
-    state.platformRoles = []
-    state.canSwitchToPlatform = false
+    // 新身份的权限已清空。后台复核失败时保留页面，不视为本次授权成功。
+    return false
   } finally {
-    if (request === generation) state.ready = true
+    if (request === generation) {
+      state.ready = true
+      pending = null
+    }
   }
 }
 
@@ -100,6 +107,11 @@ export function usePermission() {
     isAdmin: computed(() => state.platformRoles.includes(ADMIN_ROLE)),
     /** 当前租户上下文；null = 平台视图（base token） */
     currentTenant: computed(() => state.tenant),
+    canExecPod: (tenantId?: string) => !!tenantId && state.tenant?.tenantId === tenantId
+      && state.permissions.includes(apiCodes.podExec),
+    canExecClusterPod: computed(() => !state.tenant && state.platformRoles.includes(ADMIN_ROLE)
+      && state.permissions.includes(apiCodes.platformPodExec)),
+    refreshOnOpen: (visible: boolean) => { if (visible) void load() },
     has: (code: string) => state.permissions.includes(code),
     /** ANY-of：命中任一权限点即通过（与后端 seed 的端点多行 ANY-of 语义对齐，Task 18 裁定） */
     hasAny: (codes: string[]) => codes.some((c) => state.permissions.includes(c)),
@@ -108,7 +120,7 @@ export function usePermission() {
   })
 }
 
-// 模块加载即恢复一次（router/index.ts 引用本模块 → 首屏守卫前 permissions 已就绪，JWS 路径零异步）
+// 首屏和身份变化时先清空旧权限，只从 /user/me 加载当前权限。
 refreshPermission()
 onTokenChanged(() => {
   refreshPermission()

@@ -229,12 +229,12 @@ const contextDesc = computed(() => {
         <!-- 全局视图下整列隐藏：日志/Exec/删除都按顶栏 namespace 解析，会作用到别的命名空间里的同名对象 -->
         <el-table-column v-if="!allNs" width="64" fixed="right">
           <template #default="{ row }">
-            <el-dropdown trigger="click" @command="(cmd: string) => onPodCommand(cmd, row)">
+            <el-dropdown trigger="click" @visible-change="perm.refreshOnOpen" @command="(cmd: string) => onPodCommand(cmd, row)">
               <el-button link type="primary" :icon="MoreFilled" />
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="logs">日志</el-dropdown-item>
-                  <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
+                  <el-dropdown-item v-if="perm.canExecPod(ctxParams.tenantId)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                   <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
                   <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                   <!-- 删除 Pod 不受受管保护限制：控制器会按原模板重建副本，不改任何配置 -->
@@ -265,7 +265,7 @@ const contextDesc = computed(() => {
         <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
       </div>
       <PodTerminal
-        v-if="perm.has(apiCodes.podExec) && execVisible && execPod"
+        v-if="execVisible && execPod"
         :key="execContainer"
         :tenant-id="ctxParams.tenantId"
         :cluster-id="ctxParams.clusterId"

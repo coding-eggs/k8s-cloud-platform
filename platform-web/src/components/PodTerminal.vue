@@ -10,11 +10,12 @@
  * 连续 60s 收不到任何帧（输出或 pong）→ 主动断开并提示（最晚 70s 内发现）。
  * 断开后可「重新连接」：token 快过期先续期，再新建连接 = 新的 shell 会话，旧会话状态不保留。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { getAccessToken, renewIfDue } from '@/auth/oauth'
+import { usePermission } from '@/stores/permission'
 import { chunkTerminalInput } from '@/utils/terminalInput'
 import { HEARTBEAT_CHECK_MS, heartbeatAction } from '@/utils/terminalHeartbeat'
 
@@ -32,6 +33,11 @@ const containerEl = ref<HTMLElement | null>(null)
 const status = ref<'connecting' | 'open' | 'closed'>('connecting')
 const exitCode = ref<number | null>(null)
 const errorMsg = ref('')
+const perm = usePermission()
+const allowed = computed(() => props.scope === 'cluster'
+  ? perm.canExecClusterPod
+  : perm.canExecPod(props.tenantId))
+const denied = '当前账号没有此 Pod 的终端权限。请联系管理员授权后再重连。'
 
 let term: Terminal | null = null
 let fit: FitAddon | null = null
@@ -111,19 +117,48 @@ function markClosed(line: string): void {
   }
 }
 
-function connect(): void {
+// WebSocket 握手失败时浏览器拿不到 HTTP 状态。只有权限查询成功才能判定撤权。
+async function accessError(): Promise<string> {
+  try {
+    await renewIfDue()
+  } catch {
+    return '无法确认登录状态，请检查网络后重试。'
+  }
+  const loaded = await perm.load()
+  if (!getAccessToken()) return '登录已失效，请重新登录。'
+  if (!loaded) return '无法确认终端权限，请检查网络后重试。'
+  return allowed.value ? '' : denied
+}
+
+// 弹窗保留断开原因。其他入口刷新权限时也要断开已失去授权的会话。
+watch(() => perm.ready && !allowed.value, (blocked) => {
+  if (!blocked || !ws || status.value === 'closed') return
+  errorMsg.value = denied
+  markClosed('\r\n[终端权限已变更]\r\n')
+  ws.close()
+})
+
+async function connect(): Promise<void> {
   stopHeartbeat()
   status.value = 'connecting'
   exitCode.value = null
   errorMsg.value = ''
+  const reason = await accessError()
+  if (!term) return // 等待权限查询时已关闭弹窗或切换容器
+  if (reason) {
+    errorMsg.value = reason
+    status.value = 'closed'
+    return
+  }
   const socket = new WebSocket(buildUrl())
   ws = socket
   // 旧连接的迟到事件不能改动新连接的状态
   const current = () => ws === socket
   socket.onopen = () => {
-    if (!current()) return
+    if (!current() || status.value !== 'connecting') return
     status.value = 'open'
     startHeartbeat()
+    focusTerm()
     //连接建立后再同步一次尺寸（首帧 resize）
     doFit()
   }
@@ -149,34 +184,28 @@ function connect(): void {
       /* 非 JSON 帧忽略 */
     }
   }
-  socket.onerror = () => {
-    if (!current()) return
-    if (status.value === 'connecting') {
-      errorMsg.value = '连接失败（请检查登录状态与网络）'
-      markClosed(`\r\n\x1b[31m[错误] ${errorMsg.value}\x1b[0m\r\n`)
-    }
-  }
-  socket.onclose = () => {
-    if (!current()) return
+  // 握手错误也会触发 close，统一在这里复核，避免 error 和 close 重复请求。
+  socket.onclose = async (event) => {
+    if (!current() || status.value === 'closed') return
+    const handshakeFailed = status.value === 'connecting'
     markClosed('\r\n\x1b[90m[连接已断开]\x1b[0m\r\n')
+    if (event.code !== 1008 && !handshakeFailed) return
+    errorMsg.value = '正在确认终端权限…'
+    const reason = await accessError()
+    if (!current()) return
+    errorMsg.value = reason || (event.code === 1008
+      ? '会话授权已失效，请确认集群和命名空间仍可访问后重连。'
+      : '连接失败，请检查网络和命名空间访问权限。')
   }
 }
 
 async function reconnect(): Promise<void> {
-  try {
-    ws?.close()
-  } catch {
-    /* ignore */
-  }
+  if (status.value !== 'closed') return
+  const previous = ws
+  ws = null
+  previous?.close()
   term?.write('\r\n\x1b[90m[正在打开新的会话…]\x1b[0m\r\n')
-  // 断线后可能隔了很久才点重连：token 过期的话握手只会 401，先续期（续不上照旧连，失败提示走原路径）
-  try {
-    await renewIfDue()
-  } catch {
-    /* 续期失败不挡重连 */
-  }
-  connect()
-  focusTerm()
+  await connect()
 }
 
 onMounted(() => {
@@ -199,7 +228,7 @@ onMounted(() => {
   term.onData((data) => chunkTerminalInput(data).forEach((part) => send({ type: 'input', data: part })))
   window.addEventListener('resize', doFit)
 
-  connect()
+  void connect()
 })
 
 onBeforeUnmount(() => {
@@ -226,8 +255,8 @@ onBeforeUnmount(() => {
         <span class="bad">
           已断开<template v-if="exitCode !== null">（exit {{ exitCode }}）</template><template v-if="errorMsg">：{{ errorMsg }}</template>
         </span>
-        <el-button size="small" link type="primary" @click="reconnect">重新连接</el-button>
-        <span class="muted">将打开新的会话</span>
+        <el-button size="small" link type="primary" @click="reconnect">{{ allowed ? '重新连接' : '重新检查并连接' }}</el-button>
+        <span v-if="!errorMsg" class="muted">将打开新的会话</span>
       </template>
     </div>
     <div ref="containerEl" class="terminal-box" @click="focusTerm" />
@@ -242,6 +271,7 @@ onBeforeUnmount(() => {
 }
 .terminal-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;

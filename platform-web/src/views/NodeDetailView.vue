@@ -13,7 +13,6 @@ import GpuValidationPanel from '@/components/cluster/GpuValidationPanel.vue'
 import NodeResourceSlicesPanel from '@/components/node/NodeResourceSlicesPanel.vue'
 import NodeMetricsPanel from '@/components/node/NodeMetricsPanel.vue'
 import PodTerminal from '@/components/PodTerminal.vue'
-import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import PodLogDialog from '@/components/PodLogDialog.vue'
 import { gpuState } from '@/utils/gpu'
@@ -418,12 +417,12 @@ watch(name, () => { if (clusterId.value) void refresh() })
               </el-table-column>
               <el-table-column width="64" fixed="right">
                 <template #default="{ row }">
-                  <el-dropdown trigger="click" @command="(cmd: string) => onPodCommand(cmd, row)">
+                  <el-dropdown trigger="click" @visible-change="perm.refreshOnOpen" @command="(cmd: string) => onPodCommand(cmd, row)">
                     <el-button link type="primary" :icon="MoreFilled" />
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item command="logs">日志</el-dropdown-item>
-                        <el-dropdown-item v-if="perm.isAdmin && perm.has(apiCodes.platformPodExec)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
+                        <el-dropdown-item v-if="perm.canExecClusterPod" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
                         <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -539,7 +538,7 @@ watch(name, () => { if (clusterId.value) void refresh() })
           <span class="muted">切换容器会断开当前会话并重连；关闭弹窗即断开</span>
         </div>
         <PodTerminal
-          v-if="perm.isAdmin && perm.has(apiCodes.platformPodExec) && execVisible && execPod"
+          v-if="execVisible && execPod"
           :key="execContainer"
           scope="cluster"
           :cluster-id="clusterId"
