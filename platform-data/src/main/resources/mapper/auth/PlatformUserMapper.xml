@@ -173,7 +173,7 @@
     where id = #{id,jdbcType=VARCHAR}
   </update>
     <update id="updateLastLoginTime">
-      update k8s_cloud_platform.platform_user
+      update platform_user
       set last_login_at = #{dateTime}
       where username = #{id,jdbcType=VARCHAR}
     </update>
