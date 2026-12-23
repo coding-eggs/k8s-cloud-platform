@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
@@ -7,9 +9,14 @@ import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
+import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
+import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.data.models.system.PlatformMiddlewareExpose;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
+import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.CalicoInstallRequest;
 import com.coding.platformapi.models.ComponentApplyRequest;
@@ -67,6 +74,10 @@ class ComponentInstallServiceTest {
     private final com.coding.platformapi.k8s.K8sClient k8s =
             mock(com.coding.platformapi.k8s.K8sClient.class);
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
+    private final K8sAppClient appClient = mock();
+    private final PlatformAppServiceMapper appServices = mock();
+    private final PlatformMiddlewareExposeMapper middleware = mock();
+    private final NodePortAllocator nodePorts = new NodePortAllocator(appClient, appServices, middleware);
     private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
     private final StorageClassService storageClasses = mock(StorageClassService.class);
     private final com.coding.common.components.jwt.ComponentAuthorization authorization = mock();
@@ -95,7 +106,7 @@ class ComponentInstallServiceTest {
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
         var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
-                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, ingressListeners,
+                harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, nodePorts, ingressListeners,
                 authorization, storageClasses);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "alertGatewayUrls",
                 "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,http://prev:8090/api/alert/webhook");
@@ -703,21 +714,117 @@ class ComponentInstallServiceTest {
                 .containsExactly(80);
     }
 
-    @Test
-    void shrinkingPoolBelowActivePortsRejected() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void shrinkingOrDisablingPoolWithActivePortsRejected(boolean disable) {
         // 缩小端口池时，新范围之外还有应用在用的端口 → 拒绝并逐条列出（否则那些应用会静默断流）
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        when(mapper.countRunning("c1", "istio")).thenReturn(0);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
         com.coding.data.models.system.PlatformIngressPort used = new com.coding.data.models.system.PlatformIngressPort();
         used.setAppId("shop");
         used.setServiceKey("api");
         used.setPort(20500);
-        when(ingressPorts.activeOutside("c1", new IngressPortService.PortRange(20000, 20099)))
+        var range = disable ? null : new IngressPortService.PortRange(20000, 20099);
+        when(ingressPorts.activeOutside("c1", range))
                 .thenReturn(List.of(used));
 
-        assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "INSTALL", null,
-                Map.of("platform.ingressPortPool", Map.of("from", 20000, "to", 20099))), "admin"))
-                .hasMessageContaining("shop").hasMessageContaining("20500");
+        var pool = new java.util.HashMap<String, Integer>();
+        pool.put("from", disable ? null : 20000);
+        pool.put("to", disable ? null : 20099);
+        assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
+                Map.of("platform.ingressPortPool", pool)), "admin"))
+                .hasMessageContaining("shop").hasMessageContaining("20500")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
+        verify(appClient, never()).usedNodePorts(anyString());
+        verify(mapper, never()).insert(any());
+    }
+
+    private static NodePortUseDTO occupied(String namespace, String name, int port) {
+        var use = new NodePortUseDTO();
+        use.setNamespace(namespace);
+        use.setName(name);
+        use.setNodePort(port);
+        return use;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"other,external-gateway", "istio-system,other"})
+    void expandingGatewayPoolRejectsAnotherServiceBeforeStartingHelm(String namespace, String name) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        var last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"external-gateway":{"platform":{"ingressPortPool":{"from":32180,"to":32180}}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(last);
+        when(appClient.usedNodePorts("c1")).thenReturn(List.of(
+                occupied("istio-system", "external-gateway", 32180), occupied(namespace, name, 32181)));
+        var req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
+                Map.of("platform.ingressPortPool", Map.of("from", 32180, "to", 32181)));
+
+        assertThatThrownBy(() -> service().apply(req, "admin"))
+                .hasMessageContaining("32181").hasMessageNotContaining("other")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
+        verify(appClient).usedNodePorts("c1");
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void gatewayInstallRespectsUnpublishedNodePortReservations(boolean app) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        if (app) {
+            var draft = new PlatformAppService();
+            draft.setDesiredJson("""
+                    {"expose":"nodeport","nodePort":32180}
+                    """);
+            when(appServices.selectNodePortServicesInCluster("c1")).thenReturn(List.of(draft));
+        } else {
+            var endpoint = new PlatformMiddlewareExpose();
+            endpoint.setNodePort(32180);
+            when(middleware.selectNodePortsInCluster("c1")).thenReturn(List.of(endpoint));
+        }
+        var req = new ComponentApplyRequest("c1", "istio", "INSTALL", null,
+                Map.of("platform.ingressPortPool", Map.of("from", 32180, "to", 32181)));
+
+        assertThatThrownBy(() -> service().apply(req, "admin"))
+                .hasMessageContaining("32180")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
+    void gatewayRechecksExplicitNodePortsOutsideThePoolAfterRelease() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(appClient.usedNodePorts("c1")).thenReturn(List.of(occupied("other", "svc", 30443)))
+                .thenReturn(List.of());
+        var req = new ComponentApplyRequest("c1", "istio", "INSTALL", null, Map.of(
+                "service.ports", List.of(Map.of("name", "https", "port", 443, "nodePort", 30443))));
+
+        var service = service();
+        assertThatThrownBy(() -> service.apply(req, "admin"))
+                .hasMessageContaining("30443")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
+        verify(mapper, never()).insert(any());
+
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
+                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                .thenReturn(true);
+        assertThat(service.apply(req, "admin")).isEqualTo(1L);
+        verify(client, timeout(5000)).applyComponent(eq("c1"), eq("istio"), eq("INSTALL"), any());
+    }
+
+    @Test
+    void gatewayCannotStartWhenTheClusterPortListIsUnavailable() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
+        when(appClient.usedNodePorts("c1")).thenThrow(new IllegalStateException("unavailable"));
+        var req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of());
+
+        assertThatThrownBy(() -> service().apply(req, "admin"))
+                .hasMessageContaining("读取集群已占用的 NodePort 失败")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isNotEqualTo(10054));
         verify(mapper, never()).insert(any());
     }
 
@@ -728,20 +835,26 @@ class ComponentInstallServiceTest {
 
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "INSTALL", null,
                 Map.of("platform.ingressPortPool", Map.of("from", 1, "to", 100))), "admin"))
-                .hasMessageContaining("80");
+                .hasMessageContaining("80")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
         verify(mapper, never()).insert(any());
     }
 
     @Test
     void gatewayGetsAllowedListenersWhenPoolEnabled() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        when(mapper.countRunning("c1", "istio")).thenReturn(0);
+        when(appClient.usedNodePorts("c1")).thenReturn(List.of(
+                occupied("istio-system", "external-gateway", 20000), occupied("other", "svc", 443)));
+        when(appClient.usedNodePorts("c2")).thenReturn(List.of(occupied("other", "svc", 20000)));
+        when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
                 org.mockito.ArgumentMatchers.<Map<String, String>>any())).thenReturn(true);
 
-        service().apply(new ComponentApplyRequest("c1", "istio", "INSTALL", null, Map.of()), "admin");
+        service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of()), "admin");
 
+        verify(appClient).usedNodePorts("c1");
+        verify(appClient, never()).usedNodePorts("c2");
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), any(),
                 eq(Map.of("ingress.platform.coding/ports", "true")));
@@ -761,6 +874,7 @@ class ComponentInstallServiceTest {
         service().apply(new ComponentApplyRequest("c1", "istio", "INSTALL", null,
                 Map.of("platform.ingressPortPool", cleared)), "admin");
 
+        verify(appClient, never()).usedNodePorts(anyString());
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), any(),
                 org.mockito.ArgumentMatchers.<Map<String, String>>isNull());

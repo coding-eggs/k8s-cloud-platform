@@ -69,7 +69,8 @@ public final class IngressPortPool {
             for (String key : List.of("port", "nodePort")) {
                 Integer p = intOf(row.get(key));
                 if (p != null && pool.contains(p)) {
-                    throw invalid("应用端口池 " + pool.from() + "-" + pool.to() + " 与端口表「"
+                    throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT,
+                            "应用端口池 " + pool.from() + "-" + pool.to() + " 与端口表「"
                             + row.get("name") + "」的 " + key + " " + p + " 重叠");
                 }
             }

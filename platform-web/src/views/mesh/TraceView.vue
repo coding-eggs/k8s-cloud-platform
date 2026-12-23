@@ -139,6 +139,13 @@ function syncTraceQuery(traceId?: string): void {
   void router.replace({ query })
 }
 
+function closeTrace(): void {
+  // 切换空间时 resetScope 会一起清除服务筛选，避免再用旧参数覆盖它。
+  if (!detailVisible.value) return
+  detailVisible.value = false
+  if (route.query.trace != null) syncTraceQuery()
+}
+
 async function openTrace(row: TraceSummary): Promise<void> {
   const request = ++detailRequest
   detailVisible.value = true
@@ -152,11 +159,9 @@ async function openTrace(row: TraceSummary): Promise<void> {
     detail.value = data
     selectedSpan.value = detail.value?.spans?.[0] ?? null
     syncTraceQuery(row.traceId)
-  } catch (e) {
-    if (request !== detailRequest || !detailVisible.value) return
-    // 后端已区分「未采样/过期」与「Tempo 查询失败」，原样展示更有用
-    detailVisible.value = false
-    ElMessage.error((e as Error).message || 'trace 不存在，或已超出 Tempo 保留期')
+  } catch {
+    // HTTP 拦截器已展示错误，页面只负责收起本次请求的详情。
+    if (request === detailRequest) closeTrace()
   } finally {
     if (request === detailRequest) detailLoading.value = false
   }
@@ -442,7 +447,7 @@ onBeforeUnmount(() => {
       </el-table>
     </div>
 
-    <el-drawer v-model="detailVisible" size="82%" class="trace-drawer" @closed="!detailVisible && route.query.trace && syncTraceQuery()">
+    <el-drawer :model-value="detailVisible" size="82%" class="trace-drawer" @close="closeTrace">
       <template #header>
         <div class="trace-drawer-head">
           <div class="trace-drawer-title">调用链详情</div>

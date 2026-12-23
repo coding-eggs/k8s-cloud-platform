@@ -150,6 +150,7 @@ public class ComponentInstallService {
     private final K8sClient k8s;
     /** 应用端口池：缩小池子前查「新范围之外还在用的端口」 */
     private final IngressPortService ingressPorts;
+    private final NodePortAllocator nodePortAllocator;
     private final IngressListenerSync ingressListeners;
     private final ComponentAuthorization authorizationCheck;
     private final StorageClassService storageClasses;
@@ -2652,10 +2653,7 @@ public class ComponentInstallService {
                 .orElse(null);
     }
 
-    /**
-     * 应用端口池的三项校验（spec §5.1）：范围合法；不与端口表重叠；新范围之外不能还有应用在用的端口
-     * （缩池 / 停用会让那些应用的入口静默失效，必须先让用户处理）。
-     */
+    /** 提交前保护已有应用入口，并检查网关将占用的 NodePort。 */
     @SuppressWarnings("unchecked")
     private void validateIngressPortPool(String clusterId, List<ReleaseSpec> releases) {
         ReleaseSpec gateway = releases.stream()
@@ -2680,11 +2678,18 @@ public class ComponentInstallService {
             String detail = stranded.stream()
                     .map(p -> p.getAppId() + " / " + p.getServiceKey() + " / " + p.getPort())
                     .collect(java.util.stream.Collectors.joining("；"));
-            throw new CloudPlatformException(EnumResponseType.ERROR,
+            throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT,
                     (pool == null ? "不能停用应用端口池：" : "新的应用端口池范围之外")
                             + "还有应用在用的端口（应用 / 服务 / 端口）：" + detail
                             + "。请先修改这些服务的对外暴露方式");
         }
+        // 池内 nodePort = port。普通端口行只有显式填写的 nodePort 才会占用指定端口。
+        var fixed = new LinkedHashSet<Integer>();
+        for (var row : rows) {
+            Integer port = asInt(row.get("nodePort"));
+            if (port != null && port > 0) fixed.add(port);
+        }
+        nodePortAllocator.checkGatewayPorts(clusterId, gateway.namespace(), gateway.releaseName(), pool, fixed);
     }
 
     /** 把端口行裁成 Helm 的 Service 端口字段（listener/tlsSecret 只给平台用） */

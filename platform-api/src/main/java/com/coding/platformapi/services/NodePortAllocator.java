@@ -124,6 +124,21 @@ public class NodePortAllocator {
             body.setHealthCheckNodePort(pick(used, random));
     }
 
+    /** 网关端口由管理员配置，沿用集群的端口范围。一次核对整段端口池和手填端口。 */
+    void checkGatewayPorts(String clusterId, String namespace, String service,
+                           IngressPortService.PortRange pool, Set<Integer> fixed) {
+        if (pool == null && fixed.isEmpty()) return;
+        var conflicts = usedByOthers(clusterId, namespace, service, null, null).stream()
+                .filter(port -> fixed.contains(port) || (pool != null && pool.contains(port)))
+                .sorted().toList();
+        if (conflicts.isEmpty()) return;
+
+        String ports = conflicts.stream().limit(5).map(String::valueOf)
+                .collect(java.util.stream.Collectors.joining("、"));
+        if (conflicts.size() > 5) ports += " 等 " + conflicts.size() + " 个端口";
+        throw conflict("NodePort " + ports + " 已被占用或预留，请调整应用端口池或网关端口配置");
+    }
+
     static int pick(Set<Integer> used, Random random) {
         List<Integer> free = new ArrayList<>();
         for (int p = MIN; p <= MAX; p++) {
