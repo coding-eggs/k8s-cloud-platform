@@ -593,7 +593,9 @@ class AppReleaseExecutorTest {
         when(executions.selectActiveByApp("app_1")).thenReturn(null);
 
         assertThatThrownBy(() -> executor.cancel("app_1", "alice"))
-                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("没有正在进行");
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10052))
+                .hasMessageContaining("没有正在进行");
         verify(executions, never()).cancel(any(), any());
     }
 
@@ -604,8 +606,11 @@ class AppReleaseExecutorTest {
         when(executions.selectActiveByApp("app_1")).thenReturn(active);
 
         assertThatThrownBy(() -> executor.cancel("app_1", "alice"))
-                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("已经中断");
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10052))
+                .hasMessageContaining("已经中断");
         verify(executions, never()).cancel(any(), any());
+        assertThat(credentials.getExecution(7L)).isEqualTo("Bearer user");
     }
 
     @Test
@@ -614,7 +619,10 @@ class AppReleaseExecutorTest {
         when(executions.cancel(eq(7L), any())).thenReturn(0);
 
         assertThatThrownBy(() -> executor.cancel("app_1", "alice"))
-                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("状态已变化");
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10052))
+                .hasMessageContaining("状态已变化");
+        assertThat(credentials.getExecution(7L)).isEqualTo("Bearer user");
     }
 
     @Test

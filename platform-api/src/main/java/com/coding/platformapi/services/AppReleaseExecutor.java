@@ -225,14 +225,16 @@ public class AppReleaseExecutor {
     public void cancel(String appId, String operator) {
         PlatformAppExecution active = executions.selectActiveByApp(appId);
         if (active == null) {
-            throw reject("没有正在进行的发布");
+            throw new CloudPlatformException(EnumResponseType.APP_EXECUTION_NOT_CANCELABLE, "没有正在进行的发布");
         }
         if (!PENDING.equals(active.getStatus()) && !RUNNING.equals(active.getStatus())) {
-            throw reject("这次发布已经中断，等「继续」或直接发新版本");
+            throw new CloudPlatformException(EnumResponseType.APP_EXECUTION_NOT_CANCELABLE,
+                    "这次发布已经中断，可以点击「继续」或发布新版本");
         }
         String who = operator == null || operator.isBlank() ? "用户" : operator;
         if (executions.cancel(active.getId(), "已取消（" + who + "）；已下发到集群的对象不回滚") == 0) {
-            throw reject("执行状态已变化，请刷新后重试");
+            throw new CloudPlatformException(EnumResponseType.APP_EXECUTION_NOT_CANCELABLE,
+                    "执行状态已变化，请刷新后重试");
         }
         AuditTrail.execution(active.getId());
         credentials.forgetExecution(active.getId());

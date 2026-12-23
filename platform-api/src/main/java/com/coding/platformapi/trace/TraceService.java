@@ -55,17 +55,19 @@ public class TraceService {
     }
 
     public TraceDetailDTO get(String traceId, String forcedTenantId) {
-        TraceDetailDTO detail = tempo.get(traceId);
         List<TraceScope> scopes = scopes(forcedTenantId);
-        if (scopes.isEmpty() || detail.getSpans() == null) {
+        TraceDetailDTO detail = tempo.get(traceId);
+        if (detail.getSpans() == null || detail.getSpans().isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.TRACE_NOT_FOUND);
+        }
+        if (scopes.isEmpty()) {
             return detail;
         }
         List<SpanDTO> visible = detail.getSpans().stream()
                 .filter(span -> inScope(scopes, span))
                 .toList();
         if (visible.isEmpty()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "trace 不存在，或无权查看（不在你被分配的命名空间内）");
+            throw new CloudPlatformException(EnumResponseType.TRACE_NOT_FOUND);
         }
         return new TraceDetailDTO(detail.getTraceId(), visible);
     }
@@ -91,7 +93,7 @@ public class TraceService {
         }
         List<PlatformTenantNamespace> rows = allocations.listActiveByTenant(tenantId);
         if (rows == null || rows.isEmpty()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                     "该租户当前没有可访问的命名空间，无法查询链路");
         }
         Set<TraceScope> out = new LinkedHashSet<>();
@@ -104,7 +106,7 @@ public class TraceService {
             }
         }
         if (out.isEmpty()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                     "该租户当前没有可访问的集群，无法查询链路");
         }
         return new ArrayList<>(out);

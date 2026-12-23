@@ -1,5 +1,7 @@
 package com.coding.platformapi.trace;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.services.ClusterService;
@@ -15,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -114,8 +117,26 @@ class TraceServiceTest {
                 List.of(old, span("s1", "coding-cluster", "other-ns"))));
 
         assertThatThrownBy(() -> svc.get("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(10051);
+                    assertThat(error.getMsg()).isEqualTo(EnumResponseType.TRACE_NOT_FOUND.getMsg());
+                })
                 .hasMessageContaining("不存在")
                 .hasMessageContaining("无权");
+    }
+
+    @Test
+    void anEmptyTraceReturnsNoDetailEvenIfTempoReturnedSuccess() {
+        allocation("t1", "c1", "movie-ns");
+        when(clusters.requireName("c1")).thenReturn("coding-cluster");
+        String id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        when(tempo.get(id)).thenReturn(new TraceDetailDTO(id, List.of()), new TraceDetailDTO(id, null));
+
+        for (String tenant : new String[]{null, "t1"}) {
+            assertThatThrownBy(() -> svc.get(id, tenant))
+                    .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                            assertThat(error.getCode()).isEqualTo(10051));
+        }
     }
 
     @Test
@@ -136,6 +157,22 @@ class TraceServiceTest {
 
         assertThatThrownBy(() -> svc.search(new TraceSearchRequest(), "t9"))
                 .hasMessageContaining("当前没有可访问的命名空间");
+        assertThatThrownBy(() -> svc.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "t9"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10008));
+        verifyNoInteractions(tempo);
+    }
+
+    @Test
+    void anIncompleteAllocationCannotBeUsedToLookUpTraceIds() {
+        var row = alloc("t1", "c1", "movie-ns");
+        row.setNamespaceUid(null);
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(row));
+
+        assertThatThrownBy(() -> svc.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10008));
+        verifyNoInteractions(tempo);
     }
 
     @Test

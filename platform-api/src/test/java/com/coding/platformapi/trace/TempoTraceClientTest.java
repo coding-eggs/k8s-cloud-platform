@@ -1,5 +1,7 @@
 package com.coding.platformapi.trace;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -165,8 +167,30 @@ class TempoTraceClientTest {
                 .andRespond(withStatus(HttpStatus.NOT_FOUND));
 
         assertThatThrownBy(() -> client.get("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(10051);
+                    assertThat(error.getMsg()).isEqualTo(EnumResponseType.TRACE_NOT_FOUND.getMsg());
+                })
                 .hasMessageContaining("未被链路采样")
                 .hasMessageContaining("保留期");
+    }
+
+    @Test
+    void tempoOutageAndMissingSearchEndpointAreNotMissingTraces() {
+        server.expect(request -> assertThat(request.getURI().getPath()).startsWith("/api/traces/"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(request -> assertThat(request.getURI().getPath()).isEqualTo("/api/search"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> client.get("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(5000))
+                .hasMessageContaining("HTTP 503");
+        assertThatThrownBy(() -> client.search(new TraceSearchRequest()))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(5000))
+                .hasMessageContaining("HTTP 404");
+        server.verify();
     }
 
     @Test

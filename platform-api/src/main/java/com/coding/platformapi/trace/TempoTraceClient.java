@@ -229,7 +229,7 @@ public class TempoTraceClient {
 
         // 404 对 trace-by-id 有特定含义：该 trace 没有被导出（采样率 < 100% 时日志里的
         // 未采样 traceId 就会出现），或已超出 Tempo 保留期 —— 与「Tempo 不可达」区分开。
-        JsonNode body = getJson(uri, "trace 不存在：该请求未被链路采样，或已超出 Tempo 保留期");
+        JsonNode body = getJson(uri, EnumResponseType.TRACE_NOT_FOUND);
         JsonNode batches = body.path("batches");
         if (!batches.isArray()) {
             batches = body.path("resourceSpans");
@@ -260,9 +260,9 @@ public class TempoTraceClient {
     }
 
     /**
-     * @param notFoundMessage 404 时用的提示；{@code null} = 统一按「Tempo 查询失败」报
+     * @param notFound 仅详情端点的 404 表示未找到链路，其他端点仍按 Tempo 查询失败处理。
      */
-    private JsonNode getJson(URI uri, String notFoundMessage) {
+    private JsonNode getJson(URI uri, EnumResponseType notFound) {
         String text;
         try {
             text = restClient.get()
@@ -272,8 +272,8 @@ public class TempoTraceClient {
                     .body(String.class);
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
-            if (status == 404 && notFoundMessage != null) {
-                throw new CloudPlatformException(EnumResponseType.ERROR, notFoundMessage);
+            if (status == 404 && notFound != null) {
+                throw new CloudPlatformException(notFound);
             }
             // 把 Tempo 的响应体带出来：400 多半是 TraceQL 解析错误，正文里就是出错位置
             // （只报「HTTP 400」时排障得自己去集群里捞日志，2026-10-30 踩过）

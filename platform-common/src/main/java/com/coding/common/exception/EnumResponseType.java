@@ -94,6 +94,9 @@ public enum EnumResponseType {
     /** 通知方式仍被规则绑定，不能删除 */
     NOTIFY_CHANNEL_IN_USE(10047, "该通知方式仍被规则使用，不能删除"),
 
+    TRACE_NOT_FOUND(10051, "链路不存在或无权查看。请求可能未被链路采样，或已超出 Tempo 保留期。"),
+    APP_EXECUTION_NOT_CANCELABLE(10052, "当前发布状态不允许取消"),
+
     ERROR(5000,"服务端异常"),
 
 
