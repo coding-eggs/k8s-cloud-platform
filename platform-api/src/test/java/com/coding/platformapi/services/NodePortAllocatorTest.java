@@ -103,8 +103,8 @@ class NodePortAllocatorTest {
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of());
 
         assertThatThrownBy(() -> allocator.assign(app, "api", nodeport(31000)))
-                .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("31000");
+                .hasMessageContaining("31000").hasMessageNotContaining("other").hasMessageNotContaining("svc")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
     }
 
     @Test
@@ -113,8 +113,8 @@ class NodePortAllocatorTest {
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app9", "web", 31000)));
 
         assertThatThrownBy(() -> allocator.assign(app, "api", nodeport(31000)))
-                .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("31000");
+                .hasMessageContaining("31000").hasMessageNotContaining("app9")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
     }
 
     @Test
@@ -148,7 +148,7 @@ class NodePortAllocatorTest {
         when(client.usedNodePorts("c1")).thenThrow(new RuntimeException("down"));
 
         assertThatThrownBy(() -> allocator.assign(app, "api", nodeport(null)))
-                .isInstanceOf(CloudPlatformException.class);
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isNotEqualTo(10054));
     }
 
     @Test
@@ -208,7 +208,9 @@ class NodePortAllocatorTest {
         allocator.assignService(edit, live);
         assertThat(edit.getPorts().getFirst().getNodePort()).isEqualTo(20001);
         assertThatThrownBy(() -> allocator.assignService(service(20002), live)).hasMessageContaining("30000");
-        assertThatThrownBy(() -> allocator.assignService(service(31000), live)).hasMessageContaining("31000");
+        assertThatThrownBy(() -> allocator.assignService(service(31000), live))
+                .hasMessageContaining("31000")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
         assertThatThrownBy(() -> allocator.assignService(service(31001, 20001), live)).hasMessageContaining("30000");
         allocator.assignService(service(31001), live);
     }
@@ -240,6 +242,8 @@ class NodePortAllocatorTest {
         allocator.checkRelease(app, snapshot);
         verify(client).usedNodePorts("c1");
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app2", "api", 31000)));
-        assertThatThrownBy(() -> allocator.checkRelease(app, snapshot)).hasMessageContaining("31000");
+        assertThatThrownBy(() -> allocator.checkRelease(app, snapshot))
+                .hasMessageContaining("31000")
+                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
     }
 }

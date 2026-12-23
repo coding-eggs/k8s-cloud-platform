@@ -297,7 +297,9 @@ public class AppReleaseService {
                 // 计划基于的线上版本在这期间被别的发布推进了：快照会基于过期的线上服务，必须重来
                 PlatformApplication fresh = apps.selectByIdForUpdate(app.getId());
                 if (fresh == null || fresh.getDeletedAt() != null || "DELETING".equals(fresh.getStatus())
-                        || !Objects.equals(app.getTenantId(), fresh.getTenantId())) throw error("目标应用不存在或已删除");
+                        || !Objects.equals(app.getTenantId(), fresh.getTenantId())) {
+                    throw new CloudPlatformException(EnumResponseType.APP_NOT_FOUND, "目标应用不存在或已删除");
+                }
                 if (origin != null) {
                     Long existing = releases.selectPromotionExecution(app.getId(), origin.key());
                     if (existing != null) return existing;

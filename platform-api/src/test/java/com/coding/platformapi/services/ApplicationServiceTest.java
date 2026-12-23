@@ -136,12 +136,20 @@ class ApplicationServiceTest {
     }
 
     @Test
-    void getHidesOtherTenantsApplications() {
+    void getReturnsTheSameBusinessErrorForHiddenMissingAndDeletedApplications() {
         when(apps.selectById("app_1")).thenReturn(row());
-        when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
+        var deleted = row();
+        deleted.setDeletedAt(new java.util.Date());
+        when(apps.selectAccessibleById("deleted", "t1")).thenReturn(deleted);
+        when(apps.selectAccessibleById("mismatch", "someone-else")).thenReturn(row());
 
-        assertThatThrownBy(() -> service.get("app_1", "someone-else"))
-                .hasMessageContaining("不存在或已删除");
+        for (var id : List.of("app_1", "missing", "mismatch", "deleted")) {
+            String tenant = id.equals("deleted") ? "t1" : "someone-else";
+            assertThatThrownBy(() -> service.get(id, tenant))
+                    .hasMessage("应用不存在或已删除")
+                    .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10053));
+        }
+        verify(apps, never()).selectById(any());
     }
 
     @Test

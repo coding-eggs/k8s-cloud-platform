@@ -86,7 +86,7 @@ public class NodePortAllocator {
         if (wanted != null) {
             BusinessResourcePolicy.checkNodePort(wanted, retained(reservations, app, name, wanted));
             if (used.contains(wanted)) {
-                throw error("NodePort 端口 " + wanted + " 已被集群里其他服务占用，请换一个或留空由平台分配");
+                throw conflict("NodePort " + wanted + " 已被占用或预留，请更换端口或留空由平台分配");
             }
             return desired;
         }
@@ -110,7 +110,7 @@ public class NodePortAllocator {
         Set<Integer> used = usedByOthers(body.getClusterId(), body.getNamespace(),
                 live == null ? null : body.getName(), null, null);
         for (int port : explicit) {
-            if (!used.add(port)) throw error("NodePort " + port + " 已被其他服务占用或预留，请更换端口");
+            if (!used.add(port)) throw conflict("NodePort " + port + " 已被占用或预留，请更换端口");
         }
         if (ServicePortPolicy.needsPorts(body)) {
             for (var p : ServicePortPolicy.ports(body)) {
@@ -149,7 +149,7 @@ public class NodePortAllocator {
             String name = AppObjectNames.objectName(app.getSlug(), key);
             BusinessResourcePolicy.checkNodePort(port, retained(reservations, app, name, port));
             if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key)))
-                throw error("服务 " + key + " 的 NodePort " + port + " 已被其他服务占用或预留，请更换端口");
+                throw conflict("服务 " + key + " 的 NodePort " + port + " 已被占用或预留，请更换端口");
         }
     }
 
@@ -196,6 +196,10 @@ public class NodePortAllocator {
             if (m.getNodePort() != null) out.add(new Reservation(m.getNodePort(), null, null, m.getInstanceId(), m.getEndpointKey()));
         }
         return out;
+    }
+
+    private static CloudPlatformException conflict(String message) {
+        return new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT, message);
     }
 
     private static CloudPlatformException error(String message) {

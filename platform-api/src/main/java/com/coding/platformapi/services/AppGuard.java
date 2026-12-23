@@ -16,7 +16,7 @@ final class AppGuard {
                 ? apps.selectById(appId) : apps.selectAccessibleById(appId, tenantId);
         if (row == null || row.getDeletedAt() != null
                 || (tenantId != null && !tenantId.equals(row.getTenantId()))) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
+            throw new CloudPlatformException(EnumResponseType.APP_NOT_FOUND);
         }
         checkOwnership(apps, row, tenantId);
         return row;

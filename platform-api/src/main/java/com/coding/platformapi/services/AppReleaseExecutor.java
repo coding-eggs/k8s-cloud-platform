@@ -762,7 +762,7 @@ public class AppReleaseExecutor {
     private PlatformApplication requireApp(PlatformAppExecution execution) {
         PlatformApplication app = apps.selectById(execution.getAppId());
         if (app == null || app.getDeletedAt() != null) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用不存在或已删除");
+            throw new CloudPlatformException(EnumResponseType.APP_NOT_FOUND);
         }
         return app;
     }

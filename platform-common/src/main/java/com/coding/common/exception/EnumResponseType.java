@@ -96,6 +96,8 @@ public enum EnumResponseType {
 
     TRACE_NOT_FOUND(10051, "链路不存在或无权查看。请求可能未被链路采样，或已超出 Tempo 保留期。"),
     APP_EXECUTION_NOT_CANCELABLE(10052, "当前发布状态不允许取消"),
+    APP_NOT_FOUND(10053, "应用不存在或已删除"),
+    NODE_PORT_CONFLICT(10054, "NodePort 已被占用或预留，请更换端口"),
 
     ERROR(5000,"服务端异常"),
 
