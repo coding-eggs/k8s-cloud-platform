@@ -804,6 +804,8 @@ export interface VolumeSnapshotClassOption {
 /** POST /volumesnapshots/capability：门控 + 表单候选 */
 export interface VolumeSnapshotCapability {
   available: boolean
+  /** 是否可以读取已有快照，与能否创建和恢复分开判断。 */
+  snapshotApiAvailable?: boolean
   warning?: string | null
   /** NO_CRD / NO_CLASS 或驱动不可用的具体原因 */
   reason?: string | null

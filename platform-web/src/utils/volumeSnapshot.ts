@@ -78,7 +78,7 @@ export function deletionPolicyText(policy?: string | null): string {
 
 /** §6.5：门控不可用时的说明 */
 export const GATE_TEXT: Record<'NO_CRD' | 'NO_CLASS', string> = {
-  NO_CRD: '集群没有卷快照 API，请安装快照 CRD 和 snapshot-controller（可用组件「NFS CSI 驱动」）',
+  NO_CRD: '当前集群未提供卷快照 API（snapshot.storage.k8s.io/v1），请安装卷快照 CRD 和 snapshot-controller，可使用集群组件中的 NFS CSI 驱动。',
   NO_CLASS: '集群没有快照类，请联系管理员配置',
 }
 
@@ -93,6 +93,11 @@ export const RESTORE_NOTE = '恢复后的 PVC 容量不能小于快照大小；�
 
 /** PVC 行操作禁用时的 tooltip（与后端报错同一句） */
 export const UNSUPPORTED_TEXT = '该 PVC 所在的存储类不支持快照'
+
+/** 旧版能力响应只有 NO_CRD 表示无法读取。没有快照类或驱动故障时仍可清理历史快照。 */
+export function canListSnapshots(capability: VolumeSnapshotCapability | null): boolean {
+  return !!capability && (capability.snapshotApiAvailable ?? capability.reason !== 'NO_CRD')
+}
 
 export function snapshotGate(capability: VolumeSnapshotCapability | null): string {
   if (!capability) return '暂时无法获取快照组件状态，请刷新重试'

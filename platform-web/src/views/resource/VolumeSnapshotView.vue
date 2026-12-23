@@ -19,6 +19,7 @@ import VolumeSnapshotRestoreDialog from '@/components/storage/VolumeSnapshotRest
 import { fmtDate } from '@/utils/format'
 import { formatBytes } from '@/utils/quantity'
 import {
+  canListSnapshots,
   snapshotGate,
   restoreProblem,
   SNAPSHOT_STATE_LABEL,
@@ -76,6 +77,7 @@ function syncPolling(): void {
 }
 
 async function reloadList(): Promise<void> {
+  if (!ready.value || probeFailed.value || !canListSnapshots(capability.value)) return
   const gen = generation
   try {
     const snaps = await volumeSnapshotApi.list(ctx3.value)
@@ -104,10 +106,11 @@ async function refresh(): Promise<void> {
       if (gen !== generation) return
       capability.value = { available: false, reason: '暂时无法获取快照组件状态，请刷新重试', classes: [], storageClasses: [] }
       probeFailed.value = true
-      // 探测失败时仍可查看、暂停已有计划或清理历史快照。
+      // 仍可查看和暂停已有计划，不继续请求尚未确认可用的快照 API。
     }
-    if (capability.value.reason === 'NO_CRD') {
+    if (probeFailed.value || !canListSnapshots(capability.value)) {
       list.value = []
+      pvcs.value = []
       return
     }
     // PVC 列表只给两个弹窗用：没有 PVC 列表权限（或请求失败）不能把快照列表也拖空
@@ -163,6 +166,7 @@ function onRestored(): void {
 // ---------- 删除 ----------
 async function onDelete(row: K8sVolumeSnapshot): Promise<void> {
   const cls = classOf(row)
+  const gen = generation
   try {
     await ElMessageBox.confirm(
       `确认删除快照「${row.name}」？${deletionPolicyText(cls?.deletionPolicy)}`,
@@ -173,9 +177,10 @@ async function onDelete(row: K8sVolumeSnapshot): Promise<void> {
     return
   }
   try {
+    if (gen !== generation || loading.value || !canListSnapshots(capability.value)) return
     await volumeSnapshotApi.delete(row.name, ctx3.value)
     ElMessage.success('已提交删除')
-    await reloadList()
+    if (gen === generation) await reloadList()
   } catch {
     /* 拦截器已提示 */
   }
@@ -187,11 +192,13 @@ const yamlTitle = ref('')
 const yamlText = ref('')
 
 async function openYaml(row: K8sVolumeSnapshot): Promise<void> {
+  const gen = generation
   yamlTitle.value = row.name
   yamlText.value = ''
   yamlVisible.value = true
   try {
-    yamlText.value = await volumeSnapshotApi.getYaml(row.name, ctx3.value)
+    const yaml = await volumeSnapshotApi.getYaml(row.name, ctx3.value)
+    if (gen === generation && yamlTitle.value === row.name) yamlText.value = yaml
   } catch {
     /* 拦截器已提示 */
   }
@@ -216,6 +223,9 @@ watch(
   () => {
     automationVisible.value = false
     createVisible.value = restoreVisible.value = false
+    yamlVisible.value = false
+    yamlText.value = ''
+    loading.value = probeFailed.value = false
     capability.value = null
     pvcs.value = []
     list.value = []

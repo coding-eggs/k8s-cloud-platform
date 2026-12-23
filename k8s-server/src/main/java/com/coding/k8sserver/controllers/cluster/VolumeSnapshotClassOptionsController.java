@@ -5,6 +5,7 @@ import com.coding.common.models.k8s.dto.VolumeSnapshotClassDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotClassOptionDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotClassOptionsDTO;
 import com.coding.common.models.system.ResponseData;
+import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.ClusterOperations;
 import com.coding.k8sserver.components.AccessBoundary;
@@ -33,20 +34,28 @@ import java.util.List;
  * 接受理由同 StorageClass 那条：{@code parameters} 不回；数据不随租户变化，没有越权看到别人对象的语义。
  *
  * <h2>CRD 缺失</h2>
- * 只把 404 翻译成 {@code crdInstalled=false}；其它失败原样抛出，免得「探测失败」被当成「没装」。
+ * 逐个检查 v1 资源。只有缺少 VolumeSnapshotClass 才返回 {@code crdInstalled=false}，
+ * 授权、网络等探测故障原样抛出。
  */
 @Tag(name = "集群域-VolumeSnapshotClass", description = "快照类窄投影（UPSTREAM 边界）")
 @RestController
 @RequestMapping("/volumesnapshotclasses")
 public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware {
 
+    private static final String SNAPSHOT_CLASS = "volumesnapshotclasses";
+    private static final List<String> SNAPSHOT_RESOURCES =
+            List.of(SNAPSHOT_CLASS, "volumesnapshotcontents", "volumesnapshots");
+
     private final KubernetesOperationsFactory operationsFactory;
     private final ResourceAccessResolver accessResolver;
+    private final KubernetesClientFactory clientFactory;
 
     public VolumeSnapshotClassOptionsController(KubernetesOperationsFactory operationsFactory,
-                                                ResourceAccessResolver accessResolver) {
+                                                ResourceAccessResolver accessResolver,
+                                                KubernetesClientFactory clientFactory) {
         this.operationsFactory = operationsFactory;
         this.accessResolver = accessResolver;
+        this.clientFactory = clientFactory;
     }
 
     /** 上游收窄：platform-api 侧 {@code /volumesnapshots/capability} 挂 tenant:volumesnapshot:read */
@@ -55,20 +64,45 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
         return AccessBoundary.UPSTREAM;
     }
 
+    @PostMapping("/discovery")
+    @Operation(summary = "查询集群实际提供的卷快照 v1 资源类型")
+    public ResponseData<List<String>> discovery(@RequestBody VolumeSnapshotClassDTO body) {
+        return new ResponseData<>(servedResources(body.getClusterId()));
+    }
+
+    private List<String> servedResources(String clusterId) {
+        accessResolver.assertClusterAccess(clusterId);
+        var client = clientFactory.getAdminClient(clusterId);
+        try {
+            var api = client.getApiResources("snapshot.storage.k8s.io/v1");
+            // Fabric8 7.9 的 restCall 会把 discovery 端点的 404 转成 null。
+            if (api == null) return List.of();
+            return SNAPSHOT_RESOURCES.stream()
+                    .filter(name -> api.getResources().stream().anyMatch(resource -> name.equals(resource.getName())))
+                    .toList();
+        } catch (KubernetesClientException e) {
+            if (e.getCode() == 404) return List.of();
+            throw e;
+        }
+    }
+
     @PostMapping("/options")
     @Operation(summary = "快照类窄投影",
-            description = "回 crdInstalled + 每个快照类的 name / driver / deletionPolicy / isDefault（不回 parameters）。")
+            description = "返回 servedResources、crdInstalled 和快照类的 name / driver / deletionPolicy / isDefault。")
     public ResponseData<VolumeSnapshotClassOptionsDTO> options(@RequestBody VolumeSnapshotClassDTO body) {
-        accessResolver.assertClusterAccess(body.getClusterId());
+        var resources = servedResources(body.getClusterId());
+        VolumeSnapshotClassOptionsDTO out = new VolumeSnapshotClassOptionsDTO();
+        out.setServedResources(resources);
+        if (!resources.contains(SNAPSHOT_CLASS)) return new ResponseData<>(out);
         ClusterOperations<VolumeSnapshotClassDTO> ops =
                 operationsFactory.getClusterOperation(ResourceType.VOLUME_SNAPSHOT_CLASS, body.getClusterId());
-        VolumeSnapshotClassOptionsDTO out = new VolumeSnapshotClassOptionsDTO();
         List<VolumeSnapshotClassDTO> classes;
         try {
             classes = ops.list(null, null);
         } catch (KubernetesClientException e) {
             if (e.getCode() == 404) {
-                out.setCrdInstalled(false);
+                // 探测之后可能刚好删除了快照类 CRD，其他资源仍可独立读取。
+                out.setServedResources(resources.stream().filter(name -> !SNAPSHOT_CLASS.equals(name)).toList());
                 return new ResponseData<>(out);
             }
             throw e;

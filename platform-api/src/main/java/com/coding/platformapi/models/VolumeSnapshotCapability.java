@@ -8,6 +8,7 @@ import java.util.List;
  * 卷快照门控 + 表单候选（{@code POST /volumesnapshots/capability}）。
  *
  * @param available      至少有一对存储类和快照类的驱动可用
+ * @param snapshotApiAvailable 即使不能新建快照，也可能仍可查看和清理已有快照
  * @param reason         不可用的原因：{@code NO_CRD} / {@code NO_CLASS} 或驱动提示；可用时为 null
  * @param classes        快照类窄投影
  * @param storageClasses 每个存储类按 {@code provisioner == driver} 匹配到的快照类
@@ -16,7 +17,13 @@ public record VolumeSnapshotCapability(boolean available,
                                        String reason,
                                        List<VolumeSnapshotClassOptionDTO> classes,
                                        List<StorageClassEntry> storageClasses,
-                                       String warning) {
+                                       String warning,
+                                       boolean snapshotApiAvailable) {
+
+    public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
+                                    List<StorageClassEntry> storageClasses, String warning) {
+        this(available, reason, classes, storageClasses, warning, !NO_CRD.equals(reason));
+    }
 
     public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
                                     List<StorageClassEntry> storageClasses) {

@@ -39,8 +39,12 @@ public class VolumeSnapshotService {
     public VolumeSnapshotCapability capability(VolumeSnapshotDTO query) {
         VolumeSnapshotClassOptionsDTO options = classClient.options(query.getClusterId());
         List<VolumeSnapshotClassOptionDTO> classes = options.getClasses() == null ? List.of() : options.getClasses();
-        if (!options.isCrdInstalled()) {
-            return new VolumeSnapshotCapability(false, VolumeSnapshotCapability.NO_CRD, List.of(), List.of());
+        String apiIssue = VolumeSnapshotApi.writeIssue(options);
+        if (apiIssue != null) {
+            var resources = options.getServedResources();
+            boolean absent = resources == null || resources.isEmpty();
+            return new VolumeSnapshotCapability(false, absent ? VolumeSnapshotCapability.NO_CRD : apiIssue,
+                    classes, List.of(), null, !absent && VolumeSnapshotApi.SNAPSHOT.served(resources));
         }
         List<VolumeSnapshotCapability.StorageClassEntry> entries = storageClasses.provisioners(query.getClusterId())
                 .stream()
@@ -59,11 +63,11 @@ public class VolumeSnapshotService {
             return new VolumeSnapshotCapability(false, VolumeSnapshotCapability.NO_CLASS, classes, entries);
         }
         if (entries.stream().noneMatch(sc -> !sc.snapshotClasses().isEmpty())) {
-            String issue = entries.stream()
+            String driverIssue = entries.stream()
                     .filter(sc -> classes.stream().anyMatch(c -> Objects.equals(c.getDriver(), sc.provisioner())))
                     .map(VolumeSnapshotCapability.StorageClassEntry::unavailableReason)
                     .filter(Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining("；"));
-            return new VolumeSnapshotCapability(false, issue.isBlank() ? "没有与快照类匹配的存储类，请检查驱动" : issue,
+            return new VolumeSnapshotCapability(false, driverIssue.isBlank() ? "没有与快照类匹配的存储类，请检查驱动" : driverIssue,
                     classes, entries);
         }
         return new VolumeSnapshotCapability(true, null, classes, entries, ComponentFeatureGuard.mergeWarnings(
@@ -79,7 +83,7 @@ public class VolumeSnapshotService {
         var target = StorageClassService.requireClass(rows, name, "从快照恢复");
         if (target == null) throw invalid("请选择与快照驱动匹配的存储类");
         if (snapshotProblem(target) != null) throw invalid(snapshotProblem(target));
-        if (!options.isCrdInstalled()) throw invalid("集群未安装卷快照 CRD，无法从快照恢复");
+        VolumeSnapshotApi.requireWrite(options);
         var classes = options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
         String driver = classes.stream()
                 .filter(c -> Objects.equals(c.getName(), snapshot.getVolumeSnapshotClassName()))
@@ -96,14 +100,17 @@ public class VolumeSnapshotService {
     }
 
     public List<VolumeSnapshotDTO> list(VolumeSnapshotDTO query) {
+        VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(query.getClusterId()));
         return k8s.list(query);
     }
 
     public VolumeSnapshotDTO get(String name, String tenantId, String clusterId, String namespace) {
+        VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
+        VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
@@ -151,9 +158,7 @@ public class VolumeSnapshotService {
         if (snapshotProblem(storageClass) != null) throw invalid(snapshotProblem(storageClass));
         String provisioner = storageClass.getProvisioner();
         VolumeSnapshotClassOptionsDTO options = classClient.options(clusterId);
-        if (!options.isCrdInstalled()) {
-            throw invalid("集群没有安装卷快照 CRD，不能创建快照。");
-        }
+        VolumeSnapshotApi.requireWrite(options);
         List<VolumeSnapshotClassOptionDTO> all = options.getClasses() == null ? List.of() : options.getClasses();
         if (requestedClass != null && !requestedClass.isBlank()) {
             VolumeSnapshotClassOptionDTO chosen = all.stream()
@@ -185,6 +190,7 @@ public class VolumeSnapshotService {
     }
 
     public void delete(String name, String tenantId, String clusterId, String namespace) {
+        VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }
 

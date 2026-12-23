@@ -7,16 +7,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@code POST /volumesnapshotclasses/options} 的返回：快照 CRD 是否已装 + 快照类窄投影。
- *
- * <p>{@code crdInstalled=false} 只表示 apiserver 对快照类回了 404；其它失败照常报错，
- * 不会伪装成「没装」。
+ * {@code POST /volumesnapshotclasses/options} 的返回。快照类、快照内容和快照本体可能只有一部分可用。
  */
 @Data
 @Schema(description = "快照类候选（含 CRD 是否已装）")
 public class VolumeSnapshotClassOptionsDTO {
 
+    @Schema(description = "集群是否提供 VolumeSnapshotClass v1 API")
     private boolean crdInstalled;
+
+    @Schema(description = "snapshot.storage.k8s.io/v1 实际提供的卷快照资源复数名，旧版响应未提供时为 null")
+    private List<String> servedResources;
 
     private List<VolumeSnapshotClassOptionDTO> classes = new ArrayList<>();
 }

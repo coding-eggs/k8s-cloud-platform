@@ -75,6 +75,8 @@ public class PvcService {
             throw restoreInvalid("只能从同一命名空间的快照恢复：快照在 " + ref.getNamespace()
                     + "，新 PVC 在 " + body.getNamespace() + "。");
         }
+        var options = snapshotClasses.options(body.getClusterId());
+        VolumeSnapshotApi.requireWrite(options);
         VolumeSnapshotDTO query = new VolumeSnapshotDTO();
         query.setName(snapshotName);
         query.setTenantId(body.getTenantId());
@@ -100,7 +102,7 @@ public class PvcService {
         }
         // ④ 驱动匹配且可用，和定时恢复验证使用相同的标准。
         VolumeSnapshotService.requireRestoreTarget(storageClasses.provisioners(body.getClusterId()),
-                body.getStorageClassName(), snapshot, snapshotClasses.options(body.getClusterId()));
+                body.getStorageClassName(), snapshot, options);
     }
 
     private static CloudPlatformException restoreInvalid(String msg) {

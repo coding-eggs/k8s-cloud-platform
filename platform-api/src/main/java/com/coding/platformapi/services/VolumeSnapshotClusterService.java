@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.VolumeSnapshotClassDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotContentDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.k8s.VolumeSnapshotClassClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,12 +24,15 @@ import java.util.stream.Collectors;
 public class VolumeSnapshotClusterService {
 
     private final K8sClient k8s;
+    private final VolumeSnapshotClassClient classClient;
 
     public List<VolumeSnapshotClassDTO> listClasses(VolumeSnapshotClassDTO query) {
+        VolumeSnapshotApi.CLASS.require(classClient.discovery(query.getClusterId()));
         return k8s.list(query);
     }
 
     public VolumeSnapshotClassDTO getClass(String name, String tenantId, String clusterId) {
+        VolumeSnapshotApi.CLASS.require(classClient.discovery(clusterId));
         VolumeSnapshotClassDTO d = new VolumeSnapshotClassDTO();
         d.setName(name);
         d.setTenantId(tenantId);
@@ -41,7 +45,10 @@ public class VolumeSnapshotClusterService {
      * 宁可不标，也不能把正常内容误标成孤儿。
      */
     public List<VolumeSnapshotContentDTO> listContents(VolumeSnapshotContentDTO query) {
+        var resources = classClient.discovery(query.getClusterId());
+        VolumeSnapshotApi.CONTENT.require(resources);
         List<VolumeSnapshotContentDTO> contents = k8s.list(query);
+        if (contents.isEmpty() || !VolumeSnapshotApi.SNAPSHOT.served(resources)) return contents;
         Set<String> live;
         try {
             VolumeSnapshotDTO all = new VolumeSnapshotDTO();
@@ -59,6 +66,7 @@ public class VolumeSnapshotClusterService {
     }
 
     public VolumeSnapshotContentDTO getContent(String name, String tenantId, String clusterId) {
+        VolumeSnapshotApi.CONTENT.require(classClient.discovery(clusterId));
         VolumeSnapshotContentDTO d = new VolumeSnapshotContentDTO();
         d.setName(name);
         d.setTenantId(tenantId);

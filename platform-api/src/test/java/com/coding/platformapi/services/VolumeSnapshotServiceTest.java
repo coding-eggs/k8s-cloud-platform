@@ -158,6 +158,49 @@ class VolumeSnapshotServiceTest {
 
         assertThat(cap.available()).isFalse();
         assertThat(cap.reason()).isEqualTo("NO_CRD");
+        assertThat(cap.snapshotApiAvailable()).isFalse();
+    }
+
+    @Test
+    void classAloneCannotEnableCreationOrCauseInvalidSnapshotReads() {
+        var options = new VolumeSnapshotClassOptionsDTO();
+        options.setCrdInstalled(true);
+        options.setClasses(List.of(cls("snap", NFS_CSI, true)));
+        options.setServedResources(List.of("volumesnapshotclasses"));
+        when(classClient.options("c1")).thenReturn(options);
+        when(classClient.discovery("c1")).thenReturn(options.getServedResources());
+        storageClasses(sc("nfs", NFS_CSI));
+        pvc("Bound", "nfs");
+        var cap = svc.capability(query());
+        assertThat(cap.available()).isFalse();
+        assertThat(cap.snapshotApiAvailable()).isFalse();
+        assertThat(cap.reason()).contains("VolumeSnapshot、VolumeSnapshotContent", "v1 API");
+        assertThatThrownBy(() -> svc.create(request(null))).hasMessageContaining("VolumeSnapshotContent");
+        for (Runnable operation : List.<Runnable>of(() -> svc.list(query()), () -> svc.get("s", "t", "c1", "ns"),
+                () -> svc.yaml("s", "t", "c1", "ns"), () -> svc.delete("s", "t", "c1", "ns"))) {
+            assertThatThrownBy(operation::run).hasMessageContaining("VolumeSnapshot 的 v1 API");
+        }
+        verify(k8s, never()).list(any(VolumeSnapshotDTO.class));
+        verify(k8s, never()).get(any(VolumeSnapshotDTO.class));
+        verify(k8s, never()).create(any());
+        verify(k8s, never()).delete(any(VolumeSnapshotDTO.class));
+    }
+
+    @Test
+    void existingSnapshotsCanStillBeReadAndCleanedUpWithoutClassOrContent() {
+        var options = new VolumeSnapshotClassOptionsDTO();
+        options.setServedResources(List.of("volumesnapshots"));
+        when(classClient.options("c1")).thenReturn(options);
+        when(classClient.discovery("c1")).thenReturn(options.getServedResources());
+        var cap = svc.capability(query());
+        assertThat(cap.available()).isFalse();
+        assertThat(cap.reason()).contains("VolumeSnapshotClass", "VolumeSnapshotContent");
+        assertThat(cap.snapshotApiAvailable()).isTrue();
+        var snapshot = request("old");
+        when(k8s.list(any(VolumeSnapshotDTO.class))).thenReturn(List.of(snapshot));
+        assertThat(svc.list(query())).containsExactly(snapshot);
+        svc.delete("old", "t1", "c1", "ns");
+        verify(k8s).delete(any(VolumeSnapshotDTO.class));
     }
 
     @Test

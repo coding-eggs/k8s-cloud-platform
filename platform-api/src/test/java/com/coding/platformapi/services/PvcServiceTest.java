@@ -300,7 +300,20 @@ class PvcServiceTest {
     }
 
     @Test
+    void missingSnapshotResourceStopsRestoreBeforeLookingUpTheSource() {
+        var options = new VolumeSnapshotClassOptionsDTO();
+        options.setCrdInstalled(true);
+        options.setServedResources(List.of("volumesnapshotclasses", "volumesnapshotcontents"));
+        when(snapshotClasses.options("c1")).thenReturn(options);
+        assertThatThrownBy(() -> svc.create(restore(null, GI)))
+                .hasMessageContaining("VolumeSnapshot 的 v1 API");
+        verify(k8s, never()).get(any(VolumeSnapshotDTO.class));
+        verify(k8s, never()).create(any());
+    }
+
+    @Test
     void restoreRejectsMissingSnapshot() {
+        drivers("nfs.csi.k8s.io");
         when(k8s.get(any(VolumeSnapshotDTO.class))).thenReturn(null);
 
         assertThatThrownBy(() -> svc.create(restore(null, GI)))

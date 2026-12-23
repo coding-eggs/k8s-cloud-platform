@@ -252,14 +252,15 @@ const createIssue = computed(() => {
 })
 
 watch(
-  () => [form.dataSourceEnabled, form.dsKind] as const,
-  async ([enabled, kind], _, onCleanup) => {
+  () => [form.dataSourceEnabled, form.dsKind, snapshotIssue.value] as const,
+  async ([enabled, kind, issue], _, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
     readySnapshots.value = []
     if (!enabled || kind !== 'VolumeSnapshot' || !ready.value) return
     form.dsName = ''
     form.dsNamespace = ''
+    if (issue) return
     try {
       const rows = await volumeSnapshotApi.list(ctxParams.value)
       if (active) readySnapshots.value = rows.filter(

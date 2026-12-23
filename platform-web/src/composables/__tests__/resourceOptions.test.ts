@@ -3,7 +3,18 @@ import test from 'node:test'
 import { effectScope, reactive } from 'vue'
 import { apiCodes } from '../../apiCodes.ts'
 import { createResourceOptions, storageClassOptions, storageProblem, storageWarning } from '../resourceOptionScope.ts'
-import { restoreProblem, snapshotProblem, snapshotStorageWarning } from '../../utils/volumeSnapshot.ts'
+import { canListSnapshots, restoreProblem, snapshotGate, snapshotProblem, snapshotStorageWarning } from '../../utils/volumeSnapshot.ts'
+
+test('缺快照 API 时不查列表，已有的快照可在缺少快照类或驱动时继续读取', () => {
+  const unavailable = { available: false, classes: [], storageClasses: [], reason: 'NO_CRD' }
+  assert.equal(canListSnapshots(null), false)
+  assert.equal(canListSnapshots(unavailable), false)
+  assert.match(snapshotGate(unavailable), /snapshot.storage.k8s.io\/v1.*NFS CSI/)
+  assert.equal(canListSnapshots({ ...unavailable, reason: 'NO_CLASS' }), true)
+  assert.equal(canListSnapshots({ ...unavailable, reason: 'NFS 未安装' }), true)
+  assert.equal(canListSnapshots({ ...unavailable, reason: '缺少 VolumeSnapshotClass', snapshotApiAvailable: true }), true)
+  assert.equal(canListSnapshots({ ...unavailable, reason: '缺少 VolumeSnapshot', snapshotApiAvailable: false }), false)
+})
 
 const ctx = { tenantId: 'tenant-a', clusterId: 'cluster-1', namespace: 'a' }
 function permission() {
