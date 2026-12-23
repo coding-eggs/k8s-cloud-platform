@@ -17,6 +17,7 @@ import type { K8sStorageClass } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import FieldHelper from '@/components/FieldHelper.vue'
 import { fmtDate } from '@/utils/format'
 import YamlBlock from '@/components/YamlBlock.vue'
 
@@ -164,7 +165,16 @@ const contextDesc = computed(() => {
     <div v-else class="panel table-panel">
       <el-table v-loading="loading || !clusterReady" :data="list" stripe>
         <el-table-column label="名称" min-width="220">
-          <template #default="{ row }"><code class="res-name name-link" @click="openDetail(row)">{{ row.name }}</code></template>
+          <template #default="{ row }">
+            <div class="storage-name">
+              <button type="button" class="res-name name-link" :title="row.name" @click="openDetail(row)">{{ row.name }}</button>
+              <FieldHelper v-if="row.unavailableReason || row.warning" :text="row.unavailableReason || row.warning">
+                <el-tag class="storage-status" size="small" :type="row.unavailableReason ? 'danger' : 'warning'" tabindex="0">
+                  {{ row.unavailableReason ? '不可用' : '存在降级' }}
+                </el-tag>
+              </FieldHelper>
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="默认" width="90">
           <template #default="{ row }">
@@ -172,7 +182,7 @@ const contextDesc = computed(() => {
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="供应方（provisioner）" min-width="240">
+        <el-table-column label="供应方（provisioner）" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">{{ row.provisioner ?? '—' }}</template>
         </el-table-column>
         <el-table-column label="回收策略" width="110">
@@ -212,7 +222,6 @@ const contextDesc = computed(() => {
               :disabled="!clusterReady || (!row.isDefault && !!row.unavailableReason) || (settingDefault !== '' && settingDefault !== row.name)"
               @click="onToggleDefault(row)"
             >{{ row.isDefault === true ? '取消默认' : '设为默认' }}</el-button>
-            <div v-if="row.unavailableReason || row.warning" class="warn">{{ row.unavailableReason || row.warning }}</div>
           </template>
         </el-table-column>
       </el-table>
@@ -222,6 +231,14 @@ const contextDesc = computed(() => {
     <el-drawer v-model="drawerVisible" :title="`StorageClass · ${detail?.name ?? ''}`" size="640px">
       <el-tabs v-model="detailTab">
         <el-tab-pane label="概览" name="info">
+          <el-alert
+            v-if="detail?.unavailableReason || detail?.warning"
+            class="storage-notice"
+            :type="detail.unavailableReason ? 'error' : 'warning'"
+            :title="detail.unavailableReason || detail.warning"
+            :closable="false"
+            show-icon
+          />
           <el-descriptions :column="1" border>
             <el-descriptions-item label="集群默认">
               <template v-if="detail?.isDefault === true">
@@ -268,12 +285,32 @@ const contextDesc = computed(() => {
 </template>
 
 <style scoped>
+.storage-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.storage-status {
+  flex-shrink: 0;
+  cursor: help;
+}
+.storage-notice {
+  margin-bottom: 12px;
+}
 .res-name {
   font-family: Consolas, 'JetBrains Mono', monospace;
   font-size: 13px;
   color: var(--text-1);
 }
 .name-link {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  line-height: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   color: var(--accent);
 }
