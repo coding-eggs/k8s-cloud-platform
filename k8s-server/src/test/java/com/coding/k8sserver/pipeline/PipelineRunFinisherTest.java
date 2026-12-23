@@ -86,7 +86,7 @@ class PipelineRunFinisherTest {
     }
 
     @Test
-    void aFailedPersistLeavesTheObjectAloneSoTheLogsSurvive() {
+    void failedArchiveKeepsTheRunAndItsCredentials() {
         // ⭐ 落库失败还去删对象 = 把那份日志的唯一副本删了。宁可多留一会儿，等重投
         opsAre(ops);
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("FAILED"));
@@ -95,6 +95,7 @@ class PipelineRunFinisherTest {
         assertThat(finisher.finish("c1", "ns1", "r1", false)).isFalse();
 
         verify(ops, never()).delete(anyString(), anyString());
+        verify(ops, never()).deleteCredsSecret(anyString(), anyString());
     }
 
     @Test
@@ -240,19 +241,6 @@ class PipelineRunFinisherTest {
         assertThat(finisher.finish("c1", "ns1", "r1", false)).isTrue();
 
         verify(ops).deleteCredsSecret("ns1", "r1");
-    }
-
-    @Test
-    void aFailedPersistAlsoLeavesTheCredsSecretAlone() {
-        // 与对象同理，而且更狠：Secret 一删，那条**还留在集群里**的运行就再也起不来了
-        // （重投时它的 Pod 要挂这个 Secret）。归档没成功就什么都别删
-        opsAre(ops);
-        when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(snapshot("FAILED"));
-        doThrow(new RuntimeException("db down")).when(archive).persist(any());
-
-        assertThat(finisher.finish("c1", "ns1", "r1", false)).isFalse();
-
-        verify(ops, never()).deleteCredsSecret(anyString(), anyString());
     }
 
     @Test

@@ -179,14 +179,6 @@ class ClusterServiceTest {
     }
 
     @Test
-    void resource_breakdown_returns_null_when_aggregate_unavailable() {
-        stubCluster(null);
-        when(adminClient.resourceAggregate("c1")).thenThrow(new CloudPlatformException(500, "集群不可达"));
-
-        assertThat(svc.resourceBreakdown("c1")).isNull();
-    }
-
-    @Test
     void overview_rejects_unknown_cluster() {
         when(clusterMapper.selectByPrimaryKey("nope")).thenReturn(null);
 

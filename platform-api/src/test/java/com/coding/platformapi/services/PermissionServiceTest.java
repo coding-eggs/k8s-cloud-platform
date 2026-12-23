@@ -7,6 +7,8 @@ import com.coding.platformapi.models.PermissionPointRequest;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.method.HandlerMethod;
@@ -73,30 +75,18 @@ class PermissionServiceTest {
 
     // ---------- 字段校验（先于任何写入） ----------
 
-    @Test
-    void create_rejects_code_without_scope_prefix() {
-        assertThatThrownBy(() -> svc.create(req("API", "/tenant/create", "POST", "nope")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void create_rejects_unknown_domain() {
-        assertThatThrownBy(() -> svc.create(req("Web", "/x", "GET", "platform:x")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void create_rejects_api_resource_without_leading_slash() {
-        assertThatThrownBy(() -> svc.create(req("API", "tenant/create", "POST", "platform:x")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void create_rejects_unknown_action() {
-        assertThatThrownBy(() -> svc.create(req("API", "/x", "FETCH", "platform:x")))
+    @ParameterizedTest
+    @CsvSource({
+            "API, /tenant/create, POST, nope",
+            "Web, /x, GET, platform:x",
+            "API, tenant/create, POST, platform:x",
+            "API, /x, FETCH, platform:x",
+            "Page, /resources/workloads, POST, tenant:page:workload.list",
+            "Page, resources/workloads, view, tenant:page:workload.list",
+            "API, /resources/workloads, view, tenant:workload:list"
+    })
+    void rejectsInvalidPermissionsBeforeInsert(String domain, String path, String action, String code) {
+        assertThatThrownBy(() -> svc.create(req(domain, path, action, code)))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
         verify(mapper, never()).insert(any());
     }
@@ -193,29 +183,6 @@ class PermissionServiceTest {
         assertThat(created.getAction()).isEqualTo("VIEW"); // toRow 统一大写
         // 关键：Page 的 resource 是前端路由 path，绝不能变成 URL 授权规则
         assertThat(registry.rules()).noneMatch(rule -> "/resources/workloads".equals(rule.pattern()));
-    }
-
-    @Test
-    void create_page_domain_rejects_http_verb_action() {
-        // HTTP 动词在 Page 域是无意义的：页面可见性跟请求方法无关，混用会让目录里出现读不懂的行
-        assertThatThrownBy(() -> svc.create(req("Page", "/resources/workloads", "POST", "tenant:page:workload.list")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void create_page_domain_rejects_resource_without_leading_slash() {
-        assertThatThrownBy(() -> svc.create(req("Page", "resources/workloads", "view", "tenant:page:workload.list")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
-    }
-
-    @Test
-    void create_api_domain_still_rejects_view_action() {
-        // 反向守卫：放开 Page 的 view 不能顺手把 API 域也放开（表驱动授权会把 action 当 HTTP method 匹配）
-        assertThatThrownBy(() -> svc.create(req("API", "/resources/workloads", "view", "tenant:workload:list")))
-                .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
-        verify(mapper, never()).insert(any());
     }
 
     @Test

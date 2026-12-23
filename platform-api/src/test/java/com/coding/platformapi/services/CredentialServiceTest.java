@@ -20,6 +20,9 @@ import com.coding.platformapi.registry.RegistryDialectRegistry;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.RegistryHttpClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Field;
@@ -174,12 +177,13 @@ class CredentialServiceTest {
 
     // ---- 参数校验 ----
 
-    @Test
-    void createRejectsUnknownType() {
+    @ParameterizedTest
+    @CsvSource({"SFTP, h", "REGISTRY, harbor.example.com"})
+    void createRejectsUnsupportedCredentialTypes(String type, String endpoint) {
         CredentialCreateRequest req = new CredentialCreateRequest();
         req.setName("x");
-        req.setType("SFTP");
-        req.setEndpoint("h");
+        req.setType(type);
+        req.setEndpoint(endpoint);
         req.setAuthType("BASIC");
         req.setUsername("u");
         req.setSecret("s");
@@ -201,21 +205,6 @@ class CredentialServiceTest {
         req.setSecret("pw");
 
         assertThat(svc.create(req).getType()).isEqualTo("HARBOR");
-    }
-
-    @Test
-    void createRejectsTheRetiredRegistryType() {
-        // REGISTRY 在 S3.1 里被拆成具体的方言值（本批只落 HARBOR）。
-        // 旧库里若真有 REGISTRY 行，它会变成非法类型 —— 这是有意为之，不是漏了兼容。
-        CredentialCreateRequest req = new CredentialCreateRequest();
-        req.setName("x");
-        req.setType("REGISTRY");
-        req.setEndpoint("harbor.example.com");
-        req.setAuthType("BASIC");
-        req.setUsername("u");
-        req.setSecret("s");
-
-        assertThatThrownBy(() -> svc.create(req)).isInstanceOf(CloudPlatformException.class);
     }
 
     @Test
@@ -266,18 +255,16 @@ class CredentialServiceTest {
         assertThat(url.getValue()).isEqualTo("https://harbor.example.com/v2/");
     }
 
-    @Test
-    void dockerHubPrivateIsACredentialTypeAgain() {
-        // 2026-10-14：Docker Hub 改成内置档、从凭据类型里移除（只允许匿名）。
-        // **2026-10-15 用户撤销**：私有 Docker Hub 要能搜、能浏览、能推 —— 于是它回到凭据表。
-        // 匿名那一份仍是内置档（不走这里），所以这一档作为**凭据行**必须带认证。
+    @ParameterizedTest
+    @ValueSource(strings = {"docker.io", "registry-1.docker.io/"})
+    void storesPrivateDockerHubCredentialsWithCanonicalEndpoint(String endpoint) {
         when(mapper.selectByName(anyString())).thenReturn(null);
         when(mapper.insert(any())).thenReturn(1);
 
         CredentialCreateRequest req = new CredentialCreateRequest();
         req.setName("dockerhub-release");
         req.setType("DOCKERHUB");
-        req.setEndpoint("docker.io");
+        req.setEndpoint(endpoint);
         req.setAuthType("BASIC");
         req.setUsername("myuser");
         req.setSecret("pat-xyz");
@@ -303,27 +290,6 @@ class CredentialServiceTest {
         assertThatThrownBy(() -> svc.create(req))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("认证方式");
-    }
-
-    @Test
-    void aDockerHubsEndpointIsNormalisedToDockerIo() {
-        // 三个别名指向同一个 registry；统一存 docker.io（出站站点由方言写死，与 endpoint 无关）
-        when(mapper.selectByName(anyString())).thenReturn(null);
-        when(mapper.insert(any())).thenReturn(1);
-
-        CredentialCreateRequest req = new CredentialCreateRequest();
-        req.setName("hub-alias");
-        req.setType("DOCKERHUB");
-        req.setEndpoint("registry-1.docker.io/");
-        req.setAuthType("BASIC");
-        req.setUsername("myuser");
-        req.setSecret("pat-xyz");
-
-        svc.create(req);
-
-        ArgumentCaptor<PlatformCredential> cap = ArgumentCaptor.forClass(PlatformCredential.class);
-        verify(mapper).insert(cap.capture());
-        assertThat(cap.getValue().getEndpoint()).isEqualTo("docker.io");
     }
 
     @Test

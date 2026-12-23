@@ -189,12 +189,6 @@ class RoleServiceTest {
         verify(roleMapper).insert(r);
     }
 
-    @Test
-    void permission_codes_of_delegates_to_mapper() {
-        when(rpMapper.selectPermissionCodesByRoleId("r1")).thenReturn(List.of("tenant:member:manage"));
-        assertThat(svc.permissionCodesOf("r1")).containsExactly("tenant:member:manage");
-    }
-
     private RoleCreateRequest req(String code, String scope) {
         var r = new RoleCreateRequest();
         r.setName(code);

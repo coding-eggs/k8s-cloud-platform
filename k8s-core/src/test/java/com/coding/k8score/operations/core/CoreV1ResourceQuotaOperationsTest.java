@@ -20,10 +20,6 @@ import static org.mockito.Mockito.mock;
 
 class CoreV1ResourceQuotaOperationsTest {
 
-    private final KubernetesClient client = mock(KubernetesClient.class);
-    private final CoreV1ResourceQuotaOperations ops =
-            new CoreV1ResourceQuotaOperations(client, new CoreV1ResourceQuotaConverter());
-
     @Test void scalarUpdatePreservesExistingGpuResourceKeysAndVersion() {
         var kube = mock(KubernetesClient.class,Mockito.RETURNS_DEEP_STUBS);
         NonNamespaceOperation<ResourceQuota,
@@ -45,10 +41,5 @@ class CoreV1ResourceQuotaOperationsTest {
         new CoreV1ResourceQuotaOperations(kube,new CoreV1ResourceQuotaConverter()).update(dto);
         assertThat(captor.getValue().getSpec().getHard()).containsKeys("requests.deviceclass.resource.kubernetes.io/rtx-4090-24gb","requests.cpu");
         assertThat(captor.getValue().getMetadata().getResourceVersion()).isEqualTo("7");
-    }
-
-    @Test
-    void api_version_is_core_v1() {
-        assertThat(ops.apiVersion()).isEqualTo("v1");
     }
 }

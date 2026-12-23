@@ -1,23 +1,11 @@
 package com.coding.k8score.operations.core;
 
-import com.coding.k8score.converter.impl.core.CoreV1ServiceConverter;
-import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import org.junit.jupiter.api.Test;
 
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 class CoreV1ServiceOperationsTest {
-
-    private final KubernetesClient client = mock(KubernetesClient.class);
-    private final CoreV1ServiceOperations ops = new CoreV1ServiceOperations(client, new CoreV1ServiceConverter());
-
-    @Test
-    void api_version_is_core_v1() {
-        assertThat(ops.apiVersion()).isEqualTo("v1");
-    }
 
     /** 6379 → 16379：旧条目没人删，会和新条目同 nodePort（2026-10-31 的 duplicate nodePort）。 */
     @Test

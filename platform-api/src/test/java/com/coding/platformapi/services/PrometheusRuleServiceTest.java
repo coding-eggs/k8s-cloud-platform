@@ -55,6 +55,7 @@ class PrometheusRuleServiceTest {
         svc.create(sample("my-app"));
 
         PrometheusRuleDTO sent = captured();
+        assertThat(sent.getApiPath()).isEqualTo("/prometheusrules");
         assertThat(sent.getGroups().get(0).getRules().get(0).getLabels())
                 .containsEntry("namespace", "my-app");
     }
@@ -260,17 +261,20 @@ class PrometheusRuleServiceTest {
                 .containsEntry("team", "os");
     }
 
-    /** 读详情时把 labels.severity 摘回平台侧字段，编辑页的下拉才有值。 */
     @Test
-    void get_fills_the_severity_back_from_labels() {
-        PrometheusRuleDTO stored = sample("my-app");
-        stored.getGroups().get(0).getRules().get(0)
-                .setLabels(new java.util.LinkedHashMap<>(Map.of("severity", "warning")));
+    void getRestoresAlertFieldsFromLabelsAndAnnotations() {
+        var stored = sample("my-app");
+        var rule = stored.getGroups().getFirst().getRules().getFirst();
+        rule.setLabels(Map.of("severity", "warning"));
+        rule.setAnnotations(Map.of("summary", "实例挂了", "description", "详细说明",
+                "runbook_url", "https://runbooks/HighCPU"));
         when(k8s.get(any())).thenReturn(stored);
 
-        PrometheusRuleDTO out = svc.get("app-rules", "t1", "c1", "my-app");
-
-        assertThat(out.getGroups().get(0).getRules().get(0).getSeverity()).isEqualTo("warning");
+        var detail = svc.get("app-rules", "t1", "c1", "my-app").getGroups().getFirst().getRules().getFirst();
+        assertThat(detail.getSeverity()).isEqualTo("warning");
+        assertThat(detail.getSummary()).isEqualTo("实例挂了");
+        assertThat(detail.getDescription()).isEqualTo("详细说明");
+        assertThat(detail.getRunbookUrl()).isEqualTo("https://runbooks/HighCPU");
     }
 
     /** 摘要输入框是平台侧字段：保存时拼成 annotations.summary。 */
@@ -308,19 +312,6 @@ class PrometheusRuleServiceTest {
                 .containsEntry("platform_rule", "app-rules");
     }
 
-    /** 读详情时把 annotations.summary 摘回平台侧字段，编辑页的摘要输入框才有值。 */
-    @Test
-    void get_fills_the_summary_back_from_annotations() {
-        PrometheusRuleDTO stored = sample("my-app");
-        stored.getGroups().get(0).getRules().get(0)
-                .setAnnotations(new java.util.LinkedHashMap<>(Map.of("summary", "实例挂了")));
-        when(k8s.get(any())).thenReturn(stored);
-
-        PrometheusRuleDTO out = svc.get("app-rules", "t1", "c1", "my-app");
-
-        assertThat(out.getGroups().get(0).getRules().get(0).getSummary()).isEqualTo("实例挂了");
-    }
-
     /** 详情输入框同样是平台侧字段：保存时拼成 annotations.description。 */
     @Test
     void create_stamps_the_description_into_annotations() {
@@ -352,19 +343,6 @@ class PrometheusRuleServiceTest {
                 .containsEntry("platform_rule", "app-rules");
     }
 
-    /** 读详情时把 annotations.description 摘回平台侧字段。 */
-    @Test
-    void get_fills_the_description_back_from_annotations() {
-        PrometheusRuleDTO stored = sample("my-app");
-        stored.getGroups().get(0).getRules().get(0)
-                .setAnnotations(new java.util.LinkedHashMap<>(Map.of("description", "详细说明")));
-        when(k8s.get(any())).thenReturn(stored);
-
-        PrometheusRuleDTO out = svc.get("app-rules", "t1", "c1", "my-app");
-
-        assertThat(out.getGroups().get(0).getRules().get(0).getDescription()).isEqualTo("详细说明");
-    }
-
     /** 排障链接同样是平台侧字段：保存时拼成 annotations.runbook_url（惯例键，带下划线）。 */
     @Test
     void create_stamps_the_runbook_url_into_annotations() {
@@ -391,20 +369,6 @@ class PrometheusRuleServiceTest {
 
         assertThat(captured().getGroups().get(0).getRules().get(0).getAnnotations())
                 .doesNotContainKey("runbook_url");
-    }
-
-    /** 读详情时把 annotations.runbook_url 摘回平台侧字段。 */
-    @Test
-    void get_fills_the_runbook_url_back_from_annotations() {
-        PrometheusRuleDTO stored = sample("my-app");
-        stored.getGroups().get(0).getRules().get(0)
-                .setAnnotations(new java.util.LinkedHashMap<>(Map.of("runbook_url", "https://runbooks/HighCPU")));
-        when(k8s.get(any())).thenReturn(stored);
-
-        PrometheusRuleDTO out = svc.get("app-rules", "t1", "c1", "my-app");
-
-        assertThat(out.getGroups().get(0).getRules().get(0).getRunbookUrl())
-                .isEqualTo("https://runbooks/HighCPU");
     }
 
     // ---------- S2.2.4 通知方式 ----------

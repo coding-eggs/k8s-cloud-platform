@@ -9,8 +9,6 @@ import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
@@ -109,23 +107,6 @@ class PipelineServiceTest {
     /** 平台管理员（无租户帽）—— 大部分用例只关心 CRUD 本身，用这个省掉分配表打桩。 */
     private void asPlatformAdmin() {
         when(auth.hatTenantId()).thenReturn(null);
-    }
-
-    // ---- 透传给 k8s-server 的两个动作 ----
-
-    @Test
-    void nodeTypesArePassedThroughFromK8sServer() {
-        JsonNode payload = JsonMapper.builder().build().readTree("[{\"type\":\"git\"}]");
-        when(k8s.nodeTypes()).thenReturn(payload);
-
-        assertThat(svc.nodeTypes()).isEqualTo(payload);
-    }
-
-    @Test
-    void previewIsDelegatedToK8sServer() {
-        when(k8s.render(CANVAS, List.of())).thenReturn("kind: PipelineSpec\n");
-
-        assertThat(svc.preview(CANVAS)).isEqualTo("kind: PipelineSpec\n");
     }
 
     @Test

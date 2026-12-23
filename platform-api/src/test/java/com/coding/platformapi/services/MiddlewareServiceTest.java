@@ -590,6 +590,12 @@ class MiddlewareServiceTest {
         assertThat(c.getEndpoints().get(0).value())
                 .isEqualTo("mw-kafka-abcdefgh-kafka-bootstrap.demo.svc.cluster.local:9092");
         assertThat(c.getCredentials()).isEmpty();
+        var info = c.getInfo();
+        assertThat(info.getProtocol()).isEqualTo("kafka");
+        assertThat(info.getHost()).isEqualTo("mw-kafka-abcdefgh-kafka-bootstrap.demo.svc.cluster.local");
+        assertThat(info.getPort()).isEqualTo(9092);
+        assertThat(info.getSecretName()).isNull();
+        assertThat(info.getPasswordKey()).isNull();
     }
 
     @Test

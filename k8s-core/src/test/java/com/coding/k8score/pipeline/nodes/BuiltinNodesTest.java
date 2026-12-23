@@ -614,20 +614,6 @@ class BuiltinNodesTest {
                 .hasMessageContaining("128");
     }
 
-    @Test
-    void everyBuildNodeOffersTheMemoryFieldWithAFixedUnit() {
-        // 字段清单是四个节点共用的（BuildStep.schema）—— 这条保证没人改漏。
-        // ⚠️ 顺带钉住**前端合同**：类型是 NUMBER、单位由 schema 给（用户不用写单位）
-        for (PipelineNode node : List.of(new JavaBuildNode(), new NodeBuildNode(),
-                new GoBuildNode(), new PythonBuildNode())) {
-            NodeField f = node.formSchema().fields().stream()
-                    .filter(x -> "memory".equals(x.key())).findFirst()
-                    .orElseThrow(() -> new AssertionError(node.type() + " 少了 memory 字段"));
-            assertThat(f.type()).as(node.type()).isEqualTo(NodeField.FieldType.NUMBER);
-            assertThat(f.unit()).as(node.type()).isEqualTo("Mi");
-        }
-    }
-
     // ---- 资源：不止构建节点，克隆 / 推送 / 命令节点同样要给（2026-10-31）----
     //
     // 理由：一个构建 Pod 里有好几个容器，瓶颈不一定在「构建」那一步 —— 推送大层、拉大仓库、

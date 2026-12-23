@@ -139,15 +139,6 @@ class ComponentInstallServiceTest {
         return p;
     }
 
-    private static GpuOperatorPreflightDTO.NodeEvidence gpuNode(String name, String runtime, String discovery) {
-        var node = new GpuOperatorPreflightDTO.NodeEvidence();
-        node.setName(name);
-        node.setRuntime(runtime);
-        node.setOs("linux");
-        node.setDiscovery(discovery);
-        return node;
-    }
-
     @Test
     void longhornPlanIsSavedAndOnlyApprovedInputsCanReachTheAdapter() {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
@@ -1222,57 +1213,37 @@ class ComponentInstallServiceTest {
         verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
     }
 
-    @Test
-    void platformAlertingIsPushedAfterASuccessfulInstall() {
-        // 告警联动：安装成功后下发 Secret + AlertmanagerConfig；token 必须剥掉 Bearer 前缀
+    private ComponentInstallService alertingService() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
-        when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        var catalog = mock(ComponentRecipeCatalog.class);
+        var release = new com.coding.platformapi.components.ReleaseSpec(
+                "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of());
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1",
-                                Map.of(), Map.of())), List.of(), true));
-
-        ComponentInstallService svc = service(catalog);
+                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(release), List.of(), true));
+        var svc = service(catalog);
         org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
+        return svc;
+    }
 
-        svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "http://gateway:8090/api/alert/webhook"), "admin");
+    @ParameterizedTest
+    @ValueSource(strings = {"http://gateway:8090/api/alert/webhook", "https://gateway.example/api/alert/webhook"})
+    void successfulInstallAppendsClusterIdAndStripsBearerPrefix(String webhook) {
+        alertingService().apply(new ComponentApplyRequest(
+                "c1", "prometheus-operator", "INSTALL", null, Map.of(), webhook), "admin");
 
-        verify(client, timeout(5000)).applyPlatformAlerting(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("http://gateway:8090/api/alert/webhook?clusterId=c1"),
-                org.mockito.ArgumentMatchers.eq("sd"));
+        verify(client, timeout(5000)).applyPlatformAlerting("c1", "monitor", webhook + "?clusterId=c1", "sd");
         verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
     }
 
     @Test
     void aFailedPlatformAlertingMarksTheOperationFailedWithAClearMessage() {
-        // helm 成功但告警联动失败：不能报 SUCCESS 后静默丢掉 —— 告警收不到，页面却显示装好了
-        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
-        when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
-        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         doThrow(new RuntimeException("subjectaccessreviews forbidden"))
                 .when(client).applyPlatformAlerting(anyString(), anyString(), anyString(), anyString());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
-        when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1",
-                                Map.of(), Map.of())), List.of(), true));
 
-        ComponentInstallService svc = service(catalog);
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
-
-        svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
+        alertingService().apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
                 "http://gateway:8090/api/alert/webhook"), "admin");
 
         verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
@@ -1280,47 +1251,8 @@ class ComponentInstallServiceTest {
     }
 
     @Test
-    void theFormSuppliedWebhookUrlIsAppendedWithTheClusterId() {
-        // 用户在建表里填的地址优先；clusterId 仍由后端拼
-        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
-        when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
-        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
-        when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1",
-                                Map.of(), Map.of())), List.of(), true));
-
-        ComponentInstallService svc = service(catalog);
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
-
-        svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
-                "https://gateway.example/api/alert/webhook"), "admin");
-
-        verify(client, timeout(5000)).applyPlatformAlerting(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("https://gateway.example/api/alert/webhook?clusterId=c1"),
-                org.mockito.ArgumentMatchers.eq("sd"));
-    }
-
-    @Test
     void aMissingWebhookUrlIsRejectedBeforeInstalling() {
-        // 没有地址就别开始装 —— 装完再失败会让用户以为告警已生效
-        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
-        when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1",
-                                Map.of(), Map.of())), List.of(), true));
-
-        ComponentInstallService svc = service(catalog);
-
+        var svc = alertingService();
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest(
                 "c1", "prometheus-operator", "INSTALL", null, Map.of()), "admin"))
                 .hasMessageContaining("告警回调地址");
