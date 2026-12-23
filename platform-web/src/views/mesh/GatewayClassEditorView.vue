@@ -43,8 +43,7 @@ const form = reactive({
 })
 
 const mesh = useMeshStatus(clusterId)
-const blockedReason = computed(() => externalController(form.controllerName)
-  ? mesh.gatewayApiReason.value : mesh.routeReason.value)
+const access = computed(() => mesh.controllerAccess(externalController(form.controllerName)))
 
 const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
 
@@ -76,7 +75,7 @@ const CONTROLLER_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0
 
 const saving = ref(false)
 async function submit(): Promise<void> {
-  if (blockedReason.value) { ElMessage.warning(blockedReason.value); return }
+  if (access.value.reason) { ElMessage.warning(access.value.reason); return }
   if (saving.value || !clusterId.value) return
   const name = form.name.trim()
   const finalName = editing.value ?? name
@@ -132,7 +131,7 @@ watch(clusterId, () => { if (editing.value) void loadDetail() }, { immediate: tr
       </el-select>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="access.notice" :title="access.notice" type="warning" :closable="false" show-icon />
 
     <EmptyState v-if="detailState === 'error'" title="加载失败" description="该 GatewayClass 可能已被删除，或所选集群下不存在。">
       <el-button type="primary" @click="goBack">返回列表</el-button>
@@ -180,7 +179,7 @@ watch(clusterId, () => { if (editing.value) void loadDetail() }, { immediate: tr
         </template>
 
         <el-form-item>
-          <el-button type="primary" :loading="saving" :disabled="!!blockedReason" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="!!access.reason" @click="submit">{{ editing ? '保存' : '创建' }}</el-button>
           <el-button @click="goBack">取消</el-button>
         </el-form-item>
       </el-form>

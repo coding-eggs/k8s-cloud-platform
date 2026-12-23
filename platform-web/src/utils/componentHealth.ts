@@ -1,6 +1,13 @@
 import type { ComponentHealthIssue, ComponentWorkload, K8sComponentStatus } from '../types.ts'
 
 export type ComponentDimension = 'coreServices' | 'nodeCoverage'
+
+/** 与 ClusterComponentService.canServe 同步。安装依赖仍需另查具体功能的阻断原因。 */
+export function canServe(row: K8sComponentStatus): boolean {
+  return row.state === 'INSTALLED_HEALTHY' ||
+    (row.state === 'INSTALLED_UNHEALTHY' && (row.ready ?? 0) > 0 && (row.desired ?? 0) > 0)
+}
+
 type Level = 'ready' | 'warning' | 'unknown' | 'none'
 
 const labels = {

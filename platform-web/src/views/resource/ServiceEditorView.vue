@@ -3,18 +3,17 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { serviceApi, workloadApi, podApi, gatewayApi } from '@/api'
-import type { K8sGateway, K8sService, K8sServicePort, WaypointRef } from '@/types'
+import type { K8sService, K8sServicePort, WaypointRef } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
 import { useResourceContext } from '@/stores/context'
 import { nodePortError } from '@/utils/businessResources'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
+import { useServiceWaypoints } from '@/composables/useServiceWaypoints'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import {
   canHandleService,
-  isWaypointGateway,
   LABEL_USE_WAYPOINT,
-  toWaypointRef,
   USE_WAYPOINT_NONE,
   waypointOptionLabel,
 } from '@/utils/waypoint'
@@ -136,34 +135,14 @@ const ipLocked = computed(() => !!editing.value)
 const meshComponents = useClusterComponents(computed(() => state.clusterId ?? null))
 const meshAvailable = computed(() => meshComponents.available('ambient-mesh'))
 const meshReason = computed(() => meshComponents.unavailableReason('ambient-mesh'))
+const meshWarning = computed(() => meshComponents.warning('ambient-mesh'))
 /** 编辑态打开时的线上值：不可用时只允许保留它或关掉 */
 const originalWaypoint = ref('')
 
 /** 本命名空间的 waypoint 候选（租户域 /gateways；名字 + 类型） */
-const waypointOptions = ref<WaypointRef[]>([])
-const waypointLoaded = ref(false)
-async function loadWaypointOptions(): Promise<void> {
-  waypointOptions.value = []
-  waypointLoaded.value = false
-  const { tenantId, clusterId, namespace } = state
-  if (!tenantId || !clusterId || !namespace || !meshAvailable.value) return
-  if (!perm.has(apiCodes.gatewayList)) { waypointLoaded.value = true; return } // 不发注定 403 的请求
-  try {
-    waypointOptions.value = ((await gatewayApi.list({ tenantId, clusterId, namespace })) ?? [])
-      .filter((g: K8sGateway) => isWaypointGateway(g))
-      .map((g) => toWaypointRef(g))
-      .sort((a, b) => a.name.localeCompare(b.name))
-  } catch {
-    waypointOptions.value = [] // 未装 Gateway API（CRD 404）等：拦截器已提示，降级为空
-  } finally {
-    waypointLoaded.value = true
-  }
-}
-watch([() => state.clusterId, () => state.namespace, () => state.tenantId, meshAvailable],
-  () => { void loadWaypointOptions() }, { immediate: true })
-
-/** 服务流量方向：只有 service / all 型的 waypoint 有意义（官方："By default waypoints accept traffic for services."） */
-const waypointUsable = computed(() => waypointOptions.value.filter((r) => canHandleService(r.waypointFor)))
+const { waypointOptions, waypointUsable, waypointLoaded, waypointFailed } = useServiceWaypoints(
+  state, () => meshAvailable.value && perm.has(apiCodes.gatewayList), gatewayApi.list,
+)
 
 const useWaypoint = computed<string>({
   get: () => form.labels?.[LABEL_USE_WAYPOINT] ?? '',
@@ -181,7 +160,7 @@ const currentUnusableWaypoint = computed<WaypointRef | null>(() => {
   if (!cur || cur === USE_WAYPOINT_NONE) return null
   if (waypointUsable.value.some((r) => r.name === cur)) return null
   const known = waypointOptions.value.find((r) => r.name === cur)
-  return { name: cur, waypointFor: known?.waypointFor ?? '已不存在' }
+  return { name: cur, waypointFor: known?.waypointFor ?? (waypointLoaded.value ? '已不存在' : '未校验') }
 })
 
 const waypointMissing = computed(() =>
@@ -476,13 +455,15 @@ const contextDesc = computed(() => {
                   <!-- 当前值不可选时的回显项（disabled） -->
                   <el-option
                     v-if="currentUnusableWaypoint" :key="`current-${currentUnusableWaypoint.name}`"
-                    :label="`${waypointOptionLabel(currentUnusableWaypoint)}｜不处理服务流量，不会生效`"
+                    :label="waypointOptionLabel(currentUnusableWaypoint)"
                     :value="currentUnusableWaypoint.name" disabled
                   />
                 </el-select>
                 <FieldHelp tip="Service 标签 istio.io/use-waypoint：本服务的七层流量走哪个 waypoint。优先级是 Pod > Service > Namespace —— 设了就压过命名空间级的设置。⚠️ 两条静默失败：①waypoint 不存在 → ztunnel 直接放行；②类型不匹配 → 这里只影响「目标是服务」的流量，waypoint 的 istio.io/waypoint-for 必须是 service 或 all。该标签由本字段独占管理，故不在上方通用「标签」区显示。" />
-                <div v-if="!meshAvailable" class="form-tip warn">ambient 网格不可用（{{ meshReason }}）：只能清除标签或设为 none。</div>
+                <div v-if="meshWarning" class="form-tip warn">{{ meshWarning }}</div>
+                <div v-if="!meshAvailable" class="form-tip warn">{{ meshReason }}，仅可清除标签或设为 none。</div>
                 <div v-else-if="!perm.has(apiCodes.gatewayList)" class="form-tip">无 Gateway 列表读权限，候选取不到（已有值仍可回显提交）。</div>
+                <div v-else-if="waypointFailed" class="form-tip warn">无法读取 waypoint 候选，已有配置仍可保留。</div>
                 <div v-else-if="!waypointLoaded" class="form-tip">正在加载本命名空间的 waypoint 候选…</div>
                 <div v-else-if="!waypointOptions.length" class="form-tip">本命名空间还没有 waypoint Gateway——要在「Gateway」页用「创建 Waypoint」建一个。</div>
                 <div v-else-if="!waypointUsable.length" class="form-tip warn">本命名空间的 waypoint 都不处理服务流量（waypoint-for 是 workload / none）——要服务流量的 L7，需把目标 waypoint 的类型改成 service 或 all。</div>

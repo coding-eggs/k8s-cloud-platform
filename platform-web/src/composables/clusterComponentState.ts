@@ -95,6 +95,11 @@ export function createClusterComponentState(
     return !loading.value && !refreshing.value && flags.value[code]?.available === true
   }
   function reasonOf(code: string): string { return flags.value[code]?.reason ?? '' }
+  /** 降级提示仅供展示，不能用作禁用或中断提交的条件。 */
+  function warning(code: string): string {
+    return available(code) ? flags.value[code]?.warning?.trim() || '' : ''
+  }
+  function notice(code: string): string { return unavailableReason(code) || warning(code) }
   function missingOf(code: string): string[] { return flags.value[code]?.missing ?? [] }
   /**
    * 功能不可用时给用户看的原因（可用时为空串）。2026-11-07 口径：**未探测 = 不可用**，
@@ -123,7 +128,7 @@ export function createClusterComponentState(
 
   return {
     flags, statuses, loading, statusesLoading, probed,
-    available, reasonOf, missingOf, statusOf, unavailableReason,
+    available, reasonOf, missingOf, statusOf, unavailableReason, warning, notice,
     /** 是否有权读旗标（ANY-of） */
     canRead: computed(canRead),
     /** 全量投影与「重新探测」需要 platform:cluster:manage */

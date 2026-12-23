@@ -78,6 +78,8 @@ class MiddlewareServiceTest {
         when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
                 new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of())));
         when(clusterService.options()).thenReturn(List.of());
+        when(imageRegistry.platformGate(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(com.coding.platformapi.registry.HarborInstallLocator.Gate.CLEAR);
         when(imageRegistry.resolve(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(com.coding.platformapi.images.ImageRegistry.OFFICIAL);
     }
@@ -148,6 +150,8 @@ class MiddlewareServiceTest {
     @Test
     void milvusReportsStorageIssuesBeforeItCreatesBuckets() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
+        when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
+                new com.coding.platformapi.models.ComponentFlagDTO(false, "SeaweedFS 未就绪", List.of("SeaweedFS"))));
         when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未就绪");
         var broken = new StorageClassProvisionerDTO();
         broken.setName("default");
@@ -170,6 +174,19 @@ class MiddlewareServiceTest {
         assertThatThrownBy(() -> service.create(createRequest(), "admin", null))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("Operator");
+    }
+
+    @Test
+    void partialOperatorRemainsAvailableForCreationButNotMarkedReadyInCatalog() {
+        var redis = status("redis", true, false);
+        redis.setAvailable(true);
+        redis.setMessage("Operator 部分就绪（1/2），仍可创建实例。");
+        when(client.operatorStatus(any())).thenReturn(List.of(redis));
+        when(instances.selectByCluster("c1", null)).thenReturn(List.of());
+        when(client.create(anyString(), any())).thenReturn(true);
+        assertThat(service.catalog("c1", null)).anyMatch(i -> i.getCode().equals("redis")
+                && i.isOperatorAvailable() && !i.isOperatorReady() && redis.getMessage().equals(i.getOperatorMessage()));
+        assertThat(service.create(createRequest(), "admin", "t1")).isEqualTo(1L);
     }
 
     @Test
@@ -1032,11 +1049,25 @@ class MiddlewareServiceTest {
     @Test
     void formOptionsReportsObjectStorageAvailability() {
         when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
-        when(components.seaweedUnavailableReason("c1")).thenReturn(null);
+        when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "SeaweedFS 部分就绪")));
+        var sc = new StorageClassProvisionerDTO();
+        sc.setName("nfs");
+        sc.setIsDefault(true);
+        sc.setWarning("NFS CSI 部分就绪");
+        sc.setSnapshotWarning("快照控制器部分就绪");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(sc));
+        when(imageRegistry.platformGate("c1")).thenReturn(
+                new com.coding.platformapi.registry.HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+        var options = service.formOptions("c1", null);
+        assertThat(options.isObjectStorageAvailable()).isTrue();
+        assertThat(options.getObjectStorageIssue()).isNull();
+        assertThat(options.getObjectStorageWarning()).isEqualTo("SeaweedFS 部分就绪");
+        assertThat(options.getPlatformImageWarning()).isEqualTo("Harbor 部分就绪");
+        assertThat(options.getStorageClassIssues()).isEmpty();
+        assertThat(options.getStorageClassWarnings()).containsEntry("", "NFS CSI 部分就绪").containsEntry("nfs", "NFS CSI 部分就绪");
 
-        assertThat(service.formOptions("c1", null).isObjectStorageAvailable()).isTrue();
-
-        when(components.seaweedUnavailableReason("c1")).thenThrow(new RuntimeException("boom"));
+        when(components.flags("c1")).thenThrow(new RuntimeException("boom"));
         assertThat(service.formOptions("c1", null).isObjectStorageAvailable()).isFalse();
     }
 

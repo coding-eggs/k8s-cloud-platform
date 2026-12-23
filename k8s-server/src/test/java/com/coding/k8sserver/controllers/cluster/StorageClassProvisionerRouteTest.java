@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,18 +51,29 @@ class StorageClassProvisionerRouteTest {
     }
 
     @Test
-    void the_narrow_projection_is_reachable_and_returns_only_name_and_provisioner() throws Exception {
+    void the_narrow_projection_is_reachable_and_keeps_storage_parameters_private() throws Exception {
         StorageClassDTO sc = new StorageClassDTO();
         sc.setName("local-path");
         sc.setProvisioner("rancher.io/local-path");
-        when(ops.list(any(), any())).thenReturn(List.of(sc));
+        StorageClassDTO nfs = new StorageClassDTO();
+        nfs.setName("nfs");
+        nfs.setProvisioner("nfs.csi.k8s.io");
+        nfs.setWarning("卷供应控制器部分就绪");
+        nfs.setSnapshotWarning("快照控制器部分就绪");
+        nfs.setParameters(Map.of("server", "nfs.internal"));
+        when(ops.list(any(), any())).thenReturn(List.of(sc, nfs));
 
         mvc().perform(post("/storageclasses/provisioners")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"clusterId\":\"c1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].name").value("local-path"))
-                .andExpect(jsonPath("$.data[0].provisioner").value("rancher.io/local-path"));
+                .andExpect(jsonPath("$.data[0].provisioner").value("rancher.io/local-path"))
+                .andExpect(jsonPath("$.data[1].warning").value("卷供应控制器部分就绪"))
+                .andExpect(jsonPath("$.data[1].snapshotWarning").value("快照控制器部分就绪"))
+                .andExpect(jsonPath("$.data[1].unavailableReason").doesNotExist())
+                .andExpect(jsonPath("$.data[1].snapshotUnavailableReason").doesNotExist())
+                .andExpect(jsonPath("$.data[1].parameters").doesNotExist());
     }
 
     @Test

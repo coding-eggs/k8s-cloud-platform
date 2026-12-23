@@ -172,15 +172,15 @@ public class RegistryService {
                 .filter(p -> key.equalsIgnoreCase(HarborInstallLocator.hostOf(p.getHost())))
                 .count();
         // connectionCount：没有凭据行的不计（内置档恒 0）
-        String issue = inst != null ? harborInstalls.unavailableReason(inst.clusterId())
-                : managed ? "找不到平台 Harbor 安装记录，请检查管理集群的组件状态" : null;
-        String message = issue != null ? issue : sources.stream()
+        var gate = inst != null ? harborInstalls.gate(inst.clusterId())
+                : managed ? HarborInstallLocator.Gate.MISSING : HarborInstallLocator.Gate.CLEAR;
+        String message = gate.issue() != null ? gate.issue() : sources.stream()
                 .map(Source::verifyError).filter(Objects::nonNull).findFirst().orElse(null);
         return new RegistryWarehouseView(key, host, kind, origin, displayName,
                 inst == null ? null : inst.clusterId(),
                 inst == null ? null : inst.exposeMode(),
                 sources.size(), projectCount,
-                message == null ? "OK" : "ERROR", message, issue);
+                message == null ? "OK" : "ERROR", message, gate.issue(), gate.warning());
     }
 
     /**

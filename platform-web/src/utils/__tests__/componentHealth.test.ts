@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { componentDimension, componentSummary, healthSummary, replicaStatus } from '../componentHealth.ts'
+import { canServe, componentDimension, componentSummary, healthSummary, replicaStatus } from '../componentHealth.ts'
 import type { K8sComponentStatus } from '../../types.ts'
 
 const calico: K8sComponentStatus = {
   code: 'calico', name: 'Calico', features: ['network'], state: 'INSTALLED_UNHEALTHY',
   ready: 3, desired: 4, healthIssues: [{ category: 'OFFLINE', message: '节点 gpu-node1 离线，1 个副本未就绪' }],
 }
+
+test('组件安装依赖允许部分可用，缩到零、探测未知和未安装都阻断', () => {
+  assert.equal(canServe(calico), true)
+  assert.equal(canServe({ ...calico, ready: 0 }), false)
+  assert.equal(canServe({ ...calico, desired: 0 }), false)
+  assert.equal(canServe({ ...calico, desired: null }), false)
+  assert.equal(canServe({ ...calico, state: 'UNKNOWN' }), false)
+  assert.equal(canServe({ ...calico, state: 'NOT_INSTALLED' }), false)
+})
 
 test('部分就绪时保留节点原因，全部未就绪时不宣称部分可用', () => {
   assert.equal(replicaStatus(calico), '部分可用')

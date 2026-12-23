@@ -7,7 +7,7 @@ import java.util.List;
  * <p>⚠️ **有意不含版本与命名空间** —— 租户不需要知道 istiod 装在哪个命名空间，
  * 而"能少给就少给"是这条边界的默认立场（spec §5.2）。
  *
- * @param available 该功能依赖的组件**全部**处于 INSTALLED_HEALTHY
+ * @param available 必要的服务仍有就绪副本，且该功能的其他前置条件满足
  * @param reason    人读的一句话（缺什么 / 探测不到），展示用
  * @param missing   缺的组件**展示名**列表（前端可据此高亮）
  * @param warning   仍可使用时的降级提示，不能当成禁用原因

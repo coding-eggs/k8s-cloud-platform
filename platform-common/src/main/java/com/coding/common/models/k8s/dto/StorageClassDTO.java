@@ -17,7 +17,13 @@ public class StorageClassDTO extends BaseResources {
 
     private String unavailableReason;
 
+    /** 卷供应控制器仍可提供服务时的降级提示。 */
+    private String warning;
+
     private String snapshotUnavailableReason;
+
+    /** 快照辅助控制器降级提示，仅在使用快照时显示。 */
+    private String snapshotWarning;
 
     /** 回收策略：Retain / Delete */
     private String reclaimPolicy;

@@ -1,3 +1,5 @@
+import type { MiddlewareCatalogItem } from '@/types'
+
 /**
  * 中间件商店：固定清单的创建表单字段。
  *
@@ -8,6 +10,18 @@
  * </ul>
  * 命名空间、StorageClass、版本由页面用后端下发的可选项渲染，不在这里声明。
  */
+
+/** 使用业务可用标志；旧版后端只提供安装就绪标志。Nacos 不依赖 Operator。 */
+export function middlewareAvailable(item: MiddlewareCatalogItem): boolean {
+  return item.chartBacked || (item.operatorAvailable ?? item.operatorReady)
+}
+
+export function operatorNotice(item: MiddlewareCatalogItem): string {
+  if (item.chartBacked || item.operatorReady) return ''
+  if (item.operatorMessage) return item.operatorMessage
+  if (middlewareAvailable(item)) return 'Operator 部分就绪，仍可创建实例。'
+  return item.operatorInstalled ? 'Operator 未就绪，请检查运行状态。' : '需要管理员先安装 ' + item.name + ' Operator'
+}
 
 /** Redis、Nacos 可不持久化；其他中间件即使表单没有容量字段也会使用卷。 */
 export function middlewareStorageIssue(

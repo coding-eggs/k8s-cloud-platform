@@ -630,9 +630,10 @@ class CredentialServiceTest {
                 storedWithPipelineFlag("c1", "git-a", "GIT", "https://a.example.com", true)));
         CredentialService.ConnectionView v = svc.pipelineUsableConnections("GIT").get(0);
         assertThat(v.getClass().getDeclaredFields()).extracting(java.lang.reflect.Field::getName)
-                .containsExactlyInAnyOrder("id", "name", "endpoint", "project", "componentIssue");
+                .containsExactlyInAnyOrder("id", "name", "endpoint", "project", "componentIssue", "componentWarning");
         assertThat(v.project()).isNull();
         assertThat(v.componentIssue()).isNull();
+        assertThat(v.componentWarning()).isNull();
     }
 
     @Test
@@ -644,13 +645,37 @@ class CredentialServiceTest {
         var hidden = registryCredential("d", "other", "HARBOR", "d");
         hidden.setEndpoint("private.example.com");
         when(mapper.selectAll()).thenReturn(List.of(first, second, manual, hidden));
-        when(harborInstalls.endpointIssue("harbor.example.com", true)).thenReturn("Harbor 未安装", (String) null);
-        assertThat(svc.pipelineUsableRegistryConnections("tenant-1")).extracting(CredentialService.ConnectionView::componentIssue)
+        when(harborInstalls.endpointGate("harbor.example.com", true)).thenReturn(
+                new HarborInstallLocator.Gate("Harbor 未安装", "过时提示"),
+                new HarborInstallLocator.Gate(null, "Harbor 部分就绪"),
+                HarborInstallLocator.Gate.CLEAR);
+        var blocked = svc.pipelineUsableRegistryConnections("tenant-1");
+        assertThat(blocked).extracting(CredentialService.ConnectionView::componentIssue)
                 .containsExactly("Harbor 未安装", "Harbor 未安装", null);
-        assertThat(svc.pipelineUsableRegistryConnections("tenant-1")).allMatch(c -> c.componentIssue() == null);
-        verify(harborInstalls, times(2)).endpointIssue("harbor.example.com", true);
-        verify(harborInstalls, never()).endpointIssue(second.getEndpoint(), true);
-        verify(harborInstalls, never()).endpointIssue(hidden.getEndpoint(), true);
+        assertThat(blocked).allMatch(c -> c.componentWarning() == null);
+        var degraded = svc.pipelineUsableRegistryConnections("tenant-1");
+        assertThat(degraded).allMatch(c -> c.componentIssue() == null);
+        assertThat(degraded).extracting(CredentialService.ConnectionView::componentWarning)
+                .containsExactly("Harbor 部分就绪", "Harbor 部分就绪", null);
+        assertThat(svc.pipelineUsableRegistryConnections("tenant-1"))
+                .allMatch(c -> c.componentIssue() == null && c.componentWarning() == null);
+        verify(harborInstalls, times(3)).endpointGate("harbor.example.com", true);
+        verify(harborInstalls, never()).endpointGate(second.getEndpoint(), true);
+        verify(harborInstalls, never()).endpointGate(hidden.getEndpoint(), true);
+    }
+
+    @Test
+    void failedManagedRegistryLookupKeepsManualConnectionsAvailable() {
+        when(mapper.selectAll()).thenReturn(List.of(
+                registryCredential("a", "tenant-1", "HARBOR", "a"),
+                registryCredential("b", "tenant-1", "HARBOR", "b"),
+                registryCredential("c", "tenant-1", "MANUAL", "c")));
+        when(harborInstalls.endpointGate("harbor.example.com", true)).thenThrow(new IllegalStateException("offline"));
+        var options = svc.pipelineUsableRegistryConnections("tenant-1");
+        assertThat(options).extracting(CredentialService.ConnectionView::componentIssue)
+                .containsExactly("无法确认平台 Harbor 状态，请重新探测", "无法确认平台 Harbor 状态，请重新探测", null);
+        assertThat(options).allMatch(c -> c.componentWarning() == null);
+        verify(harborInstalls).endpointGate("harbor.example.com", true);
     }
 
     @Test
@@ -723,6 +748,7 @@ class CredentialServiceTest {
         PlatformCredential manual = registryCredential("c3", null, "MANUAL", "dockerhub");
         PlatformCredential platformHarbor = registryCredential("c4", null, "HARBOR", "Harbor platform@c1");
         when(mapper.selectAll()).thenReturn(List.of(mine, other, manual, platformHarbor));
+        when(harborInstalls.endpointGate("harbor.example.com", true)).thenReturn(HarborInstallLocator.Gate.CLEAR);
 
         assertThat(svc.pipelineUsableRegistryConnections("tenant-1"))
                 .extracting(CredentialService.ConnectionView::name)

@@ -212,7 +212,7 @@ const contextDesc = computed(() => {
               :disabled="!clusterReady || (!row.isDefault && !!row.unavailableReason) || (settingDefault !== '' && settingDefault !== row.name)"
               @click="onToggleDefault(row)"
             >{{ row.isDefault === true ? '取消默认' : '设为默认' }}</el-button>
-            <div v-if="row.unavailableReason" class="warn">{{ row.unavailableReason }}</div>
+            <div v-if="row.unavailableReason || row.warning" class="warn">{{ row.unavailableReason || row.warning }}</div>
           </template>
         </el-table-column>
       </el-table>

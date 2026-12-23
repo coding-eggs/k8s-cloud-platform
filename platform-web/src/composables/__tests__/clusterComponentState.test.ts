@@ -25,6 +25,27 @@ function mount() {
   return { id, allowed, state, requests, refresh, scope }
 }
 
+test('降级保留操作，硬阻断和重新探测优先于旧警告', async t => {
+  const { state, requests, scope, id } = mount()
+  t.after(() => scope.stop())
+  const warning = 'Tekton 部分就绪（1/2）'
+  const partial = { ci: { ...healthy.ci, warning } }
+  requests[0]!.resolve(partial)
+  await flush()
+  assert.equal(state.available('ci'), true)
+  assert.equal(state.unavailableReason('ci'), '')
+  assert.equal(state.notice('ci'), warning)
+  id.value = 'B'
+  assert.equal(state.warning('ci'), '')
+  assert.match(state.notice('ci'), /正在检查/)
+  const blocked = { ci: { ...absent.ci, warning } }
+  requests[1]!.resolve(blocked)
+  await flush()
+  assert.equal(state.available('ci'), false)
+  assert.equal(state.warning('ci'), '')
+  assert.equal(state.notice('ci'), absent.ci.reason)
+})
+
 test('切换 A → B → A 后，早期成功响应不能覆盖最新禁用原因', async t => {
   const { id, state, requests, scope } = mount()
   t.after(() => scope.stop())

@@ -35,9 +35,11 @@ const props = defineProps<{
   otelAvailable?: boolean
   /** 上面为 false 时的原因（来自组件旗标，如「缺 OTel 采集栈」） */
   otelUnavailableReason?: string
+  otelWarning?: string
   /** 集群的 OTel 采集栈是否开了「应用日志」；false 时日志开关不能打开（gateway 没有 logs 管道） */
   logsAvailable?: boolean
   logsUnavailableReason?: string
+  logsWarning?: string
   /** 主容器当前的 OTEL_TRACES_SAMPLER_ARG（如 "0.1"）；有值说明设过工作负载级采样率 */
   samplerArg?: string
 }>()
@@ -164,6 +166,8 @@ async function submit(): Promise<void> {
     <el-alert v-if="stackUnavailable" type="warning" :closable="false" show-icon class="wl-otel-alert"
               :title="'集群未启用工作负载可观测：' + stackReason"
               description="追踪 / 日志都靠采集栈消费，现在不能开启；已开启的仍可关闭。请先在集群组件页安装 otel-operator 并等它就绪。" />
+    <el-alert v-else-if="otelWarning" class="wl-otel-alert" type="warning" :closable="false" show-icon
+              :title="otelWarning" />
     <div class="wl-otel-tip">
       开启后平台给 Pod 注入 OpenTelemetry agent，只影响新建的 Pod（会触发滚动更新）。
       两个开关都关闭时，保存会移除平台写入的注入注解与文件日志卷。
@@ -195,6 +199,9 @@ async function submit(): Promise<void> {
         <div v-if="logsUnavailable && !stackUnavailable" class="wl-otel-hint wl-otel-block">
           {{ logsUnavailableReason || '集群的 OTel 采集栈未开启「应用日志」' }}。
           暂时无法开启或切换日志采集方式。
+        </div>
+        <div v-else-if="!logsUnavailable && logsWarning && logsWarning !== otelWarning" class="wl-otel-hint wl-otel-block">
+          {{ logsWarning }}
         </div>
       </el-form-item>
       <el-form-item v-if="logs" label="采集方式">

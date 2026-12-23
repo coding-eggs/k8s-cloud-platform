@@ -10,7 +10,7 @@ import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import type { K8sPvc, K8sPersistentVolume, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 import { useResourceContext } from '@/stores/context'
-import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
+import { storageProblem, storageWarning, useResourceOptions } from '@/composables/useResourceOptions'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -18,7 +18,7 @@ import { fmtDate } from '@/utils/format'
 import { formatBytes } from '@/utils/quantity'
 import YamlBlock from '@/components/YamlBlock.vue'
 import VolumeSnapshotCreateDialog from '@/components/storage/VolumeSnapshotCreateDialog.vue'
-import { snapshotProblem, snapshotGate, restoreProblem } from '@/utils/volumeSnapshot'
+import { snapshotProblem, snapshotGate, snapshotStorageWarning, restoreProblem } from '@/utils/volumeSnapshot'
 
 /** 容量展示：基础单位字节 → 人性化（16Gi…）；null → — */
 function fmtStorage(v?: number | null): string {
@@ -169,6 +169,7 @@ const probingSnapshots = ref(false)
 const canSnapshot = computed(() => perm.has(apiCodes.volumeSnapshotCreate))
 const snapshotIssue = computed(() => probingSnapshots.value ? '正在检查快照组件状态…' :
   !perm.has(apiCodes.volumeSnapshotRead) ? '当前身份无权读取快照组件状态' : snapshotGate(snapshotCapability.value))
+const snapshotNotice = computed(() => snapshotIssue.value || snapshotCapability.value?.warning || '')
 
 async function loadSnapshotCapability(request: number): Promise<void> {
   if (!perm.has(apiCodes.volumeSnapshotRead)) return
@@ -230,10 +231,16 @@ function resolveApiGroup(kind: string): string {
 
 /** dsKind=VolumeSnapshot 时的候选：当前命名空间里已可用的快照 */
 const readySnapshots = ref<K8sVolumeSnapshot[]>([])
+const usesSnapshot = computed(() => form.dataSourceEnabled && (form.dsKind === 'VolumeSnapshot' ||
+  (form.dsKind === '__custom__' && form.dsKindCustom.trim() === 'VolumeSnapshot' && form.dsApiGroup.trim() === 'snapshot.storage.k8s.io')))
+const createWarning = computed(() => {
+  const target = form.storageClassName?.trim() || options.storageDefault
+  const warning = usesSnapshot.value && snapshotStorageWarning(snapshotCapability.value, target)
+  return warning || storageWarning(options, form.storageClassName)
+})
 const createIssue = computed(() => {
   const issue = storageProblem(options, form.storageClassName)
-  if (issue || !form.dataSourceEnabled || (form.dsKind === '__custom__' ? form.dsKindCustom.trim() : form.dsKind) !== 'VolumeSnapshot') return issue
-  if (form.dsKind === '__custom__' && form.dsApiGroup.trim() !== 'snapshot.storage.k8s.io') return ''
+  if (issue || !usesSnapshot.value) return issue
   if (snapshotIssue.value) return snapshotIssue.value
   const target = form.storageClassName?.trim() || options.storageDefault
   const sc = snapshotCapability.value?.storageClasses.find(s => s.name === target)
@@ -460,7 +467,7 @@ usePaletteAction({
       <el-button v-if="canCreate" type="primary" :disabled="!ready" @click="openCreate">创建 PVC</el-button>
     </PageHeader>
 
-    <el-alert v-if="ready && canSnapshot && snapshotIssue" :title="snapshotIssue" type="warning" :closable="false" />
+    <el-alert v-if="ready && canSnapshot && snapshotNotice" :title="snapshotNotice" type="warning" :closable="false" />
     <EmptyState
       v-if="ready && list.length === 0 && !loading"
       title="该命名空间下暂无 PVC"
@@ -500,7 +507,9 @@ usePaletteAction({
         <el-table-column label="可扩容" width="130">
           <template #default="{ row }">
             <span v-if="row.expansion === 'csi' && storageProblem(options, row.storageClassName)" class="warn">{{ storageProblem(options, row.storageClassName) }}</span>
-            <span v-else-if="row.expansion === 'csi'" class="ok">可以</span>
+            <span v-else-if="row.expansion === 'csi'" class="ok">可以
+              <span v-if="storageWarning(options, row.storageClassName)" class="warn">{{ storageWarning(options, row.storageClassName) }}</span>
+            </span>
             <span
               v-else-if="row.expansion === 'unbacked'"
               class="warn"
@@ -536,7 +545,7 @@ usePaletteAction({
                   </el-dropdown-item>
                   <!-- 存储类不支持时显示但禁用：现有 nfs-subdir 上的 PVC 就是这样，用户要知道得先迁移 -->
                   <el-dropdown-item v-if="canSnapshot" command="snapshot" :disabled="!!snapshotBlock(row)">
-                    <span :title="snapshotBlock(row)">创建快照</span>
+                    <span :title="snapshotBlock(row) || snapshotStorageWarning(snapshotCapability, row.storageClassName)">创建快照</span>
                   </el-dropdown-item>
                   <el-dropdown-item command="delete" divided :disabled="isManaged(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
@@ -571,7 +580,7 @@ usePaletteAction({
             placeholder="留空 = 集群默认 StorageClass" style="width: 100%"
           >
             <el-option v-for="n in options.storageClasses" :key="n" :label="n" :value="n"
-              :disabled="!!options.storageErrors[n]">{{ n }} {{ options.storageErrors[n] }}</el-option>
+              :disabled="!!options.storageErrors[n]">{{ n }} {{ options.storageErrors[n] || options.storageWarnings[n] }}</el-option>
           </el-select>
         </el-form-item>
         <el-form-item label="数据来源">
@@ -583,7 +592,7 @@ usePaletteAction({
             <el-select v-model="form.dsKind" style="width: 100%">
               <el-option label="PersistentVolumeClaim（已有 PVC）" value="PersistentVolumeClaim" />
               <el-option label="VolumeSnapshot（卷快照）" value="VolumeSnapshot" :disabled="!!snapshotIssue">
-                VolumeSnapshot（卷快照） {{ snapshotIssue }}
+                VolumeSnapshot（卷快照） {{ snapshotNotice }}
               </el-option>
               <el-option label="自定义…" value="__custom__" />
             </el-select>
@@ -616,6 +625,7 @@ usePaletteAction({
       </el-form>
       <template #footer>
         <span v-if="createIssue" class="warn">{{ createIssue }}</span>
+        <span v-else-if="createWarning" role="status" class="warn">{{ createWarning }}</span>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :disabled="!!createIssue" :loading="saving" @click="submit">确定</el-button>
       </template>
@@ -685,6 +695,8 @@ usePaletteAction({
     <!-- 调整容量（扩容）。⚠️ K8s **只支持往大改**，没有缩容这条路 —— 对话框里就这么说，
          而不是让用户填完了再被后端拒一次 -->
     <el-dialog v-model="resizeVisible" title="调整容量" width="520px">
+      <el-alert v-if="storageWarning(options, resizeRow?.storageClassName)" type="warning" :closable="false"
+                :title="storageWarning(options, resizeRow?.storageClassName)" />
       <el-form label-width="100px">
         <el-form-item label="PVC">
           <code>{{ resizeRow?.name }}</code>

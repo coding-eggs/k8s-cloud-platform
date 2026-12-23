@@ -61,8 +61,8 @@ const fields = computed(() => {
 })
 const isShell = computed(() => props.node.type === 'shell')
 const isGit = computed(() => props.node.type === 'git')
-const registryIssue = computed(() =>
-  props.registryConnections.find(c => c.id === valueOf('registryConnectionId'))?.componentIssue)
+const registry = computed(() =>
+  props.registryConnections.find(c => c.id === valueOf('registryConnectionId').trim()))
 /** 面板标题：起了名就是名，没起就还是 id（总是有东西可看） */
 const displayName = computed(() => (props.node.name ?? '').trim() || props.node.id)
 
@@ -211,8 +211,8 @@ function setWhen(v: string) {
         >
           <el-option v-for="c in registryConnections" :key="c.id"
                      :label="c.project ? `${c.name}（项目 ${c.project}）` : c.name" :value="c.id" :disabled="!!c.componentIssue">
-            <span :title="c.componentIssue || undefined">{{ c.name }}{{ c.project ? '（项目 ' + c.project + '）' : '' }}
-              {{ c.componentIssue ? ' · ' + c.componentIssue : '' }}</span>
+            <span :title="c.componentIssue || c.componentWarning || undefined">{{ c.name }}{{ c.project ? '（项目 ' + c.project + '）' : '' }}
+              <template v-if="c.componentIssue || c.componentWarning"> · {{ c.componentIssue || c.componentWarning }}</template></span>
           </el-option>
         </el-select>
 
@@ -281,8 +281,11 @@ function setWhen(v: string) {
           @update:model-value="(v: string) => setValue(f.key, v)"
         />
 
-        <div v-if="f.key === 'registryConnectionId' && registryIssue" class="props-help" role="status">
-          {{ registryIssue }}。可保留配置，运行前请更换连接或屏蔽此节点。
+        <div v-if="f.key === 'registryConnectionId' && registry?.componentIssue" class="props-help" role="status">
+          {{ registry.componentIssue }}。可保留配置，运行前请更换连接或屏蔽此节点。
+        </div>
+        <div v-else-if="f.key === 'registryConnectionId' && registry?.componentWarning" class="props-help" role="status">
+          {{ registry.componentWarning }}
         </div>
         <div v-if="f.help" class="props-help">{{ f.help }}</div>
       </div>

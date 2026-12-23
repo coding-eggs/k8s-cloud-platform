@@ -88,6 +88,12 @@ test('callback ownership and rule group never assign Webhook ownership', () => {
   assert.equal(extensionOperators({ ...hook, rules: [{ ...rule, apiGroups: ['*'] }] }, [operator]).length, 0)
 })
 
+test('已安装的 Operator 部分就绪显示降级可用', () => {
+  const partial = { ...operator, operatorInstalled: true, operatorAvailable: true, operatorResources: undefined }
+  assert.equal(operatorStatus(partial), '降级可用')
+  assert.equal(operatorStatus({ ...partial, operatorReady: true }), '就绪')
+})
+
 test('unknown status and an unhealthy existing release are not evidence of removal', () => {
   for (const releaseState of ['UNKNOWN', 'PRESENT']) {
     const op = { ...operator, operatorInstalled: releaseState === 'PRESENT',

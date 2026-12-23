@@ -76,7 +76,7 @@ export function extensionOperators(row: Extension, catalog: MiddlewareCatalogIte
 
 export function operatorStatus(item: MiddlewareCatalogItem) {
   if (item.operatorResources?.releaseState === 'UNKNOWN') return '发布状态未知'
-  return item.operatorReady ? '就绪' : item.operatorInstalled ? '异常' : '未安装'
+  return item.operatorReady ? '就绪' : item.operatorAvailable ? '降级可用' : item.operatorInstalled ? '异常' : '未安装'
 }
 
 // 资源规则只说明可能触发；不根据匹配规则推断安装方。忽略没有具体指向的全局通配规则。

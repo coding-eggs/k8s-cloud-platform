@@ -12,8 +12,9 @@ import { Refresh } from '@element-plus/icons-vue'
  * 统一写「未探测到」，并把「刷新能力」按钮摆在旁边。
  */
 const props = defineProps<{
-  /** 是否探测到 Gateway API（模块硬门禁；false 时调用方应禁用 create） */
+  /** reason 来自不可用的依赖，warning 仅作提示。 */
   reason: string
+  warning: string
   hasGatewayApi: boolean
   gatewayApiVersions: string[]
   hasIstio: boolean
@@ -36,7 +37,7 @@ const istioText = computed(() => {
 })
 const istioType = computed(() => {
   if (!props.ambientKnown || !props.hasIstio) return 'info'
-  return props.istioAmbient ? 'success' : 'warning'
+  return props.istioAmbient && !props.warning ? 'success' : 'warning'
 })
 
 const gatewayText = computed(() => {
@@ -48,12 +49,10 @@ const gatewayType = computed(() => {
   if (!props.probed) return 'info'
   return props.hasGatewayApi ? 'success' : 'danger'
 })
-
-const blocked = computed(() => !!props.reason)
 </script>
 
 <template>
-  <div class="mesh-banner" :class="{ 'is-blocked': blocked }">
+  <div class="mesh-banner" :class="{ 'has-notice': reason || warning }" role="status">
     <span class="seg">
       <span class="label">Istio</span>
       <el-tag size="small" :type="istioType">{{ istioText }}</el-tag>
@@ -63,7 +62,8 @@ const blocked = computed(() => !!props.reason)
       <span class="label">Gateway API</span>
       <el-tag size="small" :type="gatewayType">{{ gatewayText }}</el-tag>
     </span>
-    <span v-if="blocked" class="hint">{{ reason }}。已禁用依赖该能力的创建和编辑操作。</span>
+    <span v-if="reason" class="hint">{{ reason }}。已禁用依赖该能力的创建和编辑操作。</span>
+    <span v-else-if="warning" class="hint">{{ warning }}</span>
     <span class="spacer" />
     <el-button v-if="canRefresh" size="small" :icon="Refresh" @click="emit('refresh')">刷新能力</el-button>
   </div>
@@ -82,7 +82,7 @@ const blocked = computed(() => !!props.reason)
   font-size: 13px;
   color: var(--text-2);
 }
-.mesh-banner.is-blocked {
+.mesh-banner.has-notice {
   border-color: var(--el-color-warning-light-5);
   background: var(--el-color-warning-light-9);
 }

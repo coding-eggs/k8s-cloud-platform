@@ -37,6 +37,26 @@ class StorageClassOptionsTest {
     }
 
     @Test
+    void partialControllerAndNodeCoverageWarnWithoutDisablingDefaultProvisioning() {
+        var nfs = sc("shared", "nfs.csi.k8s.io", true);
+        nfs.setWarning("卷供应控制器部分就绪（1/2）");
+        nfs.setSnapshotWarning("快照控制器部分就绪（1/3）");
+        var other = sc("other", "external.csi", false);
+        when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs, other));
+        when(components.flags("c")).thenReturn(Map.of("volume-snapshot",
+                new ComponentFlagDTO(true, null, List.of(), "节点插件部分就绪（3/4）")));
+        when(auth.hatTenantId()).thenReturn("t");
+        when(tenants.hasNamespaceAccess("t", "c", "ns")).thenReturn(true);
+        var options = storage.availability("t", "c", "ns");
+        assertThat(options.getFirst().warning()).isNull();
+        assertThat(options.getLast().warning()).contains("1/2", "3/4").doesNotContain("快照");
+        assertThat(options.getLast().unavailableReason()).isNull();
+        storage.requireProvisioning("c", java.util.Set.of("", "shared"), "安装");
+        nfs.setUnavailableReason("未注册");
+        assertThat(storage.provisioners("c").getFirst().getWarning()).isNull();
+    }
+
+    @Test
     void blocksUnavailableDriverUnderAnyClassNameIncludingDefaultButLeavesOtherCsiUsable() {
         var stale = sc("fast","driver.longhorn.io",true);
         var other = sc("longhorn","ebs.csi.aws.com",false);

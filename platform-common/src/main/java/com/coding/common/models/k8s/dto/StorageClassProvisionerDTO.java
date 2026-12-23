@@ -4,7 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
- * StorageClass **窄投影**：只回名字与 provisioner。
+ * StorageClass 窄投影，包含驱动、可用性与扩容信息，不含存储参数。
  *
  * <p><b>为什么需要它</b>：CI 的能力探针要问「这个集群有没有一块能**动态供应**的 StorageClass」
  * （作品的隐式共享 workspace 用 {@code volumeClaimTemplate}，静态盘会让每次运行卡在 PVC 绑定等待）。
@@ -23,7 +23,7 @@ import lombok.Data;
  * <p>非 {@code BaseResources} 子类：没有 apiPath，不是六端点资源 CRUD 的载体。
  */
 @Data
-@Schema(description = "StorageClass 窄投影（name + provisioner；CI 能力探针用）")
+@Schema(description = "StorageClass 窄投影（驱动、可用性与扩容信息）")
 public class StorageClassProvisionerDTO {
 
     @Schema(description = "StorageClass 名")
@@ -38,8 +38,14 @@ public class StorageClassProvisionerDTO {
     /** 由集群探测、组件状态共同判定。仅非空时禁止新使用。 */
     private String unavailableReason;
 
+    /** 卷供应控制器部分就绪，仍可新建 PVC。 */
+    private String warning;
+
     /** 驱动正常但快照控制器缺失时，不影响普通 PVC。 */
     private String snapshotUnavailableReason;
+
+    /** 快照辅助控制器部分就绪，仅用于快照相关操作的提示。 */
+    private String snapshotWarning;
 
     /** 存储类上那个开关。⚠️ 只表示「**允许**扩」，不代表有人会执行 —— 见 {@link #expansion}。 */
     @Schema(description = "是否允许扩容（只表示「允许」）")

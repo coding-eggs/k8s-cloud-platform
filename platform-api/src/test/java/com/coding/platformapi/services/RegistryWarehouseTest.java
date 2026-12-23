@@ -13,12 +13,14 @@ import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.RegistryDialectRegistry;
 import com.coding.platformapi.registry.RegistryHttpClient;
 import com.coding.platformapi.registry.RegistrySuggestExecutor;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 仓库清单 = 安装记录 ∪ 凭据行 ∪ 内置 Docker Hub，按 host 去重。 */
@@ -28,6 +30,11 @@ class RegistryWarehouseTest {
     PlatformRegistryProjectMapper projectMapper = mock(PlatformRegistryProjectMapper.class);
     CredentialCipher cipher = new CredentialCipher("test-only-master-key-0123456789abcdef");
     HarborInstallLocator locator = mock(HarborInstallLocator.class);
+
+    @BeforeEach
+    void readyByDefault() {
+        when(locator.gate("cl1")).thenReturn(HarborInstallLocator.Gate.CLEAR);
+    }
 
     private RegistryService service(boolean dockerHubEnabled) {
         // 方言是必需的：allSources 用 dialects.supports(type) 判「这行是不是镜像仓库」
@@ -92,6 +99,36 @@ class RegistryWarehouseTest {
         assertThat(w.clusterId()).isEqualTo("cl1");
         assertThat(w.exposeMode()).isEqualTo("nodePort");
         assertThat(w.connectionCount()).isEqualTo(1);
+    }
+
+    @Test
+    void onlyTheInstalledWarehouseCarriesAWarningAndRemainsUsable() {
+        when(locator.all()).thenReturn(List.of(installed("cl1", "主集群", "harbor.test")));
+        when(locator.gate("cl1")).thenReturn(new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+        when(mapper.selectAll()).thenReturn(List.of(
+                cred("a", "team-a", "HARBOR", "harbor.test", "t1", "HARBOR"),
+                cred("b", "team-b", "HARBOR", "harbor.test", "t1", "HARBOR"),
+                cred("c", "外部仓库", "HARBOR", "external.test", "t1", "MANUAL")));
+        var all = service(true).warehouses("t1");
+        assertThat(all).hasSize(3);
+        assertThat(all).allMatch(w -> w.componentIssue() == null && "OK".equals(w.health()) && w.message() == null);
+        assertThat(all).filteredOn(w -> w.origin().equals("INSTALLED"))
+                .extracting(RegistryWarehouseView::componentWarning).containsExactly("Harbor 部分就绪");
+        assertThat(all).filteredOn(w -> !w.origin().equals("INSTALLED")).allMatch(w -> w.componentWarning() == null);
+        verify(locator).gate("cl1");
+    }
+
+    @Test
+    void missingOrUnavailableManagedHarborOnlyReportsAnIssue() {
+        when(locator.all()).thenReturn(List.of(installed("cl1", "主集群", "harbor.test")));
+        when(locator.gate("cl1")).thenReturn(new HarborInstallLocator.Gate("Harbor 未就绪", "过时提示"));
+        when(mapper.selectAll()).thenReturn(List.of(
+                cred("a", "team-a", "HARBOR", "harbor.test", "t1", "HARBOR"),
+                cred("b", "team-b", "HARBOR", "gone.test", "t1", "HARBOR")));
+        var all = service(false).warehouses("t1");
+        assertThat(all).hasSize(2);
+        assertThat(all).allMatch(w -> w.componentIssue() != null && w.componentWarning() == null
+                && "ERROR".equals(w.health()) && w.componentIssue().equals(w.message()));
     }
 
     @Test

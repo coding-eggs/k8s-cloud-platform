@@ -46,7 +46,7 @@ const size = ref(20)
 const total = ref(0)
 
 const canRun = computed(() => perm.has(apiCodes.pipelineRun))
-const { available, reason, load: checkRun } = usePipelineCapability(
+const { available, reason, warning, load: checkRun } = usePipelineCapability(
   computed(() => canRun.value ? pipeline.value?.clusterId : null), undefined, effectiveTenantId)
 /** 删运行历史要的是**改流水线**那个码（后端 `/pipeline/run/delete` 用的就是它，与清缓存同一条理由） */
 const canManage = computed(() => perm.has(apiCodes.pipelineManage))
@@ -195,7 +195,8 @@ async function removeRun(r: PipelineRun): Promise<void> {
       <el-button @click="load(); checkRun()">刷新</el-button>
       <el-button v-if="canRun" type="primary" :disabled="loading || available !== true" @click="openRunDialog">运行</el-button>
     </PageHeader>
-    <el-alert v-if="canRun && pipeline && reason" type="warning" :closable="false" show-icon :title="reason" />
+    <el-alert v-if="canRun && pipeline && (reason || warning)" type="warning" :closable="false" show-icon
+              :title="reason || warning" />
 
     <el-table v-loading="loading" :data="runs" row-key="id">
       <el-table-column label="运行" min-width="260">

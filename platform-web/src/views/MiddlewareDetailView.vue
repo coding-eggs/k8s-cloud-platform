@@ -466,6 +466,7 @@ const kibanaInstalled = computed(() => supportsKibana.value ? kibanaStatus(live.
 const metricsInstalled = computed(() => detail.value?.spec?.metricsEnabled === true)
 const componentGate = useClusterComponents(computed(() => editVisible.value ? instance.value?.clusterId : null))
 const metricsIssue = computed(() => componentGate.unavailableReason('servicemonitor'))
+const metricsNotice = computed(() => componentGate.notice('servicemonitor'))
 const metricsBlocked = computed(() => editForm.value.metricsEnabled && !metricsInstalled.value && !!metricsIssue.value)
 
 /** "500m" → 0.5 核；"1" → 1 */
@@ -1010,11 +1011,11 @@ watch(tenantId, () => void load())
         </el-form-item>
         <el-form-item label="业务指标">
           <el-switch v-model="editForm.metricsEnabled" :disabled="metricsInstalled || (!!metricsIssue && !editForm.metricsEnabled)" active-text="采集业务指标" />
-          <div v-if="metricsIssue" class="mw-form-help" role="status">
-            {{ metricsIssue }}
+          <div v-if="metricsNotice" class="mw-form-help" role="status">
+            {{ metricsNotice }}
             <el-button v-if="!componentGate.loading.value" link type="primary" @click="componentGate.load()">重新探测</el-button>
           </div>
-          <div v-else class="mw-form-help">
+          <div v-if="!metricsIssue" class="mw-form-help">
             {{ metricsInstalled
               ? '已开启（单向，不支持关闭）'
               : '开启后装 exporter 并建采集资源：PG/RabbitMQ 不重启，其余会滚动重启（Nacos 会重新 upgrade）' }}

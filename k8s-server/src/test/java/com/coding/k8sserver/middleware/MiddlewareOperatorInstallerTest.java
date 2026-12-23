@@ -4,6 +4,9 @@ import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.middleware.MiddlewareOperatorInstaller.WorkloadStatus;
+import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -64,8 +67,8 @@ class MiddlewareOperatorInstallerTest {
             }
 
             @Override
-            boolean workloadReady(io.fabric8.kubernetes.client.KubernetesClient client, String kind, String name) {
-                return "strimzi-cluster-operator".equals(name);
+            WorkloadStatus workloadStatus(io.fabric8.kubernetes.client.KubernetesClient client, String kind, String name) {
+                return "strimzi-cluster-operator".equals(name) ? new WorkloadStatus(1, 1, false) : WorkloadStatus.UNKNOWN;
             }
         };
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
@@ -86,11 +89,66 @@ class MiddlewareOperatorInstallerTest {
 
         assertThat(status.isInstalled()).isTrue();
         assertThat(status.isReady()).isTrue();
+        assertThat(status.isAvailable()).isTrue();
         var resources = status.getOperatorResources();
         assertThat(resources.releaseName()).isEqualTo("platform-middleware-kafka");
         assertThat(resources.releaseNamespace()).isEqualTo(MiddlewareOperatorCatalog.NAMESPACE);
         assertThat(resources.requiredCrds()).contains("kafkas.kafka.strimzi.io");
         assertThat(resources.releaseState().name()).isEqualTo("PRESENT");
+    }
+
+    @Test
+    void allRequiredWorkloadsMustServeButPartialReplicasDoNotCompleteInstallation() {
+        var deployment = WorkloadStatus.of(new DeploymentBuilder()
+                .withNewSpec().withReplicas(2).endSpec().withNewStatus().withReadyReplicas(1).endStatus().build());
+        var statefulSet = WorkloadStatus.of(new StatefulSetBuilder()
+                .withNewSpec().withReplicas(3).endSpec().withNewStatus().withReadyReplicas(2).endStatus().build());
+        var installer = new MiddlewareOperatorInstaller(helm, charts, clients, new MiddlewareOperatorCatalog()) {
+            WorkloadStatus second = statefulSet;
+
+            @Override
+            io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
+                    io.fabric8.kubernetes.client.KubernetesClient client, String name) {
+                return mock(io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition.class);
+            }
+
+            @Override
+            WorkloadStatus workloadStatus(io.fabric8.kubernetes.client.KubernetesClient client, String kind, String name) {
+                return "Deployment".equals(kind) ? deployment : second;
+            }
+        };
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(true, 0, """
+                kind: Deployment
+                metadata: {name: controller}
+                ---
+                kind: StatefulSet
+                metadata: {name: helper}
+                """));
+        var status = installer.status("c1", "redis");
+        assertThat(status.isReady()).isFalse();
+        assertThat(status.isAvailable()).isTrue();
+        assertThat(status.getMessage()).contains("部分就绪", "1/2", "2/3", "仍可创建实例");
+
+        installer.second = new WorkloadStatus(0, 2, true);
+        var offline = installer.status("c1", "redis");
+        assertThat(offline.isAvailable()).isFalse();
+        assertThat(offline.getMessage()).doesNotContain("仍可创建");
+        assertThat(this.installer.status("c1", "redis").isAvailable()).isFalse(); // 缺少必需 CRD
+    }
+
+    @Test
+    void scaledToZeroUnknownOrDeletingWorkloadsCannotServeNewInstances() {
+        assertThat(new WorkloadStatus(1, 0, false).available()).isFalse();
+        assertThat(new WorkloadStatus(null, 1, true).available()).isFalse();
+        assertThat(new WorkloadStatus(1, null, true).available()).isFalse();
+        assertThat(WorkloadStatus.of(new DeploymentBuilder()
+                .withNewMetadata().withDeletionTimestamp("2026-12-20T10:00:00Z").endMetadata()
+                .withNewSpec().withReplicas(1).endSpec().withNewStatus().withReadyReplicas(1).endStatus().build())
+                .available()).isFalse();
+        var surge = new WorkloadStatus(3, 2, false);
+        assertThat(surge.available()).isTrue();
+        assertThat(surge.complete()).isFalse();
     }
 
     @Test
@@ -102,6 +160,7 @@ class MiddlewareOperatorInstallerTest {
 
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();
+        assertThat(status.isAvailable()).isFalse();
         assertThat(status.getMessage()).contains("尚未安装");
     }
 

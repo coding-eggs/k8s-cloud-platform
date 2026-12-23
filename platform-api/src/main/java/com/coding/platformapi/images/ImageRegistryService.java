@@ -1,6 +1,7 @@
 package com.coding.platformapi.images;
 
 import com.coding.common.models.image.ImageReference;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.services.ClusterService;
 import com.coding.platformapi.services.HarborRegistryService;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class ImageRegistryService {
 
+    private static final String MISSING_SOURCE = "未配置可用的平台镜像仓库，请先安装 Harbor 或配置镜像源";
     private final ClusterService clusterService;
     private final HarborRegistryService harborRegistry;
 
@@ -47,8 +49,15 @@ public class ImageRegistryService {
     /** 显式选择平台仓库前检查实际镜像来源；业务集群可以使用管理集群或外部镜像源。 */
     public String platformIssue(String clusterId) {
         ImageRegistry target = configured(clusterId);
-        if (!target.enabled()) return "未配置可用的平台镜像仓库，请先安装 Harbor 或配置镜像源";
+        if (!target.enabled()) return MISSING_SOURCE;
         return harborRegistry.imageSourceIssue(target.host());
+    }
+
+    /** 表单和组件清单同时需要限制与提示，按实际镜像源一次读取。 */
+    public HarborInstallLocator.Gate platformGate(String clusterId) {
+        ImageRegistry target = configured(clusterId);
+        return target.enabled() ? harborRegistry.imageSourceGate(target.host())
+                : new HarborInstallLocator.Gate(MISSING_SOURCE, null);
     }
 
     public void requirePlatform(String clusterId) {
@@ -61,12 +70,10 @@ public class ImageRegistryService {
         if (!enabled) {
             return ImageRegistry.OFFICIAL;
         }
-        String host = firstNonBlank(
-                clusterService.imageRegistryHost(clusterId),
-                harborRegistry.harborHost(clusterId),
-                managementHarborHost(),
-                defaultHost);
-        if (host == null || host.isBlank()) {
+        String host = firstNonBlank(clusterService.imageRegistryHost(clusterId));
+        if (host == null) host = firstNonBlank(harborRegistry.harborHost(clusterId));
+        if (host == null) host = firstNonBlank(managementHarborHost(clusterId), defaultHost);
+        if (host == null) {
             return ImageRegistry.OFFICIAL;
         }
         String project = firstNonBlank(clusterService.imageRegistryProject(clusterId), defaultProject);
@@ -79,9 +86,9 @@ public class ImageRegistryService {
      * <p>业务集群**装不了 Harbor** —— 只有管理集群有。不回退到这里的话，每上一个业务集群都得
      * 手工把地址填一遍，不填就静默退回官方源（2026-10-29 calico 一直从 quay.io 拉就是这个原因）。
      */
-    private String managementHarborHost() {
+    private String managementHarborHost(String clusterId) {
         String management = clusterService.managementClusterId();
-        if (management == null || management.isBlank()) {
+        if (management == null || management.isBlank() || management.equals(clusterId)) {
             return null;
         }
         return harborRegistry.harborHost(management);

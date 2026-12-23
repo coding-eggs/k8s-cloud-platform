@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { volumeSnapshotApi } from '@/api'
 import type { K8sPvc, VolumeSnapshotCapability } from '@/types'
-import { CREATE_NOTES, snapshotProblem, defaultSnapshotName, deletionPolicyText } from '@/utils/volumeSnapshot'
+import { CREATE_NOTES, snapshotProblem, snapshotStorageWarning, defaultSnapshotName, deletionPolicyText } from '@/utils/volumeSnapshot'
 
 /**
  * 创建快照（spec §6.2）。两个入口：快照页「创建」（自选 PVC）与 PVC 行操作（`pvcName` 预填并锁定）。
@@ -34,10 +34,15 @@ function blockReason(p: K8sPvc): string {
   return snapshotProblem(props.capability, p)
 }
 
+const source = computed(() => props.pvcs.find((x) => x.name === form.pvc))
+const sourceNotice = computed(() => source.value && (blockReason(source.value)
+  || snapshotStorageWarning(props.capability, source.value.storageClassName)))
+
 /** 当前来源 PVC 可用的快照类（按驱动过滤） */
 const classOptions = computed(() => {
-  const p = props.pvcs.find((x) => x.name === form.pvc)
-  const sc = props.capability?.storageClasses.find((s) => s.name === p?.storageClassName)
+  const p = source.value
+  if (!p || blockReason(p)) return []
+  const sc = props.capability?.storageClasses.find((s) => s.name === p.storageClassName)
   const names = new Set(sc?.snapshotClasses ?? [])
   return (props.capability?.classes ?? []).filter((c) => names.has(c.name))
 })
@@ -108,10 +113,11 @@ async function submit(): Promise<void> {
         <el-select v-model="form.pvc" :disabled="!!pvcName" filterable placeholder="选择要打快照的 PVC" style="width: 100%">
           <el-option v-for="p in pvcs" :key="p.name" :label="p.name" :value="p.name" :disabled="!!blockReason(p)">
             <span>{{ p.name }}</span>
-            <span v-if="blockReason(p)" class="vs-opt-reason">{{ blockReason(p) }}</span>
+            <span class="vs-opt-reason">{{ blockReason(p) || snapshotStorageWarning(capability, p.storageClassName) }}</span>
           </el-option>
         </el-select>
       </el-form-item>
+      <el-alert v-if="sourceNotice" :title="sourceNotice" type="warning" :closable="false" show-icon />
       <el-form-item label="名称" required>
         <el-input v-model="form.name" maxlength="63" show-word-limit @input="nameTouched = true" />
       </el-form-item>

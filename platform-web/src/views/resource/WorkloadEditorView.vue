@@ -359,7 +359,7 @@ watch(() => state.clusterId, () => {
 
 // ---------- 服务网格 Ambient（B3 §11；pod template 的 istio 两个保留 label） ----------
 /**
- * 门禁（2026-11-07 口径）：看组件旗标 `ambient-mesh`（Istio 组件健康，含 ztunnel 数据面），**未探测 = 不可用**。
+ * 旗标 `ambient-mesh` 要求控制面和数据面都能服务。部分节点未就绪只显示提示。
  * 不可用时只锁「开启」（纳入 ambient / 指定具体 waypoint），清除与 none 仍可选 —— 已开启的要能关掉；
  * 后端 ComponentFeatureGuard 同一口径硬拦。
  */
@@ -1050,6 +1050,7 @@ const contextDesc = computed(() => {
                     </el-select>
                   </div>
                   <div v-if="!meshAvailable" class="form-tip warn">ambient 网格不可开启（{{ meshReason }}）：只能清除标签或设为 none。</div>
+                  <div v-else-if="meshComponents.warning('ambient-mesh')" class="form-tip warn" role="status">{{ meshComponents.warning('ambient-mesh') }}</div>
                   <div v-else-if="!perm.has(apiCodes.gatewayList)" class="form-tip">无 Gateway 列表读权限，候选取不到（已有值仍可回显提交）。</div>
                   <div v-else-if="!waypointLoaded" class="form-tip">正在加载本命名空间的 waypoint 候选…</div>
                   <div v-else-if="!waypointOptions.length" class="form-tip">

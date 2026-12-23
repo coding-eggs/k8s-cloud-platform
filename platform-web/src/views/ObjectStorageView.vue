@@ -28,6 +28,7 @@ const clusters = ref<K8sCluster[]>([])
 const clusterId = ref('')
 const components = useClusterComponents(clusterId)
 const storageIssue = computed(() => components.unavailableReason('object-storage'))
+const storageNotice = computed(() => components.notice('object-storage'))
 const tenants = ref<PlatformTenant[]>([])
 /** 管理员可切换看哪个租户；空 = 全部 */
 const tenantFilter = ref('')
@@ -765,9 +766,9 @@ usePaletteAction({
       </el-button>
     </PageHeader>
 
-    <el-alert v-if="storageIssue" :type="components.loading.value ? 'info' : 'warning'" :closable="false" show-icon
-              :title="storageIssue" />
-    <p v-else-if="perm.isAdmin && !tenantFilter && !objBucket" class="os-hint">
+    <el-alert v-if="storageNotice" :type="components.loading.value ? 'info' : 'warning'" :closable="false" show-icon
+              :title="storageNotice" />
+    <p v-if="!storageIssue && perm.isAdmin && !tenantFilter && !objBucket" class="os-hint">
       当前显示全部租户的桶。要设置配额或代建桶，请先在右上角选择租户。
     </p>
 

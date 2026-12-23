@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { GpuOperatorPreflight, K8sComponentStatus, K8sEditableField } from '../../types.ts'
-import { gpuNodeSummary, gpuAvailability, offlineGpuNodes, componentFieldStart, gpuCdiLabel, gpuRuntimeSummary, gpuFeatureLabel, gpuKubeletSummary, gpuHelmBlock, gpuRuntimeTargets, gpuWslBlock, canRecordGpuReuse } from '../gpuOperator.ts'
+import { gpuNodeSummary, gpuAvailability, gpuControllerState, offlineGpuNodes, componentFieldStart, gpuCdiLabel, gpuRuntimeSummary, gpuFeatureLabel, gpuKubeletSummary, gpuHelmBlock, gpuRuntimeTargets, gpuWslBlock, canRecordGpuReuse } from '../gpuOperator.ts'
 
 type GpuNode = GpuOperatorPreflight['nodes'][number]
 const pending = { name: 'node1', discovery: 'PENDING', runtime: 'docker://29.8.1', resourceKeys: [] }
@@ -19,6 +19,17 @@ test('离线节点保留上报记录，在线可用数为零，旧接口缺失�
   assert.equal(gpuNodeSummary(probe), 'GPU 节点：发现 1 · 已上报 1 · 在线可用 0')
   assert.match(gpuNodeSummary({ ...probe, availableGpuNodes: undefined }), /在线可用 未知/)
   assert.equal(gpuAvailability({ ...wsl, availability: 'CORDONED' }), '已暂停调度')
+})
+
+test('GPU Operator 部分副本就绪给出提示，升级仍按真实预检结果判断', () => {
+  const ctl = { namespace: 'gpu-operator', name: 'controller', ownership: 'PLATFORM' as const,
+    ready: false, readyReplicas: 1, desiredReplicas: 2 }
+  assert.equal(gpuControllerState(ctl), '部分副本就绪')
+  assert.equal(gpuControllerState({ ...ctl, readyReplicas: 0 }), '未就绪')
+  assert.equal(gpuControllerState({ ...ctl, ready: null, readyReplicas: null }), '就绪状态未知')
+  const row = { code: 'gpu-operator', featureWarning: '部分就绪', gpuPreflight: { controllers: [ctl] } } as K8sComponentStatus
+  assert.equal(gpuHelmBlock(row), null)
+  assert.equal(gpuHelmBlock({ ...row, gpuBlockReason: 'DRA 不可用' }), 'DRA 不可用')
 })
 
 test('DRA operator checks discovery and ownership before reuse', () => {

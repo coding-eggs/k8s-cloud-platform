@@ -66,7 +66,7 @@ const rows = computed(() => props.fields.filter(f => f.type === 'node').flatMap(
             <el-select v-model="values[row.storage.key]" clearable filterable :disabled="locked"
                        :aria-label="row.storage.label" :placeholder="locked ? '安装时的默认存储类' : defaultClass?.name || '集群默认'">
               <el-option v-for="sc in classes" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
-                {{ sc.name }} {{ sc.unavailableReason }}
+                {{ sc.name }} {{ sc.unavailableReason || sc.warning }}
               </el-option>
             </el-select>
           </td>

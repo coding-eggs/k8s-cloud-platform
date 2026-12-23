@@ -78,24 +78,43 @@ public class HarborInstallLocator {
         return op == null ? null : accessOf(harborBlock(op.getValuesSnapshot()));
     }
 
-    public String unavailableReason(String clusterId) {
-        try {
-            return ComponentFeatureGuard.unavailableReason(components.flags(clusterId).get(ComponentFeatureGuard.REGISTRY));
-        } catch (RuntimeException e) {
-            log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);
-            return "暂时无法获取 Harbor 状态，请重新探测";
+    /** 一次探测同时给出不可用原因或降级提醒。手工配置的外部地址不依赖集群内的 Harbor。 */
+    public record Gate(String issue, String warning) {
+        public static final Gate CLEAR = new Gate(null, null);
+        public static final Gate MISSING = new Gate("找不到平台 Harbor 安装记录，请检查管理集群的组件状态", null);
+
+        public Gate {
+            if (issue != null || (warning != null && warning.isBlank())) warning = null;
         }
     }
 
+    public Gate gate(String clusterId) {
+        try {
+            var flag = components.flags(clusterId).get(ComponentFeatureGuard.REGISTRY);
+            return new Gate(ComponentFeatureGuard.unavailableReason(flag), flag == null ? null : flag.warning());
+        } catch (RuntimeException e) {
+            log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);
+            return new Gate("暂时无法获取 Harbor 状态，请重新探测", null);
+        }
+    }
+
+    public String unavailableReason(String clusterId) {
+        return gate(clusterId).issue();
+    }
+
     /** 受管凭据即使失去安装记录也不能作为外部连接继续使用。 */
-    public String endpointIssue(String endpoint, boolean managed) {
+    public Gate endpointGate(String endpoint, boolean managed) {
         String host = canonicalHost(endpoint);
         for (var installation : all()) {
             if (host.equalsIgnoreCase(canonicalHost(installation.access().host()))) {
-                return unavailableReason(installation.clusterId());
+                return gate(installation.clusterId());
             }
         }
-        return managed ? "找不到平台 Harbor 安装记录，请检查管理集群的组件状态" : null;
+        return managed ? Gate.MISSING : Gate.CLEAR;
+    }
+
+    public String endpointIssue(String endpoint, boolean managed) {
+        return endpointGate(endpoint, managed).issue();
     }
 
     public void requireEndpoint(String endpoint) {

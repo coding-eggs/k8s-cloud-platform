@@ -101,6 +101,13 @@ export function snapshotGate(capability: VolumeSnapshotCapability | null): strin
   return reason === 'NO_CRD' || reason === 'NO_CLASS' ? GATE_TEXT[reason] : reason || UNSUPPORTED_TEXT
 }
 
+/** 只提示当前选中驱动的降级状态，不能把一个驱动的告警带给其他 CSI。 */
+export function snapshotStorageWarning(capability: VolumeSnapshotCapability | null, storageClassName?: string | null): string {
+  if (!capability?.available || !storageClassName) return ''
+  const sc = capability.storageClasses.find(s => s.name === storageClassName)
+  return sc && !sc.unavailableReason ? sc.warning || '' : ''
+}
+
 export function snapshotProblem(capability: VolumeSnapshotCapability | null, pvc: K8sPvc): string {
   if (pvc.phase !== 'Bound') return 'PVC 未绑定'
   const sc = capability?.storageClasses.find(s => s.name === pvc.storageClassName)

@@ -3,6 +3,7 @@ import { pipelineApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import type { PipelineCacheStatus } from '@/types'
+import { pipelineGate } from './pipelineGate'
 
 /**
  * 「这个集群能不能跑 CI」—— Tekton 与可动态供应的 StorageClass 缺一不可（spec §9）。
@@ -33,6 +34,7 @@ export function usePipelineCapability(
   const perm = usePermission()
   const available = ref<boolean | null>(null)
   const reason = ref<string | null>(null)
+  const warning = ref('')
   const cache = ref<PipelineCacheStatus | null>(null)
   const loading = ref(false)
   let generation = 0
@@ -41,6 +43,7 @@ export function usePipelineCapability(
     const current = ++generation
     const id = clusterId.value
     available.value = null
+    warning.value = ''
     cache.value = null
     if (!id || !perm.has(apiCodes.pipelineRead)) {
       loading.value = false
@@ -53,7 +56,9 @@ export function usePipelineCapability(
       const c = await pipelineApi.capability(id, tenantId?.value ?? undefined, namespace?.value ?? undefined)
       if (current !== generation) return
       available.value = c?.available ?? null
-      reason.value = c?.available === true ? null : c?.reason || '无法确认流水线运行条件，请重新探测'
+      const gate = pipelineGate(c)
+      reason.value = gate.issue || null
+      warning.value = gate.warning
       cache.value = c?.cache ?? null
     } catch {
       if (current === generation) reason.value = '无法获取流水线运行条件，请重新探测'
@@ -80,5 +85,5 @@ export function usePipelineCapability(
   const tenantRef = tenantId ?? ref<string | null>(null)
   watch([clusterId, nsRef, tenantRef, () => perm.has(apiCodes.pipelineRead)], () => { void load() }, { immediate: true, flush: 'sync' })
 
-  return { available, reason, cache, loading, load, clearCache }
+  return { available, reason, warning, cache, loading, load, clearCache }
 }

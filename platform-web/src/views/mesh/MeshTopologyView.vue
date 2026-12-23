@@ -20,6 +20,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
 import { meshApi } from '@/api'
+import { useMeshCollection } from '@/composables/useMeshAccess'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useResourceContext } from '@/stores/context'
 import type { MeshTopology, MeshTopologyEdge, MeshTopologyNode } from '@/types'
@@ -37,8 +38,7 @@ const router = useRouter()
 const clusterId = computed(() => ctx.state.clusterId ?? '')
 // 拓扑可读取 Thanos 历史样本。停采时保留历史查询，停止自动轮询。
 const components = useClusterComponents(clusterId)
-const collectionIssue = computed(() => components.unavailableReason('service-mesh')
-  || components.unavailableReason('metrics-charts'))
+const { collectionIssue, collectionNotice } = useMeshCollection(components)
 const scopeToNamespace = ref(false)
 /** 顶栏当前命名空间（用于「仅当前命名空间」的文案与禁用态） */
 const currentNamespace = computed(() => ctx.state.namespace ?? '')
@@ -597,9 +597,9 @@ onMounted(() => {
       <el-button :icon="Refresh" circle :loading="loading" @click="load" />
     </PageHeader>
 
-    <el-alert v-if="clusterId && collectionIssue" :title="collectionIssue" :closable="false"
-              show-icon :type="components.loading.value ? 'info' : 'warning'"
-              description="已暂停自动刷新。仍可查询此前采集的拓扑数据。">
+    <el-alert v-if="clusterId && collectionNotice" :title="collectionNotice" :closable="false"
+              show-icon :type="components.loading.value ? 'info' : 'warning'">
+      <span v-if="collectionIssue && !components.loading.value">已暂停自动刷新。仍可查询此前采集的拓扑数据。</span>
       <el-button v-if="!components.loading.value && components.canRead.value" link type="primary"
                  @click="components.load()">重新探测</el-button>
     </el-alert>

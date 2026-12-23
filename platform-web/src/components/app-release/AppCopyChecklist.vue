@@ -25,6 +25,7 @@ const visible = ref(false)
 const options = ref<string[]>([])
 const targetValue = ref('')
 const storageErrors = ref<Record<string, string>>(Object.create(null))
+const storageWarnings = ref<Record<string, string>>(Object.create(null))
 const invalidStorage = computed(() => binding.value?.kind === 'STORAGE_CLASS' &&
   (!options.value.includes(targetValue.value) || !!storageErrors.value[targetValue.value]))
 const error = ref('')
@@ -53,6 +54,7 @@ async function openBinding(item: AppCopyItem) {
   const request = ++generation
   binding.value = item
   storageErrors.value = Object.create(null)
+  storageWarnings.value = Object.create(null)
   targetValue.value = ''
   options.value = []
   error.value = ''
@@ -67,6 +69,7 @@ async function openBinding(item: AppCopyItem) {
       if (generation !== request) return
       names = storage.storageClasses
       storageErrors.value = storage.storageErrors
+      storageWarnings.value = storage.storageWarnings
       error.value = storage.storageError || (!names.length ? '目标集群没有可选存储类' : '')
     }
     if ((item.kind === 'SECRET' || item.kind === 'IMAGE_PULL_SECRET') && perm.has(apiCodes.secretList)) {
@@ -137,11 +140,12 @@ async function saveBinding() {
         <el-form-item :label="labels[binding.kind]" required>
           <el-select v-model="targetValue" filterable :allow-create="binding.kind !== 'STORAGE_CLASS'" default-first-option :loading="loading"
                      :placeholder="binding.kind === 'STORAGE_CLASS' ? '选择目标存储类' : '选择或输入目标资源名称'">
-            <el-option v-for="name in options" :key="name" :value="name" :disabled="!!storageErrors[name]">{{ name }} {{ storageErrors[name] }}</el-option>
+            <el-option v-for="name in options" :key="name" :value="name" :disabled="!!storageErrors[name]">{{ name }} {{ storageErrors[name] || storageWarnings[name] }}</el-option>
           </el-select>
         </el-form-item>
       </el-form>
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
+      <el-alert v-else-if="storageWarnings[targetValue]" type="warning" :title="storageWarnings[targetValue]" :closable="false" show-icon />
       <template #footer>
         <el-button :disabled="saving" @click="visible = false">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!targetValue.trim() || invalidStorage" @click="saveBinding">确认绑定</el-button>

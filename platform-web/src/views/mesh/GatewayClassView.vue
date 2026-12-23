@@ -138,6 +138,7 @@ usePaletteAction({
     <MeshStatusBanner
       v-if="clusterId"
       :reason="mesh.routeReason.value"
+      :warning="mesh.routeWarning.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"

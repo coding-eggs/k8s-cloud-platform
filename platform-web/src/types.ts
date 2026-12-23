@@ -806,11 +806,12 @@ export interface VolumeSnapshotClassOption {
 /** POST /volumesnapshots/capability：门控 + 表单候选 */
 export interface VolumeSnapshotCapability {
   available: boolean
+  warning?: string | null
   /** NO_CRD / NO_CLASS 或驱动不可用的具体原因 */
   reason?: string | null
   classes: VolumeSnapshotClassOption[]
   /** 每个存储类按 provisioner == driver 匹配到的快照类；snapshotClasses 为空 = 不支持快照 */
-  storageClasses: { name: string; provisioner?: string | null; snapshotClasses: string[]; unavailableReason?: string | null }[]
+  storageClasses: { name: string; provisioner?: string | null; snapshotClasses: string[]; unavailableReason?: string | null; warning?: string | null }[]
 }
 
 /** VolumeSnapshotClass（平台只读，完整对象） */
@@ -843,6 +844,7 @@ export interface K8sVolumeSnapshotContent {
 export interface K8sStorageClass {
   name: string
   unavailableReason?: string | null
+  warning?: string | null
   provisioner?: string | null
   reclaimPolicy?: string | null
   allowVolumeExpansion?: boolean | null
@@ -1424,7 +1426,9 @@ export interface K8sComponentStatus {
   /** GPU 组件上次使用的镜像来源 */
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   platformImageIssue?: string | null
+  platformImageWarning?: string | null
   featureBlocks?: Record<string, string> | null
+  featureWarnings?: Record<string, string> | null
   /** 依赖降级但功能仍可使用。 */
   featureWarning?: string | null
   /** 当前生效的 Harbor 参数（上次成功操作快照） */
@@ -2949,6 +2953,7 @@ export interface RegistryWarehouse {
   projectCount: number
   health: 'OK' | 'ERROR'
   componentIssue?: string | null
+  componentWarning?: string | null
   message?: string | null
 }
 
@@ -3284,6 +3289,7 @@ export interface PipelineFilePatch {
 
 /** 「这个集群能不能跑 CI」—— Tekton 与可动态供应的 StorageClass 缺一不可（spec §9）。 */export interface PipelineCapability {
   available: boolean
+  warning?: string | null
   /** 不可用时**一定有**原因：不然用户只看到「功能没了」 */
   reason?: string | null
   /** 构建缓存的状态；null = 没问（没给命名空间）或没探到 —— 前端显示「—」，不当作"不可用" */
@@ -3369,6 +3375,7 @@ export interface PipelineConnection {
   project?: string | null
   /** 仅平台托管仓库可能返回组件不可用原因。 */
   componentIssue?: string | null
+  componentWarning?: string | null
 }
 
 // ---------- S2.2.4 通知方式 ----------
@@ -3439,7 +3446,10 @@ export interface MiddlewareCatalogItem {
   /** true = chart 安装（如 Nacos），不需要 Operator */
   chartBacked: boolean
   operatorInstalled: boolean
+  /** 安装或升级已完成，要求全部副本就绪。 */
   operatorReady: boolean
+  /** 是否允许创建实例。兼容没有该字段的旧服务。 */
+  operatorAvailable?: boolean
   chartVersion?: string | null
   /** 集群里实际安装的 chart 版本（读不到为 null） */
   installedChartVersion?: string | null
@@ -3537,9 +3547,12 @@ export interface MiddlewareFormOptions {
   namespaces: string[]
   storageClasses: string[]
   storageClassIssues?: Record<string, string>
+  storageClassWarnings?: Record<string, string>
   objectStorageAvailable: boolean
   objectStorageIssue?: string | null
+  objectStorageWarning?: string | null
   platformImageIssue?: string | null
+  platformImageWarning?: string | null
 }
 
 /** 中间件实例四张图（一次请求返回，跨该实例全部 Pod 聚合） */
@@ -3604,6 +3617,7 @@ export interface MiddlewareOperatorStatus {
   code: string
   installed: boolean
   ready: boolean
+  available?: boolean
   chartVersion?: string | null
   message?: string | null
 }

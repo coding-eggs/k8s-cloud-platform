@@ -50,7 +50,7 @@ const emit = defineEmits<{
                  :disabled="storageClassDisabled" placeholder="跟随集群默认存储类"
                  @update:model-value="(v: string) => emit('update:storageClass', v ?? '')">
         <el-option v-for="sc in options" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
-          {{ sc.name }} {{ sc.unavailableReason }}
+          {{ sc.name }} {{ sc.unavailableReason || sc.warning }}
         </el-option>
       </el-select>
       <el-input :model-value="size" :disabled="sizeDisabled" spellcheck="false"

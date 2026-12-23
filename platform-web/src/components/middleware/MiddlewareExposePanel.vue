@@ -7,6 +7,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { middlewareApi } from '@/api'
 import { useNodeAddresses } from '@/composables/useNodeAddresses'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import type { MiddlewareExpose, MiddlewareExposeEndpoint, MiddlewareExposeMode } from '@/types'
 
 const props = defineProps<{
@@ -20,6 +21,7 @@ const data = ref<MiddlewareExpose | null>(null)
 const loading = ref(false)
 const saving = ref<string | null>(null)
 const addr = useNodeAddresses()
+const components = useClusterComponents(computed(() => props.clusterId))
 
 async function load(): Promise<void> {
   loading.value = true
@@ -84,7 +86,7 @@ const gatewayOff = computed(() => data.value?.gatewayUnavailableReason ?? null)
   <el-card shadow="never" class="panel mwx">
     <template #header>
       <span class="sec-title">对外访问</span>
-      <el-button link type="primary" class="mwx-refresh" :loading="loading" @click="load">刷新</el-button>
+      <el-button link type="primary" class="mwx-refresh" :loading="loading" @click="load(); components.load()">刷新</el-button>
     </template>
     <div v-if="data?.unsupportedReason" class="mwx-muted">{{ data.unsupportedReason }}</div>
     <template v-else-if="data">
@@ -121,6 +123,7 @@ const gatewayOff = computed(() => data.value?.gatewayUnavailableReason ?? null)
       <p class="mw-form-help">
         改了立即生效。网关端口来自 Istio 组件配置的应用端口池；NodePort 由平台在 30000-32767 里分配，分配后不变。
         <template v-if="gatewayOff">网关方式当前不可用：{{ gatewayOff }}</template>
+        <span v-else-if="components.warning('routes')" role="status">{{ components.warning('routes') }}</span>
       </p>
     </template>
   </el-card>

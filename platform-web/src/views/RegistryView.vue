@@ -389,6 +389,7 @@ onMounted(loadWarehouses)
               <span v-if="row.w.connectionCount">{{ row.w.connectionCount }} 个连接</span>
               <span v-if="row.w.projectCount">{{ row.w.projectCount }} 个项目</span>
               <el-tag v-if="row.w.health === 'ERROR'" size="small" type="danger">异常</el-tag>
+              <el-tag v-else-if="row.w.componentWarning" size="small" type="warning">降级</el-tag>
             </div>
           </div>
         </div>
@@ -400,6 +401,8 @@ onMounted(loadWarehouses)
 
         <template v-if="selected">
           <el-alert v-if="harborIssue" type="warning" :closable="false" show-icon :title="harborIssue" />
+          <el-alert v-else-if="selected.componentWarning" type="warning" :closable="false" show-icon
+                    :title="selected.componentWarning" />
           <!-- 内置档没有连接（spec §3.3），整块不渲染 -->
           <template v-if="selected.origin !== 'BUILTIN'">
           <div class="block-head">

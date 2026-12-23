@@ -44,10 +44,13 @@ public class ComponentStatusDTO {
     private List<String> features;
     /** 功能专属的运行条件，与组件状态一起缓存。 */
     private java.util.Map<String, String> featureBlocks;
+    /** 仅影响某项功能的降级，例如 ztunnel 只影响 Ambient。 */
+    private java.util.Map<String, String> featureWarnings;
     /** 影响该组件所提供功能的降级提示，随主探测缓存。不得包含节点名、命名空间等租户不可见信息。 */
     private String featureWarning;
     /** 管理员表单专用，按实际镜像仓库所在集群计算。 */
     private String platformImageIssue;
+    private String platformImageWarning;
     /**
      * 平台**可安装**的 chart 版本（来自 recipe；空 = 没有 recipe，不支持安装）。
      * ⚠️ 这是 chart 版本，不是上面 {@code version} 的应用版本 —— 两套编号。

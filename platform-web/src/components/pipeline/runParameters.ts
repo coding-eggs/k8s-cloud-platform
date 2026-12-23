@@ -25,6 +25,13 @@ export function imageRegistryIssue(active: PipelineCanvasNode[], connections: Pi
   return ''
 }
 
+/** 同一仓库连接的多个推送节点只提醒一次，未选中的仓库不影响本次执行。 */
+export function imageRegistryWarnings(active: PipelineCanvasNode[], connections: PipelineConnection[]): string[] {
+  const selected = new Set(active.filter(node => node.type === 'image').map(node => node.config?.registryConnectionId?.trim()))
+  return connections.filter(c => selected.has(c.id) && !c.componentIssue && c.componentWarning)
+    .map(c => '仓库「' + c.name + '」' + c.componentWarning)
+}
+
 export function imageRepo(node: PipelineCanvasNode, connections: PipelineConnection[]) {
   const connection = connections.find(c => c.id === node.config.registryConnectionId)
   const repo = node.config.imageName?.trim()

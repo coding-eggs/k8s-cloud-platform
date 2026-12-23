@@ -6,7 +6,7 @@ import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import type { K8sPvc, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 import { fmtDate } from '@/utils/format'
-import { defaultRestoreStorage, deletionPolicyText, snapshotState, snapshotGate, snapshotProblem, restoreProblem } from '@/utils/volumeSnapshot'
+import { defaultRestoreStorage, deletionPolicyText, snapshotState, snapshotGate, snapshotProblem, snapshotStorageWarning, restoreProblem } from '@/utils/volumeSnapshot'
 
 const props = defineProps<{ scope: SnapshotScope; pvcs: K8sPvc[]; snapshots: K8sVolumeSnapshot[]; capability: VolumeSnapshotCapability }>()
 const emit = defineEmits<{ close: [] }>()
@@ -20,14 +20,24 @@ const plan = reactive({ pvcName: '', className: '', localTime: '02:00', zoneId: 
   retainCount: 7, channel: '' })
 const verification = reactive({ snapshotName: '', storageClassName: '', sizeGi: 1, accessMode: 'ReadWriteOnce' })
 const selectedPvc = computed(() => props.pvcs.find(p => p.name === plan.pvcName))
-const classNames = computed(() => props.capability.storageClasses.find(c => c.name === selectedPvc.value?.storageClassName)?.snapshotClasses ?? [])
+const classNames = computed(() => {
+  const pvc = selectedPvc.value
+  if (!pvc || snapshotProblem(props.capability, pvc)) return []
+  return props.capability.storageClasses.find(c => c.name === pvc.storageClassName)?.snapshotClasses ?? []
+})
 const selectedClass = computed(() => props.capability.classes.find(c => c.name === plan.className))
 watch(classNames, (names) => { plan.className = names.includes(plan.className) ? plan.className : names[0] ?? '' })
 const readySnapshots = computed(() => props.snapshots.filter(s => snapshotState(s) === 'ready'))
 const selected = computed(() => readySnapshots.value.find(s => s.name === verification.snapshotName))
 const verifyClasses = computed(() => {
+  if (!props.capability.available) return []
   const driver = props.capability.classes.find(c => c.name === selected.value?.volumeSnapshotClassName)?.driver
   return props.capability.storageClasses.filter(c => driver && c.provisioner === driver && !c.unavailableReason)
+})
+const verifyTarget = computed(() => verifyClasses.value.find(c => c.name === verification.storageClassName))
+const notice = computed(() => {
+  const name = tab.value === 'plan' ? selectedPvc.value?.storageClassName : tab.value === 'verify' ? verification.storageClassName : ''
+  return snapshotGate(props.capability) || (name ? snapshotStorageWarning(props.capability, name) : props.capability.warning)
 })
 watch(selected, (s) => {
   const source = props.pvcs.find(p => p.name === s?.sourcePvcName)
@@ -90,7 +100,7 @@ function pause(row: SnapshotPlan) {
   return perform(() => snapshotAutomation.pause(props.scope, row.id, !row.paused), row.paused ? '计划已恢复' : '计划已暂停')
 }
 function verify() {
-  if (!selected.value || !verifyClasses.value.some(c => c.name === verification.storageClassName)) return
+  if (!selected.value || !verifyTarget.value) return
   return perform(() => snapshotAutomation.verify(props.scope, {
     snapshotName: verification.snapshotName, storageClassName: verification.storageClassName,
     accessMode: verification.accessMode, size: verification.sizeGi + 'Gi',
@@ -101,7 +111,7 @@ function verify() {
 <template>
   <el-drawer :model-value="true" title="定时快照与恢复验证" size="min(760px, 95vw)" @close="emit('close')">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-alert v-if="!capability.available" :title="snapshotGate(capability)" type="warning" :closable="false" />
+    <el-alert v-if="notice" :title="notice" type="warning" :closable="false" show-icon />
     <el-tabs v-model="tab">
       <el-tab-pane name="history" label="计划与运行记录">
         <el-button :loading="loading" @click="refresh">刷新</el-button>
@@ -131,7 +141,7 @@ function verify() {
         <el-form label-position="top" @submit.prevent="createPlan">
           <el-form-item label="来源 PVC"><el-select v-model="plan.pvcName" filterable>
             <el-option v-for="p in pvcs" :key="p.name" :value="p.name" :disabled="!!snapshotProblem(capability, p)">
-              {{ p.name }} {{ snapshotProblem(capability, p) }}
+              {{ p.name }} {{ snapshotProblem(capability, p) || snapshotStorageWarning(capability, p.storageClassName) }}
             </el-option>
           </el-select></el-form-item>
           <el-form-item label="快照类"><el-select v-model="plan.className"><el-option v-for="name in classNames" :key="name" :value="name" /></el-select></el-form-item>
@@ -151,10 +161,12 @@ function verify() {
               {{ s.name }} {{ restoreProblem(capability, s) }}
             </el-option>
           </el-select></el-form-item>
-          <el-form-item label="存储类"><el-select v-model="verification.storageClassName"><el-option v-for="s in verifyClasses" :key="s.name" :value="s.name" /></el-select></el-form-item>
+          <el-form-item label="存储类"><el-select v-model="verification.storageClassName">
+            <el-option v-for="s in verifyClasses" :key="s.name" :value="s.name">{{ s.name }} {{ s.warning }}</el-option>
+          </el-select></el-form-item>
           <el-form-item label="临时卷容量（GiB）"><el-input-number v-model="verification.sizeGi" :min="Math.max(1, Math.ceil((selected?.restoreSize ?? 0) / 2**30))" :precision="0" /></el-form-item>
           <el-form-item label="访问模式"><el-select v-model="verification.accessMode"><el-option v-for="m in ['ReadWriteOnce','ReadOnlyMany','ReadWriteMany','ReadWriteOncePod']" :key="m" :value="m" /></el-select></el-form-item>
-          <el-button native-type="submit" type="primary" :loading="saving" :disabled="!selected || !verification.storageClassName || !verification.sizeGi">开始验证</el-button>
+          <el-button native-type="submit" type="primary" :loading="saving" :disabled="!selected || !verifyTarget || !verification.sizeGi">开始验证</el-button>
         </el-form>
       </el-tab-pane>
     </el-tabs>

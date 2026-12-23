@@ -140,8 +140,11 @@ public class ClusterController {
             description = "平台侧展示用。租户侧门控走 /cluster/component-flags —— 那个投影不含版本与命名空间。")
     public ResponseData<List<ComponentStatusDTO>> components(@RequestBody ClusterKeyRequest request) {
         var rows = componentService.adminStatus(request.getClusterId());
-        String issue = componentInstallService.platformImageIssue(request.getClusterId());
-        rows.forEach(row -> row.setPlatformImageIssue(issue));
+        var imageGate = componentInstallService.platformImageGate(request.getClusterId());
+        rows.forEach(row -> {
+            row.setPlatformImageIssue(imageGate.issue());
+            row.setPlatformImageWarning(imageGate.warning());
+        });
         return new ResponseData<>(rows);
     }
 

@@ -10,6 +10,9 @@ import com.coding.platformapi.models.ComponentFlagDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * CI 能不能用 —— **整块可用性的唯一判据**（spec §9「capability 门控」）。
  *
@@ -60,20 +63,29 @@ public class PipelineCapabilityService {
      * @param namespace 构建缓存是**按命名空间**的（每 ns 一块长期卷）；留空 = 不回缓存那一段
      */
     public Capability available(String clusterId, String tenantId, String namespace) {
-        String reason = tektonUnavailableReason(clusterId);
-        if (reason == null) reason = workspaceUnavailableReason(clusterId);
+        var ci = tektonFlag(clusterId);
+        String reason = ComponentFeatureGuard.unavailableReason(ci);
+        var warnings = new ArrayList<String>();
+        if (reason == null) {
+            warnings.add(ci.warning());
+            reason = workspaceUnavailableReason(clusterId, warnings);
+        }
         if (reason != null) return new Capability(false, reason, null);
-        return new Capability(true, null, cacheStatus(clusterId, tenantId, namespace));
+        return new Capability(true, null, cacheStatus(clusterId, tenantId, namespace),
+                ComponentFeatureGuard.mergeWarnings(warnings.toArray(String[]::new)));
     }
 
     String tektonUnavailableReason(String clusterId) {
+        return ComponentFeatureGuard.unavailableReason(tektonFlag(clusterId));
+    }
+
+    private ComponentFlagDTO tektonFlag(String clusterId) {
         try {
-            ComponentFlagDTO ci = componentService.flags(clusterId).get("ci");
-            return ComponentFeatureGuard.unavailableReason(ci);
+            return componentService.flags(clusterId).get("ci");
         } catch (RuntimeException e) {
             log.warn("无法探测集群 {} 的 Tekton 状态", clusterId, e);
         }
-        return "无法确认 Tekton Pipelines 状态，请重新探测";
+        return new ComponentFlagDTO(false, "无法确认 Tekton Pipelines 状态，请重新探测", List.of());
     }
 
     void requireRun(String clusterId) {
@@ -133,7 +145,7 @@ public class PipelineCapabilityService {
     }
 
     /** 工作区默认使用集群默认类。旧版适配器未标注默认类时沿用动态供应能力检查。 */
-    private String workspaceUnavailableReason(String clusterId) {
+    private String workspaceUnavailableReason(String clusterId, List<String> warnings) {
         try {
             var classes = storageClasses.provisioners(clusterId);
             boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
@@ -146,8 +158,10 @@ public class PipelineCapabilityService {
                 if (issue == null && (provisioner == null || provisioner.isBlank() || NO_PROVISIONER.equals(provisioner))) {
                     issue = "存储类 " + sc.getName() + " 无法动态供应工作区卷（StorageClass）";
                 }
-                if (issue == null) available = true;
-                else if (!legacy) return issue;
+                if (issue == null) {
+                    available = true;
+                    warnings.add(sc.getWarning());
+                } else if (!legacy) return issue;
                 else reason = issue;
             }
             if (available) return null;
@@ -162,6 +176,9 @@ public class PipelineCapabilityService {
      * @param reason 不可用时**必须**给原因 —— 不然用户只看到"功能没了"
      * @param cache  构建缓存的状态；{@code null} = 没问/没探到（前端显示「—」，不当作"不可用"）
      */
-    public record Capability(boolean available, String reason, PipelineCacheStatusDTO cache) {
+    public record Capability(boolean available, String reason, PipelineCacheStatusDTO cache, String warning) {
+        public Capability(boolean available, String reason, PipelineCacheStatusDTO cache) {
+            this(available, reason, cache, null);
+        }
     }
 }

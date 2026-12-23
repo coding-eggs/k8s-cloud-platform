@@ -629,7 +629,7 @@ public class CredentialService {
 
     public List<ConnectionView> pipelineUsableRegistryConnections(String hatTenantId) {
         Map<String, String> projectByCredential = projectByCredential();
-        Map<String, String> issues = new HashMap<>();
+        Map<String, HarborInstallLocator.Gate> gates = new HashMap<>();
         return mapper.selectAll().stream()
                 .filter(c -> !"GIT".equals(c.getType()))
                 .filter(c -> c.getUsableByPipelines() != null && c.getUsableByPipelines() == 1)
@@ -637,25 +637,28 @@ public class CredentialService {
                 .filter(c -> visibleTo(c, hatTenantId))
                 .sorted(Comparator.comparing(PlatformCredential::getName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
-                .map(c -> new ConnectionView(c.getId(), c.getName(), c.getEndpoint(),
-                        projectByCredential.get(c.getId()), pipelineRegistryIssue(c, issues)))
+                .map(c -> {
+                    var gate = pipelineRegistryGate(c, gates);
+                    return new ConnectionView(c.getId(), c.getName(), c.getEndpoint(),
+                            projectByCredential.get(c.getId()), gate.issue(), gate.warning());
+                })
                 .toList();
     }
 
-    /** 只探测当前调用者能用的受管连接。同一地址的健康结果（null）也要缓存到本次查询结束。 */
-    private String pipelineRegistryIssue(PlatformCredential credential, Map<String, String> issues) {
-        if (!"HARBOR".equals(credential.getSource())) return null;
+    /** 同一地址的机器人复用本次查询的探测结果。手工凭据不受托管 Harbor 状态影响。 */
+    private HarborInstallLocator.Gate pipelineRegistryGate(
+            PlatformCredential credential, Map<String, HarborInstallLocator.Gate> gates) {
+        if (!"HARBOR".equals(credential.getSource())) return HarborInstallLocator.Gate.CLEAR;
         String endpoint = credential.getEndpoint();
         String key = HarborInstallLocator.canonicalHost(endpoint).toLowerCase(Locale.ROOT);
-        if (!issues.containsKey(key)) {
+        return gates.computeIfAbsent(key, ignored -> {
             try {
-                issues.put(key, harborInstalls.endpointIssue(endpoint, true));
+                return harborInstalls.endpointGate(endpoint, true);
             } catch (RuntimeException e) {
                 log.warn("无法探测流水线托管 Harbor 状态", e);
-                issues.put(key, "无法确认平台 Harbor 状态，请重新探测");
+                return new HarborInstallLocator.Gate("无法确认平台 Harbor 状态，请重新探测", null);
             }
-        }
-        return issues.get(key);
+        });
     }
 
     /**
@@ -716,9 +719,10 @@ public class CredentialService {
      * 窄投影：身份、地址与镜像项目名（Harbor 自动凭据才有），**没有认证方式的任何痕迹**。
      * 老调用/测试用 3 参构造（project 为 null）。
      */
-    public record ConnectionView(String id, String name, String endpoint, String project, String componentIssue) {
+    public record ConnectionView(String id, String name, String endpoint, String project,
+                                 String componentIssue, String componentWarning) {
         public ConnectionView(String id, String name, String endpoint, String project) {
-            this(id, name, endpoint, project, null);
+            this(id, name, endpoint, project, null, null);
         }
 
         public ConnectionView(String id, String name, String endpoint) {

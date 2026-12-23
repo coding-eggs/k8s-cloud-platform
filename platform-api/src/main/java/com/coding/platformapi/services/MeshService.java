@@ -33,7 +33,7 @@ import java.util.List;
  *
  * <h2>mesh-status 的来源（S1.2 收口后）</h2>
  * 组件布尔 {@code hasIstio} / {@code istioAmbient} 从 {@link ClusterComponentService} 的组件清单派生
- * （前者展示安装情况，后者要求 {@code INSTALLED_HEALTHY}）；{@code hasGatewayApi} 与
+ * （前者展示安装情况，后者要求控制面和 Ambient 数据面可用）；{@code hasGatewayApi} 与
  * {@code gatewayApiVersions} 都来自 {@code k8s_cluster.capability} 列。
  * <p>Gateway API 已并入 {@code istio} 组件（2026-10-19）：安装契约里包含 Gateway API CRD
  * （release {@code platform-gateway-api}），但 Istio 的探测判据只认 istiod —— 多判据是 ANY-命中，
@@ -132,7 +132,7 @@ public class MeshService {
                 || (unknown(components, "istio") && capabilityService.hasIstio(clusterId)));
         dto.setGatewayApiVersions(gatewayVersions);
         dto.setIstioAmbient(components.stream().anyMatch(s -> "istio".equals(s.getCode())
-                && ClusterComponentService.HEALTHY.equals(s.getState())
+                && ClusterComponentService.canServe(s)
                 && (s.getFeatureBlocks() == null || !s.getFeatureBlocks().containsKey(ComponentFeatureGuard.AMBIENT_MESH))));
         return dto;
     }

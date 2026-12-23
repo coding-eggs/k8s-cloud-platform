@@ -40,6 +40,7 @@ const ctx2 = computed(() => ({
 // ---------- 集群 API 能力（指标类型 / behavior 门禁） ----------
 // useClusterCapability 返回普通对象：模板里也必须显式 .value（漏掉会让门禁静默恒真/恒假）
 const cap = useClusterCapability(computed(() => state.clusterId))
+const resourceNotice = computed(() => cap.components.notice('hpa-resource-metrics'))
 
 /** canonical 键：小写 kind/name —— 全局不变量（Task 9 的 badge / 行操作按同一约定匹配） */
 function canonicalKey(kind: string | null | undefined, name: string | null | undefined): string {
@@ -514,6 +515,8 @@ const contextDesc = computed(() => {
             title="集群 API 能力尚未探测，按不可用处理（自定义/外部指标不可选）；可点列表页「刷新能力」。"
           />
           <el-alert v-if="metricProblem" :title="metricProblem" type="warning" :closable="false" show-icon />
+          <el-alert v-if="resourceNotice && resourceNotice !== metricProblem && !cap.components.loading.value"
+                    :title="resourceNotice" type="warning" :closable="false" show-icon />
           <div v-for="(m, idx) in form.metrics" :key="idx" class="metric-block">
             <div class="metric-head">
               <span class="metric-idx">指标 #{{ idx + 1 }}</span>

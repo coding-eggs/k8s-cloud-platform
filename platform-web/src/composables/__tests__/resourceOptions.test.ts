@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope, reactive } from 'vue'
 import { apiCodes } from '../../apiCodes.ts'
-import { createResourceOptions, storageClassOptions, storageProblem } from '../resourceOptionScope.ts'
-import { restoreProblem, snapshotProblem } from '../../utils/volumeSnapshot.ts'
+import { createResourceOptions, storageClassOptions, storageProblem, storageWarning } from '../resourceOptionScope.ts'
+import { restoreProblem, snapshotProblem, snapshotStorageWarning } from '../../utils/volumeSnapshot.ts'
 
 const ctx = { tenantId: 'tenant-a', clusterId: 'cluster-1', namespace: 'a' }
 function permission() {
@@ -26,6 +26,35 @@ test('按实际存储类提示，默认类也校验，其他 CSI 不受影响', 
   assert.equal(storageProblem(options, 'external'), '')
   assert.match(storageProblem(options, 'removed'), /未找到/)
   assert.match(storageProblem({ ...options, loading: true }, 'external'), /正在检查/)
+})
+
+test('部分就绪只提示所选或默认存储类，硬拦原因优先于降级提示', async () => {
+  const warning = 'NFS CSI 部分就绪（1/2），仍可使用。'
+  const options = { loading: false, ...await storageClassOptions(ctx, permission(), {
+    list: async () => [],
+    availability: async () => [{ name: 'nfs', isDefault: true, warning }, { name: 'external' },
+      { name: 'stopped', unavailableReason: '未就绪', warning }],
+  }) }
+  assert.equal(storageProblem(options), '')
+  assert.match(storageWarning(options), /默认存储类 nfs.*部分就绪/)
+  assert.equal(storageProblem(options, 'nfs'), '')
+  assert.equal(storageWarning(options, 'nfs'), warning)
+  assert.equal(storageWarning(options, 'external'), '')
+  assert.equal(storageProblem(options, 'stopped'), '未就绪')
+  assert.equal(storageWarning(options, 'stopped'), '')
+  assert.equal(storageWarning({ ...options, loading: true }), '')
+})
+
+test('驱动部分就绪仍可创建和恢复快照，其他驱动不显示该提示', () => {
+  const warning = '快照控制器部分就绪'
+  const cap = { available: true, warning, classes: [{ name: 'snap', driver: 'nfs.csi.k8s.io' }],
+    storageClasses: [{ name: 'nfs', provisioner: 'nfs.csi.k8s.io', snapshotClasses: ['snap'], warning },
+      { name: 'external', provisioner: 'other', snapshotClasses: ['other'] }] }
+  assert.equal(snapshotProblem(cap, { name: 'a', phase: 'Bound', storageClassName: 'nfs' }), '')
+  assert.equal(restoreProblem(cap, { name: 'a', volumeSnapshotClassName: 'snap' }), '')
+  assert.equal(snapshotStorageWarning(cap, 'nfs'), warning)
+  assert.equal(snapshotStorageWarning(cap, 'external'), '')
+  assert.equal(snapshotStorageWarning({ ...cap, available: false }, 'nfs'), '')
 })
 
 test('多个快照驱动并存时不能通过其他驱动的快照能力恢复不可用驱动上的卷', () => {

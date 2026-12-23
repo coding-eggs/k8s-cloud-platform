@@ -9,6 +9,14 @@ export function gpuHelmBlock(row: K8sComponentStatus): string | null {
   return row.gpuBlockReason || (row.gpuPreflight ? null : '尚未取得 DRA 预检结果，请重新探测')
 }
 
+/** 副本未齐不等同于 GPU 资源不可分配。安装、升级仍须满足后端 DRA 预检。 */
+export function gpuControllerState(controller: GpuOperatorPreflight['controllers'][number]): string {
+  const ready = controller.readyReplicas
+  const desired = controller.desiredReplicas
+  if (ready != null && desired != null && ready > 0 && ready < desired) return '部分副本就绪'
+  return controller.ready == null ? '就绪状态未知' : controller.ready ? '就绪' : '未就绪'
+}
+
 export function canRecordGpuReuse(row: K8sComponentStatus): boolean {
   const probe = row.gpuPreflight
   if (!probe?.draAvailable || probe.allocationConflict || probe.unknownScopes?.length !== 0 || probe.reportedGpuNodes == null || probe.discoveredGpuNodes == null) return false

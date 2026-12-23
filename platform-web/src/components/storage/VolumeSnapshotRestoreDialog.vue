@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { pvcApi } from '@/api'
 import type { K8sPvc, K8sVolumeSnapshot, VolumeSnapshotCapability } from '@/types'
 import { formatBytes } from '@/utils/quantity'
-import { RESTORE_NOTE, defaultRestoreName, defaultRestoreStorage } from '@/utils/volumeSnapshot'
+import { RESTORE_NOTE, defaultRestoreName, defaultRestoreStorage, restoreProblem, snapshotStorageWarning } from '@/utils/volumeSnapshot'
 
 /**
  * 从快照恢复为新 PVC（spec §6.3）。提交到 `POST /pvcs`，带 dataSourceRef；总是建新卷，不覆盖原卷。
@@ -41,7 +41,9 @@ const driver = computed(() =>
 const storageClassOptions = computed(() =>
   (props.capability?.storageClasses ?? []).filter((s) => driver.value && s.provisioner === driver.value && !s.unavailableReason),
 )
-const targetReady = computed(() => storageClassOptions.value.some(s => s.name === form.storageClassName))
+const targetIssue = computed(() => props.snapshot ? restoreProblem(props.capability, props.snapshot) : '请选择快照')
+const targetNotice = computed(() => targetIssue.value || snapshotStorageWarning(props.capability, form.storageClassName))
+const targetReady = computed(() => !targetIssue.value && storageClassOptions.value.some(s => s.name === form.storageClassName))
 
 /** 容量下限（字节）；快照大小为空或 0 时没有下限 */
 const minBytes = computed(() => {
@@ -122,9 +124,10 @@ async function submit(): Promise<void> {
       </el-form-item>
       <el-form-item label="存储类">
         <el-select v-model="form.storageClassName" placeholder="与快照同驱动的存储类" style="width: 100%">
-          <el-option v-for="s in storageClassOptions" :key="s.name" :label="s.name" :value="s.name" />
+          <el-option v-for="s in storageClassOptions" :key="s.name" :label="s.name" :value="s.name">{{ s.name }} {{ s.warning }}</el-option>
         </el-select>
       </el-form-item>
+      <el-alert v-if="targetNotice" :title="targetNotice" type="warning" :closable="false" show-icon />
       <el-form-item label="容量" required>
         <el-input v-model="form.storageNum" style="width: 200px">
           <template #append>Gi</template>

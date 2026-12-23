@@ -14,6 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, InfoFilled, Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 import TraceWaterfall from '@/components/trace/TraceWaterfall.vue'
 import { traceApi } from '@/api'
 import { useResourceContext } from '@/stores/context'
@@ -280,6 +281,7 @@ onMounted(async () => {
 <template>
   <div class="trace-page">
     <PageHeader title="链路追踪" description="查询管理集群 Tempo 的调用链；范围取顶栏的租户 / 集群 / 命名空间" />
+    <MonitoringAvailability :cluster-id="resourceState.clusterId" feature="otel-collection" />
 
     <div class="panel trace-toolbar">
       <div class="trace-toolbar-main">

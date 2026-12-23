@@ -26,14 +26,16 @@ export function useGatewayAccess(clusterId: Ref<string | null | undefined>, opti
   const isExternal = (name?: string | null) =>
     !!name && !isWaypointClassName(name) && externalClasses.value.has(name)
 
-  watch([clusterId, mesh.hasGatewayApi, mesh.routeReason, () => options.routeScope?.value],
-    async ([id, hasApi, reason, scope], _, onCleanup) => {
+  // 仅在需要区分控制器时查询，避免向其他控制器的路由编辑器显示 Istio 的降级提示。
+  const checkController = computed(() => !!mesh.routeReason.value || (!!options.routeScope && !!mesh.routeWarning.value))
+  watch([clusterId, mesh.hasGatewayApi, checkController, () => options.routeScope?.value],
+    async ([id, hasApi, check, scope], _, onCleanup) => {
       let active = true
       onCleanup(() => { active = false })
       classOptions.value = []
       externalParents.value = new Set()
       classLoading.value = false
-      if (!id || !hasApi || (!reason && !options.loadClasses)) return
+      if (!id || !hasApi || (!check && !options.loadClasses)) return
       classLoading.value = true
       try {
         const classes = await meshApi.gatewayClassRefs(id)
@@ -50,18 +52,16 @@ export function useGatewayAccess(clusterId: Ref<string | null | undefined>, opti
       }
     }, { immediate: true, flush: 'sync' })
 
-  const gatewayReason = (name?: string | null) => {
-    if (isWaypointClassName(name)) return mesh.waypointReason.value
-    return isExternal(name) ? mesh.gatewayApiReason.value : mesh.routeReason.value
-  }
-  const routeReason = (refs?: K8sRouteParentRef[] | null) => {
+  const gatewayAccess = (name?: string | null) =>
+    mesh.controllerAccess(isExternal(name), isWaypointClassName(name))
+  const routeAccess = (refs?: K8sRouteParentRef[] | null) => {
     const ns = options.routeScope?.value.namespace
-    return refs?.length && refs.every(p => (!p.kind || p.kind === 'Gateway')
+    const external = !!refs?.length && refs.every(p => (!p.kind || p.kind === 'Gateway')
       && (p.group == null || p.group === 'gateway.networking.k8s.io')
       && (!p.namespace || p.namespace === ns) && !!p.name && externalParents.value.has(p.name))
-      ? mesh.gatewayApiReason.value : mesh.routeReason.value
+    return mesh.controllerAccess(external)
   }
   const canCreate = computed(() => !mesh.routeReason.value || (mesh.hasGatewayApi.value
     && (options.routeScope ? externalParents.value.size > 0 : externalClasses.value.size > 0)))
-  return { mesh, classOptions, classLoading, canCreate, gatewayReason, routeReason }
+  return { mesh, classOptions, classLoading, canCreate, gatewayAccess, routeAccess }
 }

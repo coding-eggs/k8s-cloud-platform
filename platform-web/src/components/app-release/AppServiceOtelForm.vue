@@ -18,7 +18,7 @@ const props = defineProps<{
   workloadName: string
   readonly: boolean
   available: Record<string, boolean>
-  reasons: Record<string, string>
+  notices: Record<string, string>
   /** 应用设置（期望值）里链路追踪是否开启 */
   appTracing: boolean
 }>()
@@ -58,7 +58,8 @@ function toggleLogs(on: boolean): void {
   // 探针不可用时打开日志 → 直接落到「读日志文件」方式（唯一可用的方式）
   patch(on && appModeLocked.value && (cur.value.logMode ?? 'app') === 'app' ? { logs: true, logMode: 'file' } : { logs: on })
 }
-const logsReason = computed(() => (logsLocked.value ? props.reasons['otel-logs'] : ''))
+const collectionNotice = computed(() => props.notices['otel-collection'])
+const logsNotice = computed(() => props.notices['otel-logs'])
 const tracedText = computed(() => {
   if (!props.appTracing) return '应用未开启链路追踪（在应用详情「应用设置」里开关，作用于全部服务）。'
   return cur.value.language
@@ -78,21 +79,23 @@ const tracedText = computed(() => {
       </el-select>
       <span v-if="languageRequired && !cur.language" class="form-tip warn">「日志框架」方式需要选择语言</span>
       <div class="form-tip">{{ tracedText }}</div>
-      <div v-if="languageLocked" class="form-tip warn">链路追踪组件不可用：{{ reasons['otel-collection'] }}</div>
+      <div v-if="appTracing && collectionNotice" class="form-tip warn">{{ collectionNotice }}</div>
     </el-form-item>
     <el-form-item label="日志采集">
-      <el-tooltip :disabled="!logsLocked" :content="logsReason" placement="top">
+      <el-tooltip :disabled="!logsLocked" :content="logsNotice" placement="top">
         <span><el-switch :model-value="cur.logs" :disabled="logsLocked" @update:model-value="(v: string | number | boolean) => toggleLogs(v === true)" /></span>
       </el-tooltip>
-      <span v-if="logsLocked" class="form-tip warn">{{ logsReason }}</span>
+      <span v-if="logsNotice && (!appTracing || logsNotice !== collectionNotice)" class="form-tip warn">{{ logsNotice }}</span>
     </el-form-item>
     <el-form-item v-if="cur.logs" label="采集方式">
       <el-radio-group :model-value="cur.logMode ?? 'app'" @update:model-value="(v: string | number | boolean | undefined) => patch({ logMode: v === 'file' ? 'file' : 'app' })">
         <el-radio value="app" :disabled="appModeLocked">日志框架（Java / Python）</el-radio>
         <el-radio value="file" :disabled="fileModeLocked">读日志文件（Nginx 等）</el-radio>
       </el-radio-group>
-      <div v-if="!available['otel-logs']" class="form-tip warn">{{ reasons['otel-logs'] }}。无法切换采集方式。</div>
-      <div v-else-if="appModeLocked" class="form-tip warn">「日志框架」方式需要探针注入：{{ reasons['otel-collection'] }}</div>
+      <div v-if="!available['otel-logs']" class="form-tip warn">暂时无法切换采集方式。</div>
+      <div v-else-if="!appTracing && collectionNotice && collectionNotice !== logsNotice" class="form-tip warn">
+        「日志框架」方式需要探针注入。{{ collectionNotice }}
+      </div>
     </el-form-item>
     <el-form-item v-if="fileLogs" label="日志文件">
       <el-input :model-value="cur.logFile ?? ''" placeholder="容器内具体文件，如 /var/log/nginx/access.log" style="width: 420px"

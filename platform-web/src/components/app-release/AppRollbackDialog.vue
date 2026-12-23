@@ -74,8 +74,8 @@ const featureWarnings = computed<string[]>(() => {
   const out: string[] = []
   for (const key of Object.keys(services).sort()) {
     for (const code of requiredFlags(services[key], settings)) {
-      if (comps.available(code)) continue
-      out.push(`服务 ${key}：${FEATURE_LABELS[code] ?? code}依赖的组件当前不可用（${comps.unavailableReason(code)}），回滚后不生效`)
+      const notice = comps.notice(code)
+      if (notice) out.push(`服务 ${key} 的${FEATURE_LABELS[code] ?? code}（${notice}）`)
     }
   }
   return out
@@ -155,7 +155,7 @@ async function submit(): Promise<void> {
           </li>
         </ul>
         <el-alert v-if="featureWarnings.length" class="app-rb-dlg__warn" type="warning" :closable="false" show-icon
-                  title="以下功能依赖的集群组件当前不可用（不影响回滚）">
+                  title="以下组件状态可能影响回滚后的功能，仍可继续回滚">
           <div v-for="w in featureWarnings" :key="w">{{ w }}</div>
         </el-alert>
       </template>

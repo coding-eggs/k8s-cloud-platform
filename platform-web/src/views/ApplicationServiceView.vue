@@ -45,7 +45,7 @@ import {
 import AppServiceOtelForm from '@/components/app-release/AppServiceOtelForm.vue'
 import AppServiceRuntimeRows from '@/components/app-release/AppServiceRuntimeRows.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
-import { storageProblem, useResourceOptions } from '@/composables/useResourceOptions'
+import { storageProblem, storageWarning, useResourceOptions } from '@/composables/useResourceOptions'
 import { useResourceContext } from '@/stores/context'
 import type { AppCopyItem, AppDependencyRow, AppServiceDesired, AppServiceRow, AppServiceState, AppSettings, ApplicationView, K8sPod, K8sService } from '@/types'
 import type { WorkloadDetail } from '@/types/workload'
@@ -113,8 +113,8 @@ const comps = useClusterComponents(computed(() => app.value?.clusterId))
 const GATED_CODES = ['hpa-resource-metrics', 'servicemonitor', 'otel-collection', 'otel-logs', 'routes']
 const flagAvailable = computed<Record<string, boolean>>(() =>
   Object.fromEntries(GATED_CODES.map((c) => [c, comps.available(c)])))
-const flagReasons = computed<Record<string, string>>(() =>
-  Object.fromEntries(GATED_CODES.map((c) => [c, comps.unavailableReason(c)])))
+const flagNotices = computed<Record<string, string>>(() =>
+  Object.fromEntries(GATED_CODES.map((c) => [c, comps.notice(c)])))
 const hpaLocked = computed(() =>
   !form.value.autoscalingEnabled && !saved.value?.autoscalingEnabled && !flagAvailable.value['hpa-resource-metrics'])
 const metricsLocked = computed(() =>
@@ -587,7 +587,7 @@ watch([key, appId], () => {
                 <el-radio-group v-model="exposeMode">
                   <el-radio value="none">不暴露</el-radio>
                   <el-radio value="nodeport">NodePort</el-radio>
-                  <el-tooltip :disabled="flagAvailable.routes" :content="flagReasons.routes" placement="top">
+                  <el-tooltip :disabled="!flagNotices.routes" :content="flagNotices.routes" placement="top">
                     <span class="app-svc__radio-wrap">
                       <el-radio value="gateway-http" :disabled="gatewayLocked('gateway-http')">网关 HTTP</el-radio>
                       <el-radio value="gateway-https" :disabled="gatewayLocked('gateway-https')">网关 HTTPS</el-radio>
@@ -659,17 +659,18 @@ watch([key, appId], () => {
                 <el-form-item label="存储类">
                   <el-select v-model="form.storageClass" clearable filterable placeholder="留空使用默认">
                     <el-option v-for="name in storageOptions.storageClasses" :key="name" :value="name" :label="name"
-                      :disabled="!!storageOptions.storageErrors[name]">{{ name }} {{ storageOptions.storageErrors[name] }}</el-option>
+                      :disabled="!!storageOptions.storageErrors[name]">{{ name }} {{ storageOptions.storageErrors[name] || storageOptions.storageWarnings[name] }}</el-option>
                   </el-select>
                   <span v-if="storageIssue" class="form-tip warn">{{ storageIssue }}</span>
+                  <span v-else-if="storageWarning(storageOptions, form.storageClass)" class="form-tip warn" role="status">{{ storageWarning(storageOptions, form.storageClass) }}</span>
                 </el-form-item>
                 <el-form-item label="挂载路径"><el-input v-model="form.mountPath" placeholder="如 /data" /></el-form-item>
               </template>
               <el-form-item label="自动扩缩容">
-                <el-tooltip :disabled="!hpaLocked" :content="flagReasons['hpa-resource-metrics']" placement="top">
+                <el-tooltip :disabled="!hpaLocked" :content="flagNotices['hpa-resource-metrics']" placement="top">
                   <span><el-switch v-model="form.autoscalingEnabled" :disabled="hpaLocked" /></span>
                 </el-tooltip>
-                <span v-if="hpaLocked" class="app-svc__tip warn">{{ flagReasons['hpa-resource-metrics'] }}</span>
+                <span v-if="flagNotices['hpa-resource-metrics']" class="app-svc__tip warn">{{ flagNotices['hpa-resource-metrics'] }}</span>
               </el-form-item>
               <template v-if="form.autoscalingEnabled">
                 <el-form-item label="最小副本"><el-input-number v-model="form.minReplicas" :min="1" /></el-form-item>
@@ -693,10 +694,10 @@ watch([key, appId], () => {
               </el-form-item>
               <el-form-item v-if="form.probeEnabled !== false && probeTypeModel === 'http'" label="探针路径"><el-input v-model="form.probePath" placeholder="默认 /，如 /healthz" /></el-form-item>
               <el-form-item label="暴露指标">
-                <el-tooltip :disabled="!metricsLocked || !form.port" :content="flagReasons.servicemonitor" placement="top">
+                <el-tooltip :disabled="!metricsLocked || !form.port" :content="flagNotices.servicemonitor" placement="top">
                   <span><el-switch v-model="form.metricsEnabled" :disabled="!!form.port && metricsLocked" /></span>
                 </el-tooltip>
-                <span v-if="form.port && metricsLocked" class="app-svc__tip warn">{{ flagReasons.servicemonitor }}</span>
+                <span v-if="form.port && flagNotices.servicemonitor" class="app-svc__tip warn">{{ flagNotices.servicemonitor }}</span>
               </el-form-item>
               <el-form-item v-if="form.metricsEnabled" label="指标路径"><el-input v-model="form.metricsPath" placeholder="如 /metrics" /></el-form-item>
             </el-form>
@@ -704,7 +705,7 @@ watch([key, appId], () => {
 
           <el-tab-pane label="可观测" name="observability">
             <AppServiceOtelForm v-model="form.otel" :original="saved?.otel" :workload-name="workloadName"
-                                :readonly="readonly" :available="flagAvailable" :reasons="flagReasons"
+                                :readonly="readonly" :available="flagAvailable" :notices="flagNotices"
                                 :app-tracing="!!appSettings.tracing" />
           </el-tab-pane>
         </el-tabs>

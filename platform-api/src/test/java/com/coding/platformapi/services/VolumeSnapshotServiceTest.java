@@ -98,6 +98,26 @@ class VolumeSnapshotServiceTest {
     // ---- capability ----
 
     @Test
+    void snapshotWarningsOnlyApplyToUsableDriverPairsAndDoNotPreventCreation() {
+        classes(true, cls("nfs-snap", NFS_CSI, true));
+        var nfs = sc("custom", NFS_CSI);
+        nfs.setWarning("节点插件部分就绪（3/4）");
+        nfs.setSnapshotWarning("快照控制器部分就绪（1/2）");
+        var other = sc("other", "external.csi");
+        other.setWarning("无匹配快照类");
+        storageClasses(nfs, other);
+        var cap = svc.capability(query());
+        assertThat(cap.available()).isTrue();
+        assertThat(cap.reason()).isNull();
+        assertThat(cap.warning()).contains("3/4", "1/2").doesNotContain("无匹配");
+        assertThat(cap.storageClasses().getFirst().warning()).isEqualTo(cap.warning());
+        assertThat(cap.storageClasses().getLast().warning()).isNull();
+        pvc("Bound", "custom");
+        svc.create(request(null));
+        assertThat(createdClass()).isEqualTo("nfs-snap");
+    }
+
+    @Test
     void leftoverClassesCannotEnableCreationOrVerificationWithMissingDriver() {
         classes(true, cls("nfs-snap", NFS_CSI, true));
         var nfs = sc("custom", NFS_CSI);

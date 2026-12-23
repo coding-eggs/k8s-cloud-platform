@@ -21,9 +21,12 @@ public class MiddlewareFormOptionsDTO {
     private List<String> storageClasses;
     /** 按名称列出不可用的存储类，空键表示使用默认类时的阻断原因。 */
     private Map<String, String> storageClassIssues;
+    private Map<String, String> storageClassWarnings;
 
     /** Milvus 平台桶依赖当前集群的对象存储服务。 */
     private boolean objectStorageAvailable;
     private String objectStorageIssue;
+    private String objectStorageWarning;
     private String platformImageIssue;
+    private String platformImageWarning;
 }

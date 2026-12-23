@@ -19,8 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 集群域 - StorageClass 窄投影（{@code POST /storageclasses/provisioners}）：只回 name + provisioner。
- * 消费方是 CI 的能力探针 —— 它只需要判断"这个集群有没有一块能动态供应的盘"。
+ * 集群域 - StorageClass 窄投影（{@code POST /storageclasses/provisioners}），供 CI 和卷相关功能判断可用性。
  *
  * <h2>为什么独立成一个 controller 类（而不是往 {@link StorageClassController} 加方法）</h2>
  * {@code BoundaryAuthorizationManager} 读的是<b>handler 所属类</b>声明的 {@link AccessBoundary}。
@@ -35,7 +34,7 @@ import java.util.List;
  * 本层不做边界判定，收窄在上游 platform-api（{@code POST /pipeline/capability} 挂
  * {@code tenant:pipeline:read}）。<b>已知并显式接受的残留</b>：持任意已认证 token 直连 k8s-server
  * 的本端点即可读到该集群的 StorageClass 名与 provisioner（同 PV / 节点 IP 两条的形态）。
- * 之所以接受：①这份数据面只有两个字段，{@code parameters}（可能有 NFS 地址、密钥名）**不回**；
+ * 之所以接受：①不返回 {@code parameters}（可能有 NFS 地址、密钥名）；
  * ②它不随租户/命名空间变化，没有"越权看到别人对象"的语义。闭合它需要"只接受 platform-api 调用"
  * 的内部凭证，与那两条一并留给下一步。
  *
@@ -64,9 +63,8 @@ public class StorageClassProvisionerController implements AccessBoundaryAware {
 
     @PostMapping("/provisioners")
     @Operation(summary = "StorageClass 窄投影",
-            description = "回 name + provisioner + allowVolumeExpansion + expansion（不回 parameters）。"
-                    + "CI 能力探针判断有没有可动态供应的盘；「调整容量」用 expansion 判断能不能真扩。"
-                    + "⚠️ 租户读不了 /storageclasses/**（PLATFORM 边界），所以那两个事实只能走这里。")
+            description = "返回名称、驱动、默认标记、卷供应与快照状态及扩容能力，不含 parameters。"
+                    + "warning 与 snapshotWarning 只提示降级，分别对应卷供应与快照控制器。")
     public ResponseData<List<StorageClassProvisionerDTO>> provisioners(@RequestBody StorageClassDTO body) {
         accessResolver.assertClusterAccess(body.getClusterId());
         ClusterOperations<StorageClassDTO> ops =
@@ -79,7 +77,9 @@ public class StorageClassProvisionerController implements AccessBoundaryAware {
                     view.setProvisioner(sc.getProvisioner());
                     view.setIsDefault(sc.getIsDefault());
                     view.setUnavailableReason(sc.getUnavailableReason());
+                    view.setWarning(sc.getWarning());
                     view.setSnapshotUnavailableReason(sc.getSnapshotUnavailableReason());
+                    view.setSnapshotWarning(sc.getSnapshotWarning());
                     view.setAllowVolumeExpansion(sc.getAllowVolumeExpansion());
                     view.setExpansion(sc.getExpansion());
                     return view;

@@ -18,8 +18,9 @@ const { state, ready, currentTenant, currentCluster, namespacesOfCluster, load }
 /** ?name= → 编辑回填；无 name → 创建 */
 const editing = ref<string | null>(route.query.name as string | null)
 
-const components = useClusterComponents(computed(() => editing.value ? null : state.clusterId))
+const components = useClusterComponents(computed(() => state.clusterId))
 const createIssue = computed(() => editing.value ? '' : components.unavailableReason('servicemonitor'))
+const operatorNotice = computed(() => components.notice('servicemonitor'))
 
 const ctx3 = computed(() => ({
   tenantId: state.tenantId!,
@@ -526,6 +527,8 @@ const contextDesc = computed(() => {
                  @click="components.load()">重新探测</el-button>
     </el-alert>
     <template v-else>
+      <el-alert v-if="operatorNotice && !components.loading.value" :title="operatorNotice"
+                type="warning" :closable="false" show-icon />
       <div v-if="formVisible" class="editor-body">
         <!-- 基础信息 -->
         <el-card shadow="never" class="sec-card">

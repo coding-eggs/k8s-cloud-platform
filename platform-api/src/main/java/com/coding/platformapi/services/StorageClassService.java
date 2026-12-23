@@ -38,7 +38,11 @@ public class StorageClassService {
     private final PlatformTenantMapper tenants;
     private final ClusterComponentService components;
 
-    public record Option(String name, boolean isDefault, String unavailableReason) {}
+    public record Option(String name, boolean isDefault, String unavailableReason, String warning) {
+        public Option(String name, boolean isDefault, String unavailableReason) {
+            this(name, isDefault, unavailableReason, null);
+        }
+    }
 
     /** 租户表单只需要名称。先确认当前有效分配，避免把存储参数、驱动或其他集群的配置返回给用户。 */
     public List<String> options(String tenantId, String clusterId, String namespace) {
@@ -56,14 +60,17 @@ public class StorageClassService {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
         }
         return provisioners(clusterId).stream().filter(sc -> StringUtils.hasText(sc.getName()))
-                .map(sc -> new Option(sc.getName(), Boolean.TRUE.equals(sc.getIsDefault()), sc.getUnavailableReason()))
+                .map(sc -> new Option(sc.getName(), Boolean.TRUE.equals(sc.getIsDefault()), sc.getUnavailableReason(), sc.getWarning()))
                 .sorted(java.util.Comparator.comparing(Option::name)).toList();
     }
 
     public List<StorageClassDTO> list(StorageClassDTO query) {
         var rows = k8s.list(query);
         var flags = flagsFor(query.getClusterId(), rows.stream().map(StorageClassDTO::getProvisioner).toList());
-        rows.forEach(sc -> sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags)));
+        rows.forEach(sc -> {
+            sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags));
+            sc.setWarning(sc.getUnavailableReason() == null ? warning(sc.getProvisioner(), sc.getWarning(), flags) : null);
+        });
         return rows;
     }
 
@@ -96,7 +103,10 @@ public class StorageClassService {
     public List<StorageClassProvisionerDTO> provisioners(String clusterId) {
         var rows = pipeline.storageClassProvisioners(clusterId);
         var flags = flagsFor(clusterId, rows.stream().map(StorageClassProvisionerDTO::getProvisioner).toList());
-        rows.forEach(sc -> sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags)));
+        rows.forEach(sc -> {
+            sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags));
+            sc.setWarning(sc.getUnavailableReason() == null ? warning(sc.getProvisioner(), sc.getWarning(), flags) : null);
+        });
         return rows;
     }
 
@@ -115,6 +125,12 @@ public class StorageClassService {
             // 组件探测失败只影响相应驱动，仍可使用其他供应方和查看存储类。
             return Map.of();
         }
+    }
+
+    private static String warning(String driver, String probeWarning, Map<String, ComponentFlagDTO> flags) {
+        String feature = feature(driver);
+        var flag = feature == null ? null : flags.get(feature);
+        return ComponentFeatureGuard.mergeWarnings(probeWarning, flag == null ? null : flag.warning());
     }
 
     private static String reason(String driver, String probeIssue, Map<String, ComponentFlagDTO> flags) {

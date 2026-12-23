@@ -256,6 +256,7 @@ usePaletteAction({
     <div v-else-if="capability && !capability.available" class="panel vs-gate">
       <div>{{ gateText }}</div>
     </div>
+    <el-alert v-else-if="capability?.warning" :title="capability.warning" type="warning" :closable="false" show-icon />
 
     <template v-if="capability?.available || list.length">
       <EmptyState

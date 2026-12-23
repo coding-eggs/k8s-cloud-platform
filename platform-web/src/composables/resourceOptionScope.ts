@@ -8,6 +8,7 @@ type Permission = Pick<ReturnType<typeof usePermission>, 'ready' | 'permissions'
 interface StorageOptions {
   storageClasses: string[]
   storageErrors: Record<string, string>
+  storageWarnings: Record<string, string>
   storageDefault: string
   storageError: string
 }
@@ -20,7 +21,8 @@ export function canReadOptions(target: Target, perm: Permission): boolean {
 /** 复制应用时传目标应用的空间，不能用当前工作负载的全局上下文代替。 */
 export async function storageClassOptions(target: Target, perm: Permission,
   api: Pick<typeof storageClassApi, 'availability' | 'list'>): Promise<StorageOptions> {
-  const result: StorageOptions = { storageClasses: [], storageErrors: Object.create(null), storageDefault: '', storageError: '' }
+  const result: StorageOptions = { storageClasses: [], storageErrors: Object.create(null), storageWarnings: Object.create(null),
+    storageDefault: '', storageError: '' }
   const admin = !perm.currentTenant && perm.has(apiCodes.clusterManage)
   if (!canReadOptions(target, perm) || (!admin && !perm.has(apiCodes.pvcList))) {
     result.storageError = '当前身份无权读取存储类状态，无法新建存储卷'
@@ -34,6 +36,8 @@ export async function storageClassOptions(target: Target, perm: Permission,
       if (row.unavailableReason) {
         result.storageErrors[row.name] = row.unavailableReason
         if (row.isDefault) result.storageErrors[''] = '默认存储类 ' + row.name + ' 不可用，' + row.unavailableReason
+      } else if (row.warning) {
+        result.storageWarnings[row.name] = row.warning
       }
     }
   } catch {
@@ -49,9 +53,18 @@ export function storageProblem(options: StorageOptions & { loading: boolean }, n
     (key && !options.storageClasses.includes(key) ? '未找到存储类 ' + key + '，请刷新后重新选择' : '')
 }
 
+/** 仅在当前存储类仍可使用时显示降级说明。选默认类时也要显示实际驱动的提示。 */
+export function storageWarning(options: StorageOptions & { loading: boolean }, name?: string | null): string {
+  if (storageProblem(options, name)) return ''
+  const key = name?.trim() || options.storageDefault
+  const warning = options.storageWarnings[key]
+  return warning && !name?.trim() ? '默认存储类 ' + key + '，' + warning : warning || ''
+}
+
 function empty(): Names {
   return { configMaps: [], secrets: [], keySecrets: [], fileSecrets: [], pvcs: [], storageClasses: [], namespaces: [],
-    storageErrors: Object.create(null), storageDefault: '', storageError: '暂时无法获取存储类状态，请刷新重试' }
+    storageErrors: Object.create(null), storageWarnings: Object.create(null),
+    storageDefault: '', storageError: '暂时无法获取存储类状态，请刷新重试' }
 }
 
 /** 多个编辑器共享一次取数。监听独立于首个组件，在最后一个编辑器销毁时释放。 */

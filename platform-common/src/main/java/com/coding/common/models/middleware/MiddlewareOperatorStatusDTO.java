@@ -13,8 +13,16 @@ public class MiddlewareOperatorStatusDTO {
     /** 仅平台对应的 Helm 发布存在时视为已安装 */
     private boolean installed;
 
-    /** CRD 齐全且 Operator Deployment 就绪 */
+    /** 安装或升级验收，要求 CRD 齐全且所有工作负载副本就绪。 */
     private boolean ready;
+
+    /** 业务可用，每个必要工作负载至少有一个就绪副本。 */
+    private boolean available;
+
+    /** 兼容旧版服务及短期缓存中只有 ready 的记录。 */
+    public boolean isAvailable() {
+        return ready || available;
+    }
 
     /** 平台要装的 chart 版本（目录里钉死的那个） */
     private String chartVersion;

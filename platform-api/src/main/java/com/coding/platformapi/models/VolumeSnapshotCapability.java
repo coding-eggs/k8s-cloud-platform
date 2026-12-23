@@ -15,13 +15,20 @@ import java.util.List;
 public record VolumeSnapshotCapability(boolean available,
                                        String reason,
                                        List<VolumeSnapshotClassOptionDTO> classes,
-                                       List<StorageClassEntry> storageClasses) {
+                                       List<StorageClassEntry> storageClasses,
+                                       String warning) {
+
+    public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
+                                    List<StorageClassEntry> storageClasses) {
+        this(available, reason, classes, storageClasses, null);
+    }
 
     public static final String NO_CRD = "NO_CRD";
 
     public static final String NO_CLASS = "NO_CLASS";
 
     /** 一个存储类及能给它的 PVC 打快照的快照类名（为空 = 这个存储类不支持快照） */
-    public record StorageClassEntry(String name, String provisioner, List<String> snapshotClasses, String unavailableReason) {
+    public record StorageClassEntry(String name, String provisioner, List<String> snapshotClasses,
+                                    String unavailableReason, String warning) {
     }
 }

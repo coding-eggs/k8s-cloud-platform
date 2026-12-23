@@ -355,6 +355,16 @@ class HarborRegistryServiceTest {
         return op;
     }
 
+    @Test
+    void sourceWarningsOnlyFollowTheInstalledHarbor() {
+        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪")));
+        assertThat(svc.imageSourceIssue("harbor.example.com")).isNull();
+        assertThat(svc.imageSourceGate("https://HARBOR.example.com:443/team").warning()).isEqualTo("Harbor 部分就绪");
+        assertThat(svc.imageSourceGate("external.example.com").warning()).isNull();
+        assertThat(svc.imageSourceGate("harbor.example.com").warning()).isEqualTo("Harbor 部分就绪");
+    }
+
     /**
      * 租户也要能在镜像仓库页看到自己的项目（spec §6.4.1）——
      * 端点对租户开放后，服务端必须按租户帽收窄，否则等于把别家的项目台账也发下去。

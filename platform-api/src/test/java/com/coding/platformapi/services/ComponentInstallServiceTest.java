@@ -101,6 +101,15 @@ class ComponentInstallServiceTest {
         return service;
     }
 
+    @Test
+    void componentImagesReportTheSelectedRegistryGateWithoutRecheckingPerComponent() {
+        var warning = new com.coding.platformapi.registry.HarborInstallLocator.Gate(null, "Harbor 部分就绪");
+        when(imageRegistry.platformGate("biz")).thenReturn(warning);
+        assertThat(service().platformImageGate("biz")).isEqualTo(warning);
+        verify(imageRegistry).platformGate("biz");
+        verify(imageRegistry, never()).platformIssue("biz");
+    }
+
     private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
         var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
         p.setOperatorOwnership("ABSENT");

@@ -28,6 +28,9 @@ public class MiddlewareCatalogItemDTO {
 
     private boolean operatorReady;
 
+    /** 是否可创建实例。部分副本就绪时为 true，operatorReady 仍为 false。 */
+    private boolean operatorAvailable;
+
     private String chartVersion;
 
     /** 集群里实际安装的 chart 版本（读不到为 null） */

@@ -393,6 +393,7 @@ const pageTitle = computed(() => (editing.value ? '编辑命名空间' : '创建
                   />
                 </el-select>
                 <div v-if="!ambientAvailable" class="form-tip warn">{{ components.unavailableReason('ambient-mesh') }}，已有标签仍可清除或设为 none。</div>
+                <div v-else-if="components.warning('ambient-mesh')" class="form-tip warn" role="status">{{ components.warning('ambient-mesh') }}</div>
                 <div v-else-if="!editing" class="form-tip">waypoint Gateway 需建在一个已存在的命名空间里，故创建阶段没有候选；先创建命名空间，再回来选。</div>
                 <div v-else-if="waypointLoaded && !waypointOptions.length" class="form-tip">该命名空间还没有 waypoint Gateway——要在「Gateway」页用「创建 Waypoint」建一个（可以建多个，按类型各管一类流量）。</div>
                 <div v-else-if="waypointLoaded && !waypointUsable.length" class="form-tip warn">本命名空间的 waypoint 都不处理服务流量（waypoint-for 是 workload / none）——命名空间级只作用于发往服务的流量，选它们不会生效。要服务流量的 L7，需把目标 waypoint 的类型改成 service 或 all。</div>

@@ -9,7 +9,7 @@ export function useMonitorList<T>(read: (scope: Scope) => Promise<T[]>) {
   const { state, ready, currentTenant, currentCluster, load } = useResourceContext()
   const components = useClusterComponents(computed(() => state.clusterId))
   const operatorAvailable = computed(() => components.available('servicemonitor'))
-  const operatorReason = computed(() => components.unavailableReason('servicemonitor'))
+  const operatorNotice = computed(() => components.notice('servicemonitor'))
   const list = shallowRef<T[]>([])
   const loading = ref(false)
   const ctxParams = computed(() => ({
@@ -42,5 +42,5 @@ export function useMonitorList<T>(read: (scope: Scope) => Promise<T[]>) {
     if (ready.value && operatorAvailable.value) void refresh()
   }, { immediate: true })
 
-  return { state, ready, components, operatorAvailable, operatorReason, ctxParams, contextDesc, list, loading, refresh }
+  return { state, ready, components, operatorAvailable, operatorNotice, ctxParams, contextDesc, list, loading, refresh }
 }

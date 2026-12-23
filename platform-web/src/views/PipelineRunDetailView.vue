@@ -26,6 +26,7 @@ import type { Pipeline, PipelineCanvas, PipelineCanvasEdge, PipelineCanvasNode, 
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import { usePipelineNodeTypes } from '@/composables/usePipelineNodeTypes'
 import { fmtDate } from '@/utils/format'
 import YamlBlock from '@/components/YamlBlock.vue'
@@ -152,6 +153,9 @@ const canvas = computed<PipelineCanvas | null>(
 // ---- 重试：计划由服务端算，前端只读 ----
 
 const plan = ref<PipelineRetryPlan | null>(null)
+// 服务端计划决定是否能重试。额外探测只展示允许重试时的 Tekton 降级提醒。
+const retryComponents = useClusterComponents(computed(() => canRun.value && plan.value?.retryable ? run.value?.clusterId : null))
+const retryWarning = computed(() => retryComponents.warning('ci'))
 const planStatus = ref('')
 let planGeneration = 0
 const maskedSet = computed(() => new Set(parseIds(run.value?.maskedNodesJson)))
@@ -904,6 +908,7 @@ function jumpToLogBottom(): void {
       <el-alert v-if="planStatus" type="info" :closable="false" show-icon :title="planStatus">
         <el-button link type="primary" @click="loadPlan">重新探测</el-button>
       </el-alert>
+      <el-alert v-else-if="retryWarning" type="warning" :closable="false" show-icon :title="retryWarning" />
 
       <div v-if="isRunning" class="dim">
         正在跑 —— 每 2 秒自动刷新节点状态；点开某个节点后，它的日志会自己往下接，不用重新点。

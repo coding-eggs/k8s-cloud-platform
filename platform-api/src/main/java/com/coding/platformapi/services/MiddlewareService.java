@@ -168,6 +168,7 @@ public class MiddlewareService {
                 if (includeResources && !dto.isChartBacked()) dto.setOperatorResources(s.getOperatorResources());
                 dto.setOperatorInstalled(s.isInstalled());
                 dto.setOperatorReady(s.isReady());
+                dto.setOperatorAvailable(s.isAvailable());
                 dto.setChartVersion(s.getChartVersion());
                 dto.setInstalledChartVersion(s.getInstalledChartVersion());
                 dto.setUpgradeAvailable(s.isUpgradeAvailable());
@@ -196,6 +197,7 @@ public class MiddlewareService {
                 .filter(Objects::nonNull)
                 .distinct().sorted().toList());
         Map<String, String> issues = new LinkedHashMap<>();
+        Map<String, String> warnings = new LinkedHashMap<>();
         try {
             var provisioners = storageClasses.provisioners(clusterId);
             out.setStorageClasses(provisioners.stream()
@@ -203,7 +205,14 @@ public class MiddlewareService {
                     .filter(Objects::nonNull)
                     .sorted().toList());
             for (var sc : provisioners) {
-                if (sc.getName() == null || isBlank(sc.getUnavailableReason())) continue;
+                if (sc.getName() == null) continue;
+                if (isBlank(sc.getUnavailableReason())) {
+                    if (!isBlank(sc.getWarning())) {
+                        warnings.put(sc.getName(), sc.getWarning());
+                        if (Boolean.TRUE.equals(sc.getIsDefault())) warnings.put("", sc.getWarning());
+                    }
+                    continue;
+                }
                 issues.put(sc.getName(), sc.getUnavailableReason());
                 if (Boolean.TRUE.equals(sc.getIsDefault())) {
                     issues.put("", "默认存储类 " + sc.getName() + " 不可用，" + sc.getUnavailableReason());
@@ -214,13 +223,18 @@ public class MiddlewareService {
             issues.put("", "无法读取存储类，请刷新后重试");
         }
         out.setStorageClassIssues(issues);
+        out.setStorageClassWarnings(warnings);
         try {
-            out.setObjectStorageIssue(components.seaweedUnavailableReason(clusterId));
+            var objectStorage = components.flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE);
+            out.setObjectStorageIssue(ComponentFeatureGuard.unavailableReason(objectStorage));
+            if (out.getObjectStorageIssue() == null) out.setObjectStorageWarning(objectStorage.warning());
         } catch (RuntimeException e) {
             out.setObjectStorageIssue("无法读取对象存储状态，请重新探测");
         }
         out.setObjectStorageAvailable(out.getObjectStorageIssue() == null);
-        out.setPlatformImageIssue(imageRegistry.platformIssue(clusterId));
+        var imageGate = imageRegistry.platformGate(clusterId);
+        out.setPlatformImageIssue(imageGate.issue());
+        out.setPlatformImageWarning(imageGate.warning());
         return out;
     }
 
@@ -409,7 +423,7 @@ public class MiddlewareService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "同一命名空间只能有一个 Nacos 实例（chart 的 Service 名固定为 nacos-cs）");
         }
-        // Operator 未就绪的集群不能创建实例（Nacos 走 chart，不在本批）
+        // 仅要求 Operator 可以处理新实例，安装完成仍按全部副本就绪判定。Nacos 走 chart。
         if (!isChartBacked(req.getCode())) {
             requireOperatorReady(req.getClusterId(), req.getCode(), item.name());
         }
@@ -1206,11 +1220,12 @@ public class MiddlewareService {
         MiddlewareOperatorStatusRequestDTO req = new MiddlewareOperatorStatusRequestDTO();
         req.setClusterId(clusterId);
         req.setCodes(List.of(code));
-        boolean ready = client.operatorStatus(req).stream()
-                .anyMatch(s -> code.equals(s.getCode()) && s.isReady());
-        if (!ready) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "请先安装 " + displayName + " Operator（管理员操作）");
+        var status = client.operatorStatus(req).stream()
+                .filter(s -> code.equals(s.getCode())).findFirst().orElse(null);
+        if (status == null || !status.isAvailable()) {
+            String reason = status == null || isBlank(status.getMessage())
+                    ? "请管理员确认安装和运行状态" : status.getMessage();
+            throw new CloudPlatformException(EnumResponseType.ERROR, displayName + " Operator 不可用，" + reason);
         }
     }
 

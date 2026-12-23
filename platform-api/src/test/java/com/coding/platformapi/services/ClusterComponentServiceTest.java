@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -61,10 +62,28 @@ class ClusterComponentServiceTest {
 
         service.refresh("c1");
         verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
-                entries -> entries.containsKey("cluster:components:v2:c1") && !entries.get("cluster:components:v2:c1").isEmpty()),
+                entries -> entries.containsKey("cluster:components:v3:c1") && !entries.get("cluster:components:v3:c1").isEmpty()),
                 any(Duration.class));
         verify(client).probe(eq("c1"), any());
         verifyNoMoreInteractions(client);
+    }
+
+    @Test
+    void gpuControllerPartialReadinessKeepsActualCountsAndExternalOwnership() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        p.setOperatorOwnership("EXTERNAL");
+        p.setReleaseOwnership("EXTERNAL");
+        p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+                "external-gpu", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", false, 1, 2, "EXTERNAL"));
+        when(client.gpuPreflight("c1")).thenReturn(p);
+        var service = svcWith(client, DEFAULT_GROUPS);
+        var gpu = find(service.adminStatus("c1"), "gpu-operator");
+        assertThat(gpu.getState()).isEqualTo("INSTALLED_UNHEALTHY");
+        assertThat(gpu.getFeatureWarning()).contains("GPU Operator 控制器", "1/2");
+        assertThat(gpu.getGpuBlockReason()).isNotBlank();
+        assertThat(service.flags("c1")).doesNotContainKey("gpu-operator-management");
     }
 
     @Test
@@ -166,7 +185,8 @@ class ClusterComponentServiceTest {
                                 List.of(diagnosis))) : List.of())).toList())
                 .thenThrow(new IllegalStateException("timeout"));
         var service = svcWith(client, DEFAULT_GROUPS);
-        assertThat(service.flags("c1").get("network").available()).isFalse();
+        assertThat(service.flags("c1").get("network").available()).isTrue();
+        assertThat(service.flags("c1").get("network").warning()).contains("3/4");
         var calico = find(service.adminStatus("c1"), "calico");
         assertThat(calico.getState()).isEqualTo("INSTALLED_UNHEALTHY");
         assertThat(calico.getHealthIssues()).containsExactly(diagnosis);
@@ -506,7 +526,118 @@ class ClusterComponentServiceTest {
     }
 
     @Test
-    void aFeatureIsAvailableOnlyWhenItsComponentIsHealthy() {
+    void partialPrimaryWorkloadsKeepEveryCatalogFeatureAvailableAndExposeRealAdminCounts() {
+        var components = new ClusterComponentCatalog().all().stream()
+                .filter(def -> !def.probes().isEmpty()).toList();
+        var primaries = components.stream().map(def -> def.probes().getFirst()).toList();
+        var service = managementWithReplicas(p -> primaries.contains(p) ? 1 : 2, 2);
+        var flags = service.flags("c1");
+        var admin = service.adminStatus("c1");
+        var offline = managementWithReplicas(p -> primaries.contains(p) ? 0 : 2, 2).flags("c1");
+
+        for (var def : components) {
+            var row = find(admin, def.code());
+            assertThat(row.getState()).as(def.code()).isEqualTo("INSTALLED_UNHEALTHY");
+            assertThat(row.getReady()).isEqualTo(1);
+            assertThat(row.getDesired()).isEqualTo(2);
+            assertThat(row.getDetail()).contains("1/2");
+            for (String feature : def.features()) {
+                var usable = flags.get(feature);
+                assertThat(usable.available()).as(feature).isTrue();
+                assertThat(usable.reason()).isNull();
+                assertThat(usable.missing()).isEmpty();
+                String label = "csi-driver-nfs".equals(def.code()) ? "NFS CSI 卷供应控制器" : def.name();
+                assertThat(usable.warning()).contains(label, "1/2").doesNotContain("internal-version");
+                var blocked = offline.get(feature);
+                assertThat(blocked.available()).as(feature).isFalse();
+                assertThat(blocked.missing()).contains(def.name());
+                assertThat(blocked.reason()).contains(def.name(), "运行异常");
+                assertThat(blocked.warning()).isNull();
+            }
+        }
+        assertThat(flags.get("otel-logs")).isEqualTo(flags.get("otel-collection"));
+        assertThat(flags).doesNotContainKey("gpu-operator-management");
+    }
+
+    @Test
+    void multipleDegradedDependenciesKeepTheirCountsAndExplainTheImpactOnce() {
+        var flags = managementWithReplicas(p -> "ztunnel".equals(p.name()) ? 2 : 3, 4).flags("c1");
+        assertThat(flags.get("ambient-mesh").warning()).contains("ztunnel 部分就绪（2/4）", "CNI 部分就绪（3/4）")
+                .containsOnlyOnce("未就绪节点上的功能可能受限");
+        assertThat(flags.get("object-storage").warning()).contains("Volume", "Filer", "S3")
+                .containsOnlyOnce("仍可使用").doesNotContain("。；");
+    }
+
+    @Test
+    void partialNodeCoverageWarnsOnlyTheAffectedFeature() {
+        Map.of("ztunnel", "ambient-mesh",
+                "istio-cni-node", "ambient-mesh",
+                "platform-kps-prometheus-node-exporter", "metrics-charts",
+                "csi-nfs-node", "volume-snapshot",
+                "longhorn-csi-plugin", "longhorn-storage",
+                "longhorn-manager", "longhorn-storage").forEach((name, affected) -> {
+            var service = managementWithReplicas(p -> name.equals(p.name()) ? 3 : 4, 4);
+            var flags = service.flags("c1");
+            assertThat(flags.get(affected).warning()).as(name).contains("3/4", "节点");
+            flags.forEach((feature, flag) -> {
+                assertThat(flag.available()).as("%s → %s", name, feature).isTrue();
+                assertThat(flag.reason()).isNull();
+                if (!affected.equals(feature)) assertThat(flag.warning()).as(feature).isNull();
+            });
+            var component = new ClusterComponentCatalog().componentsOf(affected).getFirst();
+            var row = find(service.status("c1"), component.code());
+            assertThat(row.getState()).isEqualTo("INSTALLED_HEALTHY");
+            assertThat(row.getFeatureWarning()).isNull();
+            assertThat(row.getFeatureWarnings()).containsOnlyKeys(affected);
+        });
+    }
+
+    @Test
+    void ambientNeedsBothNodeServicesEvenWhenTheControlPlaneCanStillServe() {
+        for (String missing : List.of("ztunnel", "istio-cni-node")) {
+            var service = managementWithReplicas(p -> missing.equals(p.name()) ? 0
+                    : "istio-system".equals(p.namespace()) ? 3 : 4, 4);
+            var flags = service.flags("c1");
+            var ambient = flags.get("ambient-mesh");
+            assertThat(ambient.available()).as(missing).isFalse();
+            assertThat(ambient.reason()).contains("未就绪");
+            assertThat(ambient.warning()).isNull();
+            for (String feature : List.of("service-mesh", "routes")) {
+                assertThat(flags.get(feature).available()).isTrue();
+                assertThat(flags.get(feature).warning()).contains("Istio", "3/4").doesNotContain("ztunnel", "CNI");
+            }
+        }
+    }
+
+    @Test
+    void featureServicesAllowPartialReplicasButRequireAtLeastOneReadyInstance() {
+        var dependencies = ClusterComponentService.FEATURE_PROBES;
+        var targets = dependencies.stream().map(ClusterComponentService.FeatureProbe::target).toList();
+        var partial = managementWithReplicas(p -> targets.contains(p) ? 1 : 2, 2);
+        var offline = managementWithReplicas(p -> targets.contains(p) ? 0 : 2, 2);
+        var partialFlags = partial.flags("c1");
+        var offlineFlags = offline.flags("c1");
+        for (var dependency : dependencies) {
+            String feature = dependency.feature();
+            if (ClusterComponentService.HARBOR_ROUTE.equals(feature)) {
+                assertThat(find(partial.status("c1"), "istio").getFeatureWarnings().get(feature))
+                        .contains(dependency.label(), "1/2");
+                assertThat(find(offline.status("c1"), "istio").getFeatureBlocks().get(feature))
+                        .contains(dependency.label(), "未就绪");
+                continue;
+            }
+            assertThat(partialFlags.get(feature).available()).as(feature).isTrue();
+            assertThat(partialFlags.get(feature).warning()).contains(dependency.label(), "1/2");
+            assertThat(offlineFlags.get(feature).available()).as(feature).isFalse();
+            assertThat(offlineFlags.get(feature).reason()).contains("未就绪");
+            assertThat(offlineFlags.get(feature).warning()).isNull();
+        }
+        assertThat(partialFlags.get("otel-logs")).isEqualTo(partialFlags.get("otel-collection"));
+        assertThat(offlineFlags.get("routes").available()).isTrue();
+    }
+
+    @Test
+    void meshAndRoutesRequireAnInstalledIstio() {
         // service-mesh 现在只依赖 istio（Gateway API 已并入同一安装单元，2026-10-19）
         ClusterComponentService svc = svc(List.of(probe("istio-system", true, 1, 1, "1.30.3")));
 
@@ -1136,6 +1267,25 @@ class ClusterComponentServiceTest {
         return svcWith(client, groups);
     }
 
+    /** 按请求目标生成探测结果，避免同命名空间同类型的工作负载互相覆盖。管理画像包含 Harbor。 */
+    private static ClusterComponentService managementWithReplicas(ToIntFunction<ComponentProbe> ready, int desired) {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenAnswer(inv ->
+                inv.<List<WorkloadProbeTargetDTO>>getArgument(1).stream().map(target -> {
+                    var p = new ComponentProbe(target.getNamespace(), target.getKind(), target.getImageRepo(), target.getName());
+                    var result = probe(p.namespace(), true, ready.applyAsInt(p), desired, "internal-version");
+                    result.setKind(p.kind());
+                    result.setName(p.name() == null ? "controller" : p.name());
+                    return result;
+                }).toList());
+        var ops = operationMapper();
+        var op = new PlatformComponentOperation();
+        op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":true}}}");
+        when(ops.selectLatestSuccess("c1", "otel-operator")).thenReturn(op);
+        return new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache(), profileService("MANAGEMENT"), new ComponentRecipeCatalog(), ops);
+    }
+
     private static ClusterComponentService svcWith(K8sComponentClient client, Map<String, List<String>> groups) {
         return new ClusterComponentService(new ClusterComponentCatalog(), capability(groups), client, cache(),
                 profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
@@ -1233,7 +1383,7 @@ class ClusterComponentServiceTest {
 
     /**
      * 把覆盖项贴回**目录顺序**的完整结果表 —— 服务按目标顺序回收结果，
-     * 所以夹具必须回一条对齐的列表（(ns,kind) 在目录里唯一，足以定位）。
+     * 所以夹具必须回一条对齐的列表。这里按 (ns,kind) 批量覆盖，区分同类工作负载时用 managementWithReplicas。
      */
     private static List<WorkloadProbeResultDTO> aligned(List<WorkloadProbeResultDTO> overrides) {
         List<WorkloadProbeResultDTO> out = new ArrayList<>();
@@ -1266,6 +1416,12 @@ class ClusterComponentServiceTest {
         var operator = ClusterComponentService.TIGERA_OPERATOR;
         out.add(overrides.stream().filter(r -> operator.namespace().equals(r.getNamespace())).findFirst()
                 .orElseGet(() -> probe(operator.namespace(), false, null, null, null)));
+        for (var coverage : ClusterComponentService.COVERAGE_PROBES) {
+            var item = probe(coverage.target().namespace(), true, 1, 1, null);
+            item.setKind(coverage.target().kind());
+            item.setName(coverage.target().name());
+            out.add(item);
+        }
         return out;
     }
 

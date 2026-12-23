@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { prometheusRuleApi } from '@/api'
 import type { K8sPrometheusRule, K8sRuleHealth } from '@/types'
 import { useResourceContext } from '@/stores/context'
+import { useClusterComponents } from '@/composables/useClusterComponents'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import YamlBlock from '@/components/YamlBlock.vue'
@@ -21,6 +22,8 @@ import { fmtDate } from '@/utils/format'
 const route = useRoute()
 const router = useRouter()
 const { state, ready, currentCluster, load } = useResourceContext()
+const components = useClusterComponents(computed(() => state.clusterId))
+const operatorNotice = computed(() => components.notice('servicemonitor'))
 
 const name = computed(() => (route.query.name as string) || '')
 
@@ -178,6 +181,8 @@ const loadStateType = computed(() => {
       <el-button :disabled="!ready" @click="refresh">刷新</el-button>
       <el-button type="primary" :disabled="!ready" @click="goEdit">编辑</el-button>
     </PageHeader>
+    <el-alert v-if="ready && operatorNotice && !components.loading.value" type="warning" :closable="false"
+              show-icon :title="operatorNotice" />
 
     <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏选择租户、集群、命名空间。" />
 

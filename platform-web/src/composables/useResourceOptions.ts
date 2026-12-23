@@ -3,7 +3,7 @@ import { apiCodes } from '@/apiCodes'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
 import { createResourceOptions, storageClassOptions } from './resourceOptionScope'
-export { storageProblem } from './resourceOptionScope'
+export { storageProblem, storageWarning } from './resourceOptionScope'
 
 const { state, ready } = useResourceContext()
 const perm = usePermission()

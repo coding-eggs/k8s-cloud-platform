@@ -58,6 +58,7 @@ const pending = computed(() => canon(props.view.settings) !== canon(props.view.l
 
 const tracingLocked = computed(() =>
   !form.value.tracing && !props.view.settings?.tracing && !comps.available('otel-collection'))
+const tracingNotice = computed(() => comps.notice('otel-collection'))
 const meshAvailable = computed(() => comps.available('ambient-mesh'))
 const featureIssue = computed(() => newSettingsFlags(props.view.settings, form.value)
   .map(comps.unavailableReason).find(Boolean) || '')
@@ -100,11 +101,11 @@ async function save(): Promise<void> {
   <div class="app-settings">
     <el-form label-width="140px" :disabled="!editable">
       <el-form-item label="链路追踪">
-        <el-tooltip :disabled="!tracingLocked" :content="comps.unavailableReason('otel-collection')" placement="top">
+        <el-tooltip :disabled="!tracingLocked" :content="tracingNotice" placement="top">
           <span><el-switch :model-value="!!form.tracing" :disabled="tracingLocked"
                            @update:model-value="(v: string | number | boolean) => setTracing(v === true)" /></span>
         </el-tooltip>
-        <span v-if="tracingLocked" class="form-tip warn">{{ comps.unavailableReason('otel-collection') }}</span>
+        <span v-if="tracingNotice" class="form-tip warn">{{ tracingNotice }}</span>
         <div class="form-tip">开启后，在服务的「可观测」里选了应用语言（Java / Python）的服务会注入探针；没选语言的服务（Nginx、Go 等）不注入。</div>
       </el-form-item>
       <el-form-item v-if="form.tracing" label="采样率 %">
@@ -116,7 +117,7 @@ async function save(): Promise<void> {
     <AppMeshForm v-model="mesh" :original="view.settings?.mesh"
                  :tenant-id="tenantId" :cluster-id="clusterId" :namespace="namespace"
                  :readonly="!editable" :mesh-available="meshAvailable"
-                 :mesh-reason="comps.unavailableReason('ambient-mesh')" :canary-keys="canaryKeys" />
+                 :mesh-notice="comps.notice('ambient-mesh')" :canary-keys="canaryKeys" />
     <div class="app-settings__save">
       <el-button type="primary" :loading="saving" :disabled="!editable || !dirty || invalid || !!featureIssue"
                  :title="invalid ? 'L7 需要选择 waypoint' : featureIssue" @click="save">保存</el-button>

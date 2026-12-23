@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import type { AppServiceRow, PipelineCanvasNode, PipelineRun } from '../../../types.ts'
 import {
   buildParameters, deploymentActive, imageRepo, imageTagError, imageTagPreview, javaOptions, profileError, previewPins, previousParameters, runSummary,
-  defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices, imageRegistryIssue,
+  defaultDeployment, deploymentAfterMask, deploymentPlan, deploymentRows, selectAllServices, imageRegistryIssue, imageRegistryWarnings,
 } from '../runParameters.ts'
 
 const git = { id: 'git', type: 'git', config: { revision: 'main', repo: 'https://git.example.com/project' } }
@@ -27,6 +27,18 @@ test('只拦截选中且使用失效连接的镜像节点，不影响屏蔽推�
   assert.equal(imageRegistryIssue([git, java], [managed]), '')
   assert.equal(imageRegistryIssue([{ ...image, config: { registryConnectionId: 'other' } }], [managed, other]), '')
   assert.match(imageRegistryIssue(nodes, []), /检查配置和授权/)
+})
+
+test('Harbor 降级保留镜像推送，只提示本次选用的连接且不会覆盖硬拦截', () => {
+  const registry = { id: 'reg', name: '项目仓库', endpoint: 'harbor', componentWarning: '部分副本未就绪' }
+  const inactive = { ...registry, id: 'unused', name: '未选中的仓库' }
+  const active = [...nodes, { ...image, id: 'second' }]
+  assert.equal(imageRegistryIssue(active, [registry]), '')
+  assert.deepEqual(imageRegistryWarnings(active, [registry, inactive]), ['仓库「项目仓库」部分副本未就绪'])
+  assert.deepEqual(imageRegistryWarnings([git, java], [registry]), [])
+  const failed = { ...registry, componentIssue: 'Harbor 已卸载' }
+  assert.match(imageRegistryIssue(active, [failed]), /已卸载/)
+  assert.deepEqual(imageRegistryWarnings(active, [failed]), [])
 })
 
 test('默认 Maven 命令支持 Profile 和测试选项，自定义脚本只开放显式引用的参数', () => {

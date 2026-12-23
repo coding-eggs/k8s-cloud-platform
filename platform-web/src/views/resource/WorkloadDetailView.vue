@@ -59,6 +59,7 @@ const otelLogsReason = computed(() => components.unavailableReason('otel-logs'))
 /** 集群是否启用「工作负载可观测」（OTel 采集栈健康） */
 const otelAvailable = computed(() => components.available('otel-collection'))
 const otelReason = computed(() => components.unavailableReason('otel-collection'))
+const otelWarning = computed(() => components.warning('otel-collection'))
 
 const detail = ref<WorkloadDetail | null>(null)
 const ambiguousName = ref(false)
@@ -419,8 +420,8 @@ const contextDesc = computed(() => {
       <el-button size="small" :disabled="!pods.length" @click="workloadLogsVisible = true">
         全部 Pod 日志
       </el-button>
-      <el-tooltip :disabled="otelAvailable" placement="bottom"
-                  :content="`工作负载可观测不可开启（${otelReason}）；已开启的仍可在这里关闭`">
+      <el-tooltip :disabled="otelAvailable && !otelWarning" placement="bottom"
+                  :content="otelAvailable ? otelWarning : `当前无法开启可观测接入（${otelReason}），仍可关闭已启用的采集。`">
         <el-button size="small" :disabled="!perm.has(apiCodes.workloadUpdate) || !detail || isOpManaged || ambiguousName" @click="observabilityVisible = true">
           可观测
         </el-button>
@@ -697,6 +698,8 @@ const contextDesc = computed(() => {
       :sampler-arg="observabilitySamplerArg"
       :otel-available="otelAvailable"
       :otel-unavailable-reason="otelReason"
+      :otel-warning="otelWarning"
+      :logs-warning="components.warning('otel-logs')"
       :logs-available="otelLogsAvailable"
       :logs-unavailable-reason="otelLogsReason"
       @update:visible="observabilityVisible = $event"

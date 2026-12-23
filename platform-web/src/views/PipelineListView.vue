@@ -18,6 +18,7 @@ import type { Pipeline, PipelineActivity, PipelineCanvas, PipelineCacheStatus } 
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { useApplicationContext } from '@/composables/useApplicationContext'
+import { pipelineGate } from '@/composables/pipelineGate'
 import PipelineRunDialog from '@/components/pipeline/PipelineRunDialog.vue'
 import { activityByPipeline, lastBuildSummary, type ActivityBadge } from '@/components/pipeline/pipelineActivity'
 import RetryWorkspaceStatus from '@/components/pipeline/RetryWorkspaceStatus.vue'
@@ -178,6 +179,7 @@ function openRun(row: Pipeline) {
  */
 interface NsState {
   issue: string
+  warning: string
   cache: PipelineCacheStatus | null
   workspaces: RetryWorkspaces
   loading: boolean
@@ -203,7 +205,7 @@ function loadNamespaceState() {
     const key = nsKey(clusterId, namespace)
     if (next[key]) continue
     const state = reactive<NsState>({
-      cache: null, loading: true, issue: '无法确认流水线运行条件，请刷新重试',
+      cache: null, loading: true, issue: '无法确认流水线运行条件，请刷新重试', warning: '',
       workspaces: createRetryWorkspaces(pipelineApi, clusterId, namespace, tenant),
     })
     next[key] = state
@@ -212,8 +214,7 @@ function loadNamespaceState() {
     void pipelineApi.capability(clusterId, tenant, namespace)
       .then(cap => {
         state.cache = cap?.cache ?? null
-        if (cap?.available === true) state.issue = ''
-        else if (cap?.reason) state.issue = cap.reason
+        Object.assign(state, pipelineGate(cap))
       })
       .catch(() => { state.cache = null })
       .finally(() => { state.loading = false })
@@ -353,9 +354,10 @@ usePaletteAction({
           <div class="row-ops">
             <el-button link type="primary" @click="toEditor(row)">编辑</el-button>
             <el-button link type="primary" @click="toRuns(row)">运行历史</el-button>
-            <el-tooltip v-if="canRun" :content="runIssue(row) || '运行'" placement="top">
+            <el-tooltip v-if="canRun" :content="runIssue(row) || nsOf(row)?.warning || '运行'" placement="top">
               <span class="run-action">
-                <el-button link type="primary" aria-label="运行" :disabled="!!runIssue(row)" @click="openRun(row)">
+                <el-button link :type="nsOf(row)?.warning ? 'warning' : 'primary'" aria-label="运行"
+                           :disabled="!!runIssue(row)" @click="openRun(row)">
                   <el-icon :size="18"><VideoPlay /></el-icon>
                 </el-button>
               </span>

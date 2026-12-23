@@ -168,7 +168,7 @@ async function loadTargets(): Promise<void> {
 /** 集群 + 命名空间决定能力探测与构建缓存（缓存是命名空间级的资源状态） */
 const capClusterId = computed(() => form.value.clusterId || '')
 const capNamespace = computed(() => form.value.namespace || '')
-const { available: capAvailable, reason: capReason, loading: capLoading, cache: cacheStatus,
+const { available: capAvailable, reason: capReason, warning: capWarning, loading: capLoading, cache: cacheStatus,
         load: reloadCapability, clearCache } = usePipelineCapability(
   capClusterId, capNamespace, effectiveTenantId)
 
@@ -748,8 +748,9 @@ async function removePipeline() {
     </div>
 
     <!-- 门控只挡「保存并运行」：画布照常编辑与保存（渲染是纯函数，不需要集群装 Tekton） -->
-    <div v-if="canRun && capAvailable !== true" class="cap-banner" role="status">
-      <span>{{ capReason }}。流水线仍可编辑和保存。</span>
+    <div v-if="canRun && (capReason || capWarning)" class="cap-banner" role="status">
+      <span v-if="capReason">{{ capReason }}。流水线仍可编辑和保存。</span>
+      <span v-else>{{ capWarning }}</span>
       <el-button v-if="capClusterId && !capLoading" link type="primary" @click="reloadCapability">重新探测</el-button>
     </div>
 

@@ -33,7 +33,9 @@ const ctxParams = computed(() => ({
 }))
 
 /** 网格状态和操作门禁 */
-const { mesh, canCreate, gatewayReason } = useGatewayAccess(computed(() => state.clusterId))
+const { mesh, canCreate, gatewayAccess } = useGatewayAccess(computed(() => state.clusterId))
+const bannerReason = computed(() => mesh.routeReason.value
+  || (mesh.waypointReason.value ? `Waypoint 不可用（${mesh.waypointReason.value}）` : ''))
 /** 写权限：创建 Gateway/Waypoint = 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
 const canWrite = computed(() => perm.has(pageCodes.mesh.gateway.edit))
 
@@ -165,7 +167,8 @@ usePaletteAction({
 
     <MeshStatusBanner
       v-if="ready && state.clusterId"
-      :reason="mesh.routeReason.value || mesh.waypointReason.value"
+      :reason="bannerReason"
+      :warning="mesh.gatewayWarning.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"
@@ -219,7 +222,7 @@ usePaletteAction({
                 <el-dropdown-menu>
                   <el-dropdown-item @click="openDetail(row)">查看</el-dropdown-item>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row) || !!gatewayReason(row.gatewayClassName)" @click="goEdit(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item :disabled="isManaged(row) || !!gatewayAccess(row.gatewayClassName).reason" @click="goEdit(row)">编辑</el-dropdown-item>
                   <el-dropdown-item v-if="canWrite && !isManaged(row) && isWaypointGateway(row) && mesh.waypointReason.value"
                                     @click="stopTracing(row)">关闭链路追踪</el-dropdown-item>
                   <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>

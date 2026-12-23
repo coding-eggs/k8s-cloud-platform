@@ -3,13 +3,16 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.platformapi.models.ComponentFlagDTO;
+import com.coding.common.models.k8s.ReplicaAvailability;
+import java.util.LinkedHashSet;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
- * 「依赖组件的功能，组件没装（或不健康）就不允许开启」的后端硬门禁（2026-11-07 用户定的口径）。
+ * 组件功能的后端门禁。副本未全部就绪时，只要仍能提供服务就允许操作。
  *
- * <p>判据<b>只有一处</b>：{@link ClusterComponentService#flags} 的功能码（依赖组件全部 INSTALLED_HEALTHY；
+ * <p>判据<b>只有一处</b>：{@link ClusterComponentService#flags} 的功能码（必要服务均可用；
  * {@code otel-logs} 另看采集栈是否开了应用日志）。前端置灰读的是同一份旗标，两边口径一致。
  *
  * <p>⚠️ <b>只在「从关到开 / 新建」时调用</b>：已开启的功能允许关闭、不追溯 —— 组件被卸掉后，
@@ -67,6 +70,24 @@ public class ComponentFeatureGuard {
             throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
                     "无法" + action + "：" + reason);
         }
+    }
+
+    /** 同一依赖可能在两个入口被探测到。保留各自的副本数，同一影响只解释一次。 */
+    static String mergeWarnings(String... warnings) {
+        var messages = new LinkedHashSet<String>();
+        for (String warning : warnings) {
+            if (warning == null || warning.isBlank()) continue;
+            messages.addAll(List.of(warning.split("；")));
+        }
+        if (messages.isEmpty()) return null;
+        for (String note : List.of(ReplicaAvailability.SERVICE_NOTICE, ReplicaAvailability.NODE_NOTICE)) {
+            var counts = messages.stream().filter(s -> s.endsWith(note))
+                    .map(s -> s.substring(0, s.length() - note.length())).toList();
+            if (counts.size() < 2) continue;
+            messages.removeIf(s -> s.endsWith(note));
+            messages.add(String.join("、", counts) + note);
+        }
+        return String.join("；", messages).replace("。；", "；");
     }
 
     public static String unavailableReason(ComponentFlagDTO flag) {

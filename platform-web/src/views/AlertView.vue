@@ -17,6 +17,7 @@ import type { AlertQuery, PlatformAlertEvent } from '@/types'
 import { usePermission } from '@/stores/permission'
 import { useResourceContext } from '@/stores/context'
 import PageHeader from '@/components/PageHeader.vue'
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { fmtDate } from '@/utils/format'
 
@@ -337,6 +338,7 @@ const clusterDesc = computed(() => {
     />
 
     <template v-else>
+      <MonitoringAvailability :cluster-id="queryClusterId" feature="servicemonitor" />
       <div class="panel filter-panel">
         <div class="filter-row">
           <el-date-picker

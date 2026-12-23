@@ -2,11 +2,14 @@ package com.coding.platformapi.images;
 
 import com.coding.platformapi.services.ClusterService;
 import com.coding.platformapi.services.HarborRegistryService;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,6 +46,32 @@ class ImageRegistryServiceTest {
         var svc = service("", "platform", true);
         assertThatThrownBy(() -> svc.requirePlatform("c1")).hasMessageContaining("Harbor 运行异常");
         assertThat(svc.resolve("c1")).isEqualTo(ImageRegistry.OFFICIAL);
+    }
+
+    @Test
+    void degradedManagementHarborRemainsAvailableAndItsWarningFollowsTheSelectedHost() {
+        when(cluster.managementClusterId()).thenReturn("mgmt");
+        when(harbor.harborHost("mgmt")).thenReturn("harbor.test");
+        var degraded = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
+        when(harbor.imageSourceGate("harbor.test")).thenReturn(degraded);
+        var svc = service("", "platform", true);
+        assertThat(svc.platformGate("biz")).isEqualTo(degraded);
+        verify(harbor).imageSourceGate("harbor.test");
+        svc.requirePlatform("biz");
+        assertThat(svc.rewrite("biz", "redis:7", ImageSource.PLATFORM))
+                .isEqualTo("harbor.test/platform/docker.io/library/redis:7");
+
+        when(cluster.imageRegistryHost("biz")).thenReturn("https://external.test/");
+        when(harbor.imageSourceGate("external.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
+        assertThat(svc.platformGate("biz")).isEqualTo(HarborInstallLocator.Gate.CLEAR);
+    }
+
+    @Test
+    void disabledImageSourceSkipsLookupAndOnlyReportsAnIssue() {
+        var svc = service("harbor.test", "", false);
+        assertThat(svc.platformGate("c1").issue()).contains("未配置");
+        assertThat(svc.platformGate("c1").warning()).isNull();
+        verify(harbor, never()).imageSourceGate("harbor.test");
     }
 
     @Test

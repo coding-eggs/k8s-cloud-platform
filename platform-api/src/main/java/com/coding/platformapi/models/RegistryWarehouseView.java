@@ -22,5 +22,6 @@ public record RegistryWarehouseView(
         int projectCount,
         @Schema(description = "OK / ERROR") String health,
         String message,
-        @Schema(description = "平台 Harbor 的组件门禁原因，与上次连接测试错误分开") String componentIssue) {
+        @Schema(description = "平台 Harbor 的组件门禁原因，与上次连接测试错误分开") String componentIssue,
+        @Schema(description = "平台 Harbor 仍可使用时的降级提示") String componentWarning) {
 }

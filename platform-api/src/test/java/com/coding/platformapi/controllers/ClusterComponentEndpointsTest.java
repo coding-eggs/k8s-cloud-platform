@@ -2,7 +2,9 @@ package com.coding.platformapi.controllers;
 
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.services.ClusterComponentService;
+import com.coding.platformapi.services.ComponentInstallService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -30,12 +32,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ClusterComponentEndpointsTest {
 
     private final ClusterComponentService svc = mock(ClusterComponentService.class);
+    private final ComponentInstallService installs = mock(ComponentInstallService.class);
 
     private MockMvc mvc() {
         ClusterController controller = new ClusterController();
         ReflectionTestUtils.setField(controller, "componentService", svc);
-        ReflectionTestUtils.setField(controller, "componentInstallService",
-                mock(com.coding.platformapi.services.ComponentInstallService.class));
+        ReflectionTestUtils.setField(controller, "componentInstallService", installs);
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -44,15 +46,20 @@ class ClusterComponentEndpointsTest {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode("metrics-server");
         s.setState("NOT_INSTALLED");
-        when(svc.adminStatus("c1")).thenReturn(List.of(s));
+        when(svc.adminStatus("c1")).thenReturn(List.of(s, new ComponentStatusDTO()));
+        when(installs.platformImageGate("c1")).thenReturn(new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
 
         mvc().perform(post("/cluster/components").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].code").value("metrics-server"))
-                .andExpect(jsonPath("$.data[0].state").value("NOT_INSTALLED"));
+                .andExpect(jsonPath("$.data[0].state").value("NOT_INSTALLED"))
+                .andExpect(jsonPath("$.data[0].platformImageIssue").doesNotExist())
+                .andExpect(jsonPath("$.data[0].platformImageWarning").value("Harbor 部分就绪"))
+                .andExpect(jsonPath("$.data[1].platformImageWarning").value("Harbor 部分就绪"));
 
         verify(svc).adminStatus("c1");
+        verify(installs).platformImageGate("c1");
     }
 
     @Test

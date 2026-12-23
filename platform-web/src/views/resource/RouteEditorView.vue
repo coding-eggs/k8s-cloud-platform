@@ -320,15 +320,15 @@ function validate(): string | null {
   return formEl.value?.validate() ?? null
 }
 
-const { routeReason } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctx3 })
-const blockedReason = computed(() => routeReason(form.parentRefs.filter(p => p.name.trim()).map(p => ({
+const { routeAccess } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctx3 })
+const access = computed(() => routeAccess(form.parentRefs.filter(p => p.name.trim()).map(p => ({
   name: p.name.trim(), kind: p.parentKind || null, namespace: p.namespace.trim() || null, group: p.group,
 }))))
 const saving = ref(false)
 /** 保存能力：新建看 create 码、编辑看 update 码（后端仍是权威，这里只是不发注定被拒的请求） */
 const canSave = computed(() => {
   const m = kindMeta(kind.value)
-  return !blockedReason.value && perm.has(editing.value ? m.updateCode : m.createCode)
+  return !access.value.reason && perm.has(editing.value ? m.updateCode : m.createCode)
 })
 
 async function submit(): Promise<void> {
@@ -401,7 +401,7 @@ onMounted(() => { void load() })
     <PageHeader title="路由策略" :description="contextDesc">
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" :closable="false" show-icon />
+    <el-alert v-if="access.notice" :title="access.notice" type="warning" :closable="false" show-icon />
 
     <EmptyState
       v-if="detailState === 'error'"

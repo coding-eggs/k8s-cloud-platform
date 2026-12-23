@@ -87,6 +87,10 @@ public class HarborRegistryService {
         return harborInstalls.endpointIssue(host, false);
     }
 
+    public HarborInstallLocator.Gate imageSourceGate(String host) {
+        return harborInstalls.endpointGate(host, false);
+    }
+
     /** 平台自己的镜像项目（平台自身构建产物；上游镜像按下面的 {@link #UPSTREAM_PROJECTS} 分） */
     public static final String PLATFORM_PROJECT = "platform";
 

@@ -167,7 +167,7 @@ const meshOf = (row: K8sService | null) => meshLabelState(row?.labels)
 /** 集群 ambient 状态由同一组件旗标提供。 */
 const meshStatus = useMeshStatus(computed(() => state.clusterId ?? null))
 const ambientEnabled = computed(() => meshStatus.istioAmbient.value)
-const ambientKnown = computed(() => meshStatus.ambientKnown.value)
+const ambientWarning = meshStatus.ambientWarning
 
 /** 网格列/抽屉里的 waypoint 展示文案 */
 function meshText(row: K8sService | null): string {
@@ -239,6 +239,7 @@ usePaletteAction({
       <el-button v-if="canCreate" type="primary" :disabled="!ready" @click="goEditor(null)">创建 Service</el-button>
     </PageHeader>
 
+    <el-alert v-if="ready && ambientWarning" :title="ambientWarning" type="warning" :closable="false" show-icon />
     <EmptyState
       v-if="ready && list.length === 0 && !loading"
       title="该命名空间下暂无 Service"
@@ -274,7 +275,7 @@ usePaletteAction({
         </el-table-column>
         <el-table-column label="网格" width="190">
           <template #default="{ row }">
-            <el-tag v-if="meshKind(row) === 'waypoint'" size="small" type="success" effect="plain">
+            <el-tag v-if="meshKind(row) === 'waypoint'" size="small" :type="ambientEnabled && !ambientWarning ? 'success' : 'warning'" effect="plain">
               waypoint: {{ meshText(row) }}
             </el-tag>
             <el-tag v-else-if="meshKind(row) === 'none'" size="small" type="info" effect="plain">L7 未启用</el-tag>
@@ -349,7 +350,7 @@ usePaletteAction({
             <el-descriptions-item label="本服务 waypoint">{{ meshText(detail) }}</el-descriptions-item>
             <el-descriptions-item label="继承优先级">Pod &gt; Service &gt; Namespace</el-descriptions-item>
             <el-descriptions-item label="集群 ambient">
-              {{ !ambientKnown ? '未探测' : (ambientEnabled ? '已启用' : '未启用') }}
+              {{ ambientEnabled ? (ambientWarning ? '部分可用' : '已启用') : meshStatus.ambientNotice.value }}
             </el-descriptions-item>
           </el-descriptions>
           <p class="mesh-tip">

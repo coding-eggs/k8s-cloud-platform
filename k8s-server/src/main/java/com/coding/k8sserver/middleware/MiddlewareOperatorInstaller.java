@@ -1,19 +1,22 @@
 package com.coding.k8sserver.middleware;
 
-import com.coding.common.models.image.ImageRewriter;
-
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.image.ImageRewriter;
+import com.coding.common.models.k8s.ReplicaAvailability;
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorResources.ReleaseState;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.io.IOException;
@@ -22,10 +25,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import com.coding.k8sserver.components.ChartImageOverlay;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
  * 中间件 Operator 的安装与状态判定。
@@ -143,15 +142,32 @@ public class MiddlewareOperatorInstaller {
         var entry = catalog.require(code);
         KubernetesClient client = clients.getAdminClient(clusterId);
 
-        boolean crds = entry.requiredCrds().stream()
-                .allMatch(n -> crdOrNull(client, n) != null);
+        boolean crds = entry.requiredCrds().stream().allMatch(n -> {
+            var crd = crdOrNull(client, n);
+            return crd != null && (crd.getMetadata() == null || crd.getMetadata().getDeletionTimestamp() == null);
+        });
 
         HelmResult manifest = helm.manifest(clients.adminKubeconfig(clusterId),
                 MiddlewareOperatorCatalog.releaseName(code), MiddlewareOperatorCatalog.NAMESPACE);
         boolean releaseExists = manifest.ok();
         List<Workload> workloads = releaseExists ? workloadsOf(manifest.output()) : List.of();
-        boolean ready = crds && !workloads.isEmpty()
-                && workloads.stream().allMatch(w -> workloadReady(client, w.kind(), w.name()));
+        // 安装验收继续要求副本齐备。业务入口允许部分副本就绪，但不能略过任何必要工作负载。
+        boolean available = crds && !workloads.isEmpty();
+        List<String> partial = new ArrayList<>();
+        if (available) {
+            for (Workload w : workloads) {
+                var status = workloadStatus(client, w.kind(), w.name());
+                if (!status.available()) {
+                    available = false;
+                    break;
+                }
+                if (!status.complete()) {
+                    String state = status.ready() < status.desired() ? "部分就绪" : "副本调整中";
+                    partial.add(state + "（" + status.ready() + "/" + status.desired() + "）");
+                }
+            }
+        }
+        boolean ready = available && partial.isEmpty();
 
         MiddlewareOperatorStatusDTO out = new MiddlewareOperatorStatusDTO();
         out.setCode(code);
@@ -166,12 +182,14 @@ public class MiddlewareOperatorInstaller {
         // 把 CRD 存在算作已安装会让卡片状态与事实相反
         out.setInstalled(releaseExists);
         out.setReady(ready);
+        out.setAvailable(available);
         // 「有没有升级可做」以集群里实际的 chart 版本为准：Deployment/StatefulSet 上有 helm.sh/chart 标签
         String installedVersion = releaseExists ? installedChartVersion(client, workloads) : null;
         out.setInstalledChartVersion(installedVersion);
         out.setUpgradeAvailable(installedVersion != null
                 && !installedVersion.equals(entry.chartVersion()));
         out.setMessage(ready ? "运行中"
+                : available ? "Operator " + String.join("、", partial) + "，仍可创建实例。"
                 : state == ReleaseState.UNKNOWN ? "无法确认 Helm 发布状态，请检查集群连接和权限后刷新"
                 : !releaseExists ? "Operator 尚未安装（helm release 不存在）"
                 : !crds ? "CRD 未就绪（安装可能仍在进行）"
@@ -255,36 +273,38 @@ public class MiddlewareOperatorInstaller {
         return client.apiextensions().v1().customResourceDefinitions().withName(name).get();
     }
 
-    /** 判一个工作负载是否就绪（包级：单测覆写）。 */
-    boolean workloadReady(KubernetesClient client, String kind, String name) {
+    /** 同一次读取同时判断安装完成和业务可用，不重复查询工作负载。 */
+    WorkloadStatus workloadStatus(KubernetesClient client, String kind, String name) {
         if ("StatefulSet".equals(kind)) {
-            var sts = client.apps().statefulSets()
-                    .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get();
-            if (sts == null || sts.getSpec() == null) {
-                return false;
-            }
-            int want = sts.getSpec().getReplicas() == null ? 1 : sts.getSpec().getReplicas();
-            if (want <= 0) {
-                return false;
-            }
-            return sts.getStatus() != null
-                    && sts.getStatus().getReadyReplicas() != null
-                    && sts.getStatus().getReadyReplicas() >= want;
+            return WorkloadStatus.of(client.apps().statefulSets()
+                    .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get());
         }
-        Deployment d = client.apps().deployments()
-                .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get();
-        return deploymentReady(d);
+        return WorkloadStatus.of(client.apps().deployments()
+                .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get());
     }
 
-    private static boolean deploymentReady(Deployment d) {
-        if (d == null || d.getSpec() == null || d.getSpec().getReplicas() == null
-                || d.getSpec().getReplicas() <= 0) {
-            return false;
+    record WorkloadStatus(Integer ready, Integer desired, boolean stateful) {
+        static final WorkloadStatus UNKNOWN = new WorkloadStatus(null, null, false);
+
+        static WorkloadStatus of(Deployment d) {
+            if (d == null || d.getSpec() == null || d.getStatus() == null ||
+                    (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) return UNKNOWN;
+            return new WorkloadStatus(d.getStatus().getReadyReplicas(), d.getSpec().getReplicas(), false);
         }
-        if (d.getStatus() == null || d.getStatus().getReadyReplicas() == null) {
-            return false;
+
+        static WorkloadStatus of(StatefulSet s) {
+            if (s == null || s.getSpec() == null || s.getStatus() == null ||
+                    (s.getMetadata() != null && s.getMetadata().getDeletionTimestamp() != null)) return UNKNOWN;
+            return new WorkloadStatus(s.getStatus().getReadyReplicas(), s.getSpec().getReplicas(), true);
         }
-        return Objects.equals(d.getStatus().getReadyReplicas(), d.getSpec().getReplicas());
+
+        boolean available() {
+            return ReplicaAvailability.serving(ready, desired);
+        }
+
+        boolean complete() {
+            return available() && (stateful ? ready >= desired : ready.equals(desired));
+        }
     }
 
     /** 从 helm get manifest 里取出 Deployment / StatefulSet 的名字（chart 无关）。 */

@@ -101,6 +101,29 @@ class PipelineRetentionAndCapabilityTest {
     }
 
     @Test
+    void partialTektonAndDefaultWorkspaceOnlyWarnUnlessARequiredServiceStops() {
+        when(componentService.flags("c1")).thenReturn(Map.of("ci",
+                new ComponentFlagDTO(true, null, List.of(), "Tekton 部分就绪（1/2）")));
+        var workspace = sc("nfs.csi.k8s.io");
+        workspace.setIsDefault(true);
+        workspace.setWarning("NFS 节点部分就绪（3/4）");
+        var unrelated = sc("external.csi");
+        unrelated.setIsDefault(false);
+        unrelated.setWarning("其他存储类");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(workspace, unrelated));
+        var result = capability.available("c1");
+        assertThat(result.available()).isTrue();
+        assertThat(result.warning()).contains("1/2", "3/4").doesNotContain("其他");
+        assertThat(result.reason()).isNull();
+        capability.requireRun("c1");
+        workspace.setUnavailableReason("卷供应控制器未就绪");
+        var blocked = capability.available("c1");
+        assertThat(blocked.available()).isFalse();
+        assertThat(blocked.reason()).contains("未就绪");
+        assertThat(blocked.warning()).isNull();
+    }
+
+    @Test
     void withoutTektonTheFeatureIsUnavailableWithAReason() {
         tekton(false);
 

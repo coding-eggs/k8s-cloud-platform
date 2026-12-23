@@ -34,7 +34,7 @@ import PipelineSourceFiles from './PipelineSourceFiles.vue'
 import { baseText, refText, repoShort } from './sourceRefText'
 import {
   buildParameters, defaultDeployment, deploymentAfterMask, emptyParameters, imageTagError, imageTagLabels, imageTagPreview,
-  imageRegistryIssue, javaOptions, previousParameters, profileError, runSummary,
+  imageRegistryIssue, imageRegistryWarnings, javaOptions, previousParameters, profileError, runSummary,
 } from './runParameters'
 import { useRunPreview } from './useRunPreview'
 
@@ -309,6 +309,7 @@ const registryIssue = computed(() => {
   if (fetchingConnections.value) return '正在检查镜像仓库连接…'
   return connectionError.value || imageRegistryIssue(images.value, connections.value)
 })
+const registryWarnings = computed(() => imageRegistryWarnings(images.value, connections.value))
 let connectionRequest = 0
 async function loadConnections() {
   const current = ++connectionRequest
@@ -407,6 +408,8 @@ async function confirm() {
       </div>
     </template>
     <div class="dialog-body" v-loading="submitting || reusing">
+      <el-alert v-if="gate.warning.value" type="warning" :closable="false" show-icon :title="gate.warning.value" />
+      <el-alert v-for="message in registryWarnings" :key="message" type="warning" :closable="false" show-icon :title="message" />
       <section v-if="gitNodes.length || hasImageNodes || builds.length" class="run-panel settings" aria-label="源码与构建参数">
         <div v-if="gitNodes.length || hasImageNodes" class="source-grid"
              :class="{ 'has-tag': hasImageNodes, 'tag-only': !gitNodes.length }">

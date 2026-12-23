@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.ReplicaAvailability;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import io.fabric8.kubernetes.client.KubernetesClient;
 
@@ -11,7 +12,9 @@ import java.util.Set;
 public final class StorageDriverReadiness {
     private final KubernetesClient client;
     private final Set<String> registered;
-    private final Map<String, Boolean> deployments = new HashMap<>();
+    private final Map<String, ControllerStatus> deployments = new HashMap<>();
+
+    private record ControllerStatus(String unavailableReason, String warning) {}
 
     public StorageDriverReadiness(KubernetesClient client, Set<String> registered) {
         this.client = client;
@@ -27,33 +30,35 @@ public final class StorageDriverReadiness {
             row.setUnavailableReason("未探测到 " + name + " 驱动注册，请检查组件安装和运行状态");
             return;
         }
-        try {
-            if (!(nfs ? ready("kube-system", "csi-nfs-controller") : ready("longhorn-system", "csi-provisioner"))) {
-                row.setUnavailableReason(name + " 卷供应控制器未就绪，请检查集群组件");
-                return;
-            }
-        } catch (RuntimeException e) {
-            row.setUnavailableReason("暂时无法获取 " + name + " 卷供应控制器状态，请重新探测");
-            return;
-        }
+        String namespace = nfs ? "kube-system" : "longhorn-system";
+        var provisioner = controller(namespace, nfs ? "csi-nfs-controller" : "csi-provisioner", name + " 卷供应控制器");
+        row.setUnavailableReason(provisioner.unavailableReason());
+        row.setWarning(provisioner.warning());
+        if (provisioner.unavailableReason() != null) return;
+
         // NFS 的快照控制器随驱动安装。Longhorn 的快照插件独立部署，不要求安装 NFS。
-        try {
-            if (!(nfs ? ready("kube-system", "snapshot-controller") : ready("longhorn-system", "csi-snapshotter"))) {
-                row.setSnapshotUnavailableReason(name + " 快照控制器未就绪，请检查集群组件");
-            }
-        } catch (RuntimeException e) {
-            row.setSnapshotUnavailableReason("暂时无法获取 " + name + " 快照控制器状态，请重新探测");
-        }
+        var snapshot = controller(namespace, nfs ? "snapshot-controller" : "csi-snapshotter", name + " 快照控制器");
+        row.setSnapshotUnavailableReason(snapshot.unavailableReason());
+        row.setSnapshotWarning(snapshot.warning());
     }
 
-    private boolean ready(String namespace, String name) {
+    private ControllerStatus controller(String namespace, String name, String label) {
         return deployments.computeIfAbsent(namespace + "/" + name, key -> {
-            var d = client.apps().deployments().inNamespace(namespace).withName(name).get();
-            if (d == null || d.getStatus() == null || d.getSpec() == null
-                    || (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) return false;
-            Integer desired = d.getSpec().getReplicas();
-            Integer available = d.getStatus().getAvailableReplicas();
-            return desired != null && desired > 0 && available != null && available >= desired;
+            var unknown = new ControllerStatus("暂时无法获取 " + label + "状态，请重新探测", null);
+            var offline = new ControllerStatus(label + "未就绪，请检查集群组件", null);
+            try {
+                var d = client.apps().deployments().inNamespace(namespace).withName(name).get();
+                if (d == null || (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) return offline;
+                if (d.getSpec() == null || d.getStatus() == null) return unknown;
+                Integer desired = d.getSpec().getReplicas();
+                Integer available = d.getStatus().getAvailableReplicas();
+                if (desired == null || available == null) return unknown;
+                if (!ReplicaAvailability.serving(available, desired)) return offline;
+                // 滚动更新期间只要还有可用副本就能提供服务；缩到 0 时不能依赖残留副本。
+                return new ControllerStatus(null, ReplicaAvailability.partialWarning(label, available, desired, false));
+            } catch (RuntimeException e) {
+                return unknown;
+            }
         });
     }
 

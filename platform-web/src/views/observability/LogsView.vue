@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, InfoFilled, Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import MonitoringAvailability from '@/components/MonitoringAvailability.vue'
 import { logApi, podApi, workloadApi } from '@/api'
 import type { K8sLogEntry } from '@/types'
 import { useResourceContext } from '@/stores/context'
@@ -327,6 +328,7 @@ watch(() => [state.tenantId, state.clusterId, state.namespace], () => {
 <template>
   <div class="logs-page">
     <PageHeader title="日志查询" description="查询应用日志（OTel → ES）；范围取顶栏的租户 / 集群 / 命名空间，另可按工作负载 / 关键词 / 时间过滤" />
+    <MonitoringAvailability :cluster-id="state.clusterId" feature="otel-logs" />
 
     <div class="panel logs-toolbar">
       <div class="logs-toolbar-main">

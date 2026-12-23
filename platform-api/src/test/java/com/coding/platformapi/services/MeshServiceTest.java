@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -19,7 +20,7 @@ import static org.mockito.Mockito.when;
  * <p>收口前的三层来源（ztunnel 活探 + 两组 capability 各判一次）已合并成一份派生实现
  * （{@link ClusterComponentService}）。本测试钉住三件事：
  * <ol>
- *   <li>三个布尔按组件 <b>state == INSTALLED_HEALTHY</b> 派生 —— 「装了但不健康」不算可用；</li>
+ *   <li>Istio 安装状态与 Ambient 可用性分别判断，部分就绪可用，关键服务无就绪副本时阻断；</li>
  *   <li>{@code gatewayApiVersions} 仍来自 capability 列（组件清单不回答"哪些版本"）；</li>
  *   <li>未探测（全部 UNKNOWN）→ 全 false，<b>不抛</b> —— "不知道"不是"没装"，但 DTO 只有布尔，
  *       全 false 与既有"未探测"渲染一致。</li>
@@ -70,7 +71,7 @@ class MeshServiceTest {
     void missingDataPlaneBlocksAmbientEvenWhenIstiodIsHealthy() {
         stubCapability(null);
         var istio = status("istio", ClusterComponentService.HEALTHY);
-        istio.setFeatureBlocks(java.util.Map.of("ambient-mesh", "缺少 ztunnel"));
+        istio.setFeatureBlocks(Map.of("ambient-mesh", "缺少 ztunnel"));
         when(componentService.status("c1")).thenReturn(List.of(istio));
 
         MeshStatusDTO dto = svc.meshStatus("c1");
@@ -154,7 +155,38 @@ class MeshServiceTest {
     }
 
     @Test
-    void unhealthyIstioDoesNotAllowAmbient() {
+    void ambientRemainsAvailableWithPartialControlPlaneAndNodeCoverage() {
+        stubCapability(null);
+        var istio = status("istio", ClusterComponentService.UNHEALTHY);
+        istio.setReady(1);
+        istio.setDesired(2);
+        istio.setFeatureWarning("Istio 部分就绪（1/2）");
+        istio.setFeatureWarnings(Map.of("ambient-mesh", "Istio ztunnel 部分就绪（3/4）"));
+        istio.setFeatureBlocks(Map.of("harbor-route", "缺少 external-gateway"));
+        when(componentService.status("c1")).thenReturn(List.of(istio));
+
+        var dto = svc.meshStatus("c1");
+        assertThat(dto.isHasIstio()).isTrue();
+        assertThat(dto.isIstioAmbient()).isTrue();
+
+        istio.setFeatureBlocks(Map.of("ambient-mesh", "Istio CNI 未就绪"));
+        assertThat(svc.meshStatus("c1").isIstioAmbient()).isFalse();
+    }
+
+    @Test
+    void istioWithZeroReadyReplicasIsInstalledButCannotServeAmbient() {
+        var istio = status("istio", ClusterComponentService.UNHEALTHY);
+        istio.setReady(0);
+        istio.setDesired(2);
+        when(componentService.status("c1")).thenReturn(List.of(istio));
+
+        var dto = svc.meshStatus("c1");
+        assertThat(dto.isHasIstio()).isTrue();
+        assertThat(dto.isIstioAmbient()).isFalse();
+    }
+
+    @Test
+    void unknownReplicaCountsDoNotAllowAmbientOnUnhealthyIstio() {
         when(componentService.status("c1")).thenReturn(List.of(status("istio", ClusterComponentService.UNHEALTHY)));
         var status = svc.meshStatus("c1");
         assertThat(status.isHasIstio()).isTrue();

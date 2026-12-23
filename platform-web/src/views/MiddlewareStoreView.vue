@@ -23,7 +23,7 @@ import MiddlewareIcon from '@/components/middleware/MiddlewareIcon.vue'
 import MiddlewareConnectionDialog from '@/components/middleware/MiddlewareConnectionDialog.vue'
 import { loadMiddlewareClusters } from '@/components/middleware/middlewareClusters'
 import { useMiddlewareTenant } from '@/components/middleware/middlewareTenant'
-import { MIDDLEWARE_FIELDS, middlewareStorageIssue, toQuantity } from '@/components/middleware/middlewareForms'
+import { MIDDLEWARE_FIELDS, middlewareAvailable, middlewareStorageIssue, operatorNotice, toQuantity } from '@/components/middleware/middlewareForms'
 import type { MiddlewareField } from '@/components/middleware/middlewareForms'
 import type { K8sCluster, MiddlewareCatalogItem, MiddlewareFormOptions } from '@/types'
 
@@ -69,9 +69,13 @@ const formLoading = ref(false)
 const formError = ref('')
 const componentGate = useClusterComponents(computed(() => createVisible.value ? clusterId.value : null))
 const metricsIssue = computed(() => componentGate.unavailableReason('servicemonitor'))
+const metricsNotice = computed(() => componentGate.notice('servicemonitor'))
 const storageIssue = computed(() => middlewareStorageIssue(createItem.value?.code, form.value.storageSize,
   form.value.storageClass, formOptions.value.storageClassIssues))
+const storageNotice = computed(() => storageIssue.value || middlewareStorageIssue(createItem.value?.code, form.value.storageSize,
+  form.value.storageClass, formOptions.value.storageClassWarnings))
 const createBlocked = computed(() => formLoading.value || !!formError.value || !!storageIssue.value
+  || !createItem.value || !middlewareAvailable(createItem.value)
   || (form.value.metricsEnabled && !!metricsIssue.value)
   || (createItem.value?.code === 'milvus' && form.value.objectStorageType === 'PLATFORM'
     && (!formOptions.value.objectStorageAvailable || !tenantId.value)))
@@ -225,6 +229,7 @@ async function loadFormOptions(): Promise<void> {
 }
 
 function openCreate(item: MiddlewareCatalogItem): void {
+  if (!middlewareAvailable(item)) return
   resetForm(item)
   void loadFormOptions()
   createVisible.value = true
@@ -356,7 +361,8 @@ async function installOperator(item: MiddlewareCatalogItem): Promise<void> {
     if (target !== clusterId.value) return
     inventory.hooks.refreshIfUsed()
     inventory.crds.refreshIfUsed()
-    ElMessage.success(status.ready ? 'Operator 已就绪' : (status.message ?? '安装已提交'))
+    if (status.ready) ElMessage.success('Operator 已就绪')
+    else ElMessage.warning(status.message || '安装已提交，Operator 尚未完全就绪')
     await refresh()
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '安装失败')
@@ -473,6 +479,7 @@ usePaletteAction({
               <el-tag v-if="item.chartBacked" size="small" type="info" effect="plain">无需 Operator</el-tag>
               <el-tag v-else-if="item.operatorResources?.releaseState === 'UNKNOWN'" size="small" type="warning">发布状态未知</el-tag>
               <el-tag v-else-if="item.operatorReady" size="small" type="success" effect="plain">可用</el-tag>
+              <el-tag v-else-if="item.operatorAvailable" size="small" type="warning" effect="plain">降级可用</el-tag>
               <el-tag v-else-if="item.operatorInstalled" size="small" type="warning" effect="plain">Operator 异常</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">未装 Operator</el-tag>
             </div>
@@ -488,7 +495,7 @@ usePaletteAction({
               </template>
               <template v-else>
                 <el-button
-                  v-if="perm.isAdmin && !item.chartBacked && !item.operatorReady"
+                  v-if="perm.isAdmin && !middlewareAvailable(item)"
                   size="small"
                   :loading="operating === item.code"
                   @click="installOperator(item)"
@@ -497,12 +504,10 @@ usePaletteAction({
                   v-else
                   type="primary"
                   size="small"
-                  :disabled="!clusterId || (!item.chartBacked && !item.operatorReady)"
+                  :disabled="!clusterId || !middlewareAvailable(item)"
                   @click="openCreate(item)"
                 >创建实例</el-button>
-                <span v-if="!item.chartBacked && !item.operatorReady" class="mw-hint">
-                  需要管理员先安装 {{ item.name }} Operator
-                </span>
+                <span v-if="operatorNotice(item)" class="mw-hint mw-operator-notice" role="status">{{ operatorNotice(item) }}</span>
               </template>
             </div>
           </div>
@@ -518,7 +523,7 @@ usePaletteAction({
           <el-table-column prop="code" label="code" width="140" />
           <el-table-column label="状态" width="140">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.operatorReady ? 'success' : row.operatorInstalled ? 'warning' : 'info'">
+              <el-tag size="small" :type="row.operatorReady ? 'success' : row.operatorInstalled || row.operatorAvailable ? 'warning' : 'info'">
                 {{ operatorStatus(row) }}
               </el-tag>
             </template>
@@ -561,6 +566,7 @@ usePaletteAction({
       width="960px"
       :close-on-click-modal="false"
     >
+      <el-alert v-if="createItem && operatorNotice(createItem)" :title="operatorNotice(createItem)" type="warning" :closable="false" show-icon />
       <el-form class="mw-create-form" label-width="150px" label-position="left">
         <el-form-item label="形态">
           <div class="mw-mode-wrap">
@@ -596,8 +602,8 @@ usePaletteAction({
             <el-radio-button value="PLATFORM" :disabled="formLoading || !!formError || !!formOptions.platformImageIssue">平台 Harbor</el-radio-button>
             <el-radio-button value="OFFICIAL">官方</el-radio-button>
           </el-radio-group>
-          <div v-if="formLoading || formOptions.platformImageIssue" class="mw-form-help">
-            {{ formLoading ? '正在检查平台镜像仓库…' : formOptions.platformImageIssue }}
+          <div v-if="formLoading || formOptions.platformImageIssue || formOptions.platformImageWarning" class="mw-form-help" role="status">
+            {{ formLoading ? '正在检查平台镜像仓库…' : formOptions.platformImageIssue || formOptions.platformImageWarning }}
           </div>
           <div v-else class="mw-form-help">
             平台 Harbor 会把实例用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>；
@@ -645,21 +651,21 @@ usePaletteAction({
           <el-select v-model="form.storageClass" style="width: 100%" clearable placeholder="集群默认" :loading="formLoading">
             <el-option v-for="sc in formOptions.storageClasses" :key="sc" :label="sc" :value="sc"
                        :disabled="!!formOptions.storageClassIssues?.[sc]">
-              {{ sc }} {{ formOptions.storageClassIssues?.[sc] }}
+              {{ sc }} {{ formOptions.storageClassIssues?.[sc] || formOptions.storageClassWarnings?.[sc] }}
             </el-option>
           </el-select>
-          <div v-if="formLoading || formError || storageIssue" class="mw-form-help" role="status">
-            {{ formLoading ? '正在检查存储状态…' : formError || storageIssue }}
+          <div v-if="formLoading || formError || storageNotice" class="mw-form-help" role="status">
+            {{ formLoading ? '正在检查存储状态…' : formError || storageNotice }}
             <el-button v-if="!formLoading" link type="primary" @click="loadFormOptions">重新探测</el-button>
           </div>
         </el-form-item>
         <el-form-item label="业务指标">
           <el-switch v-model="form.metricsEnabled" :disabled="!!metricsIssue && !form.metricsEnabled" active-text="采集该中间件的业务指标" />
-          <div v-if="metricsIssue" class="mw-form-help" role="status">
-            {{ metricsIssue }}
+          <div v-if="metricsNotice" class="mw-form-help" role="status">
+            {{ metricsNotice }}
             <el-button v-if="!componentGate.loading.value" link type="primary" @click="componentGate.load()">重新探测</el-button>
           </div>
-          <div v-else class="mw-form-help">
+          <div v-if="!metricsIssue" class="mw-form-help">
             关闭时不装 exporter、不建 ServiceMonitor；资源用量（CPU/内存/网络/磁盘）不受影响。
             Redis/ES/MySQL 会多一个 exporter 边车容器
           </div>
@@ -703,6 +709,9 @@ usePaletteAction({
             </div>
             <div v-else-if="!tenantId" class="mw-form-help">
               平台桶必须归属某个租户：请先在顶栏选择租户，或改用「自带 S3」
+            </div>
+            <div v-else-if="formOptions.objectStorageWarning" class="mw-form-help" role="status">
+              {{ formOptions.objectStorageWarning }}
             </div>
           </el-form-item>
           <template v-if="form.objectStorageType === 'CUSTOM'">
@@ -809,6 +818,7 @@ usePaletteAction({
   border-top: 1px solid var(--border);
 }
 .mw-hint { font-size: 12px; color: var(--text-3); }
+.mw-operator-notice { min-width: 0; overflow-wrap: anywhere; color: var(--el-color-warning-dark-2); }
 .mw-form-help { margin-top: 4px; font-size: 12px; color: var(--text-3); line-height: 1.5; }
 .mw-mode-wrap { display: flex; flex-direction: column; gap: 2px; }
 .mw-form-note { margin: 4px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.6; }

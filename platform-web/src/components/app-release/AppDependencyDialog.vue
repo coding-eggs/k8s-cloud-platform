@@ -16,7 +16,7 @@ import { ElMessage } from 'element-plus'
 import { appDependencyApi, middlewareApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
-import { MIDDLEWARE_FIELDS, middlewareStorageIssue, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
+import { MIDDLEWARE_FIELDS, middlewareAvailable, middlewareStorageIssue, operatorNotice, toQuantity, type MiddlewareField } from '@/components/middleware/middlewareForms'
 import type { AppCopyItem, AppDependencyRequest, MiddlewareCatalogItem, MiddlewareInstance } from '@/types'
 import {
   CREATE_EXCLUDED, dependencyModes, emptyExternal, externalPayload, keyProblem, type DependencyMode, type ExternalForm,
@@ -67,6 +67,7 @@ const ALLOWED_FIELDS = ['replicas', 'cpuRequest', 'cpuLimit', 'memoryRequest', '
 const catalog = ref<MiddlewareCatalogItem[]>([])
 const storageClasses = ref<string[]>([])
 const storageIssues = ref<Record<string, string>>({})
+const storageWarnings = ref<Record<string, string>>({})
 const catalogLoading = ref(false)
 const code = ref('')
 const shape = ref('')
@@ -74,12 +75,12 @@ const version = ref('')
 const storageClass = ref('')
 const values = ref<Record<string, number | undefined>>({})
 const storageIssue = computed(() => middlewareStorageIssue(code.value, values.value.storageSize, storageClass.value, storageIssues.value))
+const storageNotice = computed(() => storageIssue.value || middlewareStorageIssue(code.value, values.value.storageSize, storageClass.value, storageWarnings.value))
 const units = ref<Record<string, string>>({})
 
 const creatable = computed(() => catalog.value.filter((c) => !CREATE_EXCLUDED.includes(c.code)
   && (!props.copyItem?.productType || props.copyItem.productType === c.code)))
 const item = computed(() => catalog.value.find((c) => c.code === code.value))
-const itemReady = (c: MiddlewareCatalogItem): boolean => c.chartBacked || c.operatorReady
 const modeInfo = computed(() => item.value?.modes.find((m) => m.mode === shape.value))
 const fixedReplicas = computed(() => modeInfo.value?.fixedReplicas ?? null)
 const minReplicas = computed(() => modeInfo.value?.minReplicas ?? 1)
@@ -90,6 +91,7 @@ async function loadCreateOptions(stale: () => boolean): Promise<void> {
   catalog.value = []
   storageClasses.value = []
   storageIssues.value = {}
+  storageWarnings.value = {}
   resetCreate()
   if (!props.clusterId) return
   catalogLoading.value = true
@@ -102,6 +104,7 @@ async function loadCreateOptions(stale: () => boolean): Promise<void> {
     catalog.value = c ?? []
     storageClasses.value = o?.storageClasses ?? []
     storageIssues.value = o ? o.storageClassIssues ?? {} : { '': '无法确认存储状态，请重新打开对话框' }
+    storageWarnings.value = o?.storageClassWarnings ?? {}
     resetCreate()
   } catch (e) {
     if (!stale()) error.value = errMsg(e, '中间件清单加载失败')
@@ -111,7 +114,7 @@ async function loadCreateOptions(stale: () => boolean): Promise<void> {
 }
 
 function resetCreate(): void {
-  const first = creatable.value.find(itemReady)
+  const first = creatable.value.find(middlewareAvailable)
   code.value = first?.code ?? ''
   applyCode()
 }
@@ -210,7 +213,7 @@ const extForm = ref<{ valid: boolean; reload: () => Promise<void> } | null>(null
 // ---------------- 提交 ----------------
 const canSubmit = computed(() => {
   if (!modeAllowed.value || !perm.has(apiCodes.applicationWrite) || !key.value || keyHint.value || submitting.value) return false
-  if (mode.value === 'CREATE') return !catalogLoading.value && !storageIssue.value && !!code.value && !!item.value && itemReady(item.value)
+  if (mode.value === 'CREATE') return !catalogLoading.value && !storageIssue.value && !!code.value && !!item.value && middlewareAvailable(item.value)
   if (mode.value === 'BIND') return bindable.value.some(i => i.id === instanceId.value)
   return !!extForm.value?.valid
 })
@@ -303,8 +306,11 @@ watch([visible, mode, modeAllowed, () => props.clusterId, () => props.tenantId],
         <div v-loading="catalogLoading">
           <el-form-item label="中间件" required>
             <el-select v-model="code" placeholder="选择中间件类型" style="width: 100%" @change="applyCode">
-              <el-option v-for="c in creatable" :key="c.code" :label="c.name + (itemReady(c) ? '' : '（组件未就绪）')" :value="c.code" :disabled="!itemReady(c)" />
+              <el-option v-for="c in creatable" :key="c.code" :label="c.name" :value="c.code" :disabled="!middlewareAvailable(c)">
+                {{ c.name }} {{ operatorNotice(c) }}
+              </el-option>
             </el-select>
+            <el-alert v-if="item && operatorNotice(item)" type="warning" :title="operatorNotice(item)" :closable="false" show-icon />
             <div class="app-dep-dlg__tip">实例建在本应用的命名空间 {{ namespace }}；Milvus 需要对象存储来源，请先在中间件商店创建，再用「绑定已有实例」。</div>
           </el-form-item>
           <template v-if="item">
@@ -341,10 +347,10 @@ watch([visible, mode, modeAllowed, () => props.clusterId, () => props.tenantId],
             <el-form-item label="StorageClass">
               <el-select v-model="storageClass" clearable placeholder="集群默认" style="width: 100%">
                 <el-option v-for="sc in storageClasses" :key="sc" :label="sc" :value="sc" :disabled="!!storageIssues[sc]">
-                  {{ sc }} {{ storageIssues[sc] }}
+                  {{ sc }} {{ storageIssues[sc] || storageWarnings[sc] }}
                 </el-option>
               </el-select>
-              <div v-if="storageIssue" class="app-dep-dlg__tip" role="status">{{ storageIssue }}</div>
+              <div v-if="storageNotice" class="app-dep-dlg__tip" role="status">{{ storageNotice }}</div>
             </el-form-item>
           </template>
         </div>

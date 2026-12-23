@@ -12,7 +12,7 @@
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
  */
-import { componentSummary } from '@/utils/componentHealth'
+import { canServe, componentSummary } from '@/utils/componentHealth'
 import { fmtDate } from '@/utils/format'
 import ComponentHealthCell from './ComponentHealthCell.vue'
 import LonghornFields from './LonghornFields.vue'
@@ -631,7 +631,7 @@ function dependencyIssue(code: string, name: string): string {
   const status = props.statuses.find(row => row.code === code)
   switch (status?.state) {
     case 'INSTALLED_HEALTHY': return ''
-    case 'INSTALLED_UNHEALTHY': return name + ' 运行异常，请检查组件状态'
+    case 'INSTALLED_UNHEALTHY': return canServe(status) ? '' : name + ' 运行异常，请检查组件状态'
     case 'NOT_INSTALLED': return '请先安装 ' + name
     default: return '暂时无法获取 ' + name + ' 状态，请重新探测'
   }
@@ -644,6 +644,21 @@ const dependencyBlock = computed(() => {
   if (d.showOtel && certIssue.value) return certIssue.value
   if (d.showHarbor && d.harbor.exposeMode === 'route') return routeIssue.value
   return !d.showHarbor && d.imageMirroring && d.imageSource === 'PLATFORM' ? platformImageIssue.value : ''
+})
+const dependencyWarnings = computed(() => {
+  if (dependencyBlock.value || props.loading) return []
+  const d = applyDialog.value
+  const warnings = new Set<string>()
+  if (d.showOtel) warnings.add(props.statuses.find(r => r.code === 'cert-manager')?.featureWarning || '')
+  if (d.showHarbor && d.harbor.exposeMode === 'route') {
+    const istio = props.statuses.find(r => r.code === 'istio')
+    warnings.add(istio?.featureWarning || '')
+    warnings.add(istio?.featureWarnings?.['harbor-route'] || '')
+  }
+  if (!d.showHarbor && d.imageMirroring && d.imageSource === 'PLATFORM') {
+    warnings.add(props.statuses[0]?.platformImageWarning || '')
+  }
+  return [...warnings].filter(Boolean)
 })
 const gpuRow = computed(() => props.statuses.find((row) => row.code === 'gpu-operator'))
 const editingGpu = computed(() => applyDialog.value.code === 'gpu-operator')
@@ -1021,7 +1036,7 @@ async function loadStorageClassOptions(): Promise<void> {
   }
 }
 
-const storageBlock = computed(() => {
+const storageCheck = computed(() => {
   const d = applyDialog.value
   const requested: string[] = []
   if (d.showSeaweed) {
@@ -1046,15 +1061,19 @@ const storageBlock = computed(() => {
       if (f.type === 'storageClass') requested.push(String(d.values[f.key] ?? '').trim())
     }
   }
+  const warnings = new Set<string>()
   for (const name of requested) {
     if (d.storageStatus) return d.storageStatus
     const matches = d.storageDetails.filter(sc => name ? sc.name === name : sc.isDefault)
     if (!matches.length) return name ? '未找到存储类 ' + name + '，请重新选择' : '集群没有默认存储类，请明确选择可用的存储类'
     const unavailable = matches.find(sc => sc.unavailableReason)
     if (unavailable) return '存储类 ' + unavailable.name + ' 不可用，' + unavailable.unavailableReason
+    for (const sc of matches) if (sc.warning) warnings.add(sc.warning)
   }
-  return ''
+  return [...warnings]
 })
+const storageBlock = computed(() => typeof storageCheck.value === 'string' ? storageCheck.value : '')
+const storageWarnings = computed(() => Array.isArray(storageCheck.value) ? storageCheck.value : [])
 
 function confirmApply(): void {
   const d = applyDialog.value
@@ -1633,8 +1652,11 @@ function copyImage(text: string): void {
           <!-- ⚠️ detail 必须显示：Review Focus #4（"在平台已知的位置没有找到"）与 #5（"命中 2 个，取 X"）
                都只活在这个字段里。藏掉它们 = UI 变回「断言没装」/「静默挑一个」。 -->
           <div v-if="row.code !== 'gpu-operator' && showDetail(row.detail)" class="cc-guide cc-detail">{{ row.detail }}</div>
-          <template v-if="row.state === 'INSTALLED_HEALTHY'">
+          <template v-if="canServe(row)">
             <div v-if="row.featureWarning" class="cc-issue" role="status">{{ row.featureWarning }}</div>
+            <div v-for="(warning, feature) in row.featureWarnings" :key="'warning-' + feature" class="cc-issue" role="status">
+              {{ feature === 'harbor-route' ? 'Harbor HTTPRoute' : featureLabel(String(feature)) }} · {{ warning }}
+            </div>
             <div v-for="(problem, feature) in row.featureBlocks" :key="feature" class="cc-issue">{{ problem }}</div>
           </template>
         </template>
@@ -1835,7 +1857,7 @@ function copyImage(text: string): void {
                        :disabled="applyDialog.action === 'EDIT'"
                        placeholder="跟随集群默认存储类">
               <el-option v-for="sc in applyDialog.storageDetails" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
-                {{ sc.name }} {{ sc.unavailableReason }}
+                {{ sc.name }} {{ sc.unavailableReason || sc.warning }}
               </el-option>
             </el-select>
             <el-input v-else-if="f.type === 'size'" v-model="applyDialog.values[f.key]"
@@ -2242,7 +2264,7 @@ function copyImage(text: string): void {
           <el-select v-model="applyDialog.seaweed.storageClass" filterable
                      placeholder="选择集群的 StorageClass" class="cc-sf-select">
             <el-option v-for="sc in applyDialog.storageDetails" :key="sc.name" :value="sc.name" :disabled="!!sc.unavailableReason">
-              {{ sc.name }} {{ sc.unavailableReason }}
+              {{ sc.name }} {{ sc.unavailableReason || sc.warning }}
             </el-option>
           </el-select>
           <div class="cc-form-hint">
@@ -2661,6 +2683,7 @@ function copyImage(text: string): void {
       </div>
       <template #footer>
         <el-alert v-if="storageBlock" :title="storageBlock" type="warning" :closable="false" />
+        <el-alert v-for="message in [...dependencyWarnings, ...storageWarnings]" :key="message" :title="message" type="warning" :closable="false" />
         <el-button @click="applyDialog.visible = false">取消</el-button>
         <el-button type="primary" :disabled="!!gpuApplyBlock || !!dependencyBlock || !!storageBlock"
                    @click="confirmApply">确定</el-button>

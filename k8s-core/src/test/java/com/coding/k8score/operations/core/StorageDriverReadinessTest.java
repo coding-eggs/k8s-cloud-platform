@@ -33,6 +33,11 @@ class StorageDriverReadinessTest {
         return sc;
     }
 
+    private static Deployment replicas(int desired, Integer available) {
+        return new DeploymentBuilder().withNewSpec().withReplicas(desired).endSpec()
+                .withNewStatus().withAvailableReplicas(available).endStatus().build();
+    }
+
     @Test
     void staleManagedClassesNeedRegistrationButOtherDriversAreNotGated() {
         var readiness = new StorageDriverReadiness(client, Set.of());
@@ -53,6 +58,57 @@ class StorageDriverReadinessTest {
     }
 
     @Test
+    void partialProvisionerAndSnapshotControllerRemainUsableWithSeparateWarnings() {
+        var readiness = new StorageDriverReadiness(client, Set.of("nfs.csi.k8s.io"));
+        var controller = deployment("kube-system", "csi-nfs-controller");
+        var snapshots = deployment("kube-system", "snapshot-controller");
+        when(controller.get()).thenReturn(replicas(2, 1));
+        when(snapshots.get()).thenReturn(replicas(3, 2));
+        for (int i = 0; i < 2; i++) {
+            var sc = inspect(readiness, "nfs.csi.k8s.io");
+            assertThat(sc.getUnavailableReason()).isNull();
+            assertThat(sc.getSnapshotUnavailableReason()).isNull();
+            assertThat(sc.getWarning()).contains("NFS CSI 卷供应控制器", "部分就绪（1/2）", "仍可使用");
+            assertThat(sc.getSnapshotWarning()).contains("NFS CSI 快照控制器", "部分就绪（2/3）", "仍可使用");
+        }
+        verify(controller).get();
+        verify(snapshots).get();
+    }
+
+    @Test
+    void longhornUsesItsOwnControllersAndDoesNotWarnOnSurplusReplicas() {
+        var controller = deployment("longhorn-system", "csi-provisioner");
+        var snapshots = deployment("longhorn-system", "csi-snapshotter");
+        when(controller.get()).thenReturn(replicas(2, 3), replicas(3, 1));
+        when(snapshots.get()).thenReturn(replicas(2, 1), replicas(2, 0));
+        var sc = inspect(new StorageDriverReadiness(client, Set.of("driver.longhorn.io")), "driver.longhorn.io");
+        assertThat(sc.getUnavailableReason()).isNull();
+        assertThat(sc.getWarning()).isNull();
+        assertThat(sc.getSnapshotUnavailableReason()).isNull();
+        assertThat(sc.getSnapshotWarning()).contains("Longhorn 快照控制器", "1/2");
+
+        var next = inspect(new StorageDriverReadiness(client, Set.of("driver.longhorn.io")), "driver.longhorn.io");
+        assertThat(next.getUnavailableReason()).isNull();
+        assertThat(next.getWarning()).contains("Longhorn 卷供应控制器", "1/3");
+        assertThat(next.getSnapshotUnavailableReason()).contains("快照控制器未就绪");
+        assertThat(next.getSnapshotWarning()).isNull();
+    }
+
+    @Test
+    void zeroDesiredDeletingAndUnknownControllersRemainBlocked() {
+        var controller = deployment("kube-system", "csi-nfs-controller");
+        var deleting = new DeploymentBuilder(replicas(2, 1)).withNewMetadata()
+                .withDeletionTimestamp("2026-10-10T12:00:00Z").endMetadata().build();
+        when(controller.get()).thenReturn(replicas(0, 1), deleting, replicas(2, null), new Deployment())
+                .thenThrow(new IllegalStateException("offline"));
+        for (int i = 0; i < 5; i++) {
+            var sc = inspect(new StorageDriverReadiness(client, Set.of("nfs.csi.k8s.io")), "nfs.csi.k8s.io");
+            assertThat(sc.getUnavailableReason()).contains("NFS CSI", "卷供应控制器");
+            assertThat(sc.getWarning()).isNull();
+        }
+    }
+
+    @Test
     void unavailableSnapshotControllerDoesNotDisableHealthyProvisioningAndReadsAreBatched() {
         var readiness = new StorageDriverReadiness(client, Set.of("nfs.csi.k8s.io"));
         var controller = deployment("kube-system", "csi-nfs-controller");
@@ -64,6 +120,8 @@ class StorageDriverReadinessTest {
             var sc = inspect(readiness, "nfs.csi.k8s.io");
             assertThat(sc.getUnavailableReason()).isNull();
             assertThat(sc.getSnapshotUnavailableReason()).contains("快照控制器");
+            assertThat(sc.getWarning()).isNull();
+            assertThat(sc.getSnapshotWarning()).isNull();
         }
         verify(controller).get();
         verify(snapshots).get();

@@ -7,7 +7,7 @@ import java.util.List;
  *
  * @param profile          MANAGEMENT / BUSINESS
  * @param releases         该画像要装的 release（通常 1 个）
- * @param requires         前置组件 code（安装前必须已 INSTALLED_HEALTHY）
+ * @param requires         前置组件 code（安装前检查必需服务是否可用）
  * @param platformAlerting 安装/升级成功后是否下发平台告警联动对象
  *                         （Secret {@code platform-alert-token} + AlertmanagerConfig {@code platform-webhook}）
  * @param thanosRemoteWrite 是否引用 {@code ${thanos.receive.url}}（表单里要填 Thanos Receive 地址）

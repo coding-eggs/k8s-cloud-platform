@@ -90,7 +90,7 @@ function looksLikeWaypointClass(name: string | null | undefined): boolean {
 const ROUTE_KINDS = ['HTTPRoute', 'GRPCRoute', 'TCPRoute', 'TLSRoute', 'UDPRoute'] as const
 const NS_FROM = ['Same', 'All', 'Selector', 'None'] as const
 
-const { mesh, classOptions, classLoading, gatewayReason } =
+const { mesh, classOptions, classLoading, gatewayAccess } =
   useGatewayAccess(computed(() => state.clusterId), { loadClasses: true })
 
 /** 证书候选：当前命名空间的 Secret（UI 只编辑 name；group/kind/namespace 原样回传） */
@@ -360,7 +360,8 @@ watch([ready, ctx3], ([r]) => {
   if (r && editing.value) void loadDetail()
 }, { immediate: true })
 
-const blockedReason = computed(() => gatewayReason(form.gatewayClassName.trim())
+const access = computed(() => gatewayAccess(form.gatewayClassName.trim()))
+const blockedReason = computed(() => access.value.reason
   || (waypointMode.value && form.tracing && !originalTracing.value ? mesh.tracingReason.value : ''))
 
 // ---------- 提交 ----------
@@ -500,7 +501,7 @@ onMounted(() => {
     <PageHeader :title="pageTitle" :description="contextDesc">
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <el-alert v-if="blockedReason" :title="blockedReason" type="warning" show-icon :closable="false" />
+    <el-alert v-if="access.notice" :title="access.notice" type="warning" show-icon :closable="false" />
 
     <EmptyState
       v-if="detailState === 'error'"
@@ -577,7 +578,8 @@ onMounted(() => {
             <el-switch v-model="form.tracing"
               :disabled="tracingLoading || tracingUnknown || (!form.tracing && !!mesh.tracingReason.value)" />
             <span v-if="tracingUnknown">无法获取追踪状态，本次不改动追踪设置。</span>
-            <span v-else-if="mesh.tracingReason.value">{{ mesh.tracingReason.value }}，仅可关闭已有追踪。</span>
+            <span v-else-if="mesh.tracingReason.value && !access.reason">{{ mesh.tracingReason.value }}，仅可关闭已有追踪。</span>
+            <span v-else-if="mesh.tracingWarning.value" class="tracing-warning">{{ mesh.tracingWarning.value }}</span>
             <FieldHelp tip="开：平台下发一条 Telemetry（targetRefs 指向本 waypoint，provider 为 OTel collector），waypoint 对 L7 流量产生 span；关：删除该 Telemetry。ztunnel 是 L4，不产生 span、不受此开关影响。采样率取 OTel 组件安装时填的值（默认 10%）。" />
           </el-form-item>
 
@@ -606,7 +608,8 @@ onMounted(() => {
             placeholder="选择或输入 GatewayClass 名"
             style="max-width: 420px"
           >
-            <el-option v-for="g in classOptions" :key="g.name" :label="g.name" :value="g.name">
+            <el-option v-for="g in classOptions" :key="g.name" :label="g.name" :value="g.name"
+                       :disabled="!!gatewayAccess(g.name).reason" :title="gatewayAccess(g.name).reason">
               <span>{{ g.name }}</span>
               <span v-if="looksLikeWaypointClass(g.name)" class="opt-badge">waypoint</span>
               <span class="opt-sub">{{ g.controllerName }}</span>
@@ -744,5 +747,6 @@ onMounted(() => {
   background: var(--accent-soft);
 }
 .waypoint-alert { margin-bottom: 16px; }
+.tracing-warning { margin-left: 8px; color: var(--el-color-warning); }
 .submit-row { margin-top: 18px; }
 </style>

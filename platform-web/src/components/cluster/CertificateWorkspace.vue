@@ -27,6 +27,7 @@ const policy = computed(() => view.value?.policy)
 const busy = computed(() => saving.value || !!dialog.value || !!inspecting.value)
 const components = useClusterComponents(computed(() => props.query.clusterId))
 const blocked = computed(() => components.unavailableReason('gateway-tls'))
+const warning = computed(() => components.warning('gateway-tls'))
 const canIssue = computed(() => !blocked.value && props.canWrite && (platform || policy.value?.enabled)
   && view.value?.issuers.some(i => i.ready))
 let current = true
@@ -113,6 +114,7 @@ function setPolicy(body: CertificatePolicy): void {
     <el-alert v-if="blocked" :type="components.loading.value ? 'info' : 'warning'" :closable="false" show-icon
               :title="'暂时无法签发或续期证书：' + blocked" />
     <el-alert v-else-if="!view && !loading" type="warning" :closable="false" title="无法读取证书，请核对命名空间、cert-manager 安装状态和访问权限后刷新。" />
+    <el-alert v-else-if="warning" type="warning" :closable="false" show-icon :title="warning" />
     <template v-if="view">
       <el-tabs v-if="mode === 'cluster'" v-model="tab">
         <el-tab-pane label="证书列表" name="certificates" />

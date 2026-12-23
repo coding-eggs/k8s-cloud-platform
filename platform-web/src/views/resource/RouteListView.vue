@@ -51,7 +51,7 @@ const filtered = computed(() =>
   kindFilter.value === 'all' ? rows.value : rows.value.filter((r) => r._kind === kindFilter.value),
 )
 /** 按组件、Gateway API 以及实际父资源控制创建与编辑。 */
-const { mesh, canCreate, routeReason } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctxParams })
+const { mesh, canCreate, routeAccess } = useGatewayAccess(computed(() => state.clusterId), { routeScope: ctxParams })
 /** 创建下拉：有 create 能力位、且该 kind 当前可用 */
 const creatable = computed(() =>
   permitted.value.filter((k) => perm.has(k.createCode) && !unavailable.value.includes(k.key)),
@@ -230,6 +230,7 @@ usePaletteAction({
     <MeshStatusBanner
       v-if="ready && state.clusterId"
       :reason="mesh.routeReason.value"
+      :warning="mesh.routeWarning.value"
       :has-gateway-api="mesh.hasGatewayApi.value"
       :gateway-api-versions="mesh.gatewayApiVersions.value"
       :has-istio="mesh.hasIstio.value"
@@ -295,7 +296,7 @@ usePaletteAction({
                   <el-dropdown-item @click="openDetail(row, 'info')">查看</el-dropdown-item>
                   <el-dropdown-item @click="openDetail(row, 'yaml')">YAML</el-dropdown-item>
                   <el-dropdown-item v-if="isManaged(row)" disabled>{{ managedReason(row) }}</el-dropdown-item>
-                  <el-dropdown-item :disabled="isManaged(row) || !!routeReason(row.parentRefs)" @click="goEdit(row)">编辑</el-dropdown-item>
+                  <el-dropdown-item :disabled="isManaged(row) || !!routeAccess(row.parentRefs).reason" @click="goEdit(row)">编辑</el-dropdown-item>
                   <el-dropdown-item divided :disabled="isManaged(row)" style="color: var(--el-color-danger)" @click="onDelete(row)">删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>

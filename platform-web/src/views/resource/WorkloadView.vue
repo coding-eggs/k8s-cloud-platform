@@ -753,7 +753,7 @@ usePaletteAction({
                   <!-- 可观测：写 pod template 的注入注解 / OTEL_SERVICE_NAME（共享 tenant:workload:update）。
                        集群没开 OTel 采集栈时仍可进入（已开启的要能关掉），弹窗里只锁「从关到开」 -->
                   <el-dropdown-item command="observability" :disabled="!canWrite || isOpManaged(row)">
-                    可观测{{ otelAvailable ? '' : '（仅可关闭）' }}
+                    可观测{{ !otelAvailable ? '（仅可关闭）' : components.warning('otel-collection') ? '（降级）' : '' }}
                   </el-dropdown-item>
                   <el-dropdown-item v-if="!otelAvailable" disabled>
                     {{ otelReason }}
@@ -769,6 +769,9 @@ usePaletteAction({
                   <template v-if="meshAvailable || ambientLabel(row) || waypointLabel(row)">
                     <el-dropdown-item divided disabled>ambient 流量 · {{ ambientStateText(row) }}</el-dropdown-item>
                     <el-dropdown-item v-if="!meshAvailable" disabled>{{ meshReason }}（仅可关闭）</el-dropdown-item>
+                    <el-dropdown-item v-else-if="components.warning('ambient-mesh')" disabled>
+                      <span style="max-width: 320px; white-space: normal; line-height: 1.5; color: var(--el-color-warning)" role="status">{{ components.warning('ambient-mesh') }}</span>
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="meshAvailable && ambientLabel(row) !== 'ambient'" command="ambient-on" :disabled="!meshEditable(row)">纳入 ambient</el-dropdown-item>
                     <el-dropdown-item v-if="ambientLabel(row) !== 'none'" command="ambient-none" :disabled="!meshEditable(row)">排除出 mesh（none）</el-dropdown-item>
                     <el-dropdown-item v-if="ambientLabel(row)" command="ambient-follow" :disabled="!meshEditable(row)">回到跟随命名空间</el-dropdown-item>
@@ -867,8 +870,10 @@ usePaletteAction({
       :file-log-directory="observabilityLogDirectory"
       :otel-available="otelAvailable"
       :otel-unavailable-reason="otelReason"
+      :otel-warning="components.warning('otel-collection')"
       :logs-available="otelLogsAvailable"
       :logs-unavailable-reason="otelLogsReason"
+      :logs-warning="components.warning('otel-logs')"
       @update:visible="observabilityVisible = $event"
       @saved="refresh"
     />

@@ -3,13 +3,16 @@ package com.coding.platformapi.registry;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.services.K8sProvisioningService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 「Harbor 装在哪些集群、地址是什么」只有这一个真相源。 */
@@ -44,6 +47,30 @@ class HarborInstallLocatorTest {
         assertThat(locator.endpointIssue("https://Harbor.test:443/demo", false)).isEqualTo("Harbor 未就绪");
         assertThat(locator.endpointIssue("external.test", false)).isNull();
         assertThat(locator.endpointIssue("lost.test", true)).contains("安装记录");
+    }
+
+    @Test
+    void degradedGateOnlyAppliesToTheMatchedAuthorityAndReadsItsFlagOnce() {
+        when(provisioning.enabledClusters()).thenReturn(List.of(cluster("c1", "主集群")));
+        when(operations.selectLatestSuccess("c1", "harbor"))
+                .thenReturn(op("{\"__platform\":{\"harbor\":{\"host\":\"harbor.test\"}}}"));
+        when(components.flags("c1")).thenReturn(Map.of("container-registry",
+                new ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪")));
+        assertThat(locator.endpointGate("https://HARBOR.test:443/robot", true))
+                .isEqualTo(new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+        assertThat(locator.endpointGate("harbor.test:8443", false)).isEqualTo(HarborInstallLocator.Gate.CLEAR);
+        assertThat(locator.endpointGate("external.test", false)).isEqualTo(HarborInstallLocator.Gate.CLEAR);
+        assertThat(locator.endpointGate("gone.test", true)).isEqualTo(HarborInstallLocator.Gate.MISSING);
+        verify(components).flags("c1");
+    }
+
+    @Test
+    void unavailableOrUnknownRegistryNeverReturnsADegradedWarning() {
+        when(components.flags("c1")).thenReturn(Map.of("container-registry",
+                new ComponentFlagDTO(false, "Harbor 未就绪", List.of("Harbor"), "过时提示")));
+        assertThat(locator.gate("c1")).isEqualTo(new HarborInstallLocator.Gate("Harbor 未就绪", null));
+        assertThat(locator.gate("unknown").issue()).contains("重新探测");
+        assertThat(locator.gate("unknown").warning()).isNull();
     }
 
     @Test

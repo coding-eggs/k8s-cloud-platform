@@ -48,6 +48,7 @@ async function refresh(): Promise<void> {
 // ---------- 集群 API 能力门禁 ----------
 // useClusterCapability 返回普通对象：模板里也必须显式 .value（漏掉会让门禁静默恒真/恒假）
 const cap = useClusterCapability(computed(() => state.clusterId))
+const resourceNotice = computed(() => cap.components.notice('hpa-resource-metrics'))
 
 const refreshingCap = ref(false)
 async function onRefreshCapability(): Promise<void> {
@@ -187,6 +188,9 @@ usePaletteAction({
         </div>
       </template>
     </el-alert>
+
+    <el-alert v-if="ready && cap.metricsAvailable.value && !cap.components.loading.value && resourceNotice"
+              class="cap-banner" :title="resourceNotice" type="warning" show-icon :closable="false" />
 
     <EmptyState
       v-if="ready && list.length === 0 && !loading"

@@ -50,7 +50,9 @@ public class VolumeSnapshotService {
                             .map(VolumeSnapshotClassOptionDTO::getName).toList();
                     String issue = snapshotProblem(sc);
                     return new VolumeSnapshotCapability.StorageClassEntry(sc.getName(), sc.getProvisioner(),
-                            issue == null ? matches : List.of(), issue);
+                            issue == null ? matches : List.of(), issue,
+                            issue == null && !matches.isEmpty()
+                                    ? ComponentFeatureGuard.mergeWarnings(sc.getWarning(), sc.getSnapshotWarning()) : null);
                 })
                 .toList();
         if (classes.isEmpty()) {
@@ -64,7 +66,8 @@ public class VolumeSnapshotService {
             return new VolumeSnapshotCapability(false, issue.isBlank() ? "没有与快照类匹配的存储类，请检查驱动" : issue,
                     classes, entries);
         }
-        return new VolumeSnapshotCapability(true, null, classes, entries);
+        return new VolumeSnapshotCapability(true, null, classes, entries, ComponentFeatureGuard.mergeWarnings(
+                entries.stream().map(VolumeSnapshotCapability.StorageClassEntry::warning).toArray(String[]::new)));
     }
 
     private static String snapshotProblem(StorageClassProvisionerDTO sc) {

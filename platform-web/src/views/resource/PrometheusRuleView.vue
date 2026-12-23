@@ -15,7 +15,7 @@ import { fmtDate } from '@/utils/format'
 import { MoreFilled } from '@element-plus/icons-vue'
 
 const router = useRouter()
-const { state, ready, components, operatorAvailable, operatorReason, ctxParams, contextDesc, list, loading, refresh } =
+const { state, ready, components, operatorAvailable, operatorNotice, ctxParams, contextDesc, list, loading, refresh } =
   useMonitorList<K8sPrometheusRule>((scope) => prometheusRuleApi.list(scope))
 const perm = usePermission()
 /** 「创建 PrometheusRule」= 进入编辑器页，门禁与路由 requiresPerm 同源（只读角色没有它 → 按钮不渲染） */
@@ -74,9 +74,9 @@ usePaletteAction({
       <el-button v-if="canCreate" type="primary" :disabled="!ready || !operatorAvailable" @click="goCreate">创建 PrometheusRule</el-button>
     </PageHeader>
 
-    <el-alert v-if="ready && !operatorAvailable" :type="components.loading.value ? 'info' : 'warning'"
-              :closable="false" show-icon :title="operatorReason" style="margin-bottom: 12px">
-      <el-button v-if="!components.loading.value" link type="primary" :loading="loading" @click="refresh">查看已有资源</el-button>
+    <el-alert v-if="ready && operatorNotice" :type="components.loading.value ? 'info' : 'warning'"
+              :closable="false" show-icon :title="operatorNotice" style="margin-bottom: 12px">
+      <el-button v-if="!operatorAvailable && !components.loading.value" link type="primary" :loading="loading" @click="refresh">查看已有资源</el-button>
     </el-alert>
 
     <EmptyState

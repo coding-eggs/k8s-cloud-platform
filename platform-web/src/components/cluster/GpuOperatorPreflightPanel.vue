@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { GpuOperatorPreflight, K8sComponentStatus } from '@/types'
 import { gpuState } from '@/utils/gpu'
 import {
-  componentFieldStart, gpuAvailability, gpuNodeSummary, gpuCdiLabel, gpuFeatureLabel, gpuHelmBlock, gpuKubeletSummary, gpuPrivilegeLabels,
+  componentFieldStart, gpuAvailability, gpuControllerState, gpuNodeSummary, gpuCdiLabel, gpuFeatureLabel, gpuHelmBlock, gpuKubeletSummary, gpuPrivilegeLabels,
   gpuRuntimeSummary, gpuRuntimeTargets, gpuWslBlock, isGpuTarget, ownershipLabels,
 } from '@/utils/gpuOperator'
 
@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<{
 }>(), { driverEnabled: undefined })
 
 const probe = computed(() => props.row.gpuPreflight)
+const operatorWarning = computed(() => props.row.featureWarnings?.['gpu-operator-management'] || props.row.featureWarning)
 const nodes = computed(() => probe.value?.nodes ?? [])
 const targets = computed(() => gpuRuntimeTargets(nodes.value))
 const skipDrivers = computed(() => targets.value.filter(node => node.skipDriver))
@@ -46,6 +47,7 @@ const runtimeGroups = computed(() => gpuRuntimeSummary(nodes.value))
       <p v-if="targets.some(n => n.wslGpuHint || /wsl/i.test(n.kernelVersion ?? ''))">在单卡 WSL2 上测试时，请选择平台 Harbor。平台会为 WSL2 使用兼容插件，沿用 Windows 驱动和 WSL 内的 Toolkit 配置。其他 Linux 节点使用 NVIDIA 官方插件。</p>
     </div>
     <div v-if="gpuHelmBlock(row)" class="gpu-block" role="status">{{ gpuHelmBlock(row) }}</div>
+    <el-alert v-else-if="operatorWarning" type="warning" :title="operatorWarning" :closable="false" show-icon />
     <template v-if="probe">
       <dl>
         <dt>DRA API</dt><dd>{{ probe.kubernetesVersion }} · {{ probe.draAvailable ? '可用' : '未通过' }}</dd>
@@ -95,7 +97,7 @@ const runtimeGroups = computed(() => gpuRuntimeSummary(nodes.value))
       <ul v-if="probe.controllers?.length" class="gpu-controllers">
         <li v-for="ctl in probe.controllers" :key="`${ctl.namespace}/${ctl.name}`">
           <strong>{{ ctl.namespace }}/{{ ctl.name }}</strong>
-          · {{ ownershipLabels[ctl.ownership] }} · {{ ctl.ready == null ? '就绪状态未知' : ctl.ready ? '就绪' : '未就绪' }}
+          · {{ ownershipLabels[ctl.ownership] }} · {{ gpuControllerState(ctl) }}
           <span v-if="ctl.readyReplicas != null && ctl.desiredReplicas != null">（{{ ctl.readyReplicas }}/{{ ctl.desiredReplicas }} 副本）</span>
           · {{ ctl.image || ctl.version || '版本未知' }}
         </li>
