@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KvTags from '@/components/KvTags.vue'
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
 import { isManaged, managedReason } from '@/utils/managedResource'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -136,13 +137,6 @@ function typeTag(type?: string | null): 'primary' | 'success' | 'warning' | 'inf
 function joinList(arr?: string[] | null): string {
   if (!arr || arr.length === 0) return '—'
   return arr.join('，')
-}
-
-/** selector → "k=v" chips；无选择器返回空数组 */
-function selectorChips(row: K8sService | null): string[] {
-  const sel = row?.selector
-  if (!sel) return []
-  return Object.entries(sel).map(([k, v]) => `${k}=${v}`)
 }
 
 /** 会话保持展示：ClientIP 时附超时秒数 */
@@ -319,9 +313,7 @@ usePaletteAction({
           <!-- selector + 网络 / 流量（非 ExternalName） -->
           <template v-if="detail?.type !== 'ExternalName'">
             <div class="section-title">selector</div>
-            <div v-if="selectorChips(detail).length" class="sel-chips">
-              <el-tag v-for="c in selectorChips(detail)" :key="c" size="small" effect="plain" class="sel-chip">{{ c }}</el-tag>
-            </div>
+            <KvTags v-if="detail?.selector && Object.keys(detail.selector).length" title="选择标签" :data="detail.selector" />
             <div v-else class="muted">—（端点由外部管理）</div>
 
             <el-descriptions :column="1" border class="sub-desc">
@@ -411,14 +403,6 @@ usePaletteAction({
 }
 .sub-desc {
   margin-top: 8px;
-}
-.sel-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.sel-chip {
-  font-family: Consolas, 'JetBrains Mono', monospace;
 }
 .mesh-tip {
   margin: 8px 0 10px;

@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 /**
  * 键值集合展示（标签 / 注解 / nodeSelector 通用）：
- * - 胶囊左对齐、自动换行（多个标签之间折行）；单个过长标签限宽 + 右侧省略号，不撑破侧栏；
- * - 鼠标悬浮整组 → 弹出 popover，完整列出 key=value（长值换行、过多可滚动）。
+ * 窄栏悬浮查看完整值，通栏直接换行。两种布局都支持原位展开。
  */
 const props = withDefaults(defineProps<{
   title: string
   data?: Record<string, string> | null
+  /** 通栏详情在小屏上也直接换行 */
+  wide?: boolean
   /** popover 弹出方向：左栏用 right，右栏用 left */
   placement?: 'right' | 'left'
 }>(), {
@@ -16,19 +17,42 @@ const props = withDefaults(defineProps<{
   placement: 'right',
 })
 
+const container = ref<HTMLElement>()
+const width = ref(0)
+const wrap = computed(() => props.wide || width.value >= 640)
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  if (props.wide || !container.value) return
+  observer = new ResizeObserver(([entry]) => {
+    if (entry) width.value = entry.contentRect.width
+  })
+  observer.observe(container.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
+
 const entries = computed<[string, string][]>(() => Object.entries(props.data ?? {}))
 const count = computed(() => entries.value.length)
+const previewLimit = 3
+const expanded = ref(false)
+const collapsible = computed(() => count.value > previewLimit)
+const visibleEntries = computed(() => expanded.value ? entries.value : entries.value.slice(0, previewLimit))
+watch(() => props.data, () => { expanded.value = false })
+// 整组标签可能比视口还高，左右两侧都放不下时允许浮窗移入可视区域。
+const popperOptions = {
+  modifiers: [{ name: 'preventOverflow', options: { padding: 12, altAxis: true, tether: false } }],
+}
 </script>
 
 <template>
-  <span class="kv-tags">
-    <el-popover v-if="count" :placement="placement" :width="640" trigger="hover" popper-class="kv-popper">
+  <span ref="container" class="kv-tags">
+    <el-popover v-if="count" :placement="placement" width="min(640px, calc(100vw - 32px))"
+      :disabled="wrap || expanded" :popper-options="popperOptions" trigger="hover" popper-class="kv-popper">
       <template #reference>
-        <span class="tag-wrap">
-          <span v-for="[key, val] in entries" :key="key" class="kv-tag">{{ key }}={{ val }}</span>
+        <span class="tag-wrap" :class="{ expanded, wrap }">
+          <span v-for="[key, val] in visibleEntries" :key="key" class="kv-tag">{{ key }}={{ val }}</span>
         </span>
       </template>
-      <div class="kv-pop">
+      <div v-if="!wrap && !expanded" class="kv-pop">
         <div class="kv-pop-title">{{ title }}（{{ count }}）</div>
         <div v-for="[key, val] in entries" :key="key" class="kv-pop-line">
           <code class="mono"><el-tag  type="warning" effect="plain">{{key}}</el-tag>: {{ val }}</code>
@@ -36,13 +60,20 @@ const count = computed(() => entries.value.length)
       </div>
     </el-popover>
     <span v-else class="muted">—</span>
+    <el-button v-if="collapsible" link type="primary" size="small" class="kv-toggle"
+      :aria-expanded="expanded" @click.stop="expanded = !expanded">
+      {{ expanded ? '收起' : '查看全部（' + count + '）' }}
+    </el-button>
   </span>
 </template>
 
 <style scoped>
-.kv-tags { display: block; width: 100%; }
+.kv-tags { display: block; width: 100%; min-width: 0; }
+.kv-toggle { margin-top: 6px; }
+.tag-wrap.expanded { width: 100%; max-height: min(340px, 50vh); overflow-y: auto; }
+.wrap .kv-tag, .expanded .kv-tag { flex: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 左对齐 + 每个标签独占一行（标签之间换行） */
-.tag-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; }
+.tag-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: fit-content; max-width: 100%; }
 /* 单个胶囊限宽（不超过列宽）+ 右侧省略号，长内容不撑破侧栏（完整值看悬浮 popover） */
 .kv-tag {
   margin: 0;
@@ -57,7 +88,8 @@ const count = computed(() => entries.value.length)
 
 <!-- popover 内容 teleport 到 body，scoped 匹配不到 → 用非 scoped 块 + 独有前缀 -->
 <style>
-.kv-popper .kv-pop { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow: auto; }
+.kv-popper .kv-pop { display: flex; flex-direction: column; gap: 6px; max-height: min(340px, 60vh); overflow: auto; }
+.kv-popper .el-tag { max-width: 100%; height: auto; min-height: var(--el-tag-height); white-space: normal; line-height: 1.5; }
 .kv-popper .kv-pop-title { font-size: 12px; font-weight: 700; color: var(--text-2); margin-bottom: 2px; }
 .kv-popper .kv-pop-line { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; line-height: 1.5; }
 .kv-popper .kv-pop-line .eq { color: var(--text-3); flex-shrink: 0; }

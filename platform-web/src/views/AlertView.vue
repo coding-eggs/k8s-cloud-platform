@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KvTags from '@/components/KvTags.vue'
 /**
  * 告警列表页（S2.2，块 3）。
  *
@@ -276,11 +277,6 @@ async function resourcePage(name: string, query: Record<string,string>) {
   } else await router.push({name,query})
 }
 
-/** Record → 表格行（模板里不写 Object.entries，避免 vue-tsc 对 null 收窄的分歧）。 */
-function kvRows(m: Record<string, string> | null): { k: string; v: string }[] {
-  return m ? Object.entries(m).map(([k, v]) => ({ k, v: String(v) })) : []
-}
-
 // ---------- 展示辅助 ----------
 function severityType(s?: string | null): 'danger' | 'warning' | 'info' | 'success' {
   if (s === 'critical') return 'danger'
@@ -527,18 +523,12 @@ const clusterDesc = computed(() => {
       </section>
 
       <div class="section-title">标签 labels</div>
-      <el-table v-if="detailLabels" :data="kvRows(detailLabels)" size="small" stripe>
-        <el-table-column prop="k" label="键" width="220" />
-        <el-table-column prop="v" label="值" />
-      </el-table>
+      <KvTags v-if="detailLabels" title="标签" :data="detailLabels" />
       <pre v-else-if="detail?.labels" class="raw">{{ detail.labels }}</pre>
       <div v-else class="muted">—</div>
 
       <div class="section-title">注解 annotations</div>
-      <el-table v-if="detailAnnotations" :data="kvRows(detailAnnotations)" size="small" stripe>
-        <el-table-column prop="k" label="键" width="220" />
-        <el-table-column prop="v" label="值" />
-      </el-table>
+      <KvTags v-if="detailAnnotations" title="注解" :data="detailAnnotations" />
       <pre v-else-if="detail?.annotations" class="raw">{{ detail.annotations }}</pre>
       <div v-else class="muted">—</div>
     </el-drawer>

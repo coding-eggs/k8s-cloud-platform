@@ -87,8 +87,8 @@ watch([clusterId, name, () => props.kind], () => {
               <dt>预期 IP</dt><dd>{{ row.spec.expectedIPs?.join(', ') || '—' }}</dd>
               <dt>配置文件</dt><dd>{{ row.spec.profiles?.join(', ') || '—' }}</dd>
             </template>
-            <dt>标签</dt><dd class="wide"><KvTags title="标签" :data="row.labels" /></dd>
-            <dt>注解</dt><dd class="wide"><KvTags title="注解" :data="row.annotations" /></dd>
+            <dt>标签</dt><dd class="wide"><KvTags wide title="标签" :data="row.labels" /></dd>
+            <dt>注解</dt><dd class="wide"><KvTags wide title="注解" :data="row.annotations" /></dd>
           </dl>
           <template v-if="kind === 'globalNetworkPolicy'">
             <div v-for="dir in directions" :key="dir.label">

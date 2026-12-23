@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KvTags from '@/components/KvTags.vue'
 /**
  * 持久卷（PersistentVolume，集群级，只读）。
  *
@@ -178,14 +179,7 @@ const contextDesc = computed(() => {
               {{ detail?.claimName ? `${detail?.claimNamespace} / ${detail?.claimName}` : '未绑定' }}
             </el-descriptions-item>
             <el-descriptions-item label="标签">
-              <el-tag
-                v-for="(v, k) in detail?.labels ?? {}"
-                :key="k"
-                size="small"
-                effect="plain"
-                class="label-tag"
-              >{{ k }}={{ v }}</el-tag>
-              <span v-if="!Object.keys(detail?.labels ?? {}).length" class="muted">—</span>
+              <KvTags title="标签" :data="detail?.labels" />
             </el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ fmtDate(detail?.creationTime) }}</el-descriptions-item>
           </el-descriptions>
@@ -222,10 +216,6 @@ const contextDesc = computed(() => {
 }
 .name-link:hover {
   text-decoration: underline;
-}
-.label-tag {
-  margin-right: 4px;
-  margin-bottom: 2px;
 }
 .muted {
   color: var(--text-3);
