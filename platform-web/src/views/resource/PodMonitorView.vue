@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import KvTags from '@/components/KvTags.vue'
 import ManagedOwnerTag from '@/components/ManagedOwnerTag.vue'
 import { computed, ref, watch } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
@@ -130,7 +129,13 @@ usePaletteAction({
         <el-tab-pane label="概览" name="info">
           <el-descriptions :column="1" border>
             <el-descriptions-item label="选择标签">
-              <KvTags title="选择标签" :data="detail?.matchLabels" />
+              <el-tag
+                v-for="(v, k) in detail?.matchLabels ?? {}"
+                :key="k"
+                size="small"
+                effect="plain"
+                class="label-tag"
+              >{{ k }}={{ v }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ fmtDate(detail?.creationTime) }}</el-descriptions-item>
           </el-descriptions>
@@ -159,6 +164,10 @@ usePaletteAction({
   font-family: Consolas, 'JetBrains Mono', monospace;
   font-size: 13px;
   color: var(--text-1);
+}
+.label-tag {
+  margin-right: 4px;
+  margin-bottom: 2px;
 }
 .muted {
   color: var(--text-3);

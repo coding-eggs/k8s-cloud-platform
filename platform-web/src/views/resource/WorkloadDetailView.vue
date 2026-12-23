@@ -615,7 +615,7 @@ const contextDesc = computed(() => {
           <div class="info-rows">
             <div class="info-row col-row">
               <span class="k">nodeSelector</span>
-              <KvTags title="nodeSelector" :data="nodeSelector" placement="left" />
+              <KvTags selector title="nodeSelector" :data="nodeSelector" placement="left" />
             </div>
             <div class="info-row col-row">
               <span class="k">亲和 / 反亲和</span>

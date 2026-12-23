@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import KvTags from '@/components/KvTags.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -566,7 +565,9 @@ const contextDesc = computed(() => {
             </el-form-item>
             <el-form-item label="选择器（只读）">
               <template #label>选择器 <FieldHelp tip="spec.selector.matchLabels：由所选 Service 的 labels 决定，不可手改；重新选择 Service 才会覆盖。" /></template>
-              <KvTags v-if="Object.keys(form.matchLabels).length" title="选择标签" :data="form.matchLabels" />
+              <div v-if="Object.keys(form.matchLabels).length" class="chip-row">
+                <el-tag v-for="(v, k) in form.matchLabels" :key="k" size="small" effect="plain" class="label-tag">{{ k }}={{ v }}</el-tag>
+              </div>
               <span v-else-if="form.serviceRef?.name" class="muted">将使用 Service「{{ form.serviceRef.name }}」的 labels 生成</span>
               <span v-else class="muted">尚未选择（创建时必选目标 Service）</span>
             </el-form-item>
@@ -957,7 +958,12 @@ const contextDesc = computed(() => {
   width: auto;
 }
 
-/* 选择器表达式 / 提示 */
+/* 只读选择器 chips / 提示 */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .expr-list {
   display: flex;
   flex-direction: column;
@@ -968,6 +974,9 @@ const contextDesc = computed(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.label-tag {
+  margin: 0;
 }
 .muted {
   color: var(--text-3);

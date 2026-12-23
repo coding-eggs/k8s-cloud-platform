@@ -8,6 +8,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const props = withDefaults(defineProps<{
   title: string
   data?: Record<string, string> | null
+  /** 选择器始终列出全部条件，悬浮查看完整值 */
+  selector?: boolean
   /** 通栏详情在小屏上也直接换行 */
   wide?: boolean
   /** popover 弹出方向：左栏用 right，右栏用 left */
@@ -19,10 +21,10 @@ const props = withDefaults(defineProps<{
 
 const container = ref<HTMLElement>()
 const width = ref(0)
-const wrap = computed(() => props.wide || width.value >= 640)
+const wrap = computed(() => !props.selector && (props.wide || width.value >= 640))
 let observer: ResizeObserver | undefined
 onMounted(() => {
-  if (props.wide || !container.value) return
+  if (props.selector || props.wide || !container.value) return
   observer = new ResizeObserver(([entry]) => {
     if (entry) width.value = entry.contentRect.width
   })
@@ -34,8 +36,8 @@ const entries = computed<[string, string][]>(() => Object.entries(props.data ?? 
 const count = computed(() => entries.value.length)
 const previewLimit = 3
 const expanded = ref(false)
-const collapsible = computed(() => count.value > previewLimit)
-const visibleEntries = computed(() => expanded.value ? entries.value : entries.value.slice(0, previewLimit))
+const collapsible = computed(() => !props.selector && count.value > previewLimit)
+const visibleEntries = computed(() => collapsible.value && !expanded.value ? entries.value.slice(0, previewLimit) : entries.value)
 watch(() => props.data, () => { expanded.value = false })
 // 整组标签可能比视口还高，左右两侧都放不下时允许浮窗移入可视区域。
 const popperOptions = {
