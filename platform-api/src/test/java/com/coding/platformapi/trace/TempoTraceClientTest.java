@@ -5,8 +5,14 @@ import com.coding.common.exception.EnumResponseType;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -216,6 +222,123 @@ class TempoTraceClientTest {
                 new TraceScope("coding-cluster", "shared", "alloc-shared"),
                 new TraceScope("other-cluster", "solo", "alloc-solo")));
 
+        server.verify();
+    }
+
+    @Test
+    void selectedSpaceWithMixedFiltersOnlyQueriesItsOwnAllocation() {
+        var scopes = new ArrayList<>(IntStream.range(0, 20)
+                .mapToObj(i -> new TraceScope("coding-cluster", "team-" + i, "unrelated-" + i))
+                .toList());
+        scopes.add(new TraceScope("coding-cluster", "monitor", "other-cluster"));
+        scopes.add(new TraceScope("test-work-cluster", "monitor", "chosen"));
+        TraceSearchRequest req = new TraceSearchRequest();
+        req.setClusterName("test-work-cluster");
+        req.setNamespace("monitor");
+        req.setServiceName("api");
+        req.setErrorsOnly(true);
+        req.setMinDurationMs(100);
+
+        server.expect(request -> assertThat(request.getURI().getQuery())
+                        .contains("resource.cluster.name = \"test-work-cluster\"",
+                                "resource.k8s.namespace.name = \"monitor\"",
+                                "resource.platform.allocation.id = \"chosen\"",
+                                "resource.service.name = \"api\"", "status = error", "duration >= 100ms",
+                                "| select(resource.service.name, name)")
+                        .doesNotContain("unrelated-", "other-cluster", "coding-cluster"))
+                .andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.search(req, scopes)).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void emptyIntersectionNeverRunsAnUnscopedQuery() {
+        var scopes = List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "app", "second"));
+        TraceSearchRequest req = new TraceSearchRequest();
+        req.setClusterName("a");
+        req.setNamespace("app");
+
+        assertThat(client.search(req, scopes)).isEmpty();
+        assertThat(client.serviceNames("a", "app", 1000L, 2000L, scopes)).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void serviceTagsAndFallbackExcludeOtherClustersAndNamespaces() {
+        var scopes = List.of(new TraceScope("coding", "platform-system", "platform-id"),
+                new TraceScope("coding", "monitor", "monitor-id"),
+                new TraceScope("work", "monitor", "work-id"));
+        for (String path : List.of("/api/v2/search/tag/resource.service.name/values", "/api/search")) {
+            server.expect(request -> {
+                assertThat(request.getURI().getPath()).isEqualTo(path);
+                assertThat(request.getURI().getQuery())
+                        .contains("resource.cluster.name = \"work\"", "resource.k8s.namespace.name = \"monitor\"",
+                                "resource.platform.allocation.id = \"work-id\"")
+                        .doesNotContain("platform-system", "monitor-id", "platform-id");
+            }).andRespond(withSuccess(path.endsWith("values") ? "{\"tagValues\":[]}" : "{\"traces\":[]}",
+                    MediaType.APPLICATION_JSON));
+        }
+
+        assertThat(client.serviceNames("work", "monitor", 1000L, 2000L, scopes)).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void namespaceOnlyServiceOptionsUseMatchedSpansAcrossAllowedClusters() {
+        var scopes = List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "monitor", "second"),
+                new TraceScope("b", "app", "unrelated"));
+        server.expect(request -> {
+            assertThat(request.getURI().getPath()).isEqualTo("/api/search");
+            assertThat(request.getURI().getQuery())
+                    .contains("\"first\"", "\"second\"", "| select(resource.service.name)")
+                    .doesNotContain("unrelated");
+        }).andRespond(withSuccess("""
+                {"traces":[{"rootServiceName":"private","spanSets":[{"spans":[
+                  {"attributes":[{"key":"service.name","value":{"stringValue":"metrics"}}]},
+                  {"attributes":[{"key":"service.name","value":{"stringValue":"exporter"}}]}
+                ]}]}]}
+                """, MediaType.APPLICATION_JSON));
+
+        assertThat(client.serviceNames(null, "monitor", 1000L, 2000L, scopes))
+                .containsExactly("exporter", "metrics");
+        server.verify();
+    }
+
+    @Test
+    void utf8BudgetIncludesEscapesAndProjectionAndPreservesEverySelectedAllocation() {
+        var scopes = new ArrayList<>(IntStream.range(0, 22)
+                .mapToObj(i -> new TraceScope("a", "ns-" + i, "allocation-" + i)).toList());
+        scopes.add(new TraceScope("b", "ns-0", "other-cluster"));
+        TraceSearchRequest req = new TraceSearchRequest();
+        req.setClusterName("a");
+        // 前五条分配连同筛选条件不到 1000 字节，追加 select 后超过 1024 字节。
+        req.setServiceName("服务".repeat(54) + "\"v2\"");
+        var sent = new ArrayList<String>();
+        server.expect(ExpectedCount.manyTimes(), request -> {
+            String params = request.getURI().getQuery();
+            String query = params.substring("q=".length(), params.indexOf("&start="));
+            assertThat(query).endsWith(" | select(resource.service.name, name)")
+                    .contains("\\\"v2\\\"").doesNotContain("other-cluster");
+            assertThat(query.getBytes(StandardCharsets.UTF_8).length).isLessThan(1024);
+            sent.add(query);
+        }).andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));
+
+        client.search(req, scopes);
+        String combined = String.join("\n", sent);
+        for (int i = 0; i < 22; i++) {
+            assertThat(combined).containsOnlyOnce("resource.platform.allocation.id = \"allocation-" + i + "\"");
+        }
+        server.verify();
+    }
+
+    @Test
+    void oversizedSingleQueryFailsValidationWithoutDroppingScopeOrFilters() {
+        TraceSearchRequest req = new TraceSearchRequest();
+        req.setServiceName("长".repeat(350));
+        assertThatThrownBy(() -> client.search(req, List.of(new TraceScope("a", "monitor", "first"))))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(EnumResponseType.BEAN_VALIDATION_EXCEPTION.getCode()));
         server.verify();
     }
 

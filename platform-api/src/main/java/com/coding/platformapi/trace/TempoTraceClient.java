@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
-import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -38,13 +38,11 @@ public class TempoTraceClient {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    /**
-     * 单条 TraceQL 的字符预算。Tempo 3.1 的解析器在 query 约 2KB 时开始出现
-     * {@code parse error … unexpected $end}（2026-10-30 用 21 个命名空间的租户复现），
-     * 这里留足余量；超出就把租户范围切批查，再在平台侧合并。
-     */
-    private static final int MAX_SCOPE_QUERY_CHARS = 1400;
+    // 现网 Tempo 曾在第 1025 列解析失败。按含 select 的完整 TraceQL 计算 UTF-8 字节，留出余量。
+    private static final int MAX_TRACEQL_BYTES = 1000;
     private static final int MAX_SEARCH_LIMIT = 200;
+    private static final String SPAN_FIELDS = " | select(resource.service.name, name)";
+    private static final String SERVICE_FIELD = " | select(resource.service.name)";
 
     private final RestClient restClient;
     private final String baseUrl;
@@ -87,19 +85,17 @@ public class TempoTraceClient {
         }
         int limit = r.getLimit() == null ? 20 : Math.max(1, Math.min(MAX_SEARCH_LIMIT, r.getLimit()));
 
-        List<String> queries = traceQlVariants(r.getClusterName(), r.getNamespace(), r.getServiceName(),
-                r.getErrorsOnly(), r.getMinDurationMs(), scopes);
+        List<TraceQuery> queries = traceQlVariants(r.getClusterName(), r.getNamespace(), r.getServiceName(),
+                r.getErrorsOnly(), r.getMinDurationMs(), scopes, SPAN_FIELDS);
         List<TraceSummaryDTO> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        boolean tenant = scopes != null && !scopes.isEmpty();
-        for (String q : queries) {
-            if (tenant) q += " | select(resource.service.name, name)";
-            for (JsonNode t : searchTraces(q, start, end, limit)) {
+        for (TraceQuery q : queries) {
+            for (JsonNode t : searchTraces(q.search(), start, end, limit)) {
                 String traceId = text(t.path("traceID"));
                 if (traceId != null && !seen.add(traceId)) {
                     continue; // 切批后同一条 trace 可能被两批都命中
                 }
-                if (tenant) {
+                if (q.scopeCount() > 0) {
                     // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
                     JsonNode set = matchedSpanSet(t);
                     JsonNode match = set.path("spans").path(0);
@@ -214,27 +210,27 @@ public class TempoTraceClient {
         }
         // 租户范围可能被切批（见 search 的注释）：候选值取并集
         Set<String> values = new TreeSet<>();
-        for (String q : traceQlVariants(clusterName, namespace, null, null, null, scopes)) {
-            URI uri = UriComponentsBuilder.fromUriString(baseUrl)
-                    .path("/api/v2/search/tag/resource.service.name/values")
-                    .queryParam("q", q)
-                    .queryParam("start", from)
-                    .queryParam("end", to)
-                    .build().encode().toUri();
-            JsonNode tags = getJson(uri).path("tagValues");
-            for (JsonNode item : tags) {
-                String value = text(item.path("value"));
-                if (value != null && !value.isBlank()) {
-                    values.add(value);
+        for (TraceQuery q : traceQlVariants(clusterName, namespace, null, null, null, scopes, SERVICE_FIELD)) {
+            // Tempo 标签接口在多个分配用 OR 组合时可能返回其他空间的服务。此时直接查匹配的 Span。
+            if (q.scopeCount() <= 1) {
+                URI uri = UriComponentsBuilder.fromUriString(baseUrl)
+                        .path("/api/v2/search/tag/resource.service.name/values")
+                        .queryParam("q", q.selector())
+                        .queryParam("start", from)
+                        .queryParam("end", to)
+                        .build().encode().toUri();
+                JsonNode tags = getJson(uri).path("tagValues");
+                for (JsonNode item : tags) {
+                    String value = text(item.path("value"));
+                    if (StringUtils.hasText(value)) values.add(value);
                 }
+                // 历史链路可查时标签仍可能为空。只在原租户范围内补查。
+                if (q.scopeCount() == 0 || !tags.isEmpty()) continue;
             }
-            // 历史链路可查时标签接口仍可能返回空。仅在本批租户范围内补查，不能用整条链路的服务统计。
-            if (tags.isEmpty() && scopes != null && !scopes.isEmpty()) {
-                for (JsonNode trace : searchTraces(q + " | select(resource.service.name)", from, to, MAX_SEARCH_LIMIT)) {
-                    for (JsonNode span : matchedSpanSet(trace).path("spans")) {
-                        String service = matchedService(attributes(span.path("attributes")));
-                        if (StringUtils.hasText(service)) values.add(service);
-                    }
+            for (JsonNode trace : searchTraces(q.search(), from, to, MAX_SEARCH_LIMIT)) {
+                for (JsonNode span : matchedSpanSet(trace).path("spans")) {
+                    String service = matchedService(attributes(span.path("attributes")));
+                    if (StringUtils.hasText(service)) values.add(service);
                 }
             }
         }
@@ -366,17 +362,22 @@ public class TempoTraceClient {
         return v.toString();
     }
 
-    /**
-     * 租户范围与其他筛选条件取交集。Tempo 限制单次 TraceQL 长度，超长时拆分。
-     */
-    private static List<String> traceQlVariants(String cluster, String namespace, String service,
-                                                Boolean errorsOnly, Integer minDurationMs,
-                                                List<TraceScope> scopes) {
+    private record TraceQuery(String selector, String projection, int scopeCount) {
+        String search() {
+            return selector + projection;
+        }
+    }
+
+    private static List<TraceQuery> traceQlVariants(String cluster, String namespace, String service,
+                                                   Boolean errorsOnly, Integer minDurationMs,
+                                                   List<TraceScope> scopes, String projection) {
+        boolean tenant = scopes != null && !scopes.isEmpty();
         List<String> conditions = new ArrayList<>();
-        if (StringUtils.hasText(cluster)) {
+        // 租户查询的集群和空间由下方完整的分配条件提供，不再重复拼入。
+        if (!tenant && StringUtils.hasText(cluster)) {
             conditions.add("resource.cluster.name = \"" + escape(cluster) + "\"");
         }
-        if (StringUtils.hasText(namespace)) {
+        if (!tenant && StringUtils.hasText(namespace)) {
             conditions.add("resource.k8s.namespace.name = \"" + escape(namespace) + "\"");
         }
         if (StringUtils.hasText(service)) {
@@ -388,42 +389,50 @@ public class TempoTraceClient {
         if (minDurationMs != null && minDurationMs > 0) {
             conditions.add("duration >= " + minDurationMs + "ms");
         }
-        String base = conditions.isEmpty() ? "" : String.join(" && ", conditions);
-        List<String> clauses = scopeClauses(scopes);
-        if (clauses.isEmpty()) {
-            return List.of(base.isEmpty() ? "{}" : "{ " + base + " }");
+        String base = String.join(" && ", conditions);
+        if (!tenant) {
+            String selector = base.isEmpty() ? "{}" : "{ " + base + " }";
+            if (utf8Bytes(selector) > MAX_TRACEQL_BYTES) throw queryTooLong();
+            return List.of(new TraceQuery(selector, "", 0));
         }
-        // 按字符预算把范围条件分批，每批都是「基础条件 && (范围1 || 范围2 ...)」
-        List<String> out = new ArrayList<>();
+
+        String prefix = base.isEmpty() ? "{ (" : "{ " + base + " && (";
+        String suffix = ") }";
+        String separator = " || ";
+        int capacity = MAX_TRACEQL_BYTES - utf8Bytes(prefix + suffix + projection);
+        List<TraceQuery> out = new ArrayList<>();
         List<String> batch = new ArrayList<>();
-        int budget = MAX_SCOPE_QUERY_CHARS - base.length();
-        for (String clause : clauses) {
-            int added = clause.length() + (batch.isEmpty() ? 0 : 4);
-            if (!batch.isEmpty() && added > budget) {
-                out.add(join(base, batch));
-                batch = new ArrayList<>();
-                budget = MAX_SCOPE_QUERY_CHARS - base.length();
-                added = clause.length();
+        int used = 0;
+        for (TraceScope scope : scopes) {
+            if (StringUtils.hasText(cluster) && !cluster.equals(scope.clusterName())) continue;
+            if (StringUtils.hasText(namespace) && !namespace.equals(scope.namespace())) continue;
+            String clause = "(resource.cluster.name = \"" + escape(scope.clusterName())
+                    + "\" && resource.k8s.namespace.name = \"" + escape(scope.namespace())
+                    + "\" && resource.platform.allocation.id = \"" + escape(scope.allocationId()) + "\")";
+            int bytes = utf8Bytes(clause);
+            if (bytes > capacity) throw queryTooLong();
+            if (!batch.isEmpty() && used + separator.length() + bytes > capacity) {
+                out.add(new TraceQuery(prefix + String.join(separator, batch) + suffix, projection, batch.size()));
+                batch.clear();
+                used = 0;
             }
+            used += (batch.isEmpty() ? 0 : separator.length()) + bytes;
             batch.add(clause);
-            budget -= added;
         }
+        // 租户与请求范围无交集时不发任何查询，不能回退到平台全量查询。
         if (!batch.isEmpty()) {
-            out.add(join(base, batch));
+            out.add(new TraceQuery(prefix + String.join(separator, batch) + suffix, projection, batch.size()));
         }
         return out;
     }
 
-    private static String join(String base, List<String> clauses) {
-        String scope = "(" + String.join(" || ", clauses) + ")";
-        return "{ " + (base.isEmpty() ? scope : base + " && " + scope) + " }";
+    private static int utf8Bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    private static List<String> scopeClauses(List<TraceScope> scopes) {
-        if (scopes == null) return List.of();
-        return scopes.stream().map(scope -> "(resource.cluster.name = \"" + escape(scope.clusterName())
-                + "\" && resource.k8s.namespace.name = \"" + escape(scope.namespace())
-                + "\" && resource.platform.allocation.id = \"" + escape(scope.allocationId()) + "\")").toList();
+    private static CloudPlatformException queryTooLong() {
+        return new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
+                "链路查询条件过长，请缩短服务名或其他筛选条件");
     }
 
     private static String escape(String value) {

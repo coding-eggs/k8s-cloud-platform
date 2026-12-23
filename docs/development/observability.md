@@ -28,7 +28,9 @@
 
 **分布式追踪**　核对 Collector 导出、`TEMPO_QUERY_URL` 和业务服务的 `traceparent` 透传。先用同一请求的 Trace ID 验证跨服务关联，再按服务、耗时、错误和时间段查询。日志中缺少 Trace ID 时，先核对应用是否写入关联字段。
 
-[链路查询服务](../../platform-api/src/main/java/com/coding/platformapi/trace/TraceService.java)把授权的集群与命名空间组合写入 TraceQL。按 ID 获取整条链路时，平台再按每个 span 的资源属性过滤，过滤后为空则按不存在处理。租户视图下的管理员也要受当前租户范围限制。跨空间链路的摘要可能涵盖整条调用，验收时要分别核对摘要和实际可见的 span。
+[链路查询服务](../../platform-api/src/main/java/com/coding/platformapi/trace/TraceService.java)按租户当前有效的分配限制查询，进入租户视图的管理员也受此限制。查询列表和候选服务时，先与所选集群和命名空间取交集，交集为空就直接返回空列表。每条 TraceQL 都保留集群、空间和分配 ID 的对应关系。摘要只显示匹配的 Span。按 ID 获取详情时，平台过滤掉租户无权访问的 Span，全部不可见时按链路不存在处理。
+
+[Tempo 客户端](../../platform-api/src/main/java/com/coding/platformapi/trace/TempoTraceClient.java)按完整 TraceQL 的 UTF-8 字节数分批，每批最多 1000 字节，计入转义和 `select`。单个分配先查服务标签，标签为空时再查匹配的 Span。同一批包含多个分配时直接从匹配的 Span 提取候选，避免标签接口把其他空间的服务混入。补查和多分配查询每批最多检索 200 条链路，低频服务可能未出现在下拉框，可手动输入服务名查询。
 
 ## 4. 从告警规则到通知
 
