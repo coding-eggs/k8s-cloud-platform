@@ -54,8 +54,8 @@ class HarborRegistryServiceTest {
                 components, provisioning,
                 new com.coding.platformapi.registry.HarborInstallLocator(operations, provisioning, states),
                 harbor, pullSecrets, locks);
-        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of())));
+        when(states.localRegistryFlag("c1")).thenReturn(
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of()));
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(tenant("tenant-1", "acme"));
         when(operations.selectLatestSuccess("c1", "harbor")).thenReturn(successOperation());
         K8sCluster cluster = new K8sCluster();
@@ -79,8 +79,8 @@ class HarborRegistryServiceTest {
 
     @Test
     void staleInstallHistoryDoesNotAuthorizeProjectOrRobotWrites() {
-        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
-                new com.coding.platformapi.models.ComponentFlagDTO(false, "Harbor 未安装", List.of("Harbor"))));
+        when(states.localRegistryFlag("c1")).thenReturn(
+                new com.coding.platformapi.models.ComponentFlagDTO(false, "Harbor 未安装", List.of("Harbor")));
         assertThatThrownBy(() -> svc.ensureAll("c1")).hasMessageContaining("Harbor 未安装");
         assertThatThrownBy(() -> svc.rebuild("c1", "tenant-1")).hasMessageContaining("Harbor 未安装");
         verify(components, never()).harborAdminPassword(anyString(), anyString(), anyString());
@@ -357,8 +357,8 @@ class HarborRegistryServiceTest {
 
     @Test
     void sourceWarningsOnlyFollowTheInstalledHarbor() {
-        when(states.flags("c1")).thenReturn(java.util.Map.of("container-registry",
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪")));
+        when(states.localRegistryFlag("c1")).thenReturn(
+                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪"));
         assertThat(svc.imageSourceIssue("harbor.example.com")).isNull();
         assertThat(svc.imageSourceGate("https://HARBOR.example.com:443/team").warning()).isEqualTo("Harbor 部分就绪");
         assertThat(svc.imageSourceGate("external.example.com").warning()).isNull();

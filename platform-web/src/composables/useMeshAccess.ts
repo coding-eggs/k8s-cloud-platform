@@ -10,8 +10,8 @@ function combineWarnings(...warnings: string[]) {
 
 /** Gateway API 是所有控制器的前提。只有依赖 Istio 的资源才显示它的限制或降级提示。 */
 export function useMeshAccess(comp: MeshComponents, gatewayApiReason: Ref<string>) {
-  const routeReason = computed(() => comp.unavailableReason('routes') || gatewayApiReason.value)
-  const waypointReason = computed(() => comp.unavailableReason('ambient-mesh') || gatewayApiReason.value)
+  const routeReason = computed(() => gatewayApiReason.value || comp.unavailableReason('routes'))
+  const waypointReason = computed(() => gatewayApiReason.value || comp.unavailableReason('ambient-mesh'))
   const tracingReason = computed(() => waypointReason.value || comp.unavailableReason('otel-collection'))
   const routeWarning = computed(() => routeReason.value ? '' : comp.warning('routes'))
   const ambientWarning = computed(() => comp.warning('ambient-mesh'))

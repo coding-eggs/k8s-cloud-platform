@@ -90,7 +90,7 @@ public class HarborInstallLocator {
 
     public Gate gate(String clusterId) {
         try {
-            var flag = components.flags(clusterId).get(ComponentFeatureGuard.REGISTRY);
+            var flag = components.localRegistryFlag(clusterId);
             return new Gate(ComponentFeatureGuard.unavailableReason(flag), flag == null ? null : flag.warning());
         } catch (RuntimeException e) {
             log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);

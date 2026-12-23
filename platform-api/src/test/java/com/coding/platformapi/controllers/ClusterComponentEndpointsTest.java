@@ -47,7 +47,8 @@ class ClusterComponentEndpointsTest {
         s.setCode("metrics-server");
         s.setState("NOT_INSTALLED");
         when(svc.adminStatus("c1")).thenReturn(List.of(s, new ComponentStatusDTO()));
-        when(installs.platformImageGate("c1")).thenReturn(new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+        when(installs.platformImageSource("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistryService.PlatformSource(
+                "管理集群 Harbor", new HarborInstallLocator.Gate(null, "Harbor 部分就绪")));
 
         mvc().perform(post("/cluster/components").contentType("application/json")
                         .content("{\"clusterId\":\"c1\"}"))
@@ -55,11 +56,12 @@ class ClusterComponentEndpointsTest {
                 .andExpect(jsonPath("$.data[0].code").value("metrics-server"))
                 .andExpect(jsonPath("$.data[0].state").value("NOT_INSTALLED"))
                 .andExpect(jsonPath("$.data[0].platformImageIssue").doesNotExist())
+                .andExpect(jsonPath("$.data[0].platformImageSource").value("管理集群 Harbor"))
                 .andExpect(jsonPath("$.data[0].platformImageWarning").value("Harbor 部分就绪"))
                 .andExpect(jsonPath("$.data[1].platformImageWarning").value("Harbor 部分就绪"));
 
         verify(svc).adminStatus("c1");
-        verify(installs).platformImageGate("c1");
+        verify(installs).platformImageSource("c1");
     }
 
     @Test

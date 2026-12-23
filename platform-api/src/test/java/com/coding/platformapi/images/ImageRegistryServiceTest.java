@@ -55,7 +55,8 @@ class ImageRegistryServiceTest {
         var degraded = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
         when(harbor.imageSourceGate("harbor.test")).thenReturn(degraded);
         var svc = service("", "platform", true);
-        assertThat(svc.platformGate("biz")).isEqualTo(degraded);
+        assertThat(svc.platformSource("biz")).isEqualTo(
+                new ImageRegistryService.PlatformSource("管理集群 Harbor", degraded));
         verify(harbor).imageSourceGate("harbor.test");
         svc.requirePlatform("biz");
         assertThat(svc.rewrite("biz", "redis:7", ImageSource.PLATFORM))
@@ -63,7 +64,38 @@ class ImageRegistryServiceTest {
 
         when(cluster.imageRegistryHost("biz")).thenReturn("https://external.test/");
         when(harbor.imageSourceGate("external.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
-        assertThat(svc.platformGate("biz")).isEqualTo(HarborInstallLocator.Gate.CLEAR);
+        assertThat(svc.platformSource("biz")).isEqualTo(
+                new ImageRegistryService.PlatformSource("集群指定的镜像仓库", HarborInstallLocator.Gate.CLEAR));
+    }
+
+    @Test
+    void adminSourceLabelTracksLocalAndDefaultFallbacks() {
+        var svc = service("default.test", "", true);
+        when(harbor.imageSourceGate("default.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
+        assertThat(svc.platformSource("c1").label()).isEqualTo("平台默认镜像仓库");
+        when(harbor.harborHost("c1")).thenReturn("local.test");
+        when(harbor.imageSourceGate("local.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
+        assertThat(svc.platformSource("c1").label()).isEqualTo("本集群 Harbor");
+    }
+
+    @Test
+    void failureReadingInstallRecordsOnlyBlocksThePlatformImageOption() {
+        var svc = service("default.test", "", true);
+        when(harbor.harborHost("c1")).thenThrow(new IllegalStateException("sensitive.example"));
+        var failed = svc.platformSource("c1");
+        assertThat(failed.label()).isNull();
+        assertThat(failed.gate().issue()).contains("重新探测").doesNotContain("sensitive.example");
+        assertThat(failed.gate().warning()).isNull();
+        assertThat(svc.rewrite("c1", "redis:7", ImageSource.OFFICIAL)).isEqualTo("redis:7");
+    }
+
+    @Test
+    void invalidExplicitHostDoesNotSilentlySelectAnotherRegistry() {
+        when(cluster.imageRegistryHost("c1")).thenReturn("https://");
+        var svc = service("default.test", "", true);
+        assertThat(svc.platformGate("c1").issue()).contains("未配置");
+        assertThat(svc.resolve("c1")).isEqualTo(ImageRegistry.OFFICIAL);
+        verify(harbor, never()).harborHost("c1");
     }
 
     @Test

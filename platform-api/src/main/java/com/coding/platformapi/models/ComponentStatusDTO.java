@@ -49,6 +49,7 @@ public class ComponentStatusDTO {
     /** 影响该组件所提供功能的降级提示，随主探测缓存。不得包含节点名、命名空间等租户不可见信息。 */
     private String featureWarning;
     /** 管理员表单专用，按实际镜像仓库所在集群计算。 */
+    private String platformImageSource;
     private String platformImageIssue;
     private String platformImageWarning;
     /**

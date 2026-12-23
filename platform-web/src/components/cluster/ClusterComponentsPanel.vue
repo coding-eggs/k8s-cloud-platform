@@ -624,6 +624,7 @@ const gpuDetailsOpen = ref(false)
 const gpuValidationOpen = ref(false)
 const longhornFields = ref<InstanceType<typeof LonghornFields>>()
 const longhornRow = computed(() => props.statuses.find(row => row.code === 'longhorn'))
+const platformImageSource = computed(() => props.statuses[0]?.platformImageSource || '平台镜像仓库')
 const platformImageIssue = computed(() => props.loading ? '正在检查平台镜像仓库…'
   : props.statuses.length ? props.statuses[0]?.platformImageIssue : '无法获取平台镜像仓库状态，请重新探测')
 function dependencyIssue(code: string, name: string): string {
@@ -1657,7 +1658,9 @@ function copyImage(text: string): void {
             <div v-for="(warning, feature) in row.featureWarnings" :key="'warning-' + feature" class="cc-issue" role="status">
               {{ feature === 'harbor-route' ? 'Harbor HTTPRoute' : featureLabel(String(feature)) }} · {{ warning }}
             </div>
-            <div v-for="(problem, feature) in row.featureBlocks" :key="feature" class="cc-issue">{{ problem }}</div>
+            <div v-for="(problem, feature) in row.featureBlocks" :key="feature" class="cc-issue">
+              {{ feature === 'ipam' ? 'IPAM 查询不可用，' : '' }}{{ problem }}
+            </div>
           </template>
         </template>
       </el-table-column>
@@ -1935,7 +1938,7 @@ function copyImage(text: string): void {
         <div class="cc-form-control">
           <el-radio-group v-model="applyDialog.imageSource"
                           :disabled="applyDialog.showHarbor || !applyDialog.imageMirroring">
-            <el-radio-button value="PLATFORM" :disabled="!!platformImageIssue">平台 Harbor</el-radio-button>
+            <el-radio-button value="PLATFORM" :disabled="!!platformImageIssue">{{ platformImageSource }}</el-radio-button>
             <el-radio-button value="OFFICIAL">官方</el-radio-button>
           </el-radio-group>
           <div class="cc-form-hint">
@@ -1956,7 +1959,7 @@ function copyImage(text: string): void {
               请确认节点能访问 <code>nvcr.io</code>、<code>docker.io</code>（CUDA 验收）<span v-if="applyDialog.values['nfd.enabled']"> 和 <code>registry.k8s.io</code></span>。
             </template>
             <template v-else>
-              平台 Harbor 会把该组件用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>
+              {{ applyDialog.imageSource === 'PLATFORM' ? '将从' + platformImageSource + '拉取镜像。' : '将直接从上游仓库拉取镜像。' }}
             </template>
           </div>
         </div>
@@ -2723,13 +2726,12 @@ function copyImage(text: string): void {
   </div>
   <el-drawer v-model="imageDialog" title="镜像清单（内置 chart）" size="62%" append-to-body>
     <div class="cc-form-hint" style="margin-bottom: 10px">
-      组件与中间件实际会拉的镜像（harbor 组件本身除外）。「平台 Harbor」那列是改写后的地址，
-      拿去 Harbor 配复制规则、或核对哪些还没同步过来
+      这里列出组件与中间件使用的镜像，不含 Harbor 自身。平台镜像仓库不可用时，拉取地址与上游地址相同。
     </div>
     <el-table v-loading="imageLoading" :data="images" height="calc(100vh - 170px)" size="small">
       <el-table-column prop="chart" label="chart" min-width="200" show-overflow-tooltip />
       <el-table-column prop="upstream" label="上游镜像" min-width="260" show-overflow-tooltip />
-      <el-table-column label="平台 Harbor" min-width="320">
+      <el-table-column label="拉取地址" min-width="320">
         <template #default="{ row }">
           <code class="cc-img">{{ row.mirrored }}</code>
           <el-button link type="primary" @click="copyImage(row.mirrored)">复制</el-button>

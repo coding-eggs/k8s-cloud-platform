@@ -54,6 +54,23 @@ test('仅 IPAM 受限时网络仍可编辑，混合页面显示 IPAM 原因', as
   assert.ok(!access.ipamNotice.value.includes(warning))
 })
 
+test('IPAM 缺少 v1 时使用后端原因，不重复提示或禁用 v3 网络操作', async t => {
+  const reason = '未探测到 crd.projectcalico.org/v1，请检查 Calico 安装状态并刷新集群能力'
+  const { access, versions, cluster } = await mount(t, degraded, { ...blocked, reason })
+  versions.value = { 'projectcalico.org': ['v3'] }
+  assert.equal(access.hasCalicoCrd.value, false)
+  assert.equal(access.ipamNotice.value, 'IPAM 查询不可用，' + reason)
+  assert.equal(access.hasCalico.value, true)
+  assert.equal(access.policyReason.value, '')
+  assert.equal(access.calicoNotice.value, warning)
+  versions.value = api
+  assert.equal(access.hasCalicoCrd.value, false)
+  cluster.value = 'B'
+  await Promise.resolve()
+  assert.equal(access.hasCalicoCrd.value, true)
+  assert.equal(access.ipamNotice.value, '')
+})
+
 test('组件硬拦优先显示原因，不能显示降级提示或开放操作', async t => {
   const { access } = await mount(t, { ...blocked, warning }, blocked)
   assert.equal(access.hasCalico.value, false)

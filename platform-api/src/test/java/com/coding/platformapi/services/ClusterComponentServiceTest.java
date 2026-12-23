@@ -12,6 +12,8 @@ import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.images.ImageRegistryService;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EditableFieldDTO;
@@ -50,7 +52,9 @@ import static org.mockito.Mockito.when;
 class ClusterComponentServiceTest {
 
     /** 默认能力组：非空（否则全 UNKNOWN），但**不含** metrics.k8s.io / gateway group —— 让"没命中"真的是没命中 */
-    private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of("networking.istio.io", List.of("v1"));
+    private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of(
+            "networking.istio.io", List.of("v1"),
+            "projectcalico.org", List.of("v3"), "crd.projectcalico.org", List.of("v1"));
 
     @Test
     void refreshOnlyProbesComponentsAndPopulatesTheStatusCache() {
@@ -58,11 +62,11 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         var cache = mock(RedisJsonCache.class);
         var service = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
-                client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper());
+                client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         service.refresh("c1");
         verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
-                entries -> entries.containsKey("cluster:components:v3:c1") && !entries.get("cluster:components:v3:c1").isEmpty()),
+                entries -> entries.containsKey("cluster:components:v4:c1") && !entries.get("cluster:components:v4:c1").isEmpty()),
                 any(Duration.class));
         verify(client).probe(eq("c1"), any());
         verifyNoMoreInteractions(client);
@@ -144,7 +148,7 @@ class ClusterComponentServiceTest {
         var client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         var svc = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
-                client, cache(), profileService(), new ComponentRecipeCatalog(), ops);
+                client, cache(), profileService(), new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var gpu = find(svc.status("c1"), "gpu-operator");
         assertThat(gpu.isImageMirroring()).isTrue();
@@ -197,6 +201,46 @@ class ClusterComponentServiceTest {
         assertThat(unavailable.getHealthIssues().getFirst().category()).isEqualTo("UNKNOWN");
         assertThat(unavailable.getReady()).isEqualTo(3);
         verify(client, times(2)).diagnoseComponents(anyString(), any());
+    }
+
+    @Test
+    void ipamRequiresBothApiVersionsWithoutBlockingCalicoNetwork() {
+        var controller = probe("calico-system", true, 1, 1, null);
+        var nodes = probe("calico-system", true, 3, 4, null);
+        nodes.setKind("daemonset");
+        var workloads = List.of(controller, nodes);
+        var v3Only = svcWithGroups(workloads, Map.of("projectcalico.org", List.of("v3")));
+        var flags = v3Only.flags("c1");
+        var ipam = flags.get("ipam");
+        assertThat(ipam.available()).isFalse();
+        assertThat(ipam.reason()).contains("crd.projectcalico.org/v1", "刷新集群能力");
+        assertThat(ipam.warning()).isNull();
+        assertThat(flags.get("network").available()).isTrue();
+        assertThat(flags.get("network").warning()).contains("3/4");
+        var calico = find(v3Only.status("c1"), "calico");
+        assertThat(calico.getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(calico.getFeatureBlocks()).containsOnlyKeys("ipam").containsEntry("ipam", ipam.reason());
+        var legacy = svcWithGroups(workloads, Map.of("crd.projectcalico.org", List.of("v1"))).flags("c1");
+        assertThat(legacy.get("ipam").reason()).contains("projectcalico.org/v3");
+        assertThat(legacy.get("network").available()).isTrue();
+        var wrongVersion = svcWithGroups(workloads, Map.of("projectcalico.org", List.of("v3"),
+                "crd.projectcalico.org", List.of("v1beta1"))).flags("c1");
+        assertThat(wrongVersion.get("ipam")).isEqualTo(ipam);
+        assertThat(svc(workloads).flags("c1").get("ipam")).isEqualTo(flags.get("network"));
+    }
+
+    @Test
+    void missingIpamApiDoesNotHideMissingUnhealthyOrUnknownCalico() {
+        var groups = Map.of("projectcalico.org", List.of("v3"));
+        var absent = svcWithGroups(List.of(), groups);
+        var unhealthy = svcWithGroups(List.of(probe("calico-system", true, 0, 1, null)), groups);
+        var unknown = svcThrowingWithGroups(new IllegalStateException("timeout"), groups);
+        assertThat(absent.flags("c1").get("ipam").reason()).contains("未安装", "Calico");
+        assertThat(unhealthy.flags("c1").get("ipam").reason()).contains("运行异常");
+        assertThat(unknown.flags("c1").get("ipam").reason()).contains("重新探测");
+        for (var service : List.of(absent, unhealthy, unknown)) {
+            assertThat(find(service.status("c1"), "calico").getFeatureBlocks()).isEmpty();
+        }
     }
 
     @Test
@@ -435,7 +479,7 @@ class ClusterComponentServiceTest {
         Map<String, String> store = new HashMap<>();
         ClusterComponentService svc = new ClusterComponentService(
                 new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client, cacheOver(store),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         svc.status("c1");
         store.clear(); // 45s 到期
@@ -452,7 +496,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(List.of());
         ClusterComponentService svc = new ClusterComponentService(
                 crdOnlyCatalog(), capability(DEFAULT_GROUPS), client, cache(),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         svc.status("c1");
 
@@ -687,7 +731,7 @@ class ClusterComponentServiceTest {
                 List.of(probe("opentelemetry-operator-system", true, 1, 1, "0.161.0"))));
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService(),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         PlatformComponentOperation op = new PlatformComponentOperation();
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":false}}}");
@@ -827,7 +871,7 @@ class ClusterComponentServiceTest {
         when(business.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), business,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var istio = find(svc.status("c1"), "istio");
 
@@ -850,7 +894,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         var service = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var result = find(service.status("c1"), "istio");
 
@@ -881,7 +925,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("MANAGEMENT"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var harbor = find(svc.status("c1"), "harbor");
 
@@ -914,7 +958,7 @@ class ClusterComponentServiceTest {
         when(business.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), business,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "istio").getInstalledChartVersion()).isNull();
     }
@@ -962,7 +1006,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         var svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
         var fields = find(svc.status("c1"), "prometheus-operator").getEditableFields();
         assertThat(fields).filteredOn(f -> f.getType().equals("node")).hasSize(5);
         assertThat(fields).filteredOn(f -> f.getKey().equals("prometheus.prometheusSpec.nodeSelector"))
@@ -997,7 +1041,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var fields = find(svc.status("c1"), "istio").getEditableFields();
 
@@ -1026,7 +1070,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         var prom = find(svc.status("c1"), "prometheus-operator");
 
@@ -1058,7 +1102,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "prometheus-operator").getAvailableVersions())
                 .containsExactly("92.10.1");
@@ -1096,7 +1140,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO prom = find(svc.status("c1"), "prometheus-operator");
 
@@ -1146,7 +1190,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO otel = find(svc.status("c1"), "otel-operator");
 
@@ -1195,7 +1239,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops);
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO seaweed = find(svc.status("c1"), "seaweedfs");
         EditableFieldDTO s3 = seaweed.getEditableFields().stream()
@@ -1226,7 +1270,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         ClusterComponentService svc = new ClusterComponentService(
                 new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client, cache(),
-                failing, new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                failing, new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "metrics-server").getAvailableVersions()).isEmpty();
     }
@@ -1283,12 +1327,12 @@ class ClusterComponentServiceTest {
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":true}}}");
         when(ops.selectLatestSuccess("c1", "otel-operator")).thenReturn(op);
         return new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
-                client, cache(), profileService("MANAGEMENT"), new ComponentRecipeCatalog(), ops);
+                client, cache(), profileService("MANAGEMENT"), new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     private static ClusterComponentService svcWith(K8sComponentClient client, Map<String, List<String>> groups) {
         return new ClusterComponentService(new ClusterComponentCatalog(), capability(groups), client, cache(),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     /**
@@ -1314,7 +1358,7 @@ class ClusterComponentServiceTest {
         K8sComponentClient client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(results);
         return new ClusterComponentService(catalog, capability(groups), client, cache(), profileService(),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper());
+                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     /** 画像：测试固定 BUSINESS（metrics-server 的 recipe 两个画像相同，但版本列表要走画像取） */
@@ -1328,7 +1372,7 @@ class ClusterComponentServiceTest {
         ClusterComponentService biz = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
                 new com.coding.platformapi.components.ComponentRecipeCatalog(),
-                mock(PlatformComponentOperationMapper.class));
+                mock(PlatformComponentOperationMapper.class), ClusterComponentServiceTest::unconfiguredRegistry);
         assertThat(biz.status("c1")).extracting(ComponentStatusDTO::getCode)
                 .doesNotContain("harbor")
                 .contains("metrics-server");
@@ -1336,9 +1380,65 @@ class ClusterComponentServiceTest {
         ClusterComponentService mgmt = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("MANAGEMENT"),
                 new com.coding.platformapi.components.ComponentRecipeCatalog(),
-                mock(PlatformComponentOperationMapper.class));
+                mock(PlatformComponentOperationMapper.class), ClusterComponentServiceTest::unconfiguredRegistry);
         assertThat(mgmt.status("c1")).extracting(ComponentStatusDTO::getCode)
                 .contains("harbor");
+    }
+
+    @Test
+    void businessRegistryFlagFollowsSelectedSourceWithoutChangingLocalHarborHealth() {
+        var clusters = profileService("BUSINESS");
+        when(clusters.managementClusterId()).thenReturn("mgmt");
+        var harbor = mock(HarborRegistryService.class);
+        when(harbor.harborHost("mgmt")).thenReturn("private.example");
+        var registry = new ImageRegistryService(clusters, harbor);
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var biz = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
+                client, cache(), clusters, new ComponentRecipeCatalog(), operationMapper(), () -> registry);
+
+        when(harbor.imageSourceGate("private.example")).thenReturn(new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+        var flag = biz.flags("c1").get("container-registry");
+        assertThat(flag.available()).isTrue();
+        assertThat(flag.warning()).isEqualTo("Harbor 部分就绪");
+        assertThat(flag.missing()).isEmpty();
+        assertThat(flag.toString()).doesNotContain("private.example", "mgmt");
+        assertThat(biz.localRegistryFlag("c1").available()).isFalse();
+
+        when(harbor.imageSourceGate("private.example")).thenReturn(new HarborInstallLocator.Gate("Harbor 未就绪", null));
+        var blocked = biz.flags("c1").get("container-registry");
+        assertThat(blocked.available()).isFalse();
+        assertThat(blocked.reason()).isEqualTo("Harbor 未就绪");
+        assertThat(blocked.warning()).isNull();
+
+        when(clusters.imageRegistryHost("c1")).thenReturn("https://external.test/");
+        when(harbor.imageSourceGate("external.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
+        var healthy = biz.flags("c1");
+        assertThat(healthy.get("container-registry").available()).isTrue();
+        assertThat(healthy.get("container-registry").warning()).isNull();
+
+        when(harbor.imageSourceGate("external.test")).thenThrow(new IllegalStateException("external.test"));
+        var failed = biz.flags("c1");
+        assertThat(failed.get("container-registry").available()).isFalse();
+        assertThat(failed.get("container-registry").reason()).contains("重新探测").doesNotContain("external.test");
+        assertThat(failed.get("ipam")).isEqualTo(healthy.get("ipam"));
+    }
+
+    @Test
+    void managementRegistryChecksLocalReplicasWhileBusinessWithoutSourceReportsMissingConfiguration() {
+        var management = managementWithReplicas(p -> "harbor-registry".equals(p.name()) ? 1 : 2, 2);
+        var local = management.localRegistryFlag("c1");
+        assertThat(local.available()).isTrue();
+        assertThat(local.warning()).isNotBlank();
+        assertThat(management.flags("c1").get("container-registry")).isEqualTo(local);
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        var biz = svcWith(client, DEFAULT_GROUPS);
+        assertThat(biz.flags("c1").get("container-registry").reason()).contains("未配置");
+    }
+
+    private static ImageRegistryService unconfiguredRegistry() {
+        return new ImageRegistryService(mock(ClusterService.class), mock(HarborRegistryService.class));
     }
 
     private static ClusterService profileService() {

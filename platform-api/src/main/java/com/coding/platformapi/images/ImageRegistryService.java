@@ -5,6 +5,7 @@ import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.services.ClusterService;
 import com.coding.platformapi.services.HarborRegistryService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ImageRegistryService {
 
     private static final String MISSING_SOURCE = "未配置可用的平台镜像仓库，请先安装 Harbor 或配置镜像源";
@@ -48,16 +50,30 @@ public class ImageRegistryService {
 
     /** 显式选择平台仓库前检查实际镜像来源；业务集群可以使用管理集群或外部镜像源。 */
     public String platformIssue(String clusterId) {
-        ImageRegistry target = configured(clusterId);
-        if (!target.enabled()) return MISSING_SOURCE;
-        return harborRegistry.imageSourceIssue(target.host());
+        Source source = source(clusterId);
+        return source == null ? MISSING_SOURCE : harborRegistry.imageSourceIssue(source.host());
     }
 
-    /** 表单和组件清单同时需要限制与提示，按实际镜像源一次读取。 */
+    /** 管理端仅展示来源类型，不将内部仓库地址、项目或集群标识带入功能旗标。 */
+    public record PlatformSource(String label, HarborInstallLocator.Gate gate) {}
+
+    public PlatformSource platformSource(String clusterId) {
+        // 仓库探测失败时，组件清单和官方源选项仍应可用。
+        Source source = null;
+        try {
+            source = source(clusterId);
+            return source == null
+                    ? new PlatformSource(null, new HarborInstallLocator.Gate(MISSING_SOURCE, null))
+                    : new PlatformSource(source.label(), harborRegistry.imageSourceGate(source.host()));
+        } catch (RuntimeException e) {
+            log.warn("无法确认集群 {} 的平台镜像源", clusterId, e);
+            return new PlatformSource(source == null ? null : source.label(),
+                    new HarborInstallLocator.Gate("暂时无法获取平台镜像源状态，请重新探测", null));
+        }
+    }
+
     public HarborInstallLocator.Gate platformGate(String clusterId) {
-        ImageRegistry target = configured(clusterId);
-        return target.enabled() ? harborRegistry.imageSourceGate(target.host())
-                : new HarborInstallLocator.Gate(MISSING_SOURCE, null);
+        return platformSource(clusterId).gate();
     }
 
     public void requirePlatform(String clusterId) {
@@ -67,17 +83,29 @@ public class ImageRegistryService {
     }
 
     private ImageRegistry configured(String clusterId) {
-        if (!enabled) {
-            return ImageRegistry.OFFICIAL;
-        }
-        String host = firstNonBlank(clusterService.imageRegistryHost(clusterId));
-        if (host == null) host = firstNonBlank(harborRegistry.harborHost(clusterId));
-        if (host == null) host = firstNonBlank(managementHarborHost(clusterId), defaultHost);
-        if (host == null) {
-            return ImageRegistry.OFFICIAL;
-        }
+        Source source = source(clusterId);
+        if (source == null) return ImageRegistry.OFFICIAL;
         String project = firstNonBlank(clusterService.imageRegistryProject(clusterId), defaultProject);
-        return new ImageRegistry(stripScheme(host), project == null ? "" : project);
+        return new ImageRegistry(source.host(), project == null ? "" : project);
+    }
+
+    private record Source(String host, String label) {
+        static Source of(String raw, String label) {
+            String host = stripScheme(raw);
+            return host.isBlank() ? null : new Source(host, label);
+        }
+    }
+
+    /** 改写、提交校验、组件页和业务集群的仓库旗标使用同一套来源优先级。 */
+    private Source source(String clusterId) {
+        if (!enabled) return null;
+        String host = clusterService.imageRegistryHost(clusterId);
+        if (host != null && !host.isBlank()) return Source.of(host, "集群指定的镜像仓库");
+        host = harborRegistry.harborHost(clusterId);
+        if (host != null && !host.isBlank()) return Source.of(host, "本集群 Harbor");
+        host = managementHarborHost(clusterId);
+        if (host != null && !host.isBlank()) return Source.of(host, "管理集群 Harbor");
+        return Source.of(defaultHost, "平台默认镜像仓库");
     }
 
     /**

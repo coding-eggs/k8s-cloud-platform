@@ -1,8 +1,14 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.GatewayClassDTO;
 import com.coding.common.models.k8s.dto.MeshStatusDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
+import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.k8s.K8sMeshClient;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -11,7 +17,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -32,10 +40,49 @@ class MeshServiceTest {
     private final ClusterComponentService componentService = mock(ClusterComponentService.class);
     private final ClusterCapabilityService capabilityService =
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
-    private final MeshService svc =
-            new MeshService(mock(com.coding.platformapi.k8s.K8sMeshClient.class), componentService, capabilityService,
-                    mock(ComponentInstallService.class),
-                    mock(com.coding.platformapi.k8s.K8sComponentClient.class), mock(GatewayFeatureGuard.class));
+    private final K8sMeshClient mesh = mock(K8sMeshClient.class);
+    private final MeshService svc = new MeshService(mesh, componentService, capabilityService,
+            mock(ComponentInstallService.class), mock(K8sComponentClient.class),
+            new GatewayFeatureGuard(new ComponentFeatureGuard(componentService), capabilityService, mesh, mock(K8sClient.class)));
+
+    @Test
+    void gatewayClassReadsReportMissingApiBeforeKubernetesLookup() {
+        var query = new GatewayClassDTO();
+        query.setClusterId("c1");
+        for (String snapshot : new String[]{null, "{\"networking.istio.io\":[\"v1\"]}", "{\"gateway.networking.k8s.io\":[]}"}) {
+            stubCapability(snapshot);
+            for (Runnable action : List.<Runnable>of(() -> svc.listGatewayClasses(query),
+                    () -> svc.gatewayClassRefs("c1"), () -> svc.getGatewayClass("c1", "demo"),
+                    () -> svc.gatewayClassYaml("c1", "demo"))) {
+                assertThatThrownBy(action::run).isInstanceOfSatisfying(CloudPlatformException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(EnumResponseType.OPERATION_NOT_SUPPORTED.getCode());
+                    assertThat(e.getMessage()).contains("未探测到 Gateway API", "刷新能力");
+                });
+            }
+        }
+        verifyNoInteractions(mesh, componentService);
+    }
+
+    @Test
+    void gatewayClassReadsWorkWithoutIstioAndReportActualLookupFailures() {
+        stubCapability("{\"gateway.networking.k8s.io\":[\"v1\"]}");
+        var query = new GatewayClassDTO();
+        query.setClusterId("c1");
+        var external = new GatewayClassDTO();
+        external.setName("demo");
+        external.setControllerName("acme.example/gateway");
+        when(mesh.listGatewayClasses(query)).thenReturn(List.of(external));
+        when(mesh.gatewayClassRefs("c1")).thenReturn(List.of(external));
+        when(mesh.getGatewayClass("c1", "demo")).thenReturn(external);
+        when(mesh.gatewayClassYaml("c1", "demo")).thenReturn("kind: GatewayClass");
+        assertThat(svc.listGatewayClasses(query)).containsExactly(external);
+        assertThat(svc.gatewayClassRefs("c1")).containsExactly(external);
+        assertThat(svc.getGatewayClass("c1", "demo")).isSameAs(external);
+        assertThat(svc.gatewayClassYaml("c1", "demo")).isEqualTo("kind: GatewayClass");
+        when(mesh.listGatewayClasses(query)).thenThrow(new IllegalStateException("connection failed"));
+        assertThatThrownBy(() -> svc.listGatewayClasses(query)).hasMessage("connection failed");
+        verifyNoInteractions(componentService);
+    }
 
     @Test
     void meshStatus_derives_from_the_component_states() {

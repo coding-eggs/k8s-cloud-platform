@@ -52,7 +52,8 @@ public class GatewayFeatureGuard {
         requireApi(clusterId);
     }
 
-    private void requireApi(String clusterId) {
+    /** GatewayClass 读取仅依赖 Gateway API，独立控制器不要求安装 Istio。 */
+    void requireApi(String clusterId) {
         if (capabilities.versionsOf(clusterId, ClusterCapabilityService.GATEWAY_API_GROUP).isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
                     "未探测到 Gateway API，请检查集群的 Gateway API 安装状态并刷新能力");

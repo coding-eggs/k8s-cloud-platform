@@ -28,6 +28,22 @@ function describeWorkload(item: ComponentWorkload, nodes: boolean) {
   return { ...item, level, counts, issues }
 }
 
+/** 同样的比例只写一次。各个 DaemonSet 可能覆盖不同节点，不能累加，也不按全就绪的项数推算。 */
+function nodeCounts(items: ReturnType<typeof describeWorkload>[]): string {
+  const ratios = new Map<string, number>()
+  let unknown = 0
+  let missing = 0
+  for (const item of items) {
+    if (item.level === 'unknown') unknown++
+    else if (!item.counts) missing++
+    else ratios.set(item.counts, (ratios.get(item.counts) ?? 0) + 1)
+  }
+  const parts = [...ratios].map(([ratio, count]) => count > 1 ? `${count} 项各 ${ratio}` : ratio)
+  if (missing) parts.push(`${missing} 项未就绪`)
+  if (unknown) parts.push(`${unknown} 项未知`)
+  return parts.join('、')
+}
+
 /** 旧版响应只带主工作负载。DaemonSet 的就绪数描述节点，不能据此推断核心服务。 */
 function workloads(row: K8sComponentStatus, dimension: ComponentDimension): ComponentWorkload[] | null {
   const reported = row[dimension]
@@ -48,9 +64,9 @@ export function componentDimension(row: K8sComponentStatus, dimension: Component
   const items = (reported ?? []).map(item => describeWorkload(item, nodes))
   const active = items.filter(i => i.level !== 'none')
   const readyCount = active.filter(i => i.level === 'ready').length
-  const counts = active.length > 1
-    ? `${readyCount}/${active.length} 项`
-    : active[0]?.counts ?? ''
+  const counts = active.length <= 1
+    ? active[0]?.counts ?? ''
+    : nodes ? nodeCounts(active) : `${readyCount}/${active.length} 项`
   const issues = (active.length ? active : items).flatMap(item => item.issues)
   let level: Level
   let label: string

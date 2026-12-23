@@ -23,6 +23,7 @@ import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.OtelObjects;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentReleaseDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -36,6 +37,7 @@ import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -73,8 +75,8 @@ public class ClusterComponentService {
     public static final String NOT_INSTALLED = "NOT_INSTALLED";
     public static final String UNKNOWN = "UNKNOWN";
 
-    // 旧缓存将部分就绪的依赖记为阻断，滚动升级中不能复用。
-    private static final String KEY_PREFIX = "cluster:components:v3:";
+    // 旧缓存不含 IPAM 的 API 版本限制，滚动升级中不能复用。
+    private static final String KEY_PREFIX = "cluster:components:v4:";
     /** 45s —— 组件是分钟级变化的东西；装完想看最新状态走「重新探测」（探完覆写缓存） */
     private static final Duration TTL = Duration.ofSeconds(45);
     private static final TypeReference<List<ComponentStatusDTO>> LIST_TYPE = new TypeReference<>() {};
@@ -90,6 +92,8 @@ public class ClusterComponentService {
     private final ComponentRecipeCatalog recipes;
     /** 编辑表单要显示"当前生效"的地址：从上次成功操作的快照里读 */
     private final PlatformComponentOperationMapper operationMapper;
+    // 镜像源解析需要反查托管 Harbor 的本地状态。只在业务集群需要解析来源时取服务。
+    private final ObjectFactory<ImageRegistryService> imageRegistry;
 
     /** full 投影：状态 + 版本 + 命名空间 + detail + 功能映射（管理员） */
     public List<ComponentStatusDTO> status(String clusterId) {
@@ -189,29 +193,49 @@ public class ClusterComponentService {
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
         for (String feature : catalog.featureCodes()) {
             if ("gpu-operator-management".equals(feature)) continue; // administrator-only lifecycle
-            List<ComponentDef> deps = catalog.componentsOf(feature);
-            List<String> missing = new ArrayList<>();
-            List<String> reasons = new ArrayList<>();
-            List<String> warnings = new ArrayList<>();
-            for (ComponentDef dep : deps) {
-                ComponentStatusDTO row = all.stream().filter(s -> dep.code().equals(s.getCode())).findFirst().orElse(null);
-                String reason = reasonOf(row, dep.name(), feature);
-                if (reason != null) {
-                    missing.add(dep.name());
-                    reasons.add(reason);
-                } else {
-                    if (row.getFeatureWarning() != null) warnings.add(row.getFeatureWarning());
-                    var scoped = row.getFeatureWarnings();
-                    if (scoped != null && scoped.containsKey(feature)) warnings.add(scoped.get(feature));
-                }
+            if (ComponentFeatureGuard.REGISTRY.equals(feature) && !all.isEmpty()
+                    && all.stream().noneMatch(row -> "harbor".equals(row.getCode()))
+                    && "BUSINESS".equals(profileOf(clusterId))) {
+                out.put(feature, registrySourceFlag(clusterId));
+            } else {
+                out.put(feature, localFlag(all, feature));
             }
-            out.put(feature, new ComponentFlagDTO(missing.isEmpty(),
-                    reasons.isEmpty() ? null : String.join("；", reasons), missing,
-                    missing.isEmpty() ? ComponentFeatureGuard.mergeWarnings(warnings.toArray(String[]::new)) : null));
         }
         ComponentFlagDTO collection = out.get(ComponentFeatureGuard.OTEL_COLLECTION);
         if (collection != null) out.put("otel-logs", collection.available() ? otelLogsFlag(clusterId, collection) : collection);
         return out;
+    }
+
+    /** 受管地址必须检查实际部署地。此处不再解析镜像来源，避免反复回退。 */
+    public ComponentFlagDTO localRegistryFlag(String clusterId) {
+        return localFlag(status(clusterId), ComponentFeatureGuard.REGISTRY);
+    }
+
+    private ComponentFlagDTO registrySourceFlag(String clusterId) {
+        var gate = imageRegistry.getObject().platformGate(clusterId);
+        if (gate.issue() == null) return new ComponentFlagDTO(true, null, List.of(), gate.warning());
+        return new ComponentFlagDTO(false, gate.issue(), List.of("平台镜像仓库"));
+    }
+
+    private ComponentFlagDTO localFlag(List<ComponentStatusDTO> all, String feature) {
+        List<String> missing = new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        for (ComponentDef dep : catalog.componentsOf(feature)) {
+            ComponentStatusDTO row = all.stream().filter(s -> dep.code().equals(s.getCode())).findFirst().orElse(null);
+            String reason = reasonOf(row, dep.name(), feature);
+            if (reason != null) {
+                missing.add(dep.name());
+                reasons.add(reason);
+            } else {
+                if (row.getFeatureWarning() != null) warnings.add(row.getFeatureWarning());
+                var scoped = row.getFeatureWarnings();
+                if (scoped != null && scoped.containsKey(feature)) warnings.add(scoped.get(feature));
+            }
+        }
+        return new ComponentFlagDTO(missing.isEmpty(),
+                reasons.isEmpty() ? null : String.join("；", reasons), missing,
+                missing.isEmpty() ? ComponentFeatureGuard.mergeWarnings(warnings.toArray(String[]::new)) : null);
     }
 
     /**
@@ -428,9 +452,13 @@ public class ClusterComponentService {
                         || recipes.supportsProfile(s.getCode(), profile))
                 .toList();
         for (ComponentStatusDTO row : statuses) {
+            var blocked = new LinkedHashMap<String, String>();
             if (canServe(row) && "calico".equals(row.getCode())) {
                 // 只检查本次命中的安装位置，不能混用新旧两套 Calico 的节点副本。
                 row.setFeatureWarning(calicoWarning(row.getNamespace(), calicoNodes.get(row.getNamespace()), operator));
+                // 缺 IPAMBlock 只限制 IPAM 查询，地址池、BGP 和策略仍按各自 API 判断。
+                String ipamIssue = CalicoApi.IPAM.unavailableReason(groups);
+                if (ipamIssue != null) blocked.put(CalicoApi.IPAM.feature, ipamIssue);
             }
             if (canServe(row) && !"daemonset".equals(row.getWorkloadKind())) {
                 // NFS 卷供应控制器也由存储类接口直接检查，统一名称便于合并相同的提示。
@@ -438,7 +466,6 @@ public class ClusterComponentService {
                 String primary = partialWarning(label, row.getReady(), row.getDesired(), false);
                 if (primary != null) row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
             }
-            var blocked = new LinkedHashMap<String, String>();
             var degraded = new LinkedHashMap<String, String>();
             var features = new ArrayList<>(row.getFeatures());
             // Harbor 的 route 安装模式固定引用平台对外网关。其余路由可选其他控制器。

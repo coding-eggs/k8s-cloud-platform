@@ -44,7 +44,7 @@ import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
-import com.coding.platformapi.registry.HarborInstallLocator;
+import com.coding.platformapi.images.ImageRegistryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -463,8 +463,8 @@ public class ComponentInstallService {
         return imageRegistry.platformIssue(clusterId);
     }
 
-    public HarborInstallLocator.Gate platformImageGate(String clusterId) {
-        return imageRegistry.platformGate(clusterId);
+    public ImageRegistryService.PlatformSource platformImageSource(String clusterId) {
+        return imageRegistry.platformSource(clusterId);
     }
 
     public LonghornPlan.Report longhornPreflight(LonghornPlan.Query query) {

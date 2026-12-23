@@ -1425,6 +1425,7 @@ export interface K8sComponentStatus {
   imageMirroring?: boolean
   /** GPU 组件上次使用的镜像来源 */
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
+  platformImageSource?: string | null
   platformImageIssue?: string | null
   platformImageWarning?: string | null
   featureBlocks?: Record<string, string> | null

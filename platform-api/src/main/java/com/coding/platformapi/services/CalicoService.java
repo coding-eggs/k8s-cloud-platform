@@ -22,7 +22,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 import tools.jackson.core.type.TypeReference;
 
@@ -41,22 +40,12 @@ public class CalicoService {
     private final ComponentFeatureGuard featureGuard;
     private final ClusterCapabilityService capabilities;
 
-    private enum Api { V3, IPAM, POLICY }
-
-    // 与 k8s-core 的实际访问路径一致。策略还支持旧版 CRD，IPAM 同时读池、保留段和 IPAMBlock。
-    private void requireApi(String clusterId, Api api, String action) {
-        featureGuard.require(clusterId, api == Api.IPAM ? "ipam" : "network", action);
-        var groups = capabilities.groups(clusterId);
-        boolean v3 = groups.getOrDefault("projectcalico.org", List.of()).contains("v3");
-        boolean crd = groups.getOrDefault("crd.projectcalico.org", List.of()).contains("v1");
-        String missing = switch (api) {
-            case V3 -> v3 ? null : "projectcalico.org/v3";
-            case POLICY -> v3 || crd ? null : "projectcalico.org/v3 或 crd.projectcalico.org/v1";
-            case IPAM -> !v3 ? "projectcalico.org/v3" : (!crd ? "crd.projectcalico.org/v1" : null);
-        };
-        if (missing != null) {
-            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
-                    "无法" + action + "，未探测到 " + missing + "，请检查 Calico 安装状态并刷新集群能力");
+    private void requireApi(String clusterId, CalicoApi api, String action) {
+        featureGuard.require(clusterId, api.feature, action);
+        // 组件旗标有短期缓存。实际调用前仍要校验最新的 API 能力快照。
+        String reason = api.unavailableReason(capabilities.groups(clusterId));
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "无法" + action + "：" + reason);
         }
     }
 
@@ -90,12 +79,12 @@ public class CalicoService {
     }
 
     public IpoolDTO createIppool(IpoolDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "创建地址池");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "创建地址池");
         return k8s.createIppool(dto);
     }
 
     public IpoolDTO updateIppool(IpoolDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "更新地址池");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "更新地址池");
         return k8s.updateIppool(dto);
     }
 
@@ -131,12 +120,12 @@ public class CalicoService {
     }
 
     public IpReservationDTO createIpreervation(IpReservationDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "创建保留 IP");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "创建保留 IP");
         return k8s.createIpreervation(dto);
     }
 
     public IpReservationDTO updateIpreervation(IpReservationDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "更新保留 IP");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "更新保留 IP");
         return k8s.updateIpreervation(dto);
     }
 
@@ -161,12 +150,12 @@ public class CalicoService {
 
     /** BGPConfiguration 是集群全局 BGP 默认配置，误改可能中断节点间/对外 BGP——仅平台管理员可达（端点层鉴权）。 */
     public BgpConfigurationDTO createBgpConfiguration(BgpConfigurationDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "创建 BGP 配置");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "创建 BGP 配置");
         return k8s.createBgpConfiguration(dto);
     }
 
     public BgpConfigurationDTO updateBgpConfiguration(BgpConfigurationDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "更新 BGP 配置");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 配置");
         return k8s.updateBgpConfiguration(dto);
     }
 
@@ -187,12 +176,12 @@ public class CalicoService {
     }
 
     public BgpPeerDTO createBgpPeer(BgpPeerDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "创建 BGP 对等体");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "创建 BGP 对等体");
         return k8s.createBgpPeer(dto);
     }
 
     public BgpPeerDTO updateBgpPeer(BgpPeerDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "更新 BGP 对等体");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 对等体");
         return k8s.updateBgpPeer(dto);
     }
 
@@ -213,12 +202,12 @@ public class CalicoService {
     }
 
     public BgpFilterDTO createBgpFilter(BgpFilterDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "创建 BGP 过滤器");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "创建 BGP 过滤器");
         return k8s.createBgpFilter(dto);
     }
 
     public BgpFilterDTO updateBgpFilter(BgpFilterDTO dto) {
-        requireApi(dto.getClusterId(), Api.V3, "更新 BGP 过滤器");
+        requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 过滤器");
         return k8s.updateBgpFilter(dto);
     }
 
@@ -242,32 +231,32 @@ public class CalicoService {
     // ==================== IPAM 派生查询（降级 + TTL 缓存） ====================
 
     public PoolIpamSummaryDTO ipamSummary(String clusterId, String poolName) {
-        requireApi(clusterId, Api.IPAM, "查询 Calico IPAM");
+        requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:summary:" + clusterId + ":" + poolName, CACHE_TTL, SUMMARY_TYPE, () -> safe(
                 () -> k8s.ipamSummary(clusterId, poolName)));
     }
 
     public List<IpamBlockStatDTO> ipamBlocks(String clusterId, String poolName, String search) {
-        requireApi(clusterId, Api.IPAM, "查询 Calico IPAM");
+        requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:blocks:" + clusterId + ":" + poolName + ":" + (search == null ? "" : search),
                 CACHE_TTL, BLOCKS_TYPE, () -> safe(() -> k8s.ipamBlocks(clusterId, poolName, search)));
     }
 
     public Boolean ipamIsFree(String clusterId, String cidrOrIp) {
-        requireApi(clusterId, Api.IPAM, "查询 Calico IPAM");
+        requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:isfree:" + clusterId + ":" + cidrOrIp, CACHE_TTL, BOOL_TYPE, () -> safe(
                 () -> k8s.ipamIsFree(clusterId, cidrOrIp)));
     }
 
     public List<String> ipamNextFreeBlocks(String clusterId, String poolName, int offset, int limit) {
-        requireApi(clusterId, Api.IPAM, "查询 Calico IPAM");
+        requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:nextfree:" + clusterId + ":" + poolName + ":" + offset + ":" + limit,
                 CACHE_TTL, STRING_LIST_TYPE, () -> safe(
                         () -> k8s.ipamNextFreeBlocks(clusterId, poolName, offset, limit)));
     }
 
     public List<IpamIpDetailDTO> ipamBlockIps(String clusterId, String cidr) {
-        requireApi(clusterId, Api.IPAM, "查询 Calico IPAM");
+        requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:blockips:" + clusterId + ":" + cidr, CACHE_TTL, IP_DETAIL_TYPE, () -> safe(
                 () -> k8s.ipamBlockIps(clusterId, cidr)));
     }
@@ -301,12 +290,12 @@ public class CalicoService {
     }
 
     public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
-        requireApi(body.getClusterId(), Api.POLICY, "创建网络策略或主机端点");
+        requireApi(body.getClusterId(), CalicoApi.POLICY, "创建网络策略或主机端点");
         return k8s.createPolicy(type, body);
     }
 
     public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
-        requireApi(body.getClusterId(), Api.POLICY, "更新网络策略或主机端点");
+        requireApi(body.getClusterId(), CalicoApi.POLICY, "更新网络策略或主机端点");
         return k8s.updatePolicy(type, body);
     }
 

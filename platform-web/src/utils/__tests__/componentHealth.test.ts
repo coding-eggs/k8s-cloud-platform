@@ -56,12 +56,48 @@ test('离线节点不影响核心服务，概览和关联资源仍提示覆盖�
   assert.doesNotMatch(componentSummary([monitoring]), /核心服务未/)
 })
 
+test('Istio 和 Calico 两项均部分覆盖时直接展示每项的节点进度，保留各项名称和原因', () => {
+  for (const [first, second] of [['ztunnel', 'istio-cni-node'], ['calico-node', 'csi-node-driver']] as const) {
+    const row = { ...monitoring, nodeCoverage: [{ ...exporter, name: first }, { ...exporter, name: second }] }
+    const nodes = componentDimension(row, 'nodeCoverage')
+    assert.equal(nodes.label, '部分覆盖')
+    assert.equal(nodes.counts, '2 项各 3/4 节点')
+    assert.deepEqual(nodes.items.map(i => [i.name, i.counts, i.issues[0]?.category]),
+      [[first, '3/4 节点', 'OFFLINE'], [second, '3/4 节点', 'OFFLINE']])
+  }
+})
+
+test('不同目标节点数和未知状态各自列出，核心服务仍按就绪项数统计', () => {
+  const unknown = { ...exporter, name: 'unknown', ready: null, desired: null, issues: [] }
+  const row = { ...monitoring,
+    nodeCoverage: [exporter, { ...exporter, name: 'cni', ready: 1, desired: 2 }, unknown],
+    coreServices: [operator, { ...operator, name: 'gateway', ready: 0 }] }
+  assert.equal(componentDimension(row, 'nodeCoverage').counts, '3/4 节点、1/2 节点、1 项未知')
+  assert.equal(componentDimension(row, 'coreServices').counts, '1/2 项')
+  const missing = { ...unknown, name: 'missing', issues: [{ category: 'WORKLOAD' as const, message: '未找到工作负载' }] }
+  assert.equal(componentDimension({ ...row, nodeCoverage: [exporter, missing] }, 'nodeCoverage').counts,
+    '3/4 节点、1 项未就绪')
+})
+
+test('两项全部就绪、全部未就绪和状态未知时不混淆工作负载数与节点数', () => {
+  for (const [ready, label, counts] of [
+    [4, '全部覆盖', '2 项各 4/4 节点'],
+    [0, '未覆盖', '2 项各 0/4 节点'],
+    [null, '状态未知', '2 项未知'],
+  ] as const) {
+    const nodeCoverage = ['cni', 'ztunnel'].map(name => ({ ...exporter, name, ready, issues: [] }))
+    const status = componentDimension({ ...monitoring, nodeCoverage }, 'nodeCoverage')
+    assert.equal(status.label, label)
+    assert.equal(status.counts, counts)
+  }
+})
+
 test('多个 DaemonSet 各用自己的目标节点数，零目标不会掩盖其他节点的异常', () => {
   const idle = { ...exporter, name: 'wsl', ready: 0, desired: 0,
     issues: [{ category: 'CONFIG' as const, message: '没有 WSL 节点' }] }
   const row = { ...monitoring, nodeCoverage: [idle, exporter, { ...exporter, name: 'cni', ready: 4, issues: [] }] }
   const nodes = componentDimension(row, 'nodeCoverage')
-  assert.equal(nodes.counts, '1/2 项')
+  assert.equal(nodes.counts, '3/4 节点、4/4 节点')
   assert.deepEqual(nodes.items.map(item => item.counts), ['0/0 节点', '3/4 节点', '4/4 节点'])
   assert.equal(nodes.issues[0]?.category, 'OFFLINE')
   assert.equal(componentDimension({ ...row, nodeCoverage: [idle] }, 'nodeCoverage').label, '无目标节点')

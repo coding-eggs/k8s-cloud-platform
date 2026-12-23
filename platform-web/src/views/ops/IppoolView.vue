@@ -32,29 +32,39 @@ const loading = ref(false)
 const pools = ref<K8sIpool[]>([])
 const utilMap = ref<Map<string, PoolIpamSummary>>(new Map())
 
+let listRequest = 0
 async function load(): Promise<void> {
-  if (!clusterId.value) return
+  const id = clusterId.value
+  const request = ++listRequest
+  if (!id) { loading.value = false; return }
   loading.value = true
   try {
-    pools.value = await calicoApi.ippool.list({ clusterId: clusterId.value })
-    utilMap.value = new Map()
-    // 利用率：仅当探测到 IPAM CRD 时并发取各池汇总（否则全降级「—」，避免 N 次注定失败的调用）
-    if (hasCalicoCrd.value) {
-      const entries = await Promise.all(pools.value.map(async (p) => {
-        try { return [p.name, await calicoApi.ipam.summary(clusterId.value, p.name)] as const }
-        catch { return [p.name, null] as const }
-      }))
-      for (const [name, s] of entries) if (s) utilMap.value.set(name, s)
-    }
+    const rows = await calicoApi.ippool.list({ clusterId: id })
+    if (request === listRequest) pools.value = rows
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
-watch([clusterId, hasCalicoCrd], load)
-onMounted(async () => {
-  await loadClusters()
-  if (clusterId.value) await load()
+watch(clusterId, () => {
+  pools.value = []
+  return load()
+}, { flush: 'sync' })
+onMounted(loadClusters)
+
+// IPAM 能力独立于地址池列表。切换集群或刷新能力时清掉旧利用率，丢弃在途汇总。
+watch([pools, hasCalicoCrd], async ([rows, available], _, onCleanup) => {
+  utilMap.value = new Map()
+  const id = clusterId.value
+  if (!id || !available || !rows.length) return
+  let active = true
+  onCleanup(() => { active = false })
+  const entries = await Promise.all(rows.map(async p => {
+    try { return [p.name, await calicoApi.ipam.summary(id, p.name)] as const }
+    catch { return [p.name, null] as const }
+  }))
+  if (!active) return
+  for (const [name, summary] of entries) if (summary) utilMap.value.set(name, summary)
 })
 
 // ---- 展示辅助 ----

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { externalController } from '@/composables/useGatewayAccess'
+import { useGatewayClassQuery } from '@/composables/useGatewayClassQuery'
 import { useMeshStatus } from '@/composables/useMeshStatus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -45,29 +46,22 @@ const form = reactive({
 const mesh = useMeshStatus(clusterId)
 const access = computed(() => mesh.controllerAccess(externalController(form.controllerName)))
 
-const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
-
-async function loadDetail(): Promise<void> {
-  if (!editing.value || !clusterId.value) return
-  detailState.value = 'loading'
-  const id = clusterId.value
-  try {
-    const d = await meshApi.gatewayClass.get(editing.value, id)
-    if (id !== clusterId.value) return
-    form.name = d.name
-    form.controllerName = d.controllerName ?? ''
-    form.description = d.description ?? ''
-    const ref = d.parametersRef
-    form.refEnabled = !!ref
-    form.refGroup = ref?.group ?? ''
-    form.refKind = ref?.kind ?? ''
-    form.refName = ref?.name ?? ''
-    form.refNamespace = ref?.namespace ?? ''
-    detailState.value = 'loaded'
-  } catch {
-    if (id === clusterId.value) detailState.value = 'error'
-  }
-}
+const { data: detail, state: detailState } = useGatewayClassQuery(
+  clusterId, computed(() => !!editing.value && mesh.hasGatewayApi.value),
+  id => meshApi.gatewayClass.get(editing.value!, id),
+)
+watch(detail, d => {
+  if (!d) return
+  form.name = d.name
+  form.controllerName = d.controllerName ?? ''
+  form.description = d.description ?? ''
+  const ref = d.parametersRef
+  form.refEnabled = !!ref
+  form.refGroup = ref?.group ?? ''
+  form.refKind = ref?.kind ?? ''
+  form.refName = ref?.name ?? ''
+  form.refNamespace = ref?.namespace ?? ''
+}, { flush: 'sync' })
 
 const RFC1123_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 /** controllerName 的 CRD 校验：DOMAIN/PATH 形态 */
@@ -76,7 +70,7 @@ const CONTROLLER_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0
 const saving = ref(false)
 async function submit(): Promise<void> {
   if (access.value.reason) { ElMessage.warning(access.value.reason); return }
-  if (saving.value || !clusterId.value) return
+  if (saving.value || !clusterId.value || !formVisible.value) return
   const name = form.name.trim()
   const finalName = editing.value ?? name
   if (!finalName) { ElMessage.warning('请输入名称'); return }
@@ -120,7 +114,6 @@ const pageTitle = computed(() => (editing.value ? '编辑 GatewayClass' : '创�
 const formVisible = computed(() => !editing.value || detailState.value === 'loaded')
 
 onMounted(loadClusters)
-watch(clusterId, () => { if (editing.value) void loadDetail() }, { immediate: true })
 </script>
 
 <template>
@@ -137,7 +130,7 @@ watch(clusterId, () => { if (editing.value) void loadDetail() }, { immediate: tr
       <el-button type="primary" @click="goBack">返回列表</el-button>
     </EmptyState>
 
-    <div v-else class="panel editor-panel">
+    <div v-else v-loading="detailState === 'loading'" class="panel editor-panel">
       <el-form v-if="formVisible" label-position="left" label-width="200px" class="editor-form">
         <el-form-item label="名称" required>
           <el-input v-model="form.name" :disabled="!!editing" placeholder="如 istio（RFC-1123）" style="max-width: 420px" />

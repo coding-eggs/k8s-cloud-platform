@@ -5,10 +5,10 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, MoreFilled } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
-import EmptyState from '@/components/EmptyState.vue'
 import MeshStatusBanner from '@/components/mesh/MeshStatusBanner.vue'
 import { clusterApi, meshApi } from '@/api'
 import { externalController } from '@/composables/useGatewayAccess'
+import { useGatewayClassQuery } from '@/composables/useGatewayClassQuery'
 import { useMeshStatus } from '@/composables/useMeshStatus'
 import type { K8sCluster, K8sCondition, K8sGatewayClass } from '@/types'
 import { fmtDate } from '@/utils/format'
@@ -30,40 +30,17 @@ async function loadClusters(): Promise<void> {
   if (first && !clusterId.value) clusterId.value = first.clusterId
 }
 
-// ---- 网格状态（横幅 + create 门禁）----
-const mesh = useMeshStatus(computed(() => clusterId.value || null))
+const mesh = useMeshStatus(clusterId)
+const { data, state: listState, load } = useGatewayClassQuery(
+  clusterId, mesh.hasGatewayApi, id => meshApi.gatewayClass.list({ clusterId: id }),
+)
+const rows = computed(() => data.value ?? [])
+const loading = computed(() => listState.value === 'loading')
 /** 不依赖 Istio 的控制器仍允许管理自己的类。 */
 const canCreate = computed(() => !mesh.routeReason.value || (mesh.hasGatewayApi.value
   && rows.value.some(row => externalController(row.controllerName))))
 
-// ---- 列表 ----
-const loading = ref(false)
-const rows = ref<K8sGatewayClass[]>([])
-
-async function load(): Promise<void> {
-  if (!clusterId.value) return
-  loading.value = true
-  try {
-    const id = clusterId.value
-    const result = await meshApi.gatewayClass.list({ clusterId: id })
-    if (clusterId.value === id) rows.value = result
-  } catch {
-    rows.value = [] // 集群未装 Gateway API 时透传 404：拦截器已提示，这里保留空列表
-  } finally {
-    loading.value = false
-  }
-}
-
-async function refreshAll(): Promise<void> {
-  await mesh.refresh()
-  await load()
-}
-
-watch(clusterId, () => { rows.value = []; void load() })
-onMounted(async () => {
-  await loadClusters()
-  if (clusterId.value) await load()
-})
+onMounted(loadClusters)
 
 // ---- 行操作 ----
 /** Accepted 条件的 status（列表列用；无该条件 → null，模板据此显示「—」） */
@@ -72,7 +49,7 @@ function acceptedStatus(conditions?: K8sCondition[] | null): string | null {
 }
 
 function onCreate(): void {
-  if (!clusterId.value) return
+  if (!clusterId.value || !canCreate.value) return
   router.push({ name: 'gatewayclass-editor', query: { clusterId: clusterId.value } })
 }
 function goEdit(row: K8sGatewayClass): void {
@@ -81,6 +58,7 @@ function goEdit(row: K8sGatewayClass): void {
 
 const deleting = ref('')
 async function onDelete(row: K8sGatewayClass): Promise<void> {
+  const id = clusterId.value
   try {
     await ElMessageBox.confirm(
       `确认删除 GatewayClass「${row.name}」？仍引用它的 Gateway 将失去控制器（现有路由会停止生效）。`,
@@ -88,11 +66,12 @@ async function onDelete(row: K8sGatewayClass): Promise<void> {
       { type: 'warning' },
     )
   } catch { return }
+  if (!mesh.hasGatewayApi.value || id !== clusterId.value) return
   deleting.value = row.name
   try {
-    await meshApi.gatewayClass.delete(row.name, clusterId.value)
+    await meshApi.gatewayClass.delete(row.name, id)
     ElMessage.success('已删除')
-    await load()
+    if (id === clusterId.value) await load()
   } catch { /* 拦截器提示 */ } finally {
     deleting.value = ''
   }
@@ -111,10 +90,20 @@ function openDetail(row: K8sGatewayClass): void {
   drawerVisible.value = true
 }
 
-watch(detailTab, async (tab) => {
-  if (tab === 'yaml' && detail.value && !yamlText.value && clusterId.value) {
+watch([clusterId, mesh.hasGatewayApi], () => {
+  drawerVisible.value = false
+  detail.value = null
+  yamlText.value = ''
+  detailTab.value = 'info'
+}, { flush: 'sync' })
+
+watch([detailTab, detail], async ([tab, row], _, onCleanup) => {
+  if (tab === 'yaml' && row && !yamlText.value && mesh.hasGatewayApi.value) {
+    let active = true
+    onCleanup(() => { active = false })
     try {
-      yamlText.value = await meshApi.gatewayClass.getYaml(detail.value.name, clusterId.value)
+      const yaml = await meshApi.gatewayClass.getYaml(row.name, clusterId.value)
+      if (active) yamlText.value = yaml
     } catch { /* 拦截器已提示 */ }
   }
 })
@@ -131,7 +120,7 @@ usePaletteAction({
       <el-select v-model="clusterId" placeholder="选择集群" style="width: 220px">
         <el-option v-for="c in clusters" :key="c.clusterId" :label="c.clusterName" :value="c.clusterId" />
       </el-select>
-      <el-button :icon="Refresh" circle @click="load" />
+      <el-button :icon="Refresh" circle :disabled="!mesh.hasGatewayApi.value || loading" @click="load" />
       <el-button type="primary" :icon="Plus" :disabled="!canCreate" @click="onCreate">创建 GatewayClass</el-button>
     </PageHeader>
 
@@ -146,10 +135,11 @@ usePaletteAction({
       :ambient-known="mesh.ambientKnown.value"
       :probed="mesh.probed.value"
       :can-refresh="mesh.canRefresh.value"
-      @refresh="refreshAll"
+      @refresh="mesh.refresh"
     />
 
-    <el-table v-loading="loading" :data="rows" stripe>
+    <el-table v-if="mesh.hasGatewayApi.value" v-loading="loading" :data="rows" stripe
+      :empty-text="listState === 'error' ? 'GatewayClass 列表加载失败，请重试' : '暂无 GatewayClass'">
       <el-table-column label="名称" min-width="180">
         <template #default="{ row }">
           <el-link type="primary" @click="openDetail(row)">{{ row.name }}</el-link>
@@ -196,12 +186,6 @@ usePaletteAction({
         </template>
       </el-table-column>
     </el-table>
-
-    <EmptyState
-      v-if="!loading && !rows.length"
-      title="暂无 GatewayClass"
-      description="该集群下没有 GatewayClass，或未安装 Gateway API（gateway.networking.k8s.io）。"
-    />
 
     <!-- 详情：概览 / YAML（只读全保真 —— described/parametersRef 之外的字段都在这里） -->
     <el-drawer v-model="drawerVisible" :title="`GatewayClass · ${detail?.name ?? ''}`" size="640px">

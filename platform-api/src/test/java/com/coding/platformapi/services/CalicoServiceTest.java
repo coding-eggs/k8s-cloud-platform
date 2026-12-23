@@ -48,6 +48,21 @@ class CalicoServiceTest {
     }
 
     @Test
+    void v3WithoutIpamBlockStillSupportsPoolsAndRejectsIpamBeforeReadingCachedData() {
+        var pool = new IpoolDTO();
+        pool.setClusterId("c1");
+        when(k8s.ipamSummary("c1", "pool")).thenReturn(summary(1));
+        assertThat(svc.ipamSummary("c1", "pool")).isNotNull();
+
+        when(capabilities.groups("c1")).thenReturn(Map.of("projectcalico.org", List.of("v3")));
+        svc.createIppool(pool);
+        verify(k8s).createIppool(pool);
+        assertThatThrownBy(() -> svc.ipamSummary("c1", "pool"))
+                .hasMessageContaining("crd.projectcalico.org/v1").hasMessageContaining("刷新集群能力");
+        verify(k8s).ipamSummary("c1", "pool");
+    }
+
+    @Test
     void legacyCalicoApiSupportsPolicyButCannotProvidePoolsOrIpamAlone() {
         when(capabilities.groups("c1")).thenReturn(Map.of("crd.projectcalico.org", List.of("v1")));
         var pool = new IpoolDTO();

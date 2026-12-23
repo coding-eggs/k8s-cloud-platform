@@ -65,14 +65,17 @@ public class MeshService {
     // ==================== GatewayClass CRUD（平台管理面） ====================
 
     public List<GatewayClassDTO> listGatewayClasses(GatewayClassDTO query) {
+        gatewayGuard.requireApi(query.getClusterId());
         return k8s.listGatewayClasses(query);
     }
 
     public GatewayClassDTO getGatewayClass(String clusterId, String name) {
+        gatewayGuard.requireApi(clusterId);
         return k8s.getGatewayClass(clusterId, name);
     }
 
     public String gatewayClassYaml(String clusterId, String name) {
+        gatewayGuard.requireApi(clusterId);
         return k8s.gatewayClassYaml(clusterId, name);
     }
 
@@ -98,6 +101,7 @@ public class MeshService {
      * 与 metadata —— 它们对"选哪个 class"无用，却是唯一可能带实现私有配置引用的部分。
      */
     public List<GatewayClassDTO> gatewayClassRefs(String clusterId) {
+        gatewayGuard.requireApi(clusterId);
         return k8s.gatewayClassRefs(clusterId);
     }
 

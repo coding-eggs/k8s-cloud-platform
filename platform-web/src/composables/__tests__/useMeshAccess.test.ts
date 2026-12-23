@@ -56,8 +56,9 @@ test('第三方控制器不受 Istio 降级或缺失影响，Gateway API 缺失�
   comp.flags.value.routes = blocked
   assert.deepEqual(access.controllerAccess(true), { reason: '', notice: '' })
   assert.deepEqual(access.controllerAccess(false), { reason: blocked.reason, notice: blocked.reason })
-  comp.flags.value.routes = partial
   apiIssue.value = '缺少 Gateway API'
+  assert.equal(access.controllerAccess(false).reason, apiIssue.value)
+  comp.flags.value.routes = partial
   for (const [external, waypoint] of [[true, false], [false, false], [false, true]]) {
     assert.deepEqual(access.controllerAccess(external, waypoint), { reason: apiIssue.value, notice: apiIssue.value })
   }

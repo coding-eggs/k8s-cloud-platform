@@ -104,9 +104,10 @@ class ComponentInstallServiceTest {
     @Test
     void componentImagesReportTheSelectedRegistryGateWithoutRecheckingPerComponent() {
         var warning = new com.coding.platformapi.registry.HarborInstallLocator.Gate(null, "Harbor 部分就绪");
-        when(imageRegistry.platformGate("biz")).thenReturn(warning);
-        assertThat(service().platformImageGate("biz")).isEqualTo(warning);
-        verify(imageRegistry).platformGate("biz");
+        var source = new com.coding.platformapi.images.ImageRegistryService.PlatformSource("管理集群 Harbor", warning);
+        when(imageRegistry.platformSource("biz")).thenReturn(source);
+        assertThat(service().platformImageSource("biz")).isEqualTo(source);
+        verify(imageRegistry).platformSource("biz");
         verify(imageRegistry, never()).platformIssue("biz");
     }
 

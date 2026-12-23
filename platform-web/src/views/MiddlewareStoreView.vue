@@ -599,15 +599,14 @@ usePaletteAction({
         </el-form-item>
         <el-form-item label="镜像来源">
           <el-radio-group v-model="form.imageSource" :disabled="formLoading || !!formError">
-            <el-radio-button value="PLATFORM" :disabled="formLoading || !!formError || !!formOptions.platformImageIssue">平台 Harbor</el-radio-button>
+            <el-radio-button value="PLATFORM" :disabled="formLoading || !!formError || !!formOptions.platformImageIssue">平台镜像仓库</el-radio-button>
             <el-radio-button value="OFFICIAL">官方</el-radio-button>
           </el-radio-group>
           <div v-if="formLoading || formOptions.platformImageIssue || formOptions.platformImageWarning" class="mw-form-help" role="status">
             {{ formLoading ? '正在检查平台镜像仓库…' : formOptions.platformImageIssue || formOptions.platformImageWarning }}
           </div>
           <div v-else class="mw-form-help">
-            平台 Harbor 会把实例用到的镜像改写到 <code>harbor.ackcp.cloud/&lt;上游主机&gt;/…</code>；
-            选官方则按上游仓库拉取（Harbor 里还没有对应镜像时用它应急）
+            平台镜像仓库使用当前集群配置的镜像源。选择官方后，实例将直接从上游仓库拉取镜像。
           </div>
         </el-form-item>
         <el-form-item
