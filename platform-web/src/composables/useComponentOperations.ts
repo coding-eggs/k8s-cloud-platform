@@ -1,6 +1,6 @@
 import { ref, watch, type Ref } from 'vue'
 import { clusterApi } from '@/api'
-import { pollComponentOperation } from '@/utils/componentOperation'
+import { ComponentInputError, pollComponentOperation } from '@/utils/componentOperation'
 import type {
   K8sCalicoInstall, K8sComponentAction, K8sComponentOperation, K8sHarborInstall, K8sOtelInstall, K8sSeaweedInstall,
   K8sThanosInstall, K8sIstioHttpsInstall,
@@ -56,7 +56,7 @@ export function useComponentOperations(clusterId: Ref<string | null | undefined>
     istioHttps?: K8sIstioHttpsInstall,
   ): Promise<number> {
     const id = clusterId.value
-    if (!id) throw new Error('缺少集群上下文')
+    if (!id) throw new ComponentInputError('缺少集群上下文')
     const operationId = await clusterApi.componentApply({
       clusterId: id, componentCode, action, targetVersion, editableValues,
       alertWebhookUrl, thanosReceiveUrl, thanosInstall, calicoInstall, tektonProfile, otel, seaweed,

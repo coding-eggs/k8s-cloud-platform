@@ -1,5 +1,8 @@
 import type { K8sComponentOperation } from '../types.ts'
 
+/** 请求发出前的本地校验失败，需要由组件页提示。 */
+export class ComponentInputError extends Error {}
+
 // 与 ComponentInstallService 的过期阈值一致，覆盖 30 分钟的组件调用及前后置操作。
 const WAIT_MINUTES = 35
 

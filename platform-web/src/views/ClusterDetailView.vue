@@ -35,7 +35,7 @@ import { usePermission } from '@/stores/permission'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
-import { componentOperationNotice } from '@/utils/componentOperation'
+import { ComponentInputError, componentOperationNotice } from '@/utils/componentOperation'
 import { componentSummary } from '@/utils/componentHealth'
 import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
@@ -207,7 +207,8 @@ async function onApply(p: {
       await components.loadStatuses()
     }
   } catch (e) {
-    ElMessage.error((e as Error).message)
+    // 提交和轮询的接口错误由 HTTP 拦截器提示。只补充请求前的本地校验。
+    if (e instanceof ComponentInputError) ElMessage.error(e.message)
   } finally {
     applying.value = null
   }
@@ -219,8 +220,8 @@ async function onAbandon(id: number): Promise<void> {
     await clusterApi.componentAbandon(id)
     ElMessage.success('已解除平台操作锁。重试前请确认 Helm 已停止执行。')
     await operations.load()
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+  } catch {
+    // 中止请求失败时，HTTP 拦截器已显示服务端原因。
   }
 }
 

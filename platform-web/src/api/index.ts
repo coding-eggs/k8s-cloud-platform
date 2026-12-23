@@ -1,4 +1,5 @@
 import http from './http'
+import { ComponentInputError } from '@/utils/componentOperation'
 import { canImportIstioPem } from '@/utils/istioHttps'
 import type {
   AppCanaryMetrics,
@@ -258,11 +259,11 @@ export const clusterApi = {
   }) => {
     const url = '/cluster/components/apply'
     if (payload.istioHttps && payload.componentCode !== 'istio') {
-      return Promise.reject(new Error('应用网关证书仅可通过 Istio 组件配置'))
+      return Promise.reject(new ComponentInputError('应用网关证书仅可通过 Istio 组件配置'))
     }
     if ((payload.istioHttps?.tlsCert || payload.istioHttps?.tlsKey)
         && !canImportIstioPem(window.isSecureContext, window.location.href, http.getUri({ url }))) {
-      return Promise.reject(new Error('当前连接无法安全导入证书和私钥，请通过 HTTPS 打开管理端'))
+      return Promise.reject(new ComponentInputError('当前连接无法安全导入证书和私钥，请通过 HTTPS 打开管理端'))
     }
     return http.post<never, number>(url, payload)
   },
