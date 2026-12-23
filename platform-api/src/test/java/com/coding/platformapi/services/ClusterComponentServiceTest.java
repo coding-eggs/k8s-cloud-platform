@@ -12,6 +12,7 @@ import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.models.ComponentFlagDTO;
@@ -55,6 +56,21 @@ class ClusterComponentServiceTest {
     private static final Map<String, List<String>> DEFAULT_GROUPS = Map.of(
             "networking.istio.io", List.of("v1"),
             "projectcalico.org", List.of("v3"), "crd.projectcalico.org", List.of("v1"));
+
+    @Test
+    void unauthenticatedProbeDoesNotPoisonTheNextRegistryCheck() {
+        var client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any()))
+                .thenThrow(new K8sServerUnauthorizedException(4003, "未登录"))
+                .thenAnswer(inv -> replicaResults(inv.getArgument(1), p -> 1, 1));
+        var service = managementWith(client);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.localRegistryFlag("c1"))
+                .isInstanceOf(K8sServerUnauthorizedException.class);
+        assertThat(service.localRegistryFlag("c1").available()).isTrue();
+        assertThat(service.localRegistryFlag("c1").available()).isTrue();
+        verify(client, times(2)).probe(eq("c1"), any());
+    }
 
     @Test
     void refreshOnlyProbesComponentsAndPopulatesTheStatusCache() {
@@ -1314,14 +1330,22 @@ class ClusterComponentServiceTest {
     /** 按请求目标生成探测结果，避免同命名空间同类型的工作负载互相覆盖。管理画像包含 Harbor。 */
     private static ClusterComponentService managementWithReplicas(ToIntFunction<ComponentProbe> ready, int desired) {
         var client = mock(K8sComponentClient.class);
-        when(client.probe(eq("c1"), any())).thenAnswer(inv ->
-                inv.<List<WorkloadProbeTargetDTO>>getArgument(1).stream().map(target -> {
-                    var p = new ComponentProbe(target.getNamespace(), target.getKind(), target.getImageRepo(), target.getName());
-                    var result = probe(p.namespace(), true, ready.applyAsInt(p), desired, "internal-version");
-                    result.setKind(p.kind());
-                    result.setName(p.name() == null ? "controller" : p.name());
-                    return result;
-                }).toList());
+        when(client.probe(eq("c1"), any())).thenAnswer(inv -> replicaResults(inv.getArgument(1), ready, desired));
+        return managementWith(client);
+    }
+
+    private static List<WorkloadProbeResultDTO> replicaResults(List<WorkloadProbeTargetDTO> targets,
+                                                              ToIntFunction<ComponentProbe> ready, int desired) {
+        return targets.stream().map(target -> {
+            var p = new ComponentProbe(target.getNamespace(), target.getKind(), target.getImageRepo(), target.getName());
+            var result = probe(p.namespace(), true, ready.applyAsInt(p), desired, "internal-version");
+            result.setKind(p.kind());
+            result.setName(p.name() == null ? "controller" : p.name());
+            return result;
+        }).toList();
+    }
+
+    private static ClusterComponentService managementWith(K8sComponentClient client) {
         var ops = operationMapper();
         var op = new PlatformComponentOperation();
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":true}}}");

@@ -112,14 +112,14 @@ public class AppPromotionService {
     public Preview preview(AppPromotionRequest request, String tenantId) {
         Selection selected = selection(request, tenantId);
         State state = state(selected.target(), selected.requestHash(), false);
-        return preview(selected, state, plan(selected, state));
+        return preflight(selected, state, plan(selected, state), false);
     }
 
     private AppPromotionPlan plan(Selection s, State state) {
         return AppPromotionPlan.build(s.source(), state.live(), state.rows(), s.keys(), s.bindings(), state.dependencies());
     }
 
-    private Preview preview(Selection selected, State state, AppPromotionPlan plan) {
+    private Preview preflight(Selection selected, State state, AppPromotionPlan plan, boolean submitting) {
         PlatformApplication target = selected.target();
         List<String> problems = new ArrayList<>(plan.problems());
         List<String> warnings = new ArrayList<>();
@@ -150,7 +150,7 @@ public class AppPromotionService {
                 warnings.addAll(report.warnings());
                 problems.addAll(dependencies.notReady(referenced));
                 warnings.addAll(dependencies.degraded(referenced));
-                problems.addAll(pipeline.problems(target, plan.next()));
+                problems.addAll(submitting ? pipeline.validate(target, plan.next()) : pipeline.problems(target, plan.next()));
                 for (String key : selected.keys()) AppServiceDesired.warnings(plan.next().services().get(key))
                         .forEach(w -> warnings.add(key + "：" + w));
                 if (problems.isEmpty()) {
@@ -161,6 +161,7 @@ public class AppPromotionService {
                 }
             }
         } catch (RuntimeException ex) {
+            if (submitting && ex instanceof CloudPlatformException denied) throw denied;
             problems.add("目标环境预检失败：" + ex.getMessage());
         }
         return new Preview(Objects.requireNonNullElse(target.getLiveReleaseNo(), 0), state.token(), plan.services(),
@@ -180,7 +181,7 @@ public class AppPromotionService {
         AppPromotionPlan plan = plan(selected, state);
         try {
             requireToken(request.previewToken(), state);
-            Preview preview = preview(selected, state, plan);
+            Preview preview = preflight(selected, state, plan, true);
             if (!preview.problems().isEmpty()) throw error(String.join("；", preview.problems()));
             return releaseService.launch(selected.target(), auth, preview.targetLiveReleaseNo(), plan.next().toJson(),
                     "PROMOTION", request.releaseNo(), request.note(), operator, () -> {

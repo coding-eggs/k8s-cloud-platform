@@ -219,7 +219,7 @@ public class AppCanaryService {
         Map<String, Map<String, Object>> services = new TreeMap<>(c.live.services());
         services.put(c.key, service);
         AppSnapshot next = new AppSnapshot(services, c.live.dependencies(), c.live.app());
-        List<String> problems = pipeline.problems(c.app, next);
+        List<String> problems = pipeline.validate(c.app, next);
         if (!problems.isEmpty()) {
             throw error(String.join("；", problems));
         }

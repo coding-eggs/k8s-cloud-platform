@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.data.mapper.system.*;
 import com.coding.data.models.system.*;
@@ -115,6 +116,16 @@ class AppPromotionServiceTest {
         target.setLiveReleaseNo(15);
         assertThat(service.create(request(preview.previewToken()), "tenant", "alice")).isEqualTo(42L);
         verify(executions, times(1)).insert(any());
+    }
+
+    @Test void conflictAfterPromotionPreviewPreservesNodePortCode() {
+        var preview = service.preview(request(null), "tenant");
+        when(pipeline.validate(eq(target), any())).thenThrow(new CloudPlatformException(10054, "端口已预留"));
+
+        assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054))
+                .hasMessage("端口已预留");
+        verify(executions, never()).insert(any());
     }
 
     @Test void locksBeforeRecheckingSameRequestCommittedByAnotherReplica() {

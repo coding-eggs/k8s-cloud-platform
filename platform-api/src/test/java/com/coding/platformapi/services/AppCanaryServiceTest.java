@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
@@ -47,6 +48,7 @@ class AppCanaryServiceTest {
     private PlatformAppServiceMapper services;
     private PlatformAppReleaseMapper releases;
     private PlatformAppExecutionMapper executions;
+    private final NodePortAllocator nodePorts = mock(NodePortAllocator.class);
     private AppCanaryService canary;
     private PlatformApplication app;
     private com.coding.platformapi.metrics.MetricsService metrics;
@@ -67,7 +69,7 @@ class AppCanaryServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), nodePorts);
         AppReleaseService releaseService = new AppReleaseService(apps, services, depRows, releases, executions,
                 dependencies, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),
@@ -183,6 +185,20 @@ class AppCanaryServiceTest {
         var request = start("2");
         request.getDesired().put("expose", "gateway-https");
         assertThatThrownBy(() -> canary.start(request, "bob", "t1")).hasMessageContaining("路径前缀");
+    }
+
+    @Test
+    void canaryStartPreservesNodePortConflictFromTheReleaseSnapshot() {
+        var other = svc("1", "nodeport");
+        other.put("nodePort", 32397);
+        live(Map.of("api", svc("1", "gateway-http"), "other", other));
+        row("api", svc("1", "gateway-http"));
+        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+                .when(nodePorts).checkRelease(org.mockito.ArgumentMatchers.eq(app), any());
+
+        assertThatThrownBy(() -> canary.start(start("2"), "bob", "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054));
+        verify(executions, never()).insert(any());
     }
 
     @Test

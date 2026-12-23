@@ -365,18 +365,34 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         throw error("服务 " + key + " 的网关端口尚未分配（发布前校验会分配，请重试发布）");
     }
 
-    /** 发布、回滚、复制晋级和灰度共用此入口，按最终快照复核所有可能重建的 Pod 模板。 */
+    /** 预览只展示问题列表，正式提交保留校验抛出的业务码。 */
     public List<String> problems(PlatformApplication app, AppSnapshot snapshot) {
         try {
-            controlPlane.assertAllowed(snapshot.publishing());
-            for (var desired : snapshot.publishing().values()) {
-                volumes.assertAllowed(desired);
-                var canary = AppCanary.of(desired);
-                if (canary != null) volumes.assertAllowed(canary.desired());
-            }
-            nodePorts.checkRelease(app, snapshot);
+            checkConstraints(app, snapshot);
         } catch (CloudPlatformException denied) {
             return List.of(denied.getMessage());
+        }
+        List<String> out = new ArrayList<>(referenceProblems(app, snapshot));
+        out.addAll(nodePortClashes(snapshot));
+        return out;
+    }
+
+    private void checkConstraints(PlatformApplication app, AppSnapshot snapshot) {
+        controlPlane.assertAllowed(snapshot.publishing());
+        for (var desired : snapshot.publishing().values()) {
+            volumes.assertAllowed(desired);
+            var canary = AppCanary.of(desired);
+            if (canary != null) volumes.assertAllowed(canary.desired());
+        }
+        nodePorts.checkRelease(app, snapshot);
+    }
+
+    /** 发布、回滚、晋级和灰度均复核最终快照。引用错误可一次返回多条。 */
+    List<String> validate(PlatformApplication app, AppSnapshot snapshot) {
+        checkConstraints(app, snapshot);
+        var clashes = nodePortClashes(snapshot);
+        if (!clashes.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT, String.join("；", clashes));
         }
         return referenceProblems(app, snapshot);
     }
@@ -405,7 +421,6 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 resolveFiles(e.getKey(), desired, ctx, out);
             }
         }
-        out.addAll(nodePortClashes(snapshot));
         return out;
     }
 

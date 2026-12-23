@@ -1,6 +1,10 @@
 package com.coding.platformapi.registry;
 
+import com.coding.platformapi.k8s.K8sServerGateway;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
@@ -14,6 +18,28 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 一条超时/抛异常只影响它自己；任一情况都**不把异常抛给调用方**。
  */
 class RegistrySuggestExecutorTest {
+
+    @Test
+    void registryWorkersForwardOnlyTheActiveCredentialAndDoNotLeakItToTheNextCall() {
+        var ex = new RegistrySuggestExecutor();
+        var request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer request");
+        java.util.concurrent.Callable<List<String>> probe = () -> List.of(
+                String.valueOf(K8sServerGateway.delegatedAuthorization()),
+                String.valueOf(RequestContextHolder.getRequestAttributes()));
+        try {
+            RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+            assertThat(ex.allOf(List.of(probe, probe))).containsExactly(
+                    List.of("Bearer request", "null"), List.of("Bearer request", "null"));
+            K8sServerGateway.runAs("Bearer delegated", () ->
+                    assertThat(ex.allOf(List.of(probe))).containsExactly(List.of("Bearer delegated", "null")));
+            RequestContextHolder.resetRequestAttributes();
+            assertThat(ex.allOf(List.of(probe))).containsExactly(List.of("null", "null"));
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+            ex.shutdown();
+        }
+    }
 
     @Test
     void aHungTaskDoesNotDelayTheOthers() {

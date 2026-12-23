@@ -70,6 +70,7 @@ class AppReleaseServiceTest {
     private AppReleaseService service;
     private final ReleaseArtifactLookup artifactLookup = mock(ReleaseArtifactLookup.class);
     private AppReleasePipeline pipeline;
+    private final NodePortAllocator nodePorts = mock(NodePortAllocator.class);
     private PlatformApplication app;
     private AppImageUpdates imageUpdates;
     private ClusterComponentService componentFlags;
@@ -97,7 +98,7 @@ class AppReleaseServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), nodePorts);
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
@@ -1277,6 +1278,42 @@ class AppReleaseServiceTest {
     }
 
     @Test
+    void previewReportsPortConflictAndSubmittingPreservesTheBusinessCode() {
+        var desired = svc("2");
+        desired.put("expose", "nodeport");
+        desired.put("nodePort", 32397);
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", desired, false)));
+        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+                .when(nodePorts).checkRelease(eq(app), any());
+
+        assertThat(service.preview("app1", List.of("api"), Map.of(), "t1").problems()).contains("端口已预留");
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054))
+                .hasMessage("端口已预留");
+        verify(executions, never()).insert(any());
+        verify(releases, never()).insert(any());
+    }
+
+    @Test
+    void rollbackKeepsConflictCodeAndSourceReleaseWithoutChangingTheLiveVersion() {
+        var historical = svc("1");
+        historical.put("expose", "nodeport");
+        historical.put("nodePort", 32397);
+        history(1, "DEPLOYED", Map.of("api", historical), List.of());
+        live(2, Map.of("api", svc("2")));
+        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+                .when(nodePorts).checkRelease(eq(app), any());
+
+        assertThatThrownBy(() -> service.rollback("app1", 1, null, "bob", "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054))
+                .hasMessage("无法回滚到发布 1：端口已预留");
+        assertThat(app.getLiveReleaseNo()).isEqualTo(2);
+        verify(services, never()).updateWithVersion(any());
+        verify(executions, never()).insert(any());
+        verify(releases, never()).insert(any());
+    }
+
+    @Test
     void twoServicesWithTheSameFixedNodePortAreReported() {
         Map<String, Object> a = new LinkedHashMap<>(svc("1"));
         a.put("expose", "nodeport");
@@ -1286,8 +1323,10 @@ class AppReleaseServiceTest {
         c.put("expose", "nodeport");   // 自动分配不算冲突
         AppSnapshot snap = new AppSnapshot(new java.util.TreeMap<>(Map.of("api", a, "web", b, "x", c)), List.of());
 
-        assertThat(AppReleasePipeline.nodePortClashes(snap))
+        assertThat(pipeline.problems(app, snap))
                 .containsExactly("web：NodePort 端口 30080 已被服务 api 使用");
+        assertThatThrownBy(() -> pipeline.validate(app, snap))
+                .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054));
     }
 
     // ------------------------------------------------------------------ 下线

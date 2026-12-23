@@ -251,7 +251,7 @@ public class AppReleaseService {
             problems.addAll(featureGate.release(app, plan.live, plan.next, plan.selected).problems());
         }
         if (problems.isEmpty()) {
-            problems.addAll(pipeline.problems(app, plan.next));
+            problems.addAll(pipeline.validate(app, plan.next));
         }
         if (!problems.isEmpty()) {
             throw error(String.join("；", problems));
@@ -414,11 +414,16 @@ public class AppReleaseService {
         if (problems.isEmpty()) {
             problems.addAll(deletedDependencies(target));
         }
+        String prefix = "无法回滚到发布 " + sourceReleaseNo + "：";
         if (problems.isEmpty()) {
-            problems.addAll(pipeline.problems(app, target));
+            try {
+                problems.addAll(pipeline.validate(app, target));
+            } catch (CloudPlatformException denied) {
+                throw new CloudPlatformException(denied.getCode(), prefix + denied.getMessage(), denied);
+            }
         }
         if (!problems.isEmpty()) {
-            throw error("无法回滚到发布 " + sourceReleaseNo + "：" + String.join("；", problems));
+            throw error(prefix + String.join("；", problems));
         }
         DesiredSync sync = syncDesired(app, target);
         // 应用设置与服务同口径：没有未发布编辑（期望 = 线上）才同步为旧快照的值；有编辑的保留，回滚后仍是待发布

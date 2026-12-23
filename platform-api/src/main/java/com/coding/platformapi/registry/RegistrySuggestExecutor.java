@@ -1,5 +1,6 @@
 package com.coding.platformapi.registry;
 
+import com.coding.platformapi.k8s.K8sServerGateway;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -32,7 +33,12 @@ public class RegistrySuggestExecutor {
      */
     static final Duration BUDGET = Duration.ofSeconds(3);
 
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    // 每个任务在提交线程捕获凭据。镜像查询可能触发 k8s-server 组件探测，不传递 Servlet 请求对象。
+    private final ExecutorService executor = Executors.newThreadPerTaskExecutor(task -> {
+        String authorization = K8sServerGateway.effectiveAuthorization();
+        return Thread.ofVirtual().inheritInheritableThreadLocals(false)
+                .unstarted(() -> K8sServerGateway.runAs(authorization, task));
+    });
 
     /**
      * 并发跑完所有任务。**顺序与入参一一对应** —— 调用方按索引把结果配回连接名，

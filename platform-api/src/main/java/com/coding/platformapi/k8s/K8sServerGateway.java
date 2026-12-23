@@ -341,13 +341,16 @@ public class K8sServerGateway {
         return null;
     }
 
+    /** 嵌套的异步操作沿用调用方当前生效的委托身份。 */
+    public static String effectiveAuthorization() {
+        String delegated = delegatedAuthorization();
+        return delegated != null ? delegated : currentAuthorization();
+    }
+
     private void passThroughAuthorization(HttpHeaders headers) {
         if (AuditTrail.requestId() != null) headers.set(AuditHeaders.REQUEST,AuditTrail.requestId());
         if (AuditTrail.executionId() != null) headers.set(AuditHeaders.EXECUTION,AuditTrail.executionId());
-        String authorization = DELEGATED_AUTHORIZATION.get();
-        if (authorization == null) {
-            authorization = currentAuthorization();
-        }
+        String authorization = effectiveAuthorization();
         if (authorization != null) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);
         } else {

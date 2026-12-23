@@ -23,6 +23,7 @@ import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.OtelObjects;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentReleaseDTO;
@@ -392,6 +393,9 @@ public class ClusterComponentService {
             List<WorkloadProbeResultDTO> results;
             try {
                 results = client.probe(clusterId, targets);
+            } catch (K8sServerUnauthorizedException denied) {
+                // 401 只反映本次请求的身份，不能把 UNKNOWN 写进全体租户共用的组件缓存。
+                throw denied;
             } catch (Exception e) {
                 // 探测整体失败（集群不可达 / 网关异常）：**不整体返回 UNKNOWN** ——
                 // 只有依赖工作负载判据的组件失去答案；若将来有纯 group 判据的组件，
