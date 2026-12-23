@@ -224,7 +224,11 @@ usePaletteAction({
         </el-table-column>
 
         <el-table-column label="可编辑" min-width="150">
-          <template #default="{ row }"><el-tag v-if="platformCertificateSecret(row)" type="info">证书托管</el-tag><el-tag v-else :type="row.immutable? 'warning' : 'success' ">{{ !row.immutable }}</el-tag></template>
+          <template #default="{ row }">
+            <el-tag v-if="platformCertificateSecret(row)" type="info">证书托管</el-tag>
+            <el-tag v-else-if="protectedSecret(row)" type="info">受保护</el-tag>
+            <el-tag v-else :type="row.immutable ? 'warning' : 'success'">{{ !row.immutable }}</el-tag>
+          </template>
         </el-table-column>
         <el-table-column label="数据项" min-width="100">
           <template #default="{ row }">{{ row.keyCount ?? 0 }} 项</template>
@@ -239,8 +243,7 @@ usePaletteAction({
             <el-tooltip v-if="platformCertificateSecret(row)" content="由 cert-manager 维护，请通过对应证书管理" placement="top">
               <el-button link :icon="MoreFilled" disabled />
             </el-tooltip>
-            <el-tag v-else-if="protectedSecret(row)" type="info">受保护</el-tag>
-            <el-dropdown v-else trigger="click">
+            <el-dropdown v-else-if="!protectedSecret(row)" trigger="click">
               <el-button link type="primary" :icon="MoreFilled" />
               <template #dropdown>
                 <el-dropdown-menu>

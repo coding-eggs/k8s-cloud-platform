@@ -17,6 +17,19 @@ public interface PlatformAlertEventMapper {
      */
     int upsert(PlatformAlertEvent event);
 
+    record RecoveryTarget(String clusterId, String prometheusUrl) {}
+    record FiringEpisode(long id, String alertname, String labels, Date startsAt, Date receivedAt, Date nextStart) {}
+
+    /** 仅扫描已配置 Prometheus 且有待核对告警的启用集群。 */
+    List<RecoveryTarget> recoveryTargets(@Param("cutoff") Date cutoff);
+
+    List<FiringEpisode> firingPage(@Param("clusterId") String clusterId, @Param("cutoff") Date cutoff,
+                                   @Param("afterId") long afterId, @Param("limit") int limit);
+
+    /** 核对期间有新推送、已恢复或集群配置已改变时放弃本轮更新。 */
+    int resolveIfUnchanged(@Param("target") RecoveryTarget target, @Param("episode") FiringEpisode episode,
+                           @Param("confirmedAt") Date confirmedAt);
+
     List<PlatformAlertEvent> query(PlatformAlertEventQuery query);
 
     int deleteById(@Param("id") Long id);

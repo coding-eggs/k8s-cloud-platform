@@ -20,9 +20,10 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -41,7 +42,7 @@ import java.util.Map;
  * <ul>
  *   <li>密钥不对 → <b>401</b></li>
  *   <li>体解析失败 / clusterId 缺失 → <b>400</b></li>
- *   <li>落库内部异常 → <b>200</b>（重试不会变好，只会放大）</li>
+ *   <li>落库或回查异常 → <b>503</b>，已成功的会话照常投递，重试按唯一键去重</li>
  * </ul>
  *
  * <p>{@code clusterId} 走 <b>URL 查询参数</b>（Alertmanager 的 receiver url 里带
@@ -75,11 +76,11 @@ public class AlertWebhookController {
                     .body(new ResponseData<>(EnumResponseType.ALERT_WEBHOOK_UNAUTHORIZED.getCode(),
                             "告警接收端点鉴权失败。", null));
         }
-        if (!StringUtils.hasText(clusterId)) {
-            log.warn("告警推送缺少 clusterId 查询参数 —— 集群侧 receiver 的 url 配错了。");
+        if (!StringUtils.hasText(clusterId) || clusterId.length() > 64) {
+            log.warn("告警推送缺少 clusterId 查询参数或超长。");
             return ResponseEntity.badRequest()
                     .body(new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(),
-                            "缺少 clusterId 查询参数（写在 receiver 的 url 里，如 ?clusterId=xxx）。", null));
+                            "请在 receiver 的 URL 中提供有效的 clusterId 查询参数。", null));
         }
 
         List<AlertWebhookRequest.Alert> alerts;
@@ -94,12 +95,16 @@ public class AlertWebhookController {
         }
 
         List<PlatformAlertEvent> stored;
+        boolean retry = false;
         try {
             stored = ingest.ingest(clusterId, alerts);
+        } catch (AlertIngestService.IngestFailure e) {
+            stored = e.stored();
+            retry = true;
         } catch (Exception e) {
-            // 仍然回 200：Alertmanager 只看状态码，重投一次也不会好，只会放大。
             log.error("告警落库整体失败（cluster={}）", clusterId, e);
             stored = List.of();
+            retry = true;
         }
 
         // 投递是异步的（@Async）；而且这里再包一层 try —— 邮件发不出去绝不能让 webhook 变成 500，
@@ -111,7 +116,12 @@ public class AlertWebhookController {
                 log.error("触发告警投递失败（cluster={}）", clusterId, e);
             }
         }
-        return ResponseEntity.ok(new ResponseData<>(Map.of("accepted", stored.size())));
+        var result = Map.of("accepted", stored.size());
+        if (retry) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new ResponseData<>(EnumResponseType.ERROR.getCode(), "告警落库失败，请重试。", result));
+        }
+        return ResponseEntity.ok(new ResponseData<>(result));
     }
 
     /**
@@ -122,13 +132,23 @@ public class AlertWebhookController {
      * 真实推送永远是信封。
      */
     private List<AlertWebhookRequest.Alert> parseAlerts(String rawBody) {
-        String body = rawBody == null ? "" : rawBody.trim();
-        if (body.startsWith("[")) {
-            JavaType arrayType = jsonMapper.getTypeFactory()
-                    .constructCollectionType(List.class, AlertWebhookRequest.Alert.class);
-            return jsonMapper.readValue(body, arrayType);
+        JsonNode root = jsonMapper.readTree(rawBody == null ? "" : rawBody);
+        if (root == null || !(root.isArray() || root.isObject())) {
+            throw new IllegalArgumentException("告警推送需提供信封或数组");
         }
-        AlertWebhookRequest envelope = jsonMapper.readValue(body, AlertWebhookRequest.class);
-        return envelope.getAlerts() == null ? List.of() : envelope.getAlerts();
+        JsonNode items = root.isArray() ? root : root.get("alerts");
+        if (items == null || items.isNull()) return List.of();
+        if (!items.isArray()) throw new IllegalArgumentException("alerts 必须是数组");
+        // 单条字段类型错误不应连累同一批合法的触发或恢复通知。
+        List<AlertWebhookRequest.Alert> alerts = new ArrayList<>();
+        for (JsonNode item : items) {
+            if (!item.isObject()) continue;
+            try {
+                alerts.add(jsonMapper.treeToValue(item, AlertWebhookRequest.Alert.class));
+            } catch (tools.jackson.core.JacksonException malformed) {
+                log.warn("跳过无法解析的单条告警");
+            }
+        }
+        return alerts;
     }
 }

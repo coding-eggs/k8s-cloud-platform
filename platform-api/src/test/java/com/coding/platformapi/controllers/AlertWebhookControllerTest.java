@@ -142,16 +142,48 @@ class AlertWebhookControllerTest {
         verify(ingest, never()).ingest(anyString(), any());
     }
 
-    /** 落库内部异常也要回 200 —— 重试不会让它变好，只会放大。 */
+    /** Alertmanager 只看 HTTP 码，数据库故障必须让它重试。 */
     @Test
-    void an_internal_ingest_failure_still_returns_200() throws Exception {
+    void an_internal_ingest_failure_returns_503() throws Exception {
         when(ingest.ingest(anyString(), any())).thenThrow(new RuntimeException("db down"));
 
         mvc.perform(post(URL).queryParam("clusterId", "c1")
                         .header("Authorization", "Bearer " + TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content(ONE_ALERT))
-                .andExpect(status().isOk())
+                .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.data.accepted").value(0));
+        verify(dispatch, never()).dispatch(anyString(), any());
+    }
+
+    @Test
+    void a_partial_failure_dispatches_successful_rows_before_requesting_retry() throws Exception {
+        var stored = oneStoredEvent();
+        when(ingest.ingest(anyString(), any())).thenThrow(
+                new AlertIngestService.IngestFailure(stored, new RuntimeException("db unavailable")));
+
+        mvc.perform(post(URL).queryParam("clusterId", "c1")
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(ONE_ALERT))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.data.accepted").value(1));
+        verify(dispatch).dispatch("c1", stored);
+    }
+
+    @Test
+    void an_invalid_item_does_not_hide_a_valid_resolution_in_the_same_envelope() throws Exception {
+        when(ingest.ingest(anyString(), any())).thenReturn(oneStoredEvent());
+        String body = """
+                {"status":"firing","alerts":[null, {"status":{"state":"silenced"}},
+                  {"status":"resolved","labels":{"alertname":"HighCPU"},"fingerprint":"fp-1",
+                   "startsAt":"2026-10-17T10:00:00Z","endsAt":"2026-10-17T10:05:00Z"}]}
+                """;
+        mvc.perform(post(URL).queryParam("clusterId", "c1")
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accepted").value(1));
+        verify(ingest).ingest(eq("c1"), org.mockito.ArgumentMatchers.argThat(batch ->
+                batch.size() == 1 && "resolved".equals(batch.getFirst().getStatus())));
     }
 
     /**

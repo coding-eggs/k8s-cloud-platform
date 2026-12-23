@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -41,53 +42,76 @@ public class AlertIngestService {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
+    private record Episode(String fingerprint, Date startsAt) {}
+
+    /** 批内部分写入或回查失败。已完成的会话可以马上投递，重试由事件和投递的唯一键去重。 */
+    public static final class IngestFailure extends RuntimeException {
+        private final List<PlatformAlertEvent> stored;
+
+        public IngestFailure(List<PlatformAlertEvent> stored, Throwable cause) {
+            super("告警落库或回查失败", cause);
+            this.stored = List.copyOf(stored);
+        }
+
+        public List<PlatformAlertEvent> stored() {
+            return stored;
+        }
+    }
+
     /**
-     * 落库。返回**本次成功落库的行**（含 id，供投递引擎用）。
-     * 单条失败不中断整批（Alertmanager 只看状态码）。
-     *
-     * <p>id 是回查来的：{@code ON DUPLICATE KEY UPDATE} 只在真插入时回填自增 id，
-     * 重推命中已有行时 id 仍是 null —— 而投递记录按 {@code event_id} 去重，没 id 就没法记。
+     * 每批同一会话只分发一次。优先处理恢复，避免批内先触发后恢复时仍通知过期的触发状态。
+     * 无效数据逐条跳过。数据库故障等其余会话处理完再报告，由控制器请求 Alertmanager 重试。
      */
     public List<PlatformAlertEvent> ingest(String clusterId, List<AlertWebhookRequest.Alert> alerts) {
         if (alerts == null || alerts.isEmpty()) {
             return List.of();
         }
-        List<PlatformAlertEvent> out = new ArrayList<>();
+        Map<Episode, PlatformAlertEvent> episodes = new LinkedHashMap<>();
         for (AlertWebhookRequest.Alert a : alerts) {
-            try {
-                PlatformAlertEvent row = toRow(clusterId, a);
-                if (row == null) {
-                    continue;                          // alertname / startsAt 缺失 —— 记 warn 后跳过
-                }
-                mapper.upsert(row);
-                if (StringUtils.hasText(row.getFingerprint())) {
-                    PlatformAlertEvent stored =
-                            mapper.selectByEpisode(clusterId, row.getFingerprint(), row.getStartsAt());
-                    if (stored != null) {
-                        row.setId(stored.getId());
-                    }
-                }
-                out.add(row);                          // id 可能还是 null —— 投递端会跳过这种行
-            } catch (Exception e) {
-                log.error("告警落库失败（cluster={} alertname={}）",
-                        clusterId, a.getLabels() != null ? a.getLabels().get("alertname") : null, e);
+            PlatformAlertEvent row = toRow(clusterId, a);
+            if (row != null) {
+                episodes.merge(new Episode(row.getFingerprint(), row.getStartsAt()), row, (previous, incoming) ->
+                        "resolved".equals(previous.getStatus()) && ("firing".equals(incoming.getStatus())
+                                || incoming.getEndsAt() == null) ? previous : incoming);
             }
         }
+        List<PlatformAlertEvent> out = new ArrayList<>();
+        RuntimeException failure = null;
+        for (PlatformAlertEvent row : episodes.values()) {
+            try {
+                mapper.upsert(row);
+                // upsert 命中已有行时不一定回填 id。只分发数据库确认的当前状态，
+                // 避免把被 SQL 拦下的旧 firing 当成新通知，也不为它补发一次恢复。
+                var stored = mapper.selectByEpisode(clusterId, row.getFingerprint(), row.getStartsAt());
+                if (stored != null && "resolved".equals(stored.getStatus()) && "firing".equals(row.getStatus())) continue;
+                out.add(stored == null ? row : stored);
+            } catch (RuntimeException e) {
+                log.error("告警落库或回查失败（cluster={} alertname={}）", clusterId, row.getAlertname(), e);
+                failure = e;
+            }
+        }
+        if (failure != null) throw new IngestFailure(out, failure);
         return out;
     }
 
     /** 转成表行；返回 null = 这条不可落库（调用方跳过）。 */
     private PlatformAlertEvent toRow(String clusterId, AlertWebhookRequest.Alert a) {
+        if (a == null || !("firing".equals(a.getStatus()) || "resolved".equals(a.getStatus()))
+                || !StringUtils.hasText(a.getFingerprint()) || a.getFingerprint().length() > 64) {
+            log.warn("告警状态或 fingerprint 无效，跳过（cluster={}）", clusterId);
+            return null;
+        }
         Map<String, String> labels = a.getLabels();
         String alertname = labels != null ? labels.get("alertname") : null;
-        if (!StringUtils.hasText(alertname)) {
-            log.warn("告警缺少 alertname，跳过（cluster={}）", clusterId);
+        if (!StringUtils.hasText(alertname) || tooLong(alertname, 253)
+                || tooLong(labels.get("namespace"), 253) || tooLong(labels.get("severity"), 64)) {
+            log.warn("告警缺少名称或标签超过字段长度，跳过（cluster={}）", clusterId);
             return null;
         }
 
         // startsAt 是幂等键的一半：缺了它每次重推都会插新行 —— 那比丢一条更糟
         Date startsAt = parseInstant(a.getStartsAt());
-        if (startsAt == null) {
+        if (startsAt == null || startsAt.toInstant().isBefore(Instant.EPOCH)) {
             log.warn("告警的 startsAt 缺失或无法解析，跳过（cluster={} alertname={} startsAt={}）",
                     clusterId, alertname, a.getStartsAt());
             return null;
@@ -109,6 +133,10 @@ public class AlertIngestService {
         row.setNamespace(StringUtils.hasText(ns) ? ns : null);   // 空串归一成 null
         warnIfUnowned(clusterId, row.getNamespace());
         return row;
+    }
+
+    private static boolean tooLong(String value, int max) {
+        return value != null && value.codePointCount(0, value.length()) > max;
     }
 
     /** 分配表里查不到只记 warn —— 告警照常落库（管理员要看得见「不属于任何租户」的告警）。 */
@@ -137,7 +165,9 @@ public class AlertIngestService {
             return null;
         }
         try {
-            return Date.from(OffsetDateTime.parse(rfc3339).toInstant().truncatedTo(ChronoUnit.MILLIS));
+            OffsetDateTime parsed = OffsetDateTime.parse(rfc3339);
+            if (parsed.getYear() > 9999) return null;
+            return Date.from(parsed.toInstant().truncatedTo(ChronoUnit.MILLIS));
         } catch (Exception e) {
             return null;
         }

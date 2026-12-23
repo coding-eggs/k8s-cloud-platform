@@ -39,3 +39,13 @@
 5. **投递**　[投递服务](../../platform-api/src/main/java/com/coding/platformapi/services/AlertDispatchService.java)按事件、渠道和告警状态去重。重复 firing 不重复送达，resolved 可单独通知。当前最多发送 3 次（含首次），两次重试前分别等待 1 秒和 5 秒，检查 `platform_alert_delivery.last_error` 定位原因。
 
 验收用独立测试渠道和可控规则。重复发送同一告警、发送恢复、再次触发，分别核对事件数和投递数。再用两个租户的同名空间检查日志、链路、事件详情和收件人范围。清理测试规则及渠道后回查绑定。
+
+### 历史告警一直显示未恢复
+
+先核对 Alertmanager 是否开启 `sendResolved`。收到恢复事件后，平台会保留该轮的恢复状态，迟到的同轮触发消息不能重新打开它。数据库写入或回查失败时回调返回 HTTP 503，允许重试。
+
+[历史核对任务](../../platform-api/src/main/java/com/coding/platformapi/services/AlertRecoveryService.java)默认每两分钟运行一次。它只处理启用集群中开始时间和最后接收时间都已超过十分钟的触发记录，跳过 Watchdog 和平台自检。集群的 Prometheus 地址应指向评估这些规则的实例。任务通过 [Prometheus 规则接口](https://prometheus.io/docs/prometheus/latest/querying/api/#rules)核对同名规则及实例标签，保留仍在等待触发或正在触发的实例。连续两次独立评估都确认旧实例已消失，或确认同一指纹已有下一轮告警，才会更新旧记录。查询失败、规则缺失或异常、实例无法区分时，保留待查记录。
+
+自动恢复保留原始接收时间和处理记录，不补发历史通知。缺少真实恢复时间时，结束时间使用确认时间或同一指纹下一轮的开始时间。后续收到真实恢复通知时会校正。列表和总览刷新后读取同一份状态。验收时请按集群和实例比对，别只比较总数。
+
+如果同一集群汇入多套告警源，配置的 Prometheus 无法代表全部规则，请将 `platform.alert.recovery.enabled` 设为 `false` 关闭后台核对。Webhook 接收与恢复通知仍正常工作。

@@ -3,13 +3,21 @@ package com.coding.platformapi.metrics;
 import com.coding.common.exception.CloudPlatformException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -17,6 +25,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class PromRulesClientTest {
 
     private static final String BASE = "http://prom.example:9090";
+    private static final Instant NOW = Instant.parse("2026-12-22T14:00:00Z");
 
     private MockRestServiceServer server;
     private PromRulesClient client;
@@ -26,6 +35,123 @@ class PromRulesClientTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         client = new PromRulesClient(builder.build());
+    }
+
+    private void expectSnapshot(String response) {
+        server.expect(requestTo(BASE + "/api/v1/rules?type=alert")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    void combines_all_instances_of_the_same_alert_and_keeps_the_oldest_evaluation() {
+        expectSnapshot("""
+                {"status":"success","warnings":[],"data":{"groupNextToken":"","groups":[
+                  {"name":"nodes","file":"/etc/prometheus/rules/a.yaml","interval":30,"rules":[
+                    {"state":"firing","name":"NodeDown","query":"up == 0","duration":30,"health":"ok",
+                     "alerts":[
+                       {"labels":{"alertname":"NodeDown","instance":"n1"},"annotations":{"summary":"down"},
+                        "state":"firing","activeAt":"2026-12-22T13:39:00Z","value":"0e+00"},
+                       {"labels":{"instance":"n2"},"state":"pending"}],
+                     "evaluationTime":0.001,"lastEvaluation":"2026-12-22T13:59:30.123456789Z","type":"alerting"},
+                    {"type":"alerting","name":"LowDisk","health":"ok","lastError":"","state":"inactive",
+                     "lastEvaluation":"2026-12-22T13:55:00Z","alerts":[]},
+                    {"type":"recording","name":"job:rate5m","health":"ok"}
+                  ]},
+                  {"name":"edge","rules":[
+                    {"type":"alerting","name":"NodeDown","health":"ok","state":"pending",
+                     "lastEvaluation":"2026-12-22T21:58:00+08:00","alerts":[
+                       {"labels":{"instance":"n2","alertname":"NodeDown"},"state":"pending"},
+                       {"labels":{"instance":"n3"},"state":"pending"}]}
+                  ]}
+                ]}}
+                """);
+
+        var snapshot = client.alertSnapshot(BASE, NOW);
+
+        assertThat(snapshot).containsOnlyKeys("NodeDown", "LowDisk");
+        assertThat(snapshot.get("NodeDown").evaluatedAt()).isEqualTo(NOW.minusSeconds(120));
+        assertThat(snapshot.get("NodeDown").instances()).containsExactlyInAnyOrder(
+                Map.of("alertname", "NodeDown", "instance", "n1"),
+                Map.of("alertname", "NodeDown", "instance", "n2"),
+                Map.of("alertname", "NodeDown", "instance", "n3"));
+        assertThat(snapshot.get("LowDisk").instances()).isEmpty();
+        assertThat(snapshot.get("LowDisk").evaluatedAt()).isEqualTo(NOW.minusSeconds(300));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"health\":\"err\",\"state\":\"inactive\",\"alerts\":[]",
+            "\"health\":\"ok\",\"lastError\":\"timeout\",\"state\":\"inactive\",\"alerts\":[]",
+            "\"state\":\"inactive\",\"alerts\":[]",
+            "\"health\":\"ok\",\"alerts\":[]",
+            "\"health\":\"ok\",\"state\":\"inactive\"",
+            "\"health\":\"ok\",\"state\":\"firing\",\"alerts\":[]",
+            "\"health\":\"ok\",\"state\":\"pending\",\"alerts\":null",
+            "\"health\":\"ok\",\"state\":\"pending\",\"alerts\":[{\"state\":\"firing\",\"labels\":{}}]",
+            "\"health\":\"ok\",\"state\":\"inactive\",\"alerts\":[{\"state\":\"pending\",\"labels\":{}}]",
+            "\"health\":\"ok\",\"state\":\"firing\",\"alerts\":[{\"state\":\"firing\"}]",
+            "\"health\":\"ok\",\"state\":\"firing\",\"alerts\":[{\"labels\":{\"instance\":\"n1\"}}]",
+            "\"health\":\"ok\",\"state\":\"firing\",\"alerts\":[{\"state\":\"firing\",\"labels\":{\"instance\":1}}]",
+            "\"health\":\"ok\",\"state\":\"pending\",\"alerts\":[{\"state\":\"pending\",\"labels\":{\"alertname\":\"Other\"}}]"
+    })
+    void a_bad_rule_excludes_all_its_namesakes_but_preserves_other_names(String fields) {
+        expectSnapshot("""
+                {"status":"success","data":{"groups":[
+                  {"rules":[
+                    {"type":"alerting","name":"A","health":"ok","state":"inactive","lastEvaluation":"%1$s","alerts":[]},
+                    {"type":"alerting","name":"B","health":"ok","state":"inactive","lastEvaluation":"%1$s","alerts":[]}
+                  ]},
+                  {"rules":[{"type":"alerting","name":"A","lastEvaluation":"%1$s",%2$s}]}
+                ]}}
+                """.formatted(NOW, fields));
+
+        assertThat(client.alertSnapshot(BASE, NOW)).containsOnlyKeys("B");
+    }
+
+    @Test
+    void rejects_missing_invalid_stale_or_future_evaluations() {
+        expectSnapshot("""
+                {"status":"success","data":{"groups":[{"rules":[
+                  {"name":"Missing","type":"alerting","health":"ok","state":"inactive","alerts":[]},
+                  {"name":"Bad","type":"alerting","health":"ok","state":"inactive","alerts":[],"lastEvaluation":"bad"},
+                  {"name":"Old","type":"alerting","health":"ok","state":"inactive","alerts":[],"lastEvaluation":"2026-12-22T13:54:59Z"},
+                  {"name":"Future","type":"alerting","health":"ok","state":"inactive","alerts":[],"lastEvaluation":"2026-12-22T14:00:31Z"},
+                  {"name":"Fresh","type":"alerting","health":"ok","state":"inactive","alerts":[],"lastEvaluation":"2026-12-22T14:00:02Z"}
+                ]}]}}
+                """);
+
+        assertThat(client.alertSnapshot(BASE, NOW)).containsOnlyKeys("Fresh");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "", "null", "{\"status\":\"error\"}", "{\"status\":\"success\"}",
+            "{\"status\":\"success\",\"data\":{\"groups\":[]}}",
+            "{\"status\":\"success\",\"data\":{\"groups\":[{}]}}",
+            "{\"status\":\"success\",\"data\":{\"groups\":[{\"rules\":[{\"type\":\"alerting\"}]}]}}"
+    })
+    void incomplete_snapshots_cannot_confirm_recovery(String response) {
+        expectSnapshot(response);
+        assertThatThrownBy(() -> client.alertSnapshot(BASE, NOW)).isInstanceOf(CloudPlatformException.class);
+    }
+
+    @Test
+    void rejects_partial_or_ambiguous_responses_even_with_valid_inactive_rules() {
+        String response = """
+                {"status":"success","data":{"groups":[{"rules":[
+                  {"name":"A","type":"alerting","state":"inactive","health":"ok","alerts":[],"lastEvaluation":"%s"}
+                ]}]}}
+                """.formatted(NOW);
+        var invalid = List.of(
+                response.replace("\"data\":", "\"warnings\":[\"partial result\"],\"data\":"),
+                response.replace("\"groups\":", "\"groupNextToken\":\"more\",\"groups\":"),
+                response.replace("\"alerts\":[]", "\"alerts\":[{}],\"alerts\":[]"));
+        invalid.forEach(this::expectSnapshot);
+        for (String snapshot : invalid) {
+            assertThatThrownBy(() -> client.alertSnapshot(BASE, NOW))
+                    .as(snapshot).isInstanceOf(CloudPlatformException.class);
+        }
+        server.verify();
     }
 
     /** 正常响应 → 解析出 groups / rules / health / state / activeAlerts。 */

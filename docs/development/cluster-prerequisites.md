@@ -280,9 +280,9 @@ spec:
     - name: platform
       webhookConfigs:
         # ⚠️ clusterId 是**必填查询参数**（平台纳管多集群，不能靠默认值）——
-        #    漏了平台会回 400，Alertmanager 侧表现为一直重试。
+        #    缺少 clusterId 时平台回 400。告警写入数据库失败时回 503，请求重试。
         - url: http://<平台地址>/alert/webhook?clusterId=<集群 id>
-          sendResolved: true      # ⚠️ 不给 true，平台里的告警**永远停在 firing**（恢复事件根本不来）
+          sendResolved: true      # 发送真实恢复时间和恢复通知。历史核对只补状态，不补发通知。
           timeout: 10s
           httpConfig:
             authorization:

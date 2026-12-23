@@ -9,12 +9,19 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Prometheus 规则只读客户端：{@code GET <baseUrl>/api/v1/rules}。
@@ -35,6 +42,8 @@ public class PromRulesClient {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     /** 这个响应可能有几百 KB（全套规则），比 discovery 那几个端点重得多。 */
     private static final int READ_TIMEOUT_MS = 30_000;
+    private static final Duration MAX_EVALUATION_AGE = Duration.ofMinutes(5);
+    private static final Duration CLOCK_SKEW = Duration.ofSeconds(30);
 
     private final RestClient restClient;
     private final JsonMapper jsonMapper;
@@ -65,6 +74,8 @@ public class PromRulesClient {
     private static JsonMapper lenientMapper() {
         return JsonMapper.builder()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+                // 对账使用 JSON 树，重复的 alerts 等字段不能以后一个值覆盖前一个值。
+                .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
                 .build();
     }
 
@@ -106,6 +117,101 @@ public class PromRulesClient {
 
     /** 一条规则的运行状态（已归一）。{@code activeAlerts} 对 recording 规则恒为 null。 */
     public record RuleView(String name, String health, String lastError, String state, Integer activeAlerts) {
+    }
+
+    /** 同名规则最早一次评估时间，以及所有 pending / firing 实例的完整标签集合。 */
+    public record AlertRuleSnapshot(Instant evaluatedAt, List<Map<String, String>> instances) {}
+
+    /**
+     * 仅用于核对历史告警。响应不完整时整批拒绝，单条规则不可信时跳过所有同名规则。
+     * 返回值中缺少某个名字表示状态未知，只有明确返回空实例列表才表示该名字没有活动告警。
+     */
+    public Map<String, AlertRuleSnapshot> alertSnapshot(String baseUrl, Instant now) {
+        URI uri;
+        try {
+            uri = URI.create(baseUrl + "/api/v1/rules?type=alert");
+        } catch (IllegalArgumentException invalid) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 地址无效");
+        }
+        JsonNode root = get(uri, JsonNode.class);
+        if (root == null || !"success".equals(root.path("status").asString(""))
+                || root.hasNonNull("error") || root.hasNonNull("errorType")) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则查询失败");
+        }
+        JsonNode warnings = root.path("warnings");
+        JsonNode data = root.path("data");
+        JsonNode groups = data.path("groups");
+        if ((root.has("warnings") && (!warnings.isArray() || !warnings.isEmpty()))
+                || (data.has("groupNextToken") && !"".equals(data.path("groupNextToken").asString(null)))
+                || !groups.isArray() || groups.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则快照不完整");
+        }
+
+        Map<String, List<JsonNode>> byName = new HashMap<>();
+        for (JsonNode group : groups) {
+            JsonNode rules = group.path("rules");
+            if (!rules.isArray() || rules.isEmpty()) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 规则组缺少规则");
+            }
+            for (JsonNode rule : rules) {
+                if ("recording".equals(rule.path("type").asString(""))) continue;
+                JsonNode name = rule.path("name");
+                // 无法确定这条规则是否与其他规则同名，不能仅跳过这一条。
+                if (!name.isString() || name.asString().isBlank()) {
+                    throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则缺少名称");
+                }
+                byName.computeIfAbsent(name.asString(), ignored -> new ArrayList<>()).add(rule);
+            }
+        }
+        Map<String, AlertRuleSnapshot> snapshots = new HashMap<>();
+        byName.forEach((name, rules) -> {
+            AlertRuleSnapshot snapshot = snapshotForName(name, rules, now);
+            if (snapshot != null) snapshots.put(name, snapshot);
+        });
+        return Map.copyOf(snapshots);
+    }
+
+    private static AlertRuleSnapshot snapshotForName(String name, List<JsonNode> rules, Instant now) {
+        Instant oldest = null;
+        Set<Map<String, String>> instances = new LinkedHashSet<>();
+        for (JsonNode rule : rules) {
+            if (!"alerting".equals(rule.path("type").asString(""))
+                    || !"ok".equals(rule.path("health").asString(""))
+                    || (rule.has("lastError") && !"".equals(rule.path("lastError").asString(null)))) return null;
+            Instant evaluated;
+            try {
+                evaluated = Instant.parse(rule.path("lastEvaluation").asString(""));
+            } catch (DateTimeParseException invalid) {
+                return null;
+            }
+            if (evaluated.isBefore(now.minus(MAX_EVALUATION_AGE)) || evaluated.isAfter(now.plus(CLOCK_SKEW))
+                    || !collectInstances(name, rule, instances)) return null;
+            if (oldest == null || evaluated.isBefore(oldest)) oldest = evaluated;
+        }
+        return new AlertRuleSnapshot(oldest, List.copyOf(instances));
+    }
+
+    private static boolean collectInstances(String name, JsonNode rule, Set<Map<String, String>> instances) {
+        JsonNode alerts = rule.path("alerts");
+        if (!alerts.isArray()) return false;
+        // 同一规则可以同时有 pending 和 firing 实例，规则状态取其中最高级。
+        String state = "inactive";
+        for (JsonNode alert : alerts) {
+            String instanceState = alert.path("state").asString("");
+            if (!"pending".equals(instanceState) && !"firing".equals(instanceState)) return false;
+            if (!"firing".equals(state)) state = instanceState;
+            JsonNode labels = alert.path("labels");
+            if (!labels.isObject()) return false;
+            Map<String, String> identity = new HashMap<>();
+            for (var label : labels.properties()) {
+                if (label.getKey().isBlank() || !label.getValue().isString()) return false;
+                identity.put(label.getKey(), label.getValue().asString());
+            }
+            identity.putIfAbsent("alertname", name);
+            if (!name.equals(identity.get("alertname"))) return false;
+            instances.add(Map.copyOf(identity));
+        }
+        return state.equals(rule.path("state").asString(""));
     }
 
     /**

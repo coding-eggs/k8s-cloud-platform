@@ -37,8 +37,9 @@
     </if>
   </sql>
 
-  <!-- 幂等键 uk_alert_episode (cluster_id, fingerprint, starts_at)；命中则只更新可变字段。
-       alertname / fingerprint / starts_at 是幂等键的一部分，刻意不在 update 列表里。 -->
+  <!-- 同一会话的恢复是终态。直接在唯一键冲突的行锁内判断旧状态，
+       迟到的 firing 不得覆盖恢复时间、最后收到时间、租户归属和通知内容。
+       真实恢复允许校正补偿时间。先判断原状态，避免将 firing 的预计结束时间当成实际恢复时间。 -->
   <insert id="upsert" parameterType="com.coding.data.models.k8s.PlatformAlertEvent">
     insert into platform_alert_event
       (cluster_id, `namespace`, alertname, severity, `status`, fingerprint,
@@ -51,13 +52,26 @@
        #{startsAt,jdbcType=TIMESTAMP}, #{endsAt,jdbcType=TIMESTAMP},
        #{receivedAt,jdbcType=TIMESTAMP})
     on duplicate key update
-      `status`    = values(`status`),
-      ends_at     = values(ends_at),
-      severity    = values(severity),
-      `namespace` = values(`namespace`),
-      labels      = values(labels),
-      annotations = values(annotations),
-      received_at = values(received_at)
+    <choose>
+      <when test="status == 'resolved'">
+        ends_at     = case when `status` = 'resolved' then coalesce(values(ends_at), ends_at)
+                           else values(ends_at) end,
+        `status`    = 'resolved',
+        severity    = values(severity),
+        `namespace` = values(`namespace`),
+        labels      = values(labels),
+        annotations = values(annotations),
+        received_at = values(received_at)
+      </when>
+      <otherwise>
+        ends_at     = case when `status` = 'resolved' then ends_at else values(ends_at) end,
+        severity    = case when `status` = 'resolved' then severity else values(severity) end,
+        `namespace` = case when `status` = 'resolved' then `namespace` else values(`namespace`) end,
+        labels      = case when `status` = 'resolved' then labels else values(labels) end,
+        annotations = case when `status` = 'resolved' then annotations else values(annotations) end,
+        received_at = case when `status` = 'resolved' then received_at else values(received_at) end
+      </otherwise>
+    </choose>
   </insert>
 
   <select id="query" parameterType="com.coding.data.models.k8s.PlatformAlertEventQuery"
@@ -83,6 +97,37 @@
     order by starts_at desc, id desc
     limit #{limit,jdbcType=INTEGER}
   </select>
+
+  <!-- 只核对已有的真实告警。时间限制为推送留出缓冲期，本身不能作为恢复证据。 -->
+  <sql id="RecoveryCandidate">
+    e.status = 'firing' and e.received_at &lt; #{cutoff} and e.starts_at &lt; #{cutoff}
+    and trim(e.fingerprint) &lt;&gt; '' and e.alertname not in ('Watchdog', 'PlatformSelfTest')
+  </sql>
+  <select id="recoveryTargets" resultType="com.coding.data.mapper.k8s.PlatformAlertEventMapper$RecoveryTarget">
+    select c.cluster_id as clusterId, c.prometheus_url as prometheusUrl
+    from k8s_cluster c
+    where c.enabled = 1 and c.deleted_at is null and trim(c.prometheus_url) &lt;&gt; ''
+      and exists (select 1 from platform_alert_event e
+                  where e.cluster_id = c.cluster_id and <include refid="RecoveryCandidate"/>)
+  </select>
+
+  <select id="firingPage" resultType="com.coding.data.mapper.k8s.PlatformAlertEventMapper$FiringEpisode">
+    select e.id, e.alertname, e.labels, e.starts_at as startsAt, e.received_at as receivedAt,
+           (select min(n.starts_at) from platform_alert_event n
+            where n.cluster_id = e.cluster_id and n.fingerprint = e.fingerprint and n.alertname = e.alertname
+              and n.starts_at &gt; e.starts_at and n.starts_at &lt; #{cutoff}) as nextStart
+    from platform_alert_event e
+    where e.cluster_id = #{clusterId} and e.id &gt; #{afterId} and <include refid="RecoveryCandidate"/>
+    order by e.id limit #{limit}
+  </select>
+
+  <update id="resolveIfUnchanged">
+    update platform_alert_event set status = 'resolved', ends_at = #{confirmedAt}
+    where id = #{episode.id} and cluster_id = #{target.clusterId} and status = 'firing'
+      and received_at = #{episode.receivedAt} and starts_at = #{episode.startsAt}
+      and exists (select 1 from k8s_cluster c where c.cluster_id = #{target.clusterId}
+                  and c.enabled = 1 and c.deleted_at is null and c.prometheus_url = #{target.prometheusUrl})
+  </update>
 
   <delete id="deleteById">
     delete from platform_alert_event where id = #{id,jdbcType=BIGINT}

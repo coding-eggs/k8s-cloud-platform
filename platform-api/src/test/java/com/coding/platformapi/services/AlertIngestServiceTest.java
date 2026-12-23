@@ -8,12 +8,20 @@ import com.coding.platformapi.models.AlertWebhookRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -181,22 +189,103 @@ class AlertIngestServiceTest {
         verify(mapper, times(2)).upsert(any());
     }
 
-    /**
-     * 单条落库失败不能拖垮整批 —— 其余照常写，方法仍返回成功条数。
-     * Alertmanager 只看 HTTP 状态码，所以这里吞掉异常、记 error 日志是对的。
-     */
+    /** 数据库故障不能吞掉。成功的会话仍然交给投递引擎。 */
     @Test
-    void one_failing_row_does_not_abort_the_rest_of_the_batch() {
+    void one_failing_row_reports_failure_and_preserves_the_rest_of_the_batch() {
         when(allocs.selectByClusterAndNs(anyString(), anyString())).thenReturn(List.of(alloc("t1", "ns")));
         when(mapper.upsert(any()))
                 .thenThrow(new RuntimeException("boom"))
                 .thenReturn(1);
 
-        int n = ingestCount("c1", List.of(
-                alert("firing", "ns", "2026-10-17T10:00:00Z"),
-                alert("firing", "ns", "2026-10-17T10:02:00Z")));
+        var stored = new PlatformAlertEvent();
+        stored.setId(27L);
+        stored.setStatus("firing");
+        when(mapper.selectByEpisode(anyString(), anyString(), any())).thenReturn(stored);
 
-        assertThat(n).isEqualTo(1);
+        var failure = assertThrows(AlertIngestService.IngestFailure.class, () -> svc.ingest("c1", List.of(
+                alert("firing", "ns", "2026-10-17T10:00:00Z"),
+                alert("firing", "ns", "2026-10-17T10:02:00Z"))));
+
+        assertThat(failure).hasRootCauseMessage("boom");
+        assertThat(failure.stored()).containsExactly(stored);
+    }
+
+    @Test
+    void a_failed_episode_read_back_requires_retry() {
+        when(mapper.selectByEpisode(anyString(), anyString(), any())).thenThrow(new RuntimeException("db unavailable"));
+        assertThatThrownBy(() -> svc.ingest("c1", List.of(alert("resolved", null, "2026-10-17T10:00:00Z"))))
+                .isInstanceOf(AlertIngestService.IngestFailure.class)
+                .hasRootCauseMessage("db unavailable");
+    }
+
+    @Test
+    void invalid_items_are_skipped_individually_without_poisoning_retries() {
+        String start = "2026-10-17T10:00:00Z";
+        var noKey = alert("firing", null, start);
+        noKey.setFingerprint(" ");
+        var valid = alert("firing", "valid", start);
+        var stored = svc.ingest("c1", java.util.Arrays.asList(null, noKey, alert("bogus", null, start),
+                alert("firing", "a".repeat(254), start), valid));
+        assertThat(stored).hasSize(1);
+        assertThat(captured().getNamespace()).isEqualTo("valid");
+    }
+
+    @Test
+    void mixed_batch_only_delivers_the_resolved_state_of_the_same_episode() {
+        String start = "2026-10-17T10:00:00Z";
+        var firing = alert("firing", null, start);
+        var resolved = alert("resolved", null, start);
+        resolved.setEndsAt("2026-10-17T10:03:30Z");
+        var result = svc.ingest("c1", List.of(firing, resolved, firing));
+        assertThat(result).extracting(PlatformAlertEvent::getStatus).containsExactly("resolved");
+        assertThat(captured().getStatus()).isEqualTo("resolved");
+    }
+
+    @Test
+    void real_mapper_rejects_late_firing_and_accepts_real_resolution_after_compensation() throws Exception {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        var db = new JdbcTemplate(ds);
+        db.execute("""
+                create table platform_alert_event(id bigint auto_increment primary key, cluster_id varchar,
+                  namespace varchar, alertname varchar, severity varchar, status varchar, fingerprint varchar,
+                  labels varchar, annotations varchar, starts_at timestamp(3), ends_at timestamp(3), received_at timestamp(3),
+                  unique(cluster_id, fingerprint, starts_at))
+                """);
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(ds);
+        factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
+                new ClassPathResource("mapper/k8s/PlatformAlertEventMapper.xml"));
+        var events = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformAlertEventMapper.class);
+        var service = new AlertIngestService(events, allocs);
+        String start = "2026-10-17T10:00:00.123456Z";
+        var first = service.ingest("c1", List.of(alert("firing", "ns", start))).getFirst();
+        var resolved = alert("resolved", "ns", start);
+        resolved.setEndsAt("2026-10-17T11:00:00Z");
+        var completed = service.ingest("c1", List.of(resolved)).getFirst();
+        assertThat(completed.getId()).isEqualTo(first.getId());
+        assertThat(completed.getStatus()).isEqualTo("resolved");
+        // 用固定的旧接收时间确认后到的 firing 无法刷新任何证据字段。
+        db.update("update platform_alert_event set received_at='2026-10-17 11:00:01.000' where id=?", first.getId());
+        var before = events.selectByEpisode("c1", "fp-1", first.getStartsAt());
+        var stale = alert("firing", "wrong-ns", start);
+        stale.getLabels().put("severity", "critical");
+        stale.setAnnotations(Map.of("summary", "stale"));
+        assertThat(service.ingest("c1", List.of(stale))).isEmpty();
+        assertThat(events.selectByEpisode("c1", "fp-1", first.getStartsAt())).isEqualTo(before);
+
+        resolved.setEndsAt("2026-10-17T10:30:00.987654Z");
+        var corrected = service.ingest("c1", List.of(resolved)).getFirst();
+        assertThat(corrected.getEndsAt().toInstant()).isEqualTo(Instant.parse("2026-10-17T10:30:00.987Z"));
+        resolved.setEndsAt(null);
+        assertThat(service.ingest("c1", List.of(resolved)).getFirst().getEndsAt()).isEqualTo(corrected.getEndsAt());
+
+        var newEpisode = alert("firing", "ns", "2026-10-17T11:05:00Z");
+        newEpisode.setEndsAt("2026-10-17T11:15:00Z");
+        var next = service.ingest("c1", List.of(newEpisode)).getFirst();
+        assertThat(next.getId()).isNotEqualTo(first.getId());
+        assertThat(next.getStatus()).isEqualTo("firing");
+        var noEnd = alert("resolved", "ns", newEpisode.getStartsAt());
+        assertThat(service.ingest("c1", List.of(noEnd)).getFirst().getEndsAt()).isNull();
     }
 
     /** 空批次 → 0，不炸。 */
@@ -236,7 +325,7 @@ class AlertIngestServiceTest {
     }
 
     /**
-     * 回查不到（并发删了 / 读失败）→ 行照常算落库，但**没有 id**；
+     * 回查返回空（如并发删除）→ 行照常算落库，但**没有 id**。查询异常另走 503 重试。
      * 投递端看到 null id 会跳过它（投递记录按 event_id 去重，null 没法记）。
      */
     @Test
