@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.coding.data.mapper.k8s.GpuValidationMapper">
+  <sql id="Base_Column_List">
+    id,cluster_id,group_key,attempt,status,created_at,finished_at,representative,job_uid,request_json,group_json,
+        evidence_json,message,cleanup_pending,recovery_message,race_retries
+  </sql>
+
+  <select id="enabledClusters" resultType="java.lang.String">
+    SELECT cluster_id FROM k8s_cluster WHERE enabled=true AND deleted_at IS NULL ORDER BY cluster_id
+  </select>
+
+  <select id="lockCluster" parameterType="java.lang.String" resultType="java.lang.String">
+    SELECT cluster_id
+    FROM k8s_cluster
+    WHERE cluster_id=#{cluster} AND enabled=true AND deleted_at IS NULL
+    FOR UPDATE
+  </select>
+
+  <select id="latest" resultType="com.coding.data.models.k8s.GpuValidationRun">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_gpu_validation_run
+    WHERE cluster_id=#{cluster} AND group_key=#{groupKey}
+    ORDER BY attempt DESC LIMIT 1
+  </select>
+
+  <select id="latestForCluster" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.GpuValidationRun">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_gpu_validation_run r
+    WHERE cluster_id=#{cluster}
+      AND NOT EXISTS (
+        SELECT 1 FROM platform_gpu_validation_run n
+        WHERE n.cluster_id=r.cluster_id AND n.group_key=r.group_key AND n.attempt>r.attempt
+      )
+  </select>
+
+  <select id="work" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.GpuValidationRun">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_gpu_validation_run
+    WHERE cluster_id=#{cluster} AND (status='RUNNING' OR cleanup_pending=true)
+    ORDER BY created_at,id
+  </select>
+
+  <select id="history" resultType="com.coding.data.models.k8s.GpuValidationRun">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_gpu_validation_run
+    WHERE cluster_id=#{cluster} AND group_key=#{key}
+    ORDER BY attempt DESC
+  </select>
+
+  <select id="archivedLog" resultType="java.lang.String">
+    SELECT log_text FROM platform_gpu_validation_run WHERE id=#{id} AND cluster_id=#{cluster}
+  </select>
+
+  <select id="lock" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.GpuValidationRun">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_gpu_validation_run
+    WHERE id=#{id}
+    FOR UPDATE
+  </select>
+
+  <insert id="insert" parameterType="com.coding.data.models.k8s.GpuValidationRun">
+    INSERT INTO platform_gpu_validation_run (id,cluster_id,group_key,attempt,status,created_at,group_json,message,
+        race_retries)
+    VALUES (#{id},#{clusterId},#{groupKey},#{attempt},#{status},#{createdAt},#{groupJson},#{message},#{raceRetries})
+  </insert>
+
+  <update id="save" parameterType="com.coding.data.models.k8s.GpuValidationRun">
+    UPDATE platform_gpu_validation_run
+    SET status=#{status},finished_at=#{finishedAt},representative=#{representative},
+        job_uid=#{jobUid},request_json=#{requestJson},group_json=#{groupJson},evidence_json=#{evidenceJson},
+        message=#{message},
+        cleanup_pending=#{cleanupPending}, recovery_message=#{recoveryMessage}, log_text=COALESCE(#{logText},log_text)
+    WHERE id=#{id}
+  </update>
+</mapper>

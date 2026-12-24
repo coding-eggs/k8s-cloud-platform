@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.coding.data.mapper.auth.NamespaceRequestMapper">
+  <select id="recoveryQueue" resultType="com.coding.data.mapper.auth.NamespaceRequestMapper$RecoveryRow">
+    SELECT a.id, a.tenant_id, t.name AS tenant_name, a.cluster_id, c.cluster_name,
+           a.namespace, a.expires_at, a.lifecycle, a.lifecycle_error, a.lifecycle_attempt_at,
+           EXISTS(SELECT 1 FROM platform_namespace_request q WHERE q.id=a.id) AS requested
+    FROM platform_tenant_namespace a
+    LEFT JOIN platform_tenant t ON t.id=a.tenant_id
+    LEFT JOIN k8s_cluster c ON c.cluster_id=a.cluster_id
+    WHERE a.lifecycle IN ('EXPIRED','STOPPING','STOPPED','DELETING','RESTORING','ALLOCATION_FAILED','ALLOCATING')
+       OR (a.lifecycle='ACTIVE' AND a.expires_at &lt;= UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0)
+    ORDER BY CASE WHEN a.lifecycle='EXPIRED' THEN 0 ELSE 1 END, a.expires_at, a.id
+  </select>
+
+  <select id="clusterChoices" resultType="com.coding.data.mapper.auth.NamespaceRequestMapper$ClusterChoice">
+    SELECT cluster_id, cluster_name
+    FROM k8s_cluster
+    WHERE deleted_at IS NULL AND enabled=1
+    ORDER BY cluster_name, cluster_id
+  </select>
+
+  <select id="soon" parameterType="java.lang.String" resultType="com.coding.data.models.auth.PlatformTenantNamespace">
+    SELECT * FROM platform_tenant_namespace WHERE lifecycle='ACTIVE'
+    AND expires_at BETWEEN UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0 AND UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0+604800000
+    <if test="tenant != null">AND tenant_id=#{tenant}</if>
+    ORDER BY expires_at
+  </select>
+
+  <insert id="deliver">
+    INSERT IGNORE INTO platform_namespace_reminder(allocation_id,expires_at,days_left,recipient)
+    VALUES(#{allocation},#{until},#{days},#{user})
+  </insert>
+
+  <select id="lockEnabledCluster" parameterType="java.lang.String" resultType="java.lang.String">
+    SELECT cluster_id
+    FROM k8s_cluster
+    WHERE cluster_id=#{id} AND enabled=1 AND deleted_at IS NULL
+    FOR UPDATE
+  </select>
+
+  <select id="openInProgress" resultType="java.lang.String">
+    SELECT id
+    FROM platform_namespace_request
+    WHERE cluster_id=#{clusterId} AND namespace=#{namespace} AND kind='OPEN'
+      AND status IN ('PENDING','PROVISIONING','EXEC_FAILED')
+    LIMIT 1
+    FOR UPDATE
+  </select>
+
+  <insert id="insert" parameterType="com.coding.data.models.auth.NamespaceRequest">
+    INSERT INTO platform_namespace_request(id, tenant_id, applicant, kind, allocation_id, namespace, cluster_id,
+      purpose, expires_at, quota_key, baseline, target_value, quota_items_json, gpu_items_json, source_request_id,
+        previous_expires_at)
+    VALUES(#{id}, #{tenantId}, #{applicant}, #{kind}, #{allocationId}, #{namespace}, #{clusterId},
+      #{purpose}, #{expiresAt}, #{quotaKey}, #{baseline}, #{targetValue}, #{quotaItemsJson}, #{gpuItemsJson},
+        #{sourceRequestId}, #{previousExpiresAt})
+  </insert>
+
+  <select id="mine" resultType="com.coding.data.models.auth.NamespaceRequest">
+    SELECT r.*, c.cluster_name
+    FROM platform_namespace_request r
+    LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
+    WHERE r.tenant_id=#{tenantId} AND applicant=#{actor}
+    ORDER BY r.created_at DESC,r.id DESC
+  </select>
+
+  <select id="list" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
+    SELECT r.*, c.cluster_name
+    FROM platform_namespace_request r
+    LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
+    WHERE r.tenant_id=#{tenantId}
+    ORDER BY r.created_at DESC,r.id DESC
+  </select>
+
+  <select id="reviewQueue" parameterType="_boolean" resultType="com.coding.data.models.auth.NamespaceRequest">
+    SELECT r.*, t.name AS tenant_name, c.cluster_name FROM platform_namespace_request r
+    LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
+    LEFT JOIN platform_tenant t ON t.id = r.tenant_id
+    <if test="pendingOnly">WHERE r.status IN ('PENDING','PROVISIONING','EXEC_FAILED')</if>
+    ORDER BY r.created_at DESC, r.id DESC
+  </select>
+
+  <select id="submitted" parameterType="java.lang.String" resultType="java.lang.String">
+    SELECT id FROM platform_namespace_request WHERE id=#{id}
+  </select>
+
+  <select id="findForComparison" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
+    SELECT * FROM platform_namespace_request WHERE id=#{id}
+  </select>
+
+  <select id="lock" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
+    SELECT * FROM platform_namespace_request WHERE id=#{id} FOR UPDATE
+  </select>
+
+  <update id="reviewed" parameterType="com.coding.data.models.auth.NamespaceRequest">
+    UPDATE platform_namespace_request SET status=#{status},reason=#{reason},reviewer=#{reviewer},
+      reviewed_at=#{reviewedAt}, execution_error=#{executionError}, executor=#{executor},
+        execution_attempt=#{executionAttempt}, cluster_id=#{clusterId},allocation_id=#{allocationId},
+        approved_value=#{approvedValue},quota_items_json=#{quotaItemsJson},gpu_items_json=#{gpuItemsJson},
+        gpu_namespace_uid=#{gpuNamespaceUid}
+    WHERE id=#{id}
+  </update>
+</mapper>

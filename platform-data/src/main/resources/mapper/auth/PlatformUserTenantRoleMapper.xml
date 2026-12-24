@@ -44,4 +44,16 @@
         where utr.tenant_id = #{tenantId,jdbcType=VARCHAR}
           and r.code = #{roleCode,jdbcType=VARCHAR}
     </select>
+
+  <select id="activeMember" resultType="_boolean">
+    SELECT EXISTS(SELECT 1 FROM platform_user_tenant m
+    JOIN platform_tenant t ON t.id=m.tenant_id AND t.deleted_at IS NULL AND t.status=1
+    WHERE m.user_id=#{userId} AND m.tenant_id=#{tenantId})
+  </select>
+
+  <select id="enabledTenant" parameterType="java.lang.String" resultType="_boolean">
+    SELECT EXISTS(SELECT 1
+    FROM platform_tenant
+    WHERE id=#{tenantId} AND status=1 AND deleted_at IS NULL)
+  </select>
 </mapper>

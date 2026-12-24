@@ -177,4 +177,15 @@
     </if>
     group by `namespace`, severity
   </select>
+
+  <select id="handling" parameterType="_long" resultType="com.coding.data.mapper.k8s.PlatformAlertEventMapper$HandlingEntry">
+    SELECT actor, kind, note, created_at AS createdAt
+    FROM platform_alert_handling
+    WHERE event_id=#{id}
+    ORDER BY id
+  </select>
+
+  <insert id="addHandling">
+    INSERT INTO platform_alert_handling(event_id,actor,kind,note) VALUES(#{id},#{actor},#{kind},#{note})
+  </insert>
 </mapper>

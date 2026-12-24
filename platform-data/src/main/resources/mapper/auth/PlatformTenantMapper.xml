@@ -154,4 +154,12 @@
       updated_at = #{updatedAt,jdbcType=TIMESTAMP}
     where id = #{id,jdbcType=VARCHAR}
   </update>
+
+  <select id="lockEnabled" parameterType="java.lang.String" resultType="java.lang.String">
+    SELECT id FROM platform_tenant WHERE id=#{id} AND deleted_at IS NULL AND status=1 FOR UPDATE
+  </select>
+
+  <select id="lockExisting" parameterType="java.lang.String" resultType="java.lang.String">
+    SELECT id FROM platform_tenant WHERE id=#{id} AND deleted_at IS NULL FOR UPDATE
+  </select>
 </mapper>

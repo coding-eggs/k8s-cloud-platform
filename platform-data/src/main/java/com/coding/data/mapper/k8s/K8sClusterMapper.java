@@ -31,7 +31,6 @@ public interface K8sClusterMapper {
     List<K8sCluster> listAll();
 
     /** 仅读取管理集群标识，不加载其他集群凭据。 */
-    @org.apache.ibatis.annotations.Select("select cluster_id from k8s_cluster where cluster_role='MANAGEMENT' and deleted_at is null and enabled=1")
     String activeManagementId();
 
     /** 某画像的集群数量（创建/编辑时保证 MANAGEMENT 全局唯一） */
@@ -41,7 +40,6 @@ public interface K8sClusterMapper {
                                      @Param("windowStart") java.util.Date windowStart);
 
     /** 集群生命周期变更的行锁，仅限事务内使用。 */
-    @org.apache.ibatis.annotations.Select("select cluster_id from k8s_cluster where cluster_id=#{id} for update")
     String lockLifecycle(@Param("id") String id);
 
 }

@@ -138,4 +138,10 @@
     </if>
     group by status
   </select>
+
+  <select id="ownershipConflict" parameterType="com.coding.data.models.system.PlatformApplication" resultType="_boolean">
+    SELECT NOT EXISTS (SELECT 1 FROM platform_tenant_namespace n
+      WHERE n.id=#{allocationId} AND n.namespace_uid=#{namespaceUid}
+        AND n.tenant_id=#{tenantId} AND n.cluster_id=#{clusterId} AND n.namespace=#{namespace})
+  </select>
 </mapper>

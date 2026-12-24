@@ -91,11 +91,11 @@ class AppCopyTransactionIntegrationTest {
         db.execute("INSERT INTO platform_tenant_namespace VALUES ('source','tenant','a','test','ACTIVE',NULL,'source-uid')");
         var config = new Configuration();
         config.setMapUnderscoreToCamelCase(true);
-        config.addMapper(PlatformAppCopyMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
-        factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
+        factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformAppCopyMapper.xml"),
+                new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppReleaseMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppServiceMapper.xml"));

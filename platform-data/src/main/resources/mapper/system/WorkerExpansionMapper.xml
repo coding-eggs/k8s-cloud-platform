@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.coding.data.mapper.system.WorkerExpansionMapper">
+  <sql id="WorkerProjection">
+    SELECT e.job_id,e.cluster_id,e.cluster_uid,e.started_at,e.deadline,e.checked_at,e.error,
+           r.name,r.ip,r.ssh_user,r.ssh_port,r.phase,r.node_uid
+    FROM platform_worker_expansion e JOIN platform_worker_registration r ON e.job_id=r.job_id
+  </sql>
+
+  <insert id="addJob" parameterType="com.coding.data.models.system.WorkerRegistration">
+    INSERT INTO platform_worker_expansion(job_id,cluster_id,cluster_uid,baseline_uids,started_at,deadline,checked_at)
+    VALUES(#{jobId},#{clusterId},#{clusterUid},#{baselineUids},#{startedAt},#{deadline},#{startedAt})
+  </insert>
+
+  <insert id="addHost" parameterType="com.coding.data.models.system.WorkerRegistration">
+    INSERT INTO platform_worker_registration(job_id,cluster_uid,name,ip,ssh_user,ssh_port,phase)
+    VALUES(#{jobId},#{clusterUid},#{name},#{ip},#{sshUser},#{sshPort},'WAITING')
+  </insert>
+
+  <select id="history" parameterType="java.lang.String" resultType="com.coding.data.models.system.WorkerRegistration">
+    <include refid="WorkerProjection"/>
+    WHERE e.cluster_id=#{clusterId}
+    ORDER BY e.started_at DESC,r.name
+  </select>
+
+  <select id="workers" parameterType="java.lang.String" resultType="com.coding.data.models.system.WorkerRegistration">
+    <include refid="WorkerProjection"/> WHERE e.job_id=#{jobId} ORDER BY r.name
+  </select>
+
+  <select id="lockJob" parameterType="java.lang.String" resultType="com.coding.data.models.system.WorkerRegistration">
+    SELECT * FROM platform_worker_expansion WHERE job_id=#{jobId} FOR UPDATE
+  </select>
+
+  <select id="due" parameterType="_long" resultType="java.lang.String">
+    SELECT DISTINCT e.job_id
+    FROM platform_worker_expansion e JOIN platform_worker_registration r ON r.job_id=e.job_id
+    WHERE r.phase IN ('WAITING','REGISTERED') AND e.checked_at &lt; #{before} ORDER BY e.job_id
+  </select>
+
+  <update id="updateHost" parameterType="com.coding.data.models.system.WorkerRegistration">
+    UPDATE platform_worker_registration
+    SET phase=#{phase},node_uid=#{nodeUid}
+    WHERE job_id=#{jobId} AND name=#{name}
+  </update>
+
+  <update id="checked" parameterType="com.coding.data.models.system.WorkerRegistration">
+    UPDATE platform_worker_expansion
+    SET error=#{error},checked_at=#{checkedAt},deadline=#{deadline}
+    WHERE job_id=#{jobId}
+  </update>
+</mapper>

@@ -12,13 +12,7 @@ import java.util.List;
 /** 应用台账（表 platform_application）。 */
 @Repository
 public interface PlatformApplicationMapper {
-    @org.apache.ibatis.annotations.Select("""
-        SELECT NOT EXISTS (SELECT 1 FROM platform_tenant_namespace n
-          WHERE n.id=#{allocationId} AND n.namespace_uid=#{namespaceUid}
-            AND n.tenant_id=#{tenantId} AND n.cluster_id=#{clusterId} AND n.namespace=#{namespace})
-        """)
     boolean ownershipConflict(PlatformApplication app);
-
 
     int insert(PlatformApplication record);
 

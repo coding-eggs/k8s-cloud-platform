@@ -185,4 +185,10 @@
       where deleted_at is null and id in
       <foreach collection="ids" item="uid" open="(" separator="," close=")">#{uid,jdbcType=VARCHAR}</foreach>
     </select>
+
+  <update id="upgradeInitialPassword">
+    UPDATE platform_user SET password = #{encoded}
+    WHERE username = #{username} AND BINARY password = #{previous}
+      AND status = 1 AND deleted_at IS NULL
+  </update>
 </mapper>

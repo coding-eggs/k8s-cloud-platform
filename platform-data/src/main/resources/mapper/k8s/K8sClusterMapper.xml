@@ -302,4 +302,12 @@
         and (deleted_at is null or deleted_at >= #{windowStart})
     )
   </select>
+
+  <select id="activeManagementId" resultType="java.lang.String">
+    select cluster_id from k8s_cluster where cluster_role='MANAGEMENT' and deleted_at is null and enabled=1
+  </select>
+
+  <select id="lockLifecycle" parameterType="java.lang.String" resultType="java.lang.String">
+    select cluster_id from k8s_cluster where cluster_id=#{id} for update
+  </select>
 </mapper>

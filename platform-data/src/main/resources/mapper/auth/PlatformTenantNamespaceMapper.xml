@@ -203,4 +203,67 @@
     UPDATE platform_namespace_request SET status='EXEC_CLOSED',execution_error='原命名空间已回收',reason='原命名空间已回收'
       WHERE (allocation_id=#{id} OR id=#{id}) AND tenant_id=#{tenantId} AND status IN ('PENDING','EXEC_FAILED')
   </update>
+
+  <update id="attempted" parameterType="java.lang.String">
+    UPDATE platform_tenant_namespace
+    SET lifecycle_attempt_at=UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0,lifecycle_error=NULL
+    WHERE id=#{id}
+  </update>
+
+  <update id="claimRetry">
+    UPDATE platform_tenant_namespace SET lifecycle='ALLOCATING',lifecycle_error=NULL,
+      lifecycle_attempt_at=#{attemptAt}
+    WHERE id=#{id} AND (lifecycle='ALLOCATION_FAILED' OR
+      (lifecycle='ALLOCATING' AND lifecycle_attempt_at &lt; UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0-600000))
+  </update>
+
+  <update id="finishAllocation">
+    UPDATE platform_tenant_namespace SET lifecycle=#{state}, lifecycle_error=#{error},
+      lifecycle_attempt_at=UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0
+    WHERE id=#{id} AND lifecycle='ALLOCATING' AND lifecycle_attempt_at=#{attemptAt}
+  </update>
+
+  <select id="fromRequest" parameterType="java.lang.String" resultType="_int">
+    SELECT COUNT(*) FROM platform_namespace_request WHERE id=#{id}
+  </select>
+
+  <select id="due" resultType="java.lang.String">
+    SELECT id
+    FROM platform_tenant_namespace
+    WHERE (lifecycle='ACTIVE' AND expires_at &lt;= UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0) OR lifecycle IN ('STOPPING','DELETING','RESTORING')
+  </select>
+
+  <update id="bindUid">
+    UPDATE platform_tenant_namespace
+    SET namespace_uid=#{uid}
+    WHERE id=#{id} AND lifecycle='ALLOCATING' AND lifecycle_attempt_at=#{attemptAt} AND (namespace_uid IS NULL OR namespace_uid=#{uid})
+  </update>
+
+  <update id="retireApplications" parameterType="com.coding.data.models.auth.PlatformTenantNamespace">
+    UPDATE platform_application
+    SET deleted_at=NOW(), updated_at=NOW()
+    WHERE namespace_uid=#{namespaceUid} AND allocation_id=#{id} AND tenant_id=#{tenantId} AND cluster_id=#{clusterId} AND namespace=#{namespace} AND deleted_at IS NULL
+  </update>
+
+  <update id="retireMiddleware" parameterType="com.coding.data.models.auth.PlatformTenantNamespace">
+    UPDATE platform_middleware_instance
+    SET deleted_at=NOW(), updated_at=NOW()
+    WHERE allocation_id=#{id} AND tenant_id=#{tenantId} AND cluster_id=#{clusterId} AND namespace=#{namespace} AND deleted_at IS NULL
+  </update>
+
+  <select id="lock" parameterType="java.lang.String" resultType="com.coding.data.models.auth.PlatformTenantNamespace">
+    SELECT * FROM platform_tenant_namespace WHERE id=#{id} FOR UPDATE
+  </select>
+
+  <update id="transition">
+    UPDATE platform_tenant_namespace
+    SET lifecycle=#{state}, lifecycle_error=#{error}, lifecycle_attempt_at=UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0
+    WHERE id=#{id}
+  </update>
+
+  <update id="renew">
+    UPDATE platform_tenant_namespace
+    SET expires_at=#{until}, lifecycle=#{state}, lifecycle_error=NULL
+    WHERE id=#{id}
+  </update>
 </mapper>

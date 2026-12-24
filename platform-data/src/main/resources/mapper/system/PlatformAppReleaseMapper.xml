@@ -76,4 +76,11 @@
     where id = #{id,jdbcType=BIGINT}
   </update>
 
+
+  <select id="monitorMarkers" resultType="com.coding.data.models.system.PlatformAppRelease">
+    SELECT release_no AS releaseNo, created_at AS createdAt
+    FROM platform_app_release
+    WHERE app_id=#{appId} AND created_at BETWEEN #{start} AND #{end}
+    ORDER BY created_at
+  </select>
 </mapper>

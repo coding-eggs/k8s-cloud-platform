@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.data.mapper.auth.AuthorizationTargetMapper;
 import com.coding.data.mapper.auth.AuthorizationTargetMapper.Target;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
@@ -16,7 +17,10 @@ class AuthorizationTargetMapperTest {
         var db = new JdbcDataSource();
         db.setURL("jdbc:h2:mem:rbacTargets;MODE=MySQL");
         var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
-        config.addMapper(AuthorizationTargetMapper.class);
+        String resource = "mapper/auth/AuthorizationTargetMapper.xml";
+        try (var input = getClass().getClassLoader().getResourceAsStream(resource)) {
+            new XMLMapperBuilder(input, config, resource, config.getSqlFragments()).parse();
+        }
         try (var session = new SqlSessionFactoryBuilder().build(config).openSession();
              var statement = session.getConnection().createStatement()) {
             statement.execute("CREATE TABLE platform_user (id varchar(8), username varchar(10))");

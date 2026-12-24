@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.coding.data.mapper.system.PlatformAppCopyMapper">
+  <sql id="Base_Column_List">
+    target_app_id, source_app_id, source_release_no, request_id, pending_json
+  </sql>
+
+  <select id="selectByTarget" parameterType="java.lang.String" resultType="com.coding.data.models.system.PlatformAppCopy">
+    SELECT <include refid="Base_Column_List"/> FROM platform_app_copy WHERE target_app_id=#{targetAppId}
+  </select>
+
+  <select id="selectByTargetForUpdate" parameterType="java.lang.String" resultType="com.coding.data.models.system.PlatformAppCopy">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_app_copy
+    WHERE target_app_id=#{targetAppId}
+    FOR UPDATE
+  </select>
+
+  <update id="updatePending">
+    UPDATE platform_app_copy SET pending_json=#{pendingJson} WHERE target_app_id=#{targetAppId}
+  </update>
+
+  <select id="selectByRequest" resultType="com.coding.data.models.system.PlatformAppCopy">
+    SELECT <include refid="Base_Column_List"/>
+    FROM platform_app_copy
+    WHERE source_app_id=#{sourceAppId} AND request_id=#{requestId}
+  </select>
+
+  <select id="lockTargetAllocation" resultType="java.lang.String">
+    SELECT n.id FROM platform_tenant_namespace n
+    WHERE n.tenant_id=#{tenantId} AND n.cluster_id=#{clusterId} AND n.namespace=#{namespace}
+      AND n.lifecycle='ACTIVE' AND (n.expires_at IS NULL OR n.expires_at > UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000)
+      AND EXISTS (
+        SELECT 1 FROM platform_tenant t
+        WHERE t.id=n.tenant_id AND t.status=1 AND t.deleted_at IS NULL
+      )
+      AND EXISTS (
+        SELECT 1 FROM k8s_cluster c
+        WHERE c.cluster_id=n.cluster_id AND c.enabled=1 AND c.deleted_at IS NULL
+      )
+    FOR UPDATE
+  </select>
+
+  <insert id="insert" parameterType="com.coding.data.models.system.PlatformAppCopy">
+    INSERT INTO platform_app_copy (<include refid="Base_Column_List"/>)
+    VALUES (#{targetAppId},#{sourceAppId},#{sourceReleaseNo},#{requestId},#{pendingJson})
+  </insert>
+</mapper>

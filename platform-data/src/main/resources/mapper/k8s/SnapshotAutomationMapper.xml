@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.coding.data.mapper.k8s.SnapshotAutomationMapper">
+  <insert id="insertPlan" parameterType="com.coding.data.models.k8s.SnapshotPlan">
+    INSERT INTO platform_snapshot_plan (id,allocation_id,owner_name,pvc_name,pvc_uid,class_name,
+        local_time,zone_id,retain_count,channel,next_at,tenant_id,cluster_id,namespace,platform_scope) VALUES
+        (#{id},#{allocationId},#{ownerName},#{pvcName},#{pvcUid},#{className},
+         #{localTime},#{zoneId},#{retainCount},#{channel},#{nextAt},#{tenantId},#{clusterId},#{namespace},
+        #{platformScope})
+  </insert>
+
+  <select id="plans" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotPlan">
+    SELECT * FROM platform_snapshot_plan WHERE allocation_id=#{allocation} ORDER BY next_at,id
+  </select>
+
+  <select id="due" parameterType="_long" resultType="java.lang.String">
+    SELECT id FROM platform_snapshot_plan WHERE paused=false AND next_at&lt;=#{now} ORDER BY next_at
+  </select>
+
+  <select id="lockPlan" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotPlan">
+    SELECT * FROM platform_snapshot_plan WHERE id=#{id} FOR UPDATE
+  </select>
+
+  <update id="schedule" parameterType="com.coding.data.models.k8s.SnapshotPlan">
+    UPDATE platform_snapshot_plan
+    SET next_at=#{nextAt},paused=#{paused},skip_before=#{skipBefore}
+    WHERE id=#{id}
+  </update>
+
+  <insert id="insertRun" parameterType="com.coding.data.models.k8s.SnapshotRun">
+    INSERT INTO platform_snapshot_run (id,allocation_id,owner_name,kind,state,plan_id,snapshot_name,
+        snapshot_uid,owner_token,storage_class_name,access_mode,size,due_at,started_at,platform_scope) VALUES
+        (#{id},#{allocationId},#{ownerName},#{kind},#{state},#{planId},#{snapshotName},
+         #{snapshotUid},#{ownerToken},#{storageClassName},#{accessMode},#{size},#{dueAt},#{startedAt},#{platformScope})
+  </insert>
+
+  <select id="history" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
+    SELECT *
+    FROM platform_snapshot_run
+    WHERE allocation_id=#{allocation}
+    ORDER BY started_at DESC,id LIMIT 200
+  </select>
+
+  <select id="work" resultType="java.lang.String">
+    SELECT id
+    FROM platform_snapshot_run
+    WHERE state='PENDING' OR cleanup_pending=true
+    ORDER BY started_at
+  </select>
+
+  <select id="lockRun" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
+    SELECT * FROM platform_snapshot_run WHERE id=#{id} FOR UPDATE
+  </select>
+
+  <update id="progress" parameterType="com.coding.data.models.k8s.SnapshotRun">
+    UPDATE platform_snapshot_run SET state=#{state},snapshot_uid=#{snapshotUid},pvc_uid=#{pvcUid},
+        pod_uid=#{podUid},namespace_uid=#{namespaceUid},finished_at=#{finishedAt},message=#{message},
+        cleanup_pending=#{cleanupPending},
+        snapshot_cursor=#{snapshotCursor},pvc_cursor=#{pvcCursor},pod_cursor=#{podCursor},
+        notice_state=#{noticeState} WHERE id=#{id}
+  </update>
+
+  <select id="retained" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
+    SELECT * FROM platform_snapshot_run WHERE plan_id=#{planId} AND kind='SNAPSHOT'
+      AND state='SUCCEEDED' AND retired=false ORDER BY due_at DESC
+  </select>
+
+  <select id="verifying" parameterType="com.coding.data.models.k8s.SnapshotRun" resultType="_int">
+    SELECT count(*) FROM platform_snapshot_run WHERE allocation_id=#{allocationId}
+    AND kind='VERIFY' AND snapshot_uid=#{snapshotUid} AND (state='PENDING' OR cleanup_pending=true)
+  </select>
+
+  <update id="retire" parameterType="java.lang.String">
+    UPDATE platform_snapshot_run SET retired=true WHERE id=#{id}
+  </update>
+
+  <select id="notices" resultType="java.lang.String">
+    SELECT id FROM platform_snapshot_run WHERE notice_state='PENDING'
+  </select>
+
+  <update id="claimNotice" parameterType="java.lang.String">
+    UPDATE platform_snapshot_run SET notice_state='SENDING' WHERE id=#{id} AND notice_state='PENDING'
+  </update>
+
+  <update id="noticeResult">
+    UPDATE platform_snapshot_run SET notice_state=#{state},notice_error=#{error} WHERE id=#{id}
+  </update>
+</mapper>

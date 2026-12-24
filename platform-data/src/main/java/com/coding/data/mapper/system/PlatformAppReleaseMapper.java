@@ -19,7 +19,6 @@ public interface PlatformAppReleaseMapper {
     Integer selectMaxNo(@Param("appId") String appId);
 
     /** 图上仅需要发布号和时间，不读取 manifest 或快照。 */
-    @org.apache.ibatis.annotations.Select("SELECT release_no AS releaseNo, created_at AS createdAt FROM platform_app_release WHERE app_id=#{appId} AND created_at BETWEEN #{start} AND #{end} ORDER BY created_at")
     List<PlatformAppRelease> monitorMarkers(@Param("appId") String appId, @Param("start") java.util.Date start,
                                            @Param("end") java.util.Date end);
 
