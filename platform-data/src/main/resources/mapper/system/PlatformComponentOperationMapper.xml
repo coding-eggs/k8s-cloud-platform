@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.coding.data.mapper.system.PlatformComponentOperationMapper">
+  <sql id="OperationAliasedColumns">
+    o.`id`, o.`cluster_id`, o.`component_code`, o.`action`, o.`profile`, o.`from_version`, o.`to_version`,
+    o.`release_names`, o.`values_snapshot`, o.`status`, o.`message`, o.`log_tail`, o.`operator`,
+    o.`started_at`, o.`finished_at`, o.`running_lock`
+  </sql>
 
   <resultMap id="BaseResultMap" type="com.coding.data.models.system.PlatformComponentOperation">
     <id     column="id"              jdbcType="BIGINT"    property="id" />
@@ -55,7 +60,7 @@
   </select>
 
   <select id="selectLatestPerComponent" resultMap="BaseResultMap">
-    select o.* from platform_component_operation o
+    select <include refid="OperationAliasedColumns" /> from platform_component_operation o
     join (select component_code, max(id) as mid
           from platform_component_operation
           where cluster_id = #{clusterId,jdbcType=VARCHAR}
@@ -64,7 +69,7 @@
   </select>
 
   <select id="selectLatestSuccesses" resultMap="BaseResultMap">
-    select o.* from platform_component_operation o
+    select <include refid="OperationAliasedColumns" /> from platform_component_operation o
     join (select component_code, max(id) as mid
           from platform_component_operation
           where cluster_id = #{clusterId,jdbcType=VARCHAR}
@@ -74,7 +79,7 @@
   </select>
 
   <select id="selectLatestAttempts" resultMap="BaseResultMap">
-    select o.* from platform_component_operation o
+    select <include refid="OperationAliasedColumns" /> from platform_component_operation o
     join (select component_code, max(id) as mid
           from platform_component_operation
           where cluster_id = #{clusterId,jdbcType=VARCHAR} and `action` != 'REUSE'

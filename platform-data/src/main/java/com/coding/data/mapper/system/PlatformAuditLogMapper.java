@@ -17,10 +17,28 @@ import java.util.List;
 @Repository
 public interface PlatformAuditLogMapper {
 
+    /**
+     * 写入一条审计日志。
+     *
+     * @param record 审计日志记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAuditLog record);
 
+    /**
+     * 查询执行关联的最近一条成功提交审计记录，排除取消操作。
+     *
+     * @param executionId 发布执行 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAuditLog latestSubmission(@Param("executionId") String executionId);
 
+    /**
+     * 按查询条件筛选审计日志。
+     *
+     * @param query 筛选条件
+     * @return 符合条件的记录列表
+     */
     List<PlatformAuditLog> query(PlatformAuditLogQuery query);
 
     /** 闭开区间 [from, to)，任一为 null 则该侧不限；返回删除行数 */

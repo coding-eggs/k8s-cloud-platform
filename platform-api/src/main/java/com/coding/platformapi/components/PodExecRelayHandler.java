@@ -91,7 +91,9 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
                         return;
                     }
                     registerUpstream(session.getId(), upstream);
-                    if (!session.isOpen()) closeUpstream(session.getId(), CloseStatus.GOING_AWAY);
+                    if (!session.isOpen()) {
+                        closeUpstream(session.getId(), CloseStatus.GOING_AWAY);
+                    }
                 });
     }
 
@@ -191,7 +193,9 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         var round = new java.util.HashMap<PodExecHandshakeInterceptor.Identity, com.coding.common.components.jwt.AuthorizationView>();
         browsers.forEach((id, session) -> {
             try {
-                if (session.isOpen() && authorization.allowed((Target) session.getAttributes().get("terminalTarget"), round)) return;
+                if (session.isOpen() && authorization.allowed((Target) session.getAttributes().get("terminalTarget"), round)) {
+                    return;
+                }
             } catch (RuntimeException failure) {
                 log.warn("终端权限复查失败 session={}", id);
             }
@@ -211,15 +215,25 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
     /** 认证令牌走请求头，客户端传入的旧 scope 字段不再转发。 */
     static String queryWithoutToken(String rawQuery) {
-        if (rawQuery == null || rawQuery.isEmpty()) return "";
+        if (rawQuery == null || rawQuery.isEmpty()) {
+            return "";
+        }
         StringBuilder sb = new StringBuilder();
         for (String pair : rawQuery.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq <= 0) continue;
+            if (eq <= 0) {
+                continue;
+            }
             String key = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
-            if ("scope".equals(key) || QueryParameterBearerTokenResolver.QUERY_PARAM.equals(key)) continue;
-            if (pair.isEmpty()) continue;
-            if (sb.length() > 0) sb.append('&');
+            if ("scope".equals(key) || QueryParameterBearerTokenResolver.QUERY_PARAM.equals(key)) {
+                continue;
+            }
+            if (pair.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('&');
+            }
             sb.append(pair);
         }
         return sb.toString();

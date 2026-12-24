@@ -1,5 +1,8 @@
 package com.coding.k8sserver.services;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO.Result;
 import com.coding.common.models.k8s.gpu.GpuValidationGroups.Group;
@@ -9,7 +12,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.Executors;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.*;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -81,7 +83,9 @@ class GpuValidationWorkerTest {
 
     @Test void twoWorkersRetestingOneGroupPersistOnlyOneAttempt() throws Exception {
         when(inventory.current("c",client)).thenReturn(List.of(group("g","node-a")));
-        try (var workers = Executors.newFixedThreadPool(2)) {
+        try (var workers = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-GpuValidationWorkerTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var first = workers.submit(() -> worker.retest("c","g"));
             var second = workers.submit(() -> replica().retest("c","g"));
             assertThat(first.get().getId()).isEqualTo(second.get().getId());

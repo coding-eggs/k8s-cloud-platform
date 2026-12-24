@@ -309,8 +309,9 @@ public class NamespaceService {
     }
 
     void assertTenantNamespaceName(String namespace) {
-        if (protectedNamespace(namespace))
+        if (protectedNamespace(namespace)) {
             throw new IllegalArgumentException("受保护的命名空间不可申请或回收");
+        }
     }
 
     void requireEditable(String clusterId, String namespace) {

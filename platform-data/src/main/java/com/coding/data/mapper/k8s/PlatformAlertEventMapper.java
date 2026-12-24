@@ -23,6 +23,15 @@ public interface PlatformAlertEventMapper {
     /** 仅扫描已配置 Prometheus 且有待核对告警的启用集群。 */
     List<RecoveryTarget> recoveryTargets(@Param("cutoff") Date cutoff);
 
+    /**
+     * 按游标分批读取仍在触发的告警。
+     *
+     * @param clusterId 集群 ID
+     * @param cutoff 时间截止点
+     * @param afterId 分页起始 ID
+     * @param limit 每页最多返回的记录数
+     * @return 符合条件的记录列表
+     */
     List<FiringEpisode> firingPage(@Param("clusterId") String clusterId, @Param("cutoff") Date cutoff,
                                    @Param("afterId") long afterId, @Param("limit") int limit);
 
@@ -30,16 +39,49 @@ public interface PlatformAlertEventMapper {
     int resolveIfUnchanged(@Param("target") RecoveryTarget target, @Param("episode") FiringEpisode episode,
                            @Param("confirmedAt") Date confirmedAt);
 
+    /**
+     * 按查询条件筛选告警事件。
+     *
+     * @param query 筛选条件
+     * @return 符合条件的记录列表
+     */
     List<PlatformAlertEvent> query(PlatformAlertEventQuery query);
 
+    /**
+     * 按 ID 删除告警事件。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteById(@Param("id") Long id);
 
+    /**
+     * 查询并锁定归属条件匹配的告警事件。
+     *
+     * @param id 记录 ID
+     * @param tenantId 租户 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAlertEvent lockEvent(@Param("id") long id, @Param("tenantId") String tenantId);
 
     record HandlingEntry(String actor, String kind, String note, Date createdAt) {}
 
+    /**
+     * 查询告警事件的处理记录。
+     *
+     * @param id 记录 ID
+     * @return 符合条件的记录列表
+     */
     List<HandlingEntry> handling(@Param("id") long id);
 
+    /**
+     * 为告警事件追加处理记录。
+     *
+     * @param id 记录 ID
+     * @param actor 操作人
+     * @param kind 类型
+     * @param note 处理说明
+     */
     void addHandling(@Param("id") long id, @Param("actor") String actor, @Param("kind") String kind, @Param("note") String note);
 
     /** 自检回收用：按告警名找最近写入的行（Task 18 的 self-test 用它删掉刚投的那条）。 */

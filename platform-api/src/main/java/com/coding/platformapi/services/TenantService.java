@@ -105,7 +105,9 @@ public class TenantService {
         }
         upd.setUpdatedAt(new Date());
         tenantMapper.updateByPrimaryKeySelective(upd);
-        if (upd.getStatus() != null || upd.getDeletedAt() != null) invalidation.tenant(upd.getId());
+        if (upd.getStatus() != null || upd.getDeletedAt() != null) {
+            invalidation.tenant(upd.getId());
+        }
 
         // 停用/启用租户 → Harbor 凭据开关跟随（停用后流水线选不到）
         if (req.getStatus() != null) {
@@ -136,8 +138,9 @@ public class TenantService {
 
     public void delete(TenantKeyRequest req) {
         PlatformTenant tenant = transaction.execute(tx -> {
-            if (tenantMapper.lockExisting(req.getId()) == null)
+            if (tenantMapper.lockExisting(req.getId()) == null) {
                 throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
+            }
             var current = require(req.getId());
             var spaces = allocationMapper.listByTenant(current.getId());
             if (!spaces.isEmpty()) {

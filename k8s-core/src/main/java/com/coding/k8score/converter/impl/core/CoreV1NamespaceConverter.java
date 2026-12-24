@@ -175,7 +175,9 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
 
     /** 非空→覆写 JSON 数组；显式空列表→删除该键（恢复 Calico 默认分配）；null=未传→保持现状（防 capability 未探测时误清绑定） */
     private static void overlayPools(Map<String, String> annotations, String key, List<String> pools) {
-        if (pools == null) return;
+        if (pools == null) {
+            return;
+        }
         if (!pools.isEmpty()) {
             annotations.put(key, poolListToJson(pools));
         } else {
@@ -187,7 +189,9 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
 
     /** 有值→覆写；空串→删除该键（显式「不使用 / 跟随集群默认」）；null=未传→保持现状 */
     private static void overlayMeshLabel(Map<String, String> labels, String key, String value) {
-        if (value == null) return;
+        if (value == null) {
+            return;
+        }
         if (StringUtils.hasText(value)) {
             labels.put(key, value.trim());
         } else {
@@ -205,19 +209,25 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
 
     /** 绑定池注解 → 列表：JSON 数组（官方格式）；解析失败按逗号分隔兼容旧写法；空/非法 → null */
     private static List<String> parsePoolList(String raw) {
-        if (!StringUtils.hasText(raw)) return null;
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
         String s = raw.trim();
         try {
             List<?> arr = MAPPER.readValue(s, List.class);
             List<String> out = new ArrayList<>();
             for (Object o : arr) {
-                if (o != null && StringUtils.hasText(String.valueOf(o))) out.add(String.valueOf(o).trim());
+                if (o != null && StringUtils.hasText(String.valueOf(o))) {
+                    out.add(String.valueOf(o).trim());
+                }
             }
             return out.isEmpty() ? null : out;
         } catch (Exception notJson) {
             List<String> out = new ArrayList<>();
             for (String p : s.split(",")) {
-                if (StringUtils.hasText(p.trim())) out.add(p.trim());
+                if (StringUtils.hasText(p.trim())) {
+                    out.add(p.trim());
+                }
             }
             return out.isEmpty() ? null : out;
         }

@@ -144,12 +144,16 @@ public class K8sProvisioningService {
     }
 
     public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
-        if (requestId == null || requestId.isBlank()) throw new IllegalArgumentException("申请标识不能为空");
+        if (requestId == null || requestId.isBlank()) {
+            throw new IllegalArgumentException("申请标识不能为空");
+        }
         var namespaces = clientFactory.getAdminClient(clusterId).namespaces();
         String ownerKey = "platform.coding/namespace-request";
         var existing = namespaces.withName(namespace).get();
         if (existing == null) {
-            if (expectedUid != null) throw new IllegalStateException("原命名空间已不存在");
+            if (expectedUid != null) {
+                throw new IllegalStateException("原命名空间已不存在");
+            }
             // Kubernetes 原子创建。并发同名创建返回冲突，不能进入后续授权。
             var created = namespaces.resource(new NamespaceBuilder().withNewMetadata().withName(namespace)
                     .addToLabels(KubernetesClientFactory.MANAGED_BY_LABEL, KubernetesClientFactory.MANAGED_BY_VALUE)
@@ -159,8 +163,9 @@ public class K8sProvisioningService {
         var meta = existing.getMetadata();
         if (meta.getDeletionTimestamp() != null || meta.getUid() == null
                 || (expectedUid != null && !expectedUid.equals(meta.getUid()))
-                || meta.getAnnotations() == null || !requestId.equals(meta.getAnnotations().get(ownerKey)))
+                || meta.getAnnotations() == null || !requestId.equals(meta.getAnnotations().get(ownerKey))) {
             throw new IllegalStateException("命名空间已存在或已被重建，不能通过新开申请分配");
+        }
         return meta.getUid();
     }
 
@@ -172,32 +177,43 @@ public class K8sProvisioningService {
     public com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         var client = clientFactory.getAdminClient(clusterId);
         var live = client.namespaces().withName(namespace).get();
-        if (live == null || live.getMetadata().getDeletionTimestamp() != null)
+        if (live == null || live.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("命名空间不存在或正在删除");
+        }
         var meta = live.getMetadata();
         String uid = meta.getUid();
-        if (uid == null || uid.isBlank()) throw new IllegalStateException("无法核对空间 UID");
+        if (uid == null || uid.isBlank()) {
+            throw new IllegalStateException("无法核对空间 UID");
+        }
         List<String> ownership = new ArrayList<>();
         if (meta.getAnnotations().containsKey("platform.coding/namespace-request")
-                || meta.getLabels().containsKey("platform.ackcp.cloud/allocation-id"))
+                || meta.getLabels().containsKey("platform.ackcp.cloud/allocation-id")) {
             ownership.add("空间带有原申请或原分配标识");
+        }
         for (var binding : client.rbac().roleBindings().inNamespace(namespace).list().getItems()) {
             if (binding.getMetadata().getName().startsWith("tn-") || binding.getSubjects().stream().anyMatch(s ->
                     "ServiceAccount".equals(s.getKind()) && SystemConstant.SYSTEM_NAMESPACE.equals(s.getNamespace())
-                    && s.getName().startsWith("tn-")))
+                    && s.getName().startsWith("tn-"))) {
                 ownership.add("已有租户角色绑定 " + binding.getMetadata().getName());
+            }
         }
         List<String> endpoints = new ArrayList<>();
         for (var svc : client.services().inNamespace(namespace).list().getItems()) {
-            if (svc.getSpec() == null) continue;
-            for (var port : svc.getSpec().getPorts()) {
-                if (port.getNodePort() != null)
-                    endpoints.add(svc.getMetadata().getName() + " · NodePort " + port.getNodePort());
+            if (svc.getSpec() == null) {
+                continue;
             }
-            if ("LoadBalancer".equals(svc.getSpec().getType())) endpoints.add(svc.getMetadata().getName() + " · LoadBalancer");
+            for (var port : svc.getSpec().getPorts()) {
+                if (port.getNodePort() != null) {
+                    endpoints.add(svc.getMetadata().getName() + " · NodePort " + port.getNodePort());
+                }
+            }
+            if ("LoadBalancer".equals(svc.getSpec().getType())) {
+                endpoints.add(svc.getMetadata().getName() + " · LoadBalancer");
+            }
         }
-        for (var ingress : client.network().v1().ingresses().inNamespace(namespace).list().getItems())
+        for (var ingress : client.network().v1().ingresses().inNamespace(namespace).list().getItems()) {
             endpoints.add("Ingress/" + ingress.getMetadata().getName());
+        }
         List<String> volumes = new ArrayList<>();
         for (var claim : client.persistentVolumeClaims().inNamespace(namespace).list().getItems()) {
             var name = claim.getSpec().getVolumeName();
@@ -221,8 +237,9 @@ public class K8sProvisioningService {
                 obj -> workloads.add("Job/" + obj.getMetadata().getName()));
         pods.stream().flatMap(p -> p.getMetadata().getOwnerReferences().stream())
                 .map(owner -> owner.getKind() + "/" + owner.getName()).forEach(workloads::add);
-        if (!uid.equals(namespaceUid(clusterId, namespace)))
+        if (!uid.equals(namespaceUid(clusterId, namespace))) {
             throw new IllegalStateException("命名空间在预览期间已变更，请刷新后重试");
+        }
         return new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview(
                 uid, pods.size(), volumes, List.copyOf(workloads), endpoints, ownership, Map.of());
     }

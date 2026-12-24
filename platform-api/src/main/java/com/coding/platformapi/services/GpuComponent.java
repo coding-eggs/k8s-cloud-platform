@@ -38,8 +38,10 @@ final class GpuComponent {
                             "控制器 " + c.getNamespace() + "/" + c.getName() + " 未就绪，请查看 GPU 预检与部署事件。")));
                 }
             }
-            if (c.getReady() != null) row.setState(Boolean.TRUE.equals(c.getReady())
-                    ? ClusterComponentService.HEALTHY : ClusterComponentService.UNHEALTHY);
+            if (c.getReady() != null) {
+                row.setState(Boolean.TRUE.equals(c.getReady())
+                        ? ClusterComponentService.HEALTHY : ClusterComponentService.UNHEALTHY);
+            }
             if (!GpuOperatorPolicy.CODE.equals(c.getNamespace())) {
                 row.setCoreServices(List.of(new ComponentHealth.Workload(c.getName(), c.getNamespace(),
                         "deployment", row.getReady(), row.getDesired(), row.getHealthIssues() == null
@@ -54,7 +56,9 @@ final class GpuComponent {
                     "deployment", null, null, row.getHealthIssues())));
         }
         row.setDetail(summary(p));
-        if (!"PLATFORM".equals(p.getReleaseOwnership())) row.setInstalledChartVersion(null);
+        if (!"PLATFORM".equals(p.getReleaseOwnership())) {
+            row.setInstalledChartVersion(null);
+        }
     }
 
     static String summary(GpuOperatorPreflightDTO p) {
@@ -73,8 +77,9 @@ final class GpuComponent {
     static Map<String, Object> savedSwitches(Map<String, Object> previous) {
         Map<String, Object> switches = new LinkedHashMap<>();
         for (String group : List.of("driver", "nfd")) {
-            if (previous.get(group) instanceof Map<?, ?> section && section.get("enabled") instanceof Boolean enabled)
+            if (previous.get(group) instanceof Map<?, ?> section && section.get("enabled") instanceof Boolean enabled) {
                 switches.put(group, Map.of("enabled", enabled));
+            }
         }
         return switches;
     }
@@ -82,12 +87,17 @@ final class GpuComponent {
     static Map<String, Object> inputs(GpuOperatorPreflightDTO p, Map<String, Object> user) {
         Map<String, Object> values = new LinkedHashMap<>();
         if (user != null) {
-            for (var key : user.keySet())
-                if (!List.of("driver.enabled","nfd.enabled").contains(key)) reject("DRA 不接受安装选项 " + key);
+            for (var key : user.keySet()) {
+                if (!List.of("driver.enabled","nfd.enabled").contains(key)) {
+                    reject("DRA 不接受安装选项 " + key);
+                }
+            }
             values.putAll(user);
         }
         if ("EXTERNAL".equals(p.getNfdOwnership())) {
-            if (Boolean.TRUE.equals(values.get("nfd.enabled"))) reject("已有外部 NFD，请选择复用现有 NFD");
+            if (Boolean.TRUE.equals(values.get("nfd.enabled"))) {
+                reject("已有外部 NFD，请选择复用现有 NFD");
+            }
             values.put("nfd.enabled", false);
         }
         return values;
@@ -102,6 +112,8 @@ final class GpuComponent {
     }
 
     static void reject(String reason) {
-        if (reason != null) throw new CloudPlatformException(EnumResponseType.ERROR, reason);
+        if (reason != null) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, reason);
+        }
     }
 }

@@ -15,7 +15,9 @@ public class ExecutionAuditFilter extends OncePerRequestFilter {
         try (var ignored = AuditTrail.open(req.getHeader(AuditHeaders.REQUEST), response::setHeader);
              var request = org.slf4j.MDC.putCloseable("requestId",AuditTrail.requestId())) {
             String id = req.getHeader(AuditHeaders.EXECUTION);
-            if (id != null && id.matches("[0-9]{1,18}")) AuditTrail.execution(Long.parseLong(id));
+            if (id != null && id.matches("[0-9]{1,18}")) {
+                AuditTrail.execution(Long.parseLong(id));
+            }
             chain.doFilter(req,response);
         }
     }

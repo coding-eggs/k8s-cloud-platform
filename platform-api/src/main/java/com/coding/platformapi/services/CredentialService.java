@@ -290,7 +290,9 @@ public class CredentialService {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
                     "只能测试自己租户的连接");
         }
-        if ("HARBOR".equals(c.getSource())) harborInstalls.requireEndpoint(c.getEndpoint());
+        if ("HARBOR".equals(c.getSource())) {
+            harborInstalls.requireEndpoint(c.getEndpoint());
+        }
         CredentialSecret s = resolveSecret(req.getId());
 
         ProbeResult result;
@@ -648,7 +650,9 @@ public class CredentialService {
     /** 同一地址的机器人复用本次查询的探测结果。手工凭据不受托管 Harbor 状态影响。 */
     private HarborInstallLocator.Gate pipelineRegistryGate(
             PlatformCredential credential, Map<String, HarborInstallLocator.Gate> gates) {
-        if (!"HARBOR".equals(credential.getSource())) return HarborInstallLocator.Gate.CLEAR;
+        if (!"HARBOR".equals(credential.getSource())) {
+            return HarborInstallLocator.Gate.CLEAR;
+        }
         String endpoint = credential.getEndpoint();
         String key = HarborInstallLocator.canonicalHost(endpoint).toLowerCase(Locale.ROOT);
         return gates.computeIfAbsent(key, ignored -> {
@@ -699,7 +703,9 @@ public class CredentialService {
                                                                                        String hatTenantId) {
         assertUsableByPipelines(id, expectedType, hatTenantId);
         PlatformCredential c = mapper.selectById(id);
-        if ("HARBOR".equals(c.getSource())) harborInstalls.requireEndpoint(c.getEndpoint());
+        if ("HARBOR".equals(c.getSource())) {
+            harborInstalls.requireEndpoint(c.getEndpoint());
+        }
         CredentialSecret secret = resolveSecret(id);
         return new com.coding.common.models.pipeline.PipelineConnectionRef(
                 c.getId(), c.getEndpoint(), secret.getUsername(), secret.getSecret(),

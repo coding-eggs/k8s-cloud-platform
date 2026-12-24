@@ -31,7 +31,9 @@ final class WebhookBackends {
         String group = version != null && version.contains("/") ? version.substring(0, version.indexOf('/')) : null;
         // Tekton 下发的资源可能只有 operand 标签，没有 controller 引用。保留管理方线索，不据此认定仍在运行。
         String manager = labels.get("app.kubernetes.io/managed-by");
-        if (manager == null && labels.containsKey("operator.tekton.dev/operand-name")) manager = "Tekton Operator";
+        if (manager == null && labels.containsKey("operator.tekton.dev/operand-name")) {
+            manager = "Tekton Operator";
+        }
         return new ExtensionSourceDTO(annotations.get("meta.helm.sh/release-name"),
                 annotations.get("meta.helm.sh/release-namespace"), manager,
                 labels.getOrDefault("app.kubernetes.io/part-of", labels.get("app.kubernetes.io/name")),
@@ -56,12 +58,16 @@ final class WebhookBackends {
         try {
             for (var svc : client.services().inNamespace(namespace).list().getItems()) {
                 String name = svc.getMetadata().getName();
-                if (names.contains(name)) services.put(name, svc);
+                if (names.contains(name)) {
+                    services.put(name, svc);
+                }
             }
         } catch (KubernetesClientException e) {
             return new Backends(null, null);
         }
-        if (services.isEmpty()) return new Backends(services, Map.of());
+        if (services.isEmpty()) {
+            return new Backends(services, Map.of());
+        }
         try {
             var slices = client.discovery().v1().endpointSlices().inNamespace(namespace)
                     .withLabelIn(SERVICE_LABEL, services.keySet().toArray(String[]::new)).list().getItems();
@@ -74,23 +80,37 @@ final class WebhookBackends {
 
     record Backends(Map<String, Service> services, Map<String, List<EndpointSlice>> slices) {
         String status(String name, int port) {
-            if (services == null) return "UNKNOWN";
+            if (services == null) {
+                return "UNKNOWN";
+            }
             var service = services.get(name);
-            if (service == null) return "MISSING_SERVICE";
+            if (service == null) {
+                return "MISSING_SERVICE";
+            }
             var spec = service.getSpec();
-            if ("ExternalName".equals(spec.getType())) return "EXTERNAL_NAME";
+            if ("ExternalName".equals(spec.getType())) {
+                return "EXTERNAL_NAME";
+            }
             var match = spec.getPorts().stream().filter(p -> Objects.equals(port, p.getPort())
                     && "TCP".equals(Objects.requireNonNullElse(p.getProtocol(), "TCP"))).findFirst();
-            if (match.isEmpty()) return "MISSING_PORT";
-            if (slices == null) return "UNKNOWN";
+            if (match.isEmpty()) {
+                return "MISSING_PORT";
+            }
+            if (slices == null) {
+                return "UNKNOWN";
+            }
             String portName = Objects.toString(match.get().getName(), "");
             for (var slice : slices.getOrDefault(name, List.of())) {
                 if (slice.getPorts().stream().noneMatch(p -> portName.equals(Objects.toString(p.getName(), ""))
-                        && p.getPort() != null && "TCP".equals(Objects.requireNonNullElse(p.getProtocol(), "TCP")))) continue;
+                        && p.getPort() != null && "TCP".equals(Objects.requireNonNullElse(p.getProtocol(), "TCP")))) {
+                    continue;
+                }
                 for (var endpoint : slice.getEndpoints()) {
                     var conditions = endpoint.getConditions();
                     if (!endpoint.getAddresses().isEmpty() && (conditions == null
-                            || !Boolean.FALSE.equals(conditions.getReady()))) return "READY_ENDPOINT";
+                            || !Boolean.FALSE.equals(conditions.getReady()))) {
+                        return "READY_ENDPOINT";
+                    }
                 }
             }
             return "NO_ENDPOINT";
@@ -99,7 +119,9 @@ final class WebhookBackends {
 
     // 任何 URL 都只展示协议、主机和端口。
     static String origin(String url) {
-        if (url == null) return "—";
+        if (url == null) {
+            return "—";
+        }
         try {
             var uri = URI.create(url);
             if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null) {

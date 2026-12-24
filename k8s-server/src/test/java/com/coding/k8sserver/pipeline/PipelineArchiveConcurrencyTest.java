@@ -25,8 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -45,7 +46,9 @@ class PipelineArchiveConcurrencyTest {
         String user = mysqlUrl == null ? "sa" : System.getenv("PIPELINE_ARCHIVE_TEST_MYSQL_USER");
         String password = mysqlUrl == null ? "" : System.getenv("PIPELINE_ARCHIVE_TEST_MYSQL_PASSWORD");
         try (var first = replica(url, user, password); var peer = replica(url, user, password);
-             var workers = Executors.newFixedThreadPool(3)) {
+             var workers = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
+                     new ArrayBlockingQueue<>(3), Thread.ofPlatform().name("test-PipelineArchiveConcurrencyTest-", 0).factory(),
+                     new ThreadPoolExecutor.AbortPolicy())) {
             var db = new JdbcTemplate(first.getBean(DataSource.class));
             db.execute("""
                     CREATE TABLE platform_pipeline_run (

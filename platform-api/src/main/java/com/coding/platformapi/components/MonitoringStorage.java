@@ -37,7 +37,9 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
 
     static void addFields(Map<String, Object> fields, String release) {
         for (var v : VOLUMES) {
-            if (!v.release.equals(release)) continue;
+            if (!v.release.equals(release)) {
+                continue;
+            }
             fields.put(v.storageClassKey(), "");
             fields.put(v.sizeKey(), v.size);
             fields.put(v.nodeKey(), "");
@@ -69,7 +71,9 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
     private static Object saved(Map<String, Object> values, String key) {
         Object current = values;
         for (String part : key.split("\\.")) {
-            if (!(current instanceof Map<?, ?> map)) return null;
+            if (!(current instanceof Map<?, ?> map)) {
+                return null;
+            }
             current = map.get(part);
         }
         return displayValue(key, current);
@@ -77,20 +81,28 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
 
     /** 仅操作本次反序列化的失败快照。清空节点不能误删 Chart 其他 selector。 */
     public static void clearRetrySelections(Map<String, Map<String, Object>> retry, Map<String, Object> edits) {
-        if (edits == null) return;
+        if (edits == null) {
+            return;
+        }
         for (var v : VOLUMES) {
             for (String key : List.of(v.nodeKey(), v.storageClassKey())) {
-                if (!"".equals(edits.get(key))) continue;
+                if (!"".equals(edits.get(key))) {
+                    continue;
+                }
                 Object cursor = retry.get(v.release);
                 String[] parts = key.split("\\.");
                 for (int i = 0; i < parts.length - 1 && cursor instanceof Map<?, ?> map; i++) {
                     cursor = map.get(parts[i]);
                 }
-                if (!(cursor instanceof Map<?, ?> parent)) continue;
+                if (!(cursor instanceof Map<?, ?> parent)) {
+                    continue;
+                }
                 String field = parts[parts.length - 1];
                 if (isNode(key) && parent.get(field) instanceof Map<?, ?> selector) {
                     selector.remove(HOSTNAME);
-                    if (!selector.isEmpty()) continue;
+                    if (!selector.isEmpty()) {
+                        continue;
+                    }
                 }
                 parent.remove(field);
             }
@@ -99,13 +111,17 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
 
     public static void check(List<ReleaseSpec> releases, Map<String, Object> edits,
                              Map<String, Map<String, Object>> previous, String clusterId, K8sClient k8s) {
-        if (edits == null || edits.isEmpty()) return;
+        if (edits == null || edits.isEmpty()) {
+            return;
+        }
         List<NodeDTO> nodes = null;
         List<StorageClassDTO> classes = null;
         for (var spec : releases) {
             for (String key : spec.editableValues().keySet()) {
                 var v = forField(key);
-                if (v == null || !edits.containsKey(key)) continue;
+                if (v == null || !edits.containsKey(key)) {
+                    continue;
+                }
                 if (!(edits.get(key) instanceof String value) || !value.equals(value.trim())) {
                     throw error(v.label(key) + "格式错误");
                 }
@@ -118,7 +134,9 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
                     continue;
                 }
                 if (key.equals(v.sizeKey())) {
-                    if (!CAPACITY.matcher(value).matches()) throw error(v.label(key) + "请填写带单位的正数，如 10Gi");
+                    if (!CAPACITY.matcher(value).matches()) {
+                        throw error(v.label(key) + "请填写带单位的正数，如 10Gi");
+                    }
                 } else if (!value.isEmpty() && key.equals(v.storageClassKey())) {
                     if (classes == null) {
                         var q = new StorageClassDTO();

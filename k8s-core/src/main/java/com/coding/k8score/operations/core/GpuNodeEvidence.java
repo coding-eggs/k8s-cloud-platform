@@ -37,11 +37,17 @@ final class GpuNodeEvidence {
         for (var node : nodes) {
             var gpu = node.getGpu();
             String discovery = gpu == null ? "ABSENT" : gpu.getDiscovery();
-            if ("DISCOVERED".equals(discovery) || "REPORTED".equals(discovery)) discovered++;
+            if ("DISCOVERED".equals(discovery) || "REPORTED".equals(discovery)) {
+                discovered++;
+            }
             if (gpu != null && gpu.getResources().values().stream().anyMatch(resource ->
-                    positive(resource.getCapacity()) || positive(resource.getAllocatable()))) reported++;
+                    positive(resource.getCapacity()) || positive(resource.getAllocatable()))) {
+                reported++;
+            }
             String availability = availability(node);
-            if ("AVAILABLE".equals(availability)) available++;
+            if ("AVAILABLE".equals(availability)) {
+                available++;
+            }
             var operands = stats.get(node.getName()).getGpuOperands();
             if (gpu != null && operands != null) {
                 observe(gpu.getDriver(), operands.get("driver"));
@@ -64,10 +70,18 @@ final class GpuNodeEvidence {
         if ((node.getTaints() != null && node.getTaints().stream().anyMatch(t ->
                 "node.kubernetes.io/unreachable".equals(t.getKey())))
                 || ("Unknown".equals(node.getStatus()) && node.getConditions() != null && node.getConditions().stream()
-                .anyMatch(c -> "Ready".equals(c.getType()) && "NodeStatusUnknown".equals(c.getReason())))) return "OFFLINE";
-        if (!"True".equals(node.getStatus())) return "False".equals(node.getStatus()) ? "NOT_READY" : "UNKNOWN";
-        if (Boolean.TRUE.equals(node.getUnschedulable())) return "CORDONED";
-        if (node.getGpu() == null || node.getGpu().getResources().isEmpty()) return "NO_REPORT";
+                .anyMatch(c -> "Ready".equals(c.getType()) && "NodeStatusUnknown".equals(c.getReason())))) {
+            return "OFFLINE";
+        }
+        if (!"True".equals(node.getStatus())) {
+            return "False".equals(node.getStatus()) ? "NOT_READY" : "UNKNOWN";
+        }
+        if (Boolean.TRUE.equals(node.getUnschedulable())) {
+            return "CORDONED";
+        }
+        if (node.getGpu() == null || node.getGpu().getResources().isEmpty()) {
+            return "NO_REPORT";
+        }
         return node.getGpu().getResources().values().stream().anyMatch(r -> positive(r.getAllocatable()))
                 ? "AVAILABLE" : "NO_CAPACITY";
     }
@@ -82,30 +96,42 @@ final class GpuNodeEvidence {
         for (var set : sets) {
             var md = set.getMetadata();
             if (md.getUid() != null && set.getSpec() != null
-                    && isDraDriver(containers(set.getSpec().getTemplate()))) known.add(key(md) + "/" + md.getUid());
+                    && isDraDriver(containers(set.getSpec().getTemplate()))) {
+                known.add(key(md) + "/" + md.getUid());
+            }
         }
         Map<String, Plugin> result = new HashMap<>();
         for (var pod : pods) {
             var md = pod.getMetadata();
             if (pod.getSpec() == null || pod.getSpec().getNodeName() == null || pod.getStatus() == null
-                    || md.getDeletionTimestamp() != null || !"Running".equals(pod.getStatus().getPhase())) continue;
+                    || md.getDeletionTimestamp() != null || !"Running".equals(pod.getStatus().getPhase())) {
+                continue;
+            }
             boolean owned = md.getOwnerReferences().stream().anyMatch(ref -> Boolean.TRUE.equals(ref.getController())
                     && "DaemonSet".equals(ref.getKind()) && known.contains(md.getNamespace() + "/" + ref.getName() + "/" + ref.getUid()));
-            if (!owned) continue;
+            if (!owned) {
+                continue;
+            }
             for (var status : pod.getStatus().getContainerStatuses()) {
-                if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) continue;
+                if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) {
+                    continue;
+                }
                 var tag = PLUGIN_TAG.matcher(status.getImage());
                 if (!tag.find()) {
                     // containerd can report only repo@digest for a tag@digest reference.
                     int at = status.getImage().lastIndexOf("@sha256:");
-                    if (at < 0) continue;
+                    if (at < 0) {
+                        continue;
+                    }
                     String digest = status.getImage().substring(at);
                     var pinned = pod.getSpec().getContainers().stream()
                             .filter(c -> status.getName() != null && status.getName().equals(c.getName()))
                             .map(Container::getImage).filter(image -> image != null && image.endsWith(digest))
                             .findFirst().orElse("");
                     tag = PLUGIN_TAG.matcher(pinned);
-                    if (!tag.find()) continue;
+                    if (!tag.find()) {
+                        continue;
+                    }
                 }
                 var observed = new Plugin(tag.group(1), status.getImageID());
                 result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
@@ -119,7 +145,9 @@ final class GpuNodeEvidence {
     }
 
     private static void observe(NodeGpuDTO.Owner owner, String evidence) {
-        if (evidence == null) return;
+        if (evidence == null) {
+            return;
+        }
         if ("EXTERNAL".equals(owner.getObserved())) {
             owner.setObserved("CONFLICT");
             owner.setEvidence(owner.getEvidence() + "；同时观测到 " + evidence);

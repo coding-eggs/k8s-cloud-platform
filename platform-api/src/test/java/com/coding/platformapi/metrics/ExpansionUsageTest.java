@@ -10,7 +10,9 @@ class ExpansionUsageTest {
         var row = new PromResult<ExpansionUsage.Labels>();
         row.setMetric(new ExpansionUsage.Labels(metric, pod, null, null, kind, name));
         var samples = new java.util.ArrayList<List<String>>();
-        for (int i = 0; i < points.length; i += 2) samples.add(List.of(points[i], points[i + 1]));
+        for (int i = 0; i < points.length; i += 2) {
+            samples.add(List.of(points[i], points[i + 1]));
+        }
         row.setValues(samples);
         return row;
     }

@@ -269,9 +269,10 @@ public class AuthorizationServerConfig {
             String username = securityUser.getUsername();
             PlatformUser platformUser = userMapper.selectByUsername(username);
 
-            if (platformUser == null || !Byte.valueOf((byte) 1).equals(platformUser.getStatus()))
+            if (platformUser == null || !Byte.valueOf((byte) 1).equals(platformUser.getStatus())) {
                 throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_GRANT,
                         "账号已停用或不存在", null));
+            }
             if (kind == TokenClaimsPolicy.Kind.EXTERNAL_USER) {
                 //外部客户端只拿显示名，平台角色 / 租户 / 权限一概不给
                 context.getClaims().claim("name",
@@ -352,8 +353,9 @@ public class AuthorizationServerConfig {
             JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder();
             for (Map.Entry<String, Object> e : claims.getClaims().entrySet()) {
                 //不对透传customSetting 放入claim
-                if (!CUSTOM_SETTING_KEY.equals(e.getKey()))
+                if (!CUSTOM_SETTING_KEY.equals(e.getKey())) {
                     builder.claim(e.getKey(), e.getValue());
+                }
             }
             builder.issueTime(Date.from(claims.getIssuedAt()));
             builder.notBeforeTime(Date.from(claims.getIssuedAt()));

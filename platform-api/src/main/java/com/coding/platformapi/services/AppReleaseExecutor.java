@@ -262,8 +262,9 @@ public class AppReleaseExecutor {
             if (next != null) {
                 execution.setStage(next);
             }
-            if (!SUCCESS.equals(execution.getStatus()) && save(execution) && "APPLY".equals(stage))
+            if (!SUCCESS.equals(execution.getStatus()) && save(execution) && "APPLY".equals(stage)) {
                 audit.record(execution, AuditAction.APPLICATION_APPLY);
+            }
         } catch (RuntimeException e) {
             if (accessDenied(e)) {
                 interrupt(execution, e.getMessage());
@@ -316,11 +317,14 @@ public class AppReleaseExecutor {
             throw new CloudPlatformException(EnumResponseType.ERROR, error);
         }
         if (request.getRetainedNodes() != null && !request.getRetainedNodes().isEmpty()) {
-            if (rendered.getObjects() == null) throw reject("执行端未返回保留服务清单");
+            if (rendered.getObjects() == null) {
+                throw reject("执行端未返回保留服务清单");
+            }
             var preserved = rendered.getObjects().stream().map(AppObjectRefDTO::getRetainedNode)
                     .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
-            if (!preserved.equals(request.getRetainedNodes()))
+            if (!preserved.equals(request.getRetainedNodes())) {
                 throw reject("执行端未返回完整的保留服务清单，请核对 k8s-server 版本");
+            }
         }
         if (releases.updateRendered(release.getId(), rendered.getManifest(),
                 JSON.writeValueAsString(rendered.getObjects())) == 0) {
@@ -395,7 +399,9 @@ public class AppReleaseExecutor {
     /** 这次快照里被环境变量 / 配置文件引用到的依赖 key（跨 ns 凭据副本的「必须有」集合）。 */
     private void applyAndRecord(PlatformAppExecution execution, AppApplyRequestDTO request) {
         var applied = client.apply(request);
-        if (applied == null) throw reject("执行端未返回资源身份，请核实 k8s-server 版本");
+        if (applied == null) {
+            throw reject("执行端未返回资源身份，请核实 k8s-server 版本");
+        }
         for (var ref : applied) {
             if (resources.bindUid(execution.getAppId(), execution.getReleaseNo(), ref.getKind(),
                     ref.getNamespace(), ref.getName(), ref.getObjectUid()) != 1) {
@@ -445,7 +451,9 @@ public class AppReleaseExecutor {
         List<AppObjectRefDTO> objects = requireObjects(requireRelease(execution)).stream()
                 .filter(o -> o.getRetainedNode() == null && !ROUTE_KINDS.contains(o.getKind()))
                 .toList();
-        if (objects.isEmpty()) return "ROUTE";
+        if (objects.isEmpty()) {
+            return "ROUTE";
+        }
         AppStatusResultDTO status = null;
         try {
             status = statusOf(app, objects);

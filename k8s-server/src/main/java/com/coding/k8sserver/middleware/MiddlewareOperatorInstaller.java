@@ -288,13 +288,17 @@ public class MiddlewareOperatorInstaller {
 
         static WorkloadStatus of(Deployment d) {
             if (d == null || d.getSpec() == null || d.getStatus() == null ||
-                    (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) return UNKNOWN;
+                    (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) {
+                return UNKNOWN;
+            }
             return new WorkloadStatus(d.getStatus().getReadyReplicas(), d.getSpec().getReplicas(), false);
         }
 
         static WorkloadStatus of(StatefulSet s) {
             if (s == null || s.getSpec() == null || s.getStatus() == null ||
-                    (s.getMetadata() != null && s.getMetadata().getDeletionTimestamp() != null)) return UNKNOWN;
+                    (s.getMetadata() != null && s.getMetadata().getDeletionTimestamp() != null)) {
+                return UNKNOWN;
+            }
             return new WorkloadStatus(s.getStatus().getReadyReplicas(), s.getSpec().getReplicas(), true);
         }
 

@@ -28,7 +28,9 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
 
     /** 保留完整快照用于回滚和计算删除差集，只有本次要写入的服务参与渲染和发布校验。 */
     public Map<String, Map<String, Object>> publishing() {
-        if (retained.isEmpty()) return services;
+        if (retained.isEmpty()) {
+            return services;
+        }
         var publishing = new LinkedHashMap<>(services);
         publishing.keySet().removeAll(retained);
         return publishing;
@@ -37,7 +39,9 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
     public Set<String> retainedNodes() {
         var nodes = new java.util.LinkedHashSet<>(retained);
         for (String key : retained) {
-            if (AppCanary.of(services.get(key)) != null) nodes.add(AppCanary.nodeKey(key));
+            if (AppCanary.of(services.get(key)) != null) {
+                nodes.add(AppCanary.nodeKey(key));
+            }
         }
         return nodes;
     }
@@ -97,7 +101,9 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         var retained = new java.util.LinkedHashSet<String>();
         if (root.path("retained").isArray()) {
             for (var key : root.path("retained")) {
-                if (services.containsKey(key.asString())) retained.add(key.asString());
+                if (services.containsKey(key.asString())) {
+                    retained.add(key.asString());
+                }
             }
         }
         return new AppSnapshot(services, deps, app, Set.copyOf(retained));
@@ -106,7 +112,9 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
     public String toJson() {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("services", new TreeMap<>(services));
-        if (!retained.isEmpty()) root.put("retained", new java.util.TreeSet<>(retained));
+        if (!retained.isEmpty()) {
+            root.put("retained", new java.util.TreeSet<>(retained));
+        }
         List<Map<String, Object>> deps = new ArrayList<>();
         for (PlatformAppDependency dep : dependencies) {
             Map<String, Object> m = new LinkedHashMap<>();

@@ -34,7 +34,9 @@ public final class GpuRuntimeInventory {
 
     static void collect(GpuOperatorPreflightDTO result, KubernetesClient client, String clusterId, List<NodeDTO> listed) {
         var serverVersion = read(result, "get /version", client::getKubernetesVersion);
-        if (serverVersion != null) result.setKubernetesVersion(serverVersion.getGitVersion());
+        if (serverVersion != null) {
+            result.setKubernetesVersion(serverVersion.getGitVersion());
+        }
         var deployments = read(result, "list deployments.apps（所有命名空间）",
                 () -> client.apps().deployments().inAnyNamespace().list().getItems());
         var daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
@@ -44,12 +46,15 @@ public final class GpuRuntimeInventory {
                 () -> client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list().getItems());
         result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
         collectWorkloads(result, deployments, daemonSets, pods);
-        if (listed != null) GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
+        if (listed != null) {
+            GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
+        }
         if (listed != null && pods != null) {
             var allocated = GpuScheduling.allocated(pods);
             for (var node : listed) {
-                if (node.getGpu() != null)
+                if (node.getGpu() != null) {
                     node.getGpu().accountRequests(allocated.getOrDefault(node.getName(), Map.of()));
+                }
             }
         }
     }
@@ -64,8 +69,12 @@ public final class GpuRuntimeInventory {
     }
 
     private static String releaseOwnership(String cluster, List<Secret> revisions) {
-        if (revisions == null) return "UNKNOWN";
-        if (revisions.isEmpty()) return "ABSENT";
+        if (revisions == null) {
+            return "UNKNOWN";
+        }
+        if (revisions.isEmpty()) {
+            return "ABSENT";
+        }
         int latest = 0;
         Map<String, String> latestLabels = Map.of();
         for (var secret : revisions) {
@@ -74,7 +83,9 @@ public final class GpuRuntimeInventory {
             String revision = labels.get("version");
             if (!"helm.sh/release.v1".equals(secret.getType()) || revision == null
                     || !revision.matches("[1-9][0-9]{0,8}") || !NS.equals(md.getNamespace())
-                    || !("sh.helm.release.v1." + RELEASE + ".v" + revision).equals(md.getName())) return "EXTERNAL";
+                    || !("sh.helm.release.v1." + RELEASE + ".v" + revision).equals(md.getName())) {
+                return "EXTERNAL";
+            }
             int version = Integer.parseInt(revision);
             if (version > latest) {
                 latest = version;
@@ -90,15 +101,23 @@ public final class GpuRuntimeInventory {
         var annotations = md.getAnnotations();
         if (!NS.equals(md.getNamespace()) || !"Helm".equals(md.getLabels().get("app.kubernetes.io/managed-by"))
                 || !RELEASE.equals(annotations.get("meta.helm.sh/release-name"))
-                || !NS.equals(annotations.get("meta.helm.sh/release-namespace"))) return "EXTERNAL";
+                || !NS.equals(annotations.get("meta.helm.sh/release-namespace"))) {
+            return "EXTERNAL";
+        }
         return "ABSENT".equals(release) ? "EXTERNAL" : release;
     }
 
     /** An observed external object always wins; incomplete reads can never establish absence or ownership. */
     private static String ownership(String a, String b) {
-        if ("EXTERNAL".equals(a) || "EXTERNAL".equals(b)) return "EXTERNAL";
-        if ("UNKNOWN".equals(a) || "UNKNOWN".equals(b)) return "UNKNOWN";
-        if ("PLATFORM".equals(a) || "PLATFORM".equals(b)) return "PLATFORM";
+        if ("EXTERNAL".equals(a) || "EXTERNAL".equals(b)) {
+            return "EXTERNAL";
+        }
+        if ("UNKNOWN".equals(a) || "UNKNOWN".equals(b)) {
+            return "UNKNOWN";
+        }
+        if ("PLATFORM".equals(a) || "PLATFORM".equals(b)) {
+            return "PLATFORM";
+        }
         return "ABSENT";
     }
 
@@ -116,17 +135,23 @@ public final class GpuRuntimeInventory {
                     || NS.equals(md.getLabels().get("app.kubernetes.io/name")) && NS.equals(md.getName())) {
                 String owner = workloadOwnership(md, release);
                 // A same-name controller without the chart's operator image is a collision.
-                if (controller.isEmpty()) owner = "EXTERNAL";
+                if (controller.isEmpty()) {
+                    owner = "EXTERNAL";
+                }
                 result.getControllers().add(controller(deployment, controller.map(Container::getImage).orElse(null), owner));
                 operator = ownership(operator, owner);
             }
             if (isNfd(containers, md)) {
                 result.getNfdWorkloads().add("Deployment " + key(md));
                 String owner = workloadOwnership(md, release);
-                if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
+                if ("PLATFORM".equals(owner)) {
+                    result.setBundledNfdPresent(true);
+                }
                 nfd = ownership(nfd, owner);
             }
-            if (isDraDriver(containers) && !managedDra(md,release)) result.getStandalonePlugins().add("Deployment " + key(md));
+            if (isDraDriver(containers) && !managedDra(md,release)) {
+                result.getStandalonePlugins().add("Deployment " + key(md));
+            }
         }
         result.setOperatorOwnership(operator);
         Set<String> knownPluginControllers = new HashSet<>();
@@ -136,22 +161,32 @@ public final class GpuRuntimeInventory {
             if (isNfd(containers, md)) {
                 result.getNfdWorkloads().add("DaemonSet " + key(md));
                 String owner = workloadOwnership(md, release);
-                if ("PLATFORM".equals(owner)) result.setBundledNfdPresent(true);
+                if ("PLATFORM".equals(owner)) {
+                    result.setBundledNfdPresent(true);
+                }
                 nfd = ownership(nfd, owner);
             }
-            if (containers.stream().anyMatch(c -> imageIs(c,"k8s-device-plugin") || imageIs(c,"k8s-device-plugin-ubi9")))
+            if (containers.stream().anyMatch(c -> imageIs(c,"k8s-device-plugin") || imageIs(c,"k8s-device-plugin-ubi9"))) {
                 result.setAllocationConflict(true);
+            }
             if (isDraDriver(containers)) {
-                if (md.getUid() != null) knownPluginControllers.add(key(md) + "/" + md.getUid());
-                if (!managedDra(md, release) && !managedWslDra(md, release))
+                if (md.getUid() != null) {
+                    knownPluginControllers.add(key(md) + "/" + md.getUid());
+                }
+                if (!managedDra(md, release) && !managedWslDra(md, release)) {
                     result.getStandalonePlugins().add("DaemonSet " + key(md));
+                }
             }
         }
         for (var pod : orEmpty(pods)) {
             var md = pod.getMetadata();
-            if (pod.getSpec() == null || !isDraDriver(pod.getSpec().getContainers())) continue;
+            if (pod.getSpec() == null || !isDraDriver(pod.getSpec().getContainers())) {
+                continue;
+            }
             if (pod.getStatus() != null && ("Failed".equals(pod.getStatus().getPhase())
-                    || "Succeeded".equals(pod.getStatus().getPhase()))) continue;
+                    || "Succeeded".equals(pod.getStatus().getPhase()))) {
+                continue;
+            }
             if (md.getOwnerReferences().stream().noneMatch(ref -> "ReplicaSet".equals(ref.getKind()) && Boolean.TRUE.equals(ref.getController()))
                     && md.getOwnerReferences().stream().noneMatch(ref -> "DaemonSet".equals(ref.getKind())
                     && Boolean.TRUE.equals(ref.getController()) && knownPluginControllers.contains(
@@ -160,7 +195,9 @@ public final class GpuRuntimeInventory {
             }
         }
         result.setNfdOwnership(nfd);
-        if ("UNKNOWN".equals(nfd) && !result.getBundledNfdPresent()) result.setBundledNfdPresent(null);
+        if ("UNKNOWN".equals(nfd) && !result.getBundledNfdPresent()) {
+            result.setBundledNfdPresent(null);
+        }
         result.setPluginState(!result.getStandalonePlugins().isEmpty() ? "EXTERNAL"
                 : deployments == null || daemonSets == null || pods == null ? "UNKNOWN" : "ABSENT");
     }
@@ -180,7 +217,9 @@ public final class GpuRuntimeInventory {
         if (image != null) {
             String repository = image.split("@", 2)[0];
             int tag = repository.lastIndexOf(':');
-            if (tag > repository.lastIndexOf('/')) version = repository.substring(tag + 1);
+            if (tag > repository.lastIndexOf('/')) {
+                version = repository.substring(tag + 1);
+            }
         }
         return new Controller(md.getNamespace(), md.getName(), image, version, available, ready, desired, owner);
     }
@@ -199,7 +238,9 @@ public final class GpuRuntimeInventory {
     }
 
     private static boolean imageIs(Container c, String name) {
-        if (c.getImage() == null) return false;
+        if (c.getImage() == null) {
+            return false;
+        }
         String ref = c.getImage().split("@", 2)[0];
         return ref.substring(ref.lastIndexOf('/') + 1).split(":", 2)[0].equals(name);
     }

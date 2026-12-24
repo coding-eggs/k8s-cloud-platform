@@ -86,7 +86,9 @@ public class AppInitService {
                     : result(false, "初始化失败：" + waited.output(), logs);
         } finally {
             // waitJob 的 -1 表示超时或失联，任务可能还在运行，留给 Job TTL 级联回收。
-            if (waited.ok() || waited.exitCode() == 1) deleteScript(client, created);
+            if (waited.ok() || waited.exitCode() == 1) {
+                deleteScript(client, created);
+            }
         }
     }
 
@@ -95,9 +97,13 @@ public class AppInitService {
             // 启动请求可能已生效但响应丢失，先确认同一任务仍暂停，再按版本删除。
             Job current = client.resource(job).get();
             if (current == null || !job.getMetadata().getUid().equals(current.getMetadata().getUid())
-                    || !Boolean.TRUE.equals(current.getSpec().getSuspend())) return;
+                    || !Boolean.TRUE.equals(current.getSpec().getSuspend())) {
+                return;
+            }
             client.resource(current).lockResourceVersion(current.getMetadata().getResourceVersion()).delete();
-            if (script != null) deleteScript(client, script);
+            if (script != null) {
+                deleteScript(client, script);
+            }
         } catch (RuntimeException e) {
             log.warn("初始化任务回收失败 {}/{}，请核实任务状态：{}", job.getMetadata().getNamespace(),
                     job.getMetadata().getName(), e.getClass().getSimpleName());

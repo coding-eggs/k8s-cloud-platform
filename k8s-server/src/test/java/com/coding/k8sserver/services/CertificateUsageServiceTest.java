@@ -50,7 +50,9 @@ class CertificateUsageServiceTest {
                 case "Job" -> "CronJob";
                 default -> null;
             };
-            if (owner == null) list(kind, workload(kind, direct, TLS));
+            if (owner == null) {
+                list(kind, workload(kind, direct, TLS));
+            }
             else {
                 var child = Map.of("name", "generated", "namespace", "app", "ownerReferences",
                         List.of(Map.of("kind", owner, "controller", true, "name", "work", "uid", "uid")));

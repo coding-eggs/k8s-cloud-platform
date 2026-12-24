@@ -19,7 +19,9 @@ class CalicoPolicyPermissionTest {
         String install = Files.readString(db.resolve("install.sql"));
         var rows = migration.lines().filter(l -> l.stripLeading().startsWith("('")).toList();
         assertThat(rows).hasSize(36);
-        for (String row : rows) assertThat(install).containsOnlyOnce(row.substring(0, row.lastIndexOf(')') + 1));
+        for (String row : rows) {
+            assertThat(install).containsOnlyOnce(row.substring(0, row.lastIndexOf(')') + 1));
+        }
         assertThat(migration).doesNotContain("tenant:", "builtin_role_tenant");
         var routes = Pattern.compile("'API',\\s*'platform-api',\\s*'([^']+)',\\s*'([^']+)',\\s*'([^']+)'")
                 .matcher(install).results().map(m -> new PermissionRegistry.Rule("platform-api", m.group(2),
@@ -28,9 +30,13 @@ class CalicoPolicyPermissionTest {
         int count = 0;
         for (var method : CalicoController.class.getDeclaredMethods()) {
             var mapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
-            if (mapping == null || mapping.value().length == 0) continue;
+            if (mapping == null || mapping.value().length == 0) {
+                continue;
+            }
             String path = mapping.value()[0];
-            if (!path.startsWith("/globalnetworkpolicy") && !path.startsWith("/hostendpoint")) continue;
+            if (!path.startsWith("/globalnetworkpolicy") && !path.startsWith("/hostendpoint")) {
+                continue;
+            }
             count++;
             var codes = registry.requiredCodes("platform-api", mapping.method()[0].name(),
                     "/calico" + path.replace("{name}", "default.policy")).orElseThrow();

@@ -222,15 +222,21 @@ public class TempoTraceClient {
                 JsonNode tags = getJson(uri).path("tagValues");
                 for (JsonNode item : tags) {
                     String value = text(item.path("value"));
-                    if (StringUtils.hasText(value)) values.add(value);
+                    if (StringUtils.hasText(value)) {
+                        values.add(value);
+                    }
                 }
                 // 历史链路可查时标签仍可能为空。只在原租户范围内补查。
-                if (q.scopeCount() == 0 || !tags.isEmpty()) continue;
+                if (q.scopeCount() == 0 || !tags.isEmpty()) {
+                    continue;
+                }
             }
             for (JsonNode trace : searchTraces(q.search(), from, to, MAX_SEARCH_LIMIT)) {
                 for (JsonNode span : matchedSpanSet(trace).path("spans")) {
                     String service = matchedService(attributes(span.path("attributes")));
-                    if (StringUtils.hasText(service)) values.add(service);
+                    if (StringUtils.hasText(service)) {
+                        values.add(service);
+                    }
                 }
             }
         }
@@ -392,7 +398,9 @@ public class TempoTraceClient {
         String base = String.join(" && ", conditions);
         if (!tenant) {
             String selector = base.isEmpty() ? "{}" : "{ " + base + " }";
-            if (utf8Bytes(selector) > MAX_TRACEQL_BYTES) throw queryTooLong();
+            if (utf8Bytes(selector) > MAX_TRACEQL_BYTES) {
+                throw queryTooLong();
+            }
             return List.of(new TraceQuery(selector, "", 0));
         }
 
@@ -404,13 +412,19 @@ public class TempoTraceClient {
         List<String> batch = new ArrayList<>();
         int used = 0;
         for (TraceScope scope : scopes) {
-            if (StringUtils.hasText(cluster) && !cluster.equals(scope.clusterName())) continue;
-            if (StringUtils.hasText(namespace) && !namespace.equals(scope.namespace())) continue;
+            if (StringUtils.hasText(cluster) && !cluster.equals(scope.clusterName())) {
+                continue;
+            }
+            if (StringUtils.hasText(namespace) && !namespace.equals(scope.namespace())) {
+                continue;
+            }
             String clause = "(resource.cluster.name = \"" + escape(scope.clusterName())
                     + "\" && resource.k8s.namespace.name = \"" + escape(scope.namespace())
                     + "\" && resource.platform.allocation.id = \"" + escape(scope.allocationId()) + "\")";
             int bytes = utf8Bytes(clause);
-            if (bytes > capacity) throw queryTooLong();
+            if (bytes > capacity) {
+                throw queryTooLong();
+            }
             if (!batch.isEmpty() && used + separator.length() + bytes > capacity) {
                 out.add(new TraceQuery(prefix + String.join(separator, batch) + suffix, projection, batch.size()));
                 batch.clear();

@@ -221,8 +221,9 @@ public class CoreV1NodeOperations {
 
     void evict(Pod pod, boolean force) {
         var md = pod.getMetadata();
-        if (!StringUtils.hasText(md.getUid()) || !StringUtils.hasText(md.getResourceVersion()))
+        if (!StringUtils.hasText(md.getUid()) || !StringUtils.hasText(md.getResourceVersion())) {
             throw new IllegalStateException("缺少 Pod 身份或版本，请刷新");
+        }
         String path = "/api/v1/namespaces/" + md.getNamespace() + "/pods/" + md.getName();
         var options = new DeleteOptionsBuilder().withNewPreconditions()
                 .withUid(md.getUid()).withResourceVersion(md.getResourceVersion()).endPreconditions().build();
@@ -232,7 +233,9 @@ public class CoreV1NodeOperations {
             // PodResource.evict() 将所有 HTTP 429 压成 false，无法区分 PDB 和 API 限流。
             client.raw(path + "/eviction", "POST", eviction);
         } catch (KubernetesClientException ex) {
-            if (!force || !budgetRejection(ex)) throw ex;
+            if (!force || !budgetRejection(ex)) {
+                throw ex;
+            }
             client.raw(path, "DELETE", options);
         }
     }
@@ -281,8 +284,10 @@ public class CoreV1NodeOperations {
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
             if (!"Succeeded".equals(phase) && !"Failed".equals(phase)) {
                 var requests = GpuPodInventory.requests(pod);
-                if (!requests.isEmpty()) GpuPodInventory.bindings(pod,
-                        bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
+                if (!requests.isEmpty()) {
+                    GpuPodInventory.bindings(pod,
+                            bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
+                }
                 var totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
                 requests.forEach((key, count) -> totals.merge(key, count, Long::sum));
             }

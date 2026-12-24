@@ -23,7 +23,9 @@ public class TenantMetricScope {
     public String restrict(String query) {
         String tenant = auth.hatTenantId();
         if (!StringUtils.hasText(tenant)) {
-            if (auth.isPlatformSide()) return query;
+            if (auth.isPlatformSide()) {
+                return query;
+            }
             throw new IllegalStateException("无法确认监控查询身份");
         }
         List<String> scopes = allocations.listActiveByTenant(tenant).stream()
@@ -31,7 +33,9 @@ public class TenantMetricScope {
                         && StringUtils.hasText(a.getNamespace()) && StringUtils.hasText(a.getId()))
                 .map(a -> a.getClusterName() + "/" + a.getNamespace() + "/" + a.getId())
                 .distinct().toList();
-        if (scopes.isEmpty()) throw new IllegalStateException("没有可查询的有效空间分配");
+        if (scopes.isEmpty()) {
+            throw new IllegalStateException("没有可查询的有效空间分配");
+        }
         return restrict(query, AppMonitorQueries.names(scopes));
     }
 
@@ -39,12 +43,16 @@ public class TenantMetricScope {
         boolean topology = query.contains("source_workload, destination_workload")
                 || query.contains(WAYPOINT) || query.startsWith("count(istio_build{");
         String match = "platform_scope=~\"" + scopes + "\",";
-        if (topology) match += "platform_source_scope=~\"" + scopes + "\",";
+        if (topology) {
+            match += "platform_source_scope=~\"" + scopes + "\",";
+        }
         Matcher m = TOKEN.matcher(query);
         StringBuilder out = new StringBuilder();
         boolean scoped = false;
         while (m.find()) {
-            if (!m.group().endsWith("{")) continue;
+            if (!m.group().endsWith("{")) {
+                continue;
+            }
             String name = m.group(1);
             String selector;
             if (name == null && query.startsWith(WAYPOINT, m.start())) {
@@ -60,7 +68,9 @@ public class TenantMetricScope {
             m.appendReplacement(out, Matcher.quoteReplacement(selector));
             scoped = true;
         }
-        if (!scoped) throw new IllegalArgumentException("监控模板缺少资源选择器");
+        if (!scoped) {
+            throw new IllegalArgumentException("监控模板缺少资源选择器");
+        }
         return m.appendTail(out).toString().replace("__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\"",
                 "__name__=~\"platform_edge:istio_requests_total|platform_edge:istio_tcp_sent_bytes_total\"");
     }

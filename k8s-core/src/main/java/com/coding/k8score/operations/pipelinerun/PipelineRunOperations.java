@@ -675,7 +675,9 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                     "工作区已过期或已被清理（" + claimName + "），这次运行不能从断点继续，请整条重跑");
         }
-        if (pvc == null) return;
+        if (pvc == null) {
+            return;
+        }
         if (!reuse || !isWorkspacePvc(pvc)) {
             throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                     "同名存储卷已存在，无法用作本次流水线工作区：" + claimName);
@@ -1086,12 +1088,18 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         PipelineGitCommit gitCommit = null;
         if ("SUCCEEDED".equals(status) && st != null && st.getResults() != null) {
             for (var result : st.getResults()) {
-                if (result == null || result.getValue() == null) continue;
+                if (result == null || result.getValue() == null) {
+                    continue;
+                }
                 if (PipelineGitCommit.RESULT_NAME.equals(result.getName())) {
                     gitCommit = PipelineGitCommit.fromResult(result.getValue().getStringVal());
                 }
-                if ("image-ref".equals(result.getName())) image = result.getValue().getStringVal();
-                if ("image-digest".equals(result.getName())) digest = result.getValue().getStringVal();
+                if ("image-ref".equals(result.getName())) {
+                    image = result.getValue().getStringVal();
+                }
+                if ("image-digest".equals(result.getName())) {
+                    digest = result.getValue().getStringVal();
+                }
             }
         }
         return new PipelineStepRefDTO(nodeName, status, podName, containers, messageOf(st),

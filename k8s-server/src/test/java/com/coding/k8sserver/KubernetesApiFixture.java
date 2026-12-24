@@ -40,7 +40,9 @@ public final class KubernetesApiFixture implements AutoCloseable {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 posted.put(key, body);
                 reply = writes.getOrDefault(key, reply);
-                if (reply.status() / 100 == 2 && afterWrite.containsKey(key)) afterWrite.get(key).run();
+                if (reply.status() / 100 == 2 && afterWrite.containsKey(key)) {
+                    afterWrite.get(key).run();
+                }
             }
             byte[] data = reply.json().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type","application/json");

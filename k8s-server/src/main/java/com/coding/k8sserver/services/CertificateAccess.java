@@ -45,10 +45,14 @@ public class CertificateAccess {
         CertificateRules.namespace(request.namespace());
         var ctx = access.resolveNamespacedAccess(request.tenantId(), request.clusterId(), request.namespace());
         String tenantId = ctx.adminMode() ? null : ctx.tenantId();
-        if (!ctx.adminMode() && tenantId == null) throw forbidden();
+        if (!ctx.adminMode() && tenantId == null) {
+            throw forbidden();
+        }
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)
-                || !permissions.permissions(username(jwt), tenantId).contains("tenant:secret:list")) throw forbidden();
+                || !permissions.permissions(username(jwt), tenantId).contains("tenant:secret:list")) {
+            throw forbidden();
+        }
         return target(request.clusterId(), request.namespace(), tenantId);
     }
 
@@ -58,27 +62,38 @@ public class CertificateAccess {
     }
 
     public Scope resolve(Scoped request, boolean tenant, boolean write) {
-        if (request.clusterId() == null || request.clusterId().isBlank()) throw invalid("请选择集群");
+        if (request.clusterId() == null || request.clusterId().isBlank()) {
+            throw invalid("请选择集群");
+        }
         CertificateRules.namespace(request.namespace());
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) throw forbidden();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) {
+            throw forbidden();
+        }
         String cluster = request.clusterId(), ns = request.namespace();
         String tenantId = null;
         if (tenant) {
             var ctx = access.resolveNamespacedAccess(null, cluster, ns);
-            if (ctx.adminMode() || ctx.tenantId() == null) throw forbidden();
+            if (ctx.adminMode() || ctx.tenantId() == null) {
+                throw forbidden();
+            }
             tenantId = ctx.tenantId();
         } else {
             access.assertClusterAccess(cluster);
             if (auth.getAuthorities().stream().noneMatch(a ->
-                    (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority())))
+                    (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()))) {
                 throw forbidden();
+            }
         }
         String code = tenant ? "tenant:certificate:" + (write ? "manage" : "read") : "platform:cluster:manage";
         var rights = permissions.permissions(username(jwt), tenantId);
-        if (!rights.contains(code)) throw forbidden();
+        if (!rights.contains(code)) {
+            throw forbidden();
+        }
         if (tenant && request instanceof UsageQuery &&
-                !(rights.contains("tenant:workload:list") && rights.contains("tenant:pod:list"))) throw forbidden();
+                !(rights.contains("tenant:workload:list") && rights.contains("tenant:pod:list"))) {
+            throw forbidden();
+        }
         return target(cluster, ns, tenantId);
     }
 
@@ -91,15 +106,21 @@ public class CertificateAccess {
         var rows = allocations.selectByClusterAndNs(cluster, ns);
         var row = rows.size() == 1 ? rows.getFirst() : null;
         if (row != null && (!"ACTIVE".equals(row.getLifecycle()) ||
-                row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis())) row = null;
-        if (tenantId != null && (row == null || !tenantId.equals(row.getTenantId()) || row.getId() == null)) throw forbidden();
+                row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis())) {
+            row = null;
+        }
+        if (tenantId != null && (row == null || !tenantId.equals(row.getTenantId()) || row.getId() == null)) {
+            throw forbidden();
+        }
         var client = clients.getAdminClient(cluster);
         var current = client.namespaces().withName(ns).get();
-        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null)
+        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("命名空间不存在或正在删除");
+        }
         String uid = current.getMetadata().getUid();
-        if (row != null && row.getNamespaceUid() != null && !uid.equals(row.getNamespaceUid()))
+        if (row != null && row.getNamespaceUid() != null && !uid.equals(row.getNamespaceUid())) {
             throw invalid("命名空间已重建，请先核对租户分配");
+        }
         return new Scope(client, cluster, ns, uid, row == null ? null : row.getId(), tenantId);
     }
 

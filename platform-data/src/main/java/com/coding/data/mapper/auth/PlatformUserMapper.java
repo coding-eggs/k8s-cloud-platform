@@ -9,20 +9,70 @@ import java.util.List;
 
 @Repository
 public interface PlatformUserMapper {
+    /**
+     * 按主键删除用户。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteByPrimaryKey(String id);
 
+    /**
+     * 写入一条用户。
+     *
+     * @param record 用户记录
+     * @return 受影响的行数
+     */
     int insert(PlatformUser record);
 
+    /**
+     * 仅写入用户中非空的字段。
+     *
+     * @param record 用户记录
+     * @return 受影响的行数
+     */
     int insertSelective(PlatformUser record);
 
+    /**
+     * 按主键查询用户。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformUser selectByPrimaryKey(String id);
 
+    /**
+     * 按主键更新用户中非空的字段。
+     *
+     * @param record 用户记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKeySelective(PlatformUser record);
 
+    /**
+     * 按主键更新用户的映射字段。
+     *
+     * @param record 用户记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKey(PlatformUser record);
 
+    /**
+     * 按登录名查找未删除的用户。
+     *
+     * @param username 用户名
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformUser selectByUsername(String username);
 
+    /**
+     * 核对原密码存储值后更新初始密码。
+     *
+     * @param username 用户名
+     * @param previous 预期的原密码存储值
+     * @param encoded 新的密码存储值
+     * @return 受影响的行数
+     */
     int upgradeInitialPassword(@Param("username") String username, @Param("previous") String previous,
                                @Param("encoded") String encoded);
 
@@ -38,6 +88,13 @@ public interface PlatformUserMapper {
      */
     List<PlatformUser> listAllActive();
 
+    /**
+     * 更新用户最近一次登录时间。
+     *
+     * @param id 记录 ID
+     * @param dateTime 登录时间
+     * @return 受影响的行数
+     */
     int updateLastLoginTime(@Param("id") String id,@Param("dateTime") LocalDateTime dateTime);
 
     /**

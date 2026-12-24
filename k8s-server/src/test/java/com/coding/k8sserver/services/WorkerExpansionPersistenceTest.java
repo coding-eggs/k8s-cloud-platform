@@ -21,8 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.*;
@@ -109,7 +110,9 @@ class WorkerExpansionPersistenceTest {
 
     @Test void concurrentRegistrationsCannotShareNameOrAddressAndFailedBatchRollsBack() throws Exception {
         var barrier = new CyclicBarrier(2);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-WorkerExpansionPersistenceTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var first = pool.submit(() -> register(barrier));
             var second = pool.submit(() -> register(barrier));
             assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))

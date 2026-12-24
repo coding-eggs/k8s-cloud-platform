@@ -204,7 +204,9 @@ public class PipelineRunService {
         try {
             runMapper.insert(row);
         } catch (RuntimeException e) {
-            if (deploy) deployment.forget(runName);
+            if (deploy) {
+                deployment.forget(runName);
+            }
             throw e;
         }
 
@@ -219,7 +221,9 @@ public class PipelineRunService {
             }
         } catch (RuntimeException e) {
             log.warn("创建 PipelineRun 失败，回滚刚落的库：{}", runName, e);
-            if (deploy) deployment.forget(runName);
+            if (deploy) {
+                deployment.forget(runName);
+            }
             runMapper.deleteById(row.getId());
             throw e;
         }
@@ -260,8 +264,12 @@ public class PipelineRunService {
         String blockedReason = retryBlockedReason(row);
         if (blockedReason == null) {
             var workspace = k8s.retryWorkspace(row.getClusterId(), tenantId, row.getNamespace(), row.getWorkspacePvc());
-            if (workspace == null) blockedReason = "工作区已释放，请重新运行整条流水线";
-            else if (workspace.deleting()) blockedReason = "工作区正在清理，请重新运行整条流水线";
+            if (workspace == null) {
+                blockedReason = "工作区已释放，请重新运行整条流水线";
+            }
+            else if (workspace.deleting()) {
+                blockedReason = "工作区正在清理，请重新运行整条流水线";
+            }
         }
         if (blockedReason != null) {
             return new PipelineRetryPlanDTO(false, blockedReason, List.of(), List.of(), List.of(), Map.of());

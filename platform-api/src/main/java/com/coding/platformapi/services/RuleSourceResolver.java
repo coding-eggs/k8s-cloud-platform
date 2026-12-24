@@ -80,9 +80,13 @@ public class RuleSourceResolver {
 
     /** 单条查询：这条告警来自哪个 CR（找不到 / 反查失败都返回 null）。投递引擎用它找通知绑定。 */
     public String crNameOf(String clusterId, String tenantId, PlatformAlertEvent e) {
-        if (e == null) return null;
+        if (e == null) {
+            return null;
+        }
         Map<String, List<AlertSource>> index = resolve(clusterId, tenantId, List.of(e));
-        if (index == null) return null;
+        if (index == null) {
+            return null;
+        }
         List<AlertSource> hits = index.get(key(e.getNamespace(), e.getAlertname()));
         return hits == null || hits.isEmpty() ? null : hits.get(0).cr();
     }

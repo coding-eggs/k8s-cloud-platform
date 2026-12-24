@@ -41,7 +41,9 @@ public class CrdOperations {
         Map<String, Set<String>> targets = new HashMap<>();
         for (var crd : definitions) {
             var config = conversion(crd);
-            if (config == null || config.getService() == null) continue;
+            if (config == null || config.getService() == null) {
+                continue;
+            }
             var ref = config.getService();
             targets.computeIfAbsent(ref.getNamespace(), ignored -> new HashSet<>()).add(ref.getName());
         }
@@ -81,7 +83,9 @@ public class CrdOperations {
                 }
             }
         }
-        if (m.getDeletionTimestamp() != null) state = "TERMINATING";
+        if (m.getDeletionTimestamp() != null) {
+            state = "TERMINATING";
+        }
         var served = spec.getVersions().stream().filter(v -> Boolean.TRUE.equals(v.getServed()))
                 .map(CustomResourceDefinitionVersion::getName).toList();
         String storage = spec.getVersions().stream().filter(v -> Boolean.TRUE.equals(v.getStorage()))
@@ -111,7 +115,9 @@ public class CrdOperations {
 
     private CustomResourceDefinition definition(String name) {
         var crd = client.apiextensions().v1().customResourceDefinitions().withName(checked(name)).get();
-        if (crd == null) throw error("CRD 已不存在，请刷新列表");
+        if (crd == null) {
+            throw error("CRD 已不存在，请刷新列表");
+        }
         return crd;
     }
 
@@ -119,7 +125,9 @@ public class CrdOperations {
         var s = crd.getSpec();
         boolean namespaced = "Namespaced".equals(s.getScope());
         if (namespace != null) {
-            if (!namespaced || checked(namespace).length() > 63 || namespace.contains(".")) throw error("命名空间与 CRD 作用域不符");
+            if (!namespaced || checked(namespace).length() > 63 || namespace.contains(".")) {
+                throw error("命名空间与 CRD 作用域不符");
+            }
         } else if (single && namespaced) {
             throw error("查看该实例必须指定命名空间");
         }
@@ -143,19 +151,25 @@ public class CrdOperations {
             return new CrdDTO.Page(rows, meta == null ? null : meta.getContinue(),
                     meta == null ? null : meta.getRemainingItemCount());
         } catch (KubernetesClientException e) {
-            if (e.getCode() == 410) throw error("实例列表已过期，请重新加载");
+            if (e.getCode() == 410) {
+                throw error("实例列表已过期，请重新加载");
+            }
             throw error("读取实例失败，请检查权限与转换 Webhook（状态码 " + e.getCode() + "）");
         }
     }
 
     public String yaml(CrdDTO.Query q) {
         var crd = definition(q.crdName());
-        if (q.name() == null) return CrdYaml.render(crd);
+        if (q.name() == null) {
+            return CrdYaml.render(crd);
+        }
         var name = checked(q.name());
         var op = client.genericKubernetesResources(context(crd, q.namespace(), true));
         try {
             var item = q.namespace() == null ? op.withName(name).get() : op.inNamespace(q.namespace()).withName(name).get();
-            if (item == null) throw error("实例已不存在，请刷新列表");
+            if (item == null) {
+                throw error("实例已不存在，请刷新列表");
+            }
             return CrdYaml.render(item);
         } catch (KubernetesClientException e) {
             throw error("读取实例 YAML 失败，请检查权限与转换 Webhook（状态码 " + e.getCode() + "）");

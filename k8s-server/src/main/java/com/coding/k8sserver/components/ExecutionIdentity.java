@@ -32,29 +32,36 @@ public final class ExecutionIdentity {
 
     public JwtAuthenticationToken convert(Jwt jwt) {
         if (!(jwt.getClaim(dataKey) instanceof Map<?, ?> data)
-                || !(data.get("username") instanceof String username) || username.isBlank())
+                || !(data.get("username") instanceof String username) || username.isBlank()) {
             throw new InvalidBearerTokenException("缺少用户身份");
+        }
 
         var authorities = new HashSet<GrantedAuthority>();
         if (data.get("tenantInfo") != null) {
             if (!(data.get("tenantInfo") instanceof Map<?, ?> tenant)
-                    || !(tenant.get("tenantId") instanceof String id) || id.isBlank())
+                    || !(tenant.get("tenantId") instanceof String id) || id.isBlank()) {
                 throw new InvalidBearerTokenException("租户身份无效");
+            }
             // 即使签名中有平台角色，切入租户也只能使用该租户的 SA。
         } else if (data.get("platformRoles") instanceof List<?> roles) {
             for (Object role : roles) {
-                if (!(role instanceof String code) || code.isBlank())
+                if (!(role instanceof String code) || code.isBlank()) {
                     throw new InvalidBearerTokenException("平台角色无效");
+                }
                 authorities.add(new SimpleGrantedAuthority(PLATFORM_AUTHORITY_PREFIX + code));
             }
-            if (!authorities.isEmpty()) authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
+            if (!authorities.isEmpty()) {
+                authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
+            }
         }
         return new JwtAuthenticationToken(jwt, authorities, username);
     }
 
     /** 用原始签名身份复核敏感操作，保留当前代管标记供终端审计使用。 */
     public Authentication recheck(Authentication auth, String permission) {
-        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) return null;
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) {
+            return null;
+        }
         try {
             var current = currentAccess.convert(jwt);
             var required = new SimpleGrantedAuthority(PermissionAuthorityNames.perm(permission));

@@ -17,7 +17,9 @@ final class NodeGpuInventory {
                 || labels.entrySet().stream().anyMatch(e -> "true".equals(e.getValue())
                     && e.getKey().matches("feature[.]node[.]kubernetes[.]io/pci-(03[0-9a-f]{0,2}|12[0-9a-f]{0,2})_10de([._].*)?[.]present"));
         if (!hardware && ("false".equals(labels.get("nvidia.com/gpu.present"))
-                || "absent".equals(labels.get(BASE + "hardware")))) return null;
+                || "absent".equals(labels.get(BASE + "hardware")))) {
+            return null;
+        }
         var gpu = new NodeGpuDTO();
         gpu.setObservedAt(Instant.now().toString());
         gpu.setProduct(product);
@@ -41,9 +43,15 @@ final class NodeGpuInventory {
     }
 
     private static void owner(NodeGpuDTO.Owner owner, String deploy, String baseline) {
-        if ("true".equals(deploy)) owner.setExpected("OPERATOR");
-        if ("false".equals(deploy)) owner.setExpected("NOT_DEPLOYED");
-        if ("pre-installed".equals(deploy) || ("host".equals(baseline) && deploy == null)) owner.setExpected("EXTERNAL");
+        if ("true".equals(deploy)) {
+            owner.setExpected("OPERATOR");
+        }
+        if ("false".equals(deploy)) {
+            owner.setExpected("NOT_DEPLOYED");
+        }
+        if ("pre-installed".equals(deploy) || ("host".equals(baseline) && deploy == null)) {
+            owner.setExpected("EXTERNAL");
+        }
         if ("pre-installed".equals(deploy) || "host".equals(baseline)) {
             owner.setObserved("EXTERNAL");
             owner.setEvidence("pre-installed".equals(deploy) ? "节点标记 pre-installed" : "管理员标记宿主机基线");

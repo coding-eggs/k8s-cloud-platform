@@ -2,7 +2,9 @@ package com.coding.common.models.pipeline;
 
 public record PipelineImageArtifact(String nodeName, String image, String digest) {
     public static PipelineImageArtifact from(String nodeName, String image, String digest) {
-        if (image == null || digest == null) return null;
+        if (image == null || digest == null) {
+            return null;
+        }
         image = image.strip();
         digest = digest.strip();
         int tag = image.lastIndexOf(':');

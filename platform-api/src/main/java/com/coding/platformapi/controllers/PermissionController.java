@@ -43,10 +43,14 @@ public class PermissionController {
 
     // PermissionRowWriter has committed before the service returns. A broadcast is not an acknowledgement.
     private Refresh notifyGateways(boolean changed) {
-        if (!changed) return Refresh.NOT_REQUIRED;
+        if (!changed) {
+            return Refresh.NOT_REQUIRED;
+        }
         try {
             Long listeners = redis.convertAndSend(PermissionRegistry.RELOAD_CHANNEL, "reload");
-            if (listeners != null && listeners > 0) return Refresh.NOTIFIED;
+            if (listeners != null && listeners > 0) {
+                return Refresh.NOTIFIED;
+            }
             log.warn("没有网关订阅权限规则刷新通知，将由定时任务补偿");
         } catch (RuntimeException e) {
             log.error("发布接口权限刷新通知失败，将由网关定时重载", e);

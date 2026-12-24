@@ -15,15 +15,17 @@ public final class GpuNativeQuota {
     static void checkNamespace(KubernetesClient client, String ns, String uid) {
         var namespace = client.namespaces().withName(ns).get();
         if (uid == null || namespace == null || !uid.equals(namespace.getMetadata().getUid())
-                || namespace.getMetadata().getDeletionTimestamp() != null)
+                || namespace.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("GPU 配额的命名空间身份不匹配或已进入删除流程");
+        }
     }
 
     static void checkOwner(HasMetadata obj, String ns, String uid) {
         if (!uid.equals(obj.getMetadata().getAnnotations().get(OWNER))
                 || obj.getMetadata().getOwnerReferences().stream().noneMatch(o -> "v1".equals(o.getApiVersion())
-                && "Namespace".equals(o.getKind()) && ns.equals(o.getName()) && uid.equals(o.getUid())))
+                && "Namespace".equals(o.getKind()) && ns.equals(o.getName()) && uid.equals(o.getUid()))) {
             throw new IllegalStateException("GPU 配额对象已有其他所有者：" + obj.getMetadata().getName());
+        }
     }
 
     static OwnerReference owner(String ns, String uid) {
@@ -32,10 +34,14 @@ public final class GpuNativeQuota {
 
     public static boolean isDedicated(ResourceQuota rq) {
         var meta = rq.getMetadata();
-        if (meta == null || !NAME.equals(meta.getName()) || rq.getSpec() == null) return false;
+        if (meta == null || !NAME.equals(meta.getName()) || rq.getSpec() == null) {
+            return false;
+        }
         var uid = meta.getAnnotations().get(OWNER);
         var managed = meta.getAnnotations().get(MANAGED_KEYS);
-        if (uid == null || managed == null || managed.isBlank()) return false;
+        if (uid == null || managed == null || managed.isBlank()) {
+            return false;
+        }
         var keys = new HashSet<>(Arrays.asList(managed.split(",")));
         return keys.equals(rq.getSpec().getHard().keySet())
                 && keys.stream().allMatch(k -> k.startsWith("requests." + DraInventory.PREFIX))
@@ -60,30 +66,40 @@ public final class GpuNativeQuota {
             next.getMetadata().getAnnotations().put(REVISION,Long.toString(Math.incrementExact(before)));
         }
         var api = client.resourceQuotas().inNamespace(ns);
-        if (live == null) return api.resource(next).create();
-        if (next.equals(live)) return live;
+        if (live == null) {
+            return api.resource(next).create();
+        }
+        if (next.equals(live)) {
+            return live;
+        }
         return api.resource(next).lockResourceVersion(live.getMetadata().getResourceVersion()).update();
     }
 
     static ResourceQuota desired(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
         ResourceQuota next;
-        if (live == null) next = new ResourceQuotaBuilder().withNewMetadata().withName(NAME).withNamespace(ns)
-                .addToOwnerReferences(owner(ns,uid)).addToAnnotations(OWNER,uid).endMetadata().withNewSpec().endSpec().build();
+        if (live == null) {
+            next = new ResourceQuotaBuilder().withNewMetadata().withName(NAME).withNamespace(ns)
+                    .addToOwnerReferences(owner(ns,uid)).addToAnnotations(OWNER,uid).endMetadata().withNewSpec().endSpec().build();
+        }
         else {
             checkOwner(live,ns,uid);
-            if (live.getSpec() == null || !live.getSpec().getScopes().isEmpty() || live.getSpec().getScopeSelector() != null)
+            if (live.getSpec() == null || !live.getSpec().getScopes().isEmpty() || live.getSpec().getScopeSelector() != null) {
                 throw new IllegalStateException("GPU 配额不可使用选择性 scope");
+            }
             next = new ResourceQuotaBuilder(live).build();
         }
         var values = new TreeMap<>(next.getSpec().getHard());
         var managed = new TreeSet<String>();
         String previous = next.getMetadata().getAnnotations().get(MANAGED_KEYS);
-        if (previous != null && !previous.isBlank()) managed.addAll(Arrays.asList(previous.split(",")));
+        if (previous != null && !previous.isBlank()) {
+            managed.addAll(Arrays.asList(previous.split(",")));
+        }
         managed.addAll(hard.keySet());
         for (String key : hard.keySet()) {
             Long limit = hard.get(key);
-            if (!key.startsWith("requests." + DraInventory.PREFIX) || limit == null || limit < 0)
+            if (!key.startsWith("requests." + DraInventory.PREFIX) || limit == null || limit < 0) {
                 throw new IllegalArgumentException("无效的 GPU ResourceQuota 键或上限：" + key);
+            }
             values.put(key,new Quantity(limit.toString()));
         }
         next.getSpec().setHard(values);
@@ -97,13 +113,17 @@ public final class GpuNativeQuota {
     }
 
     public static boolean effective(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
-        if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) return false;
+        if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) {
+            return false;
+        }
         var expected = desired(live,ns,uid,hard);
         String keys = expected.getMetadata().getAnnotations().get(MANAGED_KEYS);
         for (String key : keys.split(",")) {
             var value = expected.getSpec().getHard().get(key);
             if (!same(value,live.getSpec().getHard().get(key)) || !same(value,live.getStatus().getHard().get(key))
-                    || live.getStatus().getUsed().get(key) == null) return false;
+                    || live.getStatus().getUsed().get(key) == null) {
+                return false;
+            }
         }
         return true;
     }
@@ -113,7 +133,9 @@ public final class GpuNativeQuota {
     }
 
     public static Long used(ResourceQuota live,String resourceKey) {
-        if (live == null || live.getStatus() == null) return null;
+        if (live == null || live.getStatus() == null) {
+            return null;
+        }
         var amount = live.getStatus().getUsed().get("requests." + resourceKey);
         return amount == null ? null : amount.getNumericalAmount().longValueExact();
     }

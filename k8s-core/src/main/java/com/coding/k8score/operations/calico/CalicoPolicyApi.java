@@ -30,7 +30,9 @@ public enum CalicoPolicyApi {
         for (var api : values()) {
             try {
                 var discovery = client.getApiResources(api.apiVersion);
-                if (discovery == null || discovery.getResources() == null) continue;
+                if (discovery == null || discovery.getResources() == null) {
+                    continue;
+                }
                 var resources = discovery.getResources().stream().filter(r -> !Boolean.TRUE.equals(r.getNamespaced()))
                         .map(r -> r.getName()).toList();
                 if (resources.contains(api.policies.getPlural()) && resources.contains(api.endpoints.getPlural())) {
@@ -38,7 +40,9 @@ public enum CalicoPolicyApi {
                 }
             } catch (KubernetesClientException e) {
                 // 禁止在权限拒绝、代理故障等情况下改走底层存储。
-                if (e.getCode() != 404) throw e;
+                if (e.getCode() != 404) {
+                    throw e;
+                }
             }
         }
         throw new CloudPlatformException(EnumResponseType.ERROR, "当前集群未提供 Calico 全局网络策略和主机端点 API");
@@ -52,7 +56,9 @@ public enum CalicoPolicyApi {
     /** v3.30 libcalico-go 的 BackendTieredPolicyName 在 KDD 存储层要求 default. 前缀。 */
     public String policyName(String name, String tier) {
         String effectiveTier = tier == null || tier.isBlank() ? "default" : tier;
-        if (name.startsWith(effectiveTier + ".")) return name;
+        if (name.startsWith(effectiveTier + ".")) {
+            return name;
+        }
         return legacy() || !"default".equals(effectiveTier) ? effectiveTier + "." + name : name;
     }
 }

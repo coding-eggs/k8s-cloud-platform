@@ -30,7 +30,9 @@ public class AuthorizationInvalidation {
 
     void user(String userId, String tenantId) {
         var username = targets.username(userId);
-        if (username != null) schedule(List.of(CachedPermissionClosureResolver.key(username, tenantId)));
+        if (username != null) {
+            schedule(List.of(CachedPermissionClosureResolver.key(username, tenantId)));
+        }
     }
 
     void tenant(String id) {
@@ -48,7 +50,9 @@ public class AuthorizationInvalidation {
     }
 
     private void schedule(List<String> keys) {
-        if (keys.isEmpty()) return;
+        if (keys.isEmpty()) {
+            return;
+        }
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             evict(keys, true);
             return;
@@ -63,7 +67,9 @@ public class AuthorizationInvalidation {
             cache.evict(keys);
         } catch (RuntimeException failure) {
             log.error("授权缓存失效失败 count={} retry={}", keys.size(), retry, failure);
-            if (retry) CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> evict(keys, false));
+            if (retry) {
+                CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> evict(keys, false));
+            }
         }
     }
 }

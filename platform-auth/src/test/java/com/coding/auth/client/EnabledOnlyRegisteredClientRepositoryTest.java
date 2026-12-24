@@ -19,7 +19,9 @@ class EnabledOnlyRegisteredClientRepositoryTest {
 
     private static RegisteredClient client(Boolean enabled) {
         ClientSettings.Builder s = ClientSettings.builder();
-        if (enabled != null) s.setting(PlatformClientSettings.ENABLED_KEY, enabled);
+        if (enabled != null) {
+            s.setting(PlatformClientSettings.ENABLED_KEY, enabled);
+        }
         return RegisteredClient.withId("id-1").clientId("ext-1")
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)

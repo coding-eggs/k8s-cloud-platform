@@ -47,7 +47,9 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
 
     @Override
     public PersistentVolumeClaimDTO revert(PersistentVolumeClaim pvc) {
-        if (pvc == null) return null;
+        if (pvc == null) {
+            return null;
+        }
         PersistentVolumeClaimDTO dto = new PersistentVolumeClaimDTO();
         if (pvc.getMetadata() != null) {
             dto.setName(pvc.getMetadata().getName());

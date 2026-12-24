@@ -11,7 +11,9 @@ final class AlertGateway {
     private AlertGateway() {}
 
     static List<String> endpoints(String configured) {
-        if (configured == null || configured.isBlank()) return List.of();
+        if (configured == null || configured.isBlank()) {
+            return List.of();
+        }
         return Arrays.stream(configured.split(",")).map(String::trim).filter(s -> !s.isEmpty())
                 .map(AlertGateway::validate).distinct().toList();
     }
@@ -21,7 +23,9 @@ final class AlertGateway {
             URI uri = URI.create(url);
             if (("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
                     && uri.getHost() != null && uri.getUserInfo() == null && uri.getRawQuery() == null
-                    && uri.getFragment() == null && "/api/alert/webhook".equals(uri.getRawPath())) return url;
+                    && uri.getFragment() == null && "/api/alert/webhook".equals(uri.getRawPath())) {
+                return url;
+            }
         } catch (IllegalArgumentException ignored) {
             // Do not echo configuration containing credentials.
         }
@@ -31,14 +35,22 @@ final class AlertGateway {
 
     static String resolve(String configured, String requested, String previous) {
         List<String> endpoints = endpoints(configured);
-        if (endpoints.isEmpty()) throw new CloudPlatformException(EnumResponseType.ERROR,
-                "请先在 platform-api 配置网关告警回调地址 ALERT_GATEWAY_URLS");
+        if (endpoints.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "请先在 platform-api 配置网关告警回调地址 ALERT_GATEWAY_URLS");
+        }
         if (requested != null && !requested.isBlank()) {
-            if (endpoints.contains(requested.trim())) return requested.trim();
+            if (endpoints.contains(requested.trim())) {
+                return requested.trim();
+            }
             throw new CloudPlatformException(EnumResponseType.ERROR, "请选择已配置的网关告警回调地址");
         }
-        if (previous != null && endpoints.contains(previous)) return previous;
-        if (endpoints.size() == 1) return endpoints.getFirst();
+        if (previous != null && endpoints.contains(previous)) {
+            return previous;
+        }
+        if (endpoints.size() == 1) {
+            return endpoints.getFirst();
+        }
         throw new CloudPlatformException(EnumResponseType.ERROR, "请选择该集群可以访问的网关告警回调地址");
     }
 }

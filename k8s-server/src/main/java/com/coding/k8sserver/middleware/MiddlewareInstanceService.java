@@ -380,7 +380,9 @@ public class MiddlewareInstanceService {
 
     public void create(MiddlewareCreateRequestDTO req) {
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
-        if (Boolean.TRUE.equals(req.getMetricsEnabled())) requireMonitoringApi(client);
+        if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
+            requireMonitoringApi(client);
+        }
         assertQuota(client, req);
 
         if (isNacos(req.getCode())) {
@@ -445,7 +447,9 @@ public class MiddlewareInstanceService {
                     "暂不支持扩容存储（PVC 扩容依赖各中间件的 Operator 能力），请重建实例或手工扩卷");
         }
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
-        if (enableMetrics) requireMonitoringApi(client);
+        if (enableMetrics) {
+            requireMonitoringApi(client);
+        }
         if (isNacos(req.getCode())) {
             if (enableMetrics) {
                 // chart 实例：重新 upgrade 一次（values 里带 actuator 环境变量），Pod 会滚动重启
@@ -980,7 +984,9 @@ public class MiddlewareInstanceService {
         try {
             var api = client.getApiResources(monitor.getGroup() + "/" + monitor.getVersion());
             if (api != null && api.getResources() != null && api.getResources().stream()
-                    .anyMatch(r -> monitor.getPlural().equals(r.getName()))) return;
+                    .anyMatch(r -> monitor.getPlural().equals(r.getName()))) {
+                return;
+            }
         } catch (RuntimeException e) {
             if (!(e instanceof KubernetesClientException kce && kce.getCode() == 404)) {
                 log.warn("无法查询 ServiceMonitor API。{}", e.getMessage());

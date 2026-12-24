@@ -12,17 +12,27 @@ class HboneWindowsTest {
 
     private static Map<String, Object> ztunnel(Object streams, Object stream, Object connection) {
         java.util.Map<String, Object> env = new java.util.LinkedHashMap<>();
-        if (streams != null) env.put("POOL_MAX_STREAMS_PER_CONNECTION", streams);
-        if (stream != null) env.put("HTTP2_STREAM_WINDOW_SIZE", stream);
-        if (connection != null) env.put("HTTP2_CONNECTION_WINDOW_SIZE", connection);
+        if (streams != null) {
+            env.put("POOL_MAX_STREAMS_PER_CONNECTION", streams);
+        }
+        if (stream != null) {
+            env.put("HTTP2_STREAM_WINDOW_SIZE", stream);
+        }
+        if (connection != null) {
+            env.put("HTTP2_CONNECTION_WINDOW_SIZE", connection);
+        }
         return Map.of("env", env);
     }
 
     private static Map<String, Object> istiod(Object stream, Object connection) {
         java.util.Map<String, Object> env = new java.util.LinkedHashMap<>();
         env.put("PILOT_ENABLE_AMBIENT", "true");
-        if (stream != null) env.put("PILOT_HBONE_INITIAL_STREAM_WINDOW_SIZE", stream);
-        if (connection != null) env.put("PILOT_HBONE_INITIAL_CONNECTION_WINDOW_SIZE", connection);
+        if (stream != null) {
+            env.put("PILOT_HBONE_INITIAL_STREAM_WINDOW_SIZE", stream);
+        }
+        if (connection != null) {
+            env.put("PILOT_HBONE_INITIAL_CONNECTION_WINDOW_SIZE", connection);
+        }
         return Map.of("pilot", Map.of("env", env));
     }
 

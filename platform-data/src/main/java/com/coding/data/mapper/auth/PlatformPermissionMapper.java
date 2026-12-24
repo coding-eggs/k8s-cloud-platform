@@ -9,23 +9,70 @@ import java.util.List;
 
 @Repository
 public interface PlatformPermissionMapper {
+    /**
+     * 按主键删除权限点。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteByPrimaryKey(String id);
 
+    /**
+     * 写入一条权限点。
+     *
+     * @param record 权限点记录
+     * @return 受影响的行数
+     */
     int insert(PlatformPermission record);
 
+    /**
+     * 仅写入权限点中非空的字段。
+     *
+     * @param record 权限点记录
+     * @return 受影响的行数
+     */
     int insertSelective(PlatformPermission record);
 
+    /**
+     * 按主键查询权限点。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformPermission selectByPrimaryKey(String id);
 
+    /**
+     * 按主键更新权限点中非空的字段。
+     *
+     * @param record 权限点记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKeySelective(PlatformPermission record);
 
     /** 软删（deleted_at = now()）；仅对未删行生效。deleteByPrimaryKey 是硬删，管理面勿用。 */
     int softDeleteById(String id);
 
+    /**
+     * 按主键更新权限点的映射字段。
+     *
+     * @param record 权限点记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKey(PlatformPermission record);
 
+    /**
+     * 查询有效的权限点。
+     *
+     * @return 符合条件的记录列表
+     */
     List<PlatformPermission> selectAllActive();
 
+    /**
+     * 查询指定服务的有效 API 权限点。
+     *
+     * @param service 服务标识
+     * @return 符合条件的记录列表
+     */
     List<PlatformPermission> selectActiveApiByService(@Param("service") String service);
 
     /**
@@ -35,5 +82,11 @@ public interface PlatformPermissionMapper {
      */
     List<PlatformPermission> selectAllByCode(@Param("code") String code);
 
+    /**
+     * 按角色 ID 集合查询权限码。
+     *
+     * @param roleIds 角色 ID 集合
+     * @return 角色对应的权限码
+     */
     List<String> selectPermissionCodesByRoleIds(@Param("roleIds") Collection<String> roleIds);
 }

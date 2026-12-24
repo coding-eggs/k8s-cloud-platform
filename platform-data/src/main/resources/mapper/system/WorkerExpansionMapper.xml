@@ -28,7 +28,10 @@
   </select>
 
   <select id="lockJob" parameterType="java.lang.String" resultType="com.coding.data.models.system.WorkerRegistration">
-    SELECT * FROM platform_worker_expansion WHERE job_id=#{jobId} FOR UPDATE
+    SELECT
+      `job_id`, `cluster_id`, `cluster_uid`, `baseline_uids`, `started_at`, `deadline`, `checked_at`,
+      `error`
+    FROM platform_worker_expansion WHERE job_id=#{jobId} FOR UPDATE
   </select>
 
   <select id="due" parameterType="_long" resultType="java.lang.String">

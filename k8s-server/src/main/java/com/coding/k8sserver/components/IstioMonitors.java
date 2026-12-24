@@ -57,7 +57,9 @@ public final class IstioMonitors {
     public static String reconcile(KubernetesClient client, boolean installingIstio) {
         var gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();
         if (!belongsTo(gateway, GATEWAY)) {
-            if (installingIstio) throw new IllegalStateException("未找到平台 Helm release 的 external-gateway Deployment");
+            if (installingIstio) {
+                throw new IllegalStateException("未找到平台 Helm release 的 external-gateway Deployment");
+            }
             return null;
         }
 
@@ -75,10 +77,16 @@ public final class IstioMonitors {
             ensure(client, Rule.ZTUNNEL, owner(daemonSets.withName("ztunnel").get(), "ztunnel"));
             ensure(client, Rule.WAYPOINT, istiod);
         }
-        if (services) ensure(client, Rule.ISTIOD, istiod);
-        if (pods && services) return null;
+        if (services) {
+            ensure(client, Rule.ISTIOD, istiod);
+        }
+        if (pods && services) {
+            return null;
+        }
         String missing = !pods && !services ? "PodMonitor 和 ServiceMonitor" : (!pods ? "PodMonitor" : "ServiceMonitor");
-        if (!installingIstio) throw new IllegalStateException("Prometheus 安装后缺少 " + missing + " CRD");
+        if (!installingIstio) {
+            throw new IllegalStateException("Prometheus 安装后缺少 " + missing + " CRD");
+        }
         return "缺少 " + missing + " CRD，待平台安装 Prometheus 后补建采集规则";
     }
 
@@ -87,7 +95,9 @@ public final class IstioMonitors {
     }
 
     private static OwnerReference owner(HasMetadata resource, String release) {
-        if (!belongsTo(resource, release)) throw new IllegalStateException("缺少 Istio 采集规则属主，release=" + release);
+        if (!belongsTo(resource, release)) {
+            throw new IllegalStateException("缺少 Istio 采集规则属主，release=" + release);
+        }
         return new OwnerReferenceBuilder().withApiVersion(resource.getApiVersion()).withKind(resource.getKind())
                 .withName(resource.getMetadata().getName()).withUid(resource.getMetadata().getUid()).build();
     }
@@ -97,13 +107,21 @@ public final class IstioMonitors {
         for (int attempt = 1; ; attempt++) {
             var existing = monitors.withName(rule.name).get();
             var wanted = desired(rule, existing, owner);
-            if (wanted.equals(existing)) return;
+            if (wanted.equals(existing)) {
+                return;
+            }
             try {
-                if (existing == null) monitors.resource(wanted).create();
-                else monitors.resource(wanted).update();
+                if (existing == null) {
+                    monitors.resource(wanted).create();
+                }
+                else {
+                    monitors.resource(wanted).update();
+                }
                 return;
             } catch (KubernetesClientException e) {
-                if (e.getCode() != 409 || attempt >= 3) throw e;
+                if (e.getCode() != 409 || attempt >= 3) {
+                    throw e;
+                }
             }
         }
     }

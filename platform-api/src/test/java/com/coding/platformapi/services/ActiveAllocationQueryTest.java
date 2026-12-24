@@ -38,7 +38,7 @@ class ActiveAllocationQueryTest {
         db.execute("""
                 create table platform_tenant_namespace(id varchar primary key, tenant_id varchar, cluster_id varchar,
                   namespace varchar, lifecycle varchar, expires_at bigint, namespace_uid varchar, lifecycle_error varchar,
-                  role_template_id varchar, create_time timestamp)
+                  role_template_id varchar, create_time timestamp, lifecycle_attempt_at bigint)
                 """);
         db.execute("""
                 create table platform_application(id varchar primary key, tenant_id varchar, cluster_id varchar,

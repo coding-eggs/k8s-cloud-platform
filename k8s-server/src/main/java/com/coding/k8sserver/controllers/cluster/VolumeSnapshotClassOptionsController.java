@@ -76,12 +76,16 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
         try {
             var api = client.getApiResources("snapshot.storage.k8s.io/v1");
             // Fabric8 7.9 的 restCall 会把 discovery 端点的 404 转成 null。
-            if (api == null) return List.of();
+            if (api == null) {
+                return List.of();
+            }
             return SNAPSHOT_RESOURCES.stream()
                     .filter(name -> api.getResources().stream().anyMatch(resource -> name.equals(resource.getName())))
                     .toList();
         } catch (KubernetesClientException e) {
-            if (e.getCode() == 404) return List.of();
+            if (e.getCode() == 404) {
+                return List.of();
+            }
             throw e;
         }
     }
@@ -93,7 +97,9 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
         var resources = servedResources(body.getClusterId());
         VolumeSnapshotClassOptionsDTO out = new VolumeSnapshotClassOptionsDTO();
         out.setServedResources(resources);
-        if (!resources.contains(SNAPSHOT_CLASS)) return new ResponseData<>(out);
+        if (!resources.contains(SNAPSHOT_CLASS)) {
+            return new ResponseData<>(out);
+        }
         ClusterOperations<VolumeSnapshotClassDTO> ops =
                 operationsFactory.getClusterOperation(ResourceType.VOLUME_SNAPSHOT_CLASS, body.getClusterId());
         List<VolumeSnapshotClassDTO> classes;

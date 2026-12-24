@@ -9,7 +9,17 @@ package com.coding.common.models.k8s;
  */
 public interface NamespacedResourceDTO {
 
+    /**
+     * 获取资源名称。
+     *
+     * @return 资源名称
+     */
     String getName();
 
+    /**
+     * 获取资源所属的命名空间。
+     *
+     * @return 资源所属命名空间
+     */
     String getNamespace();
 }

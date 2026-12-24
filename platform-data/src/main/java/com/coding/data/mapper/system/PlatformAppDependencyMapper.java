@@ -10,16 +10,53 @@ import java.util.List;
 @Repository
 public interface PlatformAppDependencyMapper {
 
+    /**
+     * 查询指定应用的应用依赖。
+     *
+     * @param appId 应用 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformAppDependency> selectByApp(@Param("appId") String appId);
 
+    /**
+     * 查询并锁定指定应用的应用依赖。
+     *
+     * @param appId 应用 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformAppDependency> selectByAppForUpdate(@Param("appId") String appId);
 
+    /**
+     * 按应用 ID 和业务键查询应用依赖。
+     *
+     * @param appId 应用 ID
+     * @param depKey 应用内的依赖键
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppDependency selectByKey(@Param("appId") String appId, @Param("depKey") String depKey);
 
+    /**
+     * 写入一条应用依赖。
+     *
+     * @param record 应用依赖记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAppDependency record);
 
+    /**
+     * 按 ID 更新应用依赖。
+     *
+     * @param record 应用依赖记录
+     * @return 受影响的行数
+     */
     int updateById(PlatformAppDependency record);
 
+    /**
+     * 按 ID 删除应用依赖。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteById(@Param("id") Long id);
 
     /**
@@ -35,5 +72,11 @@ public interface PlatformAppDependencyMapper {
     int finishInit(@Param("id") Long id, @Param("attempt") String attempt, @Param("status") String status,
                    @Param("hash") String hash, @Param("log") String log);
 
+    /**
+     * 将超时的依赖初始化任务标记为失败。
+     *
+     * @param message 结果说明
+     * @return 受影响的行数
+     */
     int failStaleInit(@Param("message") String message);
 }

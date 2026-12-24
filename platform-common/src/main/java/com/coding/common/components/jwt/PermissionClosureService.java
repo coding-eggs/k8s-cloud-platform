@@ -23,7 +23,9 @@ public class PermissionClosureService implements JwtPermissionResolver {
     @Override
     public AuthorizationView view(String username, @Nullable String tenantId) {
         var direct = directView(username, tenantId);
-        if (direct == null || !direct.requiresDelegation()) return direct;
+        if (direct == null || !direct.requiresDelegation()) {
+            return direct;
+        }
         return enabledTenant(tenantId) ? AuthorizationView.delegated(directView(username, null)) : null;
     }
 
@@ -32,14 +34,21 @@ public class PermissionClosureService implements JwtPermissionResolver {
     }
 
     AuthorizationView directView(String username, @Nullable String tenantId) {
-        if (!StringUtils.hasText(username)) return null;
+        if (!StringUtils.hasText(username)) {
+            return null;
+        }
         PlatformUser user = userMapper.selectByUsername(username);
-        if (user == null || !Byte.valueOf((byte) 1).equals(user.getStatus())) return null;
+        if (user == null || !Byte.valueOf((byte) 1).equals(user.getStatus())) {
+            return null;
+        }
         String id = user.getId();
         if (tenantId != null) {
-            if (!StringUtils.hasText(tenantId)) return null;
-            if (!userTenantRoleMapper.activeMember(id, tenantId))
+            if (!StringUtils.hasText(tenantId)) {
+                return null;
+            }
+            if (!userTenantRoleMapper.activeMember(id, tenantId)) {
                 return new AuthorizationView(List.of(), List.of(), true);
+            }
             return new AuthorizationView(List.of(), AuthorizationView.tenantCodes(
                     codesOf(userTenantRoleMapper.selectRoleIdsByUserAndTenant(id, tenantId))));
         }

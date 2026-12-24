@@ -30,8 +30,12 @@ public final class GpuValidationGroups {
                              String scope, String blocked, boolean free) {}
 
     public static List<Group> build(String clusterId, List<NodeDTO> nodes, GpuOperatorPreflightDTO preflight) {
-        if (clusterId == null || clusterId.isBlank()) throw new IllegalArgumentException("缺少集群标识");
-        if (nodes == null) return List.of();
+        if (clusterId == null || clusterId.isBlank()) {
+            throw new IllegalArgumentException("缺少集群标识");
+        }
+        if (nodes == null) {
+            return List.of();
+        }
         var evidence = new HashMap<String, NodeEvidence>();
         if (preflight != null && preflight.getNodes() != null) {
             preflight.getNodes().forEach(e -> evidence.put(e.getName(), e));
@@ -40,9 +44,13 @@ public final class GpuValidationGroups {
         for (var node : nodes) {
             var gpu = node.getGpu();
             if (node.getName() == null || gpu == null || !"REPORTED".equals(gpu.getDiscovery())
-                    || !"WHOLE".equals(gpu.getMode()) || gpu.getResources().isEmpty()) continue;
+                    || !"WHOLE".equals(gpu.getMode()) || gpu.getResources().isEmpty()) {
+                continue;
+            }
             for (var key : gpu.getResources().keySet()) {
-                if (!key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) continue;
+                if (!key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) {
+                    continue;
+                }
                 var candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);
                 groups.computeIfAbsent(fingerprint(candidate.baseline()), unused -> new ArrayList<>()).add(candidate);
             }
@@ -60,7 +68,9 @@ public final class GpuValidationGroups {
         put(values,"resourceKey",resourceKey);
         put(values,"specId",resourceKey.substring(resourceKey.indexOf('/')+1));
         put(values,"product",resource.getProduct());
-        if (resource.getNominalGb()!=null) put(values,"nominalGb",resource.getNominalGb().toString());
+        if (resource.getNominalGb()!=null) {
+            put(values,"nominalGb",resource.getNominalGb().toString());
+        }
         put(values, "architecture", node.getArch());
         put(values, "gpuArchitecture", labels.get("nvidia.com/gpu.family"));
         put(values, "computeMajor", labels.get("nvidia.com/gpu.compute.major"));
@@ -76,7 +86,9 @@ public final class GpuValidationGroups {
         put(values, "cudaRepository", cudaMirror(preflight));
         put(values, "kubernetesVersion", preflight == null ? null : preflight.getKubernetesVersion());
         // Preflight and inventory are independent reads. Do not apply observations for a different product.
-        if (evidence != null && !Objects.equals(gpu.getProduct(), evidence.getProduct())) evidence = null;
+        if (evidence != null && !Objects.equals(gpu.getProduct(), evidence.getProduct())) {
+            evidence = null;
+        }
         var observedDriver = evidence == null ? null : evidence.getDriver();
         var observedToolkit = evidence == null ? null : evidence.getToolkit();
         if (!conflicting(gpu.getDriver(), observedDriver)) {
@@ -95,7 +107,9 @@ public final class GpuValidationGroups {
         var selector = new TreeMap<String,String>();
         for (String key : List.of(ADMIN + "pool", ADMIN + "runtime-baseline", ADMIN + "runtime-class",
                 "nvidia.com/gpu.family", "kubernetes.io/arch")) {
-            if (labels.containsKey(key)) selector.put(key, labels.get(key));
+            if (labels.containsKey(key)) {
+                selector.put(key, labels.get(key));
+            }
         }
         boolean identifiable = resource.getProduct()!=null && resource.getNominalGb()!=null;
         boolean pool = identifiable && values.keySet().containsAll(REQUIRED);
@@ -109,16 +123,30 @@ public final class GpuValidationGroups {
     }
 
     private static String blocked(NodeDTO node, boolean identifiable, NodeGpuDTO.Resource resource) {
-        if (!identifiable) return "DRA 未提供完整的型号与显存属性";
+        if (!identifiable) {
+            return "DRA 未提供完整的型号与显存属性";
+        }
         if (!"linux".equals(node.getOs()) || node.getContainerRuntimeVersion() == null
-                || !node.getContainerRuntimeVersion().matches("(containerd|cri-o|crio)://.+")) return "需要 Linux 上支持 CDI 的 containerd 或 CRI-O";
-        if (!"amd64".equals(node.getArch()) && !"arm64".equals(node.getArch())) return "节点架构缺少对应的验收镜像";
-        if (!"True".equals(node.getStatus()) || Boolean.TRUE.equals(node.getUnschedulable())) return "节点尚未 Ready 或已禁止调度";
+                || !node.getContainerRuntimeVersion().matches("(containerd|cri-o|crio)://.+")) {
+            return "需要 Linux 上支持 CDI 的 containerd 或 CRI-O";
+        }
+        if (!"amd64".equals(node.getArch()) && !"arm64".equals(node.getArch())) {
+            return "节点架构缺少对应的验收镜像";
+        }
+        if (!"True".equals(node.getStatus()) || Boolean.TRUE.equals(node.getUnschedulable())) {
+            return "节点尚未 Ready 或已禁止调度";
+        }
         if (node.getTaints() != null && node.getTaints().stream().anyMatch(t ->
                 ("NoSchedule".equals(t.getEffect()) || "NoExecute".equals(t.getEffect()))
-                        && !"nvidia.com/gpu".equals(t.getKey()))) return "节点存在验收任务无法容忍的污点";
-        if (resource == null || resource.getAllocatable() == null || resource.getRemaining() == null) return "缺少整卡可分配量或使用量";
-        if (resource.getAllocatable() <= 0) return "DRA 驱动尚未提供可分配的目标整卡";
+                        && !"nvidia.com/gpu".equals(t.getKey()))) {
+            return "节点存在验收任务无法容忍的污点";
+        }
+        if (resource == null || resource.getAllocatable() == null || resource.getRemaining() == null) {
+            return "缺少整卡可分配量或使用量";
+        }
+        if (resource.getAllocatable() <= 0) {
+            return "DRA 驱动尚未提供可分配的目标整卡";
+        }
         return null;
     }
 
@@ -141,9 +169,13 @@ public final class GpuValidationGroups {
 
     /** Conservative subset verified against the repository's 26.7 matrix. Unreviewed combinations remain unknown. */
     private static String officialStatus(Map<String, String> b) {
-        if (!b.getOrDefault("operatorVersion", "").matches("v?26\\.7\\.[0-9]+")) return "UNKNOWN";
+        if (!b.getOrDefault("operatorVersion", "").matches("v?26\\.7\\.[0-9]+")) {
+            return "UNKNOWN";
+        }
         String product = b.getOrDefault("product", "").toUpperCase(Locale.ROOT).replace(' ', '-');
-        if ("amd64".equals(b.get("architecture")) && product.contains("GEFORCE-RTX-")) return "NOT_LISTED";
+        if ("amd64".equals(b.get("architecture")) && product.contains("GEFORCE-RTX-")) {
+            return "NOT_LISTED";
+        }
         boolean supported = product.matches("(?:NVIDIA-)?(?:A100|H100|L4|L40S)(?:-(?:SXM[0-9]?|PCIE|[0-9]+GB))*")
                 && "amd64".equals(b.get("architecture")) && "linux".equals(b.get("os"))
                 && b.getOrDefault("operatorVersion", "").matches("v?26\\.7\\.3")
@@ -160,48 +192,70 @@ public final class GpuValidationGroups {
 
     private static boolean conflicting(NodeGpuDTO.Owner inventory, NodeGpuDTO.Owner preflight) {
         if (inventory != null && "CONFLICT".equals(inventory.getObserved())
-                || preflight != null && "CONFLICT".equals(preflight.getObserved())) return true;
-        if (inventory == null || preflight == null) return false;
+                || preflight != null && "CONFLICT".equals(preflight.getObserved())) {
+            return true;
+        }
+        if (inventory == null || preflight == null) {
+            return false;
+        }
         if ("EXTERNAL".equals(inventory.getObserved()) && "OPERATOR".equals(preflight.getObserved())
-                || "OPERATOR".equals(inventory.getObserved()) && "EXTERNAL".equals(preflight.getObserved())) return true;
+                || "OPERATOR".equals(inventory.getObserved()) && "EXTERNAL".equals(preflight.getObserved())) {
+            return true;
+        }
         String a = inventory.getVersion(), b = preflight.getVersion();
         return a != null && !a.isBlank() && b != null && !b.isBlank()
                 && !a.replaceFirst("^v", "").equals(b.replaceFirst("^v", ""));
     }
 
     private static String observedVersion(NodeGpuDTO.Owner inventory, NodeGpuDTO.Owner preflight) {
-        if (preflight != null && preflight.getVersion() != null && !preflight.getVersion().isBlank())
+        if (preflight != null && preflight.getVersion() != null && !preflight.getVersion().isBlank()) {
             return preflight.getVersion();
+        }
         return inventory == null ? null : inventory.getVersion();
     }
 
     // The platform mirror keeps the upstream host under the optional Harbor project.
     // Only a platform-managed release can select the mirror for an automated probe.
     static String cudaMirror(GpuOperatorPreflightDTO preflight) {
-        if (preflight == null || preflight.getControllers() == null || preflight.getControllers().size() != 1)
+        if (preflight == null || preflight.getControllers() == null || preflight.getControllers().size() != 1) {
             return null;
+        }
         var controller = preflight.getControllers().getFirst();
-        if (!"PLATFORM".equals(controller.getOwnership()) || controller.getImage() == null) return null;
+        if (!"PLATFORM".equals(controller.getOwnership()) || controller.getImage() == null) {
+            return null;
+        }
         String image = controller.getImage().split("@", 2)[0];
         int tag = image.lastIndexOf(':');
-        if (tag > image.lastIndexOf('/')) image = image.substring(0, tag);
+        if (tag > image.lastIndexOf('/')) {
+            image = image.substring(0, tag);
+        }
         String suffix = "/nvcr.io/nvidia/gpu-operator";
-        if (!image.endsWith(suffix)) return null;
+        if (!image.endsWith(suffix)) {
+            return null;
+        }
         return image.substring(0, image.length() - suffix.length()) + "/docker.io/nvidia/cuda";
     }
 
     private static String operatorVersion(GpuOperatorPreflightDTO preflight) {
-        if (preflight == null || preflight.getControllers() == null) return null;
+        if (preflight == null || preflight.getControllers() == null) {
+            return null;
+        }
         var controllers = preflight.getControllers();
-        if (controllers.isEmpty() && "ABSENT".equals(preflight.getOperatorOwnership())) return "ABSENT";
-        if (controllers.size() != 1 || !Boolean.TRUE.equals(controllers.getFirst().getReady())) return null;
+        if (controllers.isEmpty() && "ABSENT".equals(preflight.getOperatorOwnership())) {
+            return "ABSENT";
+        }
+        if (controllers.size() != 1 || !Boolean.TRUE.equals(controllers.getFirst().getReady())) {
+            return null;
+        }
         String version = controllers.getFirst().getVersion();
         return version != null && version.matches("v?[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][\\w.-]+)?") ? version : null;
     }
 
     private static void put(Map<String,String> map, String key, String value) {
         if (value != null && !value.isBlank() && !"UNKNOWN".equalsIgnoreCase(value)
-                && !"CONFLICT".equalsIgnoreCase(value)) map.put(key, value);
+                && !"CONFLICT".equalsIgnoreCase(value)) {
+            map.put(key, value);
+        }
     }
 
     /** Length-prefix ordered UTF-8 fields so embedded separators never alias another configuration. */

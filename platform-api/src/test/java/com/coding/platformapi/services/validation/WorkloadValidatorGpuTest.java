@@ -38,8 +38,12 @@ class WorkloadValidatorGpuTest {
 
     private WorkloadDTO workload(String request, String limit, boolean init) {
         var resources = new ResourcesDTO();
-        if (!request.isEmpty()) resources.setRequests(Map.of(GPU, new BigDecimal(request)));
-        if (!limit.isEmpty()) resources.setLimits(Map.of(GPU, new BigDecimal(limit)));
+        if (!request.isEmpty()) {
+            resources.setRequests(Map.of(GPU, new BigDecimal(request)));
+        }
+        if (!limit.isEmpty()) {
+            resources.setLimits(Map.of(GPU, new BigDecimal(limit)));
+        }
         var worker = new ContainerDTO();
         worker.setName("worker");
         worker.setResources(resources);
@@ -47,7 +51,9 @@ class WorkloadValidatorGpuTest {
         main.setName("main");
         var spec = new PodSpecDTO();
         spec.setContainers(List.of(init ? main : worker));
-        if (init) spec.setInitContainers(List.of(worker));
+        if (init) {
+            spec.setInitContainers(List.of(worker));
+        }
         spec.setNodeSelector(Map.of("example.com/zone", "east"));
         var template = new PodTemplateDTO();
         template.setSpec(spec);

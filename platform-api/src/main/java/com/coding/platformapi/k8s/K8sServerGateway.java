@@ -148,7 +148,9 @@ public class K8sServerGateway {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
-            if (path.startsWith("/secrets")) throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 接口调用失败");
+            if (path.startsWith("/secrets")) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 接口调用失败");
+            }
             if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
                 // 序列化或上游异常可能包含 PEM，禁止将异常详情转给日志和操作记录。
                 throw new CloudPlatformException(EnumResponseType.ERROR, "调用 Istio HTTPS 证书接口失败");
@@ -348,8 +350,12 @@ public class K8sServerGateway {
     }
 
     private void passThroughAuthorization(HttpHeaders headers) {
-        if (AuditTrail.requestId() != null) headers.set(AuditHeaders.REQUEST,AuditTrail.requestId());
-        if (AuditTrail.executionId() != null) headers.set(AuditHeaders.EXECUTION,AuditTrail.executionId());
+        if (AuditTrail.requestId() != null) {
+            headers.set(AuditHeaders.REQUEST,AuditTrail.requestId());
+        }
+        if (AuditTrail.executionId() != null) {
+            headers.set(AuditHeaders.EXECUTION,AuditTrail.executionId());
+        }
         String authorization = effectiveAuthorization();
         if (authorization != null) {
             headers.set(HttpHeaders.AUTHORIZATION, authorization);

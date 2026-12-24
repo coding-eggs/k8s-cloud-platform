@@ -6,17 +6,49 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface PlatformAppCopyMapper {
+    /**
+     * 按目标应用 ID 查询复制记录。
+     *
+     * @param targetAppId 目标应用 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppCopy selectByTarget(@Param("targetAppId") String targetAppId);
 
+    /**
+     * 按目标应用 ID 查询并锁定复制记录。
+     *
+     * @param targetAppId 目标应用 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppCopy selectByTargetForUpdate(@Param("targetAppId") String targetAppId);
 
+    /**
+     * 更新目标应用的待处理绑定信息。
+     *
+     * @param targetAppId 目标应用 ID
+     * @param pendingJson 待处理绑定的 JSON 数据
+     * @return 受影响的行数
+     */
     int updatePending(@Param("targetAppId") String targetAppId, @Param("pendingJson") String pendingJson);
 
+    /**
+     * 按来源应用 ID 和请求 ID 查找复制记录。
+     *
+     * @param sourceAppId 来源应用 ID
+     * @param requestId 复制请求 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppCopy selectByRequest(@Param("sourceAppId") String sourceAppId, @Param("requestId") String requestId);
 
     /** 只锁目标命名空间分配。其他命名空间的复制可并行。 */
     String lockTargetAllocation(@Param("tenantId") String tenantId, @Param("clusterId") String clusterId,
                                 @Param("namespace") String namespace);
 
+    /**
+     * 写入一条应用复制记录。
+     *
+     * @param row 应用复制记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAppCopy row);
 }

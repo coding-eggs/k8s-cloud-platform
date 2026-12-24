@@ -14,7 +14,9 @@ public record AuthorizationView(List<String> platformRoles, List<String> permiss
     }
 
     static AuthorizationView delegated(AuthorizationView platform) {
-        if (platform == null || platform.platformRoles().isEmpty()) return null;
+        if (platform == null || platform.platformRoles().isEmpty()) {
+            return null;
+        }
         return new AuthorizationView(List.of(), tenantCodes(platform.permissions()), true);
     }
 

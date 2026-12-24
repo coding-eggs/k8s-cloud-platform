@@ -14,7 +14,9 @@ public record ComponentDef(String code, String name, String apiGroup,
     /** 组件可能涉及多个 API 组。组名只作关联线索，不能据此认定安装或资源托管关系。 */
     public List<String> extensionGroups() {
         var groups = new java.util.ArrayList<String>();
-        if (apiGroup != null) groups.add(apiGroup);
+        if (apiGroup != null) {
+            groups.add(apiGroup);
+        }
         switch (code) {
             case "tekton" -> groups.addAll(List.of("operator.tekton.dev", "triggers.tekton.dev",
                     "resolution.tekton.dev", "pipelinesascode.tekton.dev"));

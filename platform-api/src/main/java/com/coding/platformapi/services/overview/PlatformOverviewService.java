@@ -104,7 +104,9 @@ public class PlatformOverviewService {
             }
             connected++;
             connectedIds.add(c.getClusterId());
-            if (snap.getServerVersion() != null) versions.put(c.getClusterId(), snap.getServerVersion());
+            if (snap.getServerVersion() != null) {
+                versions.put(c.getClusterId(), snap.getServerVersion());
+            }
             slices.addAll(clusterSlices);
             List<MiddlewareService.LiveStatus> mwStatuses = liveStatusesOf(c.getClusterId());
             byNamespace.addAll(countsOf(c, clusterSlices, mwStatuses));

@@ -34,25 +34,31 @@ public class ExpansionUsageService {
     public Comparison tenant(String allocationId, Part part) {
         String tenant = auth.hatTenantId();
         var allocation = allocations.selectByPrimaryKey(allocationId);
-        if (tenant == null || allocation == null || !tenant.equals(allocation.getTenantId()))
+        if (tenant == null || allocation == null || !tenant.equals(allocation.getTenantId())) {
             throw new CloudPlatformException(EnumResponseType.ALLOCATION_NOT_EXIST);
+        }
         // Shared namespace boundary includes ACTIVE lifecycle and database-clock expiry.
         var active = allocations.selectByTenantClusterNs(tenant, allocation.getClusterId(), allocation.getNamespace());
-        if (active == null || !allocationId.equals(active.getId()))
+        if (active == null || !allocationId.equals(active.getId())) {
             throw new CloudPlatformException(EnumResponseType.ALLOCATION_NOT_EXIST, "空间分配已失效");
+        }
         return compare(active, part, tenant);
     }
 
     public Comparison review(String requestId, Part part) {
-        if (!auth.isPlatformSide()) throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "需要平台管理员权限");
+        if (!auth.isPlatformSide()) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "需要平台管理员权限");
+        }
         var request = requests.findForComparison(requestId);
-        if (request == null || !"EXPAND".equals(request.getKind()) || request.getAllocationId() == null)
+        if (request == null || !"EXPAND".equals(request.getKind()) || request.getAllocationId() == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "扩容申请不存在");
+        }
         var allocation = allocations.selectByPrimaryKey(request.getAllocationId());
         if (allocation == null || !Objects.equals(request.getTenantId(), allocation.getTenantId())
                 || !Objects.equals(request.getClusterId(), allocation.getClusterId())
-                || !Objects.equals(request.getNamespace(), allocation.getNamespace()))
+                || !Objects.equals(request.getNamespace(), allocation.getNamespace())) {
             throw new CloudPlatformException(EnumResponseType.ALLOCATION_NOT_EXIST, "原空间分配已失效");
+        }
         return compare(allocation, part, null);
     }
 
@@ -64,17 +70,21 @@ public class ExpansionUsageService {
             return new Comparison(snapshot.getStat(), snapshot.getSampledAt(), null);
         }
         var cluster = clusters.selectByPrimaryKey(clusterId);
-        if (cluster == null || cluster.getDeletedAt() != null || cluster.getClusterName() == null || cluster.getClusterName().isBlank())
+        if (cluster == null || cluster.getDeletedAt() != null || cluster.getClusterName() == null || cluster.getClusterName().isBlank()) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "集群监控标识不可用");
+        }
         long end = Instant.now().getEpochSecond() / STEP * STEP;
         long start = end - Duration.ofDays(7).toSeconds();
         // The rate window and Prometheus lookback must also fall within this allocation's lifetime.
         long eligible = allocation.getCreateTime() == null ? start
                 : Math.max(start, allocation.getCreateTime().toInstant().getEpochSecond() + 301);
         long from = Math.ceilDiv(eligible, STEP) * STEP;
-        if (from > end) return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, List.of()));
-        if (clusters.hasOverlappingMetricName(clusterId, cluster.getClusterName(), new Date((from - 300) * 1000)))
+        if (from > end) {
+            return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, List.of()));
+        }
+        if (clusters.hasOverlappingMetricName(clusterId, cluster.getClusterName(), new Date((from - 300) * 1000))) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "监控窗口内存在同名集群，无法区分用量");
+        }
         var rows = thanos.queryCompleteRange(ExpansionUsage.query(cluster.getClusterName(), namespace),
                 from, end, STEP, ExpansionUsage.Labels.class);
         return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, rows));

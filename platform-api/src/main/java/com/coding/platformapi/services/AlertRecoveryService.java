@@ -55,7 +55,9 @@ public class AlertRecoveryService {
 
     @Scheduled(fixedDelayString = "${platform.alert.recovery.interval-ms:120000}")
     void tick() {
-        if (!running.compareAndSet(false, true)) return;
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
         // Prometheus 可能跨网段，调度线程还要运行应用发布等任务。
         Thread.startVirtualThread(() -> {
             try {
@@ -75,11 +77,15 @@ public class AlertRecoveryService {
         for (RecoveryTarget target : events.recoveryTargets(cutoff)) {
             try {
                 var rules = prometheus.alertSnapshot(target.prometheusUrl().replaceAll("/+$", ""), now);
-                if (rules.isEmpty()) continue;
+                if (rules.isEmpty()) {
+                    continue;
+                }
                 Map<Key, Observation> pending = new HashMap<>();
                 int resolved = checkCluster(target, rules, now, pending);
                 next.putAll(pending);
-                if (resolved > 0) log.info("告警核对完成，集群 {} 恢复 {} 条历史告警", target.clusterId(), resolved);
+                if (resolved > 0) {
+                    log.info("告警核对完成，集群 {} 恢复 {} 条历史告警", target.clusterId(), resolved);
+                }
             } catch (RuntimeException e) {
                 log.warn("告警核对失败，集群 {} 等待下轮重查，原因 {}", target.clusterId(), e.getClass().getSimpleName());
             }
@@ -96,8 +102,12 @@ public class AlertRecoveryService {
             var page = events.firingPage(target.clusterId(), cutoff, afterId, PAGE_SIZE);
             for (FiringEpisode event : page) {
                 var rule = rules.get(event.alertname());
-                if (rule == null || !rule.evaluatedAt().isAfter(event.receivedAt().toInstant())) continue;
-                if (event.nextStart() == null && !absent(event, rule.instances())) continue;
+                if (rule == null || !rule.evaluatedAt().isAfter(event.receivedAt().toInstant())) {
+                    continue;
+                }
+                if (event.nextStart() == null && !absent(event, rule.instances())) {
+                    continue;
+                }
                 Key key = new Key(target, event.id());
                 var first = previous.get(key);
                 if (first == null || !first.stillApplies(event, now)) {
@@ -111,23 +121,31 @@ public class AlertRecoveryService {
                     resolved += events.resolveIfUnchanged(target, event, end);
                 }
             }
-            if (page.size() < PAGE_SIZE) return resolved;
+            if (page.size() < PAGE_SIZE) {
+                return resolved;
+            }
             afterId = page.getLast().id();
         }
     }
 
     private boolean absent(FiringEpisode event, List<Map<String, String>> instances) {
-        if (event.labels() == null) return false;
+        if (event.labels() == null) {
+            return false;
+        }
         try {
             var labels = json.readTree(event.labels());
-            if (!event.alertname().equals(labels.path("alertname").asString(""))) return false;
+            if (!event.alertname().equals(labels.path("alertname").asString(""))) {
+                return false;
+            }
             for (var live : instances) {
                 boolean distinct = IDENTITY.stream().anyMatch(key -> {
                     String actual = live.get(key);
                     String stored = labels.path(key).asString("");
                     return actual != null && !actual.isBlank() && !stored.isBlank() && !actual.equals(stored);
                 });
-                if (!distinct) return false;
+                if (!distinct) {
+                    return false;
+                }
             }
             return true;
         } catch (RuntimeException e) {

@@ -223,6 +223,14 @@ public class GatewayConverter {
 
     @FunctionalInterface
     private interface NestedOverlay {
+        /**
+         * 合并现有网关配置与 DTO 中已建模的字段。
+         *
+         * @param live 线上配置
+         * @param dto 提交的配置
+         * @param modeledKeys 已建模的字段名
+         * @return 合并后的配置
+         */
         Map<String, Object> apply(Map<String, Object> live, Map<String, Object> dto, List<String> modeledKeys);
     }
 

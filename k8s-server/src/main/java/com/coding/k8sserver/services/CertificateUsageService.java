@@ -24,7 +24,9 @@ public class CertificateUsageService {
 
     public List<Usage> find(KubernetesClient client, String namespace, Set<String> secretNames) {
         CertificateRules.namespace(namespace);
-        if (secretNames == null || secretNames.isEmpty()) return List.of();
+        if (secretNames == null || secretNames.isEmpty()) {
+            return List.of();
+        }
         secretNames.forEach(CertificateRules::name);
         var scan = new Scan(namespace, Set.copyOf(secretNames), new LinkedHashSet<>());
         var apps = client.apps();
@@ -55,18 +57,26 @@ public class CertificateUsageService {
             try {
                 items = list.get();
             } catch (KubernetesClientException e) {
-                if (e.getCode() != 403) throw e;
+                if (e.getCode() != 403) {
+                    throw e;
+                }
                 throw new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN,
                         "无法完整查询证书挂载，缺少命名空间 " + namespace + " 的 " + resource + " list 权限");
             }
             for (var workload : items) {
                 var meta = workload.getMetadata();
                 if (meta == null || !namespace.equals(meta.getNamespace()) || meta.getName() == null
-                        || meta.getDeletionTimestamp() != null || generated(workload)) continue;
+                        || meta.getDeletionTimestamp() != null || generated(workload)) {
+                    continue;
+                }
                 var pod = template.apply(workload);
-                if (pod == null || pod.getSpec() == null) continue;
+                if (pod == null || pod.getSpec() == null) {
+                    continue;
+                }
                 var podMeta = pod.getMetadata();
-                if (podMeta != null && podMeta.getNamespace() != null && !namespace.equals(podMeta.getNamespace())) continue;
+                if (podMeta != null && podMeta.getNamespace() != null && !namespace.equals(podMeta.getNamespace())) {
+                    continue;
+                }
                 mounts(workload, pod);
             }
         }
@@ -75,21 +85,31 @@ public class CertificateUsageService {
             var spec = pod.getSpec();
             Map<String,Volume> volumes = new HashMap<>();
             for (var volume : spec.getVolumes()) {
-                if (volume.getSecret() != null || volume.getProjected() != null) volumes.put(volume.getName(), volume);
+                if (volume.getSecret() != null || volume.getProjected() != null) {
+                    volumes.put(volume.getName(), volume);
+                }
             }
-            if (volumes.isEmpty()) return;
+            if (volumes.isEmpty()) {
+                return;
+            }
 
             // chart 的 app 是应用 ID，app-node 是服务节点 key。不能从名称或第三方 Helm 标签推断归属。
             var labels = labels(workload.getMetadata());
-            if (!labels.containsKey(APP)) labels = labels(pod.getMetadata());
+            if (!labels.containsKey(APP)) {
+                labels = labels(pod.getMetadata());
+            }
             String app = labels.get(APP);
             String node = app == null ? null : labels.get(NODE);
             for (var container : Stream.concat(spec.getContainers().stream(), spec.getInitContainers().stream()).toList()) {
                 for (var mount : container.getVolumeMounts()) {
                     var volume = volumes.get(mount.getName());
-                    if (volume == null || mount.getMountPath() == null) continue;
+                    if (volume == null || mount.getMountPath() == null) {
+                        continue;
+                    }
                     for (String secret : mountedSecrets(volume, mount.getSubPath())) {
-                        if (!secrets.contains(secret)) continue;
+                        if (!secrets.contains(secret)) {
+                            continue;
+                        }
                         rows.add(new Usage(secret, workload.getKind(), workload.getMetadata().getName(), app, node,
                                 container.getName(), mount.getMountPath(),
                                 mount.getSubPath() != null && !mount.getSubPath().isBlank()
@@ -112,10 +132,14 @@ public class CertificateUsageService {
         if (volume.getProjected() != null) {
             for (var projection : volume.getProjected().getSources()) {
                 var secret = projection.getSecret();
-                if (secret == null || secret.getName() == null) continue;
+                if (secret == null || secret.getName() == null) {
+                    continue;
+                }
                 if (subPath != null && !subPath.isBlank() && !secret.getItems().isEmpty()
                         && secret.getItems().stream().noneMatch(item -> subPath.equals(item.getPath())
-                            || item.getPath().startsWith(subPath + "/"))) continue;
+                            || item.getPath().startsWith(subPath + "/"))) {
+                    continue;
+                }
                 result.add(secret.getName());
             }
         }

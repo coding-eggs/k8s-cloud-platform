@@ -44,7 +44,9 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     }
 
     private SecretDTO describe(Secret source) {
-        if (source == null) return null;
+        if (source == null) {
+            return null;
+        }
         SecretDTO result = converter.revert(source);
         result.setPurpose(classify.apply(source));
         return result;
@@ -89,14 +91,20 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
 
     public SecretDTO reveal(String namespace, String name) {
         Secret live = required(namespace, name);
-        if (!"GENERAL".equals(classify.apply(live))) throw denied("该凭据不允许通过 Secret 页面查看原值");
+        if (!"GENERAL".equals(classify.apply(live))) {
+            throw denied("该凭据不允许通过 Secret 页面查看原值");
+        }
         return CoreV1SecretConverter.reveal(live);
     }
 
     private Secret required(String namespace, String name) {
-        if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) throw denied("缺少命名空间或名称");
+        if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
+            throw denied("缺少命名空间或名称");
+        }
         var live = client.secrets().inNamespace(namespace).withName(name).get();
-        if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        if (live == null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        }
         return live;
     }
 
@@ -113,11 +121,13 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     }
 
     private static void checkInput(SecretDTO input) {
-        if (input.getLabels() != null && input.getLabels().keySet().stream().anyMatch(k -> k.startsWith("platform.coding/")))
+        if (input.getLabels() != null && input.getLabels().keySet().stream().anyMatch(k -> k.startsWith("platform.coding/"))) {
             throw denied("不能通过通用 Secret 设置平台托管标签");
+        }
         if (input.getData() != null && input.getData().values().stream().anyMatch(v ->
-                v == null || "******".equals(v) || "••••••".equals(v)))
+                v == null || "******".equals(v) || "••••••".equals(v))) {
             throw denied("不能提交掩码，请保留原值或输入新值");
+        }
     }
 
     @Override
@@ -128,7 +138,9 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         try {
             return summary(client.secrets().inNamespace(secret.getNamespace()).resource(in).create());
         } catch (KubernetesClientException e) {
-            if (e.getCode() == 409) throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
+            if (e.getCode() == 409) {
+                throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
+            }
             throw new CloudPlatformException(EnumResponseType.ERROR, "Secret 创建失败，请检查类型、键名和数据格式");
         }
     }
@@ -136,14 +148,21 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     static Secret merge(Secret live, SecretDTO delta) {
         checkInput(delta);
         if (!StringUtils.hasText(delta.getResourceVersion())
-                || !Objects.equals(delta.getResourceVersion(), live.getMetadata().getResourceVersion()))
+                || !Objects.equals(delta.getResourceVersion(), live.getMetadata().getResourceVersion())) {
             throw denied("Secret 已更改，请刷新后重试");
-        if (!Objects.equals(live.getType(), delta.getType())) throw denied("不能更改 Secret 类型");
+        }
+        if (!Objects.equals(live.getType(), delta.getType())) {
+            throw denied("不能更改 Secret 类型");
+        }
         var data = new LinkedHashMap<String, String>();
-        if (live.getData() != null) data.putAll(live.getData());
+        if (live.getData() != null) {
+            data.putAll(live.getData());
+        }
         if (delta.getRemovedKeys() != null) {
             for (String key : delta.getRemovedKeys()) {
-                if (delta.getData() != null && delta.getData().containsKey(key)) throw denied("同一键不能同时删除和替换");
+                if (delta.getData() != null && delta.getData().containsKey(key)) {
+                    throw denied("同一键不能同时删除和替换");
+                }
                 data.remove(key);
             }
         }

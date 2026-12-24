@@ -79,7 +79,9 @@ class TenantBusinessRbacTest {
         for (var r : List.of("deployments", "statefulsets", "daemonsets")) {
             rules.require("apps", r, "list", "get", "create", "patch", "delete");
         }
-        for (var r : List.of("replicasets", "controllerrevisions")) rules.require("apps", r, "list", "get");
+        for (var r : List.of("replicasets", "controllerrevisions")) {
+            rules.require("apps", r, "list", "get");
+        }
         rules.require("autoscaling", "horizontalpodautoscalers", "list", "get", "create", "patch", "delete");
         rules.require("batch", "jobs", "get", "list", "create", "delete");
         rules.require("", "pods", "get", "list", "delete");

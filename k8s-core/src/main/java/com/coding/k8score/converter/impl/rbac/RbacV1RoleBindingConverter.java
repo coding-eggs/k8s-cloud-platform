@@ -56,7 +56,9 @@ public class RbacV1RoleBindingConverter implements CommonConverter<RoleBinding, 
 
     @Override
     public RoleBindingDTO revert(RoleBinding roleBinding) {
-        if (roleBinding == null) return null;
+        if (roleBinding == null) {
+            return null;
+        }
 
         RoleBindingDTO dto = new RoleBindingDTO();
 

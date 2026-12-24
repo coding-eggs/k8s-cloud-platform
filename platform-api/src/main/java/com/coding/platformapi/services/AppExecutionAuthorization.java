@@ -30,6 +30,7 @@ class AppExecutionAuthorization {
     private String dataKey = "data";
 
     interface Scope extends AutoCloseable {
+        /** 结束当前发布授权上下文。 */
         @Override void close();
     }
 
@@ -49,8 +50,9 @@ class AppExecutionAuthorization {
                 throw new Denied("发布凭据无效，请重新授权");
             }
             var jwt = decoder.decode(bearer.substring(7).trim());
-            if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(java.time.Instant.now()))
+            if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(java.time.Instant.now())) {
                 throw new Denied("发布凭据已过期，请重新授权");
+            }
             var identity = new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt);
             var user = auth.current(identity);
             String tenant = user == null || user.getTenantInfo() == null ? null : user.getTenantInfo().getTenantId();

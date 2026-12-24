@@ -77,7 +77,9 @@ public class AppRenderService {
                         req.getInjectByNode() == null ? java.util.List.of()
                                 : req.getInjectByNode().getOrDefault(node.getKey(), java.util.List.of());
                 var selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
-                if (selection != null && quota == null) quota = gpu.quota(req.getClusterId(), req.getNamespace());
+                if (selection != null && quota == null) {
+                    quota = gpu.quota(req.getClusterId(), req.getNamespace());
+                }
                 var row = selection == null ? null : AppGpuRelease.approved(quota, selection.specId());
                 var chartValues = AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
                         req.getRevision() == null ? 0 : req.getRevision(), node, inject, row);
@@ -117,7 +119,9 @@ public class AppRenderService {
                     docs.add(doc);
                 }
             }
-            if (quota != null) gpu.check(req.getClusterId(), req.getContext().tenantId(), String.join("\n---\n", docs), quota);
+            if (quota != null) {
+                gpu.check(req.getClusterId(), req.getContext().tenantId(), String.join("\n---\n", docs), quota);
+            }
         } catch (RuntimeException e) {
             problems.add(AppProblemDTO.error(null, e.getMessage()));
         } finally {
@@ -141,20 +145,26 @@ public class AppRenderService {
                     problems.add(AppProblemDTO.error(null, "线上对象缺少服务标签，无法安全地局部发布，请勾选全部服务"));
                     break;
                 }
-                if (!req.getRetainedNodes().contains(key)) continue;
+                if (!req.getRetainedNodes().contains(key)) {
+                    continue;
+                }
                 var ref = refOf(doc, req.getNamespace());
                 if (ref == null || !req.getNamespace().equals(ref.getNamespace())
                         || !seen.add(ref.getKind() + "/" + ref.getName())) {
                     problems.add(AppProblemDTO.error(key, "服务 " + key + " 的线上对象无效或与本次发布重名"));
                     continue;
                 }
-                if ("Deployment".equals(ref.getKind()) || "StatefulSet".equals(ref.getKind())) missing.remove(key);
+                if ("Deployment".equals(ref.getKind()) || "StatefulSet".equals(ref.getKind())) {
+                    missing.remove(key);
+                }
                 ref.setRetainedNode(key);
                 refs.add(ref);
                 docs.add(doc);
             }
-            if (!missing.isEmpty()) problems.add(AppProblemDTO.error(null, "线上清单缺少服务 " + String.join("、", missing)
-                    + "，请一并勾选后重新发布"));
+            if (!missing.isEmpty()) {
+                problems.add(AppProblemDTO.error(null, "线上清单缺少服务 " + String.join("、", missing)
+                        + "，请一并勾选后重新发布"));
+            }
         }
         out.setManifest(String.join("\n---\n", docs));
         out.setObjects(refs);

@@ -112,13 +112,19 @@ public class StorageClassService {
 
     /** 按实际供应方判断。同一个驱动可能对应多个任意命名的存储类。 */
     private static String feature(String provisioner) {
-        if ("nfs.csi.k8s.io".equals(provisioner)) return "volume-snapshot";
-        if ("driver.longhorn.io".equals(provisioner)) return "longhorn-storage";
+        if ("nfs.csi.k8s.io".equals(provisioner)) {
+            return "volume-snapshot";
+        }
+        if ("driver.longhorn.io".equals(provisioner)) {
+            return "longhorn-storage";
+        }
         return null;
     }
 
     private Map<String, ComponentFlagDTO> flagsFor(String clusterId, List<String> drivers) {
-        if (drivers.stream().noneMatch(d -> feature(d) != null)) return Map.of();
+        if (drivers.stream().noneMatch(d -> feature(d) != null)) {
+            return Map.of();
+        }
         try {
             return components.flags(clusterId);
         } catch (RuntimeException unavailable) {
@@ -135,10 +141,14 @@ public class StorageClassService {
 
     private static String reason(String driver, String probeIssue, Map<String, ComponentFlagDTO> flags) {
         String feature = feature(driver);
-        if (feature == null) return probeIssue;
+        if (feature == null) {
+            return probeIssue;
+        }
         var flag = flags.get(feature);
         if (flag == null || !flag.available()) {
-            if (flag != null && StringUtils.hasText(flag.reason())) return flag.reason();
+            if (flag != null && StringUtils.hasText(flag.reason())) {
+                return flag.reason();
+            }
             return "暂时无法获取 " + driver + " 组件状态，请重新探测";
         }
         return probeIssue;
@@ -151,7 +161,9 @@ public class StorageClassService {
 
     /** 组件一次可以开多块盘。未指定存储类的盘需实际可用的默认类，已有盘不参与。 */
     void requireProvisioning(String clusterId, Set<String> names, String action) {
-        if (names.isEmpty()) return;
+        if (names.isEmpty()) {
+            return;
+        }
         var rows = provisioners(clusterId);
         for (String name : names) {
             var selected = requireClass(rows, name, action);
@@ -199,7 +211,9 @@ public class StorageClassService {
 
     /**设为 / 取消集群默认存储类（管理员）。透传 k8s-server；"设时清掉其它已默认的 SC（单默认）"逻辑在 k8s-core。 */
     public StorageClassDTO setDefault(String name, boolean isDefault, String tenantId, String clusterId) {
-        if (isDefault) requireAvailable(clusterId, name, "设置默认存储类");
+        if (isDefault) {
+            requireAvailable(clusterId, name, "设置默认存储类");
+        }
         return storageClassClient.setDefault(name, tenantId, clusterId, isDefault);
     }
 

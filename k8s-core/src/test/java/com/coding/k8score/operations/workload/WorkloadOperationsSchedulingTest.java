@@ -84,7 +84,9 @@ class WorkloadOperationsSchedulingTest {
         when(sets.inNamespace("team")).thenReturn(historyNs);
         when(historyNs.list()).thenReturn(new ReplicaSetListBuilder().withItems(history).build());
         var guarded = ops.withSchedulingGuards(spec -> {
-            if ("master".equals(spec.getNodeName())) throw new IllegalArgumentException("blocked");
+            if ("master".equals(spec.getNodeName())) {
+                throw new IllegalArgumentException("blocked");
+            }
         });
         assertThatThrownBy(() -> guarded.rollback("team", "web", 1)).hasMessage("blocked");
         verify(ns, never()).resource(any(Deployment.class));

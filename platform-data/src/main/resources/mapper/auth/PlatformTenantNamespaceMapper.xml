@@ -30,7 +30,10 @@
     where <include refid="ActiveAllocation" />
   </sql>
   <select id="listActiveByTenant" resultMap="AllocationListMap">
-    select n.*, kc.cluster_name from platform_tenant_namespace n
+    select
+      n.`lifecycle_attempt_at`, n.`id`, n.`tenant_id`, n.`namespace`, n.`cluster_id`, n.`role_template_id`,
+      n.`create_time`, n.`expires_at`, n.`namespace_uid`, n.`lifecycle`, n.`lifecycle_error`, kc.cluster_name
+    from platform_tenant_namespace n
     join k8s_cluster kc on kc.cluster_id = n.cluster_id
     where <include refid="ActiveAllocation" /> and n.tenant_id = #{tenantId}
     order by n.cluster_id, n.namespace
@@ -252,7 +255,10 @@
   </update>
 
   <select id="lock" parameterType="java.lang.String" resultType="com.coding.data.models.auth.PlatformTenantNamespace">
-    SELECT * FROM platform_tenant_namespace WHERE id=#{id} FOR UPDATE
+    SELECT
+      `lifecycle_attempt_at`, `id`, `tenant_id`, `namespace`, `cluster_id`, `role_template_id`,
+      `create_time`, `expires_at`, `namespace_uid`, `lifecycle`, `lifecycle_error`
+    FROM platform_tenant_namespace WHERE id=#{id} FOR UPDATE
   </select>
 
   <update id="transition">

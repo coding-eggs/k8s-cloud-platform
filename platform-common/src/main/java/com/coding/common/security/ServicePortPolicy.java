@@ -33,8 +33,9 @@ public final class ServicePortPolicy {
 
     public static Integer previous(ServiceDTO live, ServicePortDTO next) {
         for (var p : ports(live)) {
-            if (Objects.equals(p.getPort(), next.getPort()) && protocol(p).equals(protocol(next)))
+            if (Objects.equals(p.getPort(), next.getPort()) && protocol(p).equals(protocol(next))) {
                 return p.getNodePort();
+            }
         }
         return null;
     }
@@ -45,22 +46,34 @@ public final class ServicePortPolicy {
         Set<Integer> reserved = new HashSet<>();
         Set<String> keys = new HashSet<>();
         for (var p : ports(s)) {
-            if (p == null) throw invalid("Service 端口不能为空");
+            if (p == null) {
+                throw invalid("Service 端口不能为空");
+            }
             Integer n = p.getNodePort();
             if (n == null) {
-                if (!allowAllocation && needsPorts(s)) throw invalid("缺少平台分配的 NodePort，请重新保存");
+                if (!allowAllocation && needsPorts(s)) {
+                    throw invalid("缺少平台分配的 NodePort，请重新保存");
+                }
                 continue;
             }
-            if (!lb && !nodePort) throw invalid("只有 NodePort 或 LoadBalancer 服务可以设置 nodePort");
+            if (!lb && !nodePort) {
+                throw invalid("只有 NodePort 或 LoadBalancer 服务可以设置 nodePort");
+            }
             BusinessResourcePolicy.checkNodePort(n, n.equals(previous(live, p)));
-            if (!keys.add(protocol(p) + "/" + n)) throw invalid("同一协议的 NodePort 重复：" + n);
+            if (!keys.add(protocol(p) + "/" + n)) {
+                throw invalid("同一协议的 NodePort 重复：" + n);
+            }
             reserved.add(n);
         }
         Integer health = s.getHealthCheckNodePort();
         if (health != null) {
-            if (!needsHealthPort(s)) throw invalid("只有 Local 模式的 LoadBalancer 可以配置健康检查端口");
+            if (!needsHealthPort(s)) {
+                throw invalid("只有 Local 模式的 LoadBalancer 可以配置健康检查端口");
+            }
             BusinessResourcePolicy.checkNodePort(health, live != null && health.equals(live.getHealthCheckNodePort()));
-            if (!reserved.add(health)) throw invalid("健康检查端口与业务端口重复：" + health);
+            if (!reserved.add(health)) {
+                throw invalid("健康检查端口与业务端口重复：" + health);
+            }
         } else if (!allowAllocation && needsHealthPort(s)) {
             throw invalid("缺少平台分配的健康检查端口，请重新保存");
         }

@@ -80,16 +80,19 @@ public class PermissionService {
      */
     public PermissionMatchResponse match(PermissionMatchRequest req) {
         String method = trimToEmpty(req.getMethod()).toUpperCase();
-        if (!MATCH_METHODS.contains(method))
+        if (!MATCH_METHODS.contains(method)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "方法须为 GET / POST / PUT / DELETE / PATCH");
+        }
         String path = trimToEmpty(req.getPath());
-        if (!path.startsWith("/"))
+        if (!path.startsWith("/")) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "路径须以 / 开头（可粘贴完整 URL，由前端取出 pathname）");
-        if (path.length() > MAX_MATCH_PATH_LENGTH)
+        }
+        if (path.length() > MAX_MATCH_PATH_LENGTH) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "路径长度不能超过 " + MAX_MATCH_PATH_LENGTH);
+        }
 
         List<PlatformPermission> matched = permMapper.selectAllActive().stream()
                 .filter(p -> "API".equals(p.getDomain()))
@@ -107,8 +110,9 @@ public class PermissionService {
     /** 目录分组：组按 domain → code，组内按 resource → action。两处读接口共用，顺序是前端契约。 */
     private static List<PermissionGroup> groupRows(List<PlatformPermission> rows) {
         Map<GroupKey, List<PlatformPermission>> byGroup = new LinkedHashMap<>();
-        for (PlatformPermission p : rows)
+        for (PlatformPermission p : rows) {
             byGroup.computeIfAbsent(new GroupKey(p.getDomain(), p.getCode()), k -> new ArrayList<>()).add(p);
+        }
 
         List<PermissionGroup> groups = new ArrayList<>(byGroup.size());
         for (Map.Entry<GroupKey, List<PlatformPermission>> e : byGroup.entrySet()) {
@@ -166,9 +170,10 @@ public class PermissionService {
         PermissionRegistry candidateReg = new PermissionRegistry(rulesOf(candidate));
         var gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API,
                 MvcEndpoints.live(requestMappingHandlerMapping), candidateReg);
-        if (!gaps.isEmpty())
+        if (!gaps.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.PERMISSION_ENDPOINT_UNCOVERED,
                     "操作会使以下端点失去权限覆盖: " + gaps);
+        }
     }
 
     /** 提交后重读 DB 并原子换表（读方见整旧或整新快照），幽灵规则 WARN 与启动期同口径。 */
@@ -177,9 +182,10 @@ public class PermissionService {
         registry.replaceRules(rules);
         var ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API,
                 MvcEndpoints.live(requestMappingHandlerMapping), registry);
-        if (!ghosts.isEmpty())
+        if (!ghosts.isEmpty()) {
             log.warn("[RBAC] 以下权限行匹配不到任何已注册 endpoint（幽灵行，不影响运行；"
                     + "计划端点可暂时保留，已删除/改名的须清理）: {}", ghosts);
+        }
         log.info("[RBAC] 授权规则已热加载：{} 条 API 规则", rules.size());
     }
 
@@ -188,13 +194,16 @@ public class PermissionService {
                                                           String replaceId, PlatformPermission newRow) {
         List<PlatformPermission> candidate = new ArrayList<>(current);
         if (replaceId != null) {
-            for (int i = 0; i < candidate.size(); i++)
+            for (int i = 0; i < candidate.size(); i++) {
                 if (candidate.get(i).getId().equals(replaceId)) {
-                    if (newRow == null)
+                    if (newRow == null) {
                         candidate.remove(i); // delete：移除目标行
-                    else
+                    }
+                    else {
                         candidate.set(i, newRow); // update：替换目标行
+                    }
                 }
+            }
         } else if (newRow != null) {
             candidate.add(newRow);
         }
@@ -212,27 +221,33 @@ public class PermissionService {
 
     private void validateFields(PermissionPointRequest req) {
         String code = trimToEmpty(req.getCode());
-        if (code.isEmpty() || !(code.startsWith("platform:") || code.startsWith("tenant:")))
+        if (code.isEmpty() || !(code.startsWith("platform:") || code.startsWith("tenant:"))) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "权限码必填且须以 platform: 或 tenant: 开头");
-        if (!DOMAINS.contains(req.getDomain()))
+        }
+        if (!DOMAINS.contains(req.getDomain())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "权限域须为 API / K8S / Page");
+        }
         String action = trimToEmpty(req.getAction()).toUpperCase();
         Set<String> allowed = "Page".equals(req.getDomain()) ? PAGE_ACTIONS : API_ACTIONS;
-        if (!allowed.contains(action))
+        if (!allowed.contains(action)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "Page 域动作须为 view；API/K8S 域动作须为 GET / POST / PUT / DELETE / PATCH / *");
+        }
         String resource = trimToEmpty(req.getResource());
-        if (resource.isEmpty())
+        if (resource.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "资源（API 域为 URL 模式 / Page 域为前端路由 path）必填");
-        if ("API".equals(req.getDomain()) && !resource.startsWith("/"))
+        }
+        if ("API".equals(req.getDomain()) && !resource.startsWith("/")) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "API 域 URL 模式须以 / 开头（支持 Ant 通配，如 /xxx/**）");
-        if ("Page".equals(req.getDomain()) && !resource.startsWith("/"))
+        }
+        if ("Page".equals(req.getDomain()) && !resource.startsWith("/")) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "Page 域 resource 须为前端路由 path（以 / 开头，如 /resources/workloads）");
+        }
     }
 
     /**
@@ -243,18 +258,21 @@ public class PermissionService {
     private PlatformPermission requireOwnRow(String id) {
         PlatformPermission p = requireActive(id);
         String service = p.getService();
-        if (StringUtils.hasText(service) && !PlatformServices.API.equals(service))
+        if (StringUtils.hasText(service) && !PlatformServices.API.equals(service)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "该权限点属于 " + service + "，不能在此修改或删除（随迁移维护）: " + id);
+        }
         return p;
     }
 
     private PlatformPermission requireActive(String id) {
-        if (!StringUtils.hasText(id))
+        if (!StringUtils.hasText(id)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "权限点 id 必填");
+        }
         PlatformPermission p = permMapper.selectByPrimaryKey(id); // XML 已过滤 deleted_at is null
-        if (p == null)
+        if (p == null) {
             throw new CloudPlatformException(EnumResponseType.PERMISSION_NOT_FOUND, "权限点不存在或已删除: " + id);
+        }
         return p;
     }
 

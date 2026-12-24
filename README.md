@@ -545,6 +545,22 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 - 缓存读取失败可以回查数据源。默认配置下，缓存、Harbor 同步锁和 auth 会话共用一个 Redis database，运行期间执行 `FLUSHDB` 会同时清除会话和正在持有的锁。
 - 告警链路的集群侧配置见 [cluster-prerequisites.md](docs/development/cluster-prerequisites.md) §1.8。
 
+### 7.10 Java 开发与代码审查
+
+Agent 开发从 [AGENTS.md](AGENTS.md) 开始。按任务查阅 [Java 编码](docs/standards/java.md)、[数据访问](docs/standards/database.md)、[接口与分层](docs/standards/api.md)、[安全边界](docs/standards/security.md)、[测试与验证](docs/standards/testing.md) 和[审查清单](docs/standards/review.md)。专题文档提炼手册高频规则和项目约定，条款等级以手册原文为准。
+
+以下约定适用于各后端模块的业务代码和测试代码。
+
+后端开发和代码审查采用阿里巴巴 [《Java 开发手册》黄山版](https://github.com/alibaba/p3c/blob/master/Java%E5%BC%80%E5%8F%91%E6%89%8B%E5%86%8C%28%E9%BB%84%E5%B1%B1%E7%89%88%29.pdf) 作为基准，以下项目约定补充手册。审查时区分**强制、推荐、参考**三个等级。强制项逐条核实，推荐项结合维护成本评估，参考项作为设计建议。Java 21 新特性、框架约束和外部协议需要单独判断，记录例外理由，避免机械替换。
+
+审查覆盖 Java 编程、异常与日志、单元测试、安全、MySQL、工程结构和设计。重点检查空值与集合处理、线程池与资源释放、异常传播、敏感信息、租户隔离、SQL 参数绑定、事务边界和模块依赖。问题记录应注明规则依据、文件与行号、影响和验证方式。扫描候选与确认项分开统计，生产代码与测试代码分别列出。参见[后端首次审查报告](docs/development/backend-review.md)。
+
+- **类引用**。在文件顶部用 `import` 导入类型，正文使用短类名。同包和 `java.lang` 中可直接使用的类型无需导入。同一文件需要两个同名类型时，导入其中一个，另一个保留全限定名。例如已导入 Spring 的 `@Service` 时，Kubernetes 的服务对象可以写作 `io.fabric8.kubernetes.api.model.Service`。整理引用时保留反射、配置和字符串中有实际用途的完整类名。
+- **代码注释**。用中文说明容易误读的业务条件、状态变化、权限边界和异常处理。以实现、调用关系和测试能确认的行为为准，无法确认的设计动机或历史原因不写。简单转调无需逐行解释。修改逻辑时同步检查已有注释。
+- **MyBatis SQL**。业务 SQL 统一写在 [Mapper XML 目录](platform-data/src/main/resources/mapper)下对应的 XML 文件中，避免在 Java 接口里用 `@Select`、`@Insert`、`@Update`、`@Delete` 编写 SQL。XML 的 `namespace` 使用 Mapper 接口的全限定名，语句 `id` 与方法名一致。迁移时核对参数绑定、动态条件和结果映射，保留必要的 `@Param`。
+- **接口文档**。对纳入 OpenAPI 文档的控制器使用 `@Tag` 分组，接口方法用 `@Operation` 说明用途。按需用 `@Parameter` 和 `@Schema` 说明参数、字段、单位和默认行为。接口变更时同步更新文档，权限配置按第 7.2 节核对。
+- **变更验证**。整理类引用、补注释或迁移 SQL 时保持业务行为不变。提交前检查 `git diff --check`，按影响范围运行相关测试。仅改注释时可核对差异是否只涉及注释。修改 Mapper 时运行 [MapperXmlBindingTest](platform-data/src/test/java/com/coding/data/mapper/MapperXmlBindingTest.java) 和相关查询测试。跨模块批量重构后在仓库根目录运行 `mvn test`。
+
 ---
 
 ## 8. 文档索引

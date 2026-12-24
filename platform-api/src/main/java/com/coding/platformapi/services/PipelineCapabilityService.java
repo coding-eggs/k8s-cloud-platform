@@ -70,7 +70,9 @@ public class PipelineCapabilityService {
             warnings.add(ci.warning());
             reason = workspaceUnavailableReason(clusterId, warnings);
         }
-        if (reason != null) return new Capability(false, reason, null);
+        if (reason != null) {
+            return new Capability(false, reason, null);
+        }
         return new Capability(true, null, cacheStatus(clusterId, tenantId, namespace),
                 ComponentFeatureGuard.mergeWarnings(warnings.toArray(String[]::new)));
     }
@@ -152,7 +154,9 @@ public class PipelineCapabilityService {
             boolean available = false;
             String reason = null;
             for (StorageClassProvisionerDTO sc : classes) {
-                if (!legacy && !Boolean.TRUE.equals(sc.getIsDefault())) continue;
+                if (!legacy && !Boolean.TRUE.equals(sc.getIsDefault())) {
+                    continue;
+                }
                 String provisioner = sc.getProvisioner();
                 String issue = sc.getUnavailableReason();
                 if (issue == null && (provisioner == null || provisioner.isBlank() || NO_PROVISIONER.equals(provisioner))) {
@@ -161,10 +165,16 @@ public class PipelineCapabilityService {
                 if (issue == null) {
                     available = true;
                     warnings.add(sc.getWarning());
-                } else if (!legacy) return issue;
-                else reason = issue;
+                } else if (!legacy) {
+                    return issue;
+                }
+                else {
+                    reason = issue;
+                }
             }
-            if (available) return null;
+            if (available) {
+                return null;
+            }
             return reason != null ? reason : "创建流水线工作区需要可动态供应的默认 StorageClass";
         } catch (Exception e) {
             log.warn("探测集群 {} 的 StorageClass 失败，按不可用处理", clusterId, e);

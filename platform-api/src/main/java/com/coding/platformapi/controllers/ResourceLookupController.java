@@ -33,13 +33,16 @@ public class ResourceLookupController {
     private ResponseData<Results> search(Query q, String kind) {
         String term = q.term();
         String tenant = auth.effectiveTenantId(q.tenantId());
-        if (tenant == null || (auth.hatTenantId() == null && !auth.isPlatformSide())) throw new IllegalArgumentException("请选择租户");
+        if (tenant == null || (auth.hatTenantId() == null && !auth.isPlatformSide())) {
+            throw new IllegalArgumentException("请选择租户");
+        }
         List<Hit> hits = new ArrayList<>();
         boolean partial = false;
         boolean truncated = false;
         if ("Application".equals(kind)) {
-            for (var app : apps.searchActive(tenant, q.clusterId(), q.namespace(), term))
+            for (var app : apps.searchActive(tenant, q.clusterId(), q.namespace(), term)) {
                 hits.add(new Hit(app.getName(), kind, app.getNamespace(), app.getId()));
+            }
         } else {
             var spaces = allocations.listByTenantAndCluster(tenant,q.clusterId()).stream()
                     .map(a -> a.getNamespace()).filter(n -> q.namespace()==null || q.namespace().equals(n)).distinct().sorted().toList();

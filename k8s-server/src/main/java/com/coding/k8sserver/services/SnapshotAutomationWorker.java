@@ -47,8 +47,12 @@ public class SnapshotAutomationWorker {
     @Scheduled(fixedDelayString="${platform.snapshot.tick-ms:10000}")
     public void tick() {
         long now=System.currentTimeMillis();
-        for (String id : records.due(now)) isolated(() -> enqueue(id,now));
-        for (String id : records.work()) isolated(() -> advance(id,System.currentTimeMillis()));
+        for (String id : records.due(now)) {
+            isolated(() -> enqueue(id,now));
+        }
+        for (String id : records.work()) {
+            isolated(() -> advance(id,System.currentTimeMillis()));
+        }
     }
 
     private void isolated(Runnable step) {
@@ -61,7 +65,9 @@ public class SnapshotAutomationWorker {
 
     void enqueue(String id,long now) {
         var plan=records.lockPlan(id);
-        if (plan==null || plan.isPaused() || plan.getNextAt()>now) return;
+        if (plan==null || plan.isPaused() || plan.getNextAt()>now) {
+            return;
+        }
         var schedule=new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId());
         long due=schedule.latest(now);
         var run=new SnapshotRun();
@@ -83,7 +89,9 @@ public class SnapshotAutomationWorker {
 
     void advance(String id,long now) {
         var run=records.lockRun(id);
-        if (run==null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) return;
+        if (run==null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) {
+            return;
+        }
         var allocation=allocations.lock(run.getAllocationId());
         SnapshotPlan plan=run.getPlanId()==null ? null : records.lockPlan(run.getPlanId());
         try {
@@ -95,13 +103,15 @@ public class SnapshotAutomationWorker {
             }
             requireScope(allocation,run,verifying,now);
             if (!verifying && (!"SNAPSHOT".equals(run.getKind()) || plan==null
-                    || plan.getAllocationId()==null || !plan.getAllocationId().equals(run.getAllocationId())))
+                    || plan.getAllocationId()==null || !plan.getAllocationId().equals(run.getAllocationId()))) {
                 throw new IllegalStateException("快照计划不存在或空间分配已变更");
+            }
             var admin=clients.getAdminClient(allocation.getClusterId());
             String observed=namespaceUid(admin,allocation);
             if (observed==null || (allocation.getNamespaceUid()!=null && !allocation.getNamespaceUid().equals(observed))
-                    || (run.getNamespaceUid()!=null && !run.getNamespaceUid().equals(observed)))
+                    || (run.getNamespaceUid()!=null && !run.getNamespaceUid().equals(observed))) {
                 throw new IllegalStateException("命名空间身份已改变或正在删除");
+            }
             if (run.getNamespaceUid()==null) {
                 // Commit the original namespace UID before issuing any create, including on legacy allocations.
                 run.setNamespaceUid(observed);
@@ -119,9 +129,12 @@ public class SnapshotAutomationWorker {
                         ? (ops.verify(run,readerImage,elapsed) ? SnapshotAutomationOperations.SnapshotProgress.READY
                                                       : SnapshotAutomationOperations.SnapshotProgress.WAITING)
                         : ops.snapshot(run,plan,elapsed);
-                if (result==SnapshotAutomationOperations.SnapshotProgress.SKIPPED) finish(run,"SKIPPED","计划暂停期间跳过",now);
-                if (result==SnapshotAutomationOperations.SnapshotProgress.WAITING && elapsed)
+                if (result==SnapshotAutomationOperations.SnapshotProgress.SKIPPED) {
+                    finish(run,"SKIPPED","计划暂停期间跳过",now);
+                }
+                if (result==SnapshotAutomationOperations.SnapshotProgress.WAITING && elapsed) {
                     fail(run,plan,abbreviate("等待集群结果超时 "+Objects.toString(run.getMessage(),"")),now);
+                }
                 if (result==SnapshotAutomationOperations.SnapshotProgress.READY) {
                     finish(run,"SUCCEEDED",verifying ? "验证容器已只读挂载并读取目录" : "快照已就绪",now);
                     run.setCleanupPending(true);
@@ -131,7 +144,9 @@ public class SnapshotAutomationWorker {
             String reason=shortMessage(e);
             if (run.isCleanupPending()) {
                 boolean operatorReview=e instanceof SnapshotAutomationOperations.UnprovenIdentity || e instanceof InactiveScope;
-                if (operatorReview) run.setCleanupPending(false);
+                if (operatorReview) {
+                    run.setCleanupPending(false);
+                }
                 String outcome=Objects.toString(run.getMessage(),"").split("\\n清理",2)[0];
                 run.setMessage(abbreviate(outcome+"\n清理"+(operatorReview ? "已转人工核对：" : "待重试：")+reason));
                 log.warn("快照运行 {} 等待安全清理：{}",id,reason);
@@ -152,8 +167,9 @@ public class SnapshotAutomationWorker {
     /** Compensating delete has its own narrow authority: no creates, original namespace UID, exact object identity. */
     void cleanupVerification(SnapshotRun run,PlatformTenantNamespace row) {
         if (run.getNamespaceUid()==null) { run.setCleanupPending(false); return; }
-        if (row==null)
+        if (row==null) {
             throw new SnapshotAutomationOperations.UnprovenIdentity("原空间分配已回收，需运维核对临时 Pod/PVC sv-"+run.getId());
+        }
         var admin=clients.getAdminClient(row.getClusterId());
         if (!run.getNamespaceUid().equals(namespaceUid(admin,row))) {
             // The original namespace no longer exists or Kubernetes is already deleting it.
@@ -162,19 +178,24 @@ public class SnapshotAutomationWorker {
         }
         var ops=new SnapshotAutomationOperations(admin,admin,row.getNamespace());
         run.setCleanupPending(!ops.cleanup(run));
-        if (!run.isCleanupPending()) run.setMessage(Objects.toString(run.getMessage(),"").split("\\n清理",2)[0]);
+        if (!run.isCleanupPending()) {
+            run.setMessage(Objects.toString(run.getMessage(),"").split("\\n清理",2)[0]);
+        }
     }
 
     private void requireScope(PlatformTenantNamespace row,SnapshotRun run,boolean verifying,long now) {
-        if (row==null || !"ACTIVE".equals(row.getLifecycle()) || (row.getExpiresAt()!=null && row.getExpiresAt()<=now))
+        if (row==null || !"ACTIVE".equals(row.getLifecycle()) || (row.getExpiresAt()!=null && row.getExpiresAt()<=now)) {
             throw new InactiveScope("原空间分配已失效");
+        }
         var tenant=tenants.selectByPrimaryKey(row.getTenantId());
-        if (tenant==null || !Objects.equals(tenant.getStatus(),(byte)1))
+        if (tenant==null || !Objects.equals(tenant.getStatus(),(byte)1)) {
             throw new InactiveScope("租户已停用");
+        }
         // Scheduled backups belong to an active plan. Manual verification is delegated by its creator.
         if (verifying && !rights.permissions(run.getOwnerName(),run.isPlatformScope() ? null : row.getTenantId())
-                .contains("tenant:volumesnapshot:verify"))
+                .contains("tenant:volumesnapshot:verify")) {
             throw new InactiveScope("创建人已失去当前空间的操作权限");
+        }
     }
 
     private static final class InactiveScope extends IllegalStateException {
@@ -187,7 +208,9 @@ public class SnapshotAutomationWorker {
         int available=0;
         for (var old : retained) {
             if (available<plan.getRetainCount()) {
-                if (ops.isRetainedReady(old)) available++;
+                if (ops.isRetainedReady(old)) {
+                    available++;
+                }
                 continue;
             }
             if (records.verifying(old)>0 || !ops.prune(old)) {
@@ -200,8 +223,9 @@ public class SnapshotAutomationWorker {
     }
 
     static boolean retryable(RuntimeException e) {
-        if (e instanceof KubernetesClientException k)
+        if (e instanceof KubernetesClientException k) {
             return k.getCode()<=0 || k.getCode()==408 || k.getCode()==409 || k.getCode()==429 || k.getCode()>=500;
+        }
         return !(e instanceof IllegalStateException || e instanceof IllegalArgumentException);
     }
 
@@ -217,7 +241,9 @@ public class SnapshotAutomationWorker {
         finish(run,"FAILED",reason,now);
         // Even if the create response was lost, recovery checks the per-run token before cleaning up.
         run.setCleanupPending("VERIFY".equals(run.getKind()) && run.getNamespaceUid()!=null);
-        if (plan!=null && plan.getChannel()!=null) run.setNoticeState("PENDING");
+        if (plan!=null && plan.getChannel()!=null) {
+            run.setNoticeState("PENDING");
+        }
     }
     private void finish(SnapshotRun run,String state,String message,long now) {
         run.setState(state);

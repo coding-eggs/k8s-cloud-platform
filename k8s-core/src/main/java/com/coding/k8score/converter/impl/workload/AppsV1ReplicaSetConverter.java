@@ -17,7 +17,9 @@ public class AppsV1ReplicaSetConverter implements CommonConverter<ReplicaSet, Re
 
     @Override
     public ReplicaSetDTO revert(ReplicaSet replicaSet) {
-        if (replicaSet == null) return null;
+        if (replicaSet == null) {
+            return null;
+        }
         ReplicaSetDTO dto = new ReplicaSetDTO();
         if (replicaSet.getMetadata() != null) {
             dto.setName(replicaSet.getMetadata().getName());

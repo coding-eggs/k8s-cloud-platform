@@ -49,10 +49,12 @@ public class UserService {
     private static final String ADMIN_ROLE_CODE = "admin";
 
     public PlatformUser create(UserCreateRequest req) {
-        if (!StringUtils.hasText(req.getUsername()) || !StringUtils.hasText(req.getPassword()))
+        if (!StringUtils.hasText(req.getUsername()) || !StringUtils.hasText(req.getPassword())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户名与密码必填");
-        if (userMapper.selectByUsername(req.getUsername()) != null)
+        }
+        if (userMapper.selectByUsername(req.getUsername()) != null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户名已存在");
+        }
         PlatformUser u = new PlatformUser();
         u.setId(ULIDGenerator.generateULID());
         u.setUsername(req.getUsername());
@@ -89,7 +91,9 @@ public class UserService {
             assertNotLastAdmin(u, "禁用");
         }
         userMapper.updateProfile(u.getId(), trimToNull(req.getDisplayName()), trimToNull(req.getEmail()), status);
-        if (req.getStatus() != null) invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
+        if (req.getStatus() != null) {
+            invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
+        }
     }
 
     /**
@@ -110,27 +114,31 @@ public class UserService {
 
     private PlatformUser requireUser(String id) {
         PlatformUser u = id == null ? null : userMapper.selectByPrimaryKey(id);
-        if (u == null)
+        if (u == null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户不存在");
+        }
         return u;
     }
 
     private void assertNotSelf(PlatformUser target, String verb) {
         var me = auth.current();
-        if (me != null && target.getUsername() != null && target.getUsername().equals(me.getUsername()))
+        if (me != null && target.getUsername() != null && target.getUsername().equals(me.getUsername())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "不能" + verb + "自己");
+        }
     }
 
     /** 目标持 admin 角色，且除他之外再没有启用中的 admin → 拒绝（否则平台没人能再管用户与角色） */
     private void assertNotLastAdmin(PlatformUser target, String verb) {
         List<String> adminIds = userRoleMapper.selectUserIdsByRoleCode(ADMIN_ROLE_CODE);
-        if (adminIds == null || !adminIds.contains(target.getId()))
+        if (adminIds == null || !adminIds.contains(target.getId())) {
             return;
+        }
         boolean anotherEnabled = userMapper.selectByIds(adminIds).stream()
                 .anyMatch(a -> !target.getId().equals(a.getId()) && a.getStatus() != null && a.getStatus() == 1);
-        if (!anotherEnabled)
+        if (!anotherEnabled) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "这是最后一个可用的平台管理员，不能" + verb + "；请先给其他用户授予管理员角色");
+        }
     }
 
     private static String trimToNull(String s) {
@@ -159,8 +167,9 @@ public class UserService {
      *         免得运维以为"升级了但切换器里还是那几个租户"是 bug
      */
     public List<String> grantPlatformRole(String userId, String roleId) {
-        if (userMapper.selectByPrimaryKey(userId) == null)
+        if (userMapper.selectByPrimaryKey(userId) == null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户不存在");
+        }
         RoleValidations.requireRoleOfScope(roleMapper, roleId, RoleScope.PLATFORM);
         PlatformUserRole r = new PlatformUserRole();
         r.setId(ULIDGenerator.generateULID());
@@ -198,10 +207,14 @@ public class UserService {
         var tenants = admin ? userTenantMapper.selectTenantIdsByUser(userId).stream().sorted().toList() : List.<String>of();
         tenants.forEach(userTenantMapper::lockTenant);
         int removed = userRoleMapper.deleteByUserAndRole(userId, roleId);
-        if (removed > 0) invalidation.user(userId, null);
+        if (removed > 0) {
+            invalidation.user(userId, null);
+        }
         if (removed > 0 && admin && !userRoleMapper.selectRoleCodesByUser(userId).contains(ADMIN_ROLE_CODE)) {
             for (String tenant : tenants) {
-                if (userTenantMapper.hasAllocations(tenant)) adminClient.checkCaMembership(tenant);
+                if (userTenantMapper.hasAllocations(tenant)) {
+                    adminClient.checkCaMembership(tenant);
+                }
             }
         }
     }
@@ -211,11 +224,13 @@ public class UserService {
      * （仅启用 + 未删除 + PLATFORM 族），空关联短路不查角色表。
      */
     public List<PlatformRole> platformRolesOf(String userId) {
-        if (userMapper.selectByPrimaryKey(userId) == null)
+        if (userMapper.selectByPrimaryKey(userId) == null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户不存在");
+        }
         List<String> roleIds = userRoleMapper.selectRoleIdsByUser(userId);
-        if (roleIds.isEmpty())
+        if (roleIds.isEmpty()) {
             return List.of();
+        }
         return roleMapper.selectByIds(roleIds);
     }
 }

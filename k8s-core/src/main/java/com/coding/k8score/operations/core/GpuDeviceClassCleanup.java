@@ -44,12 +44,16 @@ public final class GpuDeviceClassCleanup {
     }
 
     public static void delete(KubernetesClient client, Delete command) {
-        if (blank(command.uid()) || blank(command.resourceVersion()))
+        if (blank(command.uid()) || blank(command.resourceVersion())) {
             throw new IllegalArgumentException("请先检查清理依赖");
+        }
         Check now = check(client, command.specId());
-        if (!now.allowed()) throw new IllegalArgumentException("仍有依赖或检查未通过，请重新检查清理条件");
-        if (!command.uid().equals(now.uid()) || !command.resourceVersion().equals(now.resourceVersion()))
+        if (!now.allowed()) {
+            throw new IllegalArgumentException("仍有依赖或检查未通过，请重新检查清理条件");
+        }
+        if (!command.uid().equals(now.uid()) || !command.resourceVersion().equals(now.resourceVersion())) {
             throw new IllegalArgumentException("DeviceClass 已变化，请重新检查后再删除");
+        }
         var options = new DeleteOptionsBuilder().withPropagationPolicy("Orphan").withNewPreconditions()
                 .withUid(now.uid()).withResourceVersion(now.resourceVersion()).endPreconditions().build();
         client.raw(DRA + "deviceclasses/" + command.specId(), "DELETE", options);
@@ -58,11 +62,13 @@ public final class GpuDeviceClassCleanup {
     private Check inspect() {
         var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
         var spec = GpuDeviceClassOperations.historicalSpec(actual);
-        if (spec == null || !id.equals(actual.getMetadata().getName()))
+        if (spec == null || !id.equals(actual.getMetadata().getName())) {
             throw new IllegalArgumentException("DeviceClass 已不存在、正在删除或不符合平台管理条件，请刷新目录");
+        }
         var meta = actual.getMetadata();
-        if (blank(meta.getUid()) || blank(meta.getResourceVersion()))
+        if (blank(meta.getUid()) || blank(meta.getResourceVersion())) {
             throw new IllegalArgumentException("无法确认 DeviceClass 版本，请刷新目录");
+        }
 
         scan("ResourceQuota", CORE + "resourcequotas", this::quota);
         scan("ResourceClaim", DRA + "resourceclaims", item -> claim("ResourceClaim", item, item.path("spec")));
@@ -73,7 +79,9 @@ public final class GpuDeviceClassCleanup {
         Map<String, Pool> pools = new HashMap<>();
         scan("ResourceSlice", DRA + "resourceslices", item -> slice(item, pools));
         pools.forEach((name, pool) -> {
-            if (pool.count() != pool.expected()) errors.add("设备池 " + name + " 尚未上报完整的 ResourceSlice，请稍后重试");
+            if (pool.count() != pool.expected()) {
+                errors.add("设备池 " + name + " 尚未上报完整的 ResourceSlice，请稍后重试");
+            }
         });
         dependencies.sort(Comparator.comparing(Dependency::kind)
                 .thenComparing(Dependency::namespace).thenComparing(Dependency::name));
@@ -91,13 +99,19 @@ public final class GpuDeviceClassCleanup {
                 String url = path + "?limit=250" + (token.isEmpty() ? "" :
                         "&continue=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
                 JsonNode page = Serialization.jsonMapper().readTree(client.raw(url));
-                if (page == null || !page.path("items").isArray()) throw new IllegalArgumentException();
+                if (page == null || !page.path("items").isArray()) {
+                    throw new IllegalArgumentException();
+                }
                 for (var item : page.path("items")) {
-                    if (item.at("/metadata/name").asText("").isBlank()) throw new IllegalArgumentException();
+                    if (item.at("/metadata/name").asText("").isBlank()) {
+                        throw new IllegalArgumentException();
+                    }
                     visitor.accept(item);
                 }
                 token = page.at("/metadata/continue").asText("");
-                if (!seen.add(token)) throw new IllegalArgumentException();
+                if (!seen.add(token)) {
+                    throw new IllegalArgumentException();
+                }
             } while (!token.isEmpty());
         } catch (KubernetesClientException e) {
             errors.add(kind + (e.getCode() == 403 ? " 缺少跨命名空间读取权限" : " 查询失败，请检查集群连接和 API 支持情况"));
@@ -122,7 +136,9 @@ public final class GpuDeviceClassCleanup {
     }
 
     private void claim(String kind, JsonNode item, JsonNode spec) {
-        if (!spec.isObject()) throw new IllegalArgumentException();
+        if (!spec.isObject()) {
+            throw new IllegalArgumentException();
+        }
         for (var name : spec.path("devices").path("requests").findValues("deviceClassName")) {
             if (id.equals(name.asText())) {
                 add(kind, item, null, "设备请求引用了此规格");
@@ -132,23 +148,33 @@ public final class GpuDeviceClassCleanup {
     }
 
     private void workload(String kind, JsonNode item) {
-        if ("Pod".equals(kind) && Set.of("Succeeded", "Failed").contains(item.at("/status/phase").asText())) return;
+        if ("Pod".equals(kind) && Set.of("Succeeded", "Failed").contains(item.at("/status/phase").asText())) {
+            return;
+        }
         JsonNode template = switch (kind) {
             case "Pod" -> item;
             case "PodTemplate" -> item.path("template");
             case "CronJob" -> item.at("/spec/jobTemplate/spec/template");
             default -> item.at("/spec/template");
         };
-        if (!template.isObject() && "ReplicationController".equals(kind)) return;
+        if (!template.isObject() && "ReplicationController".equals(kind)) {
+            return;
+        }
         var spec = template.path("spec");
-        if (!spec.isObject()) throw new IllegalArgumentException();
+        if (!spec.isObject()) {
+            throw new IllegalArgumentException();
+        }
         boolean uses = id.equals(template.at("/metadata/labels").path(GpuQuotaRules.SPEC_LABEL).asText())
                 || references(spec.path("resources"));
         for (String containers : List.of("containers", "initContainers", "ephemeralContainers")) {
-            for (var container : spec.path(containers)) uses |= references(container.path("resources"));
+            for (var container : spec.path(containers)) {
+                uses |= references(container.path("resources"));
+            }
         }
-        if (uses) add(kind, item, spec.path("nodeName").asText(null),
-                "Pod".equals(kind) ? "Pod 尚未结束" : "Pod 模板仍引用此规格");
+        if (uses) {
+            add(kind, item, spec.path("nodeName").asText(null),
+                    "Pod".equals(kind) ? "Pod 尚未结束" : "Pod 模板仍引用此规格");
+        }
     }
 
     private boolean references(JsonNode resources) {
@@ -163,28 +189,46 @@ public final class GpuDeviceClassCleanup {
 
     private void slice(JsonNode item, Map<String, Pool> pools) {
         var spec = item.path("spec");
-        if (spec.path("driver").asText().isBlank()) throw new IllegalArgumentException();
-        if (!DraInventory.NVIDIA.equals(spec.path("driver").asText())) return;
+        if (spec.path("driver").asText().isBlank()) {
+            throw new IllegalArgumentException();
+        }
+        if (!DraInventory.NVIDIA.equals(spec.path("driver").asText())) {
+            return;
+        }
         var pool = spec.path("pool");
         var name = pool.path("name").asText();
         long generation = pool.path("generation").asLong(-1L);
         int expected = pool.path("resourceSliceCount").asInt();
-        if (name.isBlank() || generation < 0 || expected < 1) throw new IllegalArgumentException();
+        if (name.isBlank() || generation < 0 || expected < 1) {
+            throw new IllegalArgumentException();
+        }
         var current = pools.get(name);
-        if (current == null || current.generation() < generation) pools.put(name, new Pool(generation, expected, 1));
+        if (current == null || current.generation() < generation) {
+            pools.put(name, new Pool(generation, expected, 1));
+        }
         else if (current.generation() == generation) {
-            if (expected != current.expected()) throw new IllegalArgumentException();
+            if (expected != current.expected()) {
+                throw new IllegalArgumentException();
+            }
             pools.put(name, new Pool(generation, expected, current.count() + 1));
         }
         for (var device : spec.path("devices")) {
             var attributes = device.path("attributes");
-            if (!"gpu".equals(attribute(attributes, "type").path("string").asText())) continue;
+            if (!"gpu".equals(attribute(attributes, "type").path("string").asText())) {
+                continue;
+            }
             String product = attribute(attributes, "productName").path("string").asText();
-            if (product.isBlank()) throw new IllegalArgumentException();
+            if (product.isBlank()) {
+                throw new IllegalArgumentException();
+            }
             String memory = attribute(device.path("capacity"), "memory").path("value").asText();
-            if (memory.isEmpty()) throw new IllegalArgumentException();
+            if (memory.isEmpty()) {
+                throw new IllegalArgumentException();
+            }
             long bytes = new Quantity(memory).getNumericalAmount().longValueExact();
-            if (bytes <= 0) throw new IllegalArgumentException();
+            if (bytes <= 0) {
+                throw new IllegalArgumentException();
+            }
             long gb = 1 + (bytes - 1) / (1L << 30);
             if (id.equals(DraInventory.specId(product, gb))) {
                 add("ResourceSlice", item, spec.path("nodeName").asText(null),

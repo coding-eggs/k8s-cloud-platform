@@ -45,8 +45,12 @@ final class AppPodDiagnosis {
             var sets = deployment ? client.apps().replicaSets().inNamespace(namespace).withLabels(labels).list()
                     .getItems().stream().filter(rs -> ownedBy(rs, uid)).toList() : List.<ReplicaSet>of();
             var owners = new java.util.HashSet<String>();
-            if (deployment) sets.forEach(rs -> owners.add(rs.getMetadata().getUid()));
-            else owners.add(uid);
+            if (deployment) {
+                sets.forEach(rs -> owners.add(rs.getMetadata().getUid()));
+            }
+            else {
+                owners.add(uid);
+            }
             List<Pod> pods = client.pods().inNamespace(namespace).withLabels(labels).list().getItems().stream()
                     .filter(p -> p.getMetadata().getOwnerReferences().stream().anyMatch(o -> Boolean.TRUE.equals(o.getController())
                             && o.getUid() != null && owners.contains(o.getUid()))).toList();
@@ -222,7 +226,9 @@ final class AppPodDiagnosis {
     }
 
     private static String latestWarning(KubernetesClient client, String namespace, String pod) {
-        if (pod == null || pod.isBlank()) return null;
+        if (pod == null || pod.isBlank()) {
+            return null;
+        }
         try {
             List<Event> events = client.v1().events().inNamespace(namespace)
                     .withField("involvedObject.uid", pod).list().getItems();

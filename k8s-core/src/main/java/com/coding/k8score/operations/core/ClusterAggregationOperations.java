@@ -144,7 +144,9 @@ public class ClusterAggregationOperations {
             var info = node.getStatus() == null ? null : node.getStatus().getNodeInfo();
             String runtime = info == null ? null : info.getContainerRuntimeVersion();
             // 缺少节点信息时不能把混合集群误存为单一运行时。
-            if (runtime == null || !runtime.matches("[a-zA-Z0-9._-]+://.+")) return null;
+            if (runtime == null || !runtime.matches("[a-zA-Z0-9._-]+://.+")) {
+                return null;
+            }
             types.add(runtime.substring(0, runtime.indexOf(':')));
         }
         return types.isEmpty() ? null : String.join("、", types);

@@ -71,7 +71,9 @@ final class AppCopyResources {
     }
 
     static List<Map<String, Object>> rows(Object value) {
-        if (!(value instanceof List<?> list)) return List.of();
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
         return list.stream().map(AppCopyResources::map).toList();
     }
 }

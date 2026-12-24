@@ -38,37 +38,52 @@ public final class AuditTrail implements AutoCloseable {
 
     public static void execution(Long id) {
         var s = CURRENT.get();
-        if (s != null && id != null) s.execution = id.toString();
+        if (s != null && id != null) {
+            s.execution = id.toString();
+        }
     }
 
     public static <T> T verifying(Supplier<T> check) {
         var s = CURRENT.get();
-        if (s == null) return check.get();
+        if (s == null) {
+            return check.get();
+        }
         CURRENT.remove();
         try { return check.get(); } finally { CURRENT.set(s); }
     }
 
     public static void target(String tenant, String cluster, String ns) {
         var s = CURRENT.get();
-        if (s == null || cluster == null || ns == null || s.cluster != null) return;
+        if (s == null || cluster == null || ns == null || s.cluster != null) {
+            return;
+        }
         s.tenant = tenant;
         s.cluster = cluster;
         s.namespace = ns;
-        if (s.publish != null) s.publish.accept(AuditHeaders.TARGET, (tenant == null ? "" : tenant) + "/" + cluster + "/" + ns);
+        if (s.publish != null) {
+            s.publish.accept(AuditHeaders.TARGET, (tenant == null ? "" : tenant) + "/" + cluster + "/" + ns);
+        }
     }
 
     public static void acceptTarget(String target) {
-        if (target == null) return;
+        if (target == null) {
+            return;
+        }
         String[] parts = target.split("/", -1);
-        if (parts.length == 3 && !parts[1].isBlank() && !parts[2].isBlank())
+        if (parts.length == 3 && !parts[1].isBlank() && !parts[2].isBlank()) {
             target(parts[0].isEmpty() ? null : parts[0],parts[1],parts[2]);
+        }
     }
 
     public static void identity(String value) {
         var s = CURRENT.get();
-        if (s == null || value == null || !value.matches("ADMIN|MULTIPLE|SA:[a-z0-9.-]{1,63}")) return;
+        if (s == null || value == null || !value.matches("ADMIN|MULTIPLE|SA:[a-z0-9.-]{1,63}")) {
+            return;
+        }
         s.identity = s.identity == null || value.equals(s.identity) ? value : "MULTIPLE";
-        if (s.publish != null) s.publish.accept(AuditHeaders.IDENTITY, s.identity);
+        if (s.publish != null) {
+            s.publish.accept(AuditHeaders.IDENTITY, s.identity);
+        }
     }
 
     public static void mode(PlatformAuditLog row, Authentication auth, String hat) {
@@ -86,7 +101,9 @@ public final class AuditTrail implements AutoCloseable {
 
     public static void apply(PlatformAuditLog row) {
         var s = CURRENT.get();
-        if (s == null) return;
+        if (s == null) {
+            return;
+        }
         row.setRequestId(s.request);
         row.setExecutionId(s.execution);
         row.setExecutionIdentity(s.identity == null ? "NONE" : s.identity);
@@ -98,6 +115,10 @@ public final class AuditTrail implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
+        if (previous == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(previous);
+        }
     }
 }

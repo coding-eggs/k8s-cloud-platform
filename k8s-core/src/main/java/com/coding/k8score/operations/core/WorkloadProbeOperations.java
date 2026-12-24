@@ -209,11 +209,15 @@ public class WorkloadProbeOperations {
         String name = target.getName();
         if (name != null && !name.isBlank()) {
             for (Cand c : listed) {
-                if (name.equals(c.name())) return List.of(c);
+                if (name.equals(c.name())) {
+                    return List.of(c);
+                }
             }
         }
         String repo = target.getImageRepo();
-        if (repo == null || repo.isBlank()) return List.of();
+        if (repo == null || repo.isBlank()) {
+            return List.of();
+        }
         return listed.stream()
                 .filter(c -> c.containers().stream().map(Container::getImage)
                         .filter(Objects::nonNull).anyMatch(img -> img.contains(repo)))

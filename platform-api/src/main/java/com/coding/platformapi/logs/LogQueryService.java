@@ -172,7 +172,9 @@ public class LogQueryService {
         }
         List<Object> should = new ArrayList<>();
         for (PlatformTenantNamespace row : rows) {
-            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) continue;
+            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) {
+                continue;
+            }
             String clusterName;
             try {
                 clusterName = clusters.requireName(row.getClusterId());

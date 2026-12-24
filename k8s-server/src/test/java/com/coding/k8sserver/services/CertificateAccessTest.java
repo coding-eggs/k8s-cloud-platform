@@ -70,7 +70,9 @@ class CertificateAccessTest {
         data.put("platformRoles", List.of(platformRoles));
         // 模拟带旧权限的历史 JWT，管理操作须重新计算当前有效权限。
         data.put("permissions", List.of(READ, WRITE, ADMIN));
-        if (tenant != null) data.put("tenantInfo", Map.of("tenantId", tenant));
+        if (tenant != null) {
+            data.put("tenantInfo", Map.of("tenantId", tenant));
+        }
         var jwt = Jwt.withTokenValue("test").subject("subject").header("alg", "none").claim("data", data).build();
         when(roles.selectRoleCodesByUser("uid")).thenReturn(List.of(platformRoles));
         var resolver = mock(com.coding.common.components.jwt.JwtPermissionResolver.class);

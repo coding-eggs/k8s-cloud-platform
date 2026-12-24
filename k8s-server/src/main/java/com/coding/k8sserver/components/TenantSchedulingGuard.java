@@ -23,41 +23,57 @@ public class TenantSchedulingGuard {
     private final KubernetesClientFactory clients;
 
     public void enforce(String clusterId, PodSpec spec) {
-        if (spec == null || access.isPlatformSide()) return;
+        if (spec == null || access.isPlatformSide()) {
+            return;
+        }
         if (spec.getTolerations() != null) {
             for (var t : spec.getTolerations()) {
-                if (t != null) ControlPlaneScheduling.validateToleration(t.getKey(), t.getOperator());
+                if (t != null) {
+                    ControlPlaneScheduling.validateToleration(t.getKey(), t.getOperator());
+                }
             }
         }
         validateBinding(clusterId, spec.getNodeName());
     }
 
     public void validateApplication(String clusterId, Map<String, Object> workload) {
-        if (!access.isPlatformSide()) validate(clusterId, workload);
+        if (!access.isPlatformSide()) {
+            validate(clusterId, workload);
+        }
     }
 
     /** 重试、恢复和回滚可能使用旧清单。这里只校验当前权限，不能根据规则外形删除用户亲和性。 */
     public void validateManifest(String clusterId, String manifest) {
-        if (access.isPlatformSide()) return;
+        if (access.isPlatformSide()) {
+            return;
+        }
         for (var item : ManifestApplier.parse(manifest)) {
             var spec = podSpec(item);
-            if (spec != null) validate(clusterId, spec);
+            if (spec != null) {
+                validate(clusterId, spec);
+            }
         }
     }
 
     private void validate(String clusterId, Map<String, ?> spec) {
         ControlPlaneScheduling.validate(spec);
-        if (spec.get("nodeName") instanceof String name) validateBinding(clusterId, name);
+        if (spec.get("nodeName") instanceof String name) {
+            validateBinding(clusterId, name);
+        }
     }
 
     // nodeName 绕过调度器，即使节点没有污点也不允许租户直绑控制面。
     private void validateBinding(String clusterId, String name) {
-        if (name == null || name.isBlank()) return;
+        if (name == null || name.isBlank()) {
+            return;
+        }
         var node = clients.getAdminClient(clusterId).nodes().withName(name).get();
         if (node == null || node.getMetadata() == null || node.getMetadata().getDeletionTimestamp() != null) {
             throw denied("无法确认指定节点 " + name + " 的角色，请重新选择工作节点");
         }
-        if (controlPlane(node)) throw denied("禁止将租户工作负载固定到控制面节点 " + name);
+        if (controlPlane(node)) {
+            throw denied("禁止将租户工作负载固定到控制面节点 " + name);
+        }
     }
 
     private static boolean controlPlane(Node node) {

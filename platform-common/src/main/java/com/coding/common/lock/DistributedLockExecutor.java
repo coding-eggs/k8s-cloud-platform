@@ -19,7 +19,9 @@ public class DistributedLockExecutor {
     public <T> T withLock(String key, Duration waitTime, Supplier<T> action) {
         Objects.requireNonNull(waitTime, "waitTime");
         Objects.requireNonNull(action, "action");
-        if (waitTime.isNegative()) throw new IllegalArgumentException("waitTime must be non-negative");
+        if (waitTime.isNegative()) {
+            throw new IllegalArgumentException("waitTime must be non-negative");
+        }
         RLock lock = lockFor(key);
         try {
             // 仅指定获取锁的等待时间，持锁期间由 Redisson watchdog 续租。
@@ -43,7 +45,9 @@ public class DistributedLockExecutor {
     }
 
     private RLock lockFor(String key) {
-        if (key == null || key.isBlank()) throw new IllegalArgumentException("lock key must not be blank");
+        if (key == null || key.isBlank()) {
+            throw new IllegalArgumentException("lock key must not be blank");
+        }
         return redis.getLock("platform:lock:" + key);
     }
 
@@ -57,6 +61,7 @@ public class DistributedLockExecutor {
 
     @FunctionalInterface
     private interface HeldLock extends AutoCloseable {
+        /** 释放当前持有的分布式锁。 */
         @Override
         void close();
     }

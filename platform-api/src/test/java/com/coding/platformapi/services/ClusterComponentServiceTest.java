@@ -642,7 +642,9 @@ class ClusterComponentServiceTest {
             flags.forEach((feature, flag) -> {
                 assertThat(flag.available()).as("%s → %s", name, feature).isTrue();
                 assertThat(flag.reason()).isNull();
-                if (!affected.equals(feature)) assertThat(flag.warning()).as(feature).isNull();
+                if (!affected.equals(feature)) {
+                    assertThat(flag.warning()).as(feature).isNull();
+                }
             });
             var component = new ClusterComponentCatalog().componentsOf(affected).getFirst();
             var row = find(service.status("c1"), component.code());

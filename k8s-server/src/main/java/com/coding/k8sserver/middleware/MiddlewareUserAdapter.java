@@ -14,6 +14,11 @@ import java.util.List;
  */
 public interface MiddlewareUserAdapter {
 
+    /**
+     * 获取适配器支持的中间件编码。
+     *
+     * @return 中间件编码
+     */
     String code();
 
     /** 账号列表（内置账号 + 平台建的）；不返回明文口令 */
@@ -25,6 +30,13 @@ public interface MiddlewareUserAdapter {
      */
     String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role);
 
+    /**
+     * 删除中间件实例中的指定用户。
+     *
+     * @param client Kubernetes 客户端
+     * @param ref 中间件实例引用
+     * @param username 用户名
+     */
     void drop(KubernetesClient client, MiddlewareUserRef ref, String username);
 
     /** 改口令，返回**生效的口令**（同 {@link #create} 的约定）。 */

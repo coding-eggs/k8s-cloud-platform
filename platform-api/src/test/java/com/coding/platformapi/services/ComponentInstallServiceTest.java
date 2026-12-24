@@ -294,8 +294,12 @@ class ComponentInstallServiceTest {
                   "operator":{"upgradeCRD":true,"cleanupCRD":true}},
                  "__platform":{"imageSource":"PLATFORM"}}
                 """);
-        if (previousSuccess) when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(previous);
-        else when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(previous);
+        if (previousSuccess) {
+            when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(previous);
+        }
+        else {
+            when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(previous);
+        }
         when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
 
@@ -1653,7 +1657,9 @@ class ComponentInstallServiceTest {
     @ParameterizedTest
     @CsvSource({"INSTALL,,", "INSTALL,false,", "INSTALL,true,", "UPGRADE,,", "UPGRADE,false,31", "UPGRADE,true,31"})
     void onlyExplicitHostEndpointChangesReachTheOperator(String action, Boolean enabled, String resourceVersion) {
-        if ("UPGRADE".equals(action)) existingCalicoInstallation();
+        if ("UPGRADE".equals(action)) {
+            existingCalicoInstallation();
+        }
         if (resourceVersion != null) {
             when(client.calicoHostEndpoint("c1")).thenReturn(
                     new CalicoHostEndpointStatusDTO(!enabled, true, null, resourceVersion));
@@ -1673,7 +1679,9 @@ class ComponentInstallServiceTest {
         assertThat(operator.getCalicoHostEndpointAutoCreate()).isEqualTo(enabled);
         assertThat(operator.getCalicoHostEndpointResourceVersion()).isEqualTo(resourceVersion);
         assertThat(operator.getValues().toString()).contains("172.16.0.0/16", "IPIP").doesNotContain("hostEndpoint");
-        if (resourceVersion == null) verify(client, never()).calicoHostEndpoint(anyString());
+        if (resourceVersion == null) {
+            verify(client, never()).calicoHostEndpoint(anyString());
+        }
     }
 
     @Test

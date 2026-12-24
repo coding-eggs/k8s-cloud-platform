@@ -27,7 +27,9 @@ public class CertificateManagement {
     private final CertificatePolicy policies;
 
     public Issuer createIssuer(Scope s, IssuerSetup setup) {
-        if (s.tenant()) throw invalid("只有平台管理员能创建签发者");
+        if (s.tenant()) {
+            throw invalid("只有平台管理员能创建签发者");
+        }
         return issuers.create(s.client(), setup);
     }
 
@@ -41,8 +43,9 @@ public class CertificateManagement {
 
     private void checkIssuer(Scope s, String kind, String name, boolean delegated) {
         var issuer = issuers.requireReady(s.client(), s.cluster(), s.ns(), kind, name);
-        if (delegated && ("SelfSigned".equals(issuer.type()) || "未知".equals(issuer.type())))
+        if (delegated && ("SelfSigned".equals(issuer.type()) || "未知".equals(issuer.type()))) {
             throw invalid("请选择可供租户使用的 CA、ACME、Vault 或 Venafi 签发者");
+        }
     }
 
     public View read(Scope s) {
@@ -57,9 +60,13 @@ public class CertificateManagement {
         if (rows.stream().anyMatch(c -> owned(s, c))) {
             for (var secret : s.client().secrets().inNamespace(s.ns()).withLabel(MANAGER, "cert-manager").list().getItems()) {
                 if (!"kubernetes.io/tls".equals(secret.getType()) || secret.getMetadata().getDeletionTimestamp() != null
-                        || secret.getData() == null) continue;
+                        || secret.getData() == null) {
+                    continue;
+                }
                 var present = new HashSet<String>();
-                secret.getData().forEach((k, v) -> { if (v != null && !v.isBlank()) present.add(k); });
+                secret.getData().forEach((k, v) -> { if (v != null && !v.isBlank()) {
+                    present.add(k);
+                } });
                 keys.put(secret.getMetadata().getName(), present);
             }
         }
@@ -73,28 +80,39 @@ public class CertificateManagement {
         try {
             return s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).list().getItems();
         } catch (KubernetesClientException e) {
-            if (e.getCode() == 404) throw invalid("请检查集群是否已安装 cert-manager.io/v1 Certificate CRD");
+            if (e.getCode() == 404) {
+                throw invalid("请检查集群是否已安装 cert-manager.io/v1 Certificate CRD");
+            }
             throw e;
         }
     }
 
     public Status issue(Scope s, Issue input, boolean update) {
         var request = CertificateRules.validate(input);
-        if (s.tenant()) policies.authorize(s, request);
+        if (s.tenant()) {
+            policies.authorize(s, request);
+        }
         checkIssuer(s, request.issuerKind(), request.issuerName(), s.tenant());
         var op = s.client().genericKubernetesResources(CERT).inNamespace(s.ns());
         if (update) {
             var current = editable(s, new Action(s.cluster(), s.ns(), request.name(), request.resourceVersion()));
-            if (!request.secretName().equals(current.get("spec","secretName"))) throw invalid("更新证书时不可更换目标 Secret");
+            if (!request.secretName().equals(current.get("spec","secretName"))) {
+                throw invalid("更新证书时不可更换目标 Secret");
+            }
             current.setAdditionalProperty("spec", spec(request));
             return status(s, op.resource(current).lockResourceVersion().update(), Set.of());
         }
         for (var other : list(s)) {
-            if (request.name().equals(other.getMetadata().getName())) throw invalid("同名 Certificate 已存在，请刷新列表");
-            if (request.secretName().equals(other.get("spec","secretName"))) throw invalid("目标 Secret 已由其他 Certificate 使用");
+            if (request.name().equals(other.getMetadata().getName())) {
+                throw invalid("同名 Certificate 已存在，请刷新列表");
+            }
+            if (request.secretName().equals(other.get("spec","secretName"))) {
+                throw invalid("目标 Secret 已由其他 Certificate 使用");
+            }
         }
-        if (s.client().secrets().inNamespace(s.ns()).withName(request.secretName()).get() != null)
+        if (s.client().secrets().inNamespace(s.ns()).withName(request.secretName()).get() != null) {
             throw invalid("目标 Secret 已存在，请更换名称，平台不会覆盖已有证书");
+        }
         var created = op.resource(certificate(s, request)).create();
         return status(s, created, Set.of());
     }
@@ -103,7 +121,9 @@ public class CertificateManagement {
         var meta = new ObjectMetaBuilder().withName(r.name()).withNamespace(s.ns())
                 .addToLabels(MANAGER, "cert-manager").addToLabels(SOURCE, s.tenant() ? "tenant" : "platform")
                 .addToAnnotations(OWNER, s.uid());
-        if (s.tenant()) meta.addToAnnotations(CertificatePolicy.ALLOCATION, s.allocation());
+        if (s.tenant()) {
+            meta.addToAnnotations(CertificatePolicy.ALLOCATION, s.allocation());
+        }
         var cert = new GenericKubernetesResource();
         cert.setApiVersion("cert-manager.io/v1");
         cert.setKind("Certificate");
@@ -117,8 +137,12 @@ public class CertificateManagement {
         spec.put("secretName", r.secretName());
         spec.put("secretTemplate", Map.of("labels", Map.of(MANAGER, "cert-manager")));
         spec.put("issuerRef", Map.of("group", "cert-manager.io", "kind", r.issuerKind(), "name", r.issuerName()));
-        if (!r.dnsNames().isEmpty()) spec.put("dnsNames", r.dnsNames());
-        if (!r.ipAddresses().isEmpty()) spec.put("ipAddresses", r.ipAddresses());
+        if (!r.dnsNames().isEmpty()) {
+            spec.put("dnsNames", r.dnsNames());
+        }
+        if (!r.ipAddresses().isEmpty()) {
+            spec.put("ipAddresses", r.ipAddresses());
+        }
         spec.put("duration", r.durationDays() * 24 + "h");
         spec.put("renewBefore", r.renewBeforeDays() * 24 + "h");
         spec.put("privateKey", Map.of("algorithm", "RSA", "size", 2048, "encoding", "PKCS8",
@@ -137,9 +161,13 @@ public class CertificateManagement {
         var meta = cert.getMetadata();
         if (meta.getAnnotations() == null || !s.uid().equals(meta.getAnnotations().get(OWNER))
                 || meta.getLabels() == null || !"cert-manager".equals(meta.getLabels().get(MANAGER))
-                || Boolean.TRUE.equals(cert.get("spec", "isCA"))) return false;
+                || Boolean.TRUE.equals(cert.get("spec", "isCA"))) {
+            return false;
+        }
         String source = meta.getLabels().get(SOURCE);
-        if ("platform".equals(source)) return !s.tenant();
+        if ("platform".equals(source)) {
+            return !s.tenant();
+        }
         return tenantIssued(cert) && (!s.tenant() || s.allocation() != null &&
                 s.allocation().equals(meta.getAnnotations().get(CertificatePolicy.ALLOCATION)));
     }
@@ -147,10 +175,12 @@ public class CertificateManagement {
     private static GenericKubernetesResource editable(Scope s, Action action) {
         CertificateRules.name(action.name());
         var live = s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).withName(action.name()).get();
-        if (live == null || !owned(s, live) || live.getMetadata().getDeletionTimestamp() != null)
+        if (live == null || !owned(s, live) || live.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("证书不存在、只读或正在删除");
-        if (action.resourceVersion() == null || !action.resourceVersion().equals(live.getMetadata().getResourceVersion()))
+        }
+        if (action.resourceVersion() == null || !action.resourceVersion().equals(live.getMetadata().getResourceVersion())) {
             throw invalid("证书状态已变化，请刷新后重试");
+        }
         return live;
     }
 
@@ -172,11 +202,17 @@ public class CertificateManagement {
         // 与 cmctl renew 一致，保留旧证书和其他 conditions，使用版本前置条件更新 status 子资源。
         Map<String,Object> old = cert.get("status");
         var updated = new LinkedHashMap<String,Object>();
-        if (old != null) updated.putAll(old);
+        if (old != null) {
+            updated.putAll(old);
+        }
         var conditions = new ArrayList<Map<String,Object>>();
         for (var c : conditions(cert)) {
-            if (!"Issuing".equals(c.get("type"))) conditions.add(c);
-            else if ("True".equals(c.get("status"))) throw invalid("证书正在签发，请勿重复提交");
+            if (!"Issuing".equals(c.get("type"))) {
+                conditions.add(c);
+            }
+            else if ("True".equals(c.get("status"))) {
+                throw invalid("证书正在签发，请勿重复提交");
+            }
         }
         conditions.add(Map.of("type", "Issuing", "status", "True", "reason", "ManuallyTriggered",
                 "message", "Certificate re-issuance manually triggered", "lastTransitionTime", Instant.now().toString(),
@@ -195,7 +231,9 @@ public class CertificateManagement {
 
     // cert-manager 以 Go duration 返回时长，例如 2160h0m0s。非整天的外部证书不套用表单默认值。
     private static int days(String value) {
-        if (value == null || !value.matches("[0-9]{1,8}h(0m(0s)?)?")) return 0;
+        if (value == null || !value.matches("[0-9]{1,8}h(0m(0s)?)?")) {
+            return 0;
+        }
         int hours = Integer.parseInt(value.substring(0, value.indexOf('h')));
         return hours % 24 == 0 ? hours / 24 : 0;
     }
@@ -206,7 +244,9 @@ public class CertificateManagement {
         String message = "等待 cert-manager 签发";
         for (var c : conditions(cert)) {
             if (c.get("observedGeneration") instanceof Number g && meta.getGeneration() != null &&
-                    g.longValue() != meta.getGeneration()) continue;
+                    g.longValue() != meta.getGeneration()) {
+                continue;
+            }
             if ("Issuing".equals(c.get("type")) && "True".equals(c.get("status"))) {
                 ready = false;
                 message = Objects.toString(c.get("message"), "正在签发");

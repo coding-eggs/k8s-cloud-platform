@@ -98,7 +98,9 @@ public class TraceService {
         }
         Set<TraceScope> out = new LinkedHashSet<>();
         for (PlatformTenantNamespace row : rows) {
-            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) continue;
+            if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) {
+                continue;
+            }
             try {
                 out.add(new TraceScope(clusters.requireName(row.getClusterId()), row.getNamespace(), row.getId()));
             } catch (Exception e) {

@@ -18,12 +18,36 @@ import java.util.List;
 @Repository
 public interface PlatformPipelineMapper {
 
+    /**
+     * 写入一条流水线。
+     *
+     * @param p 流水线记录
+     * @return 受影响的行数
+     */
     int insert(PlatformPipeline p);
 
+    /**
+     * 更新流水线配置。
+     *
+     * @param p 流水线记录
+     * @return 受影响的行数
+     */
     int update(PlatformPipeline p);
 
+    /**
+     * 按 ID 删除流水线。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteById(@Param("id") String id);
 
+    /**
+     * 按 ID 查询流水线。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformPipeline selectById(@Param("id") String id);
 
     /** 唯一索引 uk_pipeline 的那三列 —— 建/改时判重也用它 */
@@ -31,6 +55,13 @@ public interface PlatformPipelineMapper {
                                  @Param("namespace") String namespace,
                                  @Param("name") String name);
 
+    /**
+     * 查询指定集群和命名空间的流水线。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 命名空间
+     * @return 符合条件的记录列表
+     */
     List<PlatformPipeline> listByNamespace(@Param("clusterId") String clusterId,
                                            @Param("namespace") String namespace);
 

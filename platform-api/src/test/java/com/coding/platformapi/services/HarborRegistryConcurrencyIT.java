@@ -34,8 +34,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -106,8 +108,12 @@ class HarborRegistryConcurrencyIT {
     @AfterAll
     static void stopRedis() throws Exception {
         try {
-            if (firstClient != null) firstClient.shutdown(0, 2, SECONDS);
-            if (secondClient != null) secondClient.shutdown(0, 2, SECONDS);
+            if (firstClient != null) {
+                firstClient.shutdown(0, 2, SECONDS);
+            }
+            if (secondClient != null) {
+                secondClient.shutdown(0, 2, SECONDS);
+            }
         } finally {
             if (server != null && server.isAlive()) {
                 // Allow Redis to close its own server and background I/O resources on Windows.
@@ -116,7 +122,9 @@ class HarborRegistryConcurrencyIT {
                             .getBytes(StandardCharsets.US_ASCII));
                     assertThat(server.waitFor(10, SECONDS)).as("temporary Redis shut down").isTrue();
                 } finally {
-                    if (server.isAlive()) server.destroyForcibly().waitFor(5, SECONDS);
+                    if (server.isAlive()) {
+                        server.destroyForcibly().waitFor(5, SECONDS);
+                    }
                 }
             }
         }
@@ -184,7 +192,9 @@ class HarborRegistryConcurrencyIT {
         when(projects.selectByClusterAndTenant(CLUSTER, TENANT)).thenAnswer(call -> saved.get());
         when(projects.insert(any())).thenAnswer(call -> {
             PlatformRegistryProject row = call.getArgument(0);
-            if (TENANT.equals(row.getTenantId())) saved.set(row);
+            if (TENANT.equals(row.getTenantId())) {
+                saved.set(row);
+            }
             return 1;
         });
         var usable = new PlatformCredential();
@@ -203,7 +213,9 @@ class HarborRegistryConcurrencyIT {
         }).when(secondLock).withLock(eq(CLUSTER), eq(PROJECT), any());
         var entered = new CountDownLatch(1);
         var release = blockRobotCreation(entered);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var rebuild = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
             try {
                 assertThat(entered.await(10, SECONDS)).isTrue();
@@ -228,7 +240,9 @@ class HarborRegistryConcurrencyIT {
         registerTenant("beta");
         var entered = new CountDownLatch(1);
         var release = blockRobotCreation(entered);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var alpha = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
             try {
                 assertThat(entered.await(10, SECONDS)).isTrue();
@@ -258,7 +272,9 @@ class HarborRegistryConcurrencyIT {
                 .thenThrow(new IllegalStateException("mapper unavailable"))
                 .thenReturn(null);
         assertThatThrownBy(() -> first.rebuild(CLUSTER, TENANT)).isInstanceOf(IllegalStateException.class);
-        try (var pool = Executors.newSingleThreadExecutor()) {
+        try (var pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var retry = pool.submit(() -> second.rebuild(CLUSTER, TENANT));
             assertThat(retry.get(5, SECONDS).status()).isEqualTo("READY");
         }

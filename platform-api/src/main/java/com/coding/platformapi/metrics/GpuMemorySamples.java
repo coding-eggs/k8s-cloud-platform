@@ -32,17 +32,25 @@ final class GpuMemorySamples {
         for (var row : series) {
             var labels = row.getMetric();
             if (labels == null || labels.uuid() == null || !labels.uuid().startsWith("GPU-")
-                    || labels.partition() != null || row.getValues() == null) continue;
+                    || labels.partition() != null || row.getValues() == null) {
+                continue;
+            }
             for (var point : row.getValues()) {
-                if (point.size() != 2) continue;
+                if (point.size() != 2) {
+                    continue;
+                }
                 try {
                     long millis = new BigDecimal(point.get(0)).movePointRight(3).longValueExact();
                     long value = new BigDecimal(point.get(1)).longValueExact();
-                    if (value < 0 || value > Integer.MAX_VALUE) continue;
+                    if (value < 0 || value > Integer.MAX_VALUE) {
+                        continue;
+                    }
                     var sample = samples.computeIfAbsent(labels.uuid(), unused -> new TreeMap<>())
                             .computeIfAbsent(millis, unused -> new Sample());
                     sample.metrics.put(labels.metric(), value);
-                    if (bound.contains(labels.workload())) sample.workloads.add(labels.workload());
+                    if (bound.contains(labels.workload())) {
+                        sample.workloads.add(labels.workload());
+                    }
                 } catch (NumberFormatException | ArithmeticException ignored) {
                     // NaN, invalid DCGM counters, or malformed samples.
                 }

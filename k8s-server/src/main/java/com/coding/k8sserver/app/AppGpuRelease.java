@@ -23,8 +23,9 @@ public class AppGpuRelease {
     View quota(String cluster, String namespace) { return quotas.read(new Query(cluster, namespace)); }
 
     static Row approved(View view, String specId) {
-        if (view == null || !"EFFECTIVE".equals(view.state()))
+        if (view == null || !"EFFECTIVE".equals(view.state())) {
             throw new IllegalArgumentException("目标命名空间 GPU 额度尚未生效：" + specId);
+        }
         return view.rows().stream().filter(r -> specId.equals(r.specId()) && r.hard() != null && r.hard() > 0
                 && r.remaining() != null && "DRA".equals(r.mode()) && (com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX + specId).equals(r.resourceKey())).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("GPU 规格未获批或DRA 设备不可用：" + specId));
@@ -39,20 +40,31 @@ public class AppGpuRelease {
         var objects = ManifestApplier.parse(manifest);
         var hpaMinimum = new HashMap<String,Integer>();
         for (var obj : objects) {
-            if (!"HorizontalPodAutoscaler".equals(obj.getKind())) continue;
+            if (!"HorizontalPodAutoscaler".equals(obj.getKind())) {
+                continue;
+            }
             var spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
             var ref = AppGpuPlacement.map(spec.get("scaleTargetRef"));
-            if (spec.get("minReplicas") instanceof Number min)
+            if (spec.get("minReplicas") instanceof Number min) {
                 hpaMinimum.put(obj.getMetadata().getNamespace() + "/" + ref.get("name"), min.intValue());
+            }
         }
         for (var obj : objects) {
-            if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) continue;
+            if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) {
+                continue;
+            }
             var spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
-            if (spec.get("template") == null) continue;
+            if (spec.get("template") == null) {
+                continue;
+            }
             var template = K8S.convertValue(spec.get("template"), PodTemplateSpec.class);
-            if (template.getMetadata() == null) continue;
+            if (template.getMetadata() == null) {
+                continue;
+            }
             String specId = template.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
-            if (specId == null) continue; // CPU releases never read quota or talk to GPU inventory.
+            if (specId == null) {
+                continue; // CPU releases never read quota or talk to GPU inventory.
+            }
             String ns = obj.getMetadata().getNamespace();
             String name = obj.getMetadata().getName();
             var view = views.computeIfAbsent(ns, n -> renderedQuota == null ? quota(cluster,n) : renderedQuota);
@@ -60,12 +72,14 @@ public class AppGpuRelease {
             int cards = cards(template, row.resourceKey());
             int replicas = spec.get("replicas") instanceof Number n ? n.intValue()
                     : hpaMinimum.getOrDefault(ns + "/" + name, 1);
-            if ("Deployment".equals(obj.getKind()) && !spec.containsKey("strategy"))
+            if ("Deployment".equals(obj.getKind()) && !spec.containsKey("strategy")) {
                 checkDefaultRollout(cluster, tenant, ns, name, template, row, cards, replicas);
+            }
             long sum = needs.merge(new Scope(ns, specId), (long) cards * replicas, Math::addExact);
-            if (sum > row.hard())
+            if (sum > row.hard()) {
                 throw new IllegalArgumentException(name + " 的 GPU 规格 " + specId + " 获批上限为 "
                         + row.hard() + " 张，本次发布声明 " + sum + " 张");
+            }
         }
     }
 
@@ -74,29 +88,43 @@ public class AppGpuRelease {
     // template must remain possible even when the previous replica uses the full allowance.
     private void checkDefaultRollout(String cluster, String tenant, String ns, String name, PodTemplateSpec next,
                                      Row row, int cards, int replicas) {
-        if (!GpuRollout.needsExtraPod(null, replicas) || row.used() == null || row.used() == 0) return;
+        if (!GpuRollout.needsExtraPod(null, replicas) || row.used() == null || row.used() == 0) {
+            return;
+        }
         boolean quotaShort = row.remaining() < cards;
         boolean supplyShort = row.allocatable() != null && row.allocatable() < row.used() + cards;
-        if (!quotaShort && !supplyShort) return;
+        if (!quotaShort && !supplyShort) {
+            return;
+        }
         var live = clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
         if (live == null || live.getSpec() == null || live.getStatus() == null
                 || !Objects.equals(live.getSpec().getReplicas(), replicas)
-                || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) return;
+                || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) {
+            return;
+        }
         var prior = live.getSpec().getTemplate();
         if (prior == null || prior.getMetadata() == null
-                || !row.specId().equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) return;
+                || !row.specId().equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) {
+            return;
+        }
         Container oldApp = appContainer(prior);
         Container newApp = appContainer(next);
-        if (oldApp == null || newApp == null) return;
+        if (oldApp == null || newApp == null) {
+            return;
+        }
         var oldLimit = oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
-        if (oldLimit == null) return;
+        if (oldLimit == null) {
+            return;
+        }
         int oldCards = oldLimit.getNumericalAmount().intValueExact();
         boolean changed = oldCards != cards || !Objects.equals(oldApp.getImage(), newApp.getImage())
                 || !Objects.equals(oldApp.getCommand(), newApp.getCommand())
                 || !Objects.equals(oldApp.getArgs(), newApp.getArgs())
                 || !Objects.equals(prior.getMetadata().getAnnotations().get("platform.coding/config-hash"),
                                    next.getMetadata().getAnnotations().get("platform.coding/config-hash"));
-        if (!changed) return;
+        if (!changed) {
+            return;
+        }
         // A larger replacement can fit after each release, so compare supply to the actual old footprint.
         GpuRollout.checkOverlap(name, row, oldCards, cards, replicas);
     }
@@ -112,8 +140,9 @@ public class AppGpuRelease {
         var request = res == null ? null : res.getRequests().get(key);
         if (limit != null) {
             int count = limit.getNumericalAmount().intValueExact();
-            if (count > 0 && (request == null || request.getNumericalAmount().compareTo(limit.getNumericalAmount()) == 0))
+            if (count > 0 && (request == null || request.getNumericalAmount().compareTo(limit.getNumericalAmount()) == 0)) {
                 return count;
+            }
         }
         throw new IllegalArgumentException("主容器 GPU 请求与当前规格资源键不符：" + key);
     }

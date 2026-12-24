@@ -16,7 +16,9 @@ public final class ControlPlaneScheduling {
     }
 
     public static void validate(Map<String, ?> spec) {
-        if (spec == null || !(spec.get("tolerations") instanceof List<?> tolerations)) return;
+        if (spec == null || !(spec.get("tolerations") instanceof List<?> tolerations)) {
+            return;
+        }
         for (Object raw : tolerations) {
             if (raw instanceof Map<?, ?> item) {
                 validateToleration(Objects.toString(item.get("key"), ""), Objects.toString(item.get("operator"), ""));

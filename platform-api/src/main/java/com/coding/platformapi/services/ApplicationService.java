@@ -210,7 +210,9 @@ public class ApplicationService {
         if (row == null || row.getDeletedAt() != null) {
             return;
         }
-        if (tenantId == null) AppGuard.checkOwnership(apps,row,null);
+        if (tenantId == null) {
+            AppGuard.checkOwnership(apps,row,null);
+        }
         if (appExecutions.selectActiveByApp(req.getAppId()) != null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用有进行中的发布，不能删除");
         }

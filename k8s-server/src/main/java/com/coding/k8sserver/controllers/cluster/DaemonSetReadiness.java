@@ -31,7 +31,9 @@ final class DaemonSetReadiness {
         for (Node node : nodes) {
             var meta = node.getMetadata();
             if (meta == null || meta.getDeletionTimestamp() != null || meta.getName() == null
-                    || meta.getUid() == null || meta.getUid().isBlank()) continue;
+                    || meta.getUid() == null || meta.getUid().isBlank()) {
+                continue;
+            }
             // 节点恢复时 unreachable 污点可能尚未移除，Ready=True/False 均不能按离线处理。
             if ("OFFLINE".equals(ComponentDiagnostics.nodeReason(node)) && (node.getStatus() == null
                     || node.getStatus().getConditions().stream().noneMatch(c ->
@@ -45,25 +47,35 @@ final class DaemonSetReadiness {
     static Result check(DaemonSet ds, Map<String, String> before, Supplier<List<Node>> nodes,
                         Supplier<List<Pod>> pods, Supplier<List<ControllerRevision>> revisions) {
         if (ds == null || ds.getMetadata() == null || ds.getMetadata().getDeletionTimestamp() != null
-                || ds.getStatus() == null) return waitFor("等待控制器上报状态");
+                || ds.getStatus() == null) {
+            return waitFor("等待控制器上报状态");
+        }
         var status = ds.getStatus();
         var generation = ds.getMetadata().getGeneration();
         if (generation == null || status.getObservedGeneration() == null || status.getObservedGeneration() < generation
-                || status.getDesiredNumberScheduled() == null) return waitFor("等待控制器处理最新配置");
+                || status.getDesiredNumberScheduled() == null) {
+            return waitFor("等待控制器处理最新配置");
+        }
         int desired = status.getDesiredNumberScheduled();
-        if (desired == 0) return new Result(null, List.of());
+        if (desired == 0) {
+            return new Result(null, List.of());
+        }
         if (!Objects.equals(status.getCurrentNumberScheduled(), desired)
                 || !Objects.equals(status.getNumberMisscheduled(), 0)) {
             return waitFor("等待所有目标节点完成调度");
         }
         int available = Objects.requireNonNullElse(status.getNumberAvailable(), 0);
         int updated = Objects.requireNonNullElse(status.getUpdatedNumberScheduled(), 0);
-        if (updated < available || updated > desired) return waitFor("等待在线节点更新到当前版本");
+        if (updated < available || updated > desired) {
+            return waitFor("等待在线节点更新到当前版本");
+        }
         if (!Objects.equals(status.getNumberReady(), available)
                 || (status.getNumberUnavailable() != null && status.getNumberUnavailable() != desired - available)) {
             return waitFor("等待副本可用，当前 " + available + "/" + desired);
         }
-        if (available == desired) return new Result(null, List.of());
+        if (available == desired) {
+            return new Result(null, List.of());
+        }
         var uid = ds.getMetadata().getUid();
         if (uid == null || uid.isBlank() || before.size() < desired - available) {
             return waitFor("无法将所有不可用副本归因于原有离线节点");
@@ -83,14 +95,18 @@ final class DaemonSetReadiness {
         String hash = null;
         if (available > 0 && updated < desired) {
             hash = currentHash(uid, revisions.get());
-            if (hash == null || hash.isBlank()) return waitFor("无法确认 DaemonSet 当前版本");
+            if (hash == null || hash.isBlank()) {
+                return waitFor("无法确认 DaemonSet 当前版本");
+            }
         }
         int currentPods = 0;
         var seen = new HashSet<String>();
         var ignored = new TreeSet<String>();
         for (var pod : pods.get()) {
             var meta = pod.getMetadata();
-            if (!ownedBy(meta, uid)) continue;
+            if (!ownedBy(meta, uid)) {
+                continue;
+            }
             String node = targetNode(pod);
             var state = pod.getStatus();
             if (node == null || node.isBlank() || !seen.add(node)
@@ -98,7 +114,9 @@ final class DaemonSetReadiness {
                 return waitFor("等待 Pod " + meta.getName() + " 完成调度或替换");
             }
             boolean currentPod = hash == null || meta.getLabels() != null && hash.equals(meta.getLabels().get(REVISION_HASH));
-            if (currentPod) currentPods++;
+            if (currentPod) {
+                currentPods++;
+            }
             boolean ready = state.getConditions().stream()
                     .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()));
             // 离线节点上的旧 Pod 可能会一直停在 Terminating，在线节点必须完成替换。
@@ -110,7 +128,9 @@ final class DaemonSetReadiness {
                     || !node.equals(pod.getSpec().getNodeName())) {
                 return waitFor("等待节点 " + node + " 及其 Pod " + meta.getName() + " 就绪");
             }
-            if (!currentPod) return waitFor("等待节点 " + node + " 的 Pod " + meta.getName() + " 更新到当前版本");
+            if (!currentPod) {
+                return waitFor("等待节点 " + node + " 的 Pod " + meta.getName() + " 更新到当前版本");
+            }
         }
         if (seen.size() != desired || ignored.size() != desired - available || hash != null && currentPods != updated) {
             return waitFor("Pod 分布与控制器上报的副本状态不一致");
@@ -129,10 +149,16 @@ final class DaemonSetReadiness {
         String hash = null;
         for (var revision : revisions) {
             var meta = revision.getMetadata();
-            if (!ownedBy(meta, uid)) continue;
+            if (!ownedBy(meta, uid)) {
+                continue;
+            }
             Long number = revision.getRevision();
-            if (number == null) return null;
-            if (number < latest) continue;
+            if (number == null) {
+                return null;
+            }
+            if (number < latest) {
+                continue;
+            }
             hash = number == latest || meta.getDeletionTimestamp() != null || meta.getLabels() == null
                     ? null : meta.getLabels().get(REVISION_HASH);
             latest = number;
@@ -143,13 +169,23 @@ final class DaemonSetReadiness {
     // 尚未绑定的 DaemonSet Pod 由控制器通过唯一的 metadata.name 亲和条件指定目标节点。
     static String targetNode(Pod pod) {
         var spec = pod.getSpec();
-        if (spec == null) return null;
-        if (spec.getNodeName() != null && !spec.getNodeName().isBlank()) return spec.getNodeName();
-        if (spec.getAffinity() == null || spec.getAffinity().getNodeAffinity() == null) return null;
+        if (spec == null) {
+            return null;
+        }
+        if (spec.getNodeName() != null && !spec.getNodeName().isBlank()) {
+            return spec.getNodeName();
+        }
+        if (spec.getAffinity() == null || spec.getAffinity().getNodeAffinity() == null) {
+            return null;
+        }
         var selector = spec.getAffinity().getNodeAffinity().getRequiredDuringSchedulingIgnoredDuringExecution();
-        if (selector == null || selector.getNodeSelectorTerms().size() != 1) return null;
+        if (selector == null || selector.getNodeSelectorTerms().size() != 1) {
+            return null;
+        }
         var fields = selector.getNodeSelectorTerms().getFirst().getMatchFields();
-        if (fields.size() != 1) return null;
+        if (fields.size() != 1) {
+            return null;
+        }
         var field = fields.getFirst();
         return "metadata.name".equals(field.getKey()) && "In".equals(field.getOperator()) && field.getValues().size() == 1
                 ? field.getValues().getFirst() : null;

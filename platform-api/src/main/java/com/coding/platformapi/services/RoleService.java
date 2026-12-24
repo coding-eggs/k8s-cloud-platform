@@ -47,13 +47,16 @@ public class RoleService {
     }
 
     public PlatformRole create(RoleCreateRequest req) {
-        if (!StringUtils.hasText(req.getName()) || !StringUtils.hasText(req.getCode()))
+        if (!StringUtils.hasText(req.getName()) || !StringUtils.hasText(req.getCode())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色名称与编码必填");
-        if (!RoleScope.isValid(req.getScope()))
+        }
+        if (!RoleScope.isValid(req.getScope())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色族须为 PLATFORM 或 TENANT");
+        }
         // platform_role.code 仍保持唯一（UNIQUE(role)），ANY-of 放宽只发生在 platform_permission.code
-        if (roleMapper.selectByCode(req.getCode()) != null)
+        if (roleMapper.selectByCode(req.getCode()) != null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色编码已存在");
+        }
         PlatformRole r = new PlatformRole();
         r.setId(ULIDGenerator.generateULID());
         r.setName(req.getName());
@@ -75,8 +78,9 @@ public class RoleService {
      */
     public void update(RoleUpdateRequest req) {
         PlatformRole r = require(req.getId());
-        if (!StringUtils.hasText(req.getName()))
+        if (!StringUtils.hasText(req.getName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色名称必填");
+        }
         PlatformRole w = new PlatformRole();
         w.setId(r.getId());
         w.setName(req.getName().trim());
@@ -90,8 +94,9 @@ public class RoleService {
     @Transactional
     public void delete(String roleId) {
         PlatformRole r = require(roleId);
-        if (isBuiltIn(r))
+        if (isBuiltIn(r)) {
             throw new CloudPlatformException(EnumResponseType.ROLE_BUILTIN_READONLY);
+        }
         invalidation.role(roleId);
         roleMapper.deleteByPrimaryKey(roleId);
         rpMapper.deleteByRoleId(roleId);
@@ -112,8 +117,9 @@ public class RoleService {
         Map<String, List<PlatformPermission>> resolved = new LinkedHashMap<>();
         for (String code : uniqueCodes) {
             List<PlatformPermission> perms = permMapper.selectAllByCode(code);
-            if (perms == null || perms.isEmpty())
+            if (perms == null || perms.isEmpty()) {
                 throw new CloudPlatformException(EnumResponseType.PERMISSION_NOT_FOUND, "权限点不存在: " + code);
+            }
             assertScopeMatches(r, code); // 按 code 前缀校验，一族 code 只需一次
             resolved.put(code, perms);
         }
@@ -147,7 +153,9 @@ public class RoleService {
     public List<PlatformPermission> assignablePermissions(String roleId) {
         PlatformRole r = require(roleId);
         List<PlatformPermission> all = permMapper.selectAllActive();
-        if (!RoleScope.TENANT.name().equals(r.getScope())) return all; // PLATFORM：两族都可
+        if (!RoleScope.TENANT.name().equals(r.getScope())) {
+            return all; // PLATFORM：两族都可
+        }
         return all.stream()
                 .filter(p -> p.getCode() != null && p.getCode().startsWith("tenant:"))
                 .toList();
@@ -155,8 +163,9 @@ public class RoleService {
 
     /** 租户角色仅允许 tenant: 权限。平台角色可获授两类权限，切入租户后只能执行该租户业务操作。 */
     private void assertScopeMatches(PlatformRole r, String permCode) {
-        if (RoleScope.TENANT.name().equals(r.getScope()) && !permCode.startsWith("tenant:"))
+        if (RoleScope.TENANT.name().equals(r.getScope()) && !permCode.startsWith("tenant:")) {
             throw new CloudPlatformException(EnumResponseType.ROLE_SCOPE_MISMATCH, "租户角色只能勾选 tenant: 权限: " + permCode);
+        }
     }
 
     private boolean isBuiltIn(PlatformRole r) {
@@ -165,8 +174,9 @@ public class RoleService {
 
     private PlatformRole require(String id) {
         PlatformRole r = roleMapper.selectByPrimaryKey(id);
-        if (r == null)
+        if (r == null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色不存在");
+        }
         return r;
     }
 }

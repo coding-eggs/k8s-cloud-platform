@@ -103,7 +103,9 @@ public class KubernetesClientFactory {
             if (state == null || state.getConnectionRevision() > cached.revision
                     || (state.getConnectionRevision() == cached.revision && !Integer.valueOf(1).equals(state.getEnabled()))) {
                 clientsByCluster.computeIfPresent(id, (key, current) -> {
-                    if (current != cached) return current;
+                    if (current != cached) {
+                        return current;
+                    }
                     current.retire();
                     return null;
                 });
@@ -183,14 +185,18 @@ public class KubernetesClientFactory {
             K8sCluster cluster = k8sClusterMapper.selectByPrimaryKey(id);
             requireEnabled(cluster);
             if (existing != null) {
-                if (existing.revision == cluster.getConnectionRevision()) return existing;
+                if (existing.revision == cluster.getConnectionRevision()) {
+                    return existing;
+                }
                 // 处于旧数据库事务快照中的请求不能把已经轮换的连接换回去。
                 if (existing.revision > cluster.getConnectionRevision()) {
                     throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
                 }
             }
             KubernetesClient client = createAdminClient(cluster);
-            if (existing != null) existing.retire();
+            if (existing != null) {
+                existing.retire();
+            }
             return new ClusterClients(cluster.getConnectionRevision(), client);
         });
     }
@@ -228,7 +234,9 @@ public class KubernetesClientFactory {
             }
             KubernetesClient fresh = createTenantClient(clients.admin, clusterId, tenant, clients.tokenExpiry);
             clients.tenants.put(tenantId, fresh);
-            if (cached != null) closeClient(cached);
+            if (cached != null) {
+                closeClient(cached);
+            }
             com.coding.common.audit.AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
             return fresh;
         }
@@ -340,7 +348,9 @@ public class KubernetesClientFactory {
                     continue;
                 }
                 if (!sameActiveAllocation(allocation, tenantNamespaceMapper.selectByTenantClusterNs(
-                        tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) continue;
+                        tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) {
+                    continue;
+                }
                 RoleBinding roleBinding = new RoleBindingBuilder()
                         .withNewMetadata()
                             .withName(rbName)
@@ -403,7 +413,9 @@ public class KubernetesClientFactory {
             synchronized (clients) {
                 clients.tokenExpiry.remove(tenantId);
                 KubernetesClient client = clients.tenants.remove(tenantId);
-                if (client != null) closeClient(client);
+                if (client != null) {
+                    closeClient(client);
+                }
             }
         }
     }
@@ -420,7 +432,9 @@ public class KubernetesClientFactory {
 
     private void retireAtMost(String clusterId, long revision) {
         clientsByCluster.computeIfPresent(clusterId, (id, cached) -> {
-            if (cached.revision > revision) return cached;
+            if (cached.revision > revision) {
+                return cached;
+            }
             cached.retire();
             return null;
         });

@@ -47,11 +47,15 @@ public class AppDependencySecretService {
 
     private Map<String, Set<String>> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
         Map<String, Set<String>> approved = new java.util.LinkedHashMap<>();
-        if (copies.isEmpty()) return approved;
+        if (copies.isEmpty()) {
+            return approved;
+        }
         var registered = dependencies.selectByApp(req.getAppId());
         String tenant = req.getContext().tenantId();
         for (var copy : copies) {
-            if (!copy.isRequired()) continue;
+            if (!copy.isRequired()) {
+                continue;
+            }
             var dep = registered.stream().filter(d -> "MIDDLEWARE".equals(d.getType())
                     && d.getDepKey().equals(copy.getDependencyKey()) && !isBlank(d.getInstanceId()))
                     .findFirst().orElseThrow(AppDependencySecretService::invalidSource);
@@ -68,7 +72,9 @@ public class AppDependencySecretService {
             String expected = AppDependencySecretRequestDTO.credentialName(instance.getCode(), instance.getName(), auth);
             if (expected == null || !expected.equals(copy.getSourceName())
                     || !AppDependencySecretRequestDTO.mirrorSecretName(req.getAppId(), dep.getDepKey(), expected)
-                            .equals(copy.getTargetName())) throw invalidSource();
+                            .equals(copy.getTargetName())) {
+                throw invalidSource();
+            }
             approved.put(copy.getTargetName(), AppDependencySecretRequestDTO.credentialKeys(instance.getCode(), auth));
         }
         return approved;
@@ -94,13 +100,17 @@ public class AppDependencySecretService {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "依赖 Secret 同步参数不完整");
             }
             wanted.add(copy.getTargetName());
-            if (!copy.isRequired()) continue;
+            if (!copy.isRequired()) {
+                continue;
+            }
             // 旧副本可能仍由运行中的 Pod 使用。禁止新引用和同步，不在无关发布中顺带删除。
             log.info("同步应用依赖凭据 app={} cluster={} tenant={} from={} to={}", req.getAppId(),
                     req.getClusterId(), req.getContext().tenantId(), copy.getSourceNamespace(), req.getNamespace());
             copyOne(clients.getAdminClient(req.getClusterId()), client, req.getNamespace(), req.getAppId(), copy, scope, approved.get(copy.getTargetName()));
         }
-        if (!req.isSkipPrune()) prune(client, req.getNamespace(), req.getAppId(), wanted);
+        if (!req.isSkipPrune()) {
+            prune(client, req.getNamespace(), req.getAppId(), wanted);
+        }
     }
 
     private void copyOne(KubernetesClient reader, KubernetesClient client, String namespace, String appId,

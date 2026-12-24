@@ -104,7 +104,9 @@ class GpuInstallationChecksTest {
             if (path.endsWith("/metrics")) {
                 exchange.getResponseHeaders().set("Content-Type", "text/plain");
                 response = METRIC + (path.contains("/nodes/") ? "0" : "1");
-                if (mode.get().equals("unknown")) status = 403;
+                if (mode.get().equals("unknown")) {
+                    status = 403;
+                }
             } else {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 response = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);

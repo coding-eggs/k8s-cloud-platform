@@ -5,7 +5,11 @@ public enum RoleScope {
     PLATFORM, TENANT;
 
     public static boolean isValid(String v) {
-        for (RoleScope s : values()) if (s.name().equals(v)) return true;
+        for (RoleScope s : values()) {
+            if (s.name().equals(v)) {
+                return true;
+            }
+        }
         return false;
     }
 }

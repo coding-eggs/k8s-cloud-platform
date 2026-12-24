@@ -21,7 +21,9 @@ public class ObjectDiagnosticsController implements AccessBoundaryAware {
 
     @PostMapping("/object-diagnostics")
     public ResponseData<ObjectDiagnostics> read(@RequestBody ObjectDiagnostics.Query query) {
-        if (query.namespace() == null || query.namespace().isBlank()) throw new IllegalArgumentException("请选择命名空间");
+        if (query.namespace() == null || query.namespace().isBlank()) {
+            throw new IllegalArgumentException("请选择命名空间");
+        }
         var ctx = access.resolveNamespacedAccess(query.tenantId(),query.clusterId(),query.namespace());
         var client = ctx.adminMode() ? clients.getAdminClient(query.clusterId()) : clients.getTenantClient(query.clusterId(),ctx.tenantId());
         return new ResponseData<>(diagnostics.read(client,query));

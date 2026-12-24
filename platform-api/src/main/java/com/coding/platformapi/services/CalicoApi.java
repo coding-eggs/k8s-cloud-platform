@@ -14,7 +14,9 @@ enum CalicoApi {
     }
 
     String unavailableReason(Map<String, List<String>> groups) {
-        if (groups.isEmpty()) return "暂时无法获取集群 API 能力，请重新探测";
+        if (groups.isEmpty()) {
+            return "暂时无法获取集群 API 能力，请重新探测";
+        }
         var v3 = groups.get("projectcalico.org");
         var crd = groups.get("crd.projectcalico.org");
         boolean hasV3 = v3 != null && v3.contains("v3");

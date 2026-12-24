@@ -12,9 +12,26 @@ public interface ClusterOperations<T> extends ResourceOperations<T> {
      */
     List<T> list(String labelSelector, String fieldSelector);
 
+    /**
+     * 按名称读取集群级资源。
+     *
+     * @param name 名称
+     * @return 资源对象
+     */
     T get(String name);
 
+    /**
+     * 按名称删除集群级资源。
+     *
+     * @param name 名称
+     */
     void delete(String name);
 
+    /**
+     * 获取集群级资源的 YAML 表示。
+     *
+     * @param name 名称
+     * @return 资源的 YAML 文本
+     */
     String yaml(String name);
 }

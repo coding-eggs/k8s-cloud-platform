@@ -68,7 +68,9 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
 
     @Override
     public HpaDTO revert(HorizontalPodAutoscaler hpa) {
-        if (hpa == null) return null;
+        if (hpa == null) {
+            return null;
+        }
         HpaDTO dto = new HpaDTO();
         if (hpa.getMetadata() != null) {
             dto.setName(hpa.getMetadata().getName());

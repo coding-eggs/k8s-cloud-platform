@@ -8,20 +8,61 @@ import java.util.List;
 
 @Repository
 public interface PlatformUserTenantRoleMapper {
+    /**
+     * 判断用户是否为有效的租户成员。
+     *
+     * @param userId 用户 ID
+     * @param tenantId 租户 ID
+     * @return 是否存在对应的成员关系且租户处于启用状态
+     */
     boolean activeMember(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
 
+    /**
+     * 判断租户是否已启用且未删除。
+     *
+     * @param tenantId 租户 ID
+     * @return 租户是否已启用且未删除
+     */
     boolean enabledTenant(String tenantId);
 
+    /**
+     * 写入一条成员角色关联。
+     *
+     * @param record 成员角色关联记录
+     * @return 受影响的行数
+     */
     int insert(PlatformUserTenantRole record);
 
+    /**
+     * 撤销用户在指定租户下的指定角色。
+     *
+     * @param userId 用户 ID
+     * @param tenantId 租户 ID
+     * @param roleId 角色 ID
+     * @return 受影响的行数
+     */
     int delete(@Param("userId") String userId, @Param("tenantId") String tenantId, @Param("roleId") String roleId);
 
+    /**
+     * 移除指定用户在该租户的成员角色关联。
+     *
+     * @param userId 用户 ID
+     * @param tenantId 租户 ID
+     * @return 受影响的行数
+     */
     int deleteByUserAndTenant(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
     /** 删用户时收回其在所有租户内的角色 */
     int deleteByUser(@Param("userId") String userId);
 
+    /**
+     * 查询用户在指定租户下的角色关联。
+     *
+     * @param tenantId 租户 ID
+     * @param userId 用户 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformUserTenantRole> selectByTenantAndUser(@Param("tenantId") String tenantId, @Param("userId") String userId);
 
     /**

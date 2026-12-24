@@ -304,6 +304,12 @@ class SourcePreviewServiceTest {
 
     /** 一次提交的改动（写完就提交，省得每条用例重复 add/commit）。 */
     private interface Change {
+        /**
+         * 对测试仓库应用本次提交的文件变更。
+         *
+         * @param files 本次提交的文件集合
+         * @throws IOException 写入测试文件失败
+         */
         void apply(ChangeSet files) throws IOException;
     }
 

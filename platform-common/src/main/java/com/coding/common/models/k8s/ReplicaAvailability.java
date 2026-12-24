@@ -12,7 +12,9 @@ public final class ReplicaAvailability {
     }
 
     public static String partialWarning(String label, Integer ready, Integer desired, boolean node) {
-        if (!serving(ready, desired) || ready >= desired) return null;
+        if (!serving(ready, desired) || ready >= desired) {
+            return null;
+        }
         return label + " 部分就绪（" + ready + "/" + desired + "）" + (node ? NODE_NOTICE : SERVICE_NOTICE);
     }
 }

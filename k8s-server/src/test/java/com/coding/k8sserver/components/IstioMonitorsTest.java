@@ -59,7 +59,9 @@ class IstioMonitorsTest {
                 json = stored.get(path);
             }
             int code = json == null ? 404 : 200;
-            if (json == null) json = "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"code\":404,\"reason\":\"NotFound\"}";
+            if (json == null) {
+                json = "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"code\":404,\"reason\":\"NotFound\"}";
+            }
             byte[] body = json.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(code, body.length);

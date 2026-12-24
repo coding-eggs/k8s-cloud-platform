@@ -24,8 +24,9 @@ class LonghornLifecycleTest {
 
     @Test
     void validateDiskAndReplicas() {
-        for (String path : List.of("/", "/var/lib/kubelet", "/mnt/../etc", "/mnt/foo;id", "/data", "/mnt/foo bar"))
+        for (String path : List.of("/", "/var/lib/kubelet", "/mnt/../etc", "/mnt/foo;id", "/data", "/mnt/foo bar")) {
             assertThatThrownBy(() -> new LonghornPlan(PLAN.nodes(), path, 2, 10).validate()).hasMessageContaining("挂载点");
+        }
         assertThatThrownBy(() -> new LonghornPlan(PLAN.nodes(), PLAN.diskPath(), 3, 10).validate()).hasMessageContaining("副本");
         assertThatThrownBy(() -> new LonghornPlan(List.of("a","a"), PLAN.diskPath(), 2, 10).validate()).hasMessageContaining("节点");
         new LonghornPlan(List.of("n2", "n1", "n3"), PLAN.diskPath(), 2, 10).requireCompatible(PLAN);
@@ -123,8 +124,9 @@ class LonghornLifecycleTest {
             api.get("/apis/storage.k8s.io/v1/volumeattachments",empty);
             String base = "/apis/longhorn.io/v1beta2/";
             for (String plural : List.of("volumes", "replicas", "volumeattachments", "snapshots", "backups",
-                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups", "systemrestores", "orphans"))
+                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups", "systemrestores", "orphans")) {
                 api.get(base + plural, empty);
+            }
             String setting = base + "namespaces/longhorn-system/settings/deleting-confirmation-flag";
             var flag = Map.of("apiVersion","longhorn.io/v1beta2","kind","Setting","value","false",
                     "metadata",Map.of("name","deleting-confirmation-flag","namespace","longhorn-system","resourceVersion","7"));

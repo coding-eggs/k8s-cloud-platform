@@ -15,16 +15,22 @@ public record PipelineGitCommit(String sha, String message) {
     public static final int CAPTURE_BYTES = HEADER_BYTES + MESSAGE_BYTES + 1;
 
     public static PipelineGitCommit fromResult(String encoded) {
-        if (encoded == null || encoded.length() > 4 * ((CAPTURE_BYTES + 2) / 3)) return null;
+        if (encoded == null || encoded.length() > 4 * ((CAPTURE_BYTES + 2) / 3)) {
+            return null;
+        }
         byte[] data;
         try {
             data = Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException invalid) {
             return null;
         }
-        if (data.length < HEADER_BYTES || data.length > CAPTURE_BYTES || data[40] != '\n') return null;
+        if (data.length < HEADER_BYTES || data.length > CAPTURE_BYTES || data[40] != '\n') {
+            return null;
+        }
         String sha = new String(data, 0, 40, StandardCharsets.US_ASCII);
-        if (!sha.matches("[0-9a-f]{40}")) return null;
+        if (!sha.matches("[0-9a-f]{40}")) {
+            return null;
+        }
 
         boolean truncated = data.length == CAPTURE_BYTES;
         // 省略号占 3 字节。截断时不声明输入结束，解码器会保留末尾半个字符，避免乱码。
@@ -32,7 +38,9 @@ public record PipelineGitCommit(String sha, String message) {
         var bytes = ByteBuffer.wrap(data, HEADER_BYTES, size);
         var chars = CharBuffer.allocate(size);
         var status = StandardCharsets.UTF_8.newDecoder().decode(bytes, chars, !truncated);
-        if (status.isError()) return null;
+        if (status.isError()) {
+            return null;
+        }
         String message = chars.flip().toString().replace("\r\n", "\n").replace('\r', '\n')
                 .replaceAll("[\\p{Cc}&&[^\\n\\t]]", "").strip();
         return new PipelineGitCommit(sha, truncated ? message + "…" : message);

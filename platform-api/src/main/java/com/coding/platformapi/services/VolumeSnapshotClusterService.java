@@ -48,7 +48,9 @@ public class VolumeSnapshotClusterService {
         var resources = classClient.discovery(query.getClusterId());
         VolumeSnapshotApi.CONTENT.require(resources);
         List<VolumeSnapshotContentDTO> contents = k8s.list(query);
-        if (contents.isEmpty() || !VolumeSnapshotApi.SNAPSHOT.served(resources)) return contents;
+        if (contents.isEmpty() || !VolumeSnapshotApi.SNAPSHOT.served(resources)) {
+            return contents;
+        }
         Set<String> live;
         try {
             VolumeSnapshotDTO all = new VolumeSnapshotDTO();

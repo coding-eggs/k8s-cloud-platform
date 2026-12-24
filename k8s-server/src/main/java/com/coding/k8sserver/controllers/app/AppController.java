@@ -72,8 +72,9 @@ public class AppController implements AccessBoundaryAware {
     public ResponseData<AppRenderResultDTO> render(@RequestBody AppRenderRequestDTO request) {
         var client = targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
         var result = render.render(request);
-        if (request.isPreview() && result.getProblems().stream().noneMatch(p -> "ERROR".equals(p.getSeverity())))
+        if (request.isPreview() && result.getProblems().stream().noneMatch(p -> "ERROR".equals(p.getSeverity()))) {
             apply.preview(request, client, result.getManifest());
+        }
         return new ResponseData<>(result);
     }
 

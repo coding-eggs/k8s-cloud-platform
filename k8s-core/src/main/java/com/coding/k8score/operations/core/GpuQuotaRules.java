@@ -29,17 +29,23 @@ public final class GpuQuotaRules {
     public static GpuQuotaRules from(List<NodeDTO> nodes) {
         var rules = new GpuQuotaRules();
         for (var node : nodes) {
-            if (node.getGpu() == null) continue;
+            if (node.getGpu() == null) {
+                continue;
+            }
             boolean eligible = GpuCapacity.contributes(node);
             node.getGpu().getResources().forEach((key,resource) -> {
-                if (!key.startsWith(DraInventory.PREFIX)) return;
+                if (!key.startsWith(DraInventory.PREFIX)) {
+                    return;
+                }
                 String id = key.substring(DraInventory.PREFIX.length());
-                if (eligible && resource.getAllocatable() != null)
+                if (eligible && resource.getAllocatable() != null) {
                     rules.allocatable.merge(id, resource.getAllocatable(), Math::addExact);
+                }
                 var prior = rules.specs.putIfAbsent(id,resource);
                 if (prior != null && (!Objects.equals(prior.getProduct(),resource.getProduct())
-                        || !Objects.equals(prior.getDriver(),resource.getDriver())))
+                        || !Objects.equals(prior.getDriver(),resource.getDriver()))) {
                     throw new IllegalStateException("DRA 规格名称冲突 " + id);
+                }
             });
         }
         return rules;
@@ -58,14 +64,17 @@ public final class GpuQuotaRules {
 
     /** 一次读取 DeviceClass。已退役规格只补充展示信息，不加入供给。 */
     public Map<String, QuotaSpec> describe(KubernetesClient client, Set<String> ids) {
-        if (ids.isEmpty()) return Map.of();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
         var classes = DraInventory.readClasses(client);
         var result = new HashMap<String, QuotaSpec>();
         for (String id : ids) {
             var spec = specs.get(id);
             String state = spec == null ? "UNAVAILABLE" : DraInventory.classState(classes, id, spec);
-            if (spec == null && classes != null)
+            if (spec == null && classes != null) {
                 spec = GpuDeviceClassOperations.historicalSpec(classes.get(id));
+            }
             result.put(id, new QuotaSpec(state, spec == null ? null : spec.getProduct(),
                     spec == null ? null : spec.getNominalGb()));
         }
@@ -73,7 +82,9 @@ public final class GpuQuotaRules {
     }
 
     NodeGpuDTO.Resource requireSpec(String id) {
-        if (id == null || !specs.containsKey(id)) throw new IllegalArgumentException("未发现 DRA 整卡规格 " + id);
+        if (id == null || !specs.containsKey(id)) {
+            throw new IllegalArgumentException("未发现 DRA 整卡规格 " + id);
+        }
         return specs.get(id);
     }
 
@@ -82,7 +93,9 @@ public final class GpuQuotaRules {
     }
 
     static boolean matches(NodeDTO node, NodeSelectorTerm term) {
-        if (term.getMatchExpressions().isEmpty() && term.getMatchFields().isEmpty()) return false;
+        if (term.getMatchExpressions().isEmpty() && term.getMatchFields().isEmpty()) {
+            return false;
+        }
         return term.getMatchExpressions().stream().allMatch(e -> matches(node.getLabels().get(e.getKey()),e))
                 && term.getMatchFields().stream().allMatch(e -> "metadata.name".equals(e.getKey()) && matches(node.getName(),e));
     }

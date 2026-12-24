@@ -230,7 +230,9 @@ public class RegistryService {
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
-        if (ordered.isEmpty()) return new RegistrySuggestResponse(List.of());
+        if (ordered.isEmpty()) {
+            return new RegistrySuggestResponse(List.of());
+        }
         List<Callable<List<String>>> tasks = ordered.stream()
                 .map(s -> (Callable<List<String>>) () -> cachedSuggest(s, prefix))
                 .toList();
@@ -319,7 +321,9 @@ public class RegistryService {
         RuntimeException last = null;
         for (Source s : candidates) {
             try {
-                if (s.managed()) harborInstalls.requireEndpoint(s.endpoint());
+                if (s.managed()) {
+                    harborInstalls.requireEndpoint(s.endpoint());
+                }
                 return dialects.of(s.type()).newerTag(toRef(s), repository, liveTag).orElse(null);
             } catch (RuntimeException e) {
                 last = e;
@@ -345,7 +349,9 @@ public class RegistryService {
                 .findFirst()
                 .orElseThrow(() -> new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST,
                         "镜像仓库连接不存在或已停用"));
-        if (source.managed()) harborInstalls.requireEndpoint(source.endpoint());
+        if (source.managed()) {
+            harborInstalls.requireEndpoint(source.endpoint());
+        }
         List<String> path = req.getPath() == null ? List.of() : req.getPath();
         BrowseResult result = dialects.of(source.type()).browse(toRef(source), path);
         // Harbor 的**根层**要补两类项目，否则看不见也点不进去：

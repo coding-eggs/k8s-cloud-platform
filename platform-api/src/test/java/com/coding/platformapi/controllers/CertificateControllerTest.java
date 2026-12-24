@@ -61,7 +61,9 @@ class CertificateControllerTest {
         var data = new java.util.HashMap<String,Object>();
         data.put("username","alice");
         data.put("platformRoles",roles);
-        if (!tenantId.isBlank()) data.put("tenantInfo", Map.of("tenantId",tenantId));
+        if (!tenantId.isBlank()) {
+            data.put("tenantInfo", Map.of("tenantId",tenantId));
+        }
         var jwt = Jwt.withTokenValue("test").header("alg","none").subject("alice").claim("data",data).build();
         var resolver = org.mockito.Mockito.mock(com.coding.common.components.jwt.JwtPermissionResolver.class);
         org.mockito.Mockito.when(resolver.view("alice",tenantId.isBlank() ? null : tenantId))

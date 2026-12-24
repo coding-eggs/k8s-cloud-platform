@@ -21,7 +21,9 @@ final class ReleaseNotes {
     private final Map<String, CommitMessage> commits = new LinkedHashMap<>();
 
     List<String> include(PlatformPipelineRun run, String imageNode) {
-        if (run.getSourceJson() == null || run.getSourceJson().isBlank()) return List.of();
+        if (run.getSourceJson() == null || run.getSourceJson().isBlank()) {
+            return List.of();
+        }
         JsonNode sources = byRun.computeIfAbsent(run.getRunName(), ignored -> {
             try {
                 return JSON.readTree(run.getSourceJson());
@@ -30,18 +32,28 @@ final class ReleaseNotes {
                 return JSON.createArrayNode();
             }
         });
-        if (sources == null || !sources.isArray()) return List.of();
+        if (sources == null || !sources.isArray()) {
+            return List.of();
+        }
         Set<String> upstream = PipelineCanvasMask.upstreamOf(run.getCanvasJson(), imageNode);
         Set<String> shas = new LinkedHashSet<>();
         for (JsonNode source : sources) {
             String sha = source.path("sha").asString("").trim();
-            if (sha.isEmpty()) continue;
+            if (sha.isEmpty()) {
+                continue;
+            }
             boolean relevant = upstream.contains(source.path("nodeId").asString(""));
             // 老版本可能只归档 SHA。保留已有的追溯信息，但不把无法关联的提交正文写入发布说明。
-            if (relevant || run.getCanvasJson() == null) shas.add(sha);
-            if (!relevant || !SourcePreviewService.isFullSha(sha) || commits.containsKey(sha)) continue;
+            if (relevant || run.getCanvasJson() == null) {
+                shas.add(sha);
+            }
+            if (!relevant || !SourcePreviewService.isFullSha(sha) || commits.containsKey(sha)) {
+                continue;
+            }
             String message = source.path("message").asString("");
-            if (message.isBlank()) message = source.path("subject").asString("");
+            if (message.isBlank()) {
+                message = source.path("subject").asString("");
+            }
             if (!message.isBlank()) {
                 commits.put(sha, new CommitMessage(sha, message.replace("\r\n", "\n").strip()));
             }
@@ -59,7 +71,9 @@ final class ReleaseNotes {
             String sha = commit.sha();
             parts.add("[" + sha.substring(0, Math.min(7, sha.length())) + "] " + commit.message());
         }
-        if (automaticRun != null) parts.add("流水线自动部署 " + automaticRun);
+        if (automaticRun != null) {
+            parts.add("流水线自动部署 " + automaticRun);
+        }
         if (supplement != null && !supplement.isBlank()) {
             parts.add(parts.isEmpty() ? supplement.strip() : "补充说明\n" + supplement.strip());
         }

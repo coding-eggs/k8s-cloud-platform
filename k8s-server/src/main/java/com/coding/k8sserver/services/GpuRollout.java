@@ -9,7 +9,9 @@ public final class GpuRollout {
     private GpuRollout() {}
 
     public static boolean needsExtraPod(DeploymentStrategy strategy, int replicas) {
-        if (replicas <= 0 || (strategy != null && "Recreate".equals(strategy.getType()))) return false;
+        if (replicas <= 0 || (strategy != null && "Recreate".equals(strategy.getType()))) {
+            return false;
+        }
         var rolling = strategy == null ? null : strategy.getRollingUpdate();
         // maxSurge 向上取整，maxUnavailable 向下取整。两者取整后都为零时允许停一个旧副本。
         return count(rolling == null ? null : rolling.getMaxSurge(), replicas, true) > 0
@@ -17,9 +19,13 @@ public final class GpuRollout {
     }
 
     private static long count(IntOrString value, int replicas, boolean roundUp) {
-        if (value != null && value.getIntVal() != null) return value.getIntVal();
+        if (value != null && value.getIntVal() != null) {
+            return value.getIntVal();
+        }
         String raw = value == null ? "25%" : value.getStrVal();
-        if (!raw.endsWith("%")) return Integer.parseInt(raw);
+        if (!raw.endsWith("%")) {
+            return Integer.parseInt(raw);
+        }
         long scaled = (long) replicas * Integer.parseInt(raw.substring(0, raw.length() - 1));
         return (scaled + (roundUp ? 99 : 0)) / 100;
     }
@@ -27,7 +33,9 @@ public final class GpuRollout {
     public static void checkOverlap(String name, Row row, long oldCards, long cards, int replicas) {
         boolean quotaShort = row.remaining() != null && row.remaining() < cards;
         boolean supplyShort = row.allocatable() != null && row.allocatable() < oldCards * replicas + cards;
-        if (!quotaShort && !supplyShort) return;
+        if (!quotaShort && !supplyShort) {
+            return;
+        }
         throw new IllegalArgumentException(name + " 滚动更新需先启动新副本，" + row.specId()
                 + (quotaShort ? " 剩余配额不足" : " 集群整卡总量不足") + "。请预留 " + cards
                 + " 张卡及对应额度，或确认允许中断后选择「先释放再更新」。");

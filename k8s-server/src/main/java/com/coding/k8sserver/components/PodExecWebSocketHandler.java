@@ -83,7 +83,9 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         row.setActorUsername("unknown");
         var auth = (Authentication) session.getAttributes().get(ATTR_AUTH);
         var route = (PodTerminalRoute) session.getAttributes().get("terminalRoute");
-        if (auth != null) row.setActorUsername(auth.getName());
+        if (auth != null) {
+            row.setActorUsername(auth.getName());
+        }
         try (var ignored = AuditTrail.open(session.getHandshakeHeaders().getFirst(AuditHeaders.REQUEST), null)) {
             try {
                 connect(session,row,auth,route);
@@ -116,7 +118,9 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             row.setTargetName(name);
             row.setClusterId(clusterId);
             row.setNamespace(namespace);
-            if (q.get("download") != null) row.setAction(AuditAction.TERMINAL_DOWNLOAD);
+            if (q.get("download") != null) {
+                row.setAction(AuditAction.TERMINAL_DOWNLOAD);
+            }
             KubernetesClient client;
             String checkedTenant = null;
             if (route == PodTerminalRoute.CLUSTER) {
@@ -262,9 +266,13 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1000)
     public void closeExpiredSessions() {
         for (ExecState state : states.values()) {
-            if (state.tenantId() == null) continue;
+            if (state.tenantId() == null) {
+                continue;
+            }
             try {
-                if (accessResolver.mayAccessNamespace(state.tenantId(), state.clusterId(), state.namespace())) continue;
+                if (accessResolver.mayAccessNamespace(state.tenantId(), state.clusterId(), state.namespace())) {
+                    continue;
+                }
             } catch (RuntimeException ex) {
                 log.warn("无法确认终端授权，关闭会话 {}", state.session().getId());
             }

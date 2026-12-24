@@ -54,8 +54,9 @@ public class CoreV1ResourceQuotaConverter implements CommonConverter<ResourceQuo
         }
         ResourceQuotaDTO dto = new ResourceQuotaDTO();
         dto.setDedicatedGpuQuota(GpuNativeQuota.isDedicated(rq));
-        if (rq.getStatus() != null && rq.getStatus().getHard() != null)
+        if (rq.getStatus() != null && rq.getStatus().getHard() != null) {
             dto.setObservedHard(usedFrom(rq.getStatus().getHard()));
+        }
         if (rq.getMetadata() != null) {
             dto.setName(rq.getMetadata().getName());
             dto.setNamespace(rq.getMetadata().getNamespace());

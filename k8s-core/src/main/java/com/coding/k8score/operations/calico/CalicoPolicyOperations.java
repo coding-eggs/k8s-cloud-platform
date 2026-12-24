@@ -44,7 +44,9 @@ public final class CalicoPolicyOperations {
 
     public List<CalicoPolicyResourceDTO> list(String labelSelector) {
         var options = new ListOptions();
-        if (StringUtils.hasText(labelSelector)) options.setLabelSelector(labelSelector);
+        if (StringUtils.hasText(labelSelector)) {
+            options.setLabelSelector(labelSelector);
+        }
         return client.genericKubernetesResources(context).list(options).getItems().stream().map(this::view).toList();
     }
 
@@ -59,7 +61,9 @@ public final class CalicoPolicyOperations {
     public CalicoPolicyResourceDTO create(CalicoPolicyResourceDTO body) {
         String name = checkedName(body.getName());
         var spec = checkedSpec(body);
-        if (policy) name = checkedName(api.policyName(name, tier(spec)));
+        if (policy) {
+            name = checkedName(api.policyName(name, tier(spec)));
+        }
         var resource = new GenericKubernetesResource();
         resource.setApiVersion(api.apiVersion());
         resource.setKind(context.getKind());
@@ -71,7 +75,9 @@ public final class CalicoPolicyOperations {
     public CalicoPolicyResourceDTO update(String name, CalicoPolicyResourceDTO body) {
         var current = editable(name, body.getResourceVersion());
         var spec = checkedSpec(body);
-        if (policy && !tier(spec).equals(tier(specOf(current)))) throw invalid("修改策略时不能更换 tier");
+        if (policy && !tier(spec).equals(tier(specOf(current)))) {
+            throw invalid("修改策略时不能更换 tier");
+        }
         populate(current, body, spec);
         return view(client.genericKubernetesResources(context).resource(current).lockResourceVersion().update());
     }
@@ -83,7 +89,9 @@ public final class CalicoPolicyOperations {
 
     private GenericKubernetesResource required(String name) {
         var live = client.genericKubernetesResources(context).withName(checkedName(name)).get();
-        if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        if (live == null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        }
         return live;
     }
 
@@ -98,8 +106,12 @@ public final class CalicoPolicyOperations {
 
     private void populate(GenericKubernetesResource resource, CalicoPolicyResourceDTO body, Map<String, Object> spec) {
         var meta = resource.getMetadata();
-        if (body.getLabels() != null) meta.setLabels(new LinkedHashMap<>(body.getLabels()));
-        if (body.getAnnotations() != null) meta.setAnnotations(new LinkedHashMap<>(body.getAnnotations()));
+        if (body.getLabels() != null) {
+            meta.setLabels(new LinkedHashMap<>(body.getLabels()));
+        }
+        if (body.getAnnotations() != null) {
+            meta.setAnnotations(new LinkedHashMap<>(body.getAnnotations()));
+        }
         if (policy) {
             var labels = meta.getLabels() == null ? new LinkedHashMap<String, String>() : new LinkedHashMap<>(meta.getLabels());
             labels.put(TIER_LABEL, tier(spec));
@@ -112,7 +124,9 @@ public final class CalicoPolicyOperations {
 
     private void assertEditable(GenericKubernetesResource resource) {
         var reason = readOnlyReason(resource);
-        if (reason != null) throw invalid(reason);
+        if (reason != null) {
+            throw invalid(reason);
+        }
     }
 
     private String readOnlyReason(GenericKubernetesResource resource) {
@@ -120,15 +134,21 @@ public final class CalicoPolicyOperations {
         String name = meta.getName();
         var labels = meta.getLabels() == null ? Map.<String, String>of() : meta.getLabels();
         var annotations = meta.getAnnotations() == null ? Map.<String, String>of() : meta.getAnnotations();
-        if (labels.containsKey(AUTO_LABEL)) return "Calico 自动管理的资源仅供查看";
+        if (labels.containsKey(AUTO_LABEL)) {
+            return "Calico 自动管理的资源仅供查看";
+        }
         if (labels.containsKey(MANAGED_LABEL) || annotations.containsKey(MANAGED_LABEL)
                 || annotations.containsKey("meta.helm.sh/release-name")
                 || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) {
             return "平台、Helm 或其他控制器管理的资源仅供查看";
         }
         if (policy && (SYSTEM_TIERS.contains(tier(specOf(resource))) || name.startsWith("kanp.")
-                || name.startsWith("kbanp.") || name.startsWith("knp."))) return "系统策略仅供查看";
-        if (meta.getDeletionTimestamp() != null) return "资源正在删除";
+                || name.startsWith("kbanp.") || name.startsWith("knp."))) {
+            return "系统策略仅供查看";
+        }
+        if (meta.getDeletionTimestamp() != null) {
+            return "资源正在删除";
+        }
         return null;
     }
 
@@ -159,10 +179,16 @@ public final class CalicoPolicyOperations {
     }
 
     private Map<String, Object> checkedSpec(CalicoPolicyResourceDTO body) {
-        if (body.getSpec() == null || body.getSpec().isEmpty()) throw invalid("请填写 spec");
+        if (body.getSpec() == null || body.getSpec().isEmpty()) {
+            throw invalid("请填写 spec");
+        }
         var spec = new LinkedHashMap<>(body.getSpec());
-        if (policy) validatePolicy(spec);
-        else validateEndpoint(spec);
+        if (policy) {
+            validatePolicy(spec);
+        }
+        else {
+            validateEndpoint(spec);
+        }
         return spec;
     }
 
@@ -170,16 +196,24 @@ public final class CalicoPolicyOperations {
         if (!hasText(spec, "selector") && !hasText(spec, "namespaceSelector") && !hasText(spec, "serviceAccountSelector")) {
             throw invalid("请显式填写策略选择器，匹配所有端点请使用 all()");
         }
-        if (spec.containsKey("tier") && !(spec.get("tier") instanceof String)) throw invalid("tier 必须为字符串");
+        if (spec.containsKey("tier") && !(spec.get("tier") instanceof String)) {
+            throw invalid("tier 必须为字符串");
+        }
         String tier = checkedName(tier(spec));
-        if (tier.contains(".")) throw invalid("tier 名称不能包含点");
+        if (tier.contains(".")) {
+            throw invalid("tier 名称不能包含点");
+        }
         spec.put("tier", tier);
         for (String flag : List.of("preDNAT", "doNotTrack", "applyOnForward")) {
-            if (spec.containsKey(flag) && !(spec.get(flag) instanceof Boolean)) throw invalid(flag + " 必须为布尔值");
+            if (spec.containsKey(flag) && !(spec.get(flag) instanceof Boolean)) {
+                throw invalid(flag + " 必须为布尔值");
+            }
         }
         boolean preDnat = Boolean.TRUE.equals(spec.get("preDNAT"));
         boolean untracked = Boolean.TRUE.equals(spec.get("doNotTrack"));
-        if (preDnat && untracked) throw invalid("preDNAT 和 doNotTrack 不能同时开启");
+        if (preDnat && untracked) {
+            throw invalid("preDNAT 和 doNotTrack 不能同时开启");
+        }
         if ((preDnat || untracked) && !Boolean.TRUE.equals(spec.get("applyOnForward"))) {
             throw invalid("启用 preDNAT 或 doNotTrack 时需同时开启 applyOnForward");
         }
@@ -194,22 +228,30 @@ public final class CalicoPolicyOperations {
         if (types.isEmpty() || types.stream().anyMatch(t -> !"Ingress".equals(t) && !"Egress".equals(t))) {
             throw invalid("策略方向必须为 Ingress 或 Egress");
         }
-        if (preDnat && (!egress.isEmpty() || types.contains("Egress"))) throw invalid("preDNAT 只能用于入站策略");
+        if (preDnat && (!egress.isEmpty() || types.contains("Egress"))) {
+            throw invalid("preDNAT 只能用于入站策略");
+        }
         if ((!ingress.isEmpty() && !types.contains("Ingress")) || (!egress.isEmpty() && !types.contains("Egress"))) {
             throw invalid("策略规则与 types 指定的方向不一致");
         }
         for (var rules : List.of(ingress, egress)) {
             for (var rule : rules) {
                 if (!(rule instanceof Map<?, ?> map) || !(map.get("action") instanceof String action)
-                        || !ACTIONS.contains(action)) throw invalid("策略规则必须指定 Allow、Deny、Log 或 Pass");
+                        || !ACTIONS.contains(action)) {
+                    throw invalid("策略规则必须指定 Allow、Deny、Log 或 Pass");
+                }
             }
         }
     }
 
     private static void validateEndpoint(Map<String, Object> spec) {
-        if (!hasText(spec, "node")) throw invalid("请填写主机端点所在节点");
+        if (!hasText(spec, "node")) {
+            throw invalid("请填写主机端点所在节点");
+        }
         var ips = list(spec, "expectedIPs");
-        if (!hasText(spec, "interfaceName") && ips.isEmpty()) throw invalid("接口名称和预期 IP 至少需要一项");
+        if (!hasText(spec, "interfaceName") && ips.isEmpty()) {
+            throw invalid("接口名称和预期 IP 至少需要一项");
+        }
         for (Object ip : ips) {
             if (!(ip instanceof String s) || !literalAddress(s)) {
                 throw invalid("请填写有效的 IPv4 或 IPv6 地址");
@@ -227,16 +269,24 @@ public final class CalicoPolicyOperations {
             }
         }
         String[] octets = s.split("\\.", -1);
-        if (octets.length != 4) return false;
+        if (octets.length != 4) {
+            return false;
+        }
         for (String part : octets) {
-            if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) return false;
+            if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) {
+                return false;
+            }
         }
         return true;
     }
 
     private static List<?> list(Map<String, Object> spec, String key) {
-        if (!spec.containsKey(key)) return List.of();
-        if (spec.get(key) instanceof List<?> values) return values;
+        if (!spec.containsKey(key)) {
+            return List.of();
+        }
+        if (spec.get(key) instanceof List<?> values) {
+            return values;
+        }
         throw invalid(key + " 必须为列表");
     }
 

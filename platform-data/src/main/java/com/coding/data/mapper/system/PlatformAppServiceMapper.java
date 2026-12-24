@@ -13,25 +13,73 @@ public interface PlatformAppServiceMapper {
 
     record WorkloadClaim(String slug, String serviceKey, String snapshotJson, String objectName) {}
 
+    /**
+     * 按集群和命名空间锁定分配记录。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 命名空间
+     * @return 被锁定的分配 ID
+     */
     String lockNamespace(@Param("clusterId") String clusterId, @Param("namespace") String namespace);
 
+    /**
+     * 查询同一空间内其他应用对工作负载名称的占用情况。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 命名空间
+     * @param appId 应用 ID
+     * @param slug 应用短名
+     * @param objectNames 工作负载对象名称集合
+     * @return 符合条件的记录列表
+     */
     List<WorkloadClaim> listWorkloadClaims(@Param("clusterId") String clusterId, @Param("namespace") String namespace,
                                            @Param("appId") String appId, @Param("slug") String slug,
                                            @Param("objectNames") Set<String> objectNames);
 
+    /**
+     * 查询指定应用的应用服务。
+     *
+     * @param appId 应用 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformAppService> selectByApp(@Param("appId") String appId);
 
+    /**
+     * 查询并锁定指定应用的应用服务。
+     *
+     * @param appId 应用 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformAppService> selectByAppForUpdate(@Param("appId") String appId);
 
+    /**
+     * 按应用 ID 和业务键查询应用服务。
+     *
+     * @param appId 应用 ID
+     * @param serviceKey 应用内的服务键
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppService selectByKey(@Param("appId") String appId, @Param("serviceKey") String serviceKey);
 
     /** 同集群（未删除应用）里期望配置写了 nodePort 的服务行：给 NodePort 分配避让还没发布的端口。 */
     List<PlatformAppService> selectNodePortServicesInCluster(@Param("clusterId") String clusterId);
 
+    /**
+     * 写入一条应用服务。
+     *
+     * @param record 应用服务记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAppService record);
 
     /** 按 id + version 乐观更新 desired_json / pending_delete，version 自增；返回 0 表示并发冲突。 */
     int updateWithVersion(PlatformAppService record);
 
+    /**
+     * 按 ID 删除应用服务。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteById(@Param("id") Long id);
 }

@@ -229,7 +229,9 @@ class NamespaceApprovalFlowTest {
     @Test void concurrentOppositeDecisionsReturnSameWinner() throws Exception {
         var id = submit(null).getId();
         var start = new CyclicBarrier(2);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-NamespaceApprovalFlowTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var yes = pool.submit(() -> { actor.set("admin1"); start.await(5,TimeUnit.SECONDS); return service.review(new Review(id,true,"同意",false)); });
             var no = pool.submit(() -> { actor.set("admin2"); start.await(5,TimeUnit.SECONDS); return service.review(new Review(id,false,"驳回",false)); });
             var a = yes.get(10, TimeUnit.SECONDS);

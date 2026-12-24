@@ -9,8 +9,12 @@ public final class PermissionClosure {
     /** 合并平台族与租户族权限 code，去重、稳定顺序。 */
     public static List<String> merge(List<String> platformPermCodes, List<String> tenantPermCodes) {
         Set<String> out = new LinkedHashSet<>();
-        if (platformPermCodes != null) out.addAll(platformPermCodes);
-        if (tenantPermCodes != null) out.addAll(tenantPermCodes);
+        if (platformPermCodes != null) {
+            out.addAll(platformPermCodes);
+        }
+        if (tenantPermCodes != null) {
+            out.addAll(tenantPermCodes);
+        }
         return new ArrayList<>(out);
     }
 }

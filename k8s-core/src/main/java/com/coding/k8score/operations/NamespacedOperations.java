@@ -32,10 +32,30 @@ public interface NamespacedOperations<T> extends ResourceOperations<T> {
                 "本资源不支持跨命名空间列举（" + getClass().getSimpleName() + " 未实现 listAll）");
     }
 
+    /**
+     * 按名称读取命名空间级资源。
+     *
+     * @param namespace 命名空间
+     * @param name 名称
+     * @return 资源对象
+     */
     T get(String namespace, String name);
 
+    /**
+     * 按名称删除命名空间级资源。
+     *
+     * @param namespace 命名空间
+     * @param name 名称
+     */
     void delete(String namespace, String name);
 
+    /**
+     * 获取命名空间级资源的 YAML 表示。
+     *
+     * @param namespace 命名空间
+     * @param name 名称
+     * @return 资源的 YAML 文本
+     */
     String yaml(String namespace, String name);
 
     /**

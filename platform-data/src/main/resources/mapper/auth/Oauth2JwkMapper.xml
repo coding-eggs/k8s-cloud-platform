@@ -21,13 +21,13 @@
     created_at, updated_at
   </sql>
   <select id="selectByPrimaryKey" parameterType="java.lang.Long" resultMap="BaseResultMap">
-    select 
+    select
     <include refid="Base_Column_List" />
     from oauth2_jwk
     where id = #{id,jdbcType=VARCHAR}
   </select>
     <select id="selectAll" resultType="com.coding.data.models.auth.Oauth2Jwk">
-      SELECT * FROM oauth2_jwk j WHERE j.status = 'ENABLED'
+      SELECT <include refid="Base_Column_List" /> FROM oauth2_jwk j WHERE j.status = 'ENABLED'
       AND (j.valid_from IS NULL OR j.valid_from <![CDATA[ <= ]]> CURRENT_TIMESTAMP)
       AND (j.valid_until IS NULL OR j.valid_until <![CDATA[ >= ]]>  CURRENT_TIMESTAMP)
       ORDER BY j.priority ASC, j.created_at DESC

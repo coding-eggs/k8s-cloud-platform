@@ -10,10 +10,28 @@ import java.util.List;
 @Repository
 public interface PlatformMiddlewareOperationMapper {
 
+    /**
+     * 写入一条中间件操作记录。
+     *
+     * @param record 中间件操作记录
+     * @return 受影响的行数
+     */
     int insert(PlatformMiddlewareOperation record);
 
+    /**
+     * 按 ID 更新中间件操作记录。
+     *
+     * @param record 中间件操作记录
+     * @return 受影响的行数
+     */
     int updateById(PlatformMiddlewareOperation record);
 
+    /**
+     * 按主键查询中间件操作记录。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformMiddlewareOperation selectByPrimaryKey(@Param("id") Long id);
 
     /** 某个实例的操作记录（新的在前） */

@@ -48,8 +48,11 @@ class PermissionServiceTest {
         doAnswer(inv -> { db.add(inv.getArgument(0)); return 1; }).when(mapper).insert(any());
         doAnswer(inv -> {
             PlatformPermission u = inv.getArgument(0);
-            for (int i = 0; i < db.size(); i++)
-                if (db.get(i).getId().equals(u.getId())) db.set(i, u);
+            for (int i = 0; i < db.size(); i++) {
+                if (db.get(i).getId().equals(u.getId())) {
+                    db.set(i, u);
+                }
+            }
             return 1;
         }).when(mapper).updateByPrimaryKeySelective(any());
         doAnswer(inv -> {

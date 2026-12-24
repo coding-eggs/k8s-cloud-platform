@@ -17,7 +17,9 @@ public final class BusinessResourcePolicy {
 
     private static boolean platformAdmin() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated()) return false;
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
         var authorities = auth.getAuthorities();
         return authorities.stream().anyMatch(a -> PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY.equals(a.getAuthority()))
                 && authorities.stream().anyMatch(a -> (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()));
@@ -37,8 +39,9 @@ public final class BusinessResourcePolicy {
     }
 
     public static void checkNodePort(int port, boolean retained) {
-        if (!retained && (port < NODE_PORT_MIN || port > NODE_PORT_MAX))
+        if (!retained && (port < NODE_PORT_MIN || port > NODE_PORT_MAX)) {
             throw denied("新增或更换的 NodePort 必须在 " + NODE_PORT_MIN + "～" + NODE_PORT_MAX + " 之间，或留空由平台分配");
+        }
     }
 
     private static CloudPlatformException denied(String message) {

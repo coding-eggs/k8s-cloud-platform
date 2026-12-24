@@ -43,7 +43,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
     }
 
     static ComponentReadiness prepare(KubernetesClient client, String namespace, String rendered) {
-        if (!DAEMON.matcher(rendered).find()) return null;
+        if (!DAEMON.matcher(rendered).find()) {
+            return null;
+        }
         try {
             var offline = DaemonSetReadiness.offlineNodes(client.nodes().list().getItems());
             return offline.isEmpty() ? null : new ComponentReadiness(client, namespace, offline);
@@ -64,7 +66,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 .filter(r -> TRACKED.contains(r.getKind()))
                 .filter(r -> r.getMetadata().getAnnotations() == null
                         || !r.getMetadata().getAnnotations().containsKey("helm.sh/hook")).toList();
-        if (resources.isEmpty()) return new HelmResult(false, -1, "发布清单中未找到可核验的工作负载");
+        if (resources.isEmpty()) {
+            return new HelmResult(false, -1, "发布清单中未找到可核验的工作负载");
+        }
         long end = System.nanoTime() + limit.toNanos();
         while (true) {
             var ignored = new TreeSet<String>();
@@ -72,13 +76,17 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             String waiting = null;
             for (var resource : resources) {
                 String ns = resource.getMetadata().getNamespace();
-                if (ns == null || ns.isBlank()) ns = namespace;
+                if (ns == null || ns.isBlank()) {
+                    ns = namespace;
+                }
                 String name = resource.getMetadata().getName();
                 String reason;
                 try {
                     reason = snapshot.check(resource, ns, name, ignored);
                 } catch (KubernetesClientException e) {
-                    if (e.getCode() == 403) return new HelmResult(false, -1, "无权读取 " + resource.getKind() + "/" + name);
+                    if (e.getCode() == 403) {
+                        return new HelmResult(false, -1, "无权读取 " + resource.getKind() + "/" + name);
+                    }
                     reason = "暂时无法读取状态，错误码 " + e.getCode();
                 }
                 if (reason != null) {
@@ -92,7 +100,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 return new HelmResult(true, 0, note);
             }
             long remaining = end - System.nanoTime();
-            if (remaining <= 0) return new HelmResult(false, -1, "等待组件就绪超时。" + waiting);
+            if (remaining <= 0) {
+                return new HelmResult(false, -1, "等待组件就绪超时。" + waiting);
+            }
             try {
                 TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.SECONDS.toNanos(5)));
             } catch (InterruptedException e) {
@@ -109,7 +119,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         private final Map<String, List<ControllerRevision>> revisions = new HashMap<>();
 
         private List<Node> nodes() {
-            if (nodes == null) nodes = client.nodes().list().getItems();
+            if (nodes == null) {
+                nodes = client.nodes().list().getItems();
+            }
             return nodes;
         }
 
@@ -120,14 +132,18 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                         () -> pods.computeIfAbsent(ns, key -> client.pods().inNamespace(key).list().getItems()),
                         () -> revisions.computeIfAbsent(ns, key -> client.apps().controllerRevisions()
                                 .inNamespace(key).list().getItems()));
-                if (result.waiting() != null) return result.waiting();
+                if (result.waiting() != null) {
+                    return result.waiting();
+                }
                 ignored.addAll(result.offline());
                 return null;
             }
             boolean ready = switch (resource.getKind()) {
                 case "Deployment" -> {
                     var d = client.apps().deployments().inNamespace(ns).withName(name).get();
-                    if (d == null || d.getStatus() == null || d.getMetadata().getDeletionTimestamp() != null) yield false;
+                    if (d == null || d.getStatus() == null || d.getMetadata().getDeletionTimestamp() != null) {
+                        yield false;
+                    }
                     var s = d.getStatus();
                     var replicas = ComponentReplicas.read(d);
                     int desired = replicas.desired();
@@ -137,7 +153,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 }
                 case "StatefulSet" -> {
                     var sts = client.apps().statefulSets().inNamespace(ns).withName(name).get();
-                    if (sts == null || sts.getStatus() == null || sts.getMetadata().getDeletionTimestamp() != null) yield false;
+                    if (sts == null || sts.getStatus() == null || sts.getMetadata().getDeletionTimestamp() != null) {
+                        yield false;
+                    }
                     var replicas = ComponentReplicas.read(sts);
                     yield observed(sts.getMetadata().getGeneration(), sts.getStatus().getObservedGeneration())
                             && replicas.pending() == null && Objects.equals(replicas.ready(), replicas.desired());
@@ -148,7 +166,9 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 }
                 case "Service" -> {
                     var svc = client.services().inNamespace(ns).withName(name).get();
-                    if (svc == null || svc.getSpec() == null) yield false;
+                    if (svc == null || svc.getSpec() == null) {
+                        yield false;
+                    }
                     var spec = svc.getSpec();
                     yield "ExternalName".equals(spec.getType()) || (spec.getClusterIP() != null && !spec.getClusterIP().isBlank()
                             && (!"LoadBalancer".equals(spec.getType()) || !spec.getExternalIPs().isEmpty()
@@ -182,17 +202,33 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 .withKind(kind).withPlural(plural).withScope(gpu ? "Cluster" : "Namespaced").build();
         var crs = client.genericKubernetesResources(type);
         var live = gpu ? crs.withName(name).get() : crs.inNamespace(ns).withName(name).get();
-        if (live == null || live.getMetadata().getDeletionTimestamp() != null) return false;
-        if (gpu && live.get("status", "state") instanceof String state) return "ready".equalsIgnoreCase(state);
-        if (!(live.get("status", "conditions") instanceof List<?> conditions)) return false;
+        if (live == null || live.getMetadata().getDeletionTimestamp() != null) {
+            return false;
+        }
+        if (gpu && live.get("status", "state") instanceof String state) {
+            return "ready".equalsIgnoreCase(state);
+        }
+        if (!(live.get("status", "conditions") instanceof List<?> conditions)) {
+            return false;
+        }
         boolean ready = false;
         for (Object item : conditions) {
-            if (!(item instanceof Map<?, ?> c)) continue;
-            if (!Set.of("Available", "Ready", "Reconciled").contains(c.get("type"))) continue;
-            if (!"True".equals(c.get("status"))) return false;
+            if (!(item instanceof Map<?, ?> c)) {
+                continue;
+            }
+            if (!Set.of("Available", "Ready", "Reconciled").contains(c.get("type"))) {
+                continue;
+            }
+            if (!"True".equals(c.get("status"))) {
+                return false;
+            }
             if (c.get("observedGeneration") instanceof Number g
-                    && !observed(live.getMetadata().getGeneration(), g.longValue())) return false;
-            if (!"Reconciled".equals(c.get("type"))) ready = true;
+                    && !observed(live.getMetadata().getGeneration(), g.longValue())) {
+                return false;
+            }
+            if (!"Reconciled".equals(c.get("type"))) {
+                ready = true;
+            }
         }
         return ready;
     }

@@ -36,6 +36,14 @@ public class EsLogClient {
     /** 发一次 HTTP 的接缝：生产是 Rest5Client，测试直接给 lambda */
     @FunctionalInterface
     interface SearchRunner {
+        /**
+         * 向指定路径提交日志查询请求。
+         *
+         * @param path 查询路径
+         * @param body 请求体
+         * @return 查询响应文本
+         * @throws Exception 查询执行失败
+         */
         String run(String path, String body) throws Exception;
     }
 

@@ -215,7 +215,9 @@ public class AppReleaseService {
                     || artifact.serviceKey() == null || artifact.serviceKey().isBlank()) {
                 throw error("请选择自动部署的镜像节点和目标服务");
             }
-            if (!keys.add(artifact.serviceKey())) throw error("自动部署服务重复：" + artifact.serviceKey());
+            if (!keys.add(artifact.serviceKey())) {
+                throw error("自动部署服务重复：" + artifact.serviceKey());
+            }
         }
         return create(appId, List.copyOf(keys), Map.of(), automatic.note(),
                 operator, tenantId, artifacts, automatic);
@@ -302,7 +304,9 @@ public class AppReleaseService {
                 }
                 if (origin != null) {
                     Long existing = releases.selectPromotionExecution(app.getId(), origin.key());
-                    if (existing != null) return existing;
+                    if (existing != null) {
+                        return existing;
+                    }
                     requireNoRunningExecution(app.getId());
                 }
                 int liveNow = fresh.getLiveReleaseNo() == null ? 0 : fresh.getLiveReleaseNo();
@@ -313,7 +317,9 @@ public class AppReleaseService {
                     throw error("目标应用有进行中或已中断的发布，请先处理已有发布");
                 }
                 writes.run();
-                if (automatic == null) supersedeInterrupted(app.getId());
+                if (automatic == null) {
+                    supersedeInterrupted(app.getId());
+                }
                 int releaseNo = nextReleaseNo(app.getId());
 
                 PlatformAppRelease release = new PlatformAppRelease();
@@ -350,7 +356,9 @@ public class AppReleaseService {
                 } catch (DuplicateKeyException e) {
                     throw error("该应用已有进行中的发布，或发布号冲突，请刷新后重试");
                 }
-                if (automatic != null) automatic.bindExecution().accept(execution.getId());
+                if (automatic != null) {
+                    automatic.bindExecution().accept(execution.getId());
+                }
                 credentials.rememberExecution(execution.getId(), authorization);
                 remembered.set(execution.getId());
                 PlatformApplication patch = new PlatformApplication();
@@ -835,7 +843,9 @@ public class AppReleaseService {
 
     /** 触发前核对线上版本与仓库，真正发布时用同一份计划读取的行再校验一次。 */
     int checkAutomaticTargets(PlatformApplication app, Map<String, String> repositories) {
-        if (repositories == null || repositories.isEmpty()) throw error("请选择自动部署的目标服务");
+        if (repositories == null || repositories.isEmpty()) {
+            throw error("请选择自动部署的目标服务");
+        }
         if (executions.selectActiveByApp(app.getId()) != null || "DELETING".equals(app.getStatus())) {
             throw error("目标应用正在删除或已有未结束的发布");
         }
@@ -844,7 +854,9 @@ public class AppReleaseService {
         Map<String, PlatformAppService> stored = new HashMap<>();
         services.selectByApp(app.getId()).forEach(row -> stored.put(row.getServiceKey(), row));
         repositories.forEach((key, repository) -> {
-            if (key == null || key.isBlank()) throw error("请选择自动部署的目标服务");
+            if (key == null || key.isBlank()) {
+                throw error("请选择自动部署的目标服务");
+            }
             checkCleanTarget(live, stored.get(key), key, changedDeps);
             if (repository == null || !repository.equals(live.services().get(key).get("imageRepo"))) {
                 throw error("目标服务 " + key + " 的镜像仓库与镜像节点不一致");
@@ -865,7 +877,9 @@ public class AppReleaseService {
     private Map<String, Map<String, Object>> applyArtifacts(PlatformApplication app, List<BuildArtifact> artifacts,
             List<String> selected, Map<String, PlatformAppService> stored, Map<String, String> tags, boolean automatic,
             ReleaseNotes notes) {
-        if (artifacts.isEmpty()) return Map.of();
+        if (artifacts.isEmpty()) {
+            return Map.of();
+        }
         for (var artifact : artifacts) {
             if (artifact.serviceKey() == null || !selected.contains(artifact.serviceKey())) {
                 throw error("请勾选产物对应的目标服务");
@@ -875,10 +889,14 @@ public class AppReleaseService {
         if (!"SUCCEEDED".equals(run.getStatus()) || run.getArtifactsJson() == null
                 || !Objects.equals(app.getTenantId(), run.getTenantId())
                 || !Objects.equals(app.getClusterId(), run.getClusterId())
-                || !Objects.equals(app.getNamespace(), run.getNamespace())) throw error("运行归属不匹配或没有可发布产物");
+                || !Objects.equals(app.getNamespace(), run.getNamespace())) {
+            throw error("运行归属不匹配或没有可发布产物");
+        }
         Map<String, PipelineImageArtifact> byNode = new HashMap<>();
         for (var image : JSON.readValue(run.getArtifactsJson(), PipelineImageArtifact[].class)) {
-            if (image != null) byNode.putIfAbsent(image.nodeName(), image);
+            if (image != null) {
+                byNode.putIfAbsent(image.nodeName(), image);
+            }
         }
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("runName", run.getRunName());
@@ -888,7 +906,9 @@ public class AppReleaseService {
             String key = artifact.serviceKey();
             String prefix = automatic ? "服务 " + key + "：" : "";
             var image = byNode.get(artifact.nodeName());
-            if (image == null) throw error(prefix + "产物不存在");
+            if (image == null) {
+                throw error(prefix + "产物不存在");
+            }
             if (PipelineImageArtifact.from(image.nodeName(), image.image(), image.digest()) == null) {
                 throw error(prefix + "归档镜像引用或摘要无效");
             }
@@ -903,7 +923,9 @@ public class AppReleaseService {
             }
             var buildSource = new LinkedHashMap<>(source);
             buildSource.put("nodeName", artifact.nodeName());
-            if (run.getSourceJson() != null) buildSource.put("commits", notes.include(run, artifact.nodeName()));
+            if (run.getSourceJson() != null) {
+                buildSource.put("commits", notes.include(run, artifact.nodeName()));
+            }
             sources.put(key, buildSource);
         }
         return sources;
@@ -941,9 +963,13 @@ public class AppReleaseService {
             desired.put("imageTag", tag.trim());
             // 自动部署也经过校验，但不把新版表单的其他默认值写回旧的线上服务。
             var normalized = AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
-            if (!automatic) desired = normalized;
+            if (!automatic) {
+                desired = normalized;
+            }
             var source = buildSources.get(row.getServiceKey());
-            if (source != null) desired.put("buildSource", source);
+            if (source != null) {
+                desired.put("buildSource", source);
+            }
             PlatformAppService effective = new PlatformAppService();
             effective.setId(row.getId());
             effective.setAppId(row.getAppId());
@@ -972,7 +998,9 @@ public class AppReleaseService {
         List<PlatformAppDependency> currentDeps = dependencyRows.selectByApp(app.getId());
         Set<String> changedDeps = AppPending.changedDependencies(live.dependencies(), currentDeps);
         if (automatic) {
-            for (String key : selected) checkCleanTarget(live, storedByKey.get(key), key, changedDeps);
+            for (String key : selected) {
+                checkCleanTarget(live, storedByKey.get(key), key, changedDeps);
+            }
         }
         List<AppPending.Change> changes = AppPending.compute(live.services(), rows, changedDeps);
         Map<String, AppPending.Change> byKey = new LinkedHashMap<>();
@@ -1064,7 +1092,9 @@ public class AppReleaseService {
         // 从应用选择或采用镜像时没有显式的运行引用。只查本次真正更换的、已锁定摘要的镜像。
         Map<String, String> pinned = new LinkedHashMap<>();
         for (String key : selected) {
-            if (buildSources.containsKey(key) || !next.containsKey(key)) continue;
+            if (buildSources.containsKey(key) || !next.containsKey(key)) {
+                continue;
+            }
             String image = AppServiceDesired.image(next.get(key));
             var before = live.services().get(key);
             if (image.contains("@sha256:") && (before == null || !image.equals(AppServiceDesired.image(before)))) {
@@ -1075,7 +1105,9 @@ public class AppReleaseService {
             var matches = artifactLookup.find(app, pinned);
             for (String key : pinned.keySet()) {
                 var match = matches.get(key);
-                if (match != null) notes.include(match.run(), match.nodeName());
+                if (match != null) {
+                    notes.include(match.run(), match.nodeName());
+                }
             }
         }
         if (!appFields.isEmpty()) {

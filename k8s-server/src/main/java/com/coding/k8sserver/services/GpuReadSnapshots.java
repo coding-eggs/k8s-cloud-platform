@@ -36,7 +36,9 @@ public class GpuReadSnapshots {
         try {
             var all = client.pods().inAnyNamespace().list();
             if (all != null && all.getItems() != null && all.getMetadata() != null && hasText(all.getMetadata().getResourceVersion())
-                    && !hasText(all.getMetadata().getContinue())) used = GpuScheduling.allocated(all.getItems());
+                    && !hasText(all.getMetadata().getContinue())) {
+                used = GpuScheduling.allocated(all.getItems());
+            }
         } catch (KubernetesClientException | ArithmeticException unavailable) {
             // Unknown usage is explicitly excluded, never interpreted as zero allocated cards.
         }
@@ -48,8 +50,9 @@ public class GpuReadSnapshots {
         var at = Instant.now().toString();
         var list = client.nodes().list();
         if (list == null || list.getItems() == null || list.getMetadata() == null || !hasText(list.getMetadata().getResourceVersion())
-                || hasText(list.getMetadata().getContinue()))
+                || hasText(list.getMetadata().getContinue())) {
             throw new IllegalStateException("节点快照不完整，请刷新");
+        }
         var nodes = list.getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
         com.coding.k8score.operations.core.DraInventory.populate(client,nodes);
         return new Snapshot(at,nodes,GpuQuotaRules.from(nodes));

@@ -88,8 +88,12 @@ public class K8sNodeClient {
     public List<PodDTO> pods(String name, String clusterId, String namespace, String podName) {
         var params = new LinkedHashMap<String,String>();
         params.put("clusterId", clusterId);
-        if (namespace != null) params.put("namespace", namespace);
-        if (podName != null) params.put("podName", podName);
+        if (namespace != null) {
+            params.put("namespace", namespace);
+        }
+        if (podName != null) {
+            params.put("podName", podName);
+        }
         return gateway.exchange(HttpMethod.GET, "/nodes/" + name + "/pods", params, null,
                 gateway.listResponseType(PodDTO.class));
     }

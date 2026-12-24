@@ -178,11 +178,15 @@ public class ComponentInstallService {
         boolean gpu = GpuOperatorPolicy.CODE.equals(req.getComponentCode());
         GpuOperatorPreflightDTO preflight = gpu ? client.gpuPreflight(req.getClusterId()) : null;
         if ("REUSE".equals(req.getAction())) {
-            if (!gpu || !GpuOperatorPolicy.reusable(preflight)) GpuComponent.reject("当前探测结果无法确认可复用的外部 GPU 组件");
+            if (!gpu || !GpuOperatorPolicy.reusable(preflight)) {
+                GpuComponent.reject("当前探测结果无法确认可复用的外部 GPU 组件");
+            }
             return recordGpuReuse(req.getClusterId(), profile, operator, preflight);
         }
         if (gpu) {
-            if (req.getAction() != null && !List.of("INSTALL", "UPGRADE").contains(req.getAction())) GpuComponent.reject("无效的 GPU 组件操作");
+            if (req.getAction() != null && !List.of("INSTALL", "UPGRADE").contains(req.getAction())) {
+                GpuComponent.reject("无效的 GPU 组件操作");
+            }
             GpuComponent.reject(GpuOperatorPolicy.helmBlock(preflight));
         }
         requireDependencies(req.getClusterId(), recipe);
@@ -192,7 +196,9 @@ public class ComponentInstallService {
         // 表单预填用的是「最近一次提交」（成功或失败，见 ClusterComponentService），这里的兜底必须同源：
         // 前端对「没改动」的字段（Harbor 整组、webhook 等）是**不下发**的，没有成功记录时后端若还
         // 只看成功记录，就会拿不到值 —— 原封不动点确定被拒成「请填写 Harbor 访问地址」（2026-10-27 撞到）。
-        if ("longhorn".equals(req.getComponentCode()) && last != null && "UNINSTALL".equals(last.getAction())) last = null;
+        if ("longhorn".equals(req.getComponentCode()) && last != null && "UNINSTALL".equals(last.getAction())) {
+            last = null;
+        }
         PlatformComponentOperation baseline = last != null ? last
                 : mapper.selectLatestAttempt(req.getClusterId(), req.getComponentCode());
 
@@ -278,8 +284,9 @@ public class ComponentInstallService {
         String action = req.getAction() == null ? "INSTALL" : req.getAction();
         boolean longhorn = "longhorn".equals(req.getComponentCode());
         boolean uninstall = "UNINSTALL".equals(action);
-        if (longhorn ? !List.of("INSTALL", "UPGRADE", "UNINSTALL").contains(action) : uninstall)
+        if (longhorn ? !List.of("INSTALL", "UPGRADE", "UNINSTALL").contains(action) : uninstall) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "该组件不支持此操作");
+        }
         if ("UPGRADE".equals(action) && last == null
                 && mapper.countAttempted(req.getClusterId(), req.getComponentCode()) == 0) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -295,8 +302,9 @@ public class ComponentInstallService {
                 : req.getEditableValues();
         var previousValues = parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot());
         if (gpu && "PLATFORM".equals(preflight.getReleaseOwnership())
-                && !previousValues.containsKey(GpuOperatorPolicy.RELEASE))
+                && !previousValues.containsKey(GpuOperatorPolicy.RELEASE)) {
             GpuComponent.reject("发现平台 release，但没有可恢复的安装策略快照，请先核对操作记录");
+        }
         if (gpu) {
             var saved = previousValues.getOrDefault(GpuOperatorPolicy.RELEASE, Map.of());
             previousValues = Map.of(GpuOperatorPolicy.RELEASE, GpuComponent.savedSwitches(saved));
@@ -304,25 +312,34 @@ public class ComponentInstallService {
         if ("prometheus-operator".equals(req.getComponentCode())) {
             MonitoringStorage.check(recipe.releases(), editable,
                     last == null ? Map.of() : previousValues, req.getClusterId(), k8s);
-            if (last == null && baseline != null) MonitoringStorage.clearRetrySelections(previousValues, editable);
+            if (last == null && baseline != null) {
+                MonitoringStorage.clearRetrySelections(previousValues, editable);
+            }
         }
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         if (longhorn) {
             var release = recipe.releases().getFirst();
             boolean owned = baseline != null && !"UNINSTALL".equals(baseline.getAction());
-            if (!owned && !"INSTALL".equals(action)) LonghornPlan.reject("没有平台安装 Longhorn 的记录");
+            if (!owned && !"INSTALL".equals(action)) {
+                LonghornPlan.reject("没有平台安装 Longhorn 的记录");
+            }
             Map<String, Object> values;
             if (uninstall) {
-                if (editable == null || !LonghornPlan.RELEASE.equals(editable.get("confirmRelease")))
+                if (editable == null || !LonghornPlan.RELEASE.equals(editable.get("confirmRelease"))) {
                     LonghornPlan.reject("请确认要卸载的 Longhorn release 名称");
+                }
                 values = Map.of("confirmRelease", LonghornPlan.RELEASE);
             } else {
                 var plan = editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
-                if (plan == null) LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
+                if (plan == null) {
+                    LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
+                }
                 plan.validate();
                 if (last != null) {
                     var old = previousValues.getOrDefault(LonghornPlan.RELEASE, Map.of()).get("platformLonghorn");
-                    if (old == null) LonghornPlan.reject("缺少原 Longhorn 磁盘配置，请先核对组件记录");
+                    if (old == null) {
+                        LonghornPlan.reject("缺少原 Longhorn 磁盘配置，请先核对组件记录");
+                    }
                     plan.requireCompatible(JSON.convertValue(old, LonghornPlan.class));
                 }
                 values = Map.of("platformLonghorn", JSON.convertValue(plan, Map.class));
@@ -349,14 +366,18 @@ public class ComponentInstallService {
             // 监控与 Tempo 在安装时创建卷模板。检查合并后的值，覆盖默认值与失败重试。
             var names = new LinkedHashSet<String>();
             for (var release : merged) {
-                if (last != null && previousValues.containsKey(release.releaseName())) continue;
+                if (last != null && previousValues.containsKey(release.releaseName())) {
+                    continue;
+                }
                 for (String key : release.editableValues().keySet()) {
                     if (key.endsWith(".storageClassName") || key.endsWith(".storageClass")) {
                         names.add(java.util.Objects.toString(readPath(release.contractValues(), key), ""));
                     }
                 }
             }
-            if (!names.isEmpty()) storageClasses.requireProvisioning(req.getClusterId(), names, "配置组件存储");
+            if (!names.isEmpty()) {
+                storageClasses.requireProvisioning(req.getClusterId(), names, "配置组件存储");
+            }
         }
         // 先校验新卷，再为 Tempo 创建桶并发放访问凭据。
         ResolvedOtel resolvedOtel = recipe.otel() == null ? null
@@ -390,9 +411,15 @@ public class ComponentInstallService {
         final List<ReleaseSpec> releases = effective;
         // 保留原始可编辑值用于重试，发给 Helm 的副本按本次预检转换。
         final List<ReleaseSpec> releasesToApply;
-        if (gpu) releasesToApply = List.of(GpuComponent.forHelm(preflight, releases.getFirst()));
-        else if (harbor != null && Boolean.TRUE.equals(harbor.getMigrationPaused())) releasesToApply = pauseHarborApplications(releases);
-        else releasesToApply = releases;
+        if (gpu) {
+            releasesToApply = List.of(GpuComponent.forHelm(preflight, releases.getFirst()));
+        }
+        else if (harbor != null && Boolean.TRUE.equals(harbor.getMigrationPaused())) {
+            releasesToApply = pauseHarborApplications(releases);
+        }
+        else {
+            releasesToApply = releases;
+        }
         // Thanos compactor 的保留期下限（raw ≥ 40h、5m ≥ 10d）：违反时 helm 照样成功，
         // 但 compactor 启动即 CrashLoopBackOff —— 必须在下发之前拒（2026-10-20 实锤）
         validateThanosRetention(releases);
@@ -409,7 +436,9 @@ public class ComponentInstallService {
                 effective.stream().map(ReleaseSpec::releaseName).distinct().toList()));
         var snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
                         tektonProfile, otel, seaweed, harbor, istioHttps.settings(), imageSource);
-        if (gpu) snapshot.put("__gpuPreflight", preflight);
+        if (gpu) {
+            snapshot.put("__gpuPreflight", preflight);
+        }
         op.setValuesSnapshot(JSON.writeValueAsString(snapshot));
         op.setStatus(PENDING);
         op.setOperator(operator);
@@ -471,9 +500,13 @@ public class ComponentInstallService {
 
     public LonghornPlan.Report longhornPreflight(LonghornPlan.Query query) {
         clusterService.requireProfile(query.clusterId());
-        if (query.plan() == null) LonghornPlan.reject("请先选择节点和数据盘");
+        if (query.plan() == null) {
+            LonghornPlan.reject("请先选择节点和数据盘");
+        }
         query.plan().validate();
-        if ("PLATFORM".equalsIgnoreCase(query.imageSource())) imageRegistry.requirePlatform(query.clusterId());
+        if ("PLATFORM".equalsIgnoreCase(query.imageSource())) {
+            imageRegistry.requirePlatform(query.clusterId());
+        }
         var registry = com.coding.platformapi.images.ImageSource.of(query.imageSource())
                 == com.coding.platformapi.images.ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
                 : com.coding.platformapi.images.ImageRegistry.OFFICIAL;
@@ -1978,7 +2011,9 @@ public class ComponentInstallService {
                 newVolumes.add(wanted);
                 continue;
             }
-            if (existing.isBlank()) continue;
+            if (existing.isBlank()) {
+                continue;
+            }
             if (wanted.isEmpty()) {
                 putPath(values, e.getKey(), existing);
                 log.info("Harbor 复用遗留 PVC {}：存储类按盘上的 {} 填回", e.getValue(), existing);
@@ -1990,7 +2025,9 @@ public class ComponentInstallService {
                                 + " 复用这块盘，或先在集群侧删掉这个 PVC 再装");
             }
         }
-        if (!newVolumes.isEmpty()) storageClasses.requireProvisioning(clusterId, newVolumes, "配置 Harbor 存储");
+        if (!newVolumes.isEmpty()) {
+            storageClasses.requireProvisioning(clusterId, newVolumes, "配置 Harbor 存储");
+        }
     }
 
     /**
@@ -2687,7 +2724,9 @@ public class ComponentInstallService {
         var fixed = new LinkedHashSet<Integer>();
         for (var row : rows) {
             Integer port = asInt(row.get("nodePort"));
-            if (port != null && port > 0) fixed.add(port);
+            if (port != null && port > 0) {
+                fixed.add(port);
+            }
         }
         nodePortAllocator.checkGatewayPorts(clusterId, gateway.namespace(), gateway.releaseName(), pool, fixed);
     }
@@ -2789,10 +2828,14 @@ public class ComponentInstallService {
     }
 
     private static String operationStatus(ComponentInstallResultDTO result) {
-        if (result.isSuccess()) return SUCCESS;
+        if (result.isSuccess()) {
+            return SUCCESS;
+        }
         var releases = result.getReleases();
         if (releases != null && releases.stream().anyMatch(r -> "SKIPPED".equals(r.getStatus()))
-                && releases.stream().noneMatch(r -> "FAILED".equals(r.getStatus()))) return CANCELED;
+                && releases.stream().noneMatch(r -> "FAILED".equals(r.getStatus()))) {
+            return CANCELED;
+        }
         return FAILED;
     }
 

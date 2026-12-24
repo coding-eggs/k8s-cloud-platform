@@ -13,23 +13,64 @@ import java.util.List;
 @Repository
 public interface PlatformPipelineRunMapper {
 
+    /**
+     * 写入一条流水线运行记录。
+     *
+     * @param r 流水线运行记录
+     * @return 受影响的行数
+     */
     int insert(PlatformPipelineRun r);
 
     /** 归档时更新终态、耗时、源码提交信息与构建结果，保留运行身份和画布。 */
     int update(PlatformPipelineRun r);
 
+    /**
+     * 查询需要继续处理自动部署的流水线运行记录。
+     *
+     * @return 符合条件的记录列表
+     */
     List<PlatformPipelineRun> listPendingDeployments();
 
+    /**
+     * 仅当部署状态符合预期时更新状态、消息和执行 ID。
+     *
+     * @param id 记录 ID
+     * @param expected 预期的当前部署状态
+     * @param status 部署状态
+     * @param message 结果说明
+     * @param executionId 发布执行 ID
+     * @return 更新行数，部署状态不匹配时为零
+     */
     int updateDeployment(@Param("id") String id, @Param("expected") String expected,
                          @Param("status") String status, @Param("message") String message,
                          @Param("executionId") Long executionId);
 
+    /**
+     * 按 ID 删除流水线运行记录。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteById(@Param("id") String id);
 
+    /**
+     * 检查运行记录是否仍引用指定空间的工作区 PVC。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 命名空间
+     * @param workspacePvc 工作区持久卷声明名称
+     * @return 是否仍有运行引用该工作区
+     */
     boolean hasWorkspaceReference(@Param("clusterId") String clusterId,
                                   @Param("namespace") String namespace,
                                   @Param("workspacePvc") String workspacePvc);
 
+    /**
+     * 按 ID 查询流水线运行记录。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformPipelineRun selectById(@Param("id") String id);
 
     /** 按运行名读取详情。 */

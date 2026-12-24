@@ -13,11 +13,31 @@ public interface AlertDeliveryMapper {
     /** 幂等领取：唯一键已存在时不插入、返回 0 */
     int insertIfAbsent(AlertDelivery d);
 
+    /**
+     * 将投递记录标记为已发送。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int markSent(@Param("id") Long id);
 
+    /**
+     * 记录投递失败原因和尝试次数。
+     *
+     * @param id 记录 ID
+     * @param error 错误信息
+     * @param attempts 尝试次数
+     * @return 受影响的行数
+     */
     int markFailed(@Param("id") Long id, @Param("error") String error,
                    @Param("attempts") Integer attempts);
 
+    /**
+     * 按告警事件批量查询最近的投递记录。
+     *
+     * @param eventIds 告警事件 ID 集合
+     * @return 符合条件的记录列表
+     */
     List<AlertDelivery> selectLatestByEventIds(@Param("eventIds") List<Long> eventIds);
 
     /**

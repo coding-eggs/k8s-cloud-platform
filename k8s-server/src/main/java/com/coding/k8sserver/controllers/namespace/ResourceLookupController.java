@@ -39,7 +39,9 @@ public class ResourceLookupController implements AccessBoundaryAware {
             truncated |= page.getMetadata().getContinue() != null && !page.getMetadata().getContinue().isEmpty();
             for (var item : page.getItems()) {
                 String name = item.getMetadata().getName();
-                if (name.toLowerCase(Locale.ROOT).contains(term)) hits.add(new Hit(name,item.getKind(),q.namespace(),null));
+                if (name.toLowerCase(Locale.ROOT).contains(term)) {
+                    hits.add(new Hit(name,item.getKind(),q.namespace(),null));
+                }
             }
         }
         return new ResponseData<>(new Results(hits.stream().sorted(order(term)).limit(20).toList(), truncated || hits.size()>20,false));

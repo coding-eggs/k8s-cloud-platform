@@ -19,6 +19,11 @@ import java.util.Map;
  */
 public interface MiddlewareAdapter {
 
+    /**
+     * 获取适配器支持的中间件编码。
+     *
+     * @return 中间件编码
+     */
     String code();
 
     /** 创建实例需要落下的全部 CR（哨兵是 RedisReplication + RedisSentinel 两个）。 */

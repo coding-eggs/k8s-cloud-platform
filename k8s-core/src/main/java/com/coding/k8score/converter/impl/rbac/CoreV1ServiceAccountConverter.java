@@ -44,7 +44,9 @@ public class CoreV1ServiceAccountConverter implements CommonConverter<ServiceAcc
 
     @Override
     public ServiceAccountDTO revert(ServiceAccount sa) {
-        if (sa == null) return null;
+        if (sa == null) {
+            return null;
+        }
 
         ServiceAccountDTO dto = new ServiceAccountDTO();
 

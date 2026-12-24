@@ -16,7 +16,9 @@ class TokenClaimsPolicyTest {
 
     private static RegisteredClient client(boolean builtin) {
         ClientSettings.Builder s = ClientSettings.builder();
-        if (builtin) s.setting(PlatformClientSettings.BUILTIN_KEY, true);
+        if (builtin) {
+            s.setting(PlatformClientSettings.BUILTIN_KEY, true);
+        }
         return RegisteredClient.withId("id").clientId("c")
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)

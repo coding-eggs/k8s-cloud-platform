@@ -10,14 +10,43 @@ import java.util.List;
 @Repository
 public interface PlatformRbacTemplateMapper {
 
+    /**
+     * 写入一条RBAC 模板。
+     *
+     * @param record RBAC 模板记录
+     * @return 受影响的行数
+     */
     int insert(PlatformRbacTemplate record);
 
+    /**
+     * 按主键查询RBAC 模板。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformRbacTemplate selectByPrimaryKey(@Param("id") String id);
 
+    /**
+     * 按名称查找RBAC 模板。
+     *
+     * @param name 名称
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformRbacTemplate selectByName(@Param("name") String name);
 
+    /**
+     * 查询RBAC 模板列表。
+     *
+     * @return 符合条件的记录列表
+     */
     List<PlatformRbacTemplate> listAll();
 
+    /**
+     * 按主键更新RBAC 模板中非空的字段。
+     *
+     * @param record RBAC 模板记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKeySelective(PlatformRbacTemplate record);
 
     /**

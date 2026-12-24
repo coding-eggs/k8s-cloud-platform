@@ -29,13 +29,16 @@ public class SnapshotFailureNotifier {
         for (var id : records.notices()) {
             // Commit the claim before calling SMTP, which has no idempotency key.
             // SENDING after process loss denotes unknown delivery; automatic retries could duplicate it.
-            if (records.claimNotice(id)!=1) continue;
+            if (records.claimNotice(id)!=1) {
+                continue;
+            }
             try {
                 var run=records.lockRun(id);
                 var plan=records.lockPlan(run.getPlanId());
                 var channel=channels.resolveEnabled(plan.getChannel());
-                if (channel==null || (channel.getTenantId()!=null && !channel.getTenantId().equals(plan.getTenantId())))
+                if (channel==null || (channel.getTenantId()!=null && !channel.getTenantId().equals(plan.getTenantId()))) {
                     throw new IllegalStateException("通知渠道已停用或归属已变更");
+                }
                 var sender=senders.stream().filter(s -> s.type().equals(channel.getType())).findFirst().orElseThrow();
                 var recipients=users.emailsOf(users.tenantAdminUserIds(plan.getTenantId()));
                 var event=new PlatformAlertEvent();

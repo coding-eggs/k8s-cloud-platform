@@ -71,7 +71,9 @@ public class AppTargetGuard {
     }
 
     public KubernetesClient client(AppExecutionContext ctx, String cluster) {
-        if (ctx == null) throw deny("缺少应用执行上下文");
+        if (ctx == null) {
+            throw deny("缺少应用执行上下文");
+        }
         return require(ctx, cluster, ctx.namespace(), ctx.appId());
     }
 
@@ -83,7 +85,9 @@ public class AppTargetGuard {
     }
 
     public void validateRefs(AppExecutionContext ctx, List<AppObjectRefDTO> refs) {
-        for (var ref : refs) validate(ctx, ref.getNamespace(), ref.getApiVersion(), ref.getKind(), ref.getName());
+        for (var ref : refs) {
+            validate(ctx, ref.getNamespace(), ref.getApiVersion(), ref.getKind(), ref.getName());
+        }
     }
 
     private record ObjectKey(String version, String kind, String name) {}
@@ -94,7 +98,9 @@ public class AppTargetGuard {
         var order = Comparator.comparing((PlatformApplicationResource r) -> StringUtils.hasText(r.getObjectUid()))
                 .thenComparing(PlatformApplicationResource::getRevision);
         for (var row : resources.selectByApp(ctx.appId())) {
-            if (!ctx.namespace().equals(row.getNamespace())) continue;
+            if (!ctx.namespace().equals(row.getNamespace())) {
+                continue;
+            }
             var key = new ObjectKey(row.getApiVersion(), row.getKind(), row.getName());
             index.merge(key, row, java.util.function.BinaryOperator.maxBy(order));
         }
@@ -104,7 +110,9 @@ public class AppTargetGuard {
     private static String expectedUid(Map<ObjectKey, PlatformApplicationResource> index,
                                       String kind, String name, String version) {
         var row = index.get(new ObjectKey(version, kind, name));
-        if (row == null) throw deny("应用资源台账中未找到 " + kind + "/" + name);
+        if (row == null) {
+            throw deny("应用资源台账中未找到 " + kind + "/" + name);
+        }
         return row.getObjectUid();
     }
 
@@ -124,7 +132,9 @@ public class AppTargetGuard {
         var objects = ManifestApplier.parse(manifest);
         for (var obj : objects) {
             var meta = obj.getMetadata();
-            if (meta == null) throw deny("应用资源缺少元数据");
+            if (meta == null) {
+                throw deny("应用资源缺少元数据");
+            }
             validate(ctx, meta.getNamespace(), obj.getApiVersion(), obj.getKind(), meta.getName());
             requireOwner(ctx, obj, null);
         }
@@ -133,12 +143,18 @@ public class AppTargetGuard {
             String name = obj.getMetadata().getName();
             var live = client.resource(obj).get();
             // 预览时新对象尚未入账，只有线上也不存在时才能按新建预检。
-            if (previewOnly && live == null) continue;
+            if (previewOnly && live == null) {
+                continue;
+            }
             String uid = expectedUid(index, obj.getKind(), name, obj.getApiVersion());
-            if (live != null) requireOwner(ctx, live, uid);
+            if (live != null) {
+                requireOwner(ctx, live, uid);
+            }
         }
         var preview = manifests.preview(client, manifest, ctx.namespace());
-        if (!preview.ok()) throw deny("租户身份发布预检失败：" + preview.output());
+        if (!preview.ok()) {
+            throw deny("租户身份发布预检失败：" + preview.output());
+        }
     }
 
     public List<AppObjectRefDTO> appliedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
@@ -174,12 +190,16 @@ public class AppTargetGuard {
         var resource = client.genericKubernetesResources(ref.getApiVersion(), ref.getKind())
                 .inNamespace(ctx.namespace()).withName(ref.getName());
         var live = resource.get();
-        if (live == null) return;
+        if (live == null) {
+            return;
+        }
         requireOwner(ctx, live, uid);
         if (!StringUtils.hasText(uid) && !"true".equals(live.getMetadata().getLabels().get("platform.coding/managed"))) {
             throw deny("历史资源缺少 UID 和平台管理标签，无法确认归属：" + ref.getName());
         }
-        if (!StringUtils.hasText(live.getMetadata().getResourceVersion())) throw deny("无法确认待删除对象版本");
+        if (!StringUtils.hasText(live.getMetadata().getResourceVersion())) {
+            throw deny("无法确认待删除对象版本");
+        }
         resource.lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
     }
 }

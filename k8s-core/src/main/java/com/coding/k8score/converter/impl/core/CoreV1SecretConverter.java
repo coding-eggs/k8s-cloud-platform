@@ -21,23 +21,37 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
     private static final String CERTIFICATE_NAME = "cert-manager.io/certificate-name";
 
     public static Secret displayCopy(Secret source) {
-        if (source == null) return null;
+        if (source == null) {
+            return null;
+        }
         Secret copy = new SecretBuilder(source).build();
-        if (copy.getMetadata() != null) copy.getMetadata().setManagedFields(null);
+        if (copy.getMetadata() != null) {
+            copy.getMetadata().setManagedFields(null);
+        }
 
         Map<String, String> keys = new LinkedHashMap<>();
-        if (source.getData() != null) source.getData().keySet().forEach(key -> keys.put(key, "******"));
-        if (source.getStringData() != null) source.getStringData().keySet().forEach(key -> keys.put(key, "******"));
+        if (source.getData() != null) {
+            source.getData().keySet().forEach(key -> keys.put(key, "******"));
+        }
+        if (source.getStringData() != null) {
+            source.getStringData().keySet().forEach(key -> keys.put(key, "******"));
+        }
         copy.setData(keys);
         copy.setStringData(null);
-        if (copy.getMetadata() == null) return copy;
+        if (copy.getMetadata() == null) {
+            return copy;
+        }
         var annotations = source.getMetadata().getAnnotations();
         String name = annotations == null ? null : annotations.get(CERTIFICATE_NAME);
         var safe = new LinkedHashMap<String, String>();
-        if (name != null) safe.put(CERTIFICATE_NAME, name);
+        if (name != null) {
+            safe.put(CERTIFICATE_NAME, name);
+        }
         if (annotations != null) {
             for (String key : java.util.List.of("meta.helm.sh/release-name", "meta.helm.sh/release-namespace")) {
-                if (annotations.get(key) != null) safe.put(key, annotations.get(key));
+                if (annotations.get(key) != null) {
+                    safe.put(key, annotations.get(key));
+                }
             }
         }
         copy.getMetadata().setAnnotations(safe);
@@ -61,7 +75,9 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
 
     @Override
     public SecretDTO revert(Secret secret) {
-        if (secret == null) return null;
+        if (secret == null) {
+            return null;
+        }
         secret = displayCopy(secret);
         SecretDTO dto = new SecretDTO();
         if (secret.getMetadata() != null) {
@@ -76,7 +92,9 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
         }
         dto.setType(secret.getType());
         dto.setImmutable(secret.getImmutable());
-        if (secret.getMetadata() != null) dto.setResourceVersion(secret.getMetadata().getResourceVersion());
+        if (secret.getMetadata() != null) {
+            dto.setResourceVersion(secret.getMetadata().getResourceVersion());
+        }
         dto.setKeys(secret.getData().keySet().stream().sorted().toList());
         dto.setKeyCount(dto.getKeys().size());
         return dto;
@@ -86,8 +104,10 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
     public static SecretDTO reveal(Secret source) {
         SecretDTO result = new SecretDTO();
         result.setName(source.getMetadata().getName());
-        if (source.getData() != null) source.getData().forEach((key, raw) ->
-                result.getData().put(key, new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8)));
+        if (source.getData() != null) {
+            source.getData().forEach((key, raw) ->
+                    result.getData().put(key, new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8)));
+        }
         return result;
     }
 }

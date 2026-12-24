@@ -91,7 +91,9 @@ public class EmailSender implements NotificationSender {
     private void appendBlock(StringBuilder sb, List<PlatformAlertEvent> events,
                              String status, NotifyContext context) {
         List<PlatformAlertEvent> block = events.stream().filter(e -> status.equals(e.getStatus())).toList();
-        if (block.isEmpty()) return;
+        if (block.isEmpty()) {
+            return;
+        }
         sb.append("==== ").append(status).append("（").append(block.size()).append(" 条）====\n\n");
         for (int i = 0; i < block.size(); i++) {
             if (i > 0) {
@@ -142,7 +144,9 @@ public class EmailSender implements NotificationSender {
 
     /** 一行一个字段；值为空的行直接不写（脏输出比少一行更难读）。 */
     private static void field(StringBuilder sb, String label, String value) {
-        if (!StringUtils.hasText(value)) return;
+        if (!StringUtils.hasText(value)) {
+            return;
+        }
         sb.append(label).append(": ").append(value).append('\n');
     }
 
@@ -159,18 +163,26 @@ public class EmailSender implements NotificationSender {
 
     private static String humanDuration(long ms) {
         long sec = ms / 1000;
-        if (sec < 60) return sec + " 秒";
+        if (sec < 60) {
+            return sec + " 秒";
+        }
         long min = sec / 60;
-        if (min < 60) return min + " 分钟";
+        if (min < 60) {
+            return min + " 分钟";
+        }
         long hour = min / 60;
-        if (hour < 24) return hour + " 小时 " + (min % 60) + " 分";
+        if (hour < 24) {
+            return hour + " 小时 " + (min % 60) + " 分";
+        }
         return (hour / 24) + " 天 " + (hour % 24) + " 小时";
     }
 
     private static String joinLabels(Map<String, String> labels) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String> en : labels.entrySet()) {
-            if (sb.length() > 0) sb.append(", ");
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
             sb.append(en.getKey()).append('=').append(en.getValue());
         }
         return sb.toString();
@@ -190,7 +202,9 @@ public class EmailSender implements NotificationSender {
 
     /** labels / annotations 是 JSON 串；坏值当空 map（正文少几行，不能因此发不出去）。 */
     private Map<String, String> parseMap(String jsonText) {
-        if (!StringUtils.hasText(jsonText)) return Map.of();
+        if (!StringUtils.hasText(jsonText)) {
+            return Map.of();
+        }
         try {
             Map<String, String> m = json.readValue(jsonText,
                     new TypeReference<LinkedHashMap<String, String>>() {});
@@ -210,7 +224,9 @@ public class EmailSender implements NotificationSender {
         impl.setHost(cfg.get("host"));
         int port = 25;
         try {
-            if (StringUtils.hasText(cfg.get("port"))) port = Integer.parseInt(cfg.get("port").trim());
+            if (StringUtils.hasText(cfg.get("port"))) {
+                port = Integer.parseInt(cfg.get("port").trim());
+            }
         } catch (NumberFormatException e) {
             log.warn("通知方式 {} 的端口不是数字，按 25 处理", channel.getCode());
         }

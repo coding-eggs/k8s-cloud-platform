@@ -217,7 +217,9 @@ public class MetricsService {
                 String sql = "{" + labels + "," + hostLabel + "=" + promString(node) + "}[2m]";
                 var rows = client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
                 devices.addAll(GpuMemorySamples.latest(rows, gpu.getBoundContainers()));
-                if (!devices.isEmpty()) break;
+                if (!devices.isEmpty()) {
+                    break;
+                }
             }
             gpu.setDevices(devices);
             gpu.setTelemetry(devices.isEmpty() ? "NO_SAMPLE" : "SAMPLED");

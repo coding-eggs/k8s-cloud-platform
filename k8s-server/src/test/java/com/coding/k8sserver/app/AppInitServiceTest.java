@@ -55,8 +55,12 @@ class AppInitServiceTest {
             String call = exchange.getRequestMethod() + " " + path.substring(path.indexOf("/demo/") + 6);
             calls.add(call);
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            if (call.equals("PATCH jobs/demo-init")) activation = body;
-            if (call.equals("DELETE configmaps/demo-init-sql")) deletion = body;
+            if (call.equals("PATCH jobs/demo-init")) {
+                activation = body;
+            }
+            if (call.equals("DELETE configmaps/demo-init-sql")) {
+                deletion = body;
+            }
             int status = call.equals(reject) ? 403 : 200;
             String json = "{\"apiVersion\":\"v1\",\"kind\":\"Status\",\"status\":\"Success\"}";
             if (status == 403) {
@@ -71,7 +75,9 @@ class AppInitServiceTest {
                 config.getMetadata().setResourceVersion("12");
                 json = Serialization.asJson(config);
             } else if (call.equals("GET jobs/demo-init") || call.equals("PATCH jobs/demo-init")) {
-                if (alreadyRunning) job.getSpec().setSuspend(false);
+                if (alreadyRunning) {
+                    job.getSpec().setSuspend(false);
+                }
                 json = Serialization.asJson(job);
             }
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
@@ -108,7 +114,9 @@ class AppInitServiceTest {
         });
         assertThat(config.getData().get("payload")).startsWith("PING");
         assertThat(calls.contains("DELETE configmaps/demo-init-sql")).isEqualTo(exit != -1);
-        if (exit != -1) assertThat(deletion).contains("preconditions", "resourceVersion", "12");
+        if (exit != -1) {
+            assertThat(deletion).contains("preconditions", "resourceVersion", "12");
+        }
     }
 
     @Test void rejectedJobNeverWritesPayload() {

@@ -45,7 +45,9 @@ public class AuthContext {
         }
         try {
             TokenUserInfo info = jsonMapper.convertValue(jwt.getClaim(dataKey), TokenUserInfo.class);
-            if (info == null) return null;
+            if (info == null) {
+                return null;
+            }
             String prefix = PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX;
             info.setPlatformRoles(info.getTenantInfo() == null ? auth.getAuthorities().stream()
                     .map(a -> a.getAuthority()).filter(a -> a != null && a.startsWith(prefix))

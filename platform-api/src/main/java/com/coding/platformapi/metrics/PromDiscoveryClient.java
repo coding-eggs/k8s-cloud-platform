@@ -100,12 +100,18 @@ public class PromDiscoveryClient {
         Set<String> seen = new LinkedHashSet<>();
         if (resp.data != null && resp.data.activeTargets != null) {
             for (TargetsResp.Target t : resp.data.activeTargets) {
-                if (t.labels == null) continue;
+                if (t.labels == null) {
+                    continue;
+                }
                 String instance = t.labels.get("instance");
-                if (!StringUtils.hasText(instance)) continue; // instance 一定存在；缺失则跳过该 target
+                if (!StringUtils.hasText(instance)) {
+                    continue; // instance 一定存在；缺失则跳过该 target
+                }
                 String job = t.labels.get("job");
                 TargetRef ref = new TargetRef(job, instance);
-                if (seen.add(ref.key())) out.add(ref);
+                if (seen.add(ref.key())) {
+                    out.add(ref);
+                }
             }
         }
         return out;

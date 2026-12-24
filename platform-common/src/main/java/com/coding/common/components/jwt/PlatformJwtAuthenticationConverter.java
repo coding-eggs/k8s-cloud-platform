@@ -37,8 +37,9 @@ public class PlatformJwtAuthenticationConverter implements Converter<Jwt, Abstra
             Object tenantInfo = data.get("tenantInfo");
             String tenant = null;
             if (tenantInfo != null) {
-                if (!(tenantInfo instanceof Map<?, ?> map) || !(map.get("tenantId") instanceof String id) || id.isBlank())
+                if (!(tenantInfo instanceof Map<?, ?> map) || !(map.get("tenantId") instanceof String id) || id.isBlank()) {
                     throw new InvalidBearerTokenException("租户身份无效");
+                }
                 tenant = id;
             }
             AuthorizationView current;
@@ -48,15 +49,21 @@ public class PlatformJwtAuthenticationConverter implements Converter<Jwt, Abstra
                 log.error("无法确认当前账号权限", e);
                 throw new InvalidBearerTokenException("暂时无法确认权限");
             }
-            if (current == null) throw new InvalidBearerTokenException("账号或当前视图已失效，请重新选择");
-            if (tenant != null && current.requiresDelegation()) authorities.add(new SimpleGrantedAuthority(DELEGATED_VIEW));
+            if (current == null) {
+                throw new InvalidBearerTokenException("账号或当前视图已失效，请重新选择");
+            }
+            if (tenant != null && current.requiresDelegation()) {
+                authorities.add(new SimpleGrantedAuthority(DELEGATED_VIEW));
+            }
             if (tenant == null && !current.platformRoles().isEmpty()) {
                 authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
-                for (String role : current.platformRoles())
+                for (String role : current.platformRoles()) {
                     authorities.add(new SimpleGrantedAuthority(PLATFORM_AUTHORITY_PREFIX + role));
+                }
             }
-            for (String code : tenant == null ? current.permissions() : AuthorizationView.tenantCodes(current.permissions()))
+            for (String code : tenant == null ? current.permissions() : AuthorizationView.tenantCodes(current.permissions())) {
                 authorities.add(new SimpleGrantedAuthority(PermissionAuthorityNames.perm(code)));
+            }
         }
         return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
     }

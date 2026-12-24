@@ -20,8 +20,9 @@ public class MiddlewareOwnership {
     String owner(String cluster, String namespace) {
         var row = NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster,namespace), null,
                 () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster,namespace)));
-        if (row != null && allocations.selectByTenantClusterNs(row.getTenantId(),cluster,namespace) == null)
+        if (row != null && allocations.selectByTenantClusterNs(row.getTenantId(),cluster,namespace) == null) {
             throw NamespaceOwnership.mismatch();
+        }
         AuditTrail.target(row == null ? null : row.getTenantId(),cluster,namespace);
         return row == null ? null : row.getTenantId();
     }
@@ -34,8 +35,9 @@ public class MiddlewareOwnership {
                     () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster, ns)))
                 : allocations.selectByTenantClusterNs(tenant, cluster, ns);
         if (row == null ? tenant != null || m.getTenantId() != null || m.getAllocationId() != null
-                : !Objects.equals(row.getTenantId(),m.getTenantId()) || !row.getId().equals(m.getAllocationId()))
+                : !Objects.equals(row.getTenantId(),m.getTenantId()) || !row.getId().equals(m.getAllocationId())) {
             throw NamespaceOwnership.mismatch();
+        }
         AuditTrail.target(m.getTenantId(),cluster,ns);
     }
 }

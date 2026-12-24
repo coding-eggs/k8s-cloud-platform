@@ -14,15 +14,21 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
             case Deployment d -> {
                 int desired = Objects.requireNonNullElse(d.getSpec().getReplicas(), 1);
                 var s = d.getStatus();
-                if (s == null) yield new ComponentReplicas(null, desired, null);
+                if (s == null) {
+                    yield new ComponentReplicas(null, desired, null);
+                }
                 String pending = updating(d, s.getObservedGeneration(), s.getUpdatedReplicas(), desired);
-                if (pending == null && s.getReplicas() != null && s.getReplicas() > desired) pending = "旧副本尚未退出。";
+                if (pending == null && s.getReplicas() != null && s.getReplicas() > desired) {
+                    pending = "旧副本尚未退出。";
+                }
                 yield counts(s.getReadyReplicas(), desired, s.getAvailableReplicas(), pending);
             }
             case StatefulSet sts -> {
                 int desired = Objects.requireNonNullElse(sts.getSpec().getReplicas(), 1);
                 var s = sts.getStatus();
-                if (s == null) yield new ComponentReplicas(null, desired, null);
+                if (s == null) {
+                    yield new ComponentReplicas(null, desired, null);
+                }
                 var strategy = sts.getSpec().getUpdateStrategy();
                 int partition = strategy == null || strategy.getRollingUpdate() == null ? 0
                         : Objects.requireNonNullElse(strategy.getRollingUpdate().getPartition(), 0);
@@ -32,7 +38,9 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
             }
             case DaemonSet ds -> {
                 var s = ds.getStatus();
-                if (s == null || s.getDesiredNumberScheduled() == null) yield new ComponentReplicas(null, null, null);
+                if (s == null || s.getDesiredNumberScheduled() == null) {
+                    yield new ComponentReplicas(null, null, null);
+                }
                 var strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
                 int desired = s.getDesiredNumberScheduled();
                 int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired;
@@ -45,15 +53,20 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
 
     private static ComponentReplicas counts(Integer ready, int desired, Integer available, String pending) {
         int n = Objects.requireNonNullElse(ready, 0);
-        if (pending == null && n >= desired && available != null && available < desired) pending = "副本已就绪，正在等待可用性检查。";
+        if (pending == null && n >= desired && available != null && available < desired) {
+            pending = "副本已就绪，正在等待可用性检查。";
+        }
         return new ComponentReplicas(n, desired, pending);
     }
 
     private static String updating(HasMetadata workload, Long observed, Integer updated, int target) {
         var generation = workload.getMetadata().getGeneration();
-        if (generation != null && (observed == null || observed < generation)) return "控制器尚未处理最新配置。";
-        if ((observed != null || updated != null) && Objects.requireNonNullElse(updated, 0) < target)
+        if (generation != null && (observed == null || observed < generation)) {
+            return "控制器尚未处理最新配置。";
+        }
+        if ((observed != null || updated != null) && Objects.requireNonNullElse(updated, 0) < target) {
             return "仍有副本未更新到目标版本。";
+        }
         return null;
     }
 }

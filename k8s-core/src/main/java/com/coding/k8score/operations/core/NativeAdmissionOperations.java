@@ -63,7 +63,9 @@ public final class NativeAdmissionOperations {
         try {
             return new NativeAdmissionDTO(true, entries(ValidatingAdmissionPolicy), entries(ValidatingAdmissionPolicyBinding));
         } catch (KubernetesClientException e) {
-            if (e.getCode() == 404) return new NativeAdmissionDTO(false, List.of(), List.of());
+            if (e.getCode() == 404) {
+                return new NativeAdmissionDTO(false, List.of(), List.of());
+            }
             throw failure(e);
         }
     }
@@ -78,10 +80,18 @@ public final class NativeAdmissionOperations {
         var meta = item.getMetadata();
         var source = WebhookBackends.source(meta);
         String managed = meta.getLabels().getOrDefault("platform.coding/managed-by", source.managedBy());
-        if (source.releaseName() != null || source.releaseNamespace() != null) managed = "Helm";
-        if (!meta.getOwnerReferences().isEmpty()) managed = meta.getOwnerReferences().getFirst().getKind();
-        if (managed != null && managed.isBlank()) managed = "外部管理";
-        if (meta.getDeletionTimestamp() != null) managed = "正在删除";
+        if (source.releaseName() != null || source.releaseNamespace() != null) {
+            managed = "Helm";
+        }
+        if (!meta.getOwnerReferences().isEmpty()) {
+            managed = meta.getOwnerReferences().getFirst().getKind();
+        }
+        if (managed != null && managed.isBlank()) {
+            managed = "外部管理";
+        }
+        if (meta.getDeletionTimestamp() != null) {
+            managed = "正在删除";
+        }
         var status = Serialization.jsonMapper().valueToTree(item.getAdditionalProperties().get("status"));
         List<String> warnings = new ArrayList<>();
         for (var warning : status.path("typeChecking").path("expressionWarnings")) {
@@ -102,8 +112,12 @@ public final class NativeAdmissionOperations {
     }
 
     private Preview execute(Request r, boolean commit) {
-        if (r.kind() == null || r.action() == null || !validName(r.name())) throw error("请核对资源类型、操作和名称");
-        if (commit && !r.name().equals(r.confirmation())) throw error("请准确输入目标资源名称");
+        if (r.kind() == null || r.action() == null || !validName(r.name())) {
+            throw error("请核对资源类型、操作和名称");
+        }
+        if (commit && !r.name().equals(r.confirmation())) {
+            throw error("请准确输入目标资源名称");
+        }
         try {
             var resources = api(r.kind());
             GenericKubernetesResource item;
@@ -118,10 +132,14 @@ public final class NativeAdmissionOperations {
                         || r.resourceVersion() == null || !r.resourceVersion().equals(item.getMetadata().getResourceVersion())) {
                     throw error("资源已变化或已删除，请刷新后重新预检");
                 }
-                if (entry(r.kind(), item).managedBy() != null) throw error("资源由其他组件管理或正在删除，仅可查看");
+                if (entry(r.kind(), item).managedBy() != null) {
+                    throw error("资源由其他组件管理或正在删除，仅可查看");
+                }
             }
             if (r.action() != Action.DELETE) {
-                if (r.spec() == null || r.spec().isEmpty()) throw error("请填写 spec");
+                if (r.spec() == null || r.spec().isEmpty()) {
+                    throw error("请填写 spec");
+                }
                 item.setAdditionalProperty("spec", r.spec());
             }
             var target = entry(r.kind(), item);
@@ -145,7 +163,9 @@ public final class NativeAdmissionOperations {
             String id = digest(Arrays.asList(r.clusterId(), r.action(), r.kind(), r.name(), r.uid(), r.resourceVersion(),
                     r.spec(), spec, related.stream().map(b -> List.of(b.uid(), b.resourceVersion())).toList()));
             if (commit) {
-                if (!id.equals(r.previewId())) throw error("内容或关联资源已变化，请重新预检");
+                if (!id.equals(r.previewId())) {
+                    throw error("内容或关联资源已变化，请重新预检");
+                }
                 switch (r.action()) {
                     case CREATE -> resources.resource(item).fieldValidation(FieldValidateable.Validation.STRICT).create();
                     case UPDATE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).update();
@@ -171,13 +191,21 @@ public final class NativeAdmissionOperations {
         if (target.kind() == ValidatingAdmissionPolicy) {
             var bindings = entries(ValidatingAdmissionPolicyBinding).stream()
                     .filter(b -> target.name().equals(b.spec().get("policyName"))).toList();
-            if (action == Action.DELETE && !bindings.isEmpty()) throw error("请先解除所有关联绑定，再删除策略");
+            if (action == Action.DELETE && !bindings.isEmpty()) {
+                throw error("请先解除所有关联绑定，再删除策略");
+            }
             return bindings;
         }
-        if (action == Action.DELETE) return List.of();
-        if (!(target.spec().get("policyName") instanceof String policy) || !validName(policy)) throw error("请选择策略");
+        if (action == Action.DELETE) {
+            return List.of();
+        }
+        if (!(target.spec().get("policyName") instanceof String policy) || !validName(policy)) {
+            throw error("请选择策略");
+        }
         var parent = api(ValidatingAdmissionPolicy).withName(policy).get();
-        if (parent == null || parent.getMetadata().getDeletionTimestamp() != null) throw error("引用的策略不存在或正在删除");
+        if (parent == null || parent.getMetadata().getDeletionTimestamp() != null) {
+            throw error("引用的策略不存在或正在删除");
+        }
         return List.of(entry(ValidatingAdmissionPolicy, parent));
     }
 

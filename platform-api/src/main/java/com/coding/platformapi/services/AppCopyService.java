@@ -89,16 +89,32 @@ public class AppCopyService {
     }
 
     private AppSnapshot liveSnapshot(PlatformApplication source, Integer confirmedNo) {
-        if ("OFFLINE".equals(source.getStatus())) throw error("来源应用已下线");
-        if (source.getLiveReleaseNo() == null || source.getLiveReleaseNo() == 0) throw error("来源应用尚未上线");
-        if (!confirmedNo.equals(source.getLiveReleaseNo())) throw error("来源应用的线上版本已变化，请重新核对");
-        if (!"READY".equals(source.getStatus())) throw error("来源应用当前没有稳定的线上版本");
+        if ("OFFLINE".equals(source.getStatus())) {
+            throw error("来源应用已下线");
+        }
+        if (source.getLiveReleaseNo() == null || source.getLiveReleaseNo() == 0) {
+            throw error("来源应用尚未上线");
+        }
+        if (!confirmedNo.equals(source.getLiveReleaseNo())) {
+            throw error("来源应用的线上版本已变化，请重新核对");
+        }
+        if (!"READY".equals(source.getStatus())) {
+            throw error("来源应用当前没有稳定的线上版本");
+        }
         PlatformAppRelease release = releases.selectByNo(source.getId(), confirmedNo);
-        if (release == null || !"DEPLOYED".equals(release.getStatus())) throw error("来源发布尚未成功上线");
-        if ("OFFLINE".equals(release.getType())) throw error("来源应用已下线");
+        if (release == null || !"DEPLOYED".equals(release.getStatus())) {
+            throw error("来源发布尚未成功上线");
+        }
+        if ("OFFLINE".equals(release.getType())) {
+            throw error("来源应用已下线");
+        }
         AppSnapshot snapshot = AppSnapshot.parse(release.getSnapshotJson());
-        if (snapshot.services().isEmpty()) throw error("来源线上版本没有可复制的服务");
-        if (!AppCanary.activeKeys(snapshot).isEmpty()) throw error("来源应用正在灰度，请在灰度完成后复制");
+        if (snapshot.services().isEmpty()) {
+            throw error("来源线上版本没有可复制的服务");
+        }
+        if (!AppCanary.activeKeys(snapshot).isEmpty()) {
+            throw error("来源应用正在灰度，请在灰度完成后复制");
+        }
         return snapshot;
     }
 

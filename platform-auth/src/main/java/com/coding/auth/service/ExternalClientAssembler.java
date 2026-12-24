@@ -77,7 +77,9 @@ final class ExternalClientAssembler {
                               ClientAdminRequest req, ClientSecrets out) {
         Set<String> grants = choose(req.getGrantTypes(), existing == null ? null : existing.getAuthorizationGrantTypes()
                 .stream().map(AuthorizationGrantType::getValue).toList(), allowedGrants(type), type + " 客户端的授权方式只能是 ");
-        if (grants.isEmpty()) throw invalid("至少选择一种授权方式");
+        if (grants.isEmpty()) {
+            throw invalid("至少选择一种授权方式");
+        }
         boolean authCode = grants.contains(AUTH_CODE);
         if (grants.contains(REFRESH) && !authCode && !grants.contains(DEVICE_CODE)) {
             throw invalid("refresh_token 必须与授权码或设备码一起使用");
@@ -86,7 +88,9 @@ final class ExternalClientAssembler {
         Set<String> methods = choose(req.getClientAuthenticationMethods(), existing == null ? null
                 : existing.getClientAuthenticationMethods().stream().map(ClientAuthenticationMethod::getValue).toList(),
                 allowedAuthMethods(type), type + " 客户端的认证方式只能是 ");
-        if (methods.isEmpty()) methods = new LinkedHashSet<>(Set.of(type == ClientType.PUBLIC ? NONE : BASIC));
+        if (methods.isEmpty()) {
+            methods = new LinkedHashSet<>(Set.of(type == ClientType.PUBLIC ? NONE : BASIC));
+        }
         if (type == ClientType.CONFIDENTIAL && methods.stream().allMatch(NONE::equals)) {
             throw invalid("机密客户端至少需要一种能认证自己的方式（client_secret_basic / client_secret_post / private_key_jwt）");
         }
@@ -97,7 +101,9 @@ final class ExternalClientAssembler {
                 "不支持的 scope，可选 ");
 
         Set<String> redirects = pick(req.getRedirectUris(), existing == null ? null : existing.getRedirectUris());
-        if (authCode && redirects.isEmpty()) throw invalid("授权码模式至少需要一个回调地址");
+        if (authCode && redirects.isEmpty()) {
+            throw invalid("授权码模式至少需要一个回调地址");
+        }
         Set<String> postLogout = pick(req.getPostLogoutRedirectUris(),
                 existing == null ? null : existing.getPostLogoutRedirectUris());
 
@@ -108,13 +114,19 @@ final class ExternalClientAssembler {
                 existing == null ? null : existing.getTokenSettings().getAccessTokenTimeToLive(), 3600);
         long refreshTtl = ttl(req.getRefreshTokenTimeToLive(),
                 existing == null ? null : existing.getTokenSettings().getRefreshTokenTimeToLive(), 604800);
-        if (accessTtl < 60 || accessTtl > 86400) throw invalid("Access Token 有效期需在 60~86400 秒之间");
-        if (refreshTtl < 300) throw invalid("Refresh Token 有效期不能小于 300 秒");
+        if (accessTtl < 60 || accessTtl > 86400) {
+            throw invalid("Access Token 有效期需在 60~86400 秒之间");
+        }
+        if (refreshTtl < 300) {
+            throw invalid("Refresh Token 有效期不能小于 300 秒");
+        }
 
         boolean pkce = false;
         if (authCode) {
             pkce = req.getRequireProofKey() != null ? req.getRequireProofKey() : old == null || old.isRequireProofKey();
-            if (!pkce && type == ClientType.PUBLIC) throw invalid("公共客户端没有密钥，授权码必须用 PKCE");
+            if (!pkce && type == ClientType.PUBLIC) {
+                throw invalid("公共客户端没有密钥，授权码必须用 PKCE");
+            }
         }
 
         String jwkUrl = firstText(req.getJweJwkUrl(), old == null ? null : old.getJwkSetUrl(), null);
@@ -157,11 +169,15 @@ final class ExternalClientAssembler {
     private ClientSettings.Builder tokenForm(ClientType type, ClientSettings old, ClientAdminRequest req, String jwkUrl,
                                              ClientSecrets out) {
         String jwtType = firstText(req.getJwtType(), str(old, CLIENT_SETTING_JWT_TYPE_KEY), ClientTokenForms.JWS);
-        if (!ClientTokenForms.JWS.equals(jwtType) && !ClientTokenForms.JWE.equals(jwtType)) throw invalid("token 类型只能是 JWS 或 JWE");
+        if (!ClientTokenForms.JWS.equals(jwtType) && !ClientTokenForms.JWE.equals(jwtType)) {
+            throw invalid("token 类型只能是 JWS 或 JWE");
+        }
         String jwsAlg = firstText(req.getJwsSigAlg(), str(old, CLIENT_SETTING_JWS_SIG_ALG), ClientTokenForms.DEFAULT_JWS_ALG);
         ClientTokenForms.checkJwsAlg(jwsAlg);
         boolean isPublic = type == ClientType.PUBLIC;
-        if (isPublic && ClientTokenForms.isHmac(jwsAlg)) throw invalid("公共客户端无处保管对称密钥，不能用 HMAC 签名");
+        if (isPublic && ClientTokenForms.isHmac(jwsAlg)) {
+            throw invalid("公共客户端无处保管对称密钥，不能用 HMAC 签名");
+        }
 
         Map<String, Object> s = new LinkedHashMap<>();
         s.put(CLIENT_SETTING_JWT_TYPE_KEY, jwtType);
@@ -183,7 +199,9 @@ final class ExternalClientAssembler {
             s.put(CLIENT_SETTING_JWE_KEY_ALG_KEY, keyAlg);
             s.put(CLIENT_SETTING_JWE_ENC_METHOD_KEY, enc);
             if (ClientTokenForms.isSymmetricJwe(keyAlg)) {
-                if (isPublic) throw invalid("公共客户端无处保管对称密钥，不能用对称 JWE");
+                if (isPublic) {
+                    throw invalid("公共客户端无处保管对称密钥，不能用对称 JWE");
+                }
                 boolean keep = keyAlg.equals(str(old, CLIENT_SETTING_JWE_KEY_ALG_KEY))
                         && (!"dir".equals(keyAlg) || enc.equals(str(old, CLIENT_SETTING_JWE_ENC_METHOD_KEY)))
                         && str(old, CLIENT_SETTING_JWE_SECRET_KEY) != null;
@@ -196,7 +214,9 @@ final class ExternalClientAssembler {
             }
         }
         //private_key_jwt 认证与非对称 JWE 共用对方的同一个 JWK Set
-        if (jwkUrl != null) b.jwkSetUrl(jwkUrl);
+        if (jwkUrl != null) {
+            b.jwkSetUrl(jwkUrl);
+        }
         return b.settings(m -> m.putAll(s));
     }
 
@@ -215,12 +235,16 @@ final class ExternalClientAssembler {
     private static void copy(ClientSettings old, Map<String, Object> s, String... keys) {
         for (String k : keys) {
             String v = str(old, k);
-            if (v != null) s.put(k, v);
+            if (v != null) {
+                s.put(k, v);
+            }
         }
     }
 
     static String str(ClientSettings cs, String key) {
-        if (cs == null) return null;
+        if (cs == null) {
+            return null;
+        }
         Object v = cs.getSetting(key);
         return v instanceof String t && StringUtils.hasText(t) ? t : null;
     }
@@ -231,22 +255,32 @@ final class ExternalClientAssembler {
      */
     private static Set<String> choose(Collection<String> fromReq, Collection<String> fromDb,
                                       Set<String> choices, String error) {
-        if (fromReq == null) return fromDb == null ? new LinkedHashSet<>() : new LinkedHashSet<>(fromDb);
+        if (fromReq == null) {
+            return fromDb == null ? new LinkedHashSet<>() : new LinkedHashSet<>(fromDb);
+        }
         Set<String> ok = new LinkedHashSet<>(choices);
-        if (fromDb != null) ok.addAll(fromDb);
+        if (fromDb != null) {
+            ok.addAll(fromDb);
+        }
         for (String v : fromReq) {
-            if (!ok.contains(v)) throw invalid(error + choices + "（收到 " + v + "）");
+            if (!ok.contains(v)) {
+                throw invalid(error + choices + "（收到 " + v + "）");
+            }
         }
         return new LinkedHashSet<>(fromReq);
     }
 
     private static Set<String> pick(Set<String> fromReq, Set<String> fromDb) {
-        if (fromReq != null) return new LinkedHashSet<>(fromReq);
+        if (fromReq != null) {
+            return new LinkedHashSet<>(fromReq);
+        }
         return fromDb == null ? Set.of() : new LinkedHashSet<>(fromDb);
     }
 
     private static long ttl(Long fromReq, Duration fromDb, long dflt) {
-        if (fromReq != null) return fromReq;
+        if (fromReq != null) {
+            return fromReq;
+        }
         return fromDb != null ? fromDb.toSeconds() : dflt;
     }
 

@@ -119,7 +119,9 @@ public class AlertService {
         if (actor != null) {
             if (actor.getTenantInfo() != null) {
                 String tenantId = actor.getTenantInfo().getTenantId();
-                if (StringUtils.hasText(tenantId)) return tenantId;
+                if (StringUtils.hasText(tenantId)) {
+                    return tenantId;
+                }
             } else if (authContext.isPlatformSide()) {
                 return null;
             }
@@ -134,11 +136,15 @@ public class AlertService {
             throw new IllegalArgumentException("没有可访问的告警记录");
         }
         var entries = mapper.handling(id);
-        if (action == null) return entries;
+        if (action == null) {
+            return entries;
+        }
         if ("CLAIM".equals(action)) {
             var owner = entries.stream().filter(e -> "CLAIM".equals(e.kind())).findFirst();
             if (owner.isPresent()) {
-                if (owner.get().actor().equals(actor.getUsername())) return entries;
+                if (owner.get().actor().equals(actor.getUsername())) {
+                    return entries;
+                }
                 throw new IllegalArgumentException("告警已由 " + owner.get().actor() + " 认领");
             }
             note = null;

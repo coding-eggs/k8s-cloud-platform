@@ -10,6 +10,12 @@ import java.util.List;
 @Repository
 public interface PlatformAppExecutionLogMapper {
 
+    /**
+     * 写入一条发布执行日志。
+     *
+     * @param record 发布执行日志记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAppExecutionLog record);
 
     /** 某条发布的全部日志，按写入顺序 */

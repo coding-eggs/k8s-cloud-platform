@@ -70,8 +70,9 @@ public final class AppWorkloadValues {
         workload.put("configHash", configHash(env, secretEnv, inlineEnv, files));
         var gpu = AppGpuRequest.from(params);
         workload.put("resources", resources(params, gpu, approved));
-        if (gpu != null && gpu.releaseFirst() && (worker || !bool(params.get("persistenceEnabled"))))
+        if (gpu != null && gpu.releaseFirst() && (worker || !bool(params.get("persistenceEnabled")))) {
             workload.put("gpuReleaseFirst", true);
+        }
         workload.put("persistence", persistence(params, worker));
         workload.put("autoscaling", autoscaling(params));
         // 默认开：HTTP 服务需要探针；非 HTTP 服务由用户在节点里关掉
@@ -92,7 +93,9 @@ public final class AppWorkloadValues {
         workload.put("nodeSelector", stringMap(params.get("nodeSelector")));
         workload.put("tolerations", tolerations(params));
         workload.put("affinity", params.get("podAffinity") instanceof Map<?, ?> a ? a : Map.of());
-        if (gpu != null) AppGpuPlacement.constrain(workload, approved);
+        if (gpu != null) {
+            AppGpuPlacement.constrain(workload, approved);
+        }
         workload.put("extraVolumes", maps(params.get("podVolumes")));
         workload.put("extraVolumeMounts", maps(params.get("podVolumeMounts")));
         String logMountDir = str(params.get("logMountDir"));
@@ -386,8 +389,9 @@ public final class AppWorkloadValues {
         limits.put("cpu", strOrDefault(params.get("cpuLimit"), "1"));
         limits.put("memory", strOrDefault(params.get("memoryLimit"), "1Gi"));
         if (gpu != null) {
-            if (approved == null || !gpu.specId().equals(approved.specId()))
+            if (approved == null || !gpu.specId().equals(approved.specId())) {
                 throw new IllegalArgumentException("主容器 GPU 规格尚无已生效额度：" + gpu.specId());
+            }
             limits.put(approved.resourceKey(), Integer.toString(gpu.cards()));
         }
         r.put("limits", limits);

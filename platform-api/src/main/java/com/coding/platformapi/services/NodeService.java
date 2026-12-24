@@ -156,7 +156,9 @@ public class NodeService {
     private void fillPodStatus(NodeDTO node, Map<String, NodePodStatDTO> stats) {
         var gpu = node.getGpu();
         if (stats == null) {
-            if (gpu != null) gpu.getReasons().add("无法读取集群 Pod 统计，已申请量与剩余量未知");
+            if (gpu != null) {
+                gpu.getReasons().add("无法读取集群 Pod 统计，已申请量与剩余量未知");
+            }
             return;
         }
         NodePodStatDTO stat = stats.get(node.getName());
@@ -181,7 +183,9 @@ public class NodeService {
     }
 
     private static void observeOwner(NodeGpuDTO.Owner owner, String operand) {
-        if (operand == null) return;
+        if (operand == null) {
+            return;
+        }
         if ("EXTERNAL".equals(owner.getObserved())) {
             owner.setObserved("CONFLICT");
             owner.setEvidence(owner.getEvidence() + "；同时观测到 " + operand);

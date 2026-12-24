@@ -46,9 +46,13 @@ final class DrainImpact {
             BudgetAssessment budget = skip == null ? budgets.computeIfAbsent(ns, this::loadBudgets).evaluate(pod)
                     : new BudgetAssessment("跳过", "SKIP");
             String action = budget.action();
-            if ("PDB_BLOCK".equals(action) && force) action = "FORCE_DELETE";
+            if ("PDB_BLOCK".equals(action) && force) {
+                action = "FORCE_DELETE";
+            }
             group.pods.add(new PodImpact(pod.getMetadata().getName(), emptyDir(pod), skip, budget.description(), action));
-            if (skip == null && ready(pod)) group.ready++;
+            if (skip == null && ready(pod)) {
+                group.ready++;
+            }
         }
         List<Workload> workloads = new ArrayList<>();
         groups.forEach((key, group) -> {
@@ -60,10 +64,14 @@ final class DrainImpact {
     }
 
     private Owner owner(String ns, OwnerReference ref) {
-        if (ref == null) return new Owner("无控制器", null, "无控制器就绪副本数");
+        if (ref == null) {
+            return new Owner("无控制器", null, "无控制器就绪副本数");
+        }
         String key = ns + "/" + ref.getKind() + "/" + ref.getName() + "/" + ref.getUid();
         Owner cached = owners.get(key);
-        if (cached != null) return cached;
+        if (cached != null) {
+            return cached;
+        }
         String name = ref.getKind() + "/" + ref.getName();
         Owner resolved;
         try {
@@ -95,8 +103,9 @@ final class DrainImpact {
     }
 
     private static void verifyIdentity(HasMetadata owner, OwnerReference ref) {
-        if (owner == null || !Objects.equals(owner.getMetadata().getUid(), ref.getUid()))
+        if (owner == null || !Objects.equals(owner.getMetadata().getUid(), ref.getUid())) {
             throw new IllegalStateException("控制器已删除或重建");
+        }
     }
 
     private static OwnerReference controller(HasMetadata obj) {
@@ -106,10 +115,18 @@ final class DrainImpact {
 
     static String skipReason(Pod pod, boolean allowEmptyDir) {
         if (pod.getMetadata().getAnnotations().containsKey("kubernetes.io/config.mirror")
-                || pod.getMetadata().getAnnotations().containsKey("kubernetes.io/mirror")) return "镜像 Pod";
-        if (controller(pod) == null) return "无控制器 Pod";
-        if ("DaemonSet".equals(controller(pod).getKind())) return "DaemonSet";
-        if (!allowEmptyDir && emptyDir(pod)) return "含 emptyDir 临时数据";
+                || pod.getMetadata().getAnnotations().containsKey("kubernetes.io/mirror")) {
+            return "镜像 Pod";
+        }
+        if (controller(pod) == null) {
+            return "无控制器 Pod";
+        }
+        if ("DaemonSet".equals(controller(pod).getKind())) {
+            return "DaemonSet";
+        }
+        if (!allowEmptyDir && emptyDir(pod)) {
+            return "含 emptyDir 临时数据";
+        }
         return null;
     }
 
@@ -143,32 +160,46 @@ final class DrainImpact {
         }
 
         BudgetAssessment evaluate(Pod pod) {
-            if (failure != null) return new BudgetAssessment(failure, "UNKNOWN");
+            if (failure != null) {
+                return new BudgetAssessment(failure, "UNKNOWN");
+            }
             var matches = items.stream().filter(b -> b.getSpec() != null
                     && matches(b.getSpec().getSelector(), pod.getMetadata().getLabels())).toList();
-            if (matches.isEmpty()) return new BudgetAssessment("无匹配预算", "EVICT");
-            if (matches.size() > 1) return new BudgetAssessment("阻断：多个预算同时匹配", "BLOCKED");
+            if (matches.isEmpty()) {
+                return new BudgetAssessment("无匹配预算", "EVICT");
+            }
+            if (matches.size() > 1) {
+                return new BudgetAssessment("阻断：多个预算同时匹配", "BLOCKED");
+            }
             var b = matches.getFirst();
             String name = b.getMetadata().getName();
             var s = b.getStatus();
             if (s == null || s.getDisruptionsAllowed() == null
-                    || !Objects.equals(s.getObservedGeneration(), b.getMetadata().getGeneration()))
+                    || !Objects.equals(s.getObservedGeneration(), b.getMetadata().getGeneration())) {
                 return new BudgetAssessment(name + "：未知，等待预算状态更新", "UNKNOWN");
+            }
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
             if (pod.getMetadata().getDeletionTimestamp() != null || "Pending".equals(phase)
-                    || "Succeeded".equals(phase) || "Failed".equals(phase)) return new BudgetAssessment(name + "：允许（无需消耗预算）", "EVICT");
+                    || "Succeeded".equals(phase) || "Failed".equals(phase)) {
+                return new BudgetAssessment(name + "：允许（无需消耗预算）", "EVICT");
+            }
             if (!ready(pod) && ("AlwaysAllow".equals(b.getSpec().getUnhealthyPodEvictionPolicy())
                     || s.getCurrentHealthy() != null && s.getDesiredHealthy() != null
-                    && s.getDesiredHealthy() > 0 && s.getCurrentHealthy() >= s.getDesiredHealthy()))
+                    && s.getDesiredHealthy() > 0 && s.getCurrentHealthy() >= s.getDesiredHealthy())) {
                 return new BudgetAssessment(name + "：允许（未就绪 Pod）", "EVICT");
+            }
             int count = remaining.getOrDefault(name, s.getDisruptionsAllowed());
-            if (count <= 0) return new BudgetAssessment(name + "：预计阻断", "PDB_BLOCK");
+            if (count <= 0) {
+                return new BudgetAssessment(name + "：预计阻断", "PDB_BLOCK");
+            }
             remaining.put(name, count - 1);
             return new BudgetAssessment(name + "：预计允许", "EVICT");
         }
 
         private static boolean matches(LabelSelector selector, Map<String,String> labels) {
-            if (selector == null || !labels.entrySet().containsAll(selector.getMatchLabels().entrySet())) return false;
+            if (selector == null || !labels.entrySet().containsAll(selector.getMatchLabels().entrySet())) {
+                return false;
+            }
             return selector.getMatchExpressions().stream().allMatch(r -> switch (r.getOperator()) {
                 case "In" -> labels.containsKey(r.getKey()) && r.getValues().contains(labels.get(r.getKey()));
                 case "NotIn" -> !labels.containsKey(r.getKey()) || !r.getValues().contains(labels.get(r.getKey()));

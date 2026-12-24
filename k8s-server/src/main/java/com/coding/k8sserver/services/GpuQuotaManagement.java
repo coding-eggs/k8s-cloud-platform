@@ -19,11 +19,14 @@ public class GpuQuotaManagement {
 
     private Target target(String cluster,String ns) {
         if (cluster == null || cluster.isBlank() || ns == null || ns.length() > 63
-                || !ns.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?")) throw invalid("请选择集群和命名空间");
+                || !ns.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?")) {
+            throw invalid("请选择集群和命名空间");
+        }
         var client = clients.getAdminClient(cluster);
         var current = client.namespaces().withName(ns).get();
-        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null)
+        if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("命名空间不存在或正在删除");
+        }
         return new Target(ns, current.getMetadata().getUid(), client);
     }
 
@@ -31,14 +34,20 @@ public class GpuQuotaManagement {
     private static IllegalArgumentException invalid(String reason) { return new IllegalArgumentException(reason); }
 
     private static long revision(ResourceQuota live) {
-        if (live == null) return 0;
-        if (!GpuNativeQuota.isDedicated(live)) throw invalid("同名 ResourceQuota 不属于平台 DRA 配额");
+        if (live == null) {
+            return 0;
+        }
+        if (!GpuNativeQuota.isDedicated(live)) {
+            throw invalid("同名 ResourceQuota 不属于平台 DRA 配额");
+        }
         return Long.parseLong(live.getMetadata().getAnnotations().getOrDefault(GpuNativeQuota.REVISION,"0"));
     }
 
     private static Map<String,Long> limits(ResourceQuota live) {
         var hard = new TreeMap<String,Long>();
-        if (live != null) live.getSpec().getHard().forEach((key,q) -> hard.put(key,q.getNumericalAmount().longValueExact()));
+        if (live != null) {
+            live.getSpec().getHard().forEach((key,q) -> hard.put(key,q.getNumericalAmount().longValueExact()));
+        }
         return hard;
     }
 
@@ -46,29 +55,40 @@ public class GpuQuotaManagement {
         var t = target(change.clusterId(),change.namespace());
         var live = GpuNativeQuota.read(t.client,t.ns);
         long revision = revision(live);
-        if (!t.uid.equals(change.namespaceUid()) || !Objects.equals(change.revision(),revision))
+        if (!t.uid.equals(change.namespaceUid()) || !Objects.equals(change.revision(),revision)) {
             throw invalid("命名空间或配额版本已变化，请刷新");
+        }
         var rules = GpuQuotaRules.observe(t.client);
         var hard = limits(live);
         var requested = change.limits() == null ? Map.<String,java.math.BigDecimal>of() : change.limits();
-        if (change.revoke() != null) for (String id : change.revoke()) {
-            if (!hard.containsKey(KEY + id) || requested.containsKey(id)) throw invalid("撤销规格无效 " + id);
-            hard.put(KEY + id,0L);
+        if (change.revoke() != null) {
+            for (String id : change.revoke()) {
+                if (!hard.containsKey(KEY + id) || requested.containsKey(id)) {
+                    throw invalid("撤销规格无效 " + id);
+                }
+                hard.put(KEY + id,0L);
+            }
         }
         for (var entry : requested.entrySet()) {
             String id = entry.getKey();
             var value = entry.getValue();
             if (!rules.ids().contains(id) || value == null || value.signum()<0 || value.stripTrailingZeros().scale()>0
-                    || value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE))>0)
+                    || value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE))>0) {
                 throw invalid("需选择已发现的 DRA 规格并填写非负整数张数");
+            }
             long target = value.longValueExact();
             // 修复 DeviceClass 时可原样重放旧上限，容量下降不改写已生效的配额。
-            if (!Objects.equals(hard.get(KEY + id), target))
+            if (!Objects.equals(hard.get(KEY + id), target)) {
                 GpuCapacity.checkLimit(id, target, rules.allocatable(id));
+            }
             hard.put(KEY + id, target);
         }
-        if (hard.isEmpty()) throw invalid("请选择 GPU 规格");
-        for (var id : requested.keySet()) rules.ensureClass(t.client,id);
+        if (hard.isEmpty()) {
+            throw invalid("请选择 GPU 规格");
+        }
+        for (var id : requested.keySet()) {
+            rules.ensureClass(t.client,id);
+        }
         if (!hard.equals(limits(live))) {
             GpuNativeQuota.apply(t.client,t.ns,t.uid,hard,live);
         }
@@ -105,7 +125,9 @@ public class GpuQuotaManagement {
     }
 
     private static String mode(String state, Long limit) {
-        if ("READY".equals(state) || "CLASS_MISSING".equals(state) && (limit == null || limit == 0)) return "DRA";
+        if ("READY".equals(state) || "CLASS_MISSING".equals(state) && (limit == null || limit == 0)) {
+            return "DRA";
+        }
         return state;
     }
 
@@ -119,7 +141,9 @@ public class GpuQuotaManagement {
             view = new View(null,0,"NEW",null,rules.ids().stream()
                     .map(id -> new Row(id,DraInventory.PREFIX+id,mode(specs.get(id).state(),null),null,null,null,
                             rules.allocatable(id),rules.product(id),rules.nominalGb(id))).toList());
-        } else view = read(query,rules);
+        } else {
+            view = read(query,rules);
+        }
         return new GpuRequestOptions(view.namespaceUid(),view.revision(),view.state(),view.rows().stream()
                 .map(row -> new GpuRequestOptions.Option(row.specId(),row.product(),row.nominalGb(),
                         row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining(),row.allocatable())).toList());

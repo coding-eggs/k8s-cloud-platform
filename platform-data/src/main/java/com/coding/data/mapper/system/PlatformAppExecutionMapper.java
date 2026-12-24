@@ -41,8 +41,20 @@ public interface PlatformAppExecutionMapper {
     /** 某应用最近一条执行（含已结束） */
     PlatformAppExecution selectLatestByApp(@Param("appId") String appId);
 
+    /**
+     * 写入一条发布执行记录。
+     *
+     * @param record 发布执行记录
+     * @return 受影响的行数
+     */
     int insert(PlatformAppExecution record);
 
+    /**
+     * 按 ID 更新发布执行记录。
+     *
+     * @param record 发布执行记录
+     * @return 受影响的行数
+     */
     int updateById(PlatformAppExecution record);
 
     /**
@@ -63,6 +75,12 @@ public interface PlatformAppExecutionMapper {
      */
     int releaseLeases(@Param("ownerId") String ownerId, @Param("excludeIds") Collection<Long> excludeIds);
 
+    /**
+     * 按 ID 查询发布执行记录。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformAppExecution selectById(@Param("id") Long id);
 
     /**

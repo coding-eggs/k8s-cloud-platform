@@ -15,8 +15,20 @@ import java.util.List;
 @Repository
 public interface PlatformPipelineRunLogMapper {
 
+    /**
+     * 写入一条流水线运行日志。
+     *
+     * @param log 运行日志
+     * @return 受影响的行数
+     */
     int insert(PlatformPipelineRunLog log);
 
+    /**
+     * 查询指定流水线运行的日志。
+     *
+     * @param runId 流水线运行 ID
+     * @return 符合条件的记录列表
+     */
     List<PlatformPipelineRunLog> listByRunId(@Param("runId") String runId);
 
     /** 删一条运行的日志（连带删除靠代码，本仓不加外键） */

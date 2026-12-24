@@ -27,7 +27,7 @@
     where name = #{name,jdbcType=VARCHAR} and deleted_at is null
   </select>
   <select id="listAll" resultType="com.coding.data.models.k8s.PlatformRbacTemplate">
-    select * from platform_rbac_template where deleted_at is null order by built_in desc, name
+    select <include refid="Base_Column_List" /> from platform_rbac_template where deleted_at is null order by built_in desc, name
   </select>
   <insert id="insert" parameterType="com.coding.data.models.k8s.PlatformRbacTemplate">
     insert into platform_rbac_template (id, `name`, description, rules, built_in,

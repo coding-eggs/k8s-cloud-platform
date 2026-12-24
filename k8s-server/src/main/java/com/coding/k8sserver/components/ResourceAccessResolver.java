@@ -63,7 +63,9 @@ public class ResourceAccessResolver {
         // Tenant selection is binding, including for a platform operator visiting a non-member tenant.
         if (tokenTenantId == null && isPlatformSide(auth)) {
             assertClusterAccess(clusterId);
-            if (!StringUtils.hasText(namespace)) throw NamespaceOwnership.mismatch();
+            if (!StringUtils.hasText(namespace)) {
+                throw NamespaceOwnership.mismatch();
+            }
             var owner = NamespaceOwnership.verify(allocations.selectByClusterAndNs(clusterId, namespace),
                     explicitTenantId, () -> AuditTrail.verifying(() -> {
                         var live = clients.getAdminClient(clusterId).namespaces().withName(namespace).get();
@@ -192,8 +194,12 @@ public class ResourceAccessResolver {
         try {
             TokenUserInfo userInfo = jsonMapper.convertValue(jwt.getClaim("data"), new TypeReference<>() {});
             UserTenantInfo tenantInfo = userInfo != null ? userInfo.getTenantInfo() : null;
-            if (tenantInfo == null) return null;
-            if (StringUtils.hasText(tenantInfo.getTenantId())) return tenantInfo.getTenantId();
+            if (tenantInfo == null) {
+                return null;
+            }
+            if (StringUtils.hasText(tenantInfo.getTenantId())) {
+                return tenantInfo.getTenantId();
+            }
         } catch (Exception e) {
             log.warn("租户身份解析失败，拒绝请求");
         }

@@ -20,9 +20,13 @@ public final class ComponentWorkloads {
         String ns = row.getNamespace();
         String code = row.getCode();
         String primary = row.getWorkloadName();
-        if (ns == null || primary == null || row.getWorkloadKind() == null) return List.of();
+        if (ns == null || primary == null || row.getWorkloadKind() == null) {
+            return List.of();
+        }
         // 外部 GPU Operator 的控制器由专用预检提供。不能把任意命名空间传给通用探测。
-        if ("gpu-operator".equals(code) && !"gpu-operator".equals(ns)) return List.of();
+        if ("gpu-operator".equals(code) && !"gpu-operator".equals(ns)) {
+            return List.of();
+        }
         var probes = new Probes(code, row.getInstalledChartVersion() != null);
         probes.add(ns, row.getWorkloadKind(), true, primary);
         switch (code) {
@@ -49,7 +53,9 @@ public final class ComponentWorkloads {
                 probes.core(ns, "deployment", "calico-kube-controllers");
                 probes.nodes(ns, "calico-node");
                 probes.add(ns, "daemonset", false, "csi-node-driver");
-                if ("calico-system".equals(ns)) probes.add("tigera-operator", "deployment", false, "tigera-operator");
+                if ("calico-system".equals(ns)) {
+                    probes.add("tigera-operator", "deployment", false, "tigera-operator");
+                }
             }
             case "csi-driver-nfs" -> {
                 probes.core(ns, "deployment", "snapshot-controller");
@@ -73,7 +79,9 @@ public final class ComponentWorkloads {
             case "cert-manager" -> probes.core(ns, "deployment", primary + "-cainjector", primary + "-webhook");
             case "otel-operator" -> {
                 probes.core(OtelObjects.NAMESPACE, "deployment", OtelObjects.GATEWAY_SERVICE);
-                if (row.isTempoInstall()) probes.core(OtelObjects.NAMESPACE, "statefulset", "platform-tempo");
+                if (row.isTempoInstall()) {
+                    probes.core(OtelObjects.NAMESPACE, "statefulset", "platform-tempo");
+                }
             }
             case "seaweedfs" -> {
                 probes.core(ns, "statefulset", "seaweedfs-volume", "seaweedfs-filer");

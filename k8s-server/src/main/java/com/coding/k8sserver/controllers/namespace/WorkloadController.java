@@ -67,9 +67,10 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     protected WorkloadOperations ops(AccessContext ctx, String clusterId) {
         return operationsFactory.getWorkloadOperation(clusterId, ctx.tenantId(), ctx.adminMode())
                 .withPodGuard((client, ns, spec, scale) -> {
-                    if (scale && !Boolean.FALSE.equals(spec.getAutomountServiceAccountToken()))
+                    if (scale && !Boolean.FALSE.equals(spec.getAutomountServiceAccountToken())) {
                         throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                                 "旧模板未关闭 ServiceAccount 令牌挂载，请先检查并重新保存工作负载再扩容");
+                    }
                     BusinessPodPolicy.enforce(spec, ns, client, credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId()));
                 })
                 .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
@@ -113,22 +114,28 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     @PutMapping("/{name}")
     public ResponseData<WorkloadDTO> update(@PathVariable String name, @RequestParam(required = false) String tenantId,
                                             @RequestParam String clusterId, @RequestBody WorkloadDTO body) {
-        if (!Boolean.TRUE.equals(body.getReplicasOnly())) return super.update(name, tenantId, clusterId, body);
-        if (!name.equals(body.getName())) throw new CloudPlatformException(EnumResponseType.ERROR, "工作负载名称不一致");
+        if (!Boolean.TRUE.equals(body.getReplicasOnly())) {
+            return super.update(name, tenantId, clusterId, body);
+        }
+        if (!name.equals(body.getName())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "工作负载名称不一致");
+        }
         AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
         WorkloadDTO result = ops(ctx, clusterId)
                 .scale(body, live -> {
                     managedResourceGuard.assertMutable(live.getLabels(), live.getAnnotations(), live.getOwnerReferences());
-                    if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty())
+                    if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty()) {
                         throw new CloudPlatformException(EnumResponseType.ERROR, "请通过所属控制器调整副本数");
+                    }
                     if (body.getReplicas() != null && body.getReplicas() > java.util.Objects.requireNonNullElse(live.getReplicas(), 1)) {
                         live.setReplicas(body.getReplicas());
                         checkGpu(() -> gpu.validate(live, clusterId));
                     }
                     var template = live.getPodTemplate();
                     if (template != null && template.getStaticIps() != null && !template.getStaticIps().isEmpty()
-                            && !Integer.valueOf(1).equals(body.getReplicas()))
+                            && !Integer.valueOf(1).equals(body.getReplicas())) {
                         throw new CloudPlatformException(EnumResponseType.ERROR, "固定 IP 工作负载仅支持单副本");
+                    }
                 });
         stamp(result, clusterId, body.getNamespace(), ctx.tenantId());
         return new ResponseData<>(result);

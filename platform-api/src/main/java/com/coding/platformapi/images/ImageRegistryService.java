@@ -78,13 +78,17 @@ public class ImageRegistryService {
 
     public void requirePlatform(String clusterId) {
         String reason = platformIssue(clusterId);
-        if (reason != null) throw new com.coding.common.exception.CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.OPERATION_NOT_SUPPORTED, "无法使用平台仓库：" + reason);
+        if (reason != null) {
+            throw new com.coding.common.exception.CloudPlatformException(
+                    com.coding.common.exception.EnumResponseType.OPERATION_NOT_SUPPORTED, "无法使用平台仓库：" + reason);
+        }
     }
 
     private ImageRegistry configured(String clusterId) {
         Source source = source(clusterId);
-        if (source == null) return ImageRegistry.OFFICIAL;
+        if (source == null) {
+            return ImageRegistry.OFFICIAL;
+        }
         String project = firstNonBlank(clusterService.imageRegistryProject(clusterId), defaultProject);
         return new ImageRegistry(source.host(), project == null ? "" : project);
     }
@@ -98,13 +102,21 @@ public class ImageRegistryService {
 
     /** 改写、提交校验、组件页和业务集群的仓库旗标使用同一套来源优先级。 */
     private Source source(String clusterId) {
-        if (!enabled) return null;
+        if (!enabled) {
+            return null;
+        }
         String host = clusterService.imageRegistryHost(clusterId);
-        if (host != null && !host.isBlank()) return Source.of(host, "集群指定的镜像仓库");
+        if (host != null && !host.isBlank()) {
+            return Source.of(host, "集群指定的镜像仓库");
+        }
         host = harborRegistry.harborHost(clusterId);
-        if (host != null && !host.isBlank()) return Source.of(host, "本集群 Harbor");
+        if (host != null && !host.isBlank()) {
+            return Source.of(host, "本集群 Harbor");
+        }
         host = managementHarborHost(clusterId);
-        if (host != null && !host.isBlank()) return Source.of(host, "管理集群 Harbor");
+        if (host != null && !host.isBlank()) {
+            return Source.of(host, "管理集群 Harbor");
+        }
         return Source.of(defaultHost, "平台默认镜像仓库");
     }
 

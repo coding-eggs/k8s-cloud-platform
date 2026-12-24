@@ -76,14 +76,20 @@ public class ComponentFeatureGuard {
     static String mergeWarnings(String... warnings) {
         var messages = new LinkedHashSet<String>();
         for (String warning : warnings) {
-            if (warning == null || warning.isBlank()) continue;
+            if (warning == null || warning.isBlank()) {
+                continue;
+            }
             messages.addAll(List.of(warning.split("；")));
         }
-        if (messages.isEmpty()) return null;
+        if (messages.isEmpty()) {
+            return null;
+        }
         for (String note : List.of(ReplicaAvailability.SERVICE_NOTICE, ReplicaAvailability.NODE_NOTICE)) {
             var counts = messages.stream().filter(s -> s.endsWith(note))
                     .map(s -> s.substring(0, s.length() - note.length())).toList();
-            if (counts.size() < 2) continue;
+            if (counts.size() < 2) {
+                continue;
+            }
             messages.removeIf(s -> s.endsWith(note));
             messages.add(String.join("、", counts) + note);
         }
@@ -91,7 +97,9 @@ public class ComponentFeatureGuard {
     }
 
     public static String unavailableReason(ComponentFlagDTO flag) {
-        if (flag != null && flag.available()) return null;
+        if (flag != null && flag.available()) {
+            return null;
+        }
         return flag == null || flag.reason() == null || flag.reason().isBlank()
                 ? "暂时无法获取依赖的集群组件状态，请重新探测" : flag.reason();
     }

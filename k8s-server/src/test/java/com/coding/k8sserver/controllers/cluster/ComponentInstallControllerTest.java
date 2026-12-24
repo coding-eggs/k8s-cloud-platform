@@ -237,7 +237,9 @@ class ComponentInstallControllerTest {
             "missing-config", "custom-template", "no-default"})
     void calicoRejectsUnsafeEditsBeforeApplyingTheOperator(String scenario) throws Exception {
         try (var api = new KubernetesApiFixture()) {
-            if (!"external".equals(scenario)) platformCalico(api);
+            if (!"external".equals(scenario)) {
+                platformCalico(api);
+            }
             var helm = calicoHelm(() -> {}, true);
             var controller = controller(helm, api.client);
             boolean legacy = "legacy".equals(scenario);
@@ -255,8 +257,12 @@ class ComponentInstallControllerTest {
                         : CALICO_CONFIG, config);
             }
             var live = controller.calicoHostEndpoint("c1").getData();
-            if ("missing-config".equals(scenario)) assertThat(live.enabled()).isNull();
-            else assertThat(live.enabled()).isTrue();
+            if ("missing-config".equals(scenario)) {
+                assertThat(live.enabled()).isNull();
+            }
+            else {
+                assertThat(live.enabled()).isTrue();
+            }
             assertThat(live.editable()).isEqualTo("stale".equals(scenario) || "missing-version".equals(scenario));
             var request = calicoRequest("UPGRADE");
             var spec = request.getReleases().getFirst();
@@ -307,9 +313,13 @@ class ComponentInstallControllerTest {
             "upgrade", "existing-config", "existing-installation", "already-enabled", "helm-failure"})
     void calicoDoesNotOverrideExistingSettingsOrWriteAfterHelmFailure(String scenario) throws Exception {
         try (var api = new KubernetesApiFixture()) {
-            if ("existing-config".equals(scenario)) api.get(CALICO_CONFIG, calicoConfig("Disabled"));
-            if ("existing-installation".equals(scenario)) api.get(CALICO_INSTALLATION, Map.of(
-                    "kind", "Installation", "apiVersion", "operator.tigera.io/v1", "metadata", Map.of("name", "default")));
+            if ("existing-config".equals(scenario)) {
+                api.get(CALICO_CONFIG, calicoConfig("Disabled"));
+            }
+            if ("existing-installation".equals(scenario)) {
+                api.get(CALICO_INSTALLATION, Map.of(
+                        "kind", "Installation", "apiVersion", "operator.tigera.io/v1", "metadata", Map.of("name", "default")));
+            }
             boolean success = !"helm-failure".equals(scenario);
             var helm = calicoHelm(() -> api.get(CALICO_CONFIG,
                     calicoConfig("already-enabled".equals(scenario) ? "Enabled" : "Disabled")), success);

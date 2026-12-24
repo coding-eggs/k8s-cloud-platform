@@ -169,7 +169,9 @@ public class AlertDispatchService {
                 d.setAlertStatus(e.getStatus());
                 d.setStatus("PENDING");
                 d.setCreatedAt(new Date());
-                if (deliveries.insertIfAbsent(d) != 1) continue;
+                if (deliveries.insertIfAbsent(d) != 1) {
+                    continue;
+                }
 
                 // 异步投递没有用户会话，优先从规则注解获取 CR 名。
                 String ruleName = mapValue(e.getAnnotations(), "platform_rule");
@@ -239,7 +241,9 @@ public class AlertDispatchService {
             userIds = userService.tenantAdminUserIds(rule.tenantId());
         }
         List<String> emails = userService.emailsOf(userIds);
-        if (emails.isEmpty()) emails = userService.emailsOf(userService.platformAdminUserIds());
+        if (emails.isEmpty()) {
+            emails = userService.emailsOf(userService.platformAdminUserIds());
+        }
         return emails.stream().distinct().sorted().toList();
     }
 
@@ -269,7 +273,9 @@ public class AlertDispatchService {
     }
 
     private static String truncate(String s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         return s.length() <= MAX_ERROR_LEN ? s : s.substring(0, MAX_ERROR_LEN);
     }
 

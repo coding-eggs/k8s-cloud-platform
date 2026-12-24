@@ -21,8 +21,9 @@ public class GpuRequestOptionsController implements AccessBoundaryAware {
     @PostMapping("/namespace-gpu-options")
     public ResponseData<GpuRequestOptions> options(@RequestBody Query query) {
         if (query.namespace() == null) {
-            if (requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(query.clusterId())))
+            if (requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(query.clusterId()))) {
                 throw new IllegalArgumentException("目标集群不可用");
+            }
         } else {
             access.resolveNamespacedAccessOrPlatform(null,query.clusterId(),query.namespace());
         }

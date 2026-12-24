@@ -16,7 +16,9 @@ class AppControlPlaneGuard {
     private final AuthContext auth;
 
     void assertAllowed(Map<String, Map<String, Object>> services) {
-        if (auth.isPlatformSide()) return;
+        if (auth.isPlatformSide()) {
+            return;
+        }
         for (var entry : services.entrySet()) {
             var desired = entry.getValue();
             validate(entry.getKey(), desired);

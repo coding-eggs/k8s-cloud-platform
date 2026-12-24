@@ -49,7 +49,9 @@ public class NamespaceStatService {
 
     /** 平台代管也是显式传 tenantId，但向集群提交请求的身份与租户 SA 不同。 */
     private String view(String tenantId) {
-        if (tenantId == null) return "platform";
+        if (tenantId == null) {
+            return "platform";
+        }
         boolean delegated = auth.hatTenantId() == null && auth.isPlatformSide();
         return (delegated ? "delegate:" : "tenant:") + tenantId;
     }
@@ -65,7 +67,9 @@ public class NamespaceStatService {
     }
 
     public List<NamespaceSnapshotDTO> rows(String tenantId, String clusterId, Collection<String> namespaces) {
-        if (namespaces == null || namespaces.isEmpty()) return List.of();
+        if (namespaces == null || namespaces.isEmpty()) {
+            return List.of();
+        }
         Map<String, String> keys = new TreeMap<>();
         namespaces.forEach(ns -> keys.put(ns, key(tenantId, clusterId, ns)));
         return collect(tenantId, clusterId, keys, null);
@@ -104,13 +108,19 @@ public class NamespaceStatService {
                 try {
                     s = sample(tenantId, clusterId, ns);
                 } catch (RuntimeException ex) {
-                    if (errors == null) throw ex;
+                    if (errors == null) {
+                        throw ex;
+                    }
                     var issue = samplingIssue(ex);
                     errors.put(ns, issue.reason());
-                    if (issue.clusterWide()) clusterError = issue.reason();
+                    if (issue.clusterWide()) {
+                        clusterError = issue.reason();
+                    }
                     continue;
                 }
-                if (s != null) toWrite.put(entry.getValue(), s);
+                if (s != null) {
+                    toWrite.put(entry.getValue(), s);
+                }
             }
             if (errors != null && (s == null || s.getStat() == null || !ns.equals(s.getStat().getNamespace()))) {
                 errors.put(ns, "未取得有效的命名空间快照");
@@ -138,7 +148,9 @@ public class NamespaceStatService {
                 || EnumResponseType.TENANT_MISMATCH.getCode().equals(code)) {
             return new Issue("无法访问命名空间，请联系管理员核对分配记录", false);
         }
-        if (EnumResponseType.CLUSTER_DISABLED.getCode().equals(code)) return new Issue("集群已停用", true);
+        if (EnumResponseType.CLUSTER_DISABLED.getCode().equals(code)) {
+            return new Issue("集群已停用", true);
+        }
         if (message.contains("timeout") || message.contains("timed out") || message.contains("超时")) {
             return new Issue("读取集群资源超时，请稍后重试", true);
         }

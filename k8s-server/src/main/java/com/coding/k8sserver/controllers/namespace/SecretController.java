@@ -51,8 +51,9 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
                                           @RequestParam String clusterId, @RequestParam String namespace) {
         var ctx = resolve(tenantId, clusterId, namespace);
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (identity.recheck(auth, "tenant:secret:reveal") == null)
+        if (identity.recheck(auth, "tenant:secret:reveal") == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "没有查看 Secret 原值的权限");
+        }
         return new ResponseData<>(ops(ctx, clusterId).reveal(namespace, name));
     }
 

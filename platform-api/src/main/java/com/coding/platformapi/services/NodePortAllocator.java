@@ -80,8 +80,11 @@ public class NodePortAllocator {
         var reservations = reservations(app.getClusterId());
         var name = AppObjectNames.objectName(app.getSlug(), key);
         Set<Integer> used = new HashSet<>();
-        for (var r : reservations)
-            if (!r.matches(app.getNamespace(), name, app.getId(), key)) used.add(r.port());
+        for (var r : reservations) {
+            if (!r.matches(app.getNamespace(), name, app.getId(), key)) {
+                used.add(r.port());
+            }
+        }
         Integer wanted = desired.get("nodePort") instanceof Number n ? n.intValue() : null;
         if (wanted != null) {
             BusinessResourcePolicy.checkNodePort(wanted, retained(reservations, app, name, wanted));
@@ -99,18 +102,25 @@ public class NodePortAllocator {
     public void assignService(ServiceDTO body, ServiceDTO live) {
         if (ServicePortPolicy.needsPorts(body)) {
             for (var p : ServicePortPolicy.ports(body)) {
-                if (p != null && p.getNodePort() == null) p.setNodePort(ServicePortPolicy.previous(live, p));
+                if (p != null && p.getNodePort() == null) {
+                    p.setNodePort(ServicePortPolicy.previous(live, p));
+                }
             }
         }
-        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null && live != null)
+        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null && live != null) {
             body.setHealthCheckNodePort(live.getHealthCheckNodePort());
+        }
         var explicit = ServicePortPolicy.validate(body, live, true);
-        if (explicit.isEmpty() && !ServicePortPolicy.needsPorts(body) && !ServicePortPolicy.needsHealthPort(body)) return;
+        if (explicit.isEmpty() && !ServicePortPolicy.needsPorts(body) && !ServicePortPolicy.needsHealthPort(body)) {
+            return;
+        }
 
         Set<Integer> used = usedByOthers(body.getClusterId(), body.getNamespace(),
                 live == null ? null : body.getName(), null, null);
         for (int port : explicit) {
-            if (!used.add(port)) throw conflict("NodePort " + port + " 已被占用或预留，请更换端口");
+            if (!used.add(port)) {
+                throw conflict("NodePort " + port + " 已被占用或预留，请更换端口");
+            }
         }
         if (ServicePortPolicy.needsPorts(body)) {
             for (var p : ServicePortPolicy.ports(body)) {
@@ -120,22 +130,29 @@ public class NodePortAllocator {
                 }
             }
         }
-        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null)
+        if (ServicePortPolicy.needsHealthPort(body) && body.getHealthCheckNodePort() == null) {
             body.setHealthCheckNodePort(pick(used, random));
+        }
     }
 
     /** 网关端口由管理员配置，沿用集群的端口范围。一次核对整段端口池和手填端口。 */
     void checkGatewayPorts(String clusterId, String namespace, String service,
                            IngressPortService.PortRange pool, Set<Integer> fixed) {
-        if (pool == null && fixed.isEmpty()) return;
+        if (pool == null && fixed.isEmpty()) {
+            return;
+        }
         var conflicts = usedByOthers(clusterId, namespace, service, null, null).stream()
                 .filter(port -> fixed.contains(port) || (pool != null && pool.contains(port)))
                 .sorted().toList();
-        if (conflicts.isEmpty()) return;
+        if (conflicts.isEmpty()) {
+            return;
+        }
 
         String ports = conflicts.stream().limit(5).map(String::valueOf)
                 .collect(java.util.stream.Collectors.joining("、"));
-        if (conflicts.size() > 5) ports += " 等 " + conflicts.size() + " 个端口";
+        if (conflicts.size() > 5) {
+            ports += " 等 " + conflicts.size() + " 个端口";
+        }
         throw conflict("NodePort " + ports + " 已被占用或预留，请调整应用端口池或网关端口配置");
     }
 
@@ -156,15 +173,22 @@ public class NodePortAllocator {
     public void checkRelease(PlatformApplication app, AppSnapshot snapshot) {
         List<Reservation> reservations = null;
         for (var entry : snapshot.publishing().entrySet()) {
-            if (!AppServiceDesired.EXPOSE_NODEPORT.equals(entry.getValue().get("expose"))) continue;
+            if (!AppServiceDesired.EXPOSE_NODEPORT.equals(entry.getValue().get("expose"))) {
+                continue;
+            }
             String key = entry.getKey();
             Integer port = AppServiceDesired.nodePort(entry.getValue());
-            if (port == null) throw error("服务 " + key + " 尚未分配 NodePort，请先保存端口配置");
-            if (reservations == null) reservations = reservations(app.getClusterId());
+            if (port == null) {
+                throw error("服务 " + key + " 尚未分配 NodePort，请先保存端口配置");
+            }
+            if (reservations == null) {
+                reservations = reservations(app.getClusterId());
+            }
             String name = AppObjectNames.objectName(app.getSlug(), key);
             BusinessResourcePolicy.checkNodePort(port, retained(reservations, app, name, port));
-            if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key)))
+            if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key))) {
                 throw conflict("服务 " + key + " 的 NodePort " + port + " 已被占用或预留，请更换端口");
+            }
         }
     }
 
@@ -185,7 +209,9 @@ public class NodePortAllocator {
     private Set<Integer> usedByOthers(String clusterId, String namespace, String selfService, String ownerId, String key) {
         Set<Integer> used = new HashSet<>();
         for (var r : reservations(clusterId)) {
-            if (!r.matches(namespace, selfService, ownerId, key)) used.add(r.port());
+            if (!r.matches(namespace, selfService, ownerId, key)) {
+                used.add(r.port());
+            }
         }
         return used;
     }
@@ -199,16 +225,24 @@ public class NodePortAllocator {
             log.warn("读取集群 {} 已占用的 nodePort 失败：{}", clusterId, e.getMessage());
             throw error("读取集群已占用的 NodePort 失败，请稍后重试");
         }
-        if (live == null) throw error("读取集群已占用的 NodePort 失败，请稍后重试");
+        if (live == null) {
+            throw error("读取集群已占用的 NodePort 失败，请稍后重试");
+        }
         for (var u : live) {
-            if (u.getNodePort() != null) out.add(new Reservation(u.getNodePort(), u.getNamespace(), u.getName(), null, null));
+            if (u.getNodePort() != null) {
+                out.add(new Reservation(u.getNodePort(), u.getNamespace(), u.getName(), null, null));
+            }
         }
         for (var s : services.selectNodePortServicesInCluster(clusterId)) {
             Integer p = AppServiceDesired.nodePort(AppSnapshot.parseMap(s.getDesiredJson()));
-            if (p != null) out.add(new Reservation(p, null, null, s.getAppId(), s.getServiceKey()));
+            if (p != null) {
+                out.add(new Reservation(p, null, null, s.getAppId(), s.getServiceKey()));
+            }
         }
         for (var m : middleware.selectNodePortsInCluster(clusterId)) {
-            if (m.getNodePort() != null) out.add(new Reservation(m.getNodePort(), null, null, m.getInstanceId(), m.getEndpointKey()));
+            if (m.getNodePort() != null) {
+                out.add(new Reservation(m.getNodePort(), null, null, m.getInstanceId(), m.getEndpointKey()));
+            }
         }
         return out;
     }

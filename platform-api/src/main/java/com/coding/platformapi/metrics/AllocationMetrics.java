@@ -26,10 +26,13 @@ public final class AllocationMetrics {
                 "istio_tcp_received_bytes_total", "istio_tcp_connections_opened_total"));
         names.addAll(EDGES);
         for (var item : new MiddlewareCatalog().items()) {
-            if (item.metrics() == null) continue;
+            if (item.metrics() == null) {
+                continue;
+            }
             for (var metric : item.metrics()) {
-                if (metric.query() != null)
+                if (metric.query() != null) {
                     SELECTOR.matcher(metric.query()).results().forEach(m -> names.add(m.group(1)));
+                }
             }
         }
         return Collections.unmodifiableSet(names);
@@ -78,10 +81,12 @@ public final class AllocationMetrics {
 
     private static String attach(String series, String raw, String key, boolean source) {
         String scope = SCOPE;
-        if (!"namespace".equals(key))
+        if (!"namespace".equals(key)) {
             scope = "label_replace(" + scope + ", \"" + key + "\", \"$1\", \"namespace\", \"(.+)\")";
-        if (source)
+        }
+        if (source) {
             scope = "label_replace(" + scope + ", \"platform_source_scope\", \"$1\", \"platform_scope\", \"(.+)\")";
+        }
         String join = " on(" + key + ") group_left";
         String fields = source ? "platform_source_scope" : "platform_scope,platform_allocation_id";
         // 以原始采样时间检查两个端点。乘以 1 保持计数器值，防止旧样本带入新空间的速率窗口。

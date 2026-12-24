@@ -185,12 +185,16 @@ final class PipelineCanvasMask {
 
     /** 发布说明只能引用目标镜像的上游。缺少可靠画布的历史记录不推测依赖。 */
     static Set<String> upstreamOf(String canvasJson, String nodeId) {
-        if (canvasJson == null || canvasJson.isBlank()) return Set.of();
+        if (canvasJson == null || canvasJson.isBlank()) {
+            return Set.of();
+        }
         try {
             Canvas canvas = parse(canvasJson);
             Set<String> ids = idsOf(canvas);
             if (!ids.contains(nodeId) || canvas.edges().stream()
-                    .anyMatch(edge -> !ids.contains(edge.from()) || !ids.contains(edge.to()))) return Set.of();
+                    .anyMatch(edge -> !ids.contains(edge.from()) || !ids.contains(edge.to()))) {
+                return Set.of();
+            }
             return ancestorsOf(nodeId, parentsOf(canvas, ids));
         } catch (CloudPlatformException e) {
             return Set.of();

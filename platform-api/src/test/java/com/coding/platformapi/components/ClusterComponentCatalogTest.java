@@ -74,9 +74,15 @@ class ClusterComponentCatalogTest {
             count += probes.size();
             for (var part : probes) {
                 var t = part.target();
-                if ("daemonset".equals(t.kind())) coverage.add(t.code());
-                if ("gpu-operator".equals(t.namespace())) assertThat(t.code()).isEqualTo("gpu-operator");
-                else assertThat(ProbeNamespaces.DEFAULT).contains(t.namespace());
+                if ("daemonset".equals(t.kind())) {
+                    coverage.add(t.code());
+                }
+                if ("gpu-operator".equals(t.namespace())) {
+                    assertThat(t.code()).isEqualTo("gpu-operator");
+                }
+                else {
+                    assertThat(ProbeNamespaces.DEFAULT).contains(t.namespace());
+                }
             }
             if ("prometheus-operator".equals(def.code())) {
                 assertThat(probes).filteredOn(ComponentWorkloads.Probe::required).extracting(p -> p.target().name())
@@ -134,7 +140,9 @@ class ClusterComponentCatalogTest {
         var names = new ArrayList<String>();
         for (var doc : new Yaml().loadAll(manifest)) {
             if (doc instanceof Map<?, ?> obj && "Deployment".equals(obj.get("kind"))
-                    && obj.get("metadata") instanceof Map<?, ?> meta) names.add((String) meta.get("name"));
+                    && obj.get("metadata") instanceof Map<?, ?> meta) {
+                names.add((String) meta.get("name"));
+            }
         }
         assertThat(tektonProbes(release)).filteredOn(p -> release.namespace().equals(p.target().namespace()))
                 .extracting(p -> p.target().name()).containsExactlyInAnyOrderElementsOf(names);

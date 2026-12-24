@@ -38,7 +38,9 @@ public class GpuValidationWorker {
 
     @Scheduled(fixedDelayString="${platform.gpu.validation.interval-ms:60000}", initialDelayString="${platform.gpu.validation.initial-delay-ms:30000}")
     public void schedule() {
-        if (!scanning.compareAndSet(false,true)) return;
+        if (!scanning.compareAndSet(false,true)) {
+            return;
+        }
         Thread.startVirtualThread(() -> {
             try { tick(); }
             catch (RuntimeException e) { log.warn("GPU 验收盘点暂不可用，下一轮重试",e); }
@@ -74,7 +76,9 @@ public class GpuValidationWorker {
     }
 
     private List<GpuValidationView> latestViews(String cluster, List<Group> groups) {
-        if (groups.isEmpty()) return List.of();
+        if (groups.isEmpty()) {
+            return List.of();
+        }
         var latest = records.latestForCluster(cluster).stream().collect(Collectors.toMap(GpuValidationRun::getGroupKey, Function.identity()));
         return groups.stream().map(g -> view(g, latest.get(g.groupKey()))).toList();
     }
@@ -87,7 +91,9 @@ public class GpuValidationWorker {
     public GpuValidationView retest(String cluster, String key) {
         var groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
         Group group = groups.get(key);
-        if (group == null) throw invalid("GPU 配置已变化，请刷新验收列表");
+        if (group == null) {
+            throw invalid("GPU 配置已变化，请刷新验收列表");
+        }
         var row = tx.execute(ignored -> {
             requireCluster(cluster);
             return prepare(cluster, group, true);
@@ -108,13 +114,17 @@ public class GpuValidationWorker {
                 var req = JSON.readValue(old.getRequestJson(), GpuValidationJobDTO.class);
                 req.setJobUid(old.getJobUid());
                 try {
-                    if (jobs.released(client, req)) released.add(old.getId());
+                    if (jobs.released(client, req)) {
+                        released.add(old.getId());
+                    }
                 } catch (KubernetesClientException unavailable) {
                     log.warn("暂时无法确认验收任务 {} 已释放，保留执行槽", old.getId(), unavailable);
                 }
             }
         }
-        if (groups.isEmpty()) return;
+        if (groups.isEmpty()) {
+            return;
+        }
 
         // At most one GPU Job per cluster. Commit its stable identity and exact selection before any API write.
         var selected = tx.execute(ignored -> {
@@ -131,11 +141,15 @@ public class GpuValidationWorker {
             }
             return claim;
         });
-        if (selected != null) tx.executeWithoutResult(ignored -> advance(client, selected, groups));
+        if (selected != null) {
+            tx.executeWithoutResult(ignored -> advance(client, selected, groups));
+        }
     }
 
     private void requireCluster(String cluster) {
-        if (records.lockCluster(cluster) == null) throw invalid("集群未启用或已删除");
+        if (records.lockCluster(cluster) == null) {
+            throw invalid("集群未启用或已删除");
+        }
     }
 
     private static boolean pending(GpuValidationRun row) {
@@ -147,11 +161,16 @@ public class GpuValidationWorker {
         var last = records.latest(cluster, group.groupKey());
         int retries = 0;
         if (last != null) {
-            if (manual && (last.isCleanupPending() || ("RUNNING".equals(last.getStatus()) && has(last.getRecoveryMessage()))))
+            if (manual && (last.isCleanupPending() || ("RUNNING".equals(last.getStatus()) && has(last.getRecoveryMessage())))) {
                 throw invalid("原验收任务仍在恢复或清理中，请查看原因后刷新");
-            if (pending(last) || "RUNNING".equals(last.getStatus()) || last.isCleanupPending()) return last;
+            }
+            if (pending(last) || "RUNNING".equals(last.getStatus()) || last.isCleanupPending()) {
+                return last;
+            }
             if (!manual) {
-                if (!"WAITING".equals(last.getStatus()) || group.representative() == null) return last;
+                if (!"WAITING".equals(last.getStatus()) || group.representative() == null) {
+                    return last;
+                }
                 retries = last.getRaceRetries() + 1;
             }
         }
@@ -179,7 +198,9 @@ public class GpuValidationWorker {
         req.setCudaRepository(group.baseline().get("cudaRepository"));
         req.setRuntimeClassName(group.baseline().get("runtimeClassName"));
         String gb = group.baseline().get("nominalGb");
-        if (gb != null && !gb.isBlank()) req.setExpectedMemoryGb(Long.valueOf(gb));
+        if (gb != null && !gb.isBlank()) {
+            req.setExpectedMemoryGb(Long.valueOf(gb));
+        }
         row.setGroupJson(JSON.writeValueAsString(group));
         row.setRepresentative(group.representative());
         row.setRequestJson(JSON.writeValueAsString(req));
@@ -192,7 +213,9 @@ public class GpuValidationWorker {
     /** The attempt lock serializes observation/archival; cleanup is only eligible in a later transaction. */
     private void advance(KubernetesClient client, String id, Map<String,Group> groups) {
         var row = records.lock(id);
-        if (row == null || row.getRequestJson() == null) return;
+        if (row == null || row.getRequestJson() == null) {
+            return;
+        }
         try {
             advanceLocked(client, row, groups);
         } catch (KubernetesClientException unavailable) {
@@ -217,7 +240,9 @@ public class GpuValidationWorker {
             records.save(row);
             return;
         }
-        if (!"RUNNING".equals(row.getStatus())) return;
+        if (!"RUNNING".equals(row.getStatus())) {
+            return;
+        }
         var group = groups.get(row.getGroupKey());
         var result = jobs.observe(client, req);
         boolean matches = group != null && group.nodes().contains(row.getRepresentative());
@@ -249,7 +274,9 @@ public class GpuValidationWorker {
             finish(row, null, "BLOCKED", "Job UID 已变更，已保留原记录");
             return;
         }
-        if (result.getJobUid() != null) row.setJobUid(result.getJobUid());
+        if (result.getJobUid() != null) {
+            row.setJobUid(result.getJobUid());
+        }
         switch (result.getStatus()) {
             case "PASSED" -> {
                 boolean verified = matches && Objects.equals(row.getRepresentative(), result.getNodeName())
@@ -316,19 +343,27 @@ public class GpuValidationWorker {
             view.setStatus(row.getStatus());
             view.setMessage(row.getMessage());
             if (has(row.getRecoveryMessage())) {
-                if ("RUNNING".equals(row.getStatus())) view.setStatus("BLOCKED");
+                if ("RUNNING".equals(row.getStatus())) {
+                    view.setStatus("BLOCKED");
+                }
                 view.setMessage((has(row.getMessage()) ? row.getMessage() + "；" : "") + row.getRecoveryMessage());
             }
-            if (row.getFinishedAt() != null) view.setFinishedAt(Instant.ofEpochMilli(row.getFinishedAt()).toString());
+            if (row.getFinishedAt() != null) {
+                view.setFinishedAt(Instant.ofEpochMilli(row.getFinishedAt()).toString());
+            }
             if (row.getEvidenceJson() != null) {
                 var r = JSON.readValue(row.getEvidenceJson(), Result.class);
                 view.setDeviceUuid(r.getGpuUuid());
                 view.setActualProduct(r.getProduct());
                 view.setImage(r.getImageDigest());
                 view.setJobName(r.getJobName());
-                if (has(r.getFinishedAt())) view.setFinishedAt(r.getFinishedAt());
+                if (has(r.getFinishedAt())) {
+                    view.setFinishedAt(r.getFinishedAt());
+                }
                 view.setComputation(r.getComputation());
-                if (has(r.getDriverVersion())) view.setDriverVersion(r.getDriverVersion());
+                if (has(r.getDriverVersion())) {
+                    view.setDriverVersion(r.getDriverVersion());
+                }
             }
         }
         if (row == null || pending(row)) {

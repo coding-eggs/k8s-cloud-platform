@@ -67,8 +67,9 @@ class BusinessPodPolicyTest {
     }
 
     @Test void rejectsBothAccountFieldsAndExplicitToken() {
-        for (String field : List.of("serviceAccount", "serviceAccountName"))
+        for (String field : List.of("serviceAccount", "serviceAccountName")) {
             assertThatThrownBy(() -> submit(field + ": privileged")).isInstanceOf(CloudPlatformException.class);
+        }
         assertThatThrownBy(() -> submit("volumes: [{name: v, projected: {sources: [{serviceAccountToken: {path: tok}}]}}]"))
                 .hasMessageContaining("投射");
     }
@@ -95,9 +96,10 @@ class BusinessPodPolicyTest {
         when(issuers.signingKeys(client, "ns")).thenReturn(Set.of("sign", "sign2"));
         secret("sign", "kubernetes.io/tls");
         secret("sign2", "Opaque");
-        for (String name : List.of("sign", "sign2"))
+        for (String name : List.of("sign", "sign2")) {
             assertThatThrownBy(() -> submit("volumes: [{name: v, secret: {secretName: " + name + "}}]"))
                     .isInstanceOf(CloudPlatformException.class);
+        }
     }
 
     @Test void replaySecuresEveryTemplateWithoutLosingOtherFields() {

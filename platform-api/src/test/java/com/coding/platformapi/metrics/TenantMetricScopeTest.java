@@ -45,7 +45,9 @@ class TenantMetricScopeTest {
 
     @Test void separatesTopologyFromServiceTraffic() {
         for (MetricQuery query : MetricQuery.values()) {
-            if (!query.name().startsWith("MESH_TOPOLOGY_")) continue;
+            if (!query.name().startsWith("MESH_TOPOLOGY_")) {
+                continue;
+            }
             assertThat(TenantMetricScope.restrict(query.sql(), "a/movie/new"))
                     .contains("platform_source_scope", "platform_scope", "platform_edge:");
         }

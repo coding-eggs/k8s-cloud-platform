@@ -58,7 +58,9 @@ public final class AppServiceFeatures {
     /** 共享旗标的功能分别比较，避免旧功能掩盖新开启的功能。 */
     public static Set<String> newlyEnabled(Map<String, Object> before, Map<String, Object> after) {
         Set<String> out = new LinkedHashSet<>(required(after));
-        if (before == null || after == null) return out;
+        if (before == null || after == null) {
+            return out;
+        }
         out.removeAll(required(before));
         addOtel(out, otelUsage(before), otelUsage(after));
         String wp = waypointName(after);
@@ -74,15 +76,21 @@ public final class AppServiceFeatures {
     }
 
     private static OtelInjection.Usage otelUsage(Map<String, Object> desired) {
-        if (!(desired.get("otel") instanceof Map<?, ?> otel)) return OtelInjection.Usage.OFF;
+        if (!(desired.get("otel") instanceof Map<?, ?> otel)) {
+            return OtelInjection.Usage.OFF;
+        }
         boolean logs = Boolean.TRUE.equals(otel.get("logs"));
         boolean file = logs && OtelInjection.LOG_MODE_FILE.equals(otel.get("logMode"));
         return new OtelInjection.Usage(Boolean.TRUE.equals(otel.get("tracing")), logs && !file, file);
     }
 
     private static void addOtel(Set<String> out, OtelInjection.Usage before, OtelInjection.Usage after) {
-        if (after.startsCollection(before)) out.add(OTEL_COLLECTION);
-        if (after.startsLogs(before)) out.add(OTEL_LOGS);
+        if (after.startsCollection(before)) {
+            out.add(OTEL_COLLECTION);
+        }
+        if (after.startsLogs(before)) {
+            out.add(OTEL_LOGS);
+        }
     }
 
     /** 具体的 waypoint 名；跟随 / none 返回 null */

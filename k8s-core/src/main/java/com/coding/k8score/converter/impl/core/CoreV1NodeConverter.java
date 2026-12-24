@@ -69,7 +69,9 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
         if (st != null) {
             var info = st.getNodeInfo();
             if (info != null) {
-                if (d.getOs() == null) d.setOs(info.getOperatingSystem());
+                if (d.getOs() == null) {
+                    d.setOs(info.getOperatingSystem());
+                }
                 d.setKubeletVersion(info.getKubeletVersion());
                 d.setArch(info.getArchitecture());
                 d.setKernelVersion(info.getKernelVersion());
@@ -90,7 +92,9 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             var extended = new java.util.TreeSet<>(cap.keySet());
             extended.addAll(alloc.keySet());
             extended.removeIf(key -> !key.contains("/"));
-            if (!extended.isEmpty()) d.setExtendedResourceKeys(extended);
+            if (!extended.isEmpty()) {
+                d.setExtendedResourceKeys(extended);
+            }
             d.setCpuCapacity(QuantityUtil.toBase(cap.get("cpu")));
             d.setMemoryCapacity(QuantityUtil.toBase(cap.get("memory")));
             d.setCpuAllocatable(QuantityUtil.toBase(alloc.get("cpu")));

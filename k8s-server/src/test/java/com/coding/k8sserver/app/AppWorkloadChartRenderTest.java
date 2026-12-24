@@ -166,7 +166,9 @@ class AppWorkloadChartRenderTest {
             if (strategy.equals("ReleaseFirst")) {
                 assertThat(at(controller,"spec","strategy","rollingUpdate"))
                         .containsEntry("maxSurge",0).containsEntry("maxUnavailable",1);
-            } else assertThat(at(controller,"spec")).doesNotContainKey("strategy");
+            } else {
+                assertThat(at(controller,"spec")).doesNotContainKey("strategy");
+            }
         }
     }
 

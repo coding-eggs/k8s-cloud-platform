@@ -154,7 +154,9 @@ public class PromRulesClient {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 规则组缺少规则");
             }
             for (JsonNode rule : rules) {
-                if ("recording".equals(rule.path("type").asString(""))) continue;
+                if ("recording".equals(rule.path("type").asString(""))) {
+                    continue;
+                }
                 JsonNode name = rule.path("name");
                 // 无法确定这条规则是否与其他规则同名，不能仅跳过这一条。
                 if (!name.isString() || name.asString().isBlank()) {
@@ -166,7 +168,9 @@ public class PromRulesClient {
         Map<String, AlertRuleSnapshot> snapshots = new HashMap<>();
         byName.forEach((name, rules) -> {
             AlertRuleSnapshot snapshot = snapshotForName(name, rules, now);
-            if (snapshot != null) snapshots.put(name, snapshot);
+            if (snapshot != null) {
+                snapshots.put(name, snapshot);
+            }
         });
         return Map.copyOf(snapshots);
     }
@@ -177,7 +181,9 @@ public class PromRulesClient {
         for (JsonNode rule : rules) {
             if (!"alerting".equals(rule.path("type").asString(""))
                     || !"ok".equals(rule.path("health").asString(""))
-                    || (rule.has("lastError") && !"".equals(rule.path("lastError").asString(null)))) return null;
+                    || (rule.has("lastError") && !"".equals(rule.path("lastError").asString(null)))) {
+                return null;
+            }
             Instant evaluated;
             try {
                 evaluated = Instant.parse(rule.path("lastEvaluation").asString(""));
@@ -185,30 +191,46 @@ public class PromRulesClient {
                 return null;
             }
             if (evaluated.isBefore(now.minus(MAX_EVALUATION_AGE)) || evaluated.isAfter(now.plus(CLOCK_SKEW))
-                    || !collectInstances(name, rule, instances)) return null;
-            if (oldest == null || evaluated.isBefore(oldest)) oldest = evaluated;
+                    || !collectInstances(name, rule, instances)) {
+                return null;
+            }
+            if (oldest == null || evaluated.isBefore(oldest)) {
+                oldest = evaluated;
+            }
         }
         return new AlertRuleSnapshot(oldest, List.copyOf(instances));
     }
 
     private static boolean collectInstances(String name, JsonNode rule, Set<Map<String, String>> instances) {
         JsonNode alerts = rule.path("alerts");
-        if (!alerts.isArray()) return false;
+        if (!alerts.isArray()) {
+            return false;
+        }
         // 同一规则可以同时有 pending 和 firing 实例，规则状态取其中最高级。
         String state = "inactive";
         for (JsonNode alert : alerts) {
             String instanceState = alert.path("state").asString("");
-            if (!"pending".equals(instanceState) && !"firing".equals(instanceState)) return false;
-            if (!"firing".equals(state)) state = instanceState;
+            if (!"pending".equals(instanceState) && !"firing".equals(instanceState)) {
+                return false;
+            }
+            if (!"firing".equals(state)) {
+                state = instanceState;
+            }
             JsonNode labels = alert.path("labels");
-            if (!labels.isObject()) return false;
+            if (!labels.isObject()) {
+                return false;
+            }
             Map<String, String> identity = new HashMap<>();
             for (var label : labels.properties()) {
-                if (label.getKey().isBlank() || !label.getValue().isString()) return false;
+                if (label.getKey().isBlank() || !label.getValue().isString()) {
+                    return false;
+                }
                 identity.put(label.getKey(), label.getValue().asString());
             }
             identity.putIfAbsent("alertname", name);
-            if (!name.equals(identity.get("alertname"))) return false;
+            if (!name.equals(identity.get("alertname"))) {
+                return false;
+            }
             instances.add(Map.copyOf(identity));
         }
         return state.equals(rule.path("state").asString(""));

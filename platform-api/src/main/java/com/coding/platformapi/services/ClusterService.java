@@ -96,8 +96,10 @@ public class ClusterService {
         cluster.setKubeconfig(AESUtils.encrypt(req.getKubeconfig(), AES_KEY));
         cluster.setDescription(req.getDescription());
         cluster.setVersion(req.getVersion());
-        if (StringUtils.hasText(detected)) cluster.setProbedVersionsJson(jsonMapper.writeValueAsString(
-                Map.of("version", new Observation(detected, now.getTime()))));
+        if (StringUtils.hasText(detected)) {
+            cluster.setProbedVersionsJson(jsonMapper.writeValueAsString(
+                    Map.of("version", new Observation(detected, now.getTime()))));
+        }
         cluster.setIstioVersion(req.getIstioVersion());
         cluster.setCalicoVersion(req.getCalicoVersion());
         cluster.setContainerRuntime(req.getContainerRuntime());
@@ -176,7 +178,9 @@ public class ClusterService {
         K8sCluster upd = new K8sCluster();
         upd.setClusterId(req.getClusterId());
 
-        if (StringUtils.hasText(req.getClusterRole())) upd.setClusterRole(normalizeRole(req.getClusterRole()));
+        if (StringUtils.hasText(req.getClusterRole())) {
+            upd.setClusterRole(normalizeRole(req.getClusterRole()));
+        }
 
         // kubeconfig：留空 = 保留原值；填写 = 重新探测 + 重新加密
         boolean kubeconfigChanged = false;
@@ -541,13 +545,16 @@ public class ClusterService {
             String role = normalizeRole(current.getClusterRole());
             boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
             boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
-            if (disable && "MANAGEMENT".equals(role))
+            if (disable && "MANAGEMENT".equals(role)) {
                 throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"管理集群不可停用");
+            }
             if (changeRole && "MANAGEMENT".equals(patch.getClusterRole())) {
-                if (!Integer.valueOf(1).equals(current.getEnabled()))
+                if (!Integer.valueOf(1).equals(current.getEnabled())) {
                     throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"请先启用业务集群，再设为管理集群");
-                if (clusterMapper.countByRole("MANAGEMENT") > 0)
+                }
+                if (clusterMapper.countByRole("MANAGEMENT") > 0) {
                     throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"已经存在管理集群，全局只允许一个 MANAGEMENT");
+                }
             }
             clusterMapper.updateByPrimaryKeySelective(patch);
         });
@@ -617,33 +624,50 @@ public class ClusterService {
     }
 
     List<String> saveProbedVersions(String id, long revision, long sampledAt, List<ComponentStatusDTO> components) {
-        if (revision < 0) return List.of();
+        if (revision < 0) {
+            return List.of();
+        }
         Map<String, Observation> patch = new java.util.LinkedHashMap<>();
         try {
             var env = adminClient.environment(id);
             if (env != null) {
-                if (StringUtils.hasText(env.serverVersion())) patch.put("version", new Observation(env.serverVersion(), sampledAt));
-                if (StringUtils.hasText(env.containerRuntime())) patch.put("containerRuntime", new Observation(env.containerRuntime(), sampledAt));
+                if (StringUtils.hasText(env.serverVersion())) {
+                    patch.put("version", new Observation(env.serverVersion(), sampledAt));
+                }
+                if (StringUtils.hasText(env.containerRuntime())) {
+                    patch.put("containerRuntime", new Observation(env.containerRuntime(), sampledAt));
+                }
             }
         } catch (RuntimeException unavailable) {
             log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, unavailable);
         }
         for (var row : components) {
-            if (!"istio".equals(row.getCode()) && !"calico".equals(row.getCode())) continue;
+            if (!"istio".equals(row.getCode()) && !"calico".equals(row.getCode())) {
+                continue;
+            }
             String key = row.getCode() + "Version";
-            if (ClusterComponentService.NOT_INSTALLED.equals(row.getState()))
+            if (ClusterComponentService.NOT_INSTALLED.equals(row.getState())) {
                 patch.put(key, new Observation(null, sampledAt));
+            }
             else if ((ClusterComponentService.HEALTHY.equals(row.getState()) || ClusterComponentService.UNHEALTHY.equals(row.getState()))
-                    && StringUtils.hasText(row.getVersion())) patch.put(key, new Observation(row.getVersion(), sampledAt));
+                    && StringUtils.hasText(row.getVersion())) {
+                patch.put(key, new Observation(row.getVersion(), sampledAt));
+            }
         }
-        if (patch.isEmpty()) return List.of();
+        if (patch.isEmpty()) {
+            return List.of();
+        }
         // 所有网络请求结束后再锁行。并发重探时逐项保留较新的结果。
         return tx.execute(ignored -> {
             var current = clusterMapper.lockProbedVersions(id);
-            if (current == null || current.getConnectionRevision() != revision) return List.of();
+            if (current == null || current.getConnectionRevision() != revision) {
+                return List.of();
+            }
             var merged = new HashMap<>(observations(current));
             patch.keySet().removeIf(key -> merged.get(key) != null && merged.get(key).sampledAt() > sampledAt);
-            if (patch.isEmpty()) return List.of();
+            if (patch.isEmpty()) {
+                return List.of();
+            }
             merged.putAll(patch);
             return clusterMapper.saveProbedVersions(id, revision, jsonMapper.writeValueAsString(merged)) == 1
                     ? List.copyOf(patch.keySet()) : List.of();

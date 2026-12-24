@@ -9,16 +9,52 @@ import java.util.List;
 
 @Repository
 public interface PlatformTenantMapper {
+    /**
+     * 锁定已启用且未删除的租户。
+     *
+     * @param id 记录 ID
+     * @return 被锁定的租户 ID
+     */
     String lockEnabled(String id);
 
+    /**
+     * 锁定未删除的租户。
+     *
+     * @param id 记录 ID
+     * @return 被锁定的租户 ID
+     */
     String lockExisting(String id);
 
+    /**
+     * 按主键删除租户。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteByPrimaryKey(String id);
 
+    /**
+     * 写入一条租户。
+     *
+     * @param record 租户记录
+     * @return 受影响的行数
+     */
     int insert(PlatformTenant record);
 
+    /**
+     * 仅写入租户中非空的字段。
+     *
+     * @param record 租户记录
+     * @return 受影响的行数
+     */
     int insertSelective(PlatformTenant record);
 
+    /**
+     * 按主键查询租户。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformTenant selectByPrimaryKey(String id);
 
     /**
@@ -26,8 +62,20 @@ public interface PlatformTenantMapper {
      */
     PlatformTenant selectByServiceAccount(@Param("serviceAccount") String serviceAccount);
 
+    /**
+     * 按主键更新租户中非空的字段。
+     *
+     * @param record 租户记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKeySelective(PlatformTenant record);
 
+    /**
+     * 按主键更新租户的映射字段。
+     *
+     * @param record 租户记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKey(PlatformTenant record);
 
     /**
@@ -40,6 +88,13 @@ public interface PlatformTenantMapper {
      */
     List<String> listClusterIdsByTenant(@Param("tenantId") String tenantId);
 
+    /**
+     * 按用户名和租户 ID 查询用户的租户信息。
+     *
+     * @param username 用户名
+     * @param tenantId 租户 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     UserTenantInfo selectTenantByUser(@Param("username") String username, @Param("tenantId") String tenantId);
 
     /**
@@ -47,6 +102,11 @@ public interface PlatformTenantMapper {
      */
     List<PlatformTenant> listTenantsByUser(@Param("userId") String userId);
 
+    /**
+     * 查询租户列表。
+     *
+     * @return 符合条件的记录列表
+     */
     List<PlatformTenant> listAll();
 
     /**

@@ -35,7 +35,9 @@ class MiddlewareAccountCrdTest {
         var chart = Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart");
         var name = context.getPlural() + "." + context.getGroup();
         for (var doc : Files.readString(chart.resolve(file)).split("(?m)^---\\s*$")) {
-            if (!doc.contains("name: " + name)) continue;
+            if (!doc.contains("name: " + name)) {
+                continue;
+            }
             var crd = YAMLMapper.builder().build().readTree(doc);
             assertThat(crd.at("/metadata/name").asString()).isEqualTo(name);
             for (var version : crd.at("/spec/versions")) {

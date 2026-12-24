@@ -22,20 +22,26 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
 
     public void validate() {
         if (nodes == null || nodes.isEmpty() || nodes.size() > 100 || new HashSet<>(nodes).size() != nodes.size()
-                || nodes.stream().anyMatch(n -> n == null || n.length() > 253 || !n.matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?")))
+                || nodes.stream().anyMatch(n -> n == null || n.length() > 253 || !n.matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?"))) {
             reject("请选择 1 到 100 个不同的 Longhorn 节点");
-        if (replicas < 1 || replicas > 3 || replicas > nodes.size())
+        }
+        if (replicas < 1 || replicas > 3 || replicas > nodes.size()) {
             reject("副本数须为 1 到 3，且不能超过所选节点数");
+        }
         if (diskPath == null || diskPath.length() > 200
-                || !diskPath.matches("/(mnt|data|srv)(/[a-zA-Z0-9][a-zA-Z0-9._-]*)+"))
+                || !diskPath.matches("/(mnt|data|srv)(/[a-zA-Z0-9][a-zA-Z0-9._-]*)+")) {
             reject("请填写 /mnt、/data 或 /srv 下的独立磁盘挂载点，例如 /mnt/longhorn");
-        if (reservedPercentage < 0 || reservedPercentage > 90) reject("磁盘预留比例须为 0% 到 90%");
+        }
+        if (reservedPercentage < 0 || reservedPercentage > 90) {
+            reject("磁盘预留比例须为 0% 到 90%");
+        }
     }
 
     public void requireCompatible(LonghornPlan previous) {
         if (previous != null && (!nodes.containsAll(previous.nodes()) || !diskPath.equals(previous.diskPath())
-                || replicas != previous.replicas() || reservedPercentage != previous.reservedPercentage()))
+                || replicas != previous.replicas() || reservedPercentage != previous.reservedPercentage())) {
             reject("升级只能增加节点。已有磁盘、预留比例和存储类副本数不能原地变更");
+        }
     }
 
     public static void reject(String reason) {

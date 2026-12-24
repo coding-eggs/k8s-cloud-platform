@@ -87,7 +87,9 @@ public class HelmRunner {
                 "--values", valuesFile.toString(),
                 "--dry-run=server"));
         args.addAll(SERVER_APPLY);
-        if (gpuRelease(release, namespace)) args.add("--disable-openapi-validation");
+        if (gpuRelease(release, namespace)) {
+            args.add("--disable-openapi-validation");
+        }
         return exec(kubeconfig, args);
     }
 
@@ -227,7 +229,9 @@ public class HelmRunner {
         // Error: another operation (install/upgrade/rollback) is in progress
         ReleaseHistory history = history(kubeconfig, release, namespace);
         String recovered = recoverPendingRelease(kubeconfig, release, namespace, history);
-        if (wait != null && recovered != null) history = history(kubeconfig, release, namespace);
+        if (wait != null && recovered != null) {
+            history = history(kubeconfig, release, namespace);
+        }
         boolean deployed = recovered != null || history.hasSuccessfulRevision();
         List<String> args = new ArrayList<>(List.of(
                 "upgrade", "--install", release, chartPath.toString(),
@@ -239,10 +243,13 @@ public class HelmRunner {
                 "--timeout", wait != null ? "5m" : "10m"));
         args.addAll(SERVER_APPLY);
         String marker = wait == null ? null : "platform-check-" + java.util.UUID.randomUUID();
-        if (marker != null) args.addAll(List.of("--description", marker));
+        if (marker != null) {
+            args.addAll(List.of("--description", marker));
+        }
         // The GPU Operator pre-upgrade hook updates CRDs before the new GPUCluster is applied.
-        if ("gpu-operator".equals(options.labels().get("platform.coding/component")) && gpuRelease(release, namespace))
+        if ("gpu-operator".equals(options.labels().get("platform.coding/component")) && gpuRelease(release, namespace)) {
             args.add("--disable-openapi-validation");
+        }
         if (options.skipCrds()) {
             args.add("--skip-crds");
         }
@@ -256,7 +263,9 @@ public class HelmRunner {
             args.add(String.join(",", kv));
         }
         HelmResult result = exec(kubeconfig, args, true, wait == null && deployed ? upgradeTimeout : timeout);
-        if (wait != null) return verifyComponent(kubeconfig, release, namespace, history, wait, result, marker);
+        if (wait != null) {
+            return verifyComponent(kubeconfig, release, namespace, history, wait, result, marker);
+        }
         return recovered == null || result == null
                 ? result
                 : new HelmResult(result.ok(), result.exitCode(),
@@ -269,7 +278,9 @@ public class HelmRunner {
         HelmResult result = upgrade.ok()
                 ? awaitComponent(kubeconfig, release, namespace, revision, wait, Duration.ofMinutes(10))
                 : upgrade;
-        if (result.ok() || !before.hasSuccessfulRevision()) return result;
+        if (result.ok() || !before.hasSuccessfulRevision()) {
+            return result;
+        }
 
         // 预检失败没有创建新版本，或期间另有操作时，不能回滚别人的版本。
         ReleaseHistory current = history(kubeconfig, release, namespace);
@@ -296,7 +307,9 @@ public class HelmRunner {
                                       ComponentWait wait, Duration limit) {
         var manifest = exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace,
                 "--revision", String.valueOf(revision)), false);
-        if (!manifest.ok()) return new HelmResult(false, -1, "无法读取 " + release + " 的发布清单");
+        if (!manifest.ok()) {
+            return new HelmResult(false, -1, "无法读取 " + release + " 的发布清单");
+        }
         try {
             return wait.await(manifest.output(), limit);
         } catch (RuntimeException e) {
@@ -325,7 +338,9 @@ public class HelmRunner {
             // 不存在的 release 也会返回非零退出码。再查名确认，不能把查询异常当成首次安装。
             HelmResult list = exec(kubeconfig, List.of("list", "--namespace", namespace,
                     "--filter", "^" + release + "$", "--short"));
-            if (list.ok() && list.output().isBlank()) return new ReleaseHistory("", 0, 0, 0, "");
+            if (list.ok() && list.output().isBlank()) {
+                return new ReleaseHistory("", 0, 0, 0, "");
+            }
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "无法查询 " + release + " 的部署历史：" + truncate(result.output()));
         }
@@ -338,7 +353,9 @@ public class HelmRunner {
             String json = result.output().lines().dropWhile(line -> !line.stripLeading().startsWith("["))
                     .collect(java.util.stream.Collectors.joining("\n"));
             items = JSON.readTree(json);
-            if (!items.isArray()) throw new IllegalArgumentException();
+            if (!items.isArray()) {
+                throw new IllegalArgumentException();
+            }
         } catch (RuntimeException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无法识别 " + release + " 的 Helm 历史记录");
         }
@@ -350,8 +367,12 @@ public class HelmRunner {
                 state = status;
                 description = item.path("description").asString("");
             }
-            if ("deployed".equals(status)) deployed = Math.max(deployed, revision);
-            if ("superseded".equals(status)) superseded = Math.max(superseded, revision);
+            if ("deployed".equals(status)) {
+                deployed = Math.max(deployed, revision);
+            }
+            if ("superseded".equals(status)) {
+                superseded = Math.max(superseded, revision);
+            }
         }
         return new ReleaseHistory(state, latest, deployed, superseded, description);
     }
@@ -359,10 +380,14 @@ public class HelmRunner {
     /** 被中止的安装会留下 pending 状态，下一次 upgrade 前先恢复。 */
     private String recoverPendingRelease(String kubeconfig, String release, String namespace, ReleaseHistory history) {
         String state = history.state();
-        if (!state.startsWith("pending-")) return null;
+        if (!state.startsWith("pending-")) {
+            return null;
+        }
         // 回滚失败时，失败的升级也可能被标成 superseded，优先使用实际部署版。
         long target = history.deployed() > 0 ? history.deployed() : history.superseded();
-        if (target == 0) target = history.latest(); // 首装被中止，补完这一版
+        if (target == 0) {
+            target = history.latest(); // 首装被中止，补完这一版
+        }
         List<String> args = new ArrayList<>(List.of("rollback", release, String.valueOf(target),
                 "--namespace", namespace));
         args.addAll(SERVER_APPLY);

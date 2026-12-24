@@ -116,7 +116,9 @@ public class NodeController implements AccessBoundaryAware {
         } catch (IllegalArgumentException e) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
         } catch (KubernetesClientException e) {
-            if (e.getCode() != 409 && e.getCode() != 404) throw e;
+            if (e.getCode() != 409 && e.getCode() != 404) {
+                throw e;
+            }
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
                     "DeviceClass 已更新或删除，请刷新目录后重新检查");
         }
@@ -210,8 +212,9 @@ public class NodeController implements AccessBoundaryAware {
         accessResolver.assertClusterAccess(clusterId);
         NamespacedOperations<PodDTO> podOps = operationsFactory.getAdminNamespacedOperation(ResourceType.POD, clusterId);
         if (namespace != null || podName != null) {
-            if (!StringUtils.hasText(namespace) || !StringUtils.hasText(podName))
+            if (!StringUtils.hasText(namespace) || !StringUtils.hasText(podName)) {
                 throw new IllegalArgumentException("请同时指定命名空间和 Pod 名称");
+            }
             var pod = podOps.get(namespace, podName);
             return new ResponseData<>(pod != null && name.equals(pod.getNodeName()) ? List.of(pod) : List.of());
         }

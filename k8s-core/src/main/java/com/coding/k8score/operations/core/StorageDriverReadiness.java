@@ -24,7 +24,9 @@ public final class StorageDriverReadiness {
     public void inspect(StorageClassDTO row) {
         String driver = row.getProvisioner();
         boolean nfs = "nfs.csi.k8s.io".equals(driver);
-        if (!nfs && !"driver.longhorn.io".equals(driver)) return;
+        if (!nfs && !"driver.longhorn.io".equals(driver)) {
+            return;
+        }
         String name = nfs ? "NFS CSI" : "Longhorn";
         if (!registered.contains(driver)) {
             row.setUnavailableReason("未探测到 " + name + " 驱动注册，请检查组件安装和运行状态");
@@ -34,7 +36,9 @@ public final class StorageDriverReadiness {
         var provisioner = controller(namespace, nfs ? "csi-nfs-controller" : "csi-provisioner", name + " 卷供应控制器");
         row.setUnavailableReason(provisioner.unavailableReason());
         row.setWarning(provisioner.warning());
-        if (provisioner.unavailableReason() != null) return;
+        if (provisioner.unavailableReason() != null) {
+            return;
+        }
 
         // NFS 的快照控制器随驱动安装。Longhorn 的快照插件独立部署，不要求安装 NFS。
         var snapshot = controller(namespace, nfs ? "snapshot-controller" : "csi-snapshotter", name + " 快照控制器");
@@ -48,12 +52,20 @@ public final class StorageDriverReadiness {
             var offline = new ControllerStatus(label + "未就绪，请检查集群组件", null);
             try {
                 var d = client.apps().deployments().inNamespace(namespace).withName(name).get();
-                if (d == null || (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) return offline;
-                if (d.getSpec() == null || d.getStatus() == null) return unknown;
+                if (d == null || (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) {
+                    return offline;
+                }
+                if (d.getSpec() == null || d.getStatus() == null) {
+                    return unknown;
+                }
                 Integer desired = d.getSpec().getReplicas();
                 Integer available = d.getStatus().getAvailableReplicas();
-                if (desired == null || available == null) return unknown;
-                if (!ReplicaAvailability.serving(available, desired)) return offline;
+                if (desired == null || available == null) {
+                    return unknown;
+                }
+                if (!ReplicaAvailability.serving(available, desired)) {
+                    return offline;
+                }
                 // 滚动更新期间只要还有可用副本就能提供服务；缩到 0 时不能依赖残留副本。
                 return new ControllerStatus(null, ReplicaAvailability.partialWarning(label, available, desired, false));
             } catch (RuntimeException e) {
@@ -64,17 +76,27 @@ public final class StorageDriverReadiness {
 
     /** 定时任务实际创建前再读集群，清理与轮询不经过这里。 */
     public static void requireSnapshotDriver(KubernetesClient client, String storageClassName, String snapshotDriver) {
-        if (storageClassName == null || storageClassName.isBlank()) throw new IllegalStateException("无法确认快照所用的存储类");
+        if (storageClassName == null || storageClassName.isBlank()) {
+            throw new IllegalStateException("无法确认快照所用的存储类");
+        }
         var sc = client.storage().v1().storageClasses().withName(storageClassName).get();
-        if (sc == null) throw new IllegalStateException("未找到存储类 " + storageClassName);
+        if (sc == null) {
+            throw new IllegalStateException("未找到存储类 " + storageClassName);
+        }
         if (snapshotDriver == null || snapshotDriver.isBlank() || !snapshotDriver.equals(sc.getProvisioner())) {
             throw new IllegalStateException("存储类 " + storageClassName + " 与快照驱动不匹配，请检查快照类配置");
         }
-        if (!"nfs.csi.k8s.io".equals(snapshotDriver) && !"driver.longhorn.io".equals(snapshotDriver)) return;
+        if (!"nfs.csi.k8s.io".equals(snapshotDriver) && !"driver.longhorn.io".equals(snapshotDriver)) {
+            return;
+        }
         var row = new StorageClassDTO();
         row.setProvisioner(sc.getProvisioner());
         new StorageDriverReadiness(client, CoreV1StorageClassOperations.csiDriverNames(client)).inspect(row);
-        if (row.getUnavailableReason() != null) throw new IllegalStateException(row.getUnavailableReason());
-        if (row.getSnapshotUnavailableReason() != null) throw new IllegalStateException(row.getSnapshotUnavailableReason());
+        if (row.getUnavailableReason() != null) {
+            throw new IllegalStateException(row.getUnavailableReason());
+        }
+        if (row.getSnapshotUnavailableReason() != null) {
+            throw new IllegalStateException(row.getSnapshotUnavailableReason());
+        }
     }
 }

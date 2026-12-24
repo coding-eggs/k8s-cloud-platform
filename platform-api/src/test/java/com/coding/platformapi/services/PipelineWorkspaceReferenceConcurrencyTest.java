@@ -14,8 +14,9 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -55,7 +56,9 @@ class PipelineWorkspaceReferenceConcurrencyTest {
         child.setNamespace("ns");
         child.setWorkspacePvc("ws");
 
-        try (var worker = Executors.newSingleThreadExecutor()) {
+        try (var worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("test-PipelineWorkspaceReferenceConcurrencyTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var deleting = new CountDownLatch(1);
             var parentDeletion = tx.execute(status -> {
                 writer.insertRetry("first", child);

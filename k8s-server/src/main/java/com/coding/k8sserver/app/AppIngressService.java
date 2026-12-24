@@ -146,16 +146,23 @@ public class AppIngressService {
     public List<com.coding.common.models.app.NodePortUseDTO> usedNodePorts(String clusterId) {
         List<com.coding.common.models.app.NodePortUseDTO> out = new java.util.ArrayList<>();
         for (Service svc : clients.getAdminClient(clusterId).services().inAnyNamespace().list().getItems()) {
-            if (svc.getSpec() == null) continue;
+            if (svc.getSpec() == null) {
+                continue;
+            }
             recordPort(out, svc, svc.getSpec().getHealthCheckNodePort());
-            if (svc.getSpec().getPorts() != null) for (ServicePort p : svc.getSpec().getPorts())
-                recordPort(out, svc, p.getNodePort());
+            if (svc.getSpec().getPorts() != null) {
+                for (ServicePort p : svc.getSpec().getPorts()) {
+                    recordPort(out, svc, p.getNodePort());
+                }
+            }
         }
         return out;
     }
 
     private static void recordPort(List<com.coding.common.models.app.NodePortUseDTO> out, Service svc, Integer port) {
-        if (port == null || port <= 0) return;
+        if (port == null || port <= 0) {
+            return;
+        }
         var row = new com.coding.common.models.app.NodePortUseDTO();
         row.setNamespace(svc.getMetadata().getNamespace());
         row.setName(svc.getMetadata().getName());

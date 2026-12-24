@@ -8,8 +8,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,7 +43,9 @@ class JwkBootstrapTest {
     @Test
     void concurrentStartsPublishOnePairAndRestartKeepsItsKeyMaterial() throws Exception {
         var start = new CyclicBarrier(2);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-JwkBootstrapTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var first = pool.submit(() -> { start.await(); startAuth(); return null; });
             var second = pool.submit(() -> { start.await(); startAuth(); return null; });
             first.get(30, TimeUnit.SECONDS);

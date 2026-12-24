@@ -26,9 +26,13 @@ public final class GpuDeviceClassOperations {
         var rules = GpuQuotaRules.from(nodes);
         var actual = DraInventory.readClasses(client);
         var ids = new TreeSet<>(rules.ids());
-        if (actual != null) actual.forEach((id, item) -> {
-            if (DraInventory.managed(item)) ids.add(id);
-        });
+        if (actual != null) {
+            actual.forEach((id, item) -> {
+                if (DraInventory.managed(item)) {
+                    ids.add(id);
+                }
+            });
+        }
         var quotas = ids.isEmpty() ? Map.<String, List<Quota>>of() : quotas(client, ids);
         var classes = new TreeMap<String, Summary>();
         for (String id : ids) {
@@ -52,21 +56,28 @@ public final class GpuDeviceClassOperations {
         if (!DraInventory.managed(actual) || !actual.getMetadata().getOwnerReferences().isEmpty()
                 || !(actual.get("spec", "selectors") instanceof List<?> selectors)
                 || selectors.size() != 1 || !(selectors.getFirst() instanceof Map<?, ?> selector)
-                || !(selector.get("cel") instanceof Map<?, ?> cel) || !(cel.get("expression") instanceof String expr)) return null;
+                || !(selector.get("cel") instanceof Map<?, ?> cel) || !(cel.get("expression") instanceof String expr)) {
+            return null;
+        }
         var product = PRODUCT.matcher(expr);
         var memory = MEMORY.matcher(expr);
-        if (!product.find() || !memory.find()) return null;
+        if (!product.find() || !memory.find()) {
+            return null;
+        }
         var spec = new NodeGpuDTO.Resource();
         spec.setProduct(product.group(1));
         spec.setNominalGb(Long.parseLong(memory.group(1)));
         spec.setDriver(DraInventory.NVIDIA);
-        if (!DraInventory.specId(spec.getProduct(), spec.getNominalGb()).equals(actual.getMetadata().getName())) return null;
+        if (!DraInventory.specId(spec.getProduct(), spec.getNominalGb()).equals(actual.getMetadata().getName())) {
+            return null;
+        }
         return DraInventory.matchesClass(actual, spec) ? spec : null;
     }
 
     static void validateId(String id) {
-        if (id == null || !id.matches("[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?"))
+        if (id == null || !id.matches("[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")) {
             throw new IllegalArgumentException("无效的 DeviceClass 名称");
+        }
     }
 
     /** 外部配额也可能限制同一规格，分开列出，不能把多份上限相加。 */
@@ -75,15 +86,23 @@ public final class GpuDeviceClassOperations {
         try {
             var list = client.resourceQuotas().inAnyNamespace().list();
             if (list == null || list.getItems() == null || list.getMetadata() != null
-                    && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) return null;
+                    && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
+                return null;
+            }
             for (var quota : list.getItems()) {
                 var meta = quota.getMetadata();
-                if (meta == null || meta.getDeletionTimestamp() != null || quota.getSpec() == null) continue;
+                if (meta == null || meta.getDeletionTimestamp() != null || quota.getSpec() == null) {
+                    continue;
+                }
                 for (var entry : quota.getSpec().getHard().entrySet()) {
                     String key = entry.getKey();
-                    if (!key.startsWith(REQUEST)) continue;
+                    if (!key.startsWith(REQUEST)) {
+                        continue;
+                    }
                     String id = key.substring(REQUEST.length());
-                    if (!ids.contains(id)) continue;
+                    if (!ids.contains(id)) {
+                        continue;
+                    }
                     var used = quota.getStatus() == null ? null : quota.getStatus().getUsed().get(key);
                     bySpec.computeIfAbsent(id, ignored -> new ArrayList<>()).add(new Quota(meta.getNamespace(),
                             meta.getName(), GpuNativeQuota.isDedicated(quota), cards(entry.getValue()), cards(used)));
@@ -97,7 +116,9 @@ public final class GpuDeviceClassOperations {
     }
 
     private static Long cards(Quantity amount) {
-        if (amount == null) return null;
+        if (amount == null) {
+            return null;
+        }
         try {
             return amount.getNumericalAmount().longValueExact();
         } catch (ArithmeticException e) {
@@ -109,10 +130,16 @@ public final class GpuDeviceClassOperations {
         validateId(id);
         var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
         boolean supplied = rules.ids().contains(id);
-        if (!supplied && !DraInventory.managed(actual)) throw new IllegalArgumentException("该规格已不存在或不属于平台，请刷新目录");
-        if (actual != null) actual.getMetadata().setManagedFields(null);
+        if (!supplied && !DraInventory.managed(actual)) {
+            throw new IllegalArgumentException("该规格已不存在或不属于平台，请刷新目录");
+        }
+        if (actual != null) {
+            actual.getMetadata().setManagedFields(null);
+        }
         var spec = supplied ? rules.requireSpec(id) : historicalSpec(actual);
-        if (spec == null) return new Detail(id, "CLASS_CONFLICT", null, Serialization.asYaml(actual), null);
+        if (spec == null) {
+            return new Detail(id, "CLASS_CONFLICT", null, Serialization.asYaml(actual), null);
+        }
         String state = !supplied ? (rules.supplyKnown() ? "NO_DEVICES" : "SUPPLY_UNKNOWN") : actual == null ? "CLASS_MISSING" :
                 DraInventory.matchesClass(actual, spec) ? "READY" : "CLASS_CONFLICT";
         return new Detail(id, state, DraInventory.expression(spec),

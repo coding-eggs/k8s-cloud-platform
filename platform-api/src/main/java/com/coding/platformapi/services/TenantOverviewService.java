@@ -53,7 +53,9 @@ public class TenantOverviewService {
             var batch = statService.rowsForAllocations(tenantId, e.getKey(), e.getValue());
             c.setNamespaceErrors(batch.errors());
             c.setAvailable(!batch.rows().isEmpty());
-            if (c.isAvailable()) c.setTotal(NamespaceStatMerge.total(batch.rows()));
+            if (c.isAvailable()) {
+                c.setTotal(NamespaceStatMerge.total(batch.rows()));
+            }
             addRows(rows, e.getKey(), batch);
             clusters.add(c);
         }
@@ -88,7 +90,9 @@ public class TenantOverviewService {
 
     private Map<String, List<PlatformTenantNamespace>> groupedAllocations(String tenantId) {
         var allocations = allocationMapper.listActiveByTenant(tenantId);
-        if (allocations == null || allocations.isEmpty()) return Map.of();
+        if (allocations == null || allocations.isEmpty()) {
+            return Map.of();
+        }
         return allocations.stream().collect(Collectors.groupingBy(PlatformTenantNamespace::getClusterId,
                 TreeMap::new, Collectors.toList()));
     }

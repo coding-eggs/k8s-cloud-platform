@@ -78,7 +78,9 @@ class AppMonitoringServiceTest {
         when(thanos.monitor(anyString(),anyLong(),anyLong(),eq(180),anyBoolean(),eq(AppMonitoringService.Labels.class)))
                 .thenAnswer(inv -> {
                     String query = inv.getArgument(0);
-                    if (query.contains("kube_pod_container_status_restarts_total")) throw new IllegalStateException("upstream unavailable");
+                    if (query.contains("kube_pod_container_status_restarts_total")) {
+                        throw new IllegalStateException("upstream unavailable");
+                    }
                     return query.contains("source_workload_namespace") ? List.of(row) : List.of();
                 });
         var view = service.monitor("a","t",6);

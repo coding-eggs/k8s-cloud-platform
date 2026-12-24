@@ -60,7 +60,9 @@ class ChartImageRenderGuardTest {
         assertThat(yaml).contains("--collector-image=" + expected);
         List<String> images = new ArrayList<>();
         for (String doc : yaml.split("(?m)^---[ \t]*$")) {
-            if (doc.isBlank()) continue;
+            if (doc.isBlank()) {
+                continue;
+            }
             JsonNode cr = YAML.readTree(doc);
             if ("OpenTelemetryCollector".equals(cr.path("kind").asString(""))) {
                 images.add(cr.at("/spec/image").asString());
@@ -79,9 +81,13 @@ class ChartImageRenderGuardTest {
                 "--show-only", "templates/deployment.yaml");
         Map<String, String> env = new LinkedHashMap<>();
         for (String doc : yaml.split("(?m)^---[ \t]*$")) {
-            if (doc.isBlank()) continue;
+            if (doc.isBlank()) {
+                continue;
+            }
             for (JsonNode container : YAML.readTree(doc).at("/spec/template/spec/containers")) {
-                if (!"tekton-operator-lifecycle".equals(container.path("name").asString())) continue;
+                if (!"tekton-operator-lifecycle".equals(container.path("name").asString())) {
+                    continue;
+                }
                 for (JsonNode entry : container.path("env")) {
                     String key = entry.path("name").asString();
                     assertThat(env.put(key, entry.path("value").asString(""))).as(key).isNull();
@@ -95,7 +101,9 @@ class ChartImageRenderGuardTest {
         assertThat(images.size()).isEqualTo(23);
         if (host.isEmpty()) {
             assertThat(env).doesNotContainKey("TEKTON_REGISTRY_OVERRIDE");
-            for (var image : images.properties()) assertThat(env).doesNotContainKey(image.getKey());
+            for (var image : images.properties()) {
+                assertThat(env).doesNotContainKey(image.getKey());
+            }
             return;
         }
         assertThat(env).containsEntry("TEKTON_REGISTRY_OVERRIDE", host)
@@ -123,8 +131,9 @@ class ChartImageRenderGuardTest {
         for (Path chartDir : charts) {
             String name = CHARTS.relativize(chartDir).toString().replace('\\', '/');
             Map<String, Object> overlay = ChartImageOverlay.of(chartDir, HOST, "");
-            if (name.startsWith("components/gpu-operator/"))
+            if (name.startsWith("components/gpu-operator/")) {
                 overlay = ChartImageOverlay.merge(overlay, draValues(true,true));
+            }
             String stdout = render(chartDir, overlay);
             var images = name.startsWith("components/gpu-operator/")
                     ? gpuRender(stdout).images().values()
@@ -199,8 +208,10 @@ class ChartImageRenderGuardTest {
                 .containsEntry("policy.dcgmExporter", prefix + "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0-distroless");
         assertThat(output).doesNotContain("kind: ClusterPolicy");
         assertThat(refs.containsKey("driver")).isEqualTo(driver);
-        if (driver) assertThat(refs).containsEntry("driver", prefix+"nvcr.io/nvidia/driver:595.91.07")
-                .containsEntry("driver.manager",manager);
+        if (driver) {
+            assertThat(refs).containsEntry("driver", prefix+"nvcr.io/nvidia/driver:595.91.07")
+                    .containsEntry("driver.manager",manager);
+        }
         for (String suffix : List.of("worker/worker", "master/master", "gc/gc", "prune/nfd-master")) {
             String name = "t-node-feature-discovery-" + suffix;
             if (nfd) {
@@ -247,7 +258,9 @@ class ChartImageRenderGuardTest {
         Map<String, JsonNode> crds = new LinkedHashMap<>();
         List<String> services = new ArrayList<>();
         for (String doc : output.split("(?m)^---[ \t]*$")) {
-            if (doc.isBlank()) continue;
+            if (doc.isBlank()) {
+                continue;
+            }
             var obj = YAML.readTree(doc);
             String name = obj.at("/metadata/name").asString("");
             switch (obj.path("kind").asString("")) {
@@ -263,8 +276,12 @@ class ChartImageRenderGuardTest {
         List<String> served = new ArrayList<>();
         List<String> stored = new ArrayList<>();
         for (var version : milvus.path("versions")) {
-            if (version.path("served").asBoolean()) served.add(version.path("name").asString());
-            if (version.path("storage").asBoolean()) stored.add(version.path("name").asString());
+            if (version.path("served").asBoolean()) {
+                served.add(version.path("name").asString());
+            }
+            if (version.path("storage").asBoolean()) {
+                stored.add(version.path("name").asString());
+            }
         }
         assertThat(stored).containsExactly("v1beta1");
         assertThat(served).containsExactlyInAnyOrderElementsOf(
@@ -289,15 +306,18 @@ class ChartImageRenderGuardTest {
         JsonNode policy = null;
         Map<String, String> refs = new LinkedHashMap<>();
         for (String doc : output.split("(?m)^---[ \t]*$")) {
-            if (doc.isBlank()) continue;
+            if (doc.isBlank()) {
+                continue;
+            }
             JsonNode resource = YAML.readTree(doc);
             if ("GPUCluster".equals(resource.path("kind").asString(""))) {
                 policy = resource.path("spec");
                 collectPolicyImages(policy, "policy", refs);
                 continue;
             }
-            if ("NVIDIADriver".equals(resource.path("kind").asString("")))
+            if ("NVIDIADriver".equals(resource.path("kind").asString(""))) {
                 collectPolicyImages(resource.path("spec"), "driver", refs);
+            }
             String name = resource.path("metadata").path("name").asString("");
             JsonNode pod = resource.path("spec").path("template").path("spec");
             for (String section : List.of("initContainers", "containers")) {
@@ -305,7 +325,9 @@ class ChartImageRenderGuardTest {
                     refs.put(name + "/" + container.path("name").asString(), container.path("image").asString());
                     for (JsonNode env : container.path("env")) {
                         String key = env.path("name").asString();
-                        if (key.endsWith("_IMAGE")) refs.put(key, env.path("value").asString());
+                        if (key.endsWith("_IMAGE")) {
+                            refs.put(key, env.path("value").asString());
+                        }
                     }
                 }
             }
@@ -329,13 +351,18 @@ class ChartImageRenderGuardTest {
     private static String render(Path chartDir, Map<String, Object> values, String... options) throws Exception {
         List<String> command = new ArrayList<>(List.of("helm", "template", "t",
                 chartDir.toAbsolutePath().toString(), "--namespace", "t-check"));
-        if (chartDir.toString().contains("gpu-operator"))
+        if (chartDir.toString().contains("gpu-operator")) {
             command.addAll(List.of("--api-versions","resource.k8s.io/v1/DeviceClass"));
-        if (!values.isEmpty()) command.addAll(List.of("-f", "-"));
+        }
+        if (!values.isEmpty()) {
+            command.addAll(List.of("-f", "-"));
+        }
         command.addAll(List.of(options));
         Process process = new ProcessBuilder(command).start();
         try (var stdin = process.getOutputStream()) {
-            if (!values.isEmpty()) stdin.write(YAML.writeValueAsString(values).getBytes(StandardCharsets.UTF_8));
+            if (!values.isEmpty()) {
+                stdin.write(YAML.writeValueAsString(values).getBytes(StandardCharsets.UTF_8));
+            }
         }
         String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);

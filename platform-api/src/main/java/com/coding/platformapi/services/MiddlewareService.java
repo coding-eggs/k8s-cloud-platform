@@ -165,7 +165,9 @@ public class MiddlewareService {
                     .toList());
             dto.setVersions(item.versions());
             stats.stream().filter(s -> item.code().equals(s.getCode())).findFirst().ifPresent(s -> {
-                if (includeResources && !dto.isChartBacked()) dto.setOperatorResources(s.getOperatorResources());
+                if (includeResources && !dto.isChartBacked()) {
+                    dto.setOperatorResources(s.getOperatorResources());
+                }
                 dto.setOperatorInstalled(s.isInstalled());
                 dto.setOperatorReady(s.isReady());
                 dto.setOperatorAvailable(s.isAvailable());
@@ -205,11 +207,15 @@ public class MiddlewareService {
                     .filter(Objects::nonNull)
                     .sorted().toList());
             for (var sc : provisioners) {
-                if (sc.getName() == null) continue;
+                if (sc.getName() == null) {
+                    continue;
+                }
                 if (isBlank(sc.getUnavailableReason())) {
                     if (!isBlank(sc.getWarning())) {
                         warnings.put(sc.getName(), sc.getWarning());
-                        if (Boolean.TRUE.equals(sc.getIsDefault())) warnings.put("", sc.getWarning());
+                        if (Boolean.TRUE.equals(sc.getIsDefault())) {
+                            warnings.put("", sc.getWarning());
+                        }
                     }
                     continue;
                 }
@@ -227,7 +233,9 @@ public class MiddlewareService {
         try {
             var objectStorage = components.flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE);
             out.setObjectStorageIssue(ComponentFeatureGuard.unavailableReason(objectStorage));
-            if (out.getObjectStorageIssue() == null) out.setObjectStorageWarning(objectStorage.warning());
+            if (out.getObjectStorageIssue() == null) {
+                out.setObjectStorageWarning(objectStorage.warning());
+            }
         } catch (RuntimeException e) {
             out.setObjectStorageIssue("无法读取对象存储状态，请重新探测");
         }
@@ -408,7 +416,9 @@ public class MiddlewareService {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请选择集群与命名空间");
         }
         // 版本只能从平台声明的清单里选（表单是下拉，接口也要挡，否则绕过前端就能写任意 tag）
-        if (tenantId == null) tenantId = ownership.owner(req.getClusterId(), req.getNamespace());
+        if (tenantId == null) {
+            tenantId = ownership.owner(req.getClusterId(), req.getNamespace());
+        }
         if (!item.versions().isEmpty()) {
             String version = isBlank(req.getVersion()) ? item.versions().get(0) : req.getVersion().trim();
             if (!catalog.supportsVersion(item, version)) {
@@ -428,7 +438,9 @@ public class MiddlewareService {
             requireOperatorReady(req.getClusterId(), req.getCode(), item.name());
         }
         // 必须在创建平台桶、实例台账和操作记录前完成可选功能校验。
-        if ("PLATFORM".equalsIgnoreCase(req.getImageSource())) imageRegistry.requirePlatform(req.getClusterId());
+        if ("PLATFORM".equalsIgnoreCase(req.getImageSource())) {
+            imageRegistry.requirePlatform(req.getClusterId());
+        }
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
             featureGuard.require(req.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "开启中间件业务指标采集");
         }
@@ -1014,10 +1026,18 @@ public class MiddlewareService {
                 if (dto.getReplicas() == null && spec.get("replicas") instanceof Number n) {
                     dto.setReplicas(n.intValue());
                 }
-                if (isBlank(dto.getCpuRequest())) dto.setCpuRequest(text(spec.get("cpuRequest")));
-                if (isBlank(dto.getCpuLimit())) dto.setCpuLimit(text(spec.get("cpuLimit")));
-                if (isBlank(dto.getMemoryRequest())) dto.setMemoryRequest(text(spec.get("memoryRequest")));
-                if (isBlank(dto.getMemoryLimit())) dto.setMemoryLimit(text(spec.get("memoryLimit")));
+                if (isBlank(dto.getCpuRequest())) {
+                    dto.setCpuRequest(text(spec.get("cpuRequest")));
+                }
+                if (isBlank(dto.getCpuLimit())) {
+                    dto.setCpuLimit(text(spec.get("cpuLimit")));
+                }
+                if (isBlank(dto.getMemoryRequest())) {
+                    dto.setMemoryRequest(text(spec.get("memoryRequest")));
+                }
+                if (isBlank(dto.getMemoryLimit())) {
+                    dto.setMemoryLimit(text(spec.get("memoryLimit")));
+                }
                 dto.setStorageSize(text(spec.get("storageSize")));
                 dto.setStorageClass(text(spec.get("storageClass")));
             }

@@ -84,7 +84,9 @@ public class HarborInstallLocator {
         public static final Gate MISSING = new Gate("找不到平台 Harbor 安装记录，请检查管理集群的组件状态", null);
 
         public Gate {
-            if (issue != null || (warning != null && warning.isBlank())) warning = null;
+            if (issue != null || (warning != null && warning.isBlank())) {
+                warning = null;
+            }
         }
     }
 
@@ -119,7 +121,9 @@ public class HarborInstallLocator {
 
     public void requireEndpoint(String endpoint) {
         String issue = endpointIssue(endpoint, true);
-        if (issue != null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        if (issue != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        }
     }
 
     /**

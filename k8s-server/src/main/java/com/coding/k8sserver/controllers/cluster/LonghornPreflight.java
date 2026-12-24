@@ -11,7 +11,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static com.coding.common.models.k8s.dto.LonghornPlan.*;
@@ -46,16 +47,23 @@ final class LonghornPreflight {
             """;
 
     static String blocked(Node n) {
-        if (n == null || n.getStatus() == null || n.getStatus().getNodeInfo() == null) return "节点不存在或尚未上报系统信息";
+        if (n == null || n.getStatus() == null || n.getStatus().getNodeInfo() == null) {
+            return "节点不存在或尚未上报系统信息";
+        }
         var info = n.getStatus().getNodeInfo();
-        if (!"linux".equals(info.getOperatingSystem()) || !List.of("amd64", "arm64").contains(info.getArchitecture()))
+        if (!"linux".equals(info.getOperatingSystem()) || !List.of("amd64", "arm64").contains(info.getArchitecture())) {
             return "仅支持 Linux amd64 / arm64 节点";
-        if (String.valueOf(info.getKernelVersion()).toLowerCase(Locale.ROOT).matches(".*(microsoft|wsl).*"))
+        }
+        if (String.valueOf(info.getKernelVersion()).toLowerCase(Locale.ROOT).matches(".*(microsoft|wsl).*")) {
             return "不使用 WSL 节点承载 Longhorn";
+        }
         if (n.getStatus().getConditions().stream().noneMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))
-                || Boolean.TRUE.equals(n.getSpec().getUnschedulable())) return "节点未就绪或已暂停调度";
-        if (n.getSpec().getTaints().stream().anyMatch(t -> !"PreferNoSchedule".equals(t.getEffect())))
+                || Boolean.TRUE.equals(n.getSpec().getUnschedulable())) {
+            return "节点未就绪或已暂停调度";
+        }
+        if (n.getSpec().getTaints().stream().anyMatch(t -> !"PreferNoSchedule".equals(t.getEffect()))) {
             return "节点有禁止调度或驱逐污点，请选择其他节点";
+        }
         return null;
     }
 
@@ -81,12 +89,17 @@ final class LonghornPreflight {
         plan.validate();
         String image = ImageReference.parse(PROBE_IMAGE).mirror(host, project);
         var results = new ArrayList<Result>();
-        try (var pool = Executors.newFixedThreadPool(Math.min(10, plan.nodes().size()))) {
+        int parallelism = Math.min(10, plan.nodes().size());
+        try (var pool = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(plan.nodes().size()), Thread.ofPlatform().name("longhorn-preflight-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var checks = plan.nodes().stream().map(name -> pool.submit(() -> {
                 try {
                     Node n = client.nodes().withName(name).get();
                     String reason = blocked(n);
-                    if (reason != null) return new Result(name, false, reason);
+                    if (reason != null) {
+                        return new Result(name, false, reason);
+                    }
                     boolean existing = LonghornLifecycle.owned(n);
                     return check(client, name, plan.diskPath(), pod(name, plan.diskPath(), image, existing));
                 } catch (Exception e) {
@@ -94,7 +107,9 @@ final class LonghornPreflight {
                     return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
                 }
             })).toList();
-            for (var check : checks) results.add(check.get());
+            for (var check : checks) {
+                results.add(check.get());
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Longhorn 预检被中断", e);
@@ -118,12 +133,19 @@ final class LonghornPreflight {
     static String mountFailure(List<Event> events, String uid, String path) {
         for (var event : events) {
             if (!"FailedMount".equals(event.getReason()) || event.getInvolvedObject() == null
-                    || !uid.equals(event.getInvolvedObject().getUid())) continue;
+                    || !uid.equals(event.getInvolvedObject().getUid())) {
+                continue;
+            }
             String msg = String.valueOf(event.getMessage());
-            if (!msg.contains("volume \"disk\"") && !msg.contains(path)) continue;
-            if (msg.contains("does not exist") || msg.contains("no such file or directory"))
+            if (!msg.contains("volume \"disk\"") && !msg.contains(path)) {
+                continue;
+            }
+            if (msg.contains("does not exist") || msg.contains("no such file or directory")) {
                 return "数据盘挂载点 " + path + " 不存在，请先挂载独立磁盘或修改挂载路径";
-            if (msg.contains("not a directory")) return "数据盘路径 " + path + " 不是目录，请检查挂载路径";
+            }
+            if (msg.contains("not a directory")) {
+                return "数据盘路径 " + path + " 不是目录，请检查挂载路径";
+            }
             return "无法挂载数据盘 " + path + "，请检查挂载状态和目录权限";
         }
         return null;
@@ -139,24 +161,31 @@ final class LonghornPreflight {
             int delay = 1;
             while (true) {
                 var current = resource.get();
-                if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid()))
+                if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid())) {
                     return new Result(name, false, "预检 Pod 已被移除，请重新检查");
+                }
                 var status = current.getStatus();
-                if (status != null && "Succeeded".equals(status.getPhase()))
+                if (status != null && "Succeeded".equals(status.getPhase())) {
                     return new Result(name, true, resource.getLog().strip());
+                }
                 if (status != null && status.getContainerStatuses().stream().anyMatch(c -> c.getState() != null
                         && c.getState().getWaiting() != null && List.of("ErrImagePull", "ImagePullBackOff", "InvalidImageName")
-                        .contains(String.valueOf(c.getState().getWaiting().getReason()))))
+                        .contains(String.valueOf(c.getState().getWaiting().getReason())))) {
                     return new Result(name, false, "无法拉取预检镜像 " + pod.getSpec().getContainers().getFirst().getImage()
                             + "，请检查镜像是否已同步及节点的仓库访问权限");
+                }
                 if (status == null || !"Running".equals(status.getPhase())) {
                     String reason = mountFailure(client, created, diskPath);
-                    if (reason != null) return new Result(name, false, reason);
+                    if (reason != null) {
+                        return new Result(name, false, reason);
+                    }
                 }
-                if (status != null && "Failed".equals(status.getPhase()) && !"DeadlineExceeded".equals(status.getReason()))
+                if (status != null && "Failed".equals(status.getPhase()) && !"DeadlineExceeded".equals(status.getReason())) {
                     return new Result(name, false, resource.getLog().strip());
-                if (System.nanoTime() >= deadline || (status != null && "DeadlineExceeded".equals(status.getReason())))
+                }
+                if (System.nanoTime() >= deadline || (status != null && "DeadlineExceeded".equals(status.getReason()))) {
                     return new Result(name, false, "预检超时，请检查数据盘挂载点和预检镜像拉取情况");
+                }
                 TimeUnit.SECONDS.sleep(delay);
                 delay = Math.min(5, delay * 2);
             }

@@ -20,34 +20,52 @@ final class CertificateRules {
     }
 
     static void namespace(String ns) {
-        if (ns == null || !LABEL.matcher(ns).matches()) throw invalid("请选择有效的命名空间");
+        if (ns == null || !LABEL.matcher(ns).matches()) {
+            throw invalid("请选择有效的命名空间");
+        }
     }
 
     static void name(String value) {
-        if (value == null || value.isBlank() || value.length() > 253) throw invalid("请填写有效的资源名称");
+        if (value == null || value.isBlank() || value.length() > 253) {
+            throw invalid("请填写有效的资源名称");
+        }
         for (String label : value.split("\\.", -1)) {
-            if (!LABEL.matcher(label).matches()) throw invalid("名称每段只支持小写字母、数字和中间的短横线，最长 63 个字符");
+            if (!LABEL.matcher(label).matches()) {
+                throw invalid("名称每段只支持小写字母、数字和中间的短横线，最长 63 个字符");
+            }
         }
     }
 
     static void issuer(String kind, String issuer) {
-        if (!"Issuer".equals(kind) && !"ClusterIssuer".equals(kind)) throw invalid("请选择签发者类型");
+        if (!"Issuer".equals(kind) && !"ClusterIssuer".equals(kind)) {
+            throw invalid("请选择签发者类型");
+        }
         name(issuer);
     }
 
     private static List<String> names(List<String> entries, boolean ip) {
-        if (entries == null) return List.of();
-        if (entries.size() > 100) throw invalid("DNS 和 IP 地址各最多 100 个");
+        if (entries == null) {
+            return List.of();
+        }
+        if (entries.size() > 100) {
+            throw invalid("DNS 和 IP 地址各最多 100 个");
+        }
         var result = new LinkedHashSet<String>();
         for (String entry : entries) {
-            if (entry == null || entry.isBlank()) throw invalid("DNS 或 IP 地址不能为空");
+            if (entry == null || entry.isBlank()) {
+                throw invalid("DNS 或 IP 地址不能为空");
+            }
             String v = entry.strip().toLowerCase(Locale.ROOT);
             if (ip) {
-                if (v.contains("%") || !InetAddresses.isInetAddress(v)) throw invalid("请填写有效的 IPv4 或 IPv6 地址");
+                if (v.contains("%") || !InetAddresses.isInetAddress(v)) {
+                    throw invalid("请填写有效的 IPv4 或 IPv6 地址");
+                }
                 v = InetAddresses.toAddrString(InetAddresses.forString(v));
             } else {
                 String host = v.startsWith("*.") ? v.substring(2) : v;
-                if (v.length() > 253 || host.matches("[0-9.]+")) throw invalid("请填写有效的 DNS 名称，IP 请单独填写");
+                if (v.length() > 253 || host.matches("[0-9.]+")) {
+                    throw invalid("请填写有效的 DNS 名称，IP 请单独填写");
+                }
                 name(host);
             }
             result.add(v);
@@ -59,8 +77,12 @@ final class CertificateRules {
         issuer(p.issuerKind(), p.issuerName());
         var dns = names(p.dnsPatterns(), false);
         var ips = names(p.ipAddresses(), true);
-        if (dns.isEmpty() && ips.isEmpty()) throw invalid("请至少授权一个 DNS 名称或 IP 地址");
-        if (p.maxDurationDays() < 2 || p.maxDurationDays() > 3650) throw invalid("最长有效期应为 2 至 3650 天");
+        if (dns.isEmpty() && ips.isEmpty()) {
+            throw invalid("请至少授权一个 DNS 名称或 IP 地址");
+        }
+        if (p.maxDurationDays() < 2 || p.maxDurationDays() > 3650) {
+            throw invalid("最长有效期应为 2 至 3650 天");
+        }
         return new Policy(p.clusterId(), p.namespace(), true, p.issuerKind(), p.issuerName(),
                 dns, ips, p.allowWildcard(), p.maxDurationDays());
     }
@@ -71,11 +93,14 @@ final class CertificateRules {
         issuer(in.issuerKind(), in.issuerName());
         var dns = names(in.dnsNames(), false);
         var ips = names(in.ipAddresses(), true);
-        if (dns.isEmpty() && ips.isEmpty()) throw invalid("至少填写一个 DNS 名称或 IP 地址");
+        if (dns.isEmpty() && ips.isEmpty()) {
+            throw invalid("至少填写一个 DNS 名称或 IP 地址");
+        }
         int days = in.durationDays() == null ? 90 : in.durationDays();
         int before = in.renewBeforeDays() == null ? 30 : in.renewBeforeDays();
-        if (days < 2 || days > 3650 || before < 1 || before >= days)
+        if (days < 2 || days > 3650 || before < 1 || before >= days) {
             throw invalid("有效期应为 2 至 3650 天，提前续期天数须大于零并小于有效期");
+        }
         return new Issue(in.clusterId(), in.namespace(), in.name(), in.secretName(), in.issuerKind(),
                 in.issuerName(), dns, ips, days, before, !Boolean.FALSE.equals(in.rotateKey()), in.resourceVersion());
     }
@@ -83,15 +108,24 @@ final class CertificateRules {
     static void authorize(Policy p, Issue request) {
         if (p == null || !p.enabled() || !p.clusterId().equals(request.clusterId()) ||
                 !p.namespace().equals(request.namespace()) || !p.issuerKind().equals(request.issuerKind()) ||
-                !p.issuerName().equals(request.issuerName())) throw invalid("该命名空间未授权此签发者");
-        if (request.durationDays() > p.maxDurationDays()) throw invalid("证书有效期超过签发策略上限");
-        if (!p.ipAddresses().containsAll(request.ipAddresses())) throw invalid("IP 地址不在授权范围内");
+                !p.issuerName().equals(request.issuerName())) {
+            throw invalid("该命名空间未授权此签发者");
+        }
+        if (request.durationDays() > p.maxDurationDays()) {
+            throw invalid("证书有效期超过签发策略上限");
+        }
+        if (!p.ipAddresses().containsAll(request.ipAddresses())) {
+            throw invalid("IP 地址不在授权范围内");
+        }
         for (String dns : request.dnsNames()) {
             boolean wildcard = dns.startsWith("*.");
-            if (wildcard && !p.allowWildcard()) throw invalid("签发策略不允许申请通配符证书");
+            if (wildcard && !p.allowWildcard()) {
+                throw invalid("签发策略不允许申请通配符证书");
+            }
             int dot = dns.indexOf('.');
-            if (!p.dnsPatterns().contains(dns) && (wildcard || dot < 1 || !p.dnsPatterns().contains("*" + dns.substring(dot))))
+            if (!p.dnsPatterns().contains(dns) && (wildcard || dot < 1 || !p.dnsPatterns().contains("*" + dns.substring(dot)))) {
                 throw invalid("DNS 名称不在授权范围内：" + dns);
+            }
         }
     }
 }

@@ -168,8 +168,9 @@ class NamespaceRequestServiceTest {
         expiredSpace();
         allocations.lock("allocation").setNamespaceUid(null);
         var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
-        for (boolean delete : List.of(true,false))
+        for (boolean delete : List.of(true,false)) {
             assertThatThrownBy(() -> service.reclaim(request,delete)).hasMessageContaining("缺少空间 UID");
+        }
         verify(allocations,never()).bindUid(anyString(),anyString(),org.mockito.ArgumentMatchers.anyLong());
         verify(allocations,never()).transition(anyString(),anyString(),any());
     }

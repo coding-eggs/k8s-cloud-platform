@@ -48,8 +48,9 @@ public class K8sProvisioningService {
                     || !dto.getRoleRef().getName().equals(role.getName()) || subjects == null || subjects.size() != 1
                     || !dto.getName().equals(subjects.getFirst().getName()) || !"ServiceAccount".equals(subjects.getFirst().getKind())
                     || !SystemConstant.SYSTEM_NAMESPACE.equals(subjects.getFirst().getNamespace())
-                    || (subjects.getFirst().getApiGroup() != null && !subjects.getFirst().getApiGroup().isEmpty()))
+                    || (subjects.getFirst().getApiGroup() != null && !subjects.getFirst().getApiGroup().isEmpty())) {
                 throw new IllegalStateException("同名 RoleBinding 与目标租户或角色不一致");
+            }
             return;
         }
         resourceClient.create(dto);

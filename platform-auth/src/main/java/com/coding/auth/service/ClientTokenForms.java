@@ -48,7 +48,9 @@ final class ClientTokenForms {
     }
 
     static void checkJwsAlg(String alg) {
-        if (isHmac(alg)) return;
+        if (isHmac(alg)) {
+            return;
+        }
         JWSAlgorithm a = JWSAlgorithm.parse(alg);
         if (!JWSAlgorithm.Family.RSA.contains(a) && !JWSAlgorithm.Family.EC.contains(a)) {
             throw invalid("不支持的签名算法 " + alg);
@@ -56,14 +58,22 @@ final class ClientTokenForms {
     }
 
     static void checkJwe(String keyAlg, String enc, String jwkUrl) {
-        if (keyAlg == null) throw invalid("JWE 必须选择密钥管理算法");
-        if (!ENC_BYTES.containsKey(enc)) throw invalid("不支持的内容加密算法 " + enc);
-        if (isSymmetricJwe(keyAlg)) return;
+        if (keyAlg == null) {
+            throw invalid("JWE 必须选择密钥管理算法");
+        }
+        if (!ENC_BYTES.containsKey(enc)) {
+            throw invalid("不支持的内容加密算法 " + enc);
+        }
+        if (isSymmetricJwe(keyAlg)) {
+            return;
+        }
         JWEAlgorithm a = JWEAlgorithm.parse(keyAlg);
         if (!JWEAlgorithm.Family.RSA.contains(a) && !JWEAlgorithm.Family.ECDH_ES.contains(a)) {
             throw invalid("不支持的密钥管理算法 " + keyAlg);
         }
-        if (jwkUrl == null || jwkUrl.isBlank()) throw invalid("JWE 非对称加密必须填写对方的公钥地址（JWK Set URL）");
+        if (jwkUrl == null || jwkUrl.isBlank()) {
+            throw invalid("JWE 非对称加密必须填写对方的公钥地址（JWK Set URL）");
+        }
     }
 
     static int jwsSecretBytes(String alg) {
@@ -93,7 +103,9 @@ final class ClientTokenForms {
 
     private static String random(String alphabet, int len) {
         StringBuilder sb = new StringBuilder(len);
-        for (int i = 0; i < len; i++) sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+        for (int i = 0; i < len; i++) {
+            sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+        }
         return sb.toString();
     }
 }

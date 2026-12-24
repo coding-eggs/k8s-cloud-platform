@@ -9,20 +9,68 @@ import java.util.List;
 
 @Repository
 public interface PlatformRoleMapper {
+    /**
+     * 按主键删除角色。
+     *
+     * @param id 记录 ID
+     * @return 受影响的行数
+     */
     int deleteByPrimaryKey(String id);
 
+    /**
+     * 写入一条角色。
+     *
+     * @param record 角色记录
+     * @return 受影响的行数
+     */
     int insert(PlatformRole record);
 
+    /**
+     * 仅写入角色中非空的字段。
+     *
+     * @param record 角色记录
+     * @return 受影响的行数
+     */
     int insertSelective(PlatformRole record);
 
+    /**
+     * 按主键查询角色。
+     *
+     * @param id 记录 ID
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformRole selectByPrimaryKey(String id);
 
+    /**
+     * 按主键更新角色中非空的字段。
+     *
+     * @param record 角色记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKeySelective(PlatformRole record);
 
+    /**
+     * 按主键更新角色的映射字段。
+     *
+     * @param record 角色记录
+     * @return 受影响的行数
+     */
     int updateByPrimaryKey(PlatformRole record);
 
+    /**
+     * 查询用户关联的租户角色，排除已删除的角色和租户。
+     *
+     * @param userId 用户 ID
+     * @return 符合条件的记录列表
+     */
     List<SecurityRole> selectTenantRole(String userId);
 
+    /**
+     * 按编码查询角色。
+     *
+     * @param code 编码
+     * @return 匹配的记录，未找到时为 {@code null}
+     */
     PlatformRole selectByCode(@Param("code") String code);
 
     /**

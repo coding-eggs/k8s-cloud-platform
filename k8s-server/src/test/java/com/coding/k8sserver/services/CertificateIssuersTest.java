@@ -315,10 +315,14 @@ class CertificateIssuersTest {
         var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         factory.init((KeyStore) null);
         for (var manager : factory.getTrustManagers()) {
-            if (!(manager instanceof X509TrustManager x509)) continue;
+            if (!(manager instanceof X509TrustManager x509)) {
+                continue;
+            }
             for (var cert : x509.getAcceptedIssuers()) {
                 var usage = cert.getKeyUsage();
-                if (cert.getBasicConstraints() < 0 || (usage != null && !usage[5])) continue;
+                if (cert.getBasicConstraints() < 0 || (usage != null && !usage[5])) {
+                    continue;
+                }
                 try {
                     cert.checkValidity();
                     return Base64.getEncoder().encodeToString(cert.getEncoded());

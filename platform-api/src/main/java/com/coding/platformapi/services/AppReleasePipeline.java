@@ -274,8 +274,9 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         req.setPreview(preview);
         if (!snapshot.retained().isEmpty()) {
             var online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
-            if (online == null || online.getManifest() == null || online.getManifest().isBlank())
+            if (online == null || online.getManifest() == null || online.getManifest().isBlank()) {
                 throw error("无法读取线上版本清单，请刷新后重新发布");
+            }
             req.setRetainedNodes(snapshot.retainedNodes());
             req.setPreviousManifest(online.getManifest());
         }
@@ -382,7 +383,9 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         for (var desired : snapshot.publishing().values()) {
             volumes.assertAllowed(desired);
             var canary = AppCanary.of(desired);
-            if (canary != null) volumes.assertAllowed(canary.desired());
+            if (canary != null) {
+                volumes.assertAllowed(canary.desired());
+            }
         }
         nodePorts.checkRelease(app, snapshot);
     }
@@ -482,7 +485,9 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         snapshot.publishing().values().forEach(d -> {
             refs.addAll(AppServiceDesired.references(d));
             var canary = AppCanary.of(d);
-            if (canary != null) refs.addAll(AppServiceDesired.references(canary.desired()));
+            if (canary != null) {
+                refs.addAll(AppServiceDesired.references(canary.desired()));
+            }
         });
         return snapshot.dependencies().stream().filter(d -> refs.contains(d.getDepKey())).toList();
     }

@@ -78,7 +78,9 @@ public class RbacTemplateService {
         var failures = new ArrayList<String>();
         for (PlatformRbacTemplate t : templates) {
             var failed = provisioning.syncTemplateToAllEnabledClusters(t);
-            if (!failed.isEmpty()) failures.add(t.getName() + "（" + String.join("、", failed) + "）");
+            if (!failed.isEmpty()) {
+                failures.add(t.getName() + "（" + String.join("、", failed) + "）");
+            }
         }
         if (!failures.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

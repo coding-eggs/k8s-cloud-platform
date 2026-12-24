@@ -52,7 +52,9 @@ final class WebhookMaintenance {
         }
         var hooks = AdmissionWebhookOperations.hooks(resource);
         for (int i = 0; i < hooks.size(); i++) {
-            if (hooks.get(i).name().equals(r.name())) return new Live(resource, hooks.get(i), i, hooks.size());
+            if (hooks.get(i).name().equals(r.name())) {
+                return new Live(resource, hooks.get(i), i, hooks.size());
+            }
         }
         throw error("Webhook 条目不存在，请刷新");
     }
@@ -85,8 +87,12 @@ final class WebhookMaintenance {
         var selected = (com.fasterxml.jackson.databind.node.ObjectNode) copy.path("webhooks").get(live.index());
         var config = selected.withObject("/clientConfig");
         config.remove("caBundle");
-        if (config.has("url")) config.put("url", WebhookBackends.origin(config.path("url").asText()));
-        if (config.has("service")) config.withObject("/service").remove("path");
+        if (config.has("url")) {
+            config.put("url", WebhookBackends.origin(config.path("url").asText()));
+        }
+        if (config.has("service")) {
+            config.withObject("/service").remove("path");
+        }
         for (var condition : selected.path("matchConditions")) {
             ((com.fasterxml.jackson.databind.node.ObjectNode) condition).put("expression", "******");
         }
@@ -112,7 +118,9 @@ final class WebhookMaintenance {
                 }
                 if (live.size() == 1) {
                     var result = client.resource(live.resource()).lockResourceVersion(r.resourceVersion()).delete();
-                    if (result.isEmpty()) throw error("配置已不存在，请刷新");
+                    if (result.isEmpty()) {
+                        throw error("配置已不存在，请刷新");
+                    }
                     return "CLEANUP " + summary(hook) + " -> delete configuration";
                 }
             }
@@ -177,7 +185,9 @@ final class WebhookMaintenance {
                         : operation("add", base + "/matchConditions/-", marker));
             }
             case RESUME -> {
-                if (!paused(hook)) throw error("未发现平台停用条件，请刷新");
+                if (!paused(hook)) {
+                    throw error("未发现平台停用条件，请刷新");
+                }
                 for (int i = 0; i < hook.conditions().size(); i++) {
                     if (PAUSE.equals(hook.conditions().get(i).getName())) {
                         patch.add(Map.of("op", "remove", "path", base + "/matchConditions/" + i));

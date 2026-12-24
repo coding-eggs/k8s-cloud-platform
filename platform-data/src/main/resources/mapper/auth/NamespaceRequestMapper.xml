@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.coding.data.mapper.auth.NamespaceRequestMapper">
+  <sql id="RequestAliasedColumns">
+    r.`id`, r.`tenant_id`, r.`applicant`, r.`kind`, r.`allocation_id`, r.`namespace`, r.`cluster_id`,
+    r.`purpose`, r.`expires_at`, r.`quota_key`, r.`baseline`, r.`target_value`, r.`approved_value`,
+    r.`reviewer`, r.`reason`, r.`status`, r.`created_at`, r.`quota_items_json`, r.`gpu_items_json`,
+    r.`gpu_namespace_uid`, r.`reviewed_at`, r.`execution_error`, r.`executor`, r.`source_request_id`,
+    r.`previous_expires_at`, r.`execution_attempt`
+  </sql>
+  <sql id="RequestColumns">
+    `id`, `tenant_id`, `applicant`, `kind`, `allocation_id`, `namespace`, `cluster_id`, `purpose`,
+    `expires_at`, `quota_key`, `baseline`, `target_value`, `approved_value`, `reviewer`, `reason`, `status`,
+    `created_at`, `quota_items_json`, `gpu_items_json`, `gpu_namespace_uid`, `reviewed_at`,
+    `execution_error`, `executor`, `source_request_id`, `previous_expires_at`, `execution_attempt`
+  </sql>
   <select id="recoveryQueue" resultType="com.coding.data.mapper.auth.NamespaceRequestMapper$RecoveryRow">
     SELECT a.id, a.tenant_id, t.name AS tenant_name, a.cluster_id, c.cluster_name,
            a.namespace, a.expires_at, a.lifecycle, a.lifecycle_error, a.lifecycle_attempt_at,
@@ -21,7 +34,10 @@
   </select>
 
   <select id="soon" parameterType="java.lang.String" resultType="com.coding.data.models.auth.PlatformTenantNamespace">
-    SELECT * FROM platform_tenant_namespace WHERE lifecycle='ACTIVE'
+    SELECT
+      `lifecycle_attempt_at`, `id`, `tenant_id`, `namespace`, `cluster_id`, `role_template_id`,
+      `create_time`, `expires_at`, `namespace_uid`, `lifecycle`, `lifecycle_error`
+    FROM platform_tenant_namespace WHERE lifecycle='ACTIVE'
     AND expires_at BETWEEN UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0 AND UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000.0+604800000
     <if test="tenant != null">AND tenant_id=#{tenant}</if>
     ORDER BY expires_at
@@ -58,7 +74,7 @@
   </insert>
 
   <select id="mine" resultType="com.coding.data.models.auth.NamespaceRequest">
-    SELECT r.*, c.cluster_name
+    SELECT <include refid="RequestAliasedColumns" />, c.cluster_name
     FROM platform_namespace_request r
     LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
     WHERE r.tenant_id=#{tenantId} AND applicant=#{actor}
@@ -66,7 +82,7 @@
   </select>
 
   <select id="list" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
-    SELECT r.*, c.cluster_name
+    SELECT <include refid="RequestAliasedColumns" />, c.cluster_name
     FROM platform_namespace_request r
     LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
     WHERE r.tenant_id=#{tenantId}
@@ -74,7 +90,7 @@
   </select>
 
   <select id="reviewQueue" parameterType="_boolean" resultType="com.coding.data.models.auth.NamespaceRequest">
-    SELECT r.*, t.name AS tenant_name, c.cluster_name FROM platform_namespace_request r
+    SELECT <include refid="RequestAliasedColumns" />, t.name AS tenant_name, c.cluster_name FROM platform_namespace_request r
     LEFT JOIN k8s_cluster c ON c.cluster_id=r.cluster_id
     LEFT JOIN platform_tenant t ON t.id = r.tenant_id
     <if test="pendingOnly">WHERE r.status IN ('PENDING','PROVISIONING','EXEC_FAILED')</if>
@@ -86,11 +102,11 @@
   </select>
 
   <select id="findForComparison" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
-    SELECT * FROM platform_namespace_request WHERE id=#{id}
+    SELECT <include refid="RequestColumns" /> FROM platform_namespace_request WHERE id=#{id}
   </select>
 
   <select id="lock" parameterType="java.lang.String" resultType="com.coding.data.models.auth.NamespaceRequest">
-    SELECT * FROM platform_namespace_request WHERE id=#{id} FOR UPDATE
+    SELECT <include refid="RequestColumns" /> FROM platform_namespace_request WHERE id=#{id} FOR UPDATE
   </select>
 
   <update id="reviewed" parameterType="com.coding.data.models.auth.NamespaceRequest">

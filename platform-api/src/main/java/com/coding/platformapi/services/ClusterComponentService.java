@@ -112,7 +112,9 @@ public class ClusterComponentService {
                 row.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
                 continue;
             }
-            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) continue;
+            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) {
+                continue;
+            }
             try {
                 GpuComponent.project(row, client.gpuPreflight(clusterId));
                 if (canServe(row)) {
@@ -131,7 +133,9 @@ public class ClusterComponentService {
     private void diagnoseWorkloads(String clusterId, List<ComponentStatusDTO> rows) {
         var probes = rows.stream().filter(row -> HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))
                 .flatMap(row -> ComponentWorkloads.forComponent(row).stream()).toList();
-        if (probes.isEmpty()) return;
+        if (probes.isEmpty()) {
+            return;
+        }
         List<ComponentHealth> results;
         try {
             results = client.diagnoseComponents(clusterId, probes.stream().map(ComponentWorkloads.Probe::target).toList());
@@ -159,7 +163,9 @@ public class ClusterComponentService {
         }
         for (var row : rows) {
             var workloads = byCode.get(row.getCode());
-            if (workloads == null) continue;
+            if (workloads == null) {
+                continue;
+            }
             row.setCoreServices(workloads.stream().filter(w -> !"daemonset".equals(w.kind())).toList());
             row.setNodeCoverage(workloads.stream().filter(w -> "daemonset".equals(w.kind())).toList());
             if (row.getHealthIssues() == null && UNHEALTHY.equals(row.getState())) {
@@ -172,7 +178,9 @@ public class ClusterComponentService {
     private CalicoHostEndpointStatusDTO readCalicoHostEndpoint(String clusterId) {
         try {
             var live = client.calicoHostEndpoint(clusterId);
-            if (live != null) return live;
+            if (live != null) {
+                return live;
+            }
         } catch (RuntimeException unavailable) {
             log.warn("无法读取 Calico HostEndpoint，集群 {}: {}", clusterId, unavailable.getMessage());
         }
@@ -193,7 +201,9 @@ public class ClusterComponentService {
         }
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
         for (String feature : catalog.featureCodes()) {
-            if ("gpu-operator-management".equals(feature)) continue; // administrator-only lifecycle
+            if ("gpu-operator-management".equals(feature)) {
+                continue; // administrator-only lifecycle
+            }
             if (ComponentFeatureGuard.REGISTRY.equals(feature) && !all.isEmpty()
                     && all.stream().noneMatch(row -> "harbor".equals(row.getCode()))
                     && "BUSINESS".equals(profileOf(clusterId))) {
@@ -203,7 +213,9 @@ public class ClusterComponentService {
             }
         }
         ComponentFlagDTO collection = out.get(ComponentFeatureGuard.OTEL_COLLECTION);
-        if (collection != null) out.put("otel-logs", collection.available() ? otelLogsFlag(clusterId, collection) : collection);
+        if (collection != null) {
+            out.put("otel-logs", collection.available() ? otelLogsFlag(clusterId, collection) : collection);
+        }
         return out;
     }
 
@@ -214,7 +226,9 @@ public class ClusterComponentService {
 
     private ComponentFlagDTO registrySourceFlag(String clusterId) {
         var gate = imageRegistry.getObject().platformGate(clusterId);
-        if (gate.issue() == null) return new ComponentFlagDTO(true, null, List.of(), gate.warning());
+        if (gate.issue() == null) {
+            return new ComponentFlagDTO(true, null, List.of(), gate.warning());
+        }
         return new ComponentFlagDTO(false, gate.issue(), List.of("平台镜像仓库"));
     }
 
@@ -229,9 +243,13 @@ public class ClusterComponentService {
                 missing.add(dep.name());
                 reasons.add(reason);
             } else {
-                if (row.getFeatureWarning() != null) warnings.add(row.getFeatureWarning());
+                if (row.getFeatureWarning() != null) {
+                    warnings.add(row.getFeatureWarning());
+                }
                 var scoped = row.getFeatureWarnings();
-                if (scoped != null && scoped.containsKey(feature)) warnings.add(scoped.get(feature));
+                if (scoped != null && scoped.containsKey(feature)) {
+                    warnings.add(scoped.get(feature));
+                }
             }
         }
         return new ComponentFlagDTO(missing.isEmpty(),
@@ -332,12 +350,18 @@ public class ClusterComponentService {
                     new ComponentProbe("longhorn-system", "daemonset", null, "longhorn-csi-plugin")));
 
     private static String probeProblem(FeatureProbe probe, WorkloadProbeResultDTO result) {
-        if (result == null || result.getError() != null) return "暂时无法获取 " + probe.label() + " 状态，请重新探测";
-        if (!result.isFound()) return "当前集群缺少 " + probe.label() + "，请检查组件安装";
-        if (result.getDesired() == null || result.getReady() == null)
+        if (result == null || result.getError() != null) {
+            return "暂时无法获取 " + probe.label() + " 状态，请重新探测";
+        }
+        if (!result.isFound()) {
+            return "当前集群缺少 " + probe.label() + "，请检查组件安装";
+        }
+        if (result.getDesired() == null || result.getReady() == null) {
             return "暂时无法获取 " + probe.label() + " 就绪数，请重新探测";
-        if (!serving(result.getReady(), result.getDesired()))
+        }
+        if (!serving(result.getReady(), result.getDesired())) {
             return probe.label() + " 未就绪，请检查组件状态";
+        }
         return null;
     }
 
@@ -347,7 +371,9 @@ public class ClusterComponentService {
         if ("calico-system".equals(namespace)) {
             appendReadiness(issues, "Tigera Operator", operator, false);
         }
-        if (issues.isEmpty()) return null;
+        if (issues.isEmpty()) {
+            return null;
+        }
         return "Calico " + String.join("，", issues) + "。仍可操作，配置可能延迟生效，请检查组件状态。";
     }
 
@@ -356,7 +382,9 @@ public class ClusterComponentService {
         if (probe == null || probe.getError() != null) {
             issues.add(label + "状态未知");
         } else if (!probe.isFound()) {
-            if (required) issues.add("未探测到" + label);
+            if (required) {
+                issues.add("未探测到" + label);
+            }
         } else if (probe.getDesired() == null || probe.getReady() == null) {
             issues.add(label + "就绪数未知");
         } else if (probe.getDesired() <= 0 || probe.getReady() < probe.getDesired()) {
@@ -425,19 +453,27 @@ public class ClusterComponentService {
                     addWarning(warnings, "longhorn-storage", "Longhorn Manager", r);
                 }
             }
-            if (operatorIndex < results.size()) operator = results.get(operatorIndex);
+            if (operatorIndex < results.size()) {
+                operator = results.get(operatorIndex);
+            }
             for (int i = 0; i < FEATURE_PROBES.size(); i++) {
                 FeatureProbe probe = FEATURE_PROBES.get(i);
                 int index = codes.size() + i;
                 var result = index < results.size() ? results.get(index) : null;
                 String problem = probeProblem(probe, result);
-                if (problem != null) problems.putIfAbsent(probe.feature(), problem);
-                else addWarning(warnings, probe.feature(), probe.label(), result);
+                if (problem != null) {
+                    problems.putIfAbsent(probe.feature(), problem);
+                }
+                else {
+                    addWarning(warnings, probe.feature(), probe.label(), result);
+                }
             }
             for (int i = 0; i < COVERAGE_PROBES.size() && coverageIndex + i < results.size(); i++) {
                 var p = COVERAGE_PROBES.get(i);
                 var r = results.get(coverageIndex + i);
-                if (r == null || !r.isFound() || r.getError() != null) continue;
+                if (r == null || !r.isFound() || r.getError() != null) {
+                    continue;
+                }
                 if (Integer.valueOf(0).equals(r.getReady()) && r.getDesired() != null && r.getDesired() > 0) {
                     warnings.merge(p.feature(), p.label() + " 暂无就绪节点（0/" + r.getDesired()
                             + "），请检查节点覆盖情况。", ComponentFeatureGuard::mergeWarnings);
@@ -462,21 +498,31 @@ public class ClusterComponentService {
                 row.setFeatureWarning(calicoWarning(row.getNamespace(), calicoNodes.get(row.getNamespace()), operator));
                 // 缺 IPAMBlock 只限制 IPAM 查询，地址池、BGP 和策略仍按各自 API 判断。
                 String ipamIssue = CalicoApi.IPAM.unavailableReason(groups);
-                if (ipamIssue != null) blocked.put(CalicoApi.IPAM.feature, ipamIssue);
+                if (ipamIssue != null) {
+                    blocked.put(CalicoApi.IPAM.feature, ipamIssue);
+                }
             }
             if (canServe(row) && !"daemonset".equals(row.getWorkloadKind())) {
                 // NFS 卷供应控制器也由存储类接口直接检查，统一名称便于合并相同的提示。
                 String label = "csi-driver-nfs".equals(row.getCode()) ? "NFS CSI 卷供应控制器" : row.getName();
                 String primary = partialWarning(label, row.getReady(), row.getDesired(), false);
-                if (primary != null) row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
+                if (primary != null) {
+                    row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
+                }
             }
             var degraded = new LinkedHashMap<String, String>();
             var features = new ArrayList<>(row.getFeatures());
             // Harbor 的 route 安装模式固定引用平台对外网关。其余路由可选其他控制器。
-            if ("istio".equals(row.getCode())) features.add(HARBOR_ROUTE);
+            if ("istio".equals(row.getCode())) {
+                features.add(HARBOR_ROUTE);
+            }
             for (String code : features) {
-                if (problems.containsKey(code)) blocked.put(code, problems.get(code));
-                else if (canServe(row) && warnings.containsKey(code)) degraded.put(code, warnings.get(code));
+                if (problems.containsKey(code)) {
+                    blocked.put(code, problems.get(code));
+                }
+                else if (canServe(row) && warnings.containsKey(code)) {
+                    degraded.put(code, warnings.get(code));
+                }
             }
             row.setFeatureBlocks(blocked);
             row.setFeatureWarnings(degraded);
@@ -510,7 +556,9 @@ public class ClusterComponentService {
         }
         for (ComponentStatusDTO s : statuses) {
             PlatformComponentOperation op = latest.get(s.getCode());
-            if (op != null && "UNINSTALL".equals(op.getAction())) op = null;
+            if (op != null && "UNINSTALL".equals(op.getAction())) {
+                op = null;
+            }
             if (op == null) {
                 // 没有成功记录 → 退回「最近一次提交」（任何状态），**只做表单预填**。
                 // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
@@ -892,7 +940,9 @@ public class ClusterComponentService {
      * 其余按默认值的 Java 类型。
      */
     private static String typeOf(String key, Object defaultValue) {
-        if (MonitoringStorage.isNode(key)) return "node";
+        if (MonitoringStorage.isNode(key)) {
+            return "node";
+        }
         if (key.endsWith(".storageClassName")) {
             return "storageClass";
         }
@@ -964,7 +1014,9 @@ public class ClusterComponentService {
         if (s.isPlatformAlerting()) {
             var endpoints = AlertGateway.endpoints(alertGatewayUrls);
             s.setAlertGatewayUrls(endpoints);
-            if (endpoints.size() == 1) s.setDefaultAlertWebhookUrl(endpoints.getFirst());
+            if (endpoints.size() == 1) {
+                s.setDefaultAlertWebhookUrl(endpoints.getFirst());
+            }
         }
         boolean thanosRemoteWrite = recipe != null && recipe.thanosRemoteWrite();
         s.setThanosRemoteWrite(thanosRemoteWrite);
@@ -1087,7 +1139,9 @@ public class ClusterComponentService {
 
     private static void addWarning(Map<String, String> warnings, String feature, String label, WorkloadProbeResultDTO result) {
         String warning = partialWarning(label, result.getReady(), result.getDesired(), "daemonset".equals(result.getKind()));
-        if (warning != null) warnings.merge(feature, warning, ComponentFeatureGuard::mergeWarnings);
+        if (warning != null) {
+            warnings.merge(feature, warning, ComponentFeatureGuard::mergeWarnings);
+        }
     }
 
     /** 管理页保留实际就绪状态。只有明确存在可服务副本时才放行部分就绪的工作负载。 */
@@ -1098,9 +1152,15 @@ public class ClusterComponentService {
 
     static String reasonOf(ComponentStatusDTO row, String name, String feature) {
         String state = row == null ? UNKNOWN : row.getState();
-        if (NOT_INSTALLED.equals(state)) return "当前集群未安装 " + name + "，请先安装该组件";
-        if (UNHEALTHY.equals(state) && !canServe(row)) return name + " 运行异常，请检查组件状态";
-        if (!canServe(row)) return "暂时无法获取 " + name + " 状态，请重新探测";
+        if (NOT_INSTALLED.equals(state)) {
+            return "当前集群未安装 " + name + "，请先安装该组件";
+        }
+        if (UNHEALTHY.equals(state) && !canServe(row)) {
+            return name + " 运行异常，请检查组件状态";
+        }
+        if (!canServe(row)) {
+            return "暂时无法获取 " + name + " 状态，请重新探测";
+        }
         return row.getFeatureBlocks() == null ? null : row.getFeatureBlocks().get(feature);
     }
 }

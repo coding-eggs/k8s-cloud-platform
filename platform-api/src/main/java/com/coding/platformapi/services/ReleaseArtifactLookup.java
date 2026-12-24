@@ -28,17 +28,23 @@ class ReleaseArtifactLookup {
     private final PlatformPipelineRunMapper runs;
 
     Map<String, Match> find(PlatformApplication app, Map<String, String> images) {
-        if (images == null || images.isEmpty()) return Map.of();
+        if (images == null || images.isEmpty()) {
+            return Map.of();
+        }
         Map<String, String> pinned = new HashMap<>();
         for (String image : images.values()) {
             int at = image == null ? -1 : image.lastIndexOf('@');
-            if (at < 0) continue;
+            if (at < 0) {
+                continue;
+            }
             var parsed = PipelineImageArtifact.from("", image.substring(0, at), image.substring(at + 1));
             if (parsed != null && image.equals(parsed.image() + "@" + parsed.digest())) {
                 pinned.put(image, parsed.digest());
             }
         }
-        if (pinned.isEmpty()) return Map.of();
+        if (pinned.isEmpty()) {
+            return Map.of();
+        }
 
         List<String> digests = pinned.values().stream().distinct().toList();
         Map<String, Candidate> candidates = new HashMap<>();
@@ -46,11 +52,15 @@ class ReleaseArtifactLookup {
             // MySQL 的默认排序规则可能忽略大小写；归属与完整镜像在此精确比对。
             if (!"SUCCEEDED".equals(run.getStatus()) || !Objects.equals(app.getTenantId(), run.getTenantId())
                     || !Objects.equals(app.getClusterId(), run.getClusterId())
-                    || !Objects.equals(app.getNamespace(), run.getNamespace())) continue;
+                    || !Objects.equals(app.getNamespace(), run.getNamespace())) {
+                continue;
+            }
             var sources = entries(run.getSourceJson());
             for (var artifact : entries(run.getArtifactsJson())) {
                 String image = artifact.path("image").asString("") + "@" + artifact.path("digest").asString("");
-                if (!pinned.containsKey(image)) continue;
+                if (!pinned.containsKey(image)) {
+                    continue;
+                }
                 String node = artifact.path("nodeName").asString("");
                 candidates.merge(image, candidate(run, node, sources), Candidate::merge);
             }
@@ -58,7 +68,9 @@ class ReleaseArtifactLookup {
         Map<String, Match> result = new LinkedHashMap<>();
         images.forEach((key, image) -> {
             Candidate found = candidates.get(image);
-            if (found != null && found.match() != null) result.put(key, found.match());
+            if (found != null && found.match() != null) {
+                result.put(key, found.match());
+            }
         });
         return result;
     }
@@ -70,26 +82,40 @@ class ReleaseArtifactLookup {
         static final Candidate UNKNOWN = new Candidate(null, Set.of(), 0, 0);
 
         Candidate merge(Candidate other) {
-            if (!commits.equals(other.commits)) return UNKNOWN;
-            if (described != other.described) return described > other.described ? this : other;
+            if (!commits.equals(other.commits)) {
+                return UNKNOWN;
+            }
+            if (described != other.described) {
+                return described > other.described ? this : other;
+            }
             return messages >= other.messages ? this : other;
         }
     }
 
     private static Candidate candidate(PlatformPipelineRun run, String node, JsonNode sources) {
-        if (node.isBlank()) return Candidate.UNKNOWN;
+        if (node.isBlank()) {
+            return Candidate.UNKNOWN;
+        }
         Set<String> upstream = PipelineCanvasMask.upstreamOf(run.getCanvasJson(), node);
         Set<Commit> commits = new HashSet<>();
         int described = 0;
         int messages = 0;
         for (var source : sources) {
-            if (!upstream.contains(source.path("nodeId").asString(""))) continue;
+            if (!upstream.contains(source.path("nodeId").asString(""))) {
+                continue;
+            }
             String sha = source.path("sha").asString("").trim();
-            if (!SourcePreviewService.isFullSha(sha)) return Candidate.UNKNOWN;
+            if (!SourcePreviewService.isFullSha(sha)) {
+                return Candidate.UNKNOWN;
+            }
             commits.add(new Commit(source.path("repo").asString("").trim(), sha));
             boolean message = !source.path("message").asString("").isBlank();
-            if (message) messages++;
-            if (message || !source.path("subject").asString("").isBlank()) described++;
+            if (message) {
+                messages++;
+            }
+            if (message || !source.path("subject").asString("").isBlank()) {
+                described++;
+            }
         }
         return commits.isEmpty() ? Candidate.UNKNOWN : new Candidate(new Match(run, node), commits, described, messages);
     }
@@ -98,7 +124,9 @@ class ReleaseArtifactLookup {
         if (json != null && !json.isBlank()) {
             try {
                 JsonNode value = JSON.readTree(json);
-                if (value.isArray()) return value;
+                if (value.isArray()) {
+                    return value;
+                }
             } catch (RuntimeException ignored) {
                 // 老归档损坏时不能用它推断来源，也不能阻断用户正常发布。
             }

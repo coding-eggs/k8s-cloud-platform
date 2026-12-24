@@ -185,7 +185,9 @@ public class HarborRegistryService {
             try {
                 items.add(ensureProject(clusterId, tenant, access, auth, force));
             } catch (RuntimeException e) {
-                if (Thread.currentThread().isInterrupted()) throw e;
+                if (Thread.currentThread().isInterrupted()) {
+                    throw e;
+                }
                 // 单项获取锁超时或 Redis 不可用时不能无锁写 ERROR 台账。
                 items.add(new SyncItem(tenant == null ? null : tenant.getId(),
                         tenant == null ? "platform" : tenant.getName(),
@@ -233,7 +235,9 @@ public class HarborRegistryService {
     public void onTenantDeleted(String tenantId) {
         forEachTenantProject(tenantId, row -> {
             PlatformRegistryProject current = projects.selectById(row.getId());
-            if (current != null) deleteTenantProject(current);
+            if (current != null) {
+                deleteTenantProject(current);
+            }
         });
         credentials.deleteUnlinkedHarborCredentials(tenantId);
     }
@@ -276,7 +280,9 @@ public class HarborRegistryService {
                     return null;
                 });
             } catch (RuntimeException e) {
-                if (Thread.currentThread().isInterrupted()) throw e;
+                if (Thread.currentThread().isInterrupted()) {
+                    throw e;
+                }
                 log.warn("租户 {} 的 Harbor 项目 {}/{} 状态同步失败：{}", tenantId,
                         row.getClusterId(), row.getProjectName(), e.getMessage());
             }
@@ -333,7 +339,9 @@ public class HarborRegistryService {
             if (tenantId != null) {
                 PlatformTenant current = tenants.selectByPrimaryKey(tenantId);
                 if (current == null || !Byte.valueOf((byte) 1).equals(current.getStatus())) {
-                    if (firstSync) projects.deleteById(row.getId());
+                    if (firstSync) {
+                        projects.deleteById(row.getId());
+                    }
                     return new SyncItem(tenantId, tenantName, project, "SKIPPED", "租户已删除或停用");
                 }
             }
@@ -469,7 +477,9 @@ public class HarborRegistryService {
 
     private HarborInstallLocator.Access requireAccess(String clusterId) {
         String issue = harborInstalls.unavailableReason(clusterId);
-        if (issue != null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        if (issue != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        }
         HarborInstallLocator.Access access = harborAccess(clusterId);
         if (access == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

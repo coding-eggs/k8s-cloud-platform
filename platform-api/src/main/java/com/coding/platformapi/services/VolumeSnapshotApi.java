@@ -25,21 +25,29 @@ enum VolumeSnapshotApi {
     }
 
     boolean served(List<String> resources) {
-        if (resources == null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
-                "暂时无法确认卷快照 API 状态，请刷新重试");
+        if (resources == null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    "暂时无法确认卷快照 API 状态，请刷新重试");
+        }
         return resources.contains(resource);
     }
 
     void require(List<String> resources) {
-        if (!served(resources)) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
-                resources.isEmpty() ? NO_API : missing(kind));
+        if (!served(resources)) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
+                    resources.isEmpty() ? NO_API : missing(kind));
+        }
     }
 
     /** 旧版快照类探测只返回 crdInstalled，滚动升级期间沿用原有判断。 */
     static String writeIssue(VolumeSnapshotClassOptionsDTO options) {
         var resources = options.getServedResources();
-        if (resources == null) return options.isCrdInstalled() ? null : NO_API;
-        if (resources.isEmpty()) return NO_API;
+        if (resources == null) {
+            return options.isCrdInstalled() ? null : NO_API;
+        }
+        if (resources.isEmpty()) {
+            return NO_API;
+        }
         String missing = Arrays.stream(values())
                 .filter(api -> !api.served(resources) || (api == CLASS && !options.isCrdInstalled()))
                 .map(api -> api.kind).collect(Collectors.joining("、"));
@@ -52,6 +60,8 @@ enum VolumeSnapshotApi {
 
     static void requireWrite(VolumeSnapshotClassOptionsDTO options) {
         String issue = writeIssue(options);
-        if (issue != null) throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        if (issue != null) {
+            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, issue);
+        }
     }
 }

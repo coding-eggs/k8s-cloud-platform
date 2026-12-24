@@ -130,7 +130,9 @@ class AlertSelfTestTest {
                             .toString(java.nio.charset.StandardCharsets.UTF_8);
                     var m = java.util.regex.Pattern.compile("\"startsAt\":\"([^\"]+)\"").matcher(body);
                     java.util.List<String> ts = new java.util.ArrayList<>();
-                    while (m.find()) ts.add(m.group(1));
+                    while (m.find()) {
+                        ts.add(m.group(1));
+                    }
                     assertThat(ts).hasSize(2);
                     assertThat(ts.get(0)).isNotBlank();
                     assertThat(ts.get(0)).isNotEqualTo(ts.get(1));

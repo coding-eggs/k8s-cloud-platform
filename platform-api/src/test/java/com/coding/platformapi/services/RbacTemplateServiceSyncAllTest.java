@@ -92,7 +92,9 @@ class RbacTemplateServiceSyncAllTest {
         var client = mock(K8sClient.class);
         when(client.get(any(ClusterRoleDTO.class))).thenAnswer(call -> {
             var dto = call.getArgument(0, ClusterRoleDTO.class);
-            if ("offline".equals(dto.getClusterId())) throw new IllegalStateException("internal error details");
+            if ("offline".equals(dto.getClusterId())) {
+                throw new IllegalStateException("internal error details");
+            }
             return null;
         });
         var json = JsonMapper.builder().build();

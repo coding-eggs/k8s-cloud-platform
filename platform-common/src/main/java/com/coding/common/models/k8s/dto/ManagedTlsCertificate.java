@@ -7,7 +7,17 @@ public final class ManagedTlsCertificate {
     private ManagedTlsCertificate() {}
 
     public interface Scoped {
+        /**
+         * 获取证书所在集群的标识。
+         *
+         * @return 集群 ID
+         */
         String clusterId();
+        /**
+         * 获取证书所属的命名空间。
+         *
+         * @return 命名空间
+         */
         String namespace();
     }
 

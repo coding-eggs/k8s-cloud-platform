@@ -56,13 +56,17 @@ public class RedisJsonCache {
 
     /** Reserve the key before reading the DB. A concurrent eviction also cancels this fill. */
     public <T> T guardedGet(String key, Duration ttl, TypeReference<T> type, Supplier<T> loader) {
-        if (ttl.isNegative() || ttl.isZero()) return loader.get();
+        if (ttl.isNegative() || ttl.isZero()) {
+            return loader.get();
+        }
         String full = PREFIX + key;
         String marker = null;
         boolean acquired = false;
         try {
             String value = redis.opsForValue().get(full);
-            if (value != null && !value.startsWith("loading:")) return jsonMapper.readValue(value, type);
+            if (value != null && !value.startsWith("loading:")) {
+                return jsonMapper.readValue(value, type);
+            }
             if (value == null) {
                 marker = "loading:" + UUID.randomUUID();
                 acquired = Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(full, marker, ttl));
@@ -70,7 +74,9 @@ public class RedisJsonCache {
         } catch (RuntimeException e) {
             log.warn("权限缓存读取失败，回源数据库", e);
         }
-        if (!acquired) return loader.get();
+        if (!acquired) {
+            return loader.get();
+        }
         T result = null;
         try {
             result = loader.get();
@@ -85,7 +91,9 @@ public class RedisJsonCache {
     }
 
     public void evict(Collection<String> keys) {
-        if (!keys.isEmpty()) redis.delete(keys.stream().map(key -> PREFIX + key).toList());
+        if (!keys.isEmpty()) {
+            redis.delete(keys.stream().map(key -> PREFIX + key).toList());
+        }
     }
 
     /**

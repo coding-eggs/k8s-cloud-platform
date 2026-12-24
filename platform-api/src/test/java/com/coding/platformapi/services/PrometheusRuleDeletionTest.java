@@ -67,7 +67,9 @@ class PrometheusRuleDeletionTest {
 
     @AfterEach
     void close() {
-        if (session != null) session.close();
+        if (session != null) {
+            session.close();
+        }
     }
 
     @Test

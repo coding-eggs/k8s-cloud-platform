@@ -24,18 +24,26 @@ class CertificateCaStorage {
     void lockForCreation(String clusterId, String namespace) {
         clusters.lockLifecycle(clusterId);
         var rows = allocations.selectByClusterAndNs(clusterId, namespace);
-        if (rows.size() == 1) members.lockTenant(rows.getFirst().getTenantId());
+        if (rows.size() == 1) {
+            members.lockTenant(rows.getFirst().getTenantId());
+        }
     }
 
     CaStorage inspect(KubernetesClient client, String clusterId, String namespace, boolean clusterIssuer) {
         CertificateRules.namespace(namespace);
-        if (clusterId == null || clusterId.isBlank()) throw invalid("请选择集群");
+        if (clusterId == null || clusterId.isBlank()) {
+            throw invalid("请选择集群");
+        }
         var rows = allocations.selectByClusterAndNs(clusterId, namespace);
-        if (rows.isEmpty()) return new CaStorage(null, null, null);
+        if (rows.isEmpty()) {
+            return new CaStorage(null, null, null);
+        }
         if (!clusterIssuer) {
             return blocked("当前命名空间已分配租户，不能在此存放签发密钥。请改用集群签发者。");
         }
-        if (rows.size() != 1) return blocked("集群 CA 所在命名空间有多条分配记录，请先核对归属。");
+        if (rows.size() != 1) {
+            return blocked("集群 CA 所在命名空间有多条分配记录，请先核对归属。");
+        }
         var row = rows.getFirst();
         if (!"ACTIVE".equals(row.getLifecycle()) || row.getId() == null || row.getId().isBlank()
                 || row.getTenantId() == null || row.getTenantId().isBlank()

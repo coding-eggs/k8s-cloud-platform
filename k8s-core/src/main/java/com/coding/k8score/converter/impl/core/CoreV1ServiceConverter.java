@@ -93,7 +93,9 @@ public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceD
 
     @Override
     public ServiceDTO revert(Service service) {
-        if (service == null) return null;
+        if (service == null) {
+            return null;
+        }
         ServiceDTO dto = new ServiceDTO();
         if (service.getMetadata() != null) {
             dto.setName(service.getMetadata().getName());
@@ -153,9 +155,13 @@ public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceD
 
     /** targetPort 数字须以 JSON number 下发（"80"）；用 String 构造器会变成字符串，被 API server 当命名端口拒绝 */
     private static IntOrString toIntOrString(String value) {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         String s = value.trim();
-        if (s.isEmpty()) return null;
+        if (s.isEmpty()) {
+            return null;
+        }
         if (s.matches("-?\\d+")) {
             try {
                 return new IntOrString(Integer.parseInt(s));

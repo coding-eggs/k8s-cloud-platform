@@ -23,8 +23,9 @@ final class AppGuard {
     }
 
     static void checkOwnership(PlatformApplicationMapper apps, PlatformApplication row, String tenantId) {
-        if (tenantId == null && apps.ownershipConflict(row))
+        if (tenantId == null && apps.ownershipConflict(row)) {
             throw com.coding.common.security.NamespaceOwnership.mismatch();
+        }
         com.coding.common.audit.AuditTrail.target(row.getTenantId(),row.getClusterId(),row.getNamespace());
     }
 }

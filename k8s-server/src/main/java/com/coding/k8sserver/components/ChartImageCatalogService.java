@@ -50,7 +50,9 @@ public class ChartImageCatalogService {
         if (chart.startsWith("components/gpu-operator/")) {
             // GPUCluster 的 repository 是前缀，driver.version 还会在运行时追加 OS。
             // 整卡清单已包含随附 NFD 的完整版本，避免对子 chart 再列一次无标签仓库。
-            if (!chart.endsWith("/chart/values.yaml")) return Set.of();
+            if (!chart.endsWith("/chart/values.yaml")) {
+                return Set.of();
+            }
             Path manifest = file.getParent().resolveSibling("harbor-images.json");
             var groups = YAML.readValue(Files.readString(manifest),
                     new TypeReference<Map<String, Map<String, String>>>() { });
@@ -59,10 +61,14 @@ public class ChartImageCatalogService {
             return images;
         }
         String content = Files.readString(file);
-        if (content.isBlank()) return Set.of();
+        if (content.isBlank()) {
+            return Set.of();
+        }
         Map<String, Object> values = YAML.readValue(content, new TypeReference<Map<String, Object>>() { });
         Set<String> images = new LinkedHashSet<>(ImageCatalog.collect(values));
-        if (chart.startsWith("components/longhorn/")) images.add(com.coding.common.models.k8s.dto.LonghornPlan.PROBE_IMAGE);
+        if (chart.startsWith("components/longhorn/")) {
+            images.add(com.coding.common.models.k8s.dto.LonghornPlan.PROBE_IMAGE);
+        }
         images.addAll(ChartImagePins.images(file.getParent()));
         return images;
     }

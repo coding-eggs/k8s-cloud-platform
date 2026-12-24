@@ -86,7 +86,9 @@ public class CertificateService {
 
     public void setPolicy(Policy body) {
         checkAccess(true, true, body);
-        if (body.enabled()) guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "启用证书签发策略");
+        if (body.enabled()) {
+            guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "启用证书签发策略");
+        }
         client.setCertificatePolicy(body);
     }
 

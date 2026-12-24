@@ -19,7 +19,9 @@ class AppInitScriptsTest {
     @ValueSource(strings = {"mysql", "postgresql", "redis", "elasticsearch", "kafka"})
     void actualManifestParserFindsScriptMountOnTheInitContainer(String code) {
         var request = req(code, "test payload");
-        if ("kafka".equals(code)) request.setSecretName(null);
+        if ("kafka".equals(code)) {
+            request.setSecretName(null);
+        }
         var parsed = ManifestApplier.parse(AppInitScripts.jobFor(request)).getFirst();
         Job job = Serialization.unmarshal(Serialization.asJson(parsed), Job.class);
         var pod = job.getSpec().getTemplate().getSpec();

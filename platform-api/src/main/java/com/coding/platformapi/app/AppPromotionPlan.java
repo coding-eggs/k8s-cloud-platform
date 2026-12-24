@@ -17,7 +17,9 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
     public static String digest(Map<String,Object> desired) {
         String image = AppServiceDesired.image(desired);
         int at = image.lastIndexOf('@');
-        if (at < 0) return null;
+        if (at < 0) {
+            return null;
+        }
         PipelineImageArtifact artifact = PipelineImageArtifact.from("", image.substring(0, at), image.substring(at + 1));
         return artifact == null ? null : artifact.digest();
     }
@@ -31,9 +33,15 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
         List<PlatformAppService> patches = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         Set<String> newBindingRefs = new HashSet<>();
-        if (keys.isEmpty()) problems.add("请至少选择一个来源服务");
-        if (!keys.containsAll(bindings.keySet())) problems.add("环境变量绑定只能用于已选择的服务");
-        if (!AppCanary.activeKeys(live).isEmpty()) problems.add("目标应用有正在灰度的服务，请先完成全量或回退");
+        if (keys.isEmpty()) {
+            problems.add("请至少选择一个来源服务");
+        }
+        if (!keys.containsAll(bindings.keySet())) {
+            problems.add("环境变量绑定只能用于已选择的服务");
+        }
+        if (!AppCanary.activeKeys(live).isEmpty()) {
+            problems.add("目标应用有正在灰度的服务，请先完成全量或回退");
+        }
         for (String key : keys) {
             Map<String,Object> from = source.services().get(key);
             Map<String,Object> target = live.services().get(key);
@@ -42,17 +50,25 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
                 problems.add(key + "：源发布和目标线上必须有同名服务，目标服务不能待删除");
                 continue;
             }
-            if (AppCanary.of(from) != null) problems.add(key + "：来源服务处于灰度中，请选择完成全量或回退后的发布");
-            if (digest(from) == null) problems.add(key + "：来源镜像缺少有效的不可变 sha256 digest");
+            if (AppCanary.of(from) != null) {
+                problems.add(key + "：来源服务处于灰度中，请选择完成全量或回退后的发布");
+            }
+            if (digest(from) == null) {
+                problems.add(key + "：来源镜像缺少有效的不可变 sha256 digest");
+            }
             Map<String,Object> current = AppSnapshot.parseMap(row.getDesiredJson());
             Set<String> missing = names(from);
             missing.removeAll(names(target));
             Map<String,List<String>> refs = new LinkedHashMap<>();
             for (AppEnvResolver.AppEnvRow env : AppServiceDesired.envRows(from)) {
-                if (!missing.contains(env.name())) continue;
+                if (!missing.contains(env.name())) {
+                    continue;
+                }
                 List<String> fields = AppEnvResolver.referenceParts(env.value()).stream()
                         .map(parts -> parts[0] + "." + parts[1]).distinct().toList();
-                if (!fields.isEmpty()) refs.put(env.name(), fields);
+                if (!fields.isEmpty()) {
+                    refs.put(env.name(), fields);
+                }
             }
             changes.add(new ServiceChange(key, AppServiceDesired.image(target), AppServiceDesired.image(from),
                     List.copyOf(missing), !AppPending.changedFields(target, current).isEmpty(), refs));
@@ -68,7 +84,9 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
                 }
                 newEnv.add(entry);
             }
-            for (String name : unresolved) problems.add(key + "：请填写目标环境变量 " + name);
+            for (String name : unresolved) {
+                problems.add(key + "：请填写目标环境变量 " + name);
+            }
             try {
                 // 校验并只取白名单字段，历史快照的其他目标字段保持原状。
                 if (!newEnv.isEmpty()) {
@@ -93,7 +111,9 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
             next.put(key, promoted);
             // 草稿镜像在用户已显式编辑时保留；相同变量名的草稿值也优先保留。
             Map<String,Object> merged = new LinkedHashMap<>(current);
-            if (AppServiceDesired.image(current).equals(AppServiceDesired.image(target))) copyImage(from, merged);
+            if (AppServiceDesired.image(current).equals(AppServiceDesired.image(target))) {
+                copyImage(from, merged);
+            }
             Set<String> draftNames = names(current);
             appendEnv(merged, newEnv.stream().filter(e -> !draftNames.contains(e.get("name"))).toList());
             if (!merged.equals(current)) {
@@ -106,7 +126,9 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
                 patches.add(patch);
             }
         }
-        if (!keys.isEmpty() && next.equals(live.services()) && problems.isEmpty()) problems.add("目标已经是所选镜像和配置");
+        if (!keys.isEmpty() && next.equals(live.services()) && problems.isEmpty()) {
+            problems.add("目标已经是所选镜像和配置");
+        }
         // 已在线上的依赖沿用其已发布的地址与 Secret；未发布的新依赖只带上操作人显式引用的项。
         List<PlatformAppDependency> nextDeps = new ArrayList<>(live.dependencies());
         live.dependencies().forEach(d -> newBindingRefs.remove(d.getDepKey()));
@@ -117,8 +139,12 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
     private static void copyImage(Map<String,Object> from, Map<String,Object> to) {
         to.put("imageRepo", from.get("imageRepo"));
         to.put("imageTag", from.get("imageTag"));
-        if (from.containsKey("buildSource")) to.put("buildSource", from.get("buildSource"));
-        else to.remove("buildSource");
+        if (from.containsKey("buildSource")) {
+            to.put("buildSource", from.get("buildSource"));
+        }
+        else {
+            to.remove("buildSource");
+        }
     }
 
     private static Set<String> names(Map<String,Object> desired) {
@@ -127,9 +153,13 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
     }
 
     private static void appendEnv(Map<String,Object> desired, List<Map<String,Object>> entries) {
-        if (entries.isEmpty()) return;
+        if (entries.isEmpty()) {
+            return;
+        }
         List<Object> env = new ArrayList<>();
-        if (desired.get("env") instanceof List<?> existing) env.addAll(existing);
+        if (desired.get("env") instanceof List<?> existing) {
+            env.addAll(existing);
+        }
         env.addAll(entries);
         desired.put("env", env);
     }

@@ -55,9 +55,10 @@ public final class ExpansionUsage {
                 default -> null;
             };
             if (key != null) {
-                if (value == 1 && labels.ownerKind() != null && labels.ownerName() != null)
+                if (value == 1 && labels.ownerKind() != null && labels.ownerName() != null) {
                     owners.merge(key, labels.ownerKind() + "/" + labels.ownerName(),
                             (a, b) -> a.equals(b) ? a : "归属不明/" + key);
+                }
             } else if (labels.pod() != null) {
                 series.computeIfAbsent(labels.metric(), ignored -> new HashMap<>()).put(labels.pod(), value);
             }
@@ -65,7 +66,9 @@ public final class ExpansionUsage {
 
         String workload(String pod) {
             String controller = owners.get("Pod/" + pod);
-            if (controller == null) return "未归属/" + pod;
+            if (controller == null) {
+                return "未归属/" + pod;
+            }
             return owners.getOrDefault(controller, controller);
         }
     }
@@ -73,14 +76,19 @@ public final class ExpansionUsage {
     static History aggregate(long start, long end, int step, List<PromResult<Labels>> rows) {
         NavigableMap<Long, Frame> frames = new TreeMap<>();
         for (var row : rows) {
-            if (row.getMetric() == null || row.getMetric().metric() == null || row.getValues() == null) continue;
+            if (row.getMetric() == null || row.getMetric().metric() == null || row.getValues() == null) {
+                continue;
+            }
             for (var point : row.getValues()) {
-                if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) continue;
+                if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) {
+                    continue;
+                }
                 try {
                     long time = (long) Double.parseDouble(point.get(0));
                     double value = Double.parseDouble(point.get(1));
-                    if (time >= start && time <= end && Double.isFinite(value))
+                    if (time >= start && time <= end && Double.isFinite(value)) {
                         frames.computeIfAbsent(time, ignored -> new Frame()).accept(row.getMetric(), value);
+                    }
                 } catch (NumberFormatException ignored) { /* missing observation */ }
             }
         }
@@ -102,7 +110,9 @@ public final class ExpansionUsage {
             // A known pod without usage makes the namespace sum a lower bound.
             if (!used.isEmpty() && used.keySet().containsAll(requested.keySet())) {
                 totals.accept(used.values().stream().mapToDouble(Double::doubleValue).sum());
-                if (first == null) first = sample.getKey();
+                if (first == null) {
+                    first = sample.getKey();
+                }
                 last = sample.getKey();
             }
             Map<String, Double> gaps = new HashMap<>();

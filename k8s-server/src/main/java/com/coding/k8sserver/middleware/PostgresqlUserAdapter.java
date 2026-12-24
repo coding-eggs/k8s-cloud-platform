@@ -169,7 +169,9 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
             if (!Objects.equals(uid, remaining.getMetadata().getUid())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "同名角色已重建，已停止清理凭据");
             }
-            if (attempt == 20) break;
+            if (attempt == 20) {
+                break;
+            }
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
@@ -184,7 +186,9 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         boolean builtin = appUsername(client, ref).equals(username);
-        if (!builtin) requireRoleOwner(client, ref, username);
+        if (!builtin) {
+            requireRoleOwner(client, ref, username);
+        }
         String secretName = builtin ? ref.instanceName() + APP_SECRET_SUFFIX : userSecretName(ref.instanceName(), username);
         Secret current = accountSecret(client, ref, username, secretName);
         if (current == null) {

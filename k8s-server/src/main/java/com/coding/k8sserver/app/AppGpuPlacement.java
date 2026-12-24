@@ -10,12 +10,17 @@ final class AppGpuPlacement {
     static void constrain(Map<String, Object> workload, Row row) {
         var labels = map(workload.get("podLabels"));
         Object existing = labels.put(GpuQuotaRules.SPEC_LABEL, row.specId());
-        if (existing != null && !existing.equals(row.specId())) throw new IllegalArgumentException("GPU 规格标记冲突");
+        if (existing != null && !existing.equals(row.specId())) {
+            throw new IllegalArgumentException("GPU 规格标记冲突");
+        }
         workload.put("podLabels", labels);
         var tolerations = new ArrayList<Object>();
-        if (workload.get("tolerations") instanceof List<?> items) tolerations.addAll(items);
-        if (tolerations.stream().noneMatch(t -> "nvidia.com/gpu".equals(map(t).get("key"))))
+        if (workload.get("tolerations") instanceof List<?> items) {
+            tolerations.addAll(items);
+        }
+        if (tolerations.stream().noneMatch(t -> "nvidia.com/gpu".equals(map(t).get("key")))) {
             tolerations.add(Map.of("key","nvidia.com/gpu","operator","Exists","effect","NoSchedule"));
+        }
         workload.put("tolerations",tolerations);
     }
 

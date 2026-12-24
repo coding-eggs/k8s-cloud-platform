@@ -22,8 +22,9 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,7 +120,9 @@ class AppCopyTransactionIntegrationTest {
     void concurrentConfirmationsAndRetryReturnTheSameUnpublishedSnapshot() throws Exception {
         var start = new CyclicBarrier(2);
         String target;
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-AppCopyTransactionIntegrationTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var first = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
             var second = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
             target = first.get(15, TimeUnit.SECONDS);
@@ -151,7 +154,9 @@ class AppCopyTransactionIntegrationTest {
         var first = new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "shop-prod", UUID.randomUUID().toString());
         var second = new AppCopyRequest("second-source", "tenant", 1, "b", "prod", "shop", UUID.randomUUID().toString());
         var start = new CyclicBarrier(2);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-AppCopyTransactionIntegrationTest-", 0).factory(),
+                new ThreadPoolExecutor.AbortPolicy())) {
             var a = pool.submit(() -> claimWorkload(first, start));
             var b = pool.submit(() -> claimWorkload(second, start));
             assertThat(java.util.List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)))

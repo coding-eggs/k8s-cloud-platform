@@ -141,7 +141,9 @@ public class PipelineService {
                     .filter(a -> a.getClusterId() != null && a.getNamespace() != null)
                     .filter(a -> isBlank(clusterId) || clusterId.equals(a.getClusterId()))
                     .toList();
-            if (pairs.isEmpty()) return List.of();
+            if (pairs.isEmpty()) {
+                return List.of();
+            }
         }
 
         List<Activity> active = mapper.listActivity(pairs);
@@ -170,12 +172,16 @@ public class PipelineService {
 
     /** 只查询本次可见的流水线。轮询时范围已缩小到有活动的行。 */
     private List<PipelineDTO> withLastBuildRefs(List<PipelineDTO> rows) {
-        if (rows.isEmpty()) return rows;
+        if (rows.isEmpty()) {
+            return rows;
+        }
         Map<String, PipelineDTO> byId = new HashMap<>();
         rows.forEach(row -> byId.put(row.getId(), row));
         for (LatestBuild build : mapper.listLatestBuilds(List.copyOf(byId.keySet()))) {
             PipelineDTO row = byId.get(build.id());
-            if (row != null) row.setLastBuildRefs(lastBuildRefs(build));
+            if (row != null) {
+                row.setLastBuildRefs(lastBuildRefs(build));
+            }
         }
         return rows;
     }
@@ -186,14 +192,18 @@ public class PipelineService {
         Map<String, BuildRef> refs = new LinkedHashMap<>();
         for (JsonNode source : snapshotArray(build.sourceJson(), false)) {
             String id = source.path("nodeId").asString("");
-            if (id.isBlank() || masked.contains(id) || !source.path("revision").isString()) continue;
+            if (id.isBlank() || masked.contains(id) || !source.path("revision").isString()) {
+                continue;
+            }
             String revision = source.path("revision").asString("").trim();
             String kind = revision.isEmpty() ? "default" : source.path("kind").asString("");
             refs.put(id, new BuildRef(id, revision, kind));
         }
         for (JsonNode node : snapshotArray(build.canvasJson(), true)) {
             String id = node.path("id").asString("");
-            if (!"git".equals(node.path("type").asString("")) || id.isBlank() || masked.contains(id)) continue;
+            if (!"git".equals(node.path("type").asString("")) || id.isBlank() || masked.contains(id)) {
+                continue;
+            }
             String revision = node.path("config").path("revision").asString("").trim();
             refs.putIfAbsent(id, new BuildRef(id, revision, revision.isEmpty() ? "default" : ""));
         }
@@ -201,11 +211,15 @@ public class PipelineService {
     }
 
     private static Iterable<JsonNode> snapshotArray(String json, boolean canvas) {
-        if (isBlank(json)) return List.of();
+        if (isBlank(json)) {
+            return List.of();
+        }
         try {
             JsonNode root = PipelineCanvasMask.root(json);
             JsonNode nodes = canvas ? root.path("nodes") : root;
-            if (nodes.isArray()) return nodes;
+            if (nodes.isArray()) {
+                return nodes;
+            }
         } catch (CloudPlatformException ignored) {
             // 损坏的历史快照不应阻塞其他流水线展示。
         }

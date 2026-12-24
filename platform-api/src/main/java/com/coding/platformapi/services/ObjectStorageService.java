@@ -337,7 +337,9 @@ public class ObjectStorageService {
     public void setAnonymousRead(ObjectStorageBucketAnonymous req, String tenantId, String operator) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         boolean enabled = Boolean.TRUE.equals(req.getAnonymousRead());
-        if (enabled) requireStorage(bucket.getClusterId());
+        if (enabled) {
+            requireStorage(bucket.getClusterId());
+        }
         s3.setAnonymousRead(bucket.getClusterId(), bucket.getBucket(), enabled);
         buckets.updateAnonymousRead(bucket.getId(), enabled, new Date());
         log.info("对象存储：桶 {} 匿名读 -> {}（操作者 {}）", bucket.getBucket(), enabled, operator);

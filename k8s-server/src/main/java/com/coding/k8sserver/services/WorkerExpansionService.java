@@ -34,14 +34,18 @@ public class WorkerExpansionService {
 
     public List<WorkerExpansion.Status> create(WorkerExpansion.Request request) {
         var hosts = request.workers();
-        if (hosts == null || hosts.isEmpty() || hosts.size() > 100) throw invalid("请登记 1 至 100 个节点");
+        if (hosts == null || hosts.isEmpty() || hosts.size() > 100) {
+            throw invalid("请登记 1 至 100 个节点");
+        }
         Set<String> names = new HashSet<>(), ips = new HashSet<>();
         for (var host : hosts) {
             if (host == null || !validName(host.name()) || !validIp(host.ip()) || host.sshUser() == null ||
                     !SSH_USER.matcher(host.sshUser()).matches() || host.sshPort() < 1 || host.sshPort() > 65535) {
                 throw invalid("请检查节点名称、IPv4 地址、SSH 用户和端口");
             }
-            if (!names.add(host.name()) || !ips.add(host.ip())) throw invalid("本批次有重复的名称或地址");
+            if (!names.add(host.name()) || !ips.add(host.ip())) {
+                throw invalid("本批次有重复的名称或地址");
+            }
         }
         long startedAt = System.currentTimeMillis();
         var observed = WorkerExpansionObservation.read(clients.getAdminClient(request.clusterId()));
@@ -91,7 +95,9 @@ public class WorkerExpansionService {
     public List<WorkerExpansion.Status> cancel(WorkerExpansion.Target target) {
         var job = requireJob(target);
         for (var row : mapper.workers(job.getJobId())) {
-            if (terminal(row)) continue;
+            if (terminal(row)) {
+                continue;
+            }
             row.setPhase("CANCELLED");
             mapper.updateHost(row);
         }
@@ -100,7 +106,9 @@ public class WorkerExpansionService {
 
     private WorkerRegistration requireJob(WorkerExpansion.Target target) {
         var job = mapper.lockJob(target.jobId());
-        if (job == null || !job.getClusterId().equals(target.clusterId())) throw invalid("此集群没有该登记记录");
+        if (job == null || !job.getClusterId().equals(target.clusterId())) {
+            throw invalid("此集群没有该登记记录");
+        }
         return job;
     }
 
@@ -111,7 +119,9 @@ public class WorkerExpansionService {
             try {
                 tx.executeWithoutResult(ignored -> {
                     var job = mapper.lockJob(id);
-                    if (job != null && job.getCheckedAt() < before) observe(job, false);
+                    if (job != null && job.getCheckedAt() < before) {
+                        observe(job, false);
+                    }
                 });
             } catch (RuntimeException ex) {
                 log.warn("工作节点观测待重试 job={}", id, ex);
@@ -122,11 +132,15 @@ public class WorkerExpansionService {
     private void observe(WorkerRegistration job, boolean recheck) {
         List<WorkerRegistration> rows = mapper.workers(job.getJobId()).stream()
                 .filter(r -> !terminal(r) && (recheck || !"TIMEOUT".equals(r.getPhase()))).toList();
-        if (rows.isEmpty()) return;
+        if (rows.isEmpty()) {
+            return;
+        }
         Map<String, WorkerExpansion.Observed> observed = Map.of();
         try {
             var snapshot = WorkerExpansionObservation.read(clients.getAdminClient(job.getClusterId()));
-            if (!snapshot.clusterUid().equals(job.getClusterUid())) throw invalid("集群身份已变更");
+            if (!snapshot.clusterUid().equals(job.getClusterUid())) {
+                throw invalid("集群身份已变更");
+            }
             observed = snapshot.nodes().stream().collect(Collectors.toMap(WorkerExpansion.Observed::name, Function.identity()));
             job.setError(null);
         } catch (RuntimeException ex) {
@@ -140,10 +154,16 @@ public class WorkerExpansionService {
         for (var row : rows) {
             var node = observed.get(row.getName());
             String next = job.getError() == null ? phase(row, node, baseline) : row.getPhase();
-            if (recheck && "TIMEOUT".equals(next)) next = "WAITING";
-            if (!"READY".equals(next) && now >= job.getDeadline()) next = "TIMEOUT";
+            if (recheck && "TIMEOUT".equals(next)) {
+                next = "WAITING";
+            }
+            if (!"READY".equals(next) && now >= job.getDeadline()) {
+                next = "TIMEOUT";
+            }
             row.setPhase(next);
-            if ("READY".equals(next)) row.setNodeUid(node.uid());
+            if ("READY".equals(next)) {
+                row.setNodeUid(node.uid());
+            }
             mapper.updateHost(row);
         }
         job.setCheckedAt(now);
@@ -154,7 +174,9 @@ public class WorkerExpansionService {
         // Kubernetes creationTimestamp 的精度为秒；同秒的旧对象由登记时采集的 UID 基线排除。
         if (node == null || !worker.getName().equals(node.name()) || node.uid() == null || node.uid().isBlank() ||
                 baseline.contains(node.uid()) || node.createdAt() / 1000 < worker.getStartedAt() / 1000 ||
-                !node.internalIps().contains(worker.getIp())) return "WAITING";
+                !node.internalIps().contains(worker.getIp())) {
+            return "WAITING";
+        }
         return node.ready() ? "READY" : "REGISTERED";
     }
 
@@ -174,7 +196,9 @@ public class WorkerExpansionService {
     }
 
     static boolean validIp(String ip) {
-        if (ip == null) return false;
+        if (ip == null) {
+            return false;
+        }
         String[] parts = ip.split("\\.", -1);
         return parts.length == 4 && Arrays.stream(parts).allMatch(p -> p.matches("0|[1-9][0-9]{0,2}") && Integer.parseInt(p) <= 255);
     }

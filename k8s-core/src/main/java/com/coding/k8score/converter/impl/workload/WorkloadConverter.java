@@ -130,7 +130,9 @@ public class WorkloadConverter {
                         Map<String, Object> ann = pt.getAnnotations();
                         if (ann != null) {
                             ann.remove(ANNOTATION_IP_ADDRS);
-                            if (ann.isEmpty()) pt.setAnnotations(null);
+                            if (ann.isEmpty()) {
+                                pt.setAnnotations(null);
+                            }
                         }
                     }
                     // 解析失败：保留原注解、staticIps 留空（降级不阻断编辑）
@@ -585,7 +587,9 @@ public class WorkloadConverter {
     }
 
     private LabelSelectorDTO fromLabelSelector(LabelSelector ls) {
-        if (ls == null) return null;
+        if (ls == null) {
+            return null;
+        }
         LabelSelectorDTO d = new LabelSelectorDTO();
         d.setMatchLabels(ls.getMatchLabels());
         if (ls.getMatchExpressions() != null) {
@@ -660,12 +664,16 @@ public class WorkloadConverter {
     }
 
     private static String rollingValue(IntOrString value) {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         return value.getIntVal() == null ? value.getStrVal() : value.getIntVal().toString();
     }
 
     private StrategyDTO fromDeploymentStrategy(DeploymentStrategy s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
         if (s.getRollingUpdate() != null) {
@@ -678,7 +686,9 @@ public class WorkloadConverter {
     }
 
     private StrategyDTO fromStatefulSetUpdateStrategy(StatefulSetUpdateStrategy s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
         var ru = s.getRollingUpdate();
@@ -692,7 +702,9 @@ public class WorkloadConverter {
     }
 
     private StrategyDTO fromDaemonSetUpdateStrategy(DaemonSetUpdateStrategy s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
         if (s.getRollingUpdate() != null && s.getRollingUpdate().getMaxUnavailable() != null) {
@@ -704,7 +716,9 @@ public class WorkloadConverter {
     }
 
     private List<PvcTemplateDTO> fromPvcTemplates(List<PersistentVolumeClaim> list) {
-        if (list == null || list.isEmpty()) return null;
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
         return list.stream().map(t -> {
             PvcTemplateDTO d = new PvcTemplateDTO();
             d.setName(t.getMetadata() != null ? t.getMetadata().getName() : null);
@@ -723,7 +737,9 @@ public class WorkloadConverter {
     }
 
     private PersistentVolumeClaimRetentionPolicyDTO fromPvcRetentionPolicy(StatefulSetPersistentVolumeClaimRetentionPolicy in) {
-        if (in == null) return null;
+        if (in == null) {
+            return null;
+        }
         PersistentVolumeClaimRetentionPolicyDTO d = new PersistentVolumeClaimRetentionPolicyDTO();
         d.setWhenDeleted(in.getWhenDeleted());
         d.setWhenScaled(in.getWhenScaled());
@@ -731,7 +747,9 @@ public class WorkloadConverter {
     }
 
     private OrdinalsDTO fromOrdinals(StatefulSetOrdinals in) {
-        if (in == null) return null;
+        if (in == null) {
+            return null;
+        }
         OrdinalsDTO d = new OrdinalsDTO();
         d.setStart(in.getStart());
         return d;
@@ -812,8 +830,12 @@ public class WorkloadConverter {
     /** staticIps 非空 → 写 ipAddrs 注解；为空 → 移除该 key（其余注解 key 不动） */
     private Map<String, String> withIpAddrs(Map<String, String> ann, List<String> staticIps) {
         boolean has = staticIps != null && !staticIps.isEmpty();
-        if (ann == null && !has) return null;
-        if (ann == null) ann = new LinkedHashMap<>();
+        if (ann == null && !has) {
+            return null;
+        }
+        if (ann == null) {
+            ann = new LinkedHashMap<>();
+        }
         if (has) {
             try {
                 ann.put(ANNOTATION_IP_ADDRS, MAPPER.writeValueAsString(staticIps));
@@ -832,7 +854,9 @@ public class WorkloadConverter {
             List<?> arr = MAPPER.readValue(raw, List.class);
             List<String> out = new ArrayList<>();
             for (Object o : arr) {
-                if (o != null) out.add(String.valueOf(o));
+                if (o != null) {
+                    out.add(String.valueOf(o));
+                }
             }
             return out;
         } catch (Exception e) {
@@ -844,7 +868,9 @@ public class WorkloadConverter {
      * PodTemplateDTO.annotations 为 Map<String,Object>，fabric8 为 Map<String,String>（泛型不变性），逐值转 String
      */
     private Map<String, String> toAnnotations(Map<String, Object> m) {
-        if (m == null || m.isEmpty()) return null;
+        if (m == null || m.isEmpty()) {
+            return null;
+        }
         Map<String, String> r = new LinkedHashMap<>();
         for (Map.Entry<String, Object> e : m.entrySet()) {
             r.put(e.getKey(), e.getValue() != null ? String.valueOf(e.getValue()) : null);
@@ -903,7 +929,9 @@ public class WorkloadConverter {
         if (hasText(c.getWorkingDir())) {
             b.withWorkingDir(c.getWorkingDir());
         }
-        if (hasText(c.getRestartPolicy())) b.withRestartPolicy(c.getRestartPolicy());
+        if (hasText(c.getRestartPolicy())) {
+            b.withRestartPolicy(c.getRestartPolicy());
+        }
         if (hasText(c.getImagePullPolicy())) {
             b.withImagePullPolicy(c.getImagePullPolicy());
         }
@@ -1175,9 +1203,15 @@ public class WorkloadConverter {
 
     private NodeSelectorRequirement toRequirement(NodeSelectorRequirementDTO r) {
         NodeSelectorRequirementBuilder b = new NodeSelectorRequirementBuilder();
-        if (hasText(r.getKey())) b.withKey(r.getKey());
-        if (hasText(r.getOperator())) b.withOperator(r.getOperator());
-        if (r.getValues() != null) b.withValues(r.getValues());
+        if (hasText(r.getKey())) {
+            b.withKey(r.getKey());
+        }
+        if (hasText(r.getOperator())) {
+            b.withOperator(r.getOperator());
+        }
+        if (r.getValues() != null) {
+            b.withValues(r.getValues());
+        }
         return b.build();
     }
 
@@ -1309,25 +1343,41 @@ public class WorkloadConverter {
         VolumeProjectionBuilder b = new VolumeProjectionBuilder();
         if (d.getServiceAccountToken() != null) {
             ServiceAccountTokenProjectionBuilder s = new ServiceAccountTokenProjectionBuilder();
-            if (hasText(d.getServiceAccountToken().getAudience()))
+            if (hasText(d.getServiceAccountToken().getAudience())) {
                 s.withAudience(d.getServiceAccountToken().getAudience());
-            if (d.getServiceAccountToken().getExpirationSeconds() != null)
+            }
+            if (d.getServiceAccountToken().getExpirationSeconds() != null) {
                 s.withExpirationSeconds(d.getServiceAccountToken().getExpirationSeconds());
-            if (hasText(d.getServiceAccountToken().getPath())) s.withPath(d.getServiceAccountToken().getPath());
+            }
+            if (hasText(d.getServiceAccountToken().getPath())) {
+                s.withPath(d.getServiceAccountToken().getPath());
+            }
             b.withServiceAccountToken(s.build());
         }
         if (d.getConfigMap() != null) {
             ConfigMapProjectionBuilder c = new ConfigMapProjectionBuilder();
-            if (hasText(d.getConfigMap().getName())) c.withName(d.getConfigMap().getName());
-            if (d.getConfigMap().getOptional() != null) c.withOptional(d.getConfigMap().getOptional());
-            if (notEmpty(d.getConfigMap().getItems())) c.withItems(toKeyToPath(d.getConfigMap().getItems()));
+            if (hasText(d.getConfigMap().getName())) {
+                c.withName(d.getConfigMap().getName());
+            }
+            if (d.getConfigMap().getOptional() != null) {
+                c.withOptional(d.getConfigMap().getOptional());
+            }
+            if (notEmpty(d.getConfigMap().getItems())) {
+                c.withItems(toKeyToPath(d.getConfigMap().getItems()));
+            }
             b.withConfigMap(c.build());
         }
         if (d.getSecret() != null) {
             SecretProjectionBuilder s = new SecretProjectionBuilder();
-            if (hasText(d.getSecret().getName())) s.withName(d.getSecret().getName());
-            if (d.getSecret().getOptional() != null) s.withOptional(d.getSecret().getOptional());
-            if (notEmpty(d.getSecret().getItems())) s.withItems(toKeyToPath(d.getSecret().getItems()));
+            if (hasText(d.getSecret().getName())) {
+                s.withName(d.getSecret().getName());
+            }
+            if (d.getSecret().getOptional() != null) {
+                s.withOptional(d.getSecret().getOptional());
+            }
+            if (notEmpty(d.getSecret().getItems())) {
+                s.withItems(toKeyToPath(d.getSecret().getItems()));
+            }
             b.withSecret(s.build());
         }
         if (d.getDownwardAPI() != null) {
@@ -1339,30 +1389,47 @@ public class WorkloadConverter {
         }
         if (d.getClusterTrustBundle() != null) {
             ClusterTrustBundleProjectionBuilder c = new ClusterTrustBundleProjectionBuilder();
-            if (hasText(d.getClusterTrustBundle().getName())) c.withName(d.getClusterTrustBundle().getName());
-            if (hasText(d.getClusterTrustBundle().getSignerName()))
+            if (hasText(d.getClusterTrustBundle().getName())) {
+                c.withName(d.getClusterTrustBundle().getName());
+            }
+            if (hasText(d.getClusterTrustBundle().getSignerName())) {
                 c.withSignerName(d.getClusterTrustBundle().getSignerName());
+            }
             LabelSelector ls = toLabelSelector(d.getClusterTrustBundle().getLabelSelector());
-            if (ls != null) c.withLabelSelector(ls);
-            if (d.getClusterTrustBundle().getOptional() != null)
+            if (ls != null) {
+                c.withLabelSelector(ls);
+            }
+            if (d.getClusterTrustBundle().getOptional() != null) {
                 c.withOptional(d.getClusterTrustBundle().getOptional());
-            if (hasText(d.getClusterTrustBundle().getPath())) c.withPath(d.getClusterTrustBundle().getPath());
+            }
+            if (hasText(d.getClusterTrustBundle().getPath())) {
+                c.withPath(d.getClusterTrustBundle().getPath());
+            }
             b.withClusterTrustBundle(c.build());
         }
         if (d.getPodCertificate() != null) {
             PodCertificateProjectionBuilder pc = new PodCertificateProjectionBuilder();
-            if (hasText(d.getPodCertificate().getSignerName()))
+            if (hasText(d.getPodCertificate().getSignerName())) {
                 pc.withSignerName(d.getPodCertificate().getSignerName());
-            if (hasText(d.getPodCertificate().getKeyType())) pc.withKeyType(d.getPodCertificate().getKeyType());
-            if (hasText(d.getPodCertificate().getCredentialBundlePath()))
+            }
+            if (hasText(d.getPodCertificate().getKeyType())) {
+                pc.withKeyType(d.getPodCertificate().getKeyType());
+            }
+            if (hasText(d.getPodCertificate().getCredentialBundlePath())) {
                 pc.withCredentialBundlePath(d.getPodCertificate().getCredentialBundlePath());
-            if (hasText(d.getPodCertificate().getKeyPath())) pc.withKeyPath(d.getPodCertificate().getKeyPath());
-            if (hasText(d.getPodCertificate().getCertificateChainPath()))
+            }
+            if (hasText(d.getPodCertificate().getKeyPath())) {
+                pc.withKeyPath(d.getPodCertificate().getKeyPath());
+            }
+            if (hasText(d.getPodCertificate().getCertificateChainPath())) {
                 pc.withCertificateChainPath(d.getPodCertificate().getCertificateChainPath());
-            if (d.getPodCertificate().getMaxExpirationSeconds() != null)
+            }
+            if (d.getPodCertificate().getMaxExpirationSeconds() != null) {
                 pc.withMaxExpirationSeconds(d.getPodCertificate().getMaxExpirationSeconds());
-            if (d.getPodCertificate().getUserAnnotations() != null && !d.getPodCertificate().getUserAnnotations().isEmpty())
+            }
+            if (d.getPodCertificate().getUserAnnotations() != null && !d.getPodCertificate().getUserAnnotations().isEmpty()) {
                 pc.withUserAnnotations(d.getPodCertificate().getUserAnnotations());
+            }
             b.withPodCertificate(pc.build());
         }
         return b.build();
@@ -1372,12 +1439,18 @@ public class WorkloadConverter {
      * DTO LabelSelector → fabric8；空壳（两字段皆无）返回 null 不写空对象
      */
     private LabelSelector toLabelSelector(LabelSelectorDTO d) {
-        if (d == null) return null;
+        if (d == null) {
+            return null;
+        }
         boolean hasLabels = d.getMatchLabels() != null && !d.getMatchLabels().isEmpty();
         boolean hasExprs = notEmpty(d.getMatchExpressions());
-        if (!hasLabels && !hasExprs) return null;
+        if (!hasLabels && !hasExprs) {
+            return null;
+        }
         LabelSelectorBuilder b = new LabelSelectorBuilder();
-        if (hasLabels) b.withMatchLabels(d.getMatchLabels());
+        if (hasLabels) {
+            b.withMatchLabels(d.getMatchLabels());
+        }
         if (hasExprs) {
             b.withMatchExpressions(d.getMatchExpressions().stream().map(r -> new LabelSelectorRequirementBuilder()
                     .withKey(r.getKey())
@@ -1401,21 +1474,33 @@ public class WorkloadConverter {
 
     private DownwardAPIVolumeFile toDownwardAPIFile(DownwardAPIVolumeFileDTO d) {
         DownwardAPIVolumeFileBuilder b = new DownwardAPIVolumeFileBuilder();
-        if (hasText(d.getPath())) b.withPath(d.getPath());
-        if (d.getMode() != null) b.withMode(d.getMode());
+        if (hasText(d.getPath())) {
+            b.withPath(d.getPath());
+        }
+        if (d.getMode() != null) {
+            b.withMode(d.getMode());
+        }
         if (d.getFieldRef() != null) {
             ObjectFieldSelectorBuilder f = new ObjectFieldSelectorBuilder();
-            if (hasText(d.getFieldRef().getApiVersion())) f.withApiVersion(d.getFieldRef().getApiVersion());
-            if (hasText(d.getFieldRef().getFieldPath())) f.withFieldPath(d.getFieldRef().getFieldPath());
+            if (hasText(d.getFieldRef().getApiVersion())) {
+                f.withApiVersion(d.getFieldRef().getApiVersion());
+            }
+            if (hasText(d.getFieldRef().getFieldPath())) {
+                f.withFieldPath(d.getFieldRef().getFieldPath());
+            }
             b.withFieldRef(f.build());
         }
         if (d.getResourceFieldRef() != null) {
             ResourceFieldSelectorBuilder r = new ResourceFieldSelectorBuilder();
-            if (hasText(d.getResourceFieldRef().getContainerName()))
+            if (hasText(d.getResourceFieldRef().getContainerName())) {
                 r.withContainerName(d.getResourceFieldRef().getContainerName());
-            if (d.getResourceFieldRef().getDivisor() != null)
+            }
+            if (d.getResourceFieldRef().getDivisor() != null) {
                 r.withDivisor(QuantityUtil.fromBase(d.getResourceFieldRef().getDivisor()));
-            if (hasText(d.getResourceFieldRef().getResource())) r.withResource(d.getResourceFieldRef().getResource());
+            }
+            if (hasText(d.getResourceFieldRef().getResource())) {
+                r.withResource(d.getResourceFieldRef().getResource());
+            }
             b.withResourceFieldRef(r.build());
         }
         return b.build();
@@ -1423,11 +1508,18 @@ public class WorkloadConverter {
 
     private CSIVolumeSource toCsi(CsiVolumeDTO d) {
         CSIVolumeSourceBuilder b = new CSIVolumeSourceBuilder();
-        if (hasText(d.getDriver())) b.withDriver(d.getDriver());
-        if (d.getReadOnly() != null) b.withReadOnly(d.getReadOnly());
-        if (hasText(d.getFsType())) b.withFsType(d.getFsType());
-        if (d.getVolumeAttributes() != null && !d.getVolumeAttributes().isEmpty())
+        if (hasText(d.getDriver())) {
+            b.withDriver(d.getDriver());
+        }
+        if (d.getReadOnly() != null) {
+            b.withReadOnly(d.getReadOnly());
+        }
+        if (hasText(d.getFsType())) {
+            b.withFsType(d.getFsType());
+        }
+        if (d.getVolumeAttributes() != null && !d.getVolumeAttributes().isEmpty()) {
             b.withVolumeAttributes(d.getVolumeAttributes());
+        }
         if (d.getNodePublishSecretRef() != null && hasText(d.getNodePublishSecretRef().getName())) {
             b.withNodePublishSecretRef(new LocalObjectReferenceBuilder().withName(d.getNodePublishSecretRef().getName()).build());
         }
@@ -1436,9 +1528,15 @@ public class WorkloadConverter {
 
     private NFSVolumeSource toNfs(NfsVolumeDTO d) {
         NFSVolumeSourceBuilder b = new NFSVolumeSourceBuilder();
-        if (hasText(d.getServer())) b.withServer(d.getServer());
-        if (hasText(d.getPath())) b.withPath(d.getPath());
-        if (d.getReadOnly() != null) b.withReadOnly(d.getReadOnly());
+        if (hasText(d.getServer())) {
+            b.withServer(d.getServer());
+        }
+        if (hasText(d.getPath())) {
+            b.withPath(d.getPath());
+        }
+        if (d.getReadOnly() != null) {
+            b.withReadOnly(d.getReadOnly());
+        }
         return b.build();
     }
 
@@ -1451,7 +1549,9 @@ public class WorkloadConverter {
     }
 
     private DeploymentStrategy toDeploymentStrategy(StrategyDTO s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         DeploymentStrategyBuilder b = new DeploymentStrategyBuilder();
         if (hasText(s.getType())) {
             b.withType(s.getType());
@@ -1471,33 +1571,48 @@ public class WorkloadConverter {
     }
 
     private StatefulSetUpdateStrategy toStatefulSetUpdateStrategy(StrategyDTO s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         StatefulSetUpdateStrategyBuilder b = new StatefulSetUpdateStrategyBuilder();
-        if (hasText(s.getType())) b.withType(s.getType());
+        if (hasText(s.getType())) {
+            b.withType(s.getType());
+        }
         RollingUpdateDTO ru = s.getRollingUpdate();
         if (ru != null && (ru.getPartition() != null || hasText(ru.getMaxUnavailable()))) {
             RollingUpdateStatefulSetStrategyBuilder r = new RollingUpdateStatefulSetStrategyBuilder();
-            if (hasText(ru.getMaxUnavailable())) r.withMaxUnavailable(toIntOrString(ru.getMaxUnavailable()));
-            if (ru.getPartition() != null) r.withPartition(ru.getPartition());
+            if (hasText(ru.getMaxUnavailable())) {
+                r.withMaxUnavailable(toIntOrString(ru.getMaxUnavailable()));
+            }
+            if (ru.getPartition() != null) {
+                r.withPartition(ru.getPartition());
+            }
             b.withRollingUpdate(r.build());
         }
         return b.build();
     }
 
     private DaemonSetUpdateStrategy toDaemonSetUpdateStrategy(StrategyDTO s) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         DaemonSetUpdateStrategyBuilder b = new DaemonSetUpdateStrategyBuilder();
-        if (hasText(s.getType())) b.withType(s.getType());
+        if (hasText(s.getType())) {
+            b.withType(s.getType());
+        }
         RollingUpdateDTO ru = s.getRollingUpdate();
-        if (ru != null && hasText(ru.getMaxUnavailable()))
+        if (ru != null && hasText(ru.getMaxUnavailable())) {
             b.withRollingUpdate(new RollingUpdateDaemonSetBuilder()
                     .withMaxUnavailable(toIntOrString(ru.getMaxUnavailable()))
                     .build());
+        }
         return b.build();
     }
 
     private List<PersistentVolumeClaim> toPvcTemplates(List<PvcTemplateDTO> list) {
-        if (list == null || list.isEmpty()) return null;
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
         return list.stream().map(t -> {
             // storage 缺省时不挂 resources（Map.of 不容忍 null 值）
             VolumeResourceRequirements res = t.getStorage() != null
@@ -1516,12 +1631,16 @@ public class WorkloadConverter {
     }
 
     private StatefulSetPersistentVolumeClaimRetentionPolicy toPvcRetentionPolicy(PersistentVolumeClaimRetentionPolicyDTO in) {
-        if (in == null) return null;
+        if (in == null) {
+            return null;
+        }
         return new StatefulSetPersistentVolumeClaimRetentionPolicy(in.getWhenDeleted(), in.getWhenScaled());
     }
 
     private StatefulSetOrdinals toOrdinals(OrdinalsDTO in) {
-        if (in == null || in.getStart() == null) return null;
+        if (in == null || in.getStart() == null) {
+            return null;
+        }
         return new StatefulSetOrdinals(in.getStart());
     }
 
@@ -1557,7 +1676,9 @@ public class WorkloadConverter {
      * description → metadata.annotations["description"]（spec D6）；无描述时返回 null 不写空块
      */
     private Map<String, String> effectiveAnnotations(WorkloadDTO dto) {
-        if (!hasText(dto.getDescription())) return null;
+        if (!hasText(dto.getDescription())) {
+            return null;
+        }
         Map<String, String> annotations = new LinkedHashMap<>();
         annotations.put("description", dto.getDescription());
         return annotations;
@@ -1589,9 +1710,13 @@ public class WorkloadConverter {
         if (conds != null) {
             for (T c : conds) {
                 String conditionType = type.apply(c);
-                if ("True".equals(status.apply(c)) && !NEGATIVE_WHEN_TRUE.contains(conditionType)) continue;
+                if ("True".equals(status.apply(c)) && !NEGATIVE_WHEN_TRUE.contains(conditionType)) {
+                    continue;
+                }
                 String line = condLine(conditionType, reason.apply(c), message.apply(c));
-                if (line != null) lines.add(line);
+                if (line != null) {
+                    lines.add(line);
+                }
             }
         }
         return lines.isEmpty() ? null : String.join("\n", lines);
@@ -1602,13 +1727,19 @@ public class WorkloadConverter {
      */
     private static String condLine(String type, String reason, String message) {
         StringBuilder sb = new StringBuilder();
-        if (hasText(type)) sb.append(type);
+        if (hasText(type)) {
+            sb.append(type);
+        }
         if (hasText(reason)) {
-            if (!sb.isEmpty()) sb.append(' ');
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
             sb.append(reason);
         }
         if (hasText(message)) {
-            if (!sb.isEmpty()) sb.append(": ");
+            if (!sb.isEmpty()) {
+                sb.append(": ");
+            }
             sb.append(message);
         }
         return sb.isEmpty() ? null : sb.toString();
@@ -1619,7 +1750,9 @@ public class WorkloadConverter {
      * 否则按 string（命名端口如 "http"、百分比如 "25%"）。用 String 构造器会把 "8080" 变成字符串，被 API server 当命名端口拒绝。
      */
     private static IntOrString toIntOrString(String value) {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         String s = value.trim();
         if (s.matches("-?\\d+")) {
             try {

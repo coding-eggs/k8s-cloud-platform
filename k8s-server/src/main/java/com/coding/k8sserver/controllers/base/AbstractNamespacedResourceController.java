@@ -223,8 +223,9 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         var supplied = body.getTenantId();
         if ((org.springframework.util.StringUtils.hasText(supplied) && org.springframework.util.StringUtils.hasText(tenantId)
                 && !supplied.equals(tenantId)) || (org.springframework.util.StringUtils.hasText(body.getClusterId())
-                && !clusterId.equals(body.getClusterId())))
+                && !clusterId.equals(body.getClusterId()))) {
             throw com.coding.common.security.NamespaceOwnership.mismatch();
+        }
         var ctx = resolve(org.springframework.util.StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
         body.setTenantId(ctx.tenantId());
         body.setClusterId(clusterId);
@@ -232,7 +233,9 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     }
 
     protected AccessContext resolve(String explicitTenantId, String clusterId, String namespace) {
-        if (accessBoundary() == AccessBoundary.PLATFORM) accessResolver.resolvePlatformNamespacedAccess(clusterId);
+        if (accessBoundary() == AccessBoundary.PLATFORM) {
+            accessResolver.resolvePlatformNamespacedAccess(clusterId);
+        }
         return accessResolver.resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
     }
 

@@ -52,6 +52,14 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final WorkloadConverter converter;
     @FunctionalInterface
     public interface PodGuard {
+        /**
+         * 在工作负载操作前校验 Pod 规格。
+         *
+         * @param client Kubernetes 客户端
+         * @param namespace 命名空间
+         * @param spec Pod 规格
+         * @param scaleOnly 是否仅调整副本数
+         */
         void enforce(KubernetesClient client, String namespace, PodSpec spec, boolean scaleOnly);
     }
     private final PodGuard podGuard;
@@ -276,14 +284,18 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     /** 校验与写入绑定到同类型对象、同一 resourceVersion。并发修改交给 API server 返回冲突。 */
     public WorkloadDTO scale(WorkloadDTO request, Consumer<WorkloadDTO> checkOwner) {
         Integer count = request.getReplicas();
-        if (count == null || count < 0) throw new CloudPlatformException(EnumResponseType.ERROR, "副本数必须为非负整数");
+        if (count == null || count < 0) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "副本数必须为非负整数");
+        }
         String ns = request.getNamespace();
         String name = request.getName();
         var patchType = PatchContext.of(PatchType.JSON_MERGE);
         if (WorkloadConverter.KIND_DEPLOYMENT.equals(request.getKind())) {
             var resource = client.apps().deployments().inNamespace(ns).withName(name);
             var live = resource.get();
-            if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            if (live == null) {
+                throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            }
             checkOwner.accept(converter.revert(live));
             checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
@@ -291,7 +303,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         if (WorkloadConverter.KIND_STATEFULSET.equals(request.getKind())) {
             var resource = client.apps().statefulSets().inNamespace(ns).withName(name);
             var live = resource.get();
-            if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            if (live == null) {
+                throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            }
             checkOwner.accept(converter.revert(live));
             checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
@@ -598,12 +612,18 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private static List<WorkloadRevisionDTO> newestFirst(NavigableMap<Long, WorkloadRevisionDTO> byRevision,
                                                           Map<Long, PodTemplateSpec> templates) {
         byRevision.forEach((rev, item) -> {
-            if (StringUtils.hasText(item.getChangeCause())) return;
+            if (StringUtils.hasText(item.getChangeCause())) {
+                return;
+            }
             Long prior = byRevision.lowerKey(rev);
-            if (prior == null) return;
+            if (prior == null) {
+                return;
+            }
             var a = templates.get(prior);
             var b = templates.get(rev);
-            if (a == null || b == null || a.getSpec() == null || b.getSpec() == null) return;
+            if (a == null || b == null || a.getSpec() == null || b.getSpec() == null) {
+                return;
+            }
             List<String> changes = new ArrayList<>();
             var previous = containerFields(a, Container::getImage);
             var current = containerFields(b, Container::getImage);
@@ -611,11 +631,21 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 item.setChangeCause("相比 #" + prior + " 变更了容器列表");
                 return;
             }
-            if (!previous.equals(current)) changes.add("镜像");
-            if (!containerFields(a, Container::getCommand).equals(containerFields(b, Container::getCommand))) changes.add("启动命令");
-            if (!containerFields(a, Container::getArgs).equals(containerFields(b, Container::getArgs))) changes.add("启动参数");
-            if (!containerFields(a, Container::getResources).equals(containerFields(b, Container::getResources))) changes.add("资源配置");
-            if (!changes.isEmpty()) item.setChangeCause("相比 #" + prior + " 变更了" + String.join("、", changes));
+            if (!previous.equals(current)) {
+                changes.add("镜像");
+            }
+            if (!containerFields(a, Container::getCommand).equals(containerFields(b, Container::getCommand))) {
+                changes.add("启动命令");
+            }
+            if (!containerFields(a, Container::getArgs).equals(containerFields(b, Container::getArgs))) {
+                changes.add("启动参数");
+            }
+            if (!containerFields(a, Container::getResources).equals(containerFields(b, Container::getResources))) {
+                changes.add("资源配置");
+            }
+            if (!changes.isEmpty()) {
+                item.setChangeCause("相比 #" + prior + " 变更了" + String.join("、", changes));
+            }
         });
         return new ArrayList<>(byRevision.descendingMap().values());
     }
@@ -624,10 +654,12 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                                                         java.util.function.Function<Container, ?> read) {
         Map<String, Object> result = new java.util.HashMap<>();
         var spec = template.getSpec();
-        if (spec.getInitContainers() != null)
+        if (spec.getInitContainers() != null) {
             spec.getInitContainers().forEach(c -> result.put("init/" + c.getName(), read.apply(c)));
-        if (spec.getContainers() != null)
+        }
+        if (spec.getContainers() != null) {
             spec.getContainers().forEach(c -> result.put(c.getName(), read.apply(c)));
+        }
         return result;
     }
 

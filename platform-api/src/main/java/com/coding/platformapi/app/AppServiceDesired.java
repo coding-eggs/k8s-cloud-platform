@@ -136,8 +136,9 @@ public final class AppServiceDesired {
         if (gpu != null) {
             out.put("gpuSpecId", gpu.specId());
             out.put("gpuCards", gpu.cards());
-            if (gpu.releaseFirst() && !Boolean.TRUE.equals(raw.get("persistenceEnabled")))
+            if (gpu.releaseFirst() && !Boolean.TRUE.equals(raw.get("persistenceEnabled"))) {
                 out.put("gpuUpdateStrategy", "ReleaseFirst");
+            }
         }
         out.put("env", normalizeEnv(raw.get("env")));
         List<Map<String, Object>> files = normalizeConfigFiles(raw.get("configFiles"), dataMountPath(raw, port));

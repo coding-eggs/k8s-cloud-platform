@@ -44,10 +44,15 @@ class MapperXmlBindingTest {
             new XMLMapperBuilder(input, config, resource, config.getSqlFragments()).parse();
         }
         var soon = config.getMappedStatement(NamespaceRequestMapper.class.getName() + ".soon");
-        assertThat(soon.getBoundSql(Map.of()).getSql()).doesNotContain("tenant_id");
-        assertThat(soon.getBoundSql(Map.of("tenant", "t1")).getSql()).contains("tenant_id");
+        var allTenants = soon.getBoundSql(Map.of());
+        var oneTenant = soon.getBoundSql(Map.of("tenant", "t1"));
+        assertThat(allTenants.getSql()).doesNotContainPattern("(?i)\\bWHERE\\b[\\s\\S]*\\btenant_id\\b");
+        assertThat(allTenants.getParameterMappings()).isEmpty();
+        assertThat(oneTenant.getSql()).containsPattern("(?i)\\bAND\\s+tenant_id\\s*=\\s*\\?");
+        assertThat(oneTenant.getParameterMappings()).extracting(mapping -> mapping.getProperty()).containsExactly("tenant");
         var queue = config.getMappedStatement(NamespaceRequestMapper.class.getName() + ".reviewQueue");
-        assertThat(queue.getBoundSql(Map.of("pendingOnly", false)).getSql()).doesNotContain("r.status");
-        assertThat(queue.getBoundSql(Map.of("pendingOnly", true)).getSql()).contains("r.status");
+        String statusFilter = "(?i)\\bWHERE\\s+r\\.status\\s+IN\\s*\\(";
+        assertThat(queue.getBoundSql(Map.of("pendingOnly", false)).getSql()).doesNotContainPattern(statusFilter);
+        assertThat(queue.getBoundSql(Map.of("pendingOnly", true)).getSql()).containsPattern(statusFilter);
     }
 }

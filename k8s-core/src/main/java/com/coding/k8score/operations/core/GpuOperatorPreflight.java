@@ -28,11 +28,15 @@ public class GpuOperatorPreflight {
         GpuRuntimeInventory.collect(result, client, clusterId, listed);
         result.setNamespacePolicy(read(result, "get namespaces/gpu-operator", () -> {
             var namespace = client.namespaces().withName(NS).get();
-            if (namespace == null) return "ABSENT";
+            if (namespace == null) {
+                return "ABSENT";
+            }
             var label = namespace.getMetadata().getLabels().get("pod-security.kubernetes.io/enforce");
             return label == null ? "UNLABELED" : label.toUpperCase(Locale.ROOT);
         }));
-        if (result.getNamespacePolicy() == null) result.setNamespacePolicy("UNKNOWN");
+        if (result.getNamespacePolicy() == null) {
+            result.setNamespacePolicy("UNKNOWN");
+        }
         var policy = read(result, "list clusterpolicies.nvidia.com", () -> {
             try {
                 var context = new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
@@ -40,7 +44,9 @@ public class GpuOperatorPreflight {
                         .withKind("ClusterPolicy").withScope("Cluster").build();
                 return !client.genericKubernetesResources(context).list().getItems().isEmpty();
             } catch (KubernetesClientException e) {
-                if (e.getCode()==404) return false;
+                if (e.getCode()==404) {
+                    return false;
+                }
                 throw e;
             }
         });
@@ -63,11 +69,15 @@ public class GpuOperatorPreflight {
                 new Permission("resource.k8s.io","deviceclasses",false), new Permission("apps", "deployments", true), new Permission("apiextensions.k8s.io", "customresourcedefinitions", false),
                 new Permission("rbac.authorization.k8s.io", "clusterroles", false),
                 new Permission("rbac.authorization.k8s.io", "clusterrolebindings", false)));
-        if ("ABSENT".equals(result.getNamespacePolicy())) required.add(new Permission("", "namespaces", false));
+        if ("ABSENT".equals(result.getNamespacePolicy())) {
+            required.add(new Permission("", "namespaces", false));
+        }
         boolean complete = true;
         for (var permission : required) {
             for (var verb : List.of("create", "patch")) {
-                if ("namespaces".equals(permission.resource()) && "patch".equals(verb)) continue;
+                if ("namespaces".equals(permission.resource()) && "patch".equals(verb)) {
+                    continue;
+                }
                 var review = new SelfSubjectAccessReviewBuilder().withNewSpec().withNewResourceAttributes()
                         .withGroup(permission.group()).withResource(permission.resource()).withVerb(verb)
                         .withNamespace(permission.namespaced() ? NS : null).endResourceAttributes().endSpec().build();
@@ -80,7 +90,9 @@ public class GpuOperatorPreflight {
                 var status = answer.getStatus();
                 String scope = verb + " " + permission.resource() + (permission.group().isEmpty() ? "" : "." + permission.group())
                         + (permission.namespaced() ? "（gpu-operator）" : "（集群）");
-                if (Boolean.TRUE.equals(status.getAllowed())) continue;
+                if (Boolean.TRUE.equals(status.getAllowed())) {
+                    continue;
+                }
                 if (status.getEvaluationError() != null && !status.getEvaluationError().isBlank()) {
                     result.getUnknownScopes().add("权限判定 " + scope);
                     complete = false;

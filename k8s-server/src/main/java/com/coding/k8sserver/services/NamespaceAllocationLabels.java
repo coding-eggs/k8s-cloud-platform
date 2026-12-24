@@ -28,7 +28,9 @@ public class NamespaceAllocationLabels {
                     try {
                         transaction.executeWithoutResult(tx -> {
                             var locked = allocations.lock(row.getId());
-                            if (locked != null && "ACTIVE".equals(locked.getLifecycle())) ensure(row.getId());
+                            if (locked != null && "ACTIVE".equals(locked.getLifecycle())) {
+                                ensure(row.getId());
+                            }
                         });
                     } catch (Exception e) {
                         log.warn("未同步空间分配标签 allocation={} reason={}",row.getId(),e.getMessage());
@@ -39,18 +41,24 @@ public class NamespaceAllocationLabels {
     }
 
     public void ensure(String id) {
-        if (id == null || id.isBlank()) throw NamespaceOwnership.mismatch();
+        if (id == null || id.isBlank()) {
+            throw NamespaceOwnership.mismatch();
+        }
         var row = allocations.selectByPrimaryKey(id);
         if (row == null || !id.equals(row.getId())
-                || !("ACTIVE".equals(row.getLifecycle()) || "ALLOCATING".equals(row.getLifecycle())))
+                || !("ACTIVE".equals(row.getLifecycle()) || "ALLOCATING".equals(row.getLifecycle()))) {
             throw NamespaceOwnership.mismatch();
+        }
         var matches = allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
-        if (matches == null || matches.size() != 1 || !id.equals(matches.getFirst().getId()))
+        if (matches == null || matches.size() != 1 || !id.equals(matches.getFirst().getId())) {
             throw NamespaceOwnership.mismatch();
+        }
         var client = clients.getAdminClient(row.getClusterId());
         var ns = client.namespaces().withName(row.getNamespace()).get();
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null || row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()
-                || !row.getNamespaceUid().equals(ns.getMetadata().getUid())) throw NamespaceOwnership.mismatch();
+                || !row.getNamespaceUid().equals(ns.getMetadata().getUid())) {
+            throw NamespaceOwnership.mismatch();
+        }
         ensureVerified(client, ns, id);
     }
 
@@ -59,11 +67,19 @@ public class NamespaceAllocationLabels {
         var meta = ns.getMetadata();
         var old = meta.getLabels() == null ? null : meta.getLabels().get(NamespaceOwnership.LABEL);
         var request = meta.getAnnotations() == null ? null : meta.getAnnotations().get("platform.coding/namespace-request");
-        if (request != null && !id.equals(request)) throw NamespaceOwnership.mismatch();
-        if (id.equals(old)) return;
-        if (old != null || meta.getResourceVersion() == null) throw NamespaceOwnership.mismatch();
+        if (request != null && !id.equals(request)) {
+            throw NamespaceOwnership.mismatch();
+        }
+        if (id.equals(old)) {
+            return;
+        }
+        if (old != null || meta.getResourceVersion() == null) {
+            throw NamespaceOwnership.mismatch();
+        }
         var updated = new java.util.LinkedHashMap<String, String>();
-        if (meta.getLabels() != null) updated.putAll(meta.getLabels());
+        if (meta.getLabels() != null) {
+            updated.putAll(meta.getLabels());
+        }
         updated.put(NamespaceOwnership.LABEL, id);
         meta.setLabels(updated);
         client.resource(ns).lockResourceVersion(meta.getResourceVersion()).update();

@@ -27,7 +27,9 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
 
     @Override
     public PodDTO revert(Pod pod) {
-        if (pod == null) return null;
+        if (pod == null) {
+            return null;
+        }
         PodDTO dto = new PodDTO();
         if (pod.getMetadata() != null) {
             dto.setUid(pod.getMetadata().getUid());
@@ -49,14 +51,16 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         Map<String, ContainerStatus> regStatus = new HashMap<>();
         Map<String, ContainerStatus> initStatus = new HashMap<>();
         if (pod.getStatus() != null) {
-            if (pod.getStatus().getContainerStatuses() != null)
+            if (pod.getStatus().getContainerStatuses() != null) {
                 for (ContainerStatus cs : pod.getStatus().getContainerStatuses()) {
                     regStatus.put(cs.getName(), cs);
                 }
-            if (pod.getStatus().getInitContainerStatuses() != null)
+            }
+            if (pod.getStatus().getInitContainerStatuses() != null) {
                 for (ContainerStatus cs : pod.getStatus().getInitContainerStatuses()) {
                     initStatus.put(cs.getName(), cs);
                 }
+            }
         }
 
         List<PodContainerDTO> details = new ArrayList<>();
@@ -80,7 +84,9 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
             dto.setPodIp(pod.getStatus().getPodIP());
             dto.setHostIp(pod.getStatus().getHostIP());
             int restarts = 0;
-            for (PodContainerDTO d : details) restarts += (d.getRestartCount() != null ? d.getRestartCount() : 0);
+            for (PodContainerDTO d : details) {
+                restarts += (d.getRestartCount() != null ? d.getRestartCount() : 0);
+            }
             dto.setRestarts(restarts);
             dto.setStatusReason(buildStatusReason(pod, details));
         }
@@ -96,8 +102,12 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         if (pod.getStatus() != null && pod.getStatus().getConditions() != null) {
             Map<String, String> hasKey = new HashMap<>();
             for (PodCondition c : pod.getStatus().getConditions()) {
-                if ("True".equals(c.getStatus())) continue;
-                if (hasKey.containsKey(c.getReason() + c.getMessage())) continue;
+                if ("True".equals(c.getStatus())) {
+                    continue;
+                }
+                if (hasKey.containsKey(c.getReason() + c.getMessage())) {
+                    continue;
+                }
                 String line = condLine(c.getType(), c.getReason(), c.getMessage());
                 if (line != null) {
                     lines.add(line);
@@ -108,9 +118,13 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         for (PodContainerDTO d : details) {
             if (!"Running".equals(d.getState())  && !"Completed".equals(d.getReason())) {
                 StringBuilder sb = new StringBuilder();
-                if (hasText(d.getName())) sb.append('[').append(d.getName()).append("] ");
+                if (hasText(d.getName())) {
+                    sb.append('[').append(d.getName()).append("] ");
+                }
                 sb.append(d.getReason());
-                if (hasText(d.getMessage())) sb.append(": ").append(d.getMessage());
+                if (hasText(d.getMessage())) {
+                    sb.append(": ").append(d.getMessage());
+                }
                 lines.add(sb.toString());
             }
         }
@@ -120,13 +134,19 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
     /** 条件行：Type reason: message（缺哪段省哪段，全空返回 null） */
     private static String condLine(String type, String reason, String message) {
         StringBuilder sb = new StringBuilder();
-        if (hasText(type)) sb.append(type);
+        if (hasText(type)) {
+            sb.append(type);
+        }
         if (hasText(reason)) {
-            if (!sb.isEmpty()) sb.append(' ');
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
             sb.append(reason);
         }
         if (hasText(message)) {
-            if (!sb.isEmpty()) sb.append(": ");
+            if (!sb.isEmpty()) {
+                sb.append(": ");
+            }
             sb.append(message);
         }
         return sb.isEmpty() ? null : sb.toString();
@@ -146,16 +166,33 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         d.setArgs(c.getArgs());
         d.setWorkingDir(c.getWorkingDir());
         d.setImagePullPolicy(c.getImagePullPolicy());
-        if (c.getEnv() != null) d.setEnvs(c.getEnv().stream().map(this::fromEnv).toList());
-        if (c.getEnvFrom() != null) d.setEnvFrom(c.getEnvFrom().stream().map(this::fromEnvFrom).toList());
-        if (c.getPorts() != null) d.setPorts(c.getPorts().stream().map(this::fromPort).toList());
-        if (c.getResources() != null) d.setResources(fromResources(c.getResources()));
-        if (c.getLifecycle() != null) d.setLifecycle(fromLifecycle(c.getLifecycle()));
-        if (c.getLivenessProbe() != null) d.setLivenessProbe(fromProbe(c.getLivenessProbe()));
-        if (c.getReadinessProbe() != null) d.setReadinessProbe(fromProbe(c.getReadinessProbe()));
-        if (c.getStartupProbe() != null) d.setStartupProbe(fromProbe(c.getStartupProbe()));
-        if (c.getVolumeMounts() != null)
+        if (c.getEnv() != null) {
+            d.setEnvs(c.getEnv().stream().map(this::fromEnv).toList());
+        }
+        if (c.getEnvFrom() != null) {
+            d.setEnvFrom(c.getEnvFrom().stream().map(this::fromEnvFrom).toList());
+        }
+        if (c.getPorts() != null) {
+            d.setPorts(c.getPorts().stream().map(this::fromPort).toList());
+        }
+        if (c.getResources() != null) {
+            d.setResources(fromResources(c.getResources()));
+        }
+        if (c.getLifecycle() != null) {
+            d.setLifecycle(fromLifecycle(c.getLifecycle()));
+        }
+        if (c.getLivenessProbe() != null) {
+            d.setLivenessProbe(fromProbe(c.getLivenessProbe()));
+        }
+        if (c.getReadinessProbe() != null) {
+            d.setReadinessProbe(fromProbe(c.getReadinessProbe()));
+        }
+        if (c.getStartupProbe() != null) {
+            d.setStartupProbe(fromProbe(c.getStartupProbe()));
+        }
+        if (c.getVolumeMounts() != null) {
             d.setVolumeMounts(c.getVolumeMounts().stream().map(this::fromVolumeMount).toList());
+        }
 
         d.setInit(init);
         if (st != null) {
@@ -184,7 +221,9 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         EnvDTO d = new EnvDTO();
         d.setName(e.getName());
         d.setValue(e.getValue());
-        if (e.getValueFrom() != null) d.setValueFrom(fromValueFrom(e.getValueFrom()));
+        if (e.getValueFrom() != null) {
+            d.setValueFrom(fromValueFrom(e.getValueFrom()));
+        }
         return d;
     }
 
@@ -270,8 +309,12 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
 
     private LifecycleDTO fromLifecycle(Lifecycle l) {
         LifecycleDTO d = new LifecycleDTO();
-        if (l.getPostStart() != null) d.setPostStart(fromHandler(l.getPostStart()));
-        if (l.getPreStop() != null) d.setPreStop(fromHandler(l.getPreStop()));
+        if (l.getPostStart() != null) {
+            d.setPostStart(fromHandler(l.getPostStart()));
+        }
+        if (l.getPreStop() != null) {
+            d.setPreStop(fromHandler(l.getPreStop()));
+        }
         return d;
     }
 

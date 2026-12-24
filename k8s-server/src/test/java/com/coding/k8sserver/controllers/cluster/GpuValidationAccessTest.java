@@ -28,10 +28,12 @@ class GpuValidationAccessTest {
     @Test void bothDatabaseInstallationsBindTheThreeEndpointsToClusterManagement() throws Exception {
         for (String file : List.of("install.sql","migration/V2026_12_10_6__gpu_validation.sql")) {
             var sql = Files.readString(Path.of("../platform-data/src/main/resources/db",file));
-            for (var suffix : List.of("","/retest","/log"))
+            for (var suffix : List.of("","/retest","/log")) {
                 assertThat(sql).contains("'/cluster/gpu-validations" + suffix + "','POST','platform:cluster:manage'");
-            for (var id : List.of("list","retest","log"))
+            }
+            for (var id : List.of("list","retest","log")) {
                 assertThat(sql).contains("'builtin_role_admin','perm_gpu_val_" + id + "'");
+            }
         }
     }
 }

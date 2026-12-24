@@ -31,8 +31,9 @@ public class NodeGpuDTO {
         }
         resources.forEach((key, resource) -> {
             resource.setRequested(requests.getOrDefault(key, 0L));
-            if ("WHOLE".equals(mode) && resource.getAllocatable() != null)
+            if ("WHOLE".equals(mode) && resource.getAllocatable() != null) {
                 resource.setRemaining(Math.max(0, resource.getAllocatable() - resource.getRequested()));
+            }
         });
     }
 

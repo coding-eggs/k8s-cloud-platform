@@ -924,7 +924,9 @@ public class ComponentRecipeCatalog {
 
     public static String groupOf(String key) {
         var volume = MonitoringStorage.forField(key);
-        if (volume != null) return volume.name();
+        if (volume != null) {
+            return volume.name();
+        }
         return EDITABLE_GROUPS.getOrDefault(key, "其他配置");
     }
 
@@ -938,7 +940,9 @@ public class ComponentRecipeCatalog {
 
     public static String labelOf(String key) {
         var volume = MonitoringStorage.forField(key);
-        if (volume != null) return volume.label(key);
+        if (volume != null) {
+            return volume.label(key);
+        }
         return EDITABLE_LABELS.getOrDefault(key, key);
     }
 

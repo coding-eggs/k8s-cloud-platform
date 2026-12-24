@@ -254,8 +254,12 @@ public class WorkloadService {
     }
 
     public WorkloadDTO update(WorkloadDTO dto) {
-        if (Boolean.TRUE.equals(dto.getReplicasOnly())) return k8s.update(dto);
-        if (dto.getPodTemplate() == null) graftExistingSpec(dto); // 仅伸缩快捷（无 Pod 模板）：先取现有规格，否则校验会以「缺少 Pod 模板」拒绝
+        if (Boolean.TRUE.equals(dto.getReplicasOnly())) {
+            return k8s.update(dto);
+        }
+        if (dto.getPodTemplate() == null) {
+            graftExistingSpec(dto); // 仅伸缩快捷（无 Pod 模板）：先取现有规格，否则校验会以「缺少 Pod 模板」拒绝
+        }
         validator.validate(dto);
         // 只有新规格里出现了依赖组件的开关才去读线上现值比对 —— 绝大多数编辑不多打一次集群
         if (templateOpensAnything(dto)) {
@@ -292,16 +296,22 @@ public class WorkloadService {
     // WorkloadConverter.buildTemplate 先复制工作负载标签，再以 Pod 模板同名标签覆盖。
     private static Map<String, String> templateLabels(WorkloadDTO dto) {
         Map<String, String> labels = new LinkedHashMap<>();
-        if (dto.getLabels() != null) labels.putAll(dto.getLabels());
+        if (dto.getLabels() != null) {
+            labels.putAll(dto.getLabels());
+        }
         PodTemplateDTO pt = dto.getPodTemplate();
-        if (pt != null && pt.getLabels() != null) labels.putAll(pt.getLabels());
+        if (pt != null && pt.getLabels() != null) {
+            labels.putAll(pt.getLabels());
+        }
         return labels;
     }
 
     /** 新规格里有没有任何「依赖组件的开关」处于开启值（没有就不必读线上现值比对） */
     private static boolean templateOpensAnything(WorkloadDTO dto) {
         PodTemplateDTO pt = dto.getPodTemplate();
-        if (pt == null) return false;
+        if (pt == null) {
+            return false;
+        }
         Map<String, String> l = templateLabels(dto);
         return ComponentFeatureGuard.opensAmbient(labelOf(l, LABEL_DATAPLANE_MODE), null, labelOf(l, LABEL_USE_WAYPOINT), null)
                 || CalicoService.addsValues(pt.getStaticIps(), null)
@@ -314,10 +324,14 @@ public class WorkloadService {
 
     /** 任意语言注解均可能触发注入；Instrumentation 可以是本命名空间的名字或 namespace/name。 */
     private static OtelInjection.Usage otelUsage(Map<String, ?> annotations) {
-        if (annotations == null) return OtelInjection.Usage.OFF;
+        if (annotations == null) {
+            return OtelInjection.Usage.OFF;
+        }
         boolean tracing = false, appLogs = false;
         for (var entry : annotations.entrySet()) {
-            if (!entry.getKey().startsWith(OTEL_INJECT_PREFIX) || !injectEnabled(entry.getValue())) continue;
+            if (!entry.getKey().startsWith(OTEL_INJECT_PREFIX) || !injectEnabled(entry.getValue())) {
+                continue;
+            }
             String ref = String.valueOf(entry.getValue()).trim();
             String name = ref.substring(ref.lastIndexOf('/') + 1);
             boolean logsOnly = "platform-instrumentation-logs".equals(name);
@@ -337,7 +351,9 @@ public class WorkloadService {
     }
 
     private static boolean injectEnabled(Object value) {
-        if (value == null) return false;
+        if (value == null) {
+            return false;
+        }
         String v = String.valueOf(value).trim();
         return !v.isEmpty() && !"false".equalsIgnoreCase(v);
     }
@@ -447,8 +463,12 @@ public class WorkloadService {
         // 旧版编辑器将网格标签写在工作负载本身。清空 Pod 标签时避免再次继承旧值。
         if (existing.getLabels() != null) {
             var meta = new LinkedHashMap<>(existing.getLabels());
-            if (req.getDataplaneMode() != null) meta.remove(LABEL_DATAPLANE_MODE);
-            if (req.getUseWaypoint() != null) meta.remove(LABEL_USE_WAYPOINT);
+            if (req.getDataplaneMode() != null) {
+                meta.remove(LABEL_DATAPLANE_MODE);
+            }
+            if (req.getUseWaypoint() != null) {
+                meta.remove(LABEL_USE_WAYPOINT);
+            }
             existing.setLabels(meta);
         }
         return k8s.update(existing);
@@ -649,7 +669,9 @@ public class WorkloadService {
 
     /** null=不动；空串=移除；有值=覆写（去空格） */
     private static void applyMeshLabel(Map<String, String> labels, String key, String value) {
-        if (value == null) return;
+        if (value == null) {
+            return;
+        }
         if (value.isBlank()) {
             labels.remove(key);
         } else {
@@ -659,7 +681,9 @@ public class WorkloadService {
 
     /** dataplane-mode 只认 Istio 的两个取值（null=不动 / 空串=移除 都放行） */
     private static void requireDataplaneMode(String mode) {
-        if (mode == null || mode.isBlank()) return;
+        if (mode == null || mode.isBlank()) {
+            return;
+        }
         if (!DATAPLANE_MODES.contains(mode.trim())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "dataplane-mode 取值仅支持 " + String.join(" / ", DATAPLANE_MODES) + "，收到: " + mode);
@@ -717,7 +741,11 @@ public class WorkloadService {
         }
         dto.setPodTemplate(existing.getPodTemplate());
         // strategy / volumeClaimTemplates 同样被校验读取，且 k8s-server 整体替换时缺了会丢：请求未带则沿用 existing
-        if (dto.getStrategy() == null) dto.setStrategy(existing.getStrategy());
-        if (dto.getVolumeClaimTemplates() == null) dto.setVolumeClaimTemplates(existing.getVolumeClaimTemplates());
+        if (dto.getStrategy() == null) {
+            dto.setStrategy(existing.getStrategy());
+        }
+        if (dto.getVolumeClaimTemplates() == null) {
+            dto.setVolumeClaimTemplates(existing.getVolumeClaimTemplates());
+        }
     }
 }

@@ -14,16 +14,21 @@ public final class NamespaceOwnership {
 
     public static PlatformTenantNamespace verify(List<PlatformTenantNamespace> rows, String supplied,
                                                   Supplier<String> liveUid) {
-        if (rows == null || rows.size() > 1) throw mismatch();
+        if (rows == null || rows.size() > 1) {
+            throw mismatch();
+        }
         if (rows.isEmpty()) {
-            if (StringUtils.hasText(supplied)) throw mismatch();
+            if (StringUtils.hasText(supplied)) {
+                throw mismatch();
+            }
             return null;
         }
         var row = rows.getFirst();
         if (!StringUtils.hasText(row.getTenantId()) || !StringUtils.hasText(row.getId())
                 || (StringUtils.hasText(supplied) && !supplied.equals(row.getTenantId()))
-                || !StringUtils.hasText(row.getNamespaceUid()) || !row.getNamespaceUid().equals(liveUid.get()))
+                || !StringUtils.hasText(row.getNamespaceUid()) || !row.getNamespaceUid().equals(liveUid.get())) {
             throw mismatch();
+        }
         return row;
     }
 

@@ -30,10 +30,16 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
 
     @Override
     public AuthorizationView view(String username, String tenantId) {
-        if (!StringUtils.hasText(username)) return null;
+        if (!StringUtils.hasText(username)) {
+            return null;
+        }
         var direct = cache.guardedGet(key(username, tenantId), ttl, TYPE, () -> closureService.directView(username, tenantId));
-        if (direct == null || !direct.requiresDelegation()) return direct;
-        if (tenantId == null) return null;
+        if (direct == null || !direct.requiresDelegation()) {
+            return direct;
+        }
+        if (tenantId == null) {
+            return null;
+        }
         // Do not copy platform grants into every tenant cache. Revoking a role evicts only the base key.
         boolean enabled = cache.guardedGet(tenantKey(tenantId), ttl, new TypeReference<Boolean>() {},
                 () -> closureService.enabledTenant(tenantId));

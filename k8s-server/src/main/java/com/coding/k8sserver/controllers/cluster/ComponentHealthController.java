@@ -43,13 +43,23 @@ public class ComponentHealthController implements AccessBoundaryAware {
     // GPU Operator 来自管理员预检，不能把它的命名空间加入租户可访问的共享清单。
     private boolean allowed(ComponentHealth.Target t) {
         if (t == null || t.namespace() == null || t.name() == null
-                || t.kind() == null || !Set.of("deployment", "daemonset", "statefulset").contains(t.kind())) return false;
+                || t.kind() == null || !Set.of("deployment", "daemonset", "statefulset").contains(t.kind())) {
+            return false;
+        }
         if (GpuOperatorPolicy.CODE.equals(t.namespace())) {
-            if (!GpuOperatorPolicy.CODE.equals(t.code()) || "statefulset".equals(t.kind())) return false;
-        } else if (!namespaces.contains(t.namespace())) return false;
-        if ((t.ready() == null) != (t.desired() == null)) return false;
+            if (!GpuOperatorPolicy.CODE.equals(t.code()) || "statefulset".equals(t.kind())) {
+                return false;
+            }
+        } else if (!namespaces.contains(t.namespace())) {
+            return false;
+        }
+        if ((t.ready() == null) != (t.desired() == null)) {
+            return false;
+        }
         // 仅实时查询接受前缀，不能把通配符用于按名字查询历史快照。
-        if (t.ready() == null && t.name().endsWith("*")) return t.name().matches("[a-z0-9][a-z0-9.-]{2,252}\\*");
+        if (t.ready() == null && t.name().endsWith("*")) {
+            return t.name().matches("[a-z0-9][a-z0-9.-]{2,252}\\*");
+        }
         return t.name().matches("[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?");
     }
 

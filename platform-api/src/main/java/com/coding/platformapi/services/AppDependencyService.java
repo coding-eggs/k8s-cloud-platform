@@ -282,9 +282,13 @@ public class AppDependencyService {
         boolean incomplete = false;
         List<AppDependencySecretRequestDTO.Copy> copies = new ArrayList<>();
         for (PlatformAppDependency dep : dependencies.selectByApp(app.getId())) {
-            if (!MIDDLEWARE.equals(dep.getType())) continue;
+            if (!MIDDLEWARE.equals(dep.getType())) {
+                continue;
+            }
             if (dep.getInstanceId() == null || dep.getInstanceId().isBlank()) {
-                if (required.contains(dep.getDepKey())) throw error("依赖 " + dep.getDepKey() + " 还没有关联实例");
+                if (required.contains(dep.getDepKey())) {
+                    throw error("依赖 " + dep.getDepKey() + " 还没有关联实例");
+                }
                 incomplete = true;
                 continue;
             }
@@ -292,12 +296,16 @@ public class AppDependencyService {
             try {
                 dto = middleware.connection(dep.getInstanceId(), app.getTenantId());
             } catch (RuntimeException e) {
-                if (required.contains(dep.getDepKey())) throw error("无法读取依赖 " + dep.getDepKey() + " 的连接信息，请核对实例和命名空间归属");
+                if (required.contains(dep.getDepKey())) {
+                    throw error("无法读取依赖 " + dep.getDepKey() + " 的连接信息，请核对实例和命名空间归属");
+                }
                 incomplete = true;
                 continue;
             }
             if (dto == null || dto.getInfo() == null || dto.getNamespace() == null || dto.getNamespace().isBlank()) {
-                if (required.contains(dep.getDepKey())) throw error("依赖 " + dep.getDepKey() + " 缺少连接信息");
+                if (required.contains(dep.getDepKey())) {
+                    throw error("依赖 " + dep.getDepKey() + " 缺少连接信息");
+                }
                 incomplete = true;
                 continue;
             }
@@ -788,8 +796,9 @@ public class AppDependencyService {
             if (dependency == null || !id.equals(dependency.getId())
                     || !java.util.Objects.equals(original.getInstanceId(), dependency.getInstanceId())
                     || !java.util.Objects.equals(current.getClusterId(), app.getClusterId())
-                    || !java.util.Objects.equals(current.getNamespace(), app.getNamespace()))
+                    || !java.util.Objects.equals(current.getNamespace(), app.getNamespace())) {
                 throw error("应用或依赖已变更，请重新确认初始化目标");
+            }
             AppInitResultDTO result = client.init(dto);
             boolean ok = result != null && result.isOk();
             dependencies.finishInit(id, attempt, ok ? "SUCCESS" : "FAILED", ok ? hash : null, cap(initLog(result)));

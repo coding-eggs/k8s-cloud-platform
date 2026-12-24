@@ -121,7 +121,9 @@ public class NotificationChannelService {
     public NotificationChannel defaultFor(String tenantId) {
         if (StringUtils.hasText(tenantId)) {
             NotificationChannel c = mapper.selectTenantDefault(tenantId);
-            if (isEnabled(c)) return c;
+            if (isEnabled(c)) {
+                return c;
+            }
         }
         NotificationChannel global = mapper.selectGlobalDefault();
         return isEnabled(global) ? global : null;
@@ -214,13 +216,17 @@ public class NotificationChannelService {
 
     private String maskedConfig(String config) {
         Map<String, String> cfg = parse(config);
-        if (!cfg.containsKey("passwordEnc")) return config;
+        if (!cfg.containsKey("passwordEnc")) {
+            return config;
+        }
         cfg.remove("passwordEnc");
         return json.writeValueAsString(cfg);
     }
 
     private Map<String, String> parse(String s) {
-        if (!StringUtils.hasText(s)) return new LinkedHashMap<>();
+        if (!StringUtils.hasText(s)) {
+            return new LinkedHashMap<>();
+        }
         return json.readValue(s, new TypeReference<LinkedHashMap<String, String>>() {});
     }
 }

@@ -137,12 +137,18 @@ public class AlertWebhookController {
             throw new IllegalArgumentException("告警推送需提供信封或数组");
         }
         JsonNode items = root.isArray() ? root : root.get("alerts");
-        if (items == null || items.isNull()) return List.of();
-        if (!items.isArray()) throw new IllegalArgumentException("alerts 必须是数组");
+        if (items == null || items.isNull()) {
+            return List.of();
+        }
+        if (!items.isArray()) {
+            throw new IllegalArgumentException("alerts 必须是数组");
+        }
         // 单条字段类型错误不应连累同一批合法的触发或恢复通知。
         List<AlertWebhookRequest.Alert> alerts = new ArrayList<>();
         for (JsonNode item : items) {
-            if (!item.isObject()) continue;
+            if (!item.isObject()) {
+                continue;
+            }
             try {
                 alerts.add(jsonMapper.treeToValue(item, AlertWebhookRequest.Alert.class));
             } catch (tools.jackson.core.JacksonException malformed) {

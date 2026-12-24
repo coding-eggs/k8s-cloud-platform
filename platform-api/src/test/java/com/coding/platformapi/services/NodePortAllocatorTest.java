@@ -196,8 +196,9 @@ class NodePortAllocatorTest {
         allocator.assignService(s, null);
         assertThat(s.getPorts()).extracting(ServicePortDTO::getNodePort)
                 .contains(30000).doesNotContain(30001, 30002).doesNotHaveDuplicates().doesNotContainNull();
-        for (var p : List.of(30001, 30002, 29999, 32768))
+        for (var p : List.of(30001, 30002, 29999, 32768)) {
             assertThatThrownBy(() -> allocator.assignService(service(p), null)).isInstanceOf(CloudPlatformException.class);
+        }
         assertThatThrownBy(() -> allocator.assignService(service(30000, 30000), null)).hasMessageContaining("重复");
     }
 

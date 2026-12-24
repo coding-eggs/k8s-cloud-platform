@@ -27,18 +27,24 @@ public final class QuantityUtil {
     }
 
     public static Map<String, BigDecimal> toBaseMap(Map<String, Quantity> m) {
-        if (m == null) return null;
+        if (m == null) {
+            return null;
+        }
         Map<String, BigDecimal> r = new LinkedHashMap<>();
-        for (Map.Entry<String, Quantity> e : m.entrySet())
+        for (Map.Entry<String, Quantity> e : m.entrySet()) {
             r.put(e.getKey(), toBase(e.getValue()));
+        }
         return r;
     }
 
     public static Map<String, Quantity> fromBaseMap(Map<String, BigDecimal> m) {
-        if (m == null) return null;
+        if (m == null) {
+            return null;
+        }
         Map<String, Quantity> q = new LinkedHashMap<>();
-        for (Map.Entry<String, BigDecimal> e : m.entrySet())
+        for (Map.Entry<String, BigDecimal> e : m.entrySet()) {
             q.put(e.getKey(), fromBase(e.getValue()));
+        }
         return q;
     }
 }

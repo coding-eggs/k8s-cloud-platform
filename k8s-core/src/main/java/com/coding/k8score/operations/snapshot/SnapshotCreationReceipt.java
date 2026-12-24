@@ -17,9 +17,13 @@ final class SnapshotCreationReceipt {
     }
 
     static String cursor(KubernetesResourceList<? extends HasMetadata> list) {
-        if (!list.getItems().isEmpty()) throw uncertain(list.getItems().getFirst(),"预定名称已被占用");
+        if (!list.getItems().isEmpty()) {
+            throw uncertain(list.getItems().getFirst(),"预定名称已被占用");
+        }
         String rv=list.getMetadata()==null ? null : list.getMetadata().getResourceVersion();
-        if (rv==null || rv.isBlank() || "0".equals(rv)) throw new IllegalStateException("未取得创建前的列表版本");
+        if (rv==null || rv.isBlank() || "0".equals(rv)) {
+            throw new IllegalStateException("未取得创建前的列表版本");
+        }
         return rv;
     }
 
@@ -29,34 +33,51 @@ final class SnapshotCreationReceipt {
 
     static <T extends HasMetadata> String resolve(Resource<T> named,T live,SnapshotRun run,String knownUid,
                                                   String cursor,Predicate<T> template) {
-        if (SnapshotAutomationOperations.owned(live,run,knownUid)) return live.getMetadata().getUid();
-        if (knownUid!=null || cursor==null || !intentMatches(live,run)) throw uncertain(live,"资源身份不符");
+        if (SnapshotAutomationOperations.owned(live,run,knownUid)) {
+            return live.getMetadata().getUid();
+        }
+        if (knownUid!=null || cursor==null || !intentMatches(live,run)) {
+            throw uncertain(live,"资源身份不符");
+        }
         var first=new CompletableFuture<T>();
         var options=new ListOptionsBuilder(exactName(live.getMetadata().getName()))
                 .withResourceVersion(cursor).withTimeoutSeconds(4L).build();
         try (Watch ignored=named.watch(options,new Watcher<>() {
             public void eventReceived(Action action,T obj) {
-                if (action==Action.ADDED) first.complete(obj);
-                if (action==Action.ERROR) first.completeExceptionally(uncertain(live,"创建事件历史不可读"));
+                if (action==Action.ADDED) {
+                    first.complete(obj);
+                }
+                if (action==Action.ERROR) {
+                    first.completeExceptionally(uncertain(live,"创建事件历史不可读"));
+                }
             }
             public boolean reconnecting() { return false; }
             public void onClose(WatcherException e) {
-                if (e!=null && e.isHttpGone()) first.completeExceptionally(uncertain(live,"创建事件历史已过期"));
-                else first.completeExceptionally(new KubernetesClientException("创建事件观察中断",e));
+                if (e!=null && e.isHttpGone()) {
+                    first.completeExceptionally(uncertain(live,"创建事件历史已过期"));
+                }
+                else {
+                    first.completeExceptionally(new KubernetesClientException("创建事件观察中断",e));
+                }
             }
         })) {
             T original=first.get(5,TimeUnit.SECONDS);
             if (!SnapshotAutomationOperations.sameUid(original,live.getMetadata().getUid())
                     || !original.getMetadata().getName().equals(live.getMetadata().getName())
                     || !original.getMetadata().getNamespace().equals(live.getMetadata().getNamespace())
-                    || !intentMatches(original,run) || !template.test(original) || !template.test(live))
+                    || !intentMatches(original,run) || !template.test(original) || !template.test(live)) {
                 throw uncertain(live,"首个创建事件与当前 UID 或规格不符");
+            }
             return live.getMetadata().getUid();
         } catch (KubernetesClientException e) {
-            if (e.getCode()==410) throw uncertain(live,"创建事件历史已过期");
+            if (e.getCode()==410) {
+                throw uncertain(live,"创建事件历史已过期");
+            }
             throw e;
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException cause) throw cause;
+            if (e.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
             throw new KubernetesClientException("创建事件观察失败",e);
         } catch (TimeoutException e) {
             throw new KubernetesClientException("等待创建事件回放超时",e);

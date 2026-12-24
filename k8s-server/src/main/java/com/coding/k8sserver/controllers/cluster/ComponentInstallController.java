@@ -276,7 +276,9 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 HelmResult dry = helm.dryRunServer(kubeconfig, chartDir, valuesFile,
                         spec.getReleaseName(), spec.getNamespace());
                 if (!dry.ok()) {
-                    if (longhorn) throw new IllegalStateException("Longhorn 服务端预检失败：" + dry.output());
+                    if (longhorn) {
+                        throw new IllegalStateException("Longhorn 服务端预检失败：" + dry.output());
+                    }
                     st.setMessage("服务端预检警告（不阻断）：" + dry.output());
                 }
                 Optional<CalicoHostEndpoints> hostEndpoints = Optional.empty();
@@ -298,14 +300,18 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     readinessNotes.add(applied.output());
                     st.setMessage(isBlank(st.getMessage()) ? applied.output() : applied.output() + " " + st.getMessage());
                 }
-                if (applied.ok()) hostEndpoints.ifPresent(CalicoHostEndpoints::apply);
+                if (applied.ok()) {
+                    hostEndpoints.ifPresent(CalicoHostEndpoints::apply);
+                }
                 boolean gateway = "istio".equals(request.getComponentCode()) && "istio-gateway".equals(spec.getChartCode());
                 boolean monitoring = "prometheus-operator".equals(request.getComponentCode())
                         && "prometheus-operator".equals(spec.getChartCode());
                 if (applied.ok() && (gateway || monitoring)) {
                     try {
                         String note = IstioMonitors.reconcile(clientFactory.getAdminClient(request.getClusterId()), gateway);
-                        if (note != null) st.setMessage(st.getMessage() == null ? note : st.getMessage() + "；" + note);
+                        if (note != null) {
+                            st.setMessage(st.getMessage() == null ? note : st.getMessage() + "；" + note);
+                        }
                     } catch (RuntimeException e) {
                         throw new IllegalStateException("Helm 已安装，但 Istio 监控规则配置失败：" + e.getMessage(), e);
                     }
@@ -349,10 +355,14 @@ public class ComponentInstallController implements AccessBoundaryAware {
 
     private static boolean isOperatorBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec) {
         var releases = request.getReleases();
-        if (releases.size() < 2 || spec != releases.getFirst()) return false;
+        if (releases.size() < 2 || spec != releases.getFirst()) {
+            return false;
+        }
         boolean otel = "otel-operator".equals(request.getComponentCode()) && "otel-operator".equals(spec.getChartCode());
         boolean tekton = "tekton".equals(request.getComponentCode()) && "tekton-operator".equals(spec.getChartCode());
-        if (!otel && !tekton) return false;
+        if (!otel && !tekton) {
+            return false;
+        }
         var last = releases.getLast();
         return spec.getChartCode().equals(last.getChartCode())
                 && spec.getReleaseName().equals(last.getReleaseName())
@@ -1039,17 +1049,22 @@ public class ComponentInstallController implements AccessBoundaryAware {
         boolean gpu = "gpu-operator".equals(request.getComponentCode());
         for (var spec : request.getReleases()) {
             if (!gpu && !"gpu-operator".equals(spec.getChartCode())
-                    && !"platform-gpu-operator".equals(spec.getReleaseName())) continue;
+                    && !"platform-gpu-operator".equals(spec.getReleaseName())) {
+                continue;
+            }
             if (!gpu || request.getReleases().size() != 1 || !"gpu-operator".equals(spec.getChartCode())
                     || !"gpu-operator".equals(spec.getNamespace()) || !"platform-gpu-operator".equals(spec.getReleaseName())
-                    || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction())))
+                    || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction()))) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
+            }
             var client = clientFactory.getAdminClient(request.getClusterId());
             var nodes = new com.coding.k8score.operations.core.CoreV1NodeOperations(client,
                     new com.coding.k8score.converter.impl.core.CoreV1NodeConverter());
             var live = new com.coding.k8score.operations.core.GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
             String blocked = com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(live, spec.getValues());
-            if (blocked != null) throw new CloudPlatformException(EnumResponseType.ERROR, blocked);
+            if (blocked != null) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, blocked);
+            }
         }
     }
 

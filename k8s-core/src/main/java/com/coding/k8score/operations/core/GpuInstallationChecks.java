@@ -23,7 +23,9 @@ final class GpuInstallationChecks {
     private GpuInstallationChecks() {}
 
     static void inspect(KubernetesClient client, GpuOperatorPreflightDTO result) {
-        if (!result.isDraAvailable() || result.isAllocationConflict()) return;
+        if (!result.isDraAvailable() || result.isAllocationConflict()) {
+            return;
+        }
         var api = feature(client, "metrics");
         Map<String, CompletableFuture<Boolean>> kubelets = new LinkedHashMap<>();
         result.getNodes().stream().filter(GpuOperatorPolicy::isGpuTarget)
@@ -36,7 +38,9 @@ final class GpuInstallationChecks {
         result.setApiServerDraExtendedResource(api.join());
         kubelets.forEach((name, future) -> {
             var enabled = future.join();
-            if (enabled != null) result.getKubeletDraExtendedResource().put(name, enabled);
+            if (enabled != null) {
+                result.getKubeletDraExtendedResource().put(name, enabled);
+            }
         });
     }
 
@@ -51,16 +55,24 @@ final class GpuInstallationChecks {
     }
 
     static Boolean parseFeature(String metrics) {
-        if (metrics == null) return null;
+        if (metrics == null) {
+            return null;
+        }
         return metrics.lines().filter(line -> line.startsWith("kubernetes_feature_enabled{"))
                 .map(FEATURE::matcher).filter(m -> m.matches()).map(m -> "1".equals(m.group(1)))
                 .findFirst().orElse(null);
     }
 
     private static String privilegedPod(KubernetesClient client, String policy) {
-        if ("ABSENT".equals(policy)) return "PENDING";
-        if ("RESTRICTED".equals(policy) || "BASELINE".equals(policy)) return "DENIED";
-        if (!"PRIVILEGED".equals(policy) && !"UNLABELED".equals(policy)) return "UNKNOWN";
+        if ("ABSENT".equals(policy)) {
+            return "PENDING";
+        }
+        if ("RESTRICTED".equals(policy) || "BASELINE".equals(policy)) {
+            return "DENIED";
+        }
+        if (!"PRIVILEGED".equals(policy) && !"UNLABELED".equals(policy)) {
+            return "UNKNOWN";
+        }
         var pod = new PodBuilder().withNewMetadata().withNamespace(NS)
                 .withGenerateName("gpu-operator-preflight-").endMetadata()
                 .withNewSpec().withRestartPolicy("Never").withAutomountServiceAccountToken(false)
@@ -69,7 +81,9 @@ final class GpuInstallationChecks {
                 .endContainer().endSpec().build();
         try {
             var admitted = client.resource(pod).dryRun().create();
-            if (admitted == null || admitted.getSpec() == null) return "UNKNOWN";
+            if (admitted == null || admitted.getSpec() == null) {
+                return "UNKNOWN";
+            }
             boolean privileged = admitted.getSpec().getContainers().stream()
                     .anyMatch(c -> "check".equals(c.getName()) && c.getSecurityContext() != null
                             && Boolean.TRUE.equals(c.getSecurityContext().getPrivileged()));

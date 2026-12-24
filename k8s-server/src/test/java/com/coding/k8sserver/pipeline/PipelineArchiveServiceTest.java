@@ -95,7 +95,9 @@ class PipelineArchiveServiceTest {
         assertThat(sources.get(1).path("revision").asString()).isEqualTo("main");
         assertThat(sources.get(1).has("error")).isFalse();
         assertThat(sources.get(2).path("message").asString()).isEqualTo("重试沿用");
-        for (int i = 3; i < 6; i++) assertThat(sources.get(i).has("message")).isFalse();
+        for (int i = 3; i < 6; i++) {
+            assertThat(sources.get(i).has("message")).isFalse();
+        }
     }
 
     @Test

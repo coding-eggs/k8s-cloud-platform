@@ -27,24 +27,36 @@ final class NfdGpuDiscovery {
         for (var node : nodes) {
             if (node.getGpu() != null && "PENDING".equals(node.getGpu().getDiscovery()) && node.getLabels() != null
                     && node.getLabels().keySet().stream().anyMatch(k -> k.startsWith("feature.node.kubernetes.io/")
-                    || k.equals(NAMESPACE))) pending.put(node.getName(), node);
+                    || k.equals(NAMESPACE))) {
+                pending.put(node.getName(), node);
+            }
         }
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty()) {
+            return;
+        }
         try {
             // Multiple NFD deployments can coexist. A conflicting or partial inventory is inconclusive.
             Map<String, Boolean> evidence = new HashMap<>();
             for (var report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
                 var md = report.getMetadata();
-                if (md == null || md.getName() == null) continue;
+                if (md == null || md.getName() == null) {
+                    continue;
+                }
                 String name = md.getName();
                 var node = pending.get(name);
                 if (node == null || !trustedNamespace(node, md.getNamespace())
                         || md.getLabels() == null || !name.equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
-                        || md.getAnnotations() == null) continue;
+                        || md.getAnnotations() == null) {
+                    continue;
+                }
                 String version = md.getAnnotations().get("nfd.node.kubernetes.io/worker.version");
-                if (version == null || version.isBlank()) continue;
+                if (version == null || version.isBlank()) {
+                    continue;
+                }
                 Boolean present = pciGpu(report);
-                if (evidence.containsKey(name) && !Objects.equals(evidence.get(name), present)) present = null;
+                if (evidence.containsKey(name) && !Objects.equals(evidence.get(name), present)) {
+                    present = null;
+                }
                 evidence.put(name, present);
             }
             evidence.forEach((name, present) -> {
@@ -74,7 +86,9 @@ final class NfdGpuDiscovery {
     }
 
     private static boolean trustedNamespace(NodeDTO node, String namespace) {
-        if (namespace == null || namespace.isBlank()) return false;
+        if (namespace == null || namespace.isBlank()) {
+            return false;
+        }
         String selected = node.getLabels().get(NAMESPACE);
         return selected == null ? DEFAULT_NAMESPACES.contains(namespace) : selected.equals(namespace);
     }
@@ -82,10 +96,14 @@ final class NfdGpuDiscovery {
     static Boolean pciGpu(GenericKubernetesResource report) {
         Object next = report.getAdditionalProperties();
         for (String field : List.of("spec", "features", "instances", "pci.device", "elements")) {
-            if (!(next instanceof Map<?, ?> fields)) return null;
+            if (!(next instanceof Map<?, ?> fields)) {
+                return null;
+            }
             next = fields.get(field);
         }
-        if (!(next instanceof List<?> devices) || devices.isEmpty()) return null;
+        if (!(next instanceof List<?> devices) || devices.isEmpty()) {
+            return null;
+        }
         boolean complete = true;
         for (var device : devices) {
             if (!(device instanceof Map<?, ?> entry) || !(entry.get("attributes") instanceof Map<?, ?> attrs)
@@ -94,7 +112,9 @@ final class NfdGpuDiscovery {
                 complete = false;
                 continue;
             }
-            if ("10de".equalsIgnoreCase(vendor) && (pciClass.startsWith("03") || pciClass.startsWith("12"))) return true;
+            if ("10de".equalsIgnoreCase(vendor) && (pciClass.startsWith("03") || pciClass.startsWith("12"))) {
+                return true;
+            }
         }
         return complete ? Boolean.FALSE : null;
     }

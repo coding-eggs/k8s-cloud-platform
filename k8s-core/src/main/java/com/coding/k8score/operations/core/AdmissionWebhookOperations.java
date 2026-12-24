@@ -55,12 +55,18 @@ public class AdmissionWebhookOperations {
     public List<AdmissionWebhookDTO> list() {
         var api = client.admissionRegistration().v1();
         List<Hook> hooks = new ArrayList<>();
-        for (var c : api.validatingWebhookConfigurations().list().getItems()) hooks.addAll(hooks(c));
-        for (var c : api.mutatingWebhookConfigurations().list().getItems()) hooks.addAll(hooks(c));
+        for (var c : api.validatingWebhookConfigurations().list().getItems()) {
+            hooks.addAll(hooks(c));
+        }
+        for (var c : api.mutatingWebhookConfigurations().list().getItems()) {
+            hooks.addAll(hooks(c));
+        }
         Map<String, Set<String>> targets = new HashMap<>();
         for (var hook : hooks) {
             var ref = hook.config().getService();
-            if (ref != null) targets.computeIfAbsent(ref.getNamespace(), ignored -> new HashSet<>()).add(ref.getName());
+            if (ref != null) {
+                targets.computeIfAbsent(ref.getNamespace(), ignored -> new HashSet<>()).add(ref.getName());
+            }
         }
         var backends = new WebhookBackends(client, targets);
         return hooks.stream().map(h -> describe(h, backends)).toList();
@@ -87,7 +93,9 @@ public class AdmissionWebhookOperations {
     }
 
     private static String selector(LabelSelector selector) {
-        if (selector == null || (selector.getMatchLabels().isEmpty() && selector.getMatchExpressions().isEmpty())) return null;
+        if (selector == null || (selector.getMatchLabels().isEmpty() && selector.getMatchExpressions().isEmpty())) {
+            return null;
+        }
         return Serialization.asYaml(selector).replaceFirst("^---\\s*", "").strip();
     }
 }

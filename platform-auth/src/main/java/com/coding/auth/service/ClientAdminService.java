@@ -67,9 +67,13 @@ public class ClientAdminService {
     }
 
     public ClientCreated create(ClientAdminRequest req) {
-        if (req.getType() == null) throw invalid("必须选择客户端类型");
+        if (req.getType() == null) {
+            throw invalid("必须选择客户端类型");
+        }
         String clientId = StringUtils.hasText(req.getClientId()) ? req.getClientId().trim() : ClientTokenForms.randomClientId();
-        if (repository.findByClientId(clientId) != null) throw invalid("client_id 已存在：" + clientId);
+        if (repository.findByClientId(clientId) != null) {
+            throw invalid("client_id 已存在：" + clientId);
+        }
         ClientSecrets out = new ClientSecrets();
         RegisteredClient client = assembler.assemble(UUID.randomUUID().toString(), clientId, req.getType(), null, req, out);
         repository.save(client);
@@ -93,7 +97,9 @@ public class ClientAdminService {
 
     public void delete(String id) {
         RegisteredClient existing = load(id);
-        if (PlatformClientSettings.isBuiltin(existing)) throw new CloudPlatformException(EnumResponseType.OAUTH_CLIENT_BUILTIN_LOCKED);
+        if (PlatformClientSettings.isBuiltin(existing)) {
+            throw new CloudPlatformException(EnumResponseType.OAUTH_CLIENT_BUILTIN_LOCKED);
+        }
         jdbcTemplate.update("DELETE FROM oauth2_authorization_consent WHERE registered_client_id = ?", id);
         jdbcTemplate.update("DELETE FROM oauth2_registered_client WHERE id = ?", id);
     }
@@ -126,7 +132,9 @@ public class ClientAdminService {
             }
             case "jws" -> {
                 String alg = ExternalClientAssembler.str(cs, CLIENT_SETTING_JWS_SIG_ALG);
-                if (!ClientTokenForms.isHmac(alg)) throw invalid("当前签名算法不使用对称密钥");
+                if (!ClientTokenForms.isHmac(alg)) {
+                    throw invalid("当前签名算法不使用对称密钥");
+                }
                 out.setJwsSecret(ClientTokenForms.randomAlnum(ClientTokenForms.jwsSecretBytes(alg)));
                 b.clientSettings(reseal(cs, out.getJwsSecret(), CLIENT_SETTING_JWS_SECRET_KEY, CLIENT_SETTING_JWS_SECRET_KID_KEY));
             }
@@ -150,7 +158,9 @@ public class ClientAdminService {
     private RegisteredClient updateBuiltin(RegisteredClient existing, ClientAdminRequest req) {
         RegisteredClient.Builder b = RegisteredClient.from(existing);
         if (req.getRedirectUris() != null) {
-            if (req.getRedirectUris().isEmpty()) throw invalid("至少需要一个回调地址");
+            if (req.getRedirectUris().isEmpty()) {
+                throw invalid("至少需要一个回调地址");
+            }
             b.redirectUris(s -> { s.clear(); s.addAll(req.getRedirectUris()); });
         }
         if (req.getPostLogoutRedirectUris() != null) {
@@ -177,7 +187,9 @@ public class ClientAdminService {
 
     private RegisteredClient load(String id) {
         RegisteredClient c = StringUtils.hasText(id) ? repository.findById(id) : null;
-        if (c == null) throw new CloudPlatformException(EnumResponseType.OAUTH2_CLIENT_NOT_EXIST);
+        if (c == null) {
+            throw new CloudPlatformException(EnumResponseType.OAUTH2_CLIENT_NOT_EXIST);
+        }
         return c;
     }
 

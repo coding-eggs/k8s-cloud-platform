@@ -60,7 +60,9 @@ public class SnapshotAutomationService {
 
     public void create(Request q) {
         var scope = scope(q,"tenant:volumesnapshot:plan");
-        if (q.retainCount()==null || q.retainCount()<1 || q.retainCount()>100) throw invalid("成功份数必须在 1 到 100 之间");
+        if (q.retainCount()==null || q.retainCount()<1 || q.retainCount()>100) {
+            throw invalid("成功份数必须在 1 到 100 之间");
+        }
         SnapshotSchedule schedule;
         try {
             schedule = new SnapshotSchedule(q.localTime(),q.zoneId());
@@ -68,16 +70,21 @@ public class SnapshotAutomationService {
             throw invalid("请输入有效时间和 IANA 时区");
         }
         String channel = has(q.channel()) ? q.channel() : null;
-        if (channel!=null && notifications.options(scope.getTenantId()).stream().noneMatch(o -> channel.equals(o.code())))
+        if (channel!=null && notifications.options(scope.getTenantId()).stream().noneMatch(o -> channel.equals(o.code()))) {
             throw invalid("该通知渠道不可用");
-        if (!has(q.pvcName())) throw invalid("请选择源 PVC");
+        }
+        if (!has(q.pvcName())) {
+            throw invalid("请选择源 PVC");
+        }
         var query = new PersistentVolumeClaimDTO();
         query.setName(q.pvcName());
         query.setTenantId(scope.getTenantId());
         query.setClusterId(q.clusterId());
         query.setNamespace(q.namespace());
         var pvc = k8s.get(query);
-        if (pvc==null || !has(pvc.getUid()) || !"Bound".equals(pvc.getPhase())) throw invalid("需要一个已绑定的源 PVC");
+        if (pvc==null || !has(pvc.getUid()) || !"Bound".equals(pvc.getPhase())) {
+            throw invalid("需要一个已绑定的源 PVC");
+        }
         var plan = new SnapshotPlan();
         plan.setId(id());
         plan.setAllocationId(scope.getId());
@@ -101,9 +108,15 @@ public class SnapshotAutomationService {
     public void pause(Request q) {
         var scope = scope(q,"tenant:volumesnapshot:plan");
         var plan = records.lockPlan(q.id());
-        if (plan==null || !scope.getId().equals(plan.getAllocationId())) throw invalid("快照计划不存在");
-        if (q.paused()==null) throw invalid("请选择暂停或恢复");
-        if (plan.isPaused()==q.paused()) return;
+        if (plan==null || !scope.getId().equals(plan.getAllocationId())) {
+            throw invalid("快照计划不存在");
+        }
+        if (q.paused()==null) {
+            throw invalid("请选择暂停或恢复");
+        }
+        if (plan.isPaused()==q.paused()) {
+            return;
+        }
         if (!q.paused()) {
             var query = new PersistentVolumeClaimDTO();
             query.setName(plan.getPvcName());
@@ -111,14 +124,17 @@ public class SnapshotAutomationService {
             query.setClusterId(scope.getClusterId());
             query.setNamespace(scope.getNamespace());
             var pvc = k8s.get(query);
-            if (pvc == null || !Objects.equals(plan.getPvcUid(), pvc.getUid()) || !"Bound".equals(pvc.getPhase()))
+            if (pvc == null || !Objects.equals(plan.getPvcUid(), pvc.getUid()) || !"Bound".equals(pvc.getPhase())) {
                 throw invalid("源 PVC 已更换、删除或未绑定");
+            }
             snapshots.resolveClassFor(pvc, plan.getClassName(), scope.getClusterId());
         }
         plan.setPaused(q.paused());
         long now=System.currentTimeMillis();
         plan.setSkipBefore(now);
-        if (!plan.isPaused()) plan.setNextAt(new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId()).next(now));
+        if (!plan.isPaused()) {
+            plan.setNextAt(new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId()).next(now));
+        }
         records.schedule(plan);
     }
 
@@ -126,14 +142,18 @@ public class SnapshotAutomationService {
     public void verify(Request q) {
         var scope = scope(q,"tenant:volumesnapshot:verify");
         // Serialize verification admission with retention in this allocation.
-        if (allocations.lock(scope.getId())==null) throw invalid("空间分配已变更");
+        if (allocations.lock(scope.getId())==null) {
+            throw invalid("空间分配已变更");
+        }
         if (!has(q.snapshotName()) || !has(q.storageClassName()) || q.storageClassName().length()>253
                 || !Set.of("ReadWriteOnce","ReadOnlyMany","ReadWriteMany","ReadWriteOncePod").contains(Objects.toString(q.accessMode(),""))
-                || !has(q.size()) || q.size().length()>64 || !q.size().matches("[0-9]+(\\.[0-9]+)?([KMGTPE]i?|k|m|[eE][+-]?[0-9]+)?"))
+                || !has(q.size()) || q.size().length()>64 || !q.size().matches("[0-9]+(\\.[0-9]+)?([KMGTPE]i?|k|m|[eE][+-]?[0-9]+)?")) {
             throw invalid("请选择快照、存储类、访问模式和有效容量");
+        }
         var snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
-        if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp()))
+        if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp())) {
             throw invalid("只有就绪且未删除的快照可以验证");
+        }
         snapshots.requireVerification(q.clusterId(), q.storageClassName(), snapshot);
         var run = new SnapshotRun();
         run.setId(id());
@@ -156,12 +176,16 @@ public class SnapshotAutomationService {
     private PlatformTenantNamespace scope(Request q,String permission) {
         String hat=auth.hatTenantId();
         if (auth.current()==null || !has(auth.current().getUsername()) || !has(q.tenantId()) ||
-                (hat==null ? !auth.isPlatformSide() : !Objects.equals(hat,q.tenantId())))
+                (hat==null ? !auth.isPlatformSide() : !Objects.equals(hat,q.tenantId()))) {
             throw invalid("租户身份与所选空间不匹配");
-        if (!rights.permissions(auth.current().getUsername(),hat).contains(permission))
+        }
+        if (!rights.permissions(auth.current().getUsername(),hat).contains(permission)) {
             throw invalid("无当前身份所需的快照权限");
+        }
         var row = allocations.selectByTenantClusterNs(q.tenantId(),q.clusterId(),q.namespace());
-        if (row==null) throw invalid("命名空间未分配、已过期或已停止");
+        if (row==null) {
+            throw invalid("命名空间未分配、已过期或已停止");
+        }
         return row;
     }
 

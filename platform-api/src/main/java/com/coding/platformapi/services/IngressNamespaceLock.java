@@ -8,5 +8,12 @@ package com.coding.platformapi.services;
 @FunctionalInterface
 public interface IngressNamespaceLock {
 
+    /**
+     * 在指定集群和命名空间的锁内执行回调。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 命名空间
+     * @param body 请求体
+     */
     void run(String clusterId, String namespace, Runnable body);
 }

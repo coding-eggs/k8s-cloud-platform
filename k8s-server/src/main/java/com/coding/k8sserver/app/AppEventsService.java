@@ -44,15 +44,22 @@ public class AppEventsService {
     private static void index(Map<String,String> byUid, List<? extends HasMetadata> resources) {
         for (var resource : resources) {
             var meta = resource.getMetadata();
-            if (meta.getUid() != null) byUid.put(meta.getUid(),meta.getLabels().get(SERVICE_LABEL));
+            if (meta.getUid() != null) {
+                byUid.put(meta.getUid(),meta.getLabels().get(SERVICE_LABEL));
+            }
         }
     }
 
     static String stampOf(Event e) {
-        if (e.getSeries() != null && e.getSeries().getLastObservedTime() != null)
+        if (e.getSeries() != null && e.getSeries().getLastObservedTime() != null) {
             return e.getSeries().getLastObservedTime().getTime();
-        if (e.getLastTimestamp() != null && !e.getLastTimestamp().isBlank()) return e.getLastTimestamp();
-        if (e.getEventTime() != null) return e.getEventTime().getTime();
+        }
+        if (e.getLastTimestamp() != null && !e.getLastTimestamp().isBlank()) {
+            return e.getLastTimestamp();
+        }
+        if (e.getEventTime() != null) {
+            return e.getEventTime().getTime();
+        }
         return e.getMetadata() == null ? null : e.getMetadata().getCreationTimestamp();
     }
 
@@ -73,7 +80,9 @@ public class AppEventsService {
         v.setObjectName(ref.getName());
         v.setObjectUid(ref.getUid());
         String stage = "OBJECT";
-        if ("FailedCreate".equals(e.getReason()) && !"Pod".equals(ref.getKind())) stage = "CREATE";
+        if ("FailedCreate".equals(e.getReason()) && !"Pod".equals(ref.getKind())) {
+            stage = "CREATE";
+        }
         else if ("Pod".equals(ref.getKind())) {
             stage = Set.of("Scheduled","FailedScheduling").contains(Objects.toString(e.getReason(),"")) ? "SCHEDULING" : "RUNTIME";
         }

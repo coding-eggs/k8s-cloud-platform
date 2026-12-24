@@ -185,7 +185,9 @@ public class ClusterController {
     @Operation(summary = "安装、升级或卸载集群组件（异步，返回操作 id）",
             description = "helm 执行；平台只管理自己装的 release。进度用 /cluster/components/operations/get 轮询")
     public ResponseData<Long> applyComponent(@RequestBody ComponentApplyRequest request) {
-        if ("longhorn".equals(request.getComponentCode())) requirePlatformAdmin();
+        if ("longhorn".equals(request.getComponentCode())) {
+            requirePlatformAdmin();
+        }
         TokenUserInfo me = auth.current();
         String operator = me != null ? me.getUsername() : "unknown";
         return new ResponseData<>(componentInstallService.apply(request, operator));

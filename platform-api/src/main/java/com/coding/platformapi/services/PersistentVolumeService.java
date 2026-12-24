@@ -71,11 +71,15 @@ public class PersistentVolumeService {
     /** 先校验当前 PVC，再核对 YAML 自身的 claimRef，防止读取期间同名卷被替换。 */
     public String yaml(String name, String tenantId, String clusterId) {
         PersistentVolumeDTO pv = k8s.get(dto(name, tenantId, clusterId));
-        if (pv == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        if (pv == null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        }
         assertClaimVisible(pv, clusterId);
         String yaml = k8s.yaml(dto(name, tenantId, clusterId));
         if (auth.hatTenantId() != null) {
-            if (!StringUtils.hasText(yaml)) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            if (!StringUtils.hasText(yaml)) {
+                throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+            }
             // 两次读取间 PV 可能已按同名重建，必须复核实际返回的清单。
             var manifest = YAML.readTree(yaml);
             var ref = manifest.at("/spec/claimRef");
@@ -106,7 +110,9 @@ public class PersistentVolumeService {
         if (candidate(pv, ownedNamespaces(tenantId, clusterId))) {
             var query = claimQuery(tenantId, clusterId, claimNs);
             query.setName(pv.getClaimName());
-            if (bound(pv, k8s.get(query))) return;
+            if (bound(pv, k8s.get(query))) {
+                return;
+            }
         }
         throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
     }

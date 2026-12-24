@@ -58,9 +58,13 @@ public class ObjectDiagnosticsService {
         Set<String> parents = Set.copyOf(owners);
         for (HasMetadata child : children) {
             var meta = child.getMetadata();
-            if (meta == null || meta.getUid() == null || meta.getOwnerReferences() == null) continue;
+            if (meta == null || meta.getUid() == null || meta.getOwnerReferences() == null) {
+                continue;
+            }
             if (meta.getOwnerReferences().stream().anyMatch(o -> Boolean.TRUE.equals(o.getController())
-                    && o.getUid() != null && parents.contains(o.getUid()))) owners.add(meta.getUid());
+                    && o.getUid() != null && parents.contains(o.getUid()))) {
+                owners.add(meta.getUid());
+            }
         }
     }
 
@@ -68,7 +72,9 @@ public class ObjectDiagnosticsService {
         try {
             return read.get();
         } catch (KubernetesClientException e) {
-            if (e.getCode() != 403) throw e;
+            if (e.getCode() != 403) {
+                throw e;
+            }
             notices.add("缺少读取 " + resource + " 的权限，事件记录可能不完整。");
             return List.of();
         }

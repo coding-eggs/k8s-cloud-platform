@@ -57,7 +57,9 @@ public class NamespaceRecoveryWorker {
     }
 
     public void retry(String id, String expectedState) {
-        if (id == null || expectedState == null) throw new IllegalArgumentException("请刷新回收列表");
+        if (id == null || expectedState == null) {
+            throw new IllegalArgumentException("请刷新回收列表");
+        }
         process(id, expectedState);
     }
 
@@ -67,9 +69,12 @@ public class NamespaceRecoveryWorker {
                 var row = allocations.lock(id);
                 if (expectedState != null && (row == null || !expectedState.equals(row.getLifecycle())
                         || !Set.of("STOPPING","DELETING","RESTORING","ACTIVE").contains(expectedState)
-                        || ("ACTIVE".equals(expectedState) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis()))))
+                        || ("ACTIVE".equals(expectedState) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())))) {
                     throw new IllegalStateException("任务状态已变化，请刷新");
-                if (row == null) return;
+                }
+                if (row == null) {
+                    return;
+                }
                 try {
                     allocations.attempted(id);
                     advance(row);
@@ -81,11 +86,14 @@ public class NamespaceRecoveryWorker {
             String reason = Objects.toString(failure.getCause().getMessage(), "集群操作失败");
             tx.executeWithoutResult(ignored -> {
                 var row = allocations.lock(id);
-                if (row != null && failure.state.equals(row.getLifecycle()) && Objects.equals(failure.expiresAt, row.getExpiresAt()))
+                if (row != null && failure.state.equals(row.getLifecycle()) && Objects.equals(failure.expiresAt, row.getExpiresAt())) {
                     allocations.transition(id, row.getLifecycle(), reason.substring(0, Math.min(990, reason.length())));
+                }
             });
             log.warn("空间生命周期操作待重试 allocation={}", id, failure.getCause());
-            if (expectedState != null) throw new IllegalStateException("重试未完成，请查看待回收空间中的失败原因");
+            if (expectedState != null) {
+                throw new IllegalStateException("重试未完成，请查看待回收空间中的失败原因");
+            }
         }
     }
 
@@ -101,12 +109,19 @@ public class NamespaceRecoveryWorker {
 
     void advance(PlatformTenantNamespace row) {
         String state = row.getLifecycle();
-        if ("ACTIVE".equals(state) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())) return;
-        if (!Set.of("ACTIVE", "STOPPING", "RESTORING", "DELETING").contains(state)) return;
+        if ("ACTIVE".equals(state) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())) {
+            return;
+        }
+        if (!Set.of("ACTIVE", "STOPPING", "RESTORING", "DELETING").contains(state)) {
+            return;
+        }
         String ns = row.getNamespace();
-        if (com.coding.common.security.NamespaceProtection.protectedSpace(ns, protectedNamespaces))
+        if (com.coding.common.security.NamespaceProtection.protectedSpace(ns, protectedNamespaces)) {
             throw new IllegalStateException("受保护空间，已停止回收操作");
-        if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) throw new IllegalStateException("缺少原空间 UID");
+        }
+        if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) {
+            throw new IllegalStateException("缺少原空间 UID");
+        }
         var client = clients.getAdminClient(row.getClusterId());
         Namespace live = client.namespaces().withName(ns).get();
         if (live == null && "DELETING".equals(state)) {
@@ -121,18 +136,24 @@ public class NamespaceRecoveryWorker {
             allocations.closeRequests(row);
             allocations.retireApplications(row);
             allocations.retireMiddleware(row);
-            if (allocations.deleteByPrimaryKey(row.getId()) != 1) throw new IllegalStateException("分配记录发生变化");
+            if (allocations.deleteByPrimaryKey(row.getId()) != 1) {
+                throw new IllegalStateException("分配记录发生变化");
+            }
             return;
         }
-        if (live == null || row.getNamespaceUid() == null || !row.getNamespaceUid().equals(live.getMetadata().getUid()))
+        if (live == null || row.getNamespaceUid() == null || !row.getNamespaceUid().equals(live.getMetadata().getUid())) {
             throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
+        }
         checkExclusive(row);
         var label = live.getMetadata().getLabels().get(com.coding.common.security.NamespaceOwnership.LABEL);
         var request = live.getMetadata().getAnnotations().get("platform.coding/namespace-request");
-        if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request)))
+        if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request))) {
             throw new IllegalStateException("空间上的分配 ID 或原申请标识不符");
+        }
         if (live.getMetadata().getDeletionTimestamp() != null) {
-            if (!"DELETING".equals(state)) throw new IllegalStateException("命名空间正在删除");
+            if (!"DELETING".equals(state)) {
+                throw new IllegalStateException("命名空间正在删除");
+            }
             allocations.transition(row.getId(), state, "等待集群完成删除，请检查剩余资源和 finalizer");
             return;
         }
@@ -153,7 +174,9 @@ public class NamespaceRecoveryWorker {
             case "DELETING" -> {
                 allocations.requireDeletable(row);
                 var binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
-                if (binding != null) requireBinding(binding, sa, expectedRole(row));
+                if (binding != null) {
+                    requireBinding(binding, sa, expectedRole(row));
+                }
                 client.resource(live).lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
             }
             case "RESTORING" -> {
@@ -165,10 +188,14 @@ public class NamespaceRecoveryWorker {
                 NamespaceAllocationLabels.ensureVerified(client, live, row.getId());
                 var resource = client.rbac().roleBindings().inNamespace(ns).withName(sa);
                 var existing = resource.get();
-                if (existing != null) requireBinding(existing, sa, role);
+                if (existing != null) {
+                    requireBinding(existing, sa, role);
+                }
                 var quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
                 if (quota != null) {
-                    if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) throw new IllegalStateException("回收配额归属不符");
+                    if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
+                        throw new IllegalStateException("回收配额归属不符");
+                    }
                     client.resource(quota).lockResourceVersion(quota.getMetadata().getResourceVersion()).delete();
                     return;
                 }
@@ -181,12 +208,16 @@ public class NamespaceRecoveryWorker {
                 }
                 wakeBlockedReplicaSets(client, ns);
                 existing = resource.get();
-                if (existing != null) requireBinding(existing, sa, role);
-                if (existing == null) client.rbac().roleBindings().inNamespace(ns).resource(new RoleBindingBuilder()
-                        .withNewMetadata().withName(sa).withNamespace(ns).endMetadata()
-                        .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io").withKind("ClusterRole").withName(role).endRoleRef()
-                        .addNewSubject().withKind("ServiceAccount").withName(sa).withNamespace(SystemConstant.SYSTEM_NAMESPACE).endSubject()
-                        .build()).create();
+                if (existing != null) {
+                    requireBinding(existing, sa, role);
+                }
+                if (existing == null) {
+                    client.rbac().roleBindings().inNamespace(ns).resource(new RoleBindingBuilder()
+                            .withNewMetadata().withName(sa).withNamespace(ns).endMetadata()
+                            .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io").withKind("ClusterRole").withName(role).endRoleRef()
+                            .addNewSubject().withKind("ServiceAccount").withName(sa).withNamespace(SystemConstant.SYSTEM_NAMESPACE).endSubject()
+                            .build()).create();
+                }
                 allocations.transition(row.getId(), "ACTIVE", null);
             }
             default -> throw new IllegalStateException(state);
@@ -199,7 +230,9 @@ public class NamespaceRecoveryWorker {
         try {
             var sets = client.apps().replicaSets().inNamespace(ns);
             for (var rs : sets.list().getItems()) {
-                if (!blockedByRecoveryQuota(rs)) continue;
+                if (!blockedByRecoveryQuota(rs)) {
+                    continue;
+                }
                 var meta = rs.getMetadata();
                 try {
                     var patch = Map.of("metadata", Map.of(
@@ -219,7 +252,9 @@ public class NamespaceRecoveryWorker {
     static boolean blockedByRecoveryQuota(ReplicaSet rs) {
         if (rs.getMetadata().getDeletionTimestamp() != null || rs.getSpec() == null || rs.getStatus() == null
                 || !Objects.equals(0, rs.getStatus().getReplicas())
-                || Objects.requireNonNullElse(rs.getSpec().getReplicas(), 0) <= 0) return false;
+                || Objects.requireNonNullElse(rs.getSpec().getReplicas(), 0) <= 0) {
+            return false;
+        }
         return rs.getStatus().getConditions().stream().anyMatch(c ->
                 "ReplicaFailure".equals(c.getType()) && "True".equals(c.getStatus())
                         && "FailedCreate".equals(c.getReason()) && recoveryQuotaMessage(c.getMessage()));
@@ -231,7 +266,9 @@ public class NamespaceRecoveryWorker {
 
     private String expectedRole(PlatformTenantNamespace row) {
         var template = templates.selectByPrimaryKey(row.getRoleTemplateId());
-        if (template == null) throw new IllegalStateException("原角色模板不存在，请核对分配");
+        if (template == null) {
+            throw new IllegalStateException("原角色模板不存在，请核对分配");
+        }
         return K8sNaming.templateClusterRole(template.getName());
     }
 
@@ -241,13 +278,15 @@ public class NamespaceRecoveryWorker {
         if (ref == null || !"ClusterRole".equals(ref.getKind()) || !"rbac.authorization.k8s.io".equals(ref.getApiGroup())
                 || !role.equals(ref.getName()) || subjects == null || subjects.size() != 1
                 || binding.getMetadata() == null || !sa.equals(binding.getMetadata().getName())
-                || binding.getMetadata().getDeletionTimestamp() != null)
+                || binding.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("同名 RoleBinding 的角色、主体数量或状态与分配不符");
+        }
         var subject = subjects.getFirst();
         if (!"ServiceAccount".equals(subject.getKind()) || !sa.equals(subject.getName())
                 || !SystemConstant.SYSTEM_NAMESPACE.equals(subject.getNamespace())
-                || (subject.getApiGroup() != null && !subject.getApiGroup().isEmpty()))
+                || (subject.getApiGroup() != null && !subject.getApiGroup().isEmpty())) {
             throw new IllegalStateException("RoleBinding 绑定的服务账号与分配不符");
+        }
     }
 
     private void stopPods(PlatformTenantNamespace row, KubernetesClient client, String ns) {
@@ -258,25 +297,30 @@ public class NamespaceRecoveryWorker {
                     .withNewSpec().withHard(Map.of("count/pods", new Quantity("0"))).endSpec().build()).create();
             return;
         }
-        if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER)))
+        if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
             throw new IllegalStateException("存在同名回收配额，归属不符");
+        }
         if (quota.getSpec() == null || quota.getSpec().getHard() == null
                 || !new Quantity("0").equals(quota.getSpec().getHard().get("count/pods"))
                 || (quota.getSpec().getScopes() != null && !quota.getSpec().getScopes().isEmpty())
                 || quota.getSpec().getScopeSelector() != null || quota.getStatus() == null || quota.getStatus().getHard() == null
-                || !new Quantity("0").equals(quota.getStatus().getHard().get("count/pods")))
+                || !new Quantity("0").equals(quota.getStatus().getHard().get("count/pods"))) {
             throw new IllegalStateException("正在等待 Pod 数量配额生效");
+        }
         verifyPodAdmission(client, ns);
         var pods = client.pods().inNamespace(ns).list().getItems();
         var jobs = client.batch().v1().cronjobs().inNamespace(ns).list().getItems();
-        if (!row.getNamespaceUid().equals(client.namespaces().withName(ns).require().getMetadata().getUid()))
+        if (!row.getNamespaceUid().equals(client.namespaces().withName(ns).require().getMetadata().getUid())) {
             throw new IllegalStateException("空间 UID 已改变");
-        if (pods.stream().anyMatch(p -> p.getSpec().getVolumes() != null && p.getSpec().getVolumes().stream().anyMatch(v -> v.getEphemeral() != null)))
+        }
+        if (pods.stream().anyMatch(p -> p.getSpec().getVolumes() != null && p.getSpec().getVolumes().stream().anyMatch(v -> v.getEphemeral() != null))) {
             throw new IllegalStateException("有 Pod 使用临时 PVC，需先迁移数据");
+        }
         var podUids = pods.stream().map(p -> p.getMetadata().getUid()).collect(java.util.stream.Collectors.toSet());
         if (client.persistentVolumeClaims().inNamespace(ns).list().getItems().stream().anyMatch(pvc -> pvc.getMetadata()
-                .getOwnerReferences().stream().anyMatch(owner -> "Pod".equals(owner.getKind()) && podUids.contains(owner.getUid()))))
+                .getOwnerReferences().stream().anyMatch(owner -> "Pod".equals(owner.getKind()) && podUids.contains(owner.getUid())))) {
             throw new IllegalStateException("存在由 Pod 持有的 PVC，需先迁移数据");
+        }
         for (var cron : jobs) {
             if (!Boolean.TRUE.equals(cron.getSpec().getSuspend())) {
                 cron.getMetadata().getAnnotations().put(MARKER, row.getId());
@@ -285,18 +329,22 @@ public class NamespaceRecoveryWorker {
             }
         }
         for (var pod : pods) {
-            if (pod.getMetadata().getDeletionTimestamp() == null)
+            if (pod.getMetadata().getDeletionTimestamp() == null) {
                 client.resource(pod).lockResourceVersion(pod.getMetadata().getResourceVersion()).delete();
+            }
         }
-        if (pods.isEmpty()) allocations.transition(row.getId(), "STOPPED", null);
+        if (pods.isEmpty()) {
+            allocations.transition(row.getId(), "STOPPED", null);
+        }
     }
 
     private void checkExclusive(PlatformTenantNamespace row) {
         var owners = allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
         if (owners.size() != 1 || !row.getId().equals(owners.getFirst().getId())
                 || !row.getTenantId().equals(owners.getFirst().getTenantId())
-                || !row.getNamespaceUid().equals(owners.getFirst().getNamespaceUid()))
+                || !row.getNamespaceUid().equals(owners.getFirst().getNamespaceUid())) {
             throw new IllegalStateException("无法确认空间的唯一分配，请核实归属");
+        }
     }
 
     void verifyPodAdmission(KubernetesClient client, String ns) {
@@ -310,7 +358,9 @@ public class NamespaceRecoveryWorker {
             client.resource(probe).dryRun().create();
         } catch (KubernetesClientException e) {
             String reason = Objects.toString(e.getMessage(), "");
-            if (e.getCode() == 403 && recoveryQuotaMessage(reason)) return;
+            if (e.getCode() == 403 && recoveryQuotaMessage(reason)) {
+                return;
+            }
             throw new IllegalStateException("无法验证回收配额的准入结果：" + reason, e);
         }
         throw new IllegalStateException("集群仍允许创建 Pod，等待回收配额生效");

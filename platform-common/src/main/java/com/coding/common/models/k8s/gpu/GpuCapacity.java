@@ -16,11 +16,15 @@ public final class GpuCapacity {
     }
 
     public static void checkLimit(String specId, long target, Long allocatable) {
-        if (target == 0) return;
-        if (allocatable == null)
+        if (target == 0) {
+            return;
+        }
+        if (allocatable == null) {
             throw new IllegalArgumentException("无法确认 GPU 规格 " + specId + " 的可分配总量，请刷新后重试");
-        if (target > allocatable)
+        }
+        if (target > allocatable) {
             throw new IllegalArgumentException("GPU 规格 " + specId + " 的配额上限 " + target
                     + " 张超过集群可分配总量 " + allocatable + " 张");
+        }
     }
 }

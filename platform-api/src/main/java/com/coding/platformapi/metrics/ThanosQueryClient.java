@@ -89,7 +89,9 @@ public class ThanosQueryClient {
         var p = common();
         p.put("partial_response", "false");
         p.put("timeout", "6s");
-        if (instant) p.put("time", String.valueOf(end));
+        if (instant) {
+            p.put("time", String.valueOf(end));
+        }
         else {
             p.put("start", String.valueOf(start));
             p.put("end", String.valueOf(end));

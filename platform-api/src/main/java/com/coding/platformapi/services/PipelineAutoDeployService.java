@@ -98,7 +98,9 @@ public class PipelineAutoDeployService {
 
     /** 触发方只有流水线运行权限时，不能通过代发绕过应用发布权限。 */
     public void prepare(PlatformPipelineRun run, Target target) {
-        if (target == null) return;
+        if (target == null) {
+            return;
+        }
         authorize(run);
         var bindings = target.bindings();
         var app = AppGuard.require(apps, target.appId(), run.getTenantId());
@@ -108,16 +110,21 @@ public class PipelineAutoDeployService {
             throw error("自动部署仅支持同一租户、集群和命名空间的应用");
         }
         if (!org.springframework.util.StringUtils.hasText(app.getAllocationId())
-                || !org.springframework.util.StringUtils.hasText(app.getNamespaceUid()))
+                || !org.springframework.util.StringUtils.hasText(app.getNamespaceUid())) {
             throw error("缺少原空间分配信息，无法安排自动部署");
+        }
         int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
 
         // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)
-                || jwt.getExpiresAt() == null) throw error(EXPIRED);
+                || jwt.getExpiresAt() == null) {
+            throw error(EXPIRED);
+        }
         Duration ttl = Duration.between(Instant.now(), jwt.getExpiresAt());
-        if (ttl.toMillis() <= 0) throw error(EXPIRED);
+        if (ttl.toMillis() <= 0) {
+            throw error(EXPIRED);
+        }
         try {
             var origin = new PlatformAuditLog();
             origin.setTenantId(run.getTenantId());
@@ -155,7 +162,9 @@ public class PipelineAutoDeployService {
         Map<String, String> byNode = new HashMap<>();
         for (var node : JSON.readTree(run.getCanvasJson()).path("nodes")) {
             String id = node.path("id").asString("");
-            if (!selected.contains(id) || !"image".equals(node.path("type").asString(""))) continue;
+            if (!selected.contains(id) || !"image".equals(node.path("type").asString(""))) {
+                continue;
+            }
             var config = node.path("config");
             String repo = config.path("imageName").asString("").trim();
             String connection = config.path("registryConnectionId").asString("").trim();
@@ -210,20 +219,26 @@ public class PipelineAutoDeployService {
             followExecution(candidate);
             return;
         }
-        if (!"WAITING".equals(candidate.getDeployStatus()) || "RUNNING".equals(candidate.getStatus())) return;
+        if (!"WAITING".equals(candidate.getDeployStatus()) || "RUNNING".equals(candidate.getStatus())) {
+            return;
+        }
         if (!"SUCCEEDED".equals(candidate.getStatus())) {
             runs.updateDeployment(candidate.getId(), "WAITING", "SKIPPED", "构建未成功，已跳过自动部署", null);
             forget(candidate.getRunName());
             return;
         }
         var run = runs.selectById(candidate.getId());
-        if (run == null || !"WAITING".equals(run.getDeployStatus()) || !"SUCCEEDED".equals(run.getStatus())) return;
+        if (run == null || !"WAITING".equals(run.getDeployStatus()) || !"SUCCEEDED".equals(run.getStatus())) {
+            return;
+        }
         try {
             deploy(run);
         } catch (RuntimeException e) {
             String message = e instanceof CloudPlatformException ? e.getMessage()
                     : "自动部署未能启动，请从构建产物手动发布";
-            if (message != null && message.length() > 500) message = message.substring(0, 500);
+            if (message != null && message.length() > 500) {
+                message = message.substring(0, 500);
+            }
             runs.updateDeployment(run.getId(), "WAITING", e instanceof DeployDenied ? "SKIPPED" : "FAILED", message, null);
             log.warn("自动部署未启动，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
         }
@@ -233,7 +248,9 @@ public class PipelineAutoDeployService {
     private void deploy(PlatformPipelineRun run) {
         Target target = JSON.treeToValue(JSON.readTree(run.getParametersJson()).path("autoDeploy"), Target.class);
         String delegation = redis.opsForValue().get(KEY + run.getRunName());
-        if (delegation == null) throw error(EXPIRED);
+        if (delegation == null) {
+            throw error(EXPIRED);
+        }
         var data = JSON.readTree(delegation);
         Jwt jwt;
         try {
@@ -241,7 +258,9 @@ public class PipelineAutoDeployService {
         } catch (JwtException e) {
             throw error(EXPIRED);
         }
-        if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())) throw error(EXPIRED);
+        if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())) {
+            throw error(EXPIRED);
+        }
 
         var previous = SecurityContextHolder.getContext();
         var context = SecurityContextHolder.createEmptyContext();
@@ -255,15 +274,18 @@ public class PipelineAutoDeployService {
                     || !Objects.equals(run.getNamespace(), app.getNamespace())
                     || !data.hasNonNull("allocation") || !data.hasNonNull("namespaceUid")
                     || !data.path("allocation").asString().equals(app.getAllocationId())
-                    || !data.path("namespaceUid").asString().equals(app.getNamespaceUid()))
+                    || !data.path("namespaceUid").asString().equals(app.getNamespaceUid())) {
                 throw new DeployDenied("应用或原命名空间分配已变更，已跳过自动部署");
+            }
             var artifacts = target.bindings().stream()
                     .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
                     .toList();
             var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), target.note(), executionId -> {
                 // 与应用发布使用同一事务。多个实例即使都读到 WAITING，也只有一个可以提交。
                 if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
-                        "已提交应用发布", executionId) != 1) throw error("自动部署已处理或运行已删除");
+                        "已提交应用发布", executionId) != 1) {
+                    throw error("自动部署已处理或运行已删除");
+                }
             });
             K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () -> {
                 Long id = releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic);

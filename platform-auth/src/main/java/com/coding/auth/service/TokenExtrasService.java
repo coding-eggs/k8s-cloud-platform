@@ -29,11 +29,15 @@ public class TokenExtrasService {
 
     @Nullable
     public UserTenantInfo resolveTenant(String username, String tenantId) {
-        if (!StringUtils.hasText(tenantId)) return null;
+        if (!StringUtils.hasText(tenantId)) {
+            return null;
+        }
 
         // 成员优先：绝大多数调用是普通租户用户，走原来那条（一次 join 查询）
         UserTenantInfo byMembership = tenantMapper.selectTenantByUser(username, tenantId);
-        if (byMembership != null) return byMembership;
+        if (byMembership != null) {
+            return byMembership;
+        }
 
         // 平台侧身份兜底：角色非空 + 租户存在且启用
         PlatformUser user = userMapper.selectByUsername(username);

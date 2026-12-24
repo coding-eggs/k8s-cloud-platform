@@ -81,8 +81,12 @@ public class VolumeSnapshotService {
     static void requireRestoreTarget(List<StorageClassProvisionerDTO> rows, String name, VolumeSnapshotDTO snapshot,
                                      VolumeSnapshotClassOptionsDTO options) {
         var target = StorageClassService.requireClass(rows, name, "从快照恢复");
-        if (target == null) throw invalid("请选择与快照驱动匹配的存储类");
-        if (snapshotProblem(target) != null) throw invalid(snapshotProblem(target));
+        if (target == null) {
+            throw invalid("请选择与快照驱动匹配的存储类");
+        }
+        if (snapshotProblem(target) != null) {
+            throw invalid(snapshotProblem(target));
+        }
         VolumeSnapshotApi.requireWrite(options);
         var classes = options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
         String driver = classes.stream()
@@ -155,7 +159,9 @@ public class VolumeSnapshotService {
         if (storageClass == null || storageClass.getProvisioner() == null) {
             throw invalid(UNSUPPORTED + "（存储类 " + scName + " 不存在或没有 provisioner）。");
         }
-        if (snapshotProblem(storageClass) != null) throw invalid(snapshotProblem(storageClass));
+        if (snapshotProblem(storageClass) != null) {
+            throw invalid(snapshotProblem(storageClass));
+        }
         String provisioner = storageClass.getProvisioner();
         VolumeSnapshotClassOptionsDTO options = classClient.options(clusterId);
         VolumeSnapshotApi.requireWrite(options);

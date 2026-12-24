@@ -34,7 +34,9 @@ class ClusterAvailabilityProberTest {
         var release = new CountDownLatch(1);
         when(store.listAll()).thenAnswer(call -> {
             started.complete(Thread.currentThread());
-            if (Thread.currentThread() != startup) release.await(10, TimeUnit.SECONDS);
+            if (Thread.currentThread() != startup) {
+                release.await(10, TimeUnit.SECONDS);
+            }
             return List.of();
         });
 

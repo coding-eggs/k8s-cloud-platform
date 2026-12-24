@@ -66,9 +66,13 @@ public class GatewayFeatureGuard {
         try {
             features.require(id, "routes", action);
         } catch (CloudPlatformException unavailable) {
-            if (!EnumResponseType.OPERATION_NOT_SUPPORTED.getCode().equals(unavailable.getCode())) throw unavailable;
+            if (!EnumResponseType.OPERATION_NOT_SUPPORTED.getCode().equals(unavailable.getCode())) {
+                throw unavailable;
+            }
             try {
-                if (external.getAsBoolean()) return;
+                if (external.getAsBoolean()) {
+                    return;
+                }
             } catch (RuntimeException lookupFailure) {
                 // 不能确认是独立控制器时不豁免，也不让候选查询异常覆盖实际门禁原因。
                 unavailable.addSuppressed(lookupFailure);
@@ -91,7 +95,9 @@ public class GatewayFeatureGuard {
     // 只能用当前租户本命名空间真实存在的 Gateway 证明路由独立于 Istio。
     // Service、平台跨空间网关以及混合父引用仍需平台网格能力。
     private boolean usesExternalGateways(BaseResources body, List<ParentRefDTO> parents) {
-        if (parents == null || parents.isEmpty() || !StringUtils.hasText(body.getNamespace())) return false;
+        if (parents == null || parents.isEmpty() || !StringUtils.hasText(body.getNamespace())) {
+            return false;
+        }
         for (var parent : parents) {
             if (parent == null || !StringUtils.hasText(parent.getName())
                     || (parent.getGroup() != null && !ClusterCapabilityService.GATEWAY_API_GROUP.equals(parent.getGroup()))
@@ -101,7 +107,9 @@ public class GatewayFeatureGuard {
             }
         }
         Set<String> classes = externalClasses(body.getClusterId());
-        if (classes.isEmpty()) return false;
+        if (classes.isEmpty()) {
+            return false;
+        }
         GatewayDTO query = new GatewayDTO();
         query.setClusterId(body.getClusterId());
         query.setTenantId(body.getTenantId());

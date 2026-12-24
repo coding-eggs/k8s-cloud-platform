@@ -62,12 +62,16 @@ public class AppMonitoringService {
 
     public View monitor(String appId, String tenantId, int hours) {
         var app = AppGuard.require(apps, appId, tenantId);
-        if (hours != 1 && hours != 6 && hours != 24) throw new CloudPlatformException(EnumResponseType.ERROR, "监控时间窗仅支持 1、6 或 24 小时");
+        if (hours != 1 && hours != 6 && hours != 24) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "监控时间窗仅支持 1、6 或 24 小时");
+        }
         if (tenantId != null && namespaces.selectByTenantClusterNs(tenantId, app.getClusterId(), app.getNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无权查看此命名空间");
         }
         var cluster = clusters.selectByPrimaryKey(app.getClusterId());
-        if (cluster == null || cluster.getDeletedAt() != null) throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
+        if (cluster == null || cluster.getDeletedAt() != null) {
+            throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
+        }
         long end = Instant.now().getEpochSecond();
         long start = end - hours * 3600L;
         var markers = releases.monitorMarkers(appId, new Date(start * 1000), new Date(end * 1000)).stream()
@@ -80,7 +84,9 @@ public class AppMonitoringService {
                 boolean ingress = AppServiceDesired.EXPOSE_GATEWAY_HTTP.equals(spec.get("expose"))
                         || AppServiceDesired.EXPOSE_GATEWAY_HTTPS.equals(spec.get("expose"));
                 workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), key), false, http, ingress));
-                if (AppCanary.of(spec) != null) workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)), true, http, ingress));
+                if (AppCanary.of(spec) != null) {
+                    workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)), true, http, ingress));
+                }
             });
         }
         var objects = live == null ? List.<com.coding.common.models.app.AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
@@ -101,11 +107,17 @@ public class AppMonitoringService {
             if (permissions.has("tenant:workload:get")) {
                 read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, false), false, "资源指标");
                 read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, true), true, "窗口重启数");
-            } else view.issues().add("当前角色没有工作负载资源指标权限");
+            } else {
+                view.issues().add("当前角色没有工作负载资源指标权限");
+            }
             List<String> http = workloads.stream().filter(Workload::http).map(Workload::name).toList();
-            if (!http.isEmpty()) read(view, AppMonitorQueries.http(clusterName, ns, http, false), false, "服务 HTTP 指标");
+            if (!http.isEmpty()) {
+                read(view, AppMonitorQueries.http(clusterName, ns, http, false), false, "服务 HTTP 指标");
+            }
             List<String> ingress = workloads.stream().filter(Workload::ingress).map(Workload::name).toList();
-            if (!ingress.isEmpty()) read(view, AppMonitorQueries.http(clusterName, ns, ingress, true), false, "应用入口指标");
+            if (!ingress.isEmpty()) {
+                read(view, AppMonitorQueries.http(clusterName, ns, ingress, true), false, "应用入口指标");
+            }
         }
         loadDependencies(app, tenantId, clusterName, view);
         return view;
@@ -119,8 +131,12 @@ public class AppMonitoringService {
         for (var dep : dependencies.selectByApp(app.getId())) {
             String id = dep.getInstanceId();
             Dependency row;
-            if ("EXTERNAL".equals(dep.getType())) row = new Dependency(dep.getDepKey(), "EXTERNAL", null, List.of());
-            else if (!allowed) row = new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());
+            if ("EXTERNAL".equals(dep.getType())) {
+                row = new Dependency(dep.getDepKey(), "EXTERNAL", null, List.of());
+            }
+            else if (!allowed) {
+                row = new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());
+            }
             else if (known.containsKey(id)) {
                 var cached = known.get(id);
                 row = new Dependency(dep.getDepKey(), cached.status(), cached.instanceId(), cached.metrics());
@@ -137,7 +153,9 @@ public class AppMonitoringService {
             }
             view.dependencies().add(row);
         }
-        if (!queries.isEmpty()) read(view, String.join(" or ", queries), false, "依赖指标");
+        if (!queries.isEmpty()) {
+            read(view, String.join(" or ", queries), false, "依赖指标");
+        }
     }
 
     private Dependency dependency(PlatformApplication app, String tenantId, String clusterName, PlatformAppDependency dep, List<String> queries) {
@@ -154,7 +172,9 @@ public class AppMonitoringService {
             return new Dependency(dep.getDepKey(), "DISABLED", null, List.of());
         }
         var pods = middleware.podNames(instance, true);
-        if (pods.isEmpty()) return new Dependency(dep.getDepKey(), "NO_PODS", null, List.of());
+        if (pods.isEmpty()) {
+            return new Dependency(dep.getDepKey(), "NO_PODS", null, List.of());
+        }
         var definitions = new ArrayList<Definition>();
         var selected = DEPENDENCY_METRICS.getOrDefault(instance.getCode(), List.of());
         for (var def : catalog.require(instance.getCode()).metrics().stream().filter(d -> selected.contains(d.key())).toList()) {
@@ -173,16 +193,24 @@ public class AppMonitoringService {
             var rows = thanos.monitor(sql, view.start(), view.end(), view.step(), instant, Labels.class);
             for (PromResult<Labels> row : rows) {
                 Labels labels = row.getMetric();
-                if (labels == null || labels.metric() == null) continue;
+                if (labels == null || labels.metric() == null) {
+                    continue;
+                }
                 var series = view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
                 var samples = instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
-                if (samples == null) continue;
+                if (samples == null) {
+                    continue;
+                }
                 var points = new ArrayList<Point>();
                 for (var pair : samples) {
-                    if (pair.size() < 2) continue;
+                    if (pair.size() < 2) {
+                        continue;
+                    }
                     double ts = Double.parseDouble(pair.get(0));
                     double value = Double.parseDouble(pair.get(1));
-                    if (Double.isFinite(ts) && Double.isFinite(value)) points.add(new Point((long) ts, value));
+                    if (Double.isFinite(ts) && Double.isFinite(value)) {
+                        points.add(new Point((long) ts, value));
+                    }
                 }
                 series.put(labels.metric(), points);
             }

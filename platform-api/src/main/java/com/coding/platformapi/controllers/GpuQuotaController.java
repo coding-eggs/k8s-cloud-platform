@@ -26,7 +26,9 @@ public class GpuQuotaController {
     }
 
     private void checkWritable(Change change) {
-        if (protection.isProtected(change.namespace())) throw new com.coding.common.exception.CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.ERROR,"受保护的系统命名空间不可配置 GPU 配额");
+        if (protection.isProtected(change.namespace())) {
+            throw new com.coding.common.exception.CloudPlatformException(
+                    com.coding.common.exception.EnumResponseType.ERROR,"受保护的系统命名空间不可配置 GPU 配额");
+        }
     }
 }

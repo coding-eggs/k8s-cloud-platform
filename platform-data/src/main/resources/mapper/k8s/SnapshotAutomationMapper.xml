@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.coding.data.mapper.k8s.SnapshotAutomationMapper">
+  <sql id="PlanColumns">
+    `id`, `allocation_id`, `owner_name`, `tenant_id`, `cluster_id`, `namespace`, `platform_scope`,
+    `pvc_name`, `pvc_uid`, `class_name`, `local_time`, `zone_id`, `retain_count`, `channel`, `paused`,
+    `next_at`, `skip_before`
+  </sql>
+  <sql id="RunColumns">
+    `id`, `kind`, `state`, `allocation_id`, `owner_name`, `plan_id`, `namespace_uid`, `platform_scope`,
+    `snapshot_cursor`, `pvc_cursor`, `pod_cursor`, `snapshot_name`, `snapshot_uid`, `owner_token`,
+    `storage_class_name`, `access_mode`, `size`, `pvc_uid`, `pod_uid`, `due_at`, `started_at`,
+    `finished_at`, `message`, `cleanup_pending`, `retired`, `notice_state`, `notice_error`
+  </sql>
   <insert id="insertPlan" parameterType="com.coding.data.models.k8s.SnapshotPlan">
     INSERT INTO platform_snapshot_plan (id,allocation_id,owner_name,pvc_name,pvc_uid,class_name,
         local_time,zone_id,retain_count,channel,next_at,tenant_id,cluster_id,namespace,platform_scope) VALUES
@@ -10,7 +21,7 @@
   </insert>
 
   <select id="plans" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotPlan">
-    SELECT * FROM platform_snapshot_plan WHERE allocation_id=#{allocation} ORDER BY next_at,id
+    SELECT <include refid="PlanColumns" /> FROM platform_snapshot_plan WHERE allocation_id=#{allocation} ORDER BY next_at,id
   </select>
 
   <select id="due" parameterType="_long" resultType="java.lang.String">
@@ -18,7 +29,7 @@
   </select>
 
   <select id="lockPlan" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotPlan">
-    SELECT * FROM platform_snapshot_plan WHERE id=#{id} FOR UPDATE
+    SELECT <include refid="PlanColumns" /> FROM platform_snapshot_plan WHERE id=#{id} FOR UPDATE
   </select>
 
   <update id="schedule" parameterType="com.coding.data.models.k8s.SnapshotPlan">
@@ -35,7 +46,7 @@
   </insert>
 
   <select id="history" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
-    SELECT *
+    SELECT <include refid="RunColumns" />
     FROM platform_snapshot_run
     WHERE allocation_id=#{allocation}
     ORDER BY started_at DESC,id LIMIT 200
@@ -49,7 +60,7 @@
   </select>
 
   <select id="lockRun" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
-    SELECT * FROM platform_snapshot_run WHERE id=#{id} FOR UPDATE
+    SELECT <include refid="RunColumns" /> FROM platform_snapshot_run WHERE id=#{id} FOR UPDATE
   </select>
 
   <update id="progress" parameterType="com.coding.data.models.k8s.SnapshotRun">
@@ -61,7 +72,7 @@
   </update>
 
   <select id="retained" parameterType="java.lang.String" resultType="com.coding.data.models.k8s.SnapshotRun">
-    SELECT * FROM platform_snapshot_run WHERE plan_id=#{planId} AND kind='SNAPSHOT'
+    SELECT <include refid="RunColumns" /> FROM platform_snapshot_run WHERE plan_id=#{planId} AND kind='SNAPSHOT'
       AND state='SUCCEEDED' AND retired=false ORDER BY due_at DESC
   </select>
 

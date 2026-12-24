@@ -52,7 +52,9 @@ public class AppFeatureGate {
     }
 
     public void assertCanEnable(String clusterId, Map<String, Object> before, Map<String, Object> after) {
-        if (newVolume(before, after)) storageClasses.requireAvailable(clusterId, storageClass(after), "开启持久化");
+        if (newVolume(before, after)) {
+            storageClasses.requireAvailable(clusterId, storageClass(after), "开启持久化");
+        }
         for (String code : AppServiceFeatures.newlyEnabled(before, after)) {
             guard.require(clusterId, code, "开启" + AppServiceFeatures.LABELS.getOrDefault(code, code));
         }

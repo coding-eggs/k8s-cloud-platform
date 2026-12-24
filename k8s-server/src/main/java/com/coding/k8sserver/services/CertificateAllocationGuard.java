@@ -16,12 +16,16 @@ public class CertificateAllocationGuard {
     private final KubernetesClientFactory clients;
 
     public void checkNamespace(String clusterId, String namespace) {
-        if (clusterId == null || clusterId.isBlank()) throw invalid("请选择集群");
+        if (clusterId == null || clusterId.isBlank()) {
+            throw invalid("请选择集群");
+        }
         issuers.requireNoSigningKey(clients.getAdminClient(clusterId), namespace);
     }
 
     public void checkMembership(String tenantId) {
-        if (tenantId == null || tenantId.isBlank()) throw invalid("请选择租户");
+        if (tenantId == null || tenantId.isBlank()) {
+            throw invalid("请选择租户");
+        }
         // 已分配空间只允许集群 CA 例外，位置与签发入口共用同一配置。
         allocations.listByTenant(tenantId).stream()
                 .filter(row -> issuers.clusterResourceNamespace().equals(row.getNamespace()))

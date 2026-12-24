@@ -16,7 +16,11 @@ public enum CalicoPolicyKind {
     CalicoPolicyKind(String segment) { this.segment = segment; }
 
     public static CalicoPolicyKind fromSegment(String segment) {
-        for (var kind : values()) if (kind.segment.equals(segment)) return kind;
+        for (var kind : values()) {
+            if (kind.segment.equals(segment)) {
+                return kind;
+            }
+        }
         throw new CloudPlatformException(EnumResponseType.ERROR, "不支持的 Calico 资源");
     }
 

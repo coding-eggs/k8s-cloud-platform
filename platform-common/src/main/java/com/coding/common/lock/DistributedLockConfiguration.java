@@ -26,8 +26,12 @@ public class DistributedLockConfiguration {
         var ssl = redis.getSslBundle();
         boolean tls = ssl != null || (properties.getUrl() != null && properties.getUrl().startsWith("rediss://"));
         var config = new Config().setLazyInitialization(true).setCodec(StringCodec.INSTANCE);
-        if (StringUtils.hasText(redis.getUsername())) config.setUsername(redis.getUsername());
-        if (StringUtils.hasText(redis.getPassword())) config.setPassword(redis.getPassword());
+        if (StringUtils.hasText(redis.getUsername())) {
+            config.setUsername(redis.getUsername());
+        }
+        if (StringUtils.hasText(redis.getPassword())) {
+            config.setPassword(redis.getPassword());
+        }
         if (ssl != null) {
             config.setSslKeyManagerFactory(ssl.getManagers().getKeyManagerFactory());
             config.setSslTrustManagerFactory(ssl.getManagers().getTrustManagerFactory());

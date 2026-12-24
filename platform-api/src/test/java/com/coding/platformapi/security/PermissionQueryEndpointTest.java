@@ -24,7 +24,9 @@ class PermissionQueryEndpointTest {
         String base = PermissionController.class.getAnnotation(RequestMapping.class).value()[0];
         for (Method m : PermissionController.class.getDeclaredMethods()) {
             PostMapping pm = m.getAnnotation(PostMapping.class);
-            if (pm != null && pm.value().length == 1) endpoints.add(base + pm.value()[0]);
+            if (pm != null && pm.value().length == 1) {
+                endpoints.add(base + pm.value()[0]);
+            }
         }
         return endpoints;
     }

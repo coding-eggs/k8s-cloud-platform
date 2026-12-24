@@ -163,9 +163,6 @@ public class GlobalExceptionHandler {
         if (e instanceof MethodArgumentNotValidException) {
             MethodArgumentNotValidException ex = (MethodArgumentNotValidException) e;
             bindingResult = ex.getBindingResult();
-        } else {
-            BindException ex = (BindException) e;
-            ex.printStackTrace();
         }
         if (bindingResult != null) {
             //收集所有错误信息

@@ -22,12 +22,16 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
         Map<String, List<Binding>> bindings = new HashMap<>();
         if (stats != null) {
             for (var stat : stats.values()) {
-                if (stat.getDeviceContainers() == null) continue;
+                if (stat.getDeviceContainers() == null) {
+                    continue;
+                }
                 stat.getDeviceContainers().forEach((key, refs) -> {
                     for (String ref : refs) {
                         var parts = ref.split("/", 3);
-                        if (parts.length == 3) bindings.computeIfAbsent(key, ignored -> new ArrayList<>())
-                                .add(new Binding(stat.getNodeName(), parts[0], parts[1], parts[2]));
+                        if (parts.length == 3) {
+                            bindings.computeIfAbsent(key, ignored -> new ArrayList<>())
+                                    .add(new Binding(stat.getNodeName(), parts[0], parts[1], parts[2]));
+                        }
                     }
                 });
             }
@@ -36,10 +40,13 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
         }
         Map<String,List<NodeDTO>> groups = new TreeMap<>();
         for (var n : nodes) {
-            if (n.getGpu()==null || !GpuCapacity.supportedRuntime(n)) continue;
+            if (n.getGpu()==null || !GpuCapacity.supportedRuntime(n)) {
+                continue;
+            }
             for (var key : n.getGpu().getResources().keySet()) {
-                if (key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX))
+                if (key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) {
                     groups.computeIfAbsent(key,k -> new ArrayList<>()).add(n);
+                }
             }
         }
         List<Spec> specs = new ArrayList<>();
@@ -52,10 +59,18 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
             for (var node : group) {
                 var r = node.getGpu().getResources().get(key);
                 supply.add(new Supply(node.getName(),key,r.getMemoryMiB()));
-                if (!GpuCapacity.contributes(node)) continue;
-                if (r.getAllocatable()!=null) total += r.getAllocatable();
-                if (r.getRemaining()==null) known = false;
-                else free += r.getRemaining();
+                if (!GpuCapacity.contributes(node)) {
+                    continue;
+                }
+                if (r.getAllocatable()!=null) {
+                    total += r.getAllocatable();
+                }
+                if (r.getRemaining()==null) {
+                    known = false;
+                }
+                else {
+                    free += r.getRemaining();
+                }
             }
             supply.sort(Comparator.comparing(Supply::node));
             specs.add(new Spec(id,first.getProduct(),first.getNominalGb(),supply,total,known ? free : null,"DRA",
@@ -64,7 +79,9 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
         // 仅管理端目录保留历史对象，不将其加入可申请的规格或计入容量。
         new TreeMap<>(classes).forEach((id, summary) -> {
             String key = com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX + id;
-            if (groups.containsKey(key) || !Set.of("NO_DEVICES", "SUPPLY_UNKNOWN", "CLASS_CONFLICT").contains(summary.state())) return;
+            if (groups.containsKey(key) || !Set.of("NO_DEVICES", "SUPPLY_UNKNOWN", "CLASS_CONFLICT").contains(summary.state())) {
+                return;
+            }
             Long count = "NO_DEVICES".equals(summary.state()) ? 0L : null;
             specs.add(new Spec(id, summary.product(), summary.nominalGb(), List.of(), count, count, "UNAVAILABLE",
                     summary, stats == null ? null : bindings.getOrDefault(key, List.of())));

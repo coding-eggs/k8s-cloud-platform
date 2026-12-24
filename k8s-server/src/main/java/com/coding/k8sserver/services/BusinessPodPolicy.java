@@ -21,33 +21,48 @@ public final class BusinessPodPolicy {
     private BusinessPodPolicy() {}
 
     private static void checkAccount(String name) {
-        if (name != null && !name.isEmpty() && !"default".equals(name))
+        if (name != null && !name.isEmpty() && !"default".equals(name)) {
             throw deny("普通业务只允许使用 default ServiceAccount，请先核对原有专用账号的用途");
+        }
     }
 
     public static void enforce(PodSpec spec, String namespace, KubernetesClient client, BusinessCredentials.Scope scope) {
-        if (spec == null) throw deny("缺少 Pod 模板");
+        if (spec == null) {
+            throw deny("缺少 Pod 模板");
+        }
         checkAccount(spec.getServiceAccountName());
         checkAccount(spec.getServiceAccount());
         spec.setAutomountServiceAccountToken(false);
-        for (var ref : spec.getImagePullSecrets()) scope.require(client, namespace, ref.getName(), PULL, "imagePullSecrets");
+        for (var ref : spec.getImagePullSecrets()) {
+            scope.require(client, namespace, ref.getName(), PULL, "imagePullSecrets");
+        }
         containers(spec.getContainers(), "containers", namespace, client, scope);
         containers(spec.getInitContainers(), "initContainers", namespace, client, scope);
         for (var volume : spec.getVolumes()) {
             String field = "volumes[" + volume.getName() + "]";
-            if (volume.getCsi() != null && volume.getCsi().getNodePublishSecretRef() != null)
+            if (volume.getCsi() != null && volume.getCsi().getNodePublishSecretRef() != null) {
                 throw deny(field + " 普通业务不能向 CSI 驱动传递凭据，请使用已配置的 PVC");
-            if (volume.getHostPath() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
-            if (volume.getNfs() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
-            if (volume.getCsi() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
-            if (volume.getSecret() != null)
+            }
+            if (volume.getHostPath() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
+            }
+            if (volume.getNfs() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
+            }
+            if (volume.getCsi() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
+            }
+            if (volume.getSecret() != null) {
                 scope.require(client, namespace, volume.getSecret().getSecretName(), FILE, field + ".secret");
+            }
             if (volume.getProjected() != null) {
                 for (var source : volume.getProjected().getSources()) {
-                    if (source.getServiceAccountToken() != null)
+                    if (source.getServiceAccountToken() != null) {
                         throw deny(field + " 普通业务不能投射 ServiceAccount 令牌");
-                    if (source.getSecret() != null)
+                    }
+                    if (source.getSecret() != null) {
                         scope.require(client, namespace, source.getSecret().getName(), FILE, field + ".projected.secret");
+                    }
                 }
             }
         }
@@ -55,17 +70,21 @@ public final class BusinessPodPolicy {
 
     private static void containers(List<Container> containers, String field, String namespace,
                                    KubernetesClient client, BusinessCredentials.Scope scope) {
-        if (containers == null) return;
+        if (containers == null) {
+            return;
+        }
         for (var container : containers) {
             String path = field + "[" + container.getName() + "]";
             for (var env : container.getEnv()) {
-                if (env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null)
+                if (env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null) {
                     scope.require(client, namespace, env.getValueFrom().getSecretKeyRef().getName(), ENV,
                             path + ".env[" + env.getName() + "]", env.getValueFrom().getSecretKeyRef().getKey());
+                }
             }
             for (var from : container.getEnvFrom()) {
-                if (from.getSecretRef() != null)
+                if (from.getSecretRef() != null) {
                     scope.require(client, namespace, from.getSecretRef().getName(), ENV, path + ".envFrom");
+                }
             }
         }
     }
@@ -81,9 +100,13 @@ public final class BusinessPodPolicy {
         var objects = ManifestApplier.parse(yaml);
         boolean changed = false;
         var scope = credentials.scope(app.clusterId(), app);
-        if (preview) scope.preview();
+        if (preview) {
+            scope.preview();
+        }
         for (var obj : objects) {
-            if ("Secret".equals(obj.getKind())) throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
+            if ("Secret".equals(obj.getKind())) {
+                throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
+            }
             if ("Service".equals(obj.getKind())) {
                 var svc = K8S.convertValue(obj, io.fabric8.kubernetes.api.model.Service.class);
                 var spec = svc.getSpec();
@@ -91,7 +114,9 @@ public final class BusinessPodPolicy {
                     BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs());
                     if ("NodePort".equals(spec.getType())) {
                         for (var p : spec.getPorts()) {
-                            if (p.getNodePort() == null) throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
+                            if (p.getNodePort() == null) {
+                                throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
+                            }
                             int port = p.getNodePort();
                             if (port < BusinessResourcePolicy.NODE_PORT_MIN || port > BusinessResourcePolicy.NODE_PORT_MAX) {
                                 String name = svc.getMetadata().getName();
@@ -106,10 +131,16 @@ public final class BusinessPodPolicy {
                     }
                 }
             }
-            if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) continue;
+            if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) {
+                continue;
+            }
             Map<String, Object> raw = obj.get("spec", "template", "spec");
-            if (raw == null) throw deny("应用缺少 Pod 模板");
-            if (!app.namespace().equals(obj.getMetadata().getNamespace())) throw deny("应用目标命名空间不匹配");
+            if (raw == null) {
+                throw deny("应用缺少 Pod 模板");
+            }
+            if (!app.namespace().equals(obj.getMetadata().getNamespace())) {
+                throw deny("应用目标命名空间不匹配");
+            }
             enforce(K8S.convertValue(raw, PodSpec.class), app.namespace(), client, scope);
             if (!Boolean.FALSE.equals(raw.get("automountServiceAccountToken"))) {
                 raw.put("automountServiceAccountToken", false);

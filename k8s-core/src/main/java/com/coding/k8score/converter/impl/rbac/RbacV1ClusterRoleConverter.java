@@ -44,7 +44,9 @@ public class RbacV1ClusterRoleConverter implements CommonConverter<ClusterRole, 
 
     @Override
     public ClusterRoleDTO revert(ClusterRole clusterRole) {
-        if (clusterRole == null) return null;
+        if (clusterRole == null) {
+            return null;
+        }
 
         ClusterRoleDTO dto = new ClusterRoleDTO();
 

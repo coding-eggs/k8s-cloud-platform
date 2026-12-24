@@ -52,7 +52,9 @@ public final class CalicoHostEndpoints {
     public static CalicoHostEndpointStatusDTO status(KubernetesClient client) {
         var current = client.genericKubernetesResources(CONFIG).withName("default").get();
         boolean legacy = current == null;
-        if (legacy) current = client.genericKubernetesResources(LEGACY_CONFIG).withName("default").get();
+        if (legacy) {
+            current = client.genericKubernetesResources(LEGACY_CONFIG).withName("default").get();
+        }
         if (current == null || current.get("spec", "controllers", "node") == null) {
             return readOnly(null, "未找到 Calico 默认配置或 node 控制器未启用");
         }
@@ -61,7 +63,9 @@ public final class CalicoHostEndpoints {
             return readOnly(null, "无法识别当前 HostEndpoint 自动创建模式");
         }
         boolean enabled = "Enabled".equals(mode); // Calico 缺省为 Disabled
-        if (legacy) return readOnly(enabled, "旧版 Calico 配置仅供查看");
+        if (legacy) {
+            return readOnly(enabled, "旧版 Calico 配置仅供查看");
+        }
         var installation = client.genericKubernetesResources(INSTALLATION).withName("default").get();
         var annotations = installation == null ? null : installation.getMetadata().getAnnotations();
         if (annotations == null || !"platform-tigera-operator".equals(annotations.get("meta.helm.sh/release-name"))
@@ -74,7 +78,9 @@ public final class CalicoHostEndpoints {
             return readOnly(enabled, "已配置自定义模板或禁用默认 HostEndpoint，请在 Calico 中管理");
         }
         String version = current.getMetadata().getResourceVersion();
-        if (version == null || version.isBlank()) return readOnly(enabled, "缺少配置版本，请刷新后重试");
+        if (version == null || version.isBlank()) {
+            return readOnly(enabled, "缺少配置版本，请刷新后重试");
+        }
         return new CalicoHostEndpointStatusDTO(enabled, true, null, version);
     }
 
@@ -88,13 +94,19 @@ public final class CalicoHostEndpoints {
         var config = client.genericKubernetesResources(CONFIG).withName("default");
         Boolean requested = spec.getCalicoHostEndpointAutoCreate();
         if ("UPGRADE".equals(action)) {
-            if (requested == null) return Optional.empty();
+            if (requested == null) {
+                return Optional.empty();
+            }
             var live = status(client);
-            if (!live.editable()) throw new IllegalStateException(live.reason());
+            if (!live.editable()) {
+                throw new IllegalStateException(live.reason());
+            }
             if (!live.resourceVersion().equals(spec.getCalicoHostEndpointResourceVersion())) {
                 throw new IllegalStateException("HostEndpoint 配置已变化，请刷新后重试");
             }
-            if (requested.equals(live.enabled())) return Optional.empty();
+            if (requested.equals(live.enabled())) {
+                return Optional.empty();
+            }
             return Optional.of(new CalicoHostEndpoints(config,
                     Map.of("autoCreate", requested ? "Enabled" : "Disabled"), live.resourceVersion()));
         }
@@ -103,11 +115,15 @@ public final class CalicoHostEndpoints {
             return Optional.empty();
         }
         // 全新安装关闭时沿用 Calico 缺省行为，不创建或替换控制器配置。
-        if (Boolean.FALSE.equals(requested)) return Optional.empty();
+        if (Boolean.FALSE.equals(requested)) {
+            return Optional.empty();
+        }
         var file = chartDir.resolveSibling("host-endpoint-defaults.yaml");
         var values = YAML.readTree(Files.readString(file));
         String autoCreate = values.path("autoCreate").asString("");
-        if ("Disabled".equals(autoCreate) && requested == null) return Optional.empty();
+        if ("Disabled".equals(autoCreate) && requested == null) {
+            return Optional.empty();
+        }
         String createDefault = values.path("createDefaultHostEndpoint").asString("");
         if (!("Enabled".equals(autoCreate) || "Disabled".equals(autoCreate))
                 || !("Enabled".equals(createDefault) || "Disabled".equals(createDefault))) {
@@ -123,17 +139,23 @@ public final class CalicoHostEndpoints {
             if (version == null) {
                 // 不能用只有 node 的精简对象抢先创建 default，缺失的控制器可能被禁用。
                 var current = config.get();
-                if (current == null) current = config.waitUntilCondition(Objects::nonNull, 3, TimeUnit.MINUTES);
+                if (current == null) {
+                    current = config.waitUntilCondition(Objects::nonNull, 3, TimeUnit.MINUTES);
+                }
                 if (current == null || current.get("spec", "controllers", "node") == null) {
                     throw new IllegalStateException("KubeControllersConfiguration/default 的 node 控制器未就绪");
                 }
-                if (matches(current)) return;
+                if (matches(current)) {
+                    return;
+                }
                 version = current.getMetadata().getResourceVersion();
             }
             var patch = Map.of("metadata", Map.of("resourceVersion", version),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", changes))));
             var updated = config.patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
-            if (!matches(updated)) throw new IllegalStateException("写入后核对 HostEndpoint 配置未通过");
+            if (!matches(updated)) {
+                throw new IllegalStateException("写入后核对 HostEndpoint 配置未通过");
+            }
         } catch (KubernetesClientTimeoutException e) {
             throw new IllegalStateException("Calico 已安装，但 HostEndpoint 初始化超时，请检查 calico-kube-controllers "
                     + "和 KubeControllersConfiguration/default", e);

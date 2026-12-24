@@ -83,14 +83,18 @@ public class AlertIngestService {
                 // upsert 命中已有行时不一定回填 id。只分发数据库确认的当前状态，
                 // 避免把被 SQL 拦下的旧 firing 当成新通知，也不为它补发一次恢复。
                 var stored = mapper.selectByEpisode(clusterId, row.getFingerprint(), row.getStartsAt());
-                if (stored != null && "resolved".equals(stored.getStatus()) && "firing".equals(row.getStatus())) continue;
+                if (stored != null && "resolved".equals(stored.getStatus()) && "firing".equals(row.getStatus())) {
+                    continue;
+                }
                 out.add(stored == null ? row : stored);
             } catch (RuntimeException e) {
                 log.error("告警落库或回查失败（cluster={} alertname={}）", clusterId, row.getAlertname(), e);
                 failure = e;
             }
         }
-        if (failure != null) throw new IngestFailure(out, failure);
+        if (failure != null) {
+            throw new IngestFailure(out, failure);
+        }
         return out;
     }
 
@@ -166,7 +170,9 @@ public class AlertIngestService {
         }
         try {
             OffsetDateTime parsed = OffsetDateTime.parse(rfc3339);
-            if (parsed.getYear() > 9999) return null;
+            if (parsed.getYear() > 9999) {
+                return null;
+            }
             return Date.from(parsed.toInstant().truncatedTo(ChronoUnit.MILLIS));
         } catch (Exception e) {
             return null;

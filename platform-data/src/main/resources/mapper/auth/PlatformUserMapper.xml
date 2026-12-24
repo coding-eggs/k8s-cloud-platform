@@ -20,13 +20,13 @@
     created_at, updated_at, deleted_at
   </sql>
   <select id="selectByPrimaryKey" parameterType="java.lang.String" resultMap="BaseResultMap">
-    select 
+    select
     <include refid="Base_Column_List" />
     from platform_user
     where id = #{id,jdbcType=VARCHAR} and deleted_at is null
   </select>
     <select id="selectByUsername" resultType="com.coding.data.models.auth.PlatformUser">
-      select * from platform_user where username = #{username} and deleted_at is null
+      select <include refid="Base_Column_List" /> from platform_user where username = #{username} and deleted_at is null
     </select>
     <update id="updateProfile">
       update platform_user
@@ -39,7 +39,7 @@
       where id = #{id} and deleted_at is null
     </update>
     <select id="listAllActive" resultType="com.coding.data.models.auth.PlatformUser">
-      select * from platform_user where deleted_at is null
+      select <include refid="Base_Column_List" /> from platform_user where deleted_at is null
     </select>
     <delete id="deleteByPrimaryKey" parameterType="java.lang.String">
     delete from platform_user

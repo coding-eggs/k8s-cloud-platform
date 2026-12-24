@@ -93,7 +93,9 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
     public ServiceDTO update(ServiceDTO service) {
         var services = client.services().inNamespace(service.getNamespace());
         Service live = services.withName(service.getName()).get();
-        if (live == null) throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        if (live == null) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
+        }
         ServicePortPolicy.validate(service, converter.revert(live), false);
         Service next = prepareUpdate(live, converter.convert(service));
         return converter.revert(services.resource(next)
@@ -105,10 +107,18 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         var spec = desired.getSpec();
         var old = live.getSpec();
         if (!"ExternalName".equals(spec.getType()) && !"ExternalName".equals(old.getType())) {
-            if (!StringUtils.hasText(spec.getClusterIP())) spec.setClusterIP(old.getClusterIP());
-            if (spec.getClusterIPs() == null || spec.getClusterIPs().isEmpty()) spec.setClusterIPs(old.getClusterIPs());
-            if (spec.getIpFamilies() == null || spec.getIpFamilies().isEmpty()) spec.setIpFamilies(old.getIpFamilies());
-            if (spec.getIpFamilyPolicy() == null) spec.setIpFamilyPolicy(old.getIpFamilyPolicy());
+            if (!StringUtils.hasText(spec.getClusterIP())) {
+                spec.setClusterIP(old.getClusterIP());
+            }
+            if (spec.getClusterIPs() == null || spec.getClusterIPs().isEmpty()) {
+                spec.setClusterIPs(old.getClusterIPs());
+            }
+            if (spec.getIpFamilies() == null || spec.getIpFamilies().isEmpty()) {
+                spec.setIpFamilies(old.getIpFamilies());
+            }
+            if (spec.getIpFamilyPolicy() == null) {
+                spec.setIpFamilyPolicy(old.getIpFamilyPolicy());
+            }
         }
         if ("LoadBalancer".equals(spec.getType()) && "LoadBalancer".equals(old.getType())) {
             spec.setLoadBalancerIP(old.getLoadBalancerIP());

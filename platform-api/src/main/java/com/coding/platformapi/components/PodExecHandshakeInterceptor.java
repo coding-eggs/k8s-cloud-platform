@@ -47,14 +47,21 @@ public final class PodExecHandshakeInterceptor {
         if (target == null || target.expires() == null || !Instant.now().isBefore(target.expires())
                 || !StringUtils.hasText(target.user()) || !StringUtils.hasText(target.namespace())
                 || !StringUtils.hasText(target.pod()) || !StringUtils.hasText(target.cluster())
-                || !enabled(target.cluster())) return false;
+                || !enabled(target.cluster())) {
+            return false;
+        }
         var current = round.computeIfAbsent(new Identity(target.user(), target.tenant()),
                 id -> permissions.view(id.user(), id.tenant()));
-        if (current == null || !current.permissions().contains(target.route().permission())) return false;
-        if (target.route() == PodTerminalRoute.CLUSTER)
+        if (current == null || !current.permissions().contains(target.route().permission())) {
+            return false;
+        }
+        if (target.route() == PodTerminalRoute.CLUSTER) {
             return target.tenant() == null && current.platformRoles().contains("admin");
+        }
         if (!StringUtils.hasText(target.tenant()) || !StringUtils.hasText(target.namespaceUid())
-                || !StringUtils.hasText(target.allocationId())) return false;
+                || !StringUtils.hasText(target.allocationId())) {
+            return false;
+        }
         var active = allocations.selectByTenantClusterNs(target.tenant(), target.cluster(), target.namespace());
         return active != null && target.allocationId().equals(active.getId())
                 && target.namespaceUid().equals(active.getNamespaceUid());

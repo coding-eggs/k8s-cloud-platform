@@ -35,7 +35,9 @@ public class CertificatePolicy {
     private final String controller;
 
     public CertificatePolicy(@Value("${platform.certificates.controller-service-account:cert-manager:cert-manager}") String sa) {
-        if (!sa.matches("[a-z0-9-]+:[a-z0-9.-]+")) throw invalid("证书控制器服务账号格式应为 namespace:name");
+        if (!sa.matches("[a-z0-9-]+:[a-z0-9.-]+")) {
+            throw invalid("证书控制器服务账号格式应为 namespace:name");
+        }
         controller = "system:serviceaccount:" + sa;
     }
 
@@ -46,13 +48,19 @@ public class CertificatePolicy {
     }
 
     public void save(Scope s, Policy input) {
-        if (s.tenant()) throw invalid("只有平台管理员能设置签发策略");
-        if (input.enabled() && s.allocation() == null) throw invalid("只能向已分配且有效的租户命名空间授权");
+        if (s.tenant()) {
+            throw invalid("只有平台管理员能设置签发策略");
+        }
+        if (input.enabled() && s.allocation() == null) {
+            throw invalid("只能向已分配且有效的租户命名空间授权");
+        }
         var policy = s.client().genericKubernetesResources(POLICY);
         var binding = s.client().genericKubernetesResources(BINDING);
         String name = name(s);
         var live = policy.withName(name).get();
-        if (live != null) checkOwner(live, s);
+        if (live != null) {
+            checkOwner(live, s);
+        }
         if (!input.enabled()) {
             if (live != null) {
                 // 撤销申请权限后保留保护，避免重新开放原生 API。
@@ -66,14 +74,22 @@ public class CertificatePolicy {
         var existing = binding.withName(name).get();
         if (existing != null) {
             checkOwner(existing, s);
-            if (!bindingSpec(s).equals(existing.get("spec"))) throw invalid("准入绑定已被修改，请检查 " + name);
+            if (!bindingSpec(s).equals(existing.get("spec"))) {
+                throw invalid("准入绑定已被修改，请检查 " + name);
+            }
         }
-        if (live == null) live = object(POLICY, s);
+        if (live == null) {
+            live = object(POLICY, s);
+        }
         live.getMetadata().getAnnotations().put(ALLOCATION, s.allocation());
         live.getMetadata().getAnnotations().put(GRANT, JSON.writeValueAsString(grant));
         live.setAdditionalProperty("spec", spec(s));
-        if (live.getMetadata().getResourceVersion() == null) policy.resource(live).create();
-        else policy.resource(live).lockResourceVersion().update();
+        if (live.getMetadata().getResourceVersion() == null) {
+            policy.resource(live).create();
+        }
+        else {
+            policy.resource(live).lockResourceVersion().update();
+        }
         if (existing == null) {
             var desired = object(BINDING, s);
             desired.setAdditionalProperty("spec", bindingSpec(s));
@@ -82,19 +98,30 @@ public class CertificatePolicy {
     }
 
     public Policy read(Scope s) {
-        if (s.allocation() == null) return null;
+        if (s.allocation() == null) {
+            return null;
+        }
         var live = s.client().genericKubernetesResources(POLICY).withName(name(s)).get();
-        if (live == null) return null;
+        if (live == null) {
+            return null;
+        }
         checkOwner(live, s);
         var annotations = live.getMetadata().getAnnotations();
-        if (!s.allocation().equals(annotations.get(ALLOCATION)) || !annotations.containsKey(GRANT)) return null;
+        if (!s.allocation().equals(annotations.get(ALLOCATION)) || !annotations.containsKey(GRANT)) {
+            return null;
+        }
         var grant = JSON.readValue(annotations.get(GRANT), Policy.class);
-        if (!s.cluster().equals(grant.clusterId()) || !s.ns().equals(grant.namespace()) || !grant.enabled()) return null;
+        if (!s.cluster().equals(grant.clusterId()) || !s.ns().equals(grant.namespace()) || !grant.enabled()) {
+            return null;
+        }
         var binding = s.client().genericKubernetesResources(BINDING).withName(name(s)).get();
-        if (binding == null) return null;
+        if (binding == null) {
+            return null;
+        }
         checkOwner(binding, s);
-        if (!spec(s).equals(live.get("spec")) || !bindingSpec(s).equals(binding.get("spec")))
+        if (!spec(s).equals(live.get("spec")) || !bindingSpec(s).equals(binding.get("spec"))) {
             throw invalid("集群准入保护与签发策略不一致，请管理员核对 " + name(s));
+        }
         return CertificateRules.validate(grant);
     }
 
@@ -108,7 +135,9 @@ public class CertificatePolicy {
                     .resource(probe).dryRun().create();
         } catch (KubernetesClientException e) {
             if (e.getCode() == 403 && e.getMessage() != null && e.getMessage().contains(name(s))
-                    && e.getMessage().contains(DENY)) return;
+                    && e.getMessage().contains(DENY)) {
+                return;
+            }
             throw e;
         }
         throw invalid("命名空间的原生准入保护尚未生效，请稍后再试");
@@ -121,8 +150,9 @@ public class CertificatePolicy {
         if (meta.getDeletionTimestamp() != null || meta.getAnnotations() == null ||
                 !Objects.equals(meta.getAnnotations().get(OWNER), s.uid()) ||
                 meta.getOwnerReferences().stream().noneMatch(r -> s.uid().equals(r.getUid()) &&
-                        "Namespace".equals(r.getKind()) && s.ns().equals(r.getName())))
+                        "Namespace".equals(r.getKind()) && s.ns().equals(r.getName()))) {
             throw invalid("存在非本命名空间管理的同名准入资源：" + name(s));
+        }
     }
 
     private static GenericKubernetesResource object(ResourceDefinitionContext type, Scope s) {
