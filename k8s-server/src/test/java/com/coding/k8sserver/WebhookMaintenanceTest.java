@@ -1,6 +1,7 @@
 package com.coding.k8sserver;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Action;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Request;
 import com.coding.k8score.operations.core.AdmissionWebhookOperations;
@@ -30,14 +31,15 @@ class WebhookMaintenanceTest {
     @AfterEach void close() { api.close(); }
 
     private static Map<String, Object> config(String type, boolean paused, boolean sibling) {
-        var conditions = List.of(Map.of("name", "existing", "expression", "sensitive"),
+        List<Map<String, String>> conditions = List.of(Map.of("name", "existing", "expression", "sensitive"),
                 Map.of("name", "platform.coding.com/paused", "expression", "false"));
-        var hook = Map.of("name", NAME, "timeoutSeconds", 10, "failurePolicy", "Fail",
+        Map<String, Object> hook = Map.of("name", NAME, "timeoutSeconds", 10, "failurePolicy", "Fail",
                 "clientConfig", Map.of("caBundle", "c2Vuc2l0aXZl", "service", Map.of(
                         "namespace", "ops", "name", "demo", "path", "/sensitive")),
                 "matchConditions", paused ? conditions : conditions.subList(0, 1),
                 "rules", List.of(Map.of("resources", List.of("pods"), "scope", "Namespaced")));
-        var other = Map.of("name", "two.example.org", "clientConfig", Map.of("url", "https://example.org/other"));
+        Map<String, Object> other =
+                Map.of("name", "two.example.org", "clientConfig", Map.of("url", "https://example.org/other"));
         return Map.of("kind", type + "WebhookConfiguration", "apiVersion", "admissionregistration.k8s.io/v1",
                 "metadata", Map.of("name", "demo", "uid", "u1", "resourceVersion", "18"),
                 "webhooks", sibling ? List.of(other, hook) : List.of(hook));
@@ -51,7 +53,7 @@ class WebhookMaintenanceTest {
         api.get(VALID, config("Validating", false, true));
         api.get("/api/v1/namespaces", Map.of("kind", "NamespaceList", "apiVersion", "v1",
                 "items", List.of(Map.of("metadata", Map.of("name", "foo")))));
-        var preview = operations.preview(request("Validating", null));
+        AdmissionWebhookDTO.Preview preview = operations.preview(request("Validating", null));
         assertThat(preview.namespaces()).containsExactly("foo");
         assertThat(preview.clusterScope()).isFalse();
         assertThat(preview.hookCount()).isEqualTo(2);
@@ -73,7 +75,8 @@ class WebhookMaintenanceTest {
     @Test void mutatingPolicyChangesAreBoundedAndAuditable() {
         api.get(MUTATE, config("Mutating", false, false));
         for (int timeout : List.of(0, 31)) {
-            var invalid = new Request("c1", "Mutating", "demo", NAME, "u1", "18", Action.UPDATE, "Fail", timeout, NAME);
+            Request invalid =
+                    new Request("c1", "Mutating", "demo", NAME, "u1", "18", Action.UPDATE, "Fail", timeout, NAME);
             assertThatThrownBy(() -> operations.change(invalid)).isInstanceOf(CloudPlatformException.class);
         }
         assertThat(api.written("PATCH", MUTATE)).isNull();
@@ -86,7 +89,7 @@ class WebhookMaintenanceTest {
 
     @Test void staleVersionRecreatedUidMissingConfirmationAndManagedConfigAreRejected() {
         api.get(VALID, config("Validating", false, false));
-        for (var bad : List.of(
+        for (Request bad : List.of(
                 new Request("c1", "Validating", "demo", NAME, "u1", "17", Action.PAUSE, null, null, NAME),
                 new Request("c1", "Validating", "demo", NAME, "u2", "18", Action.PAUSE, null, null, NAME),
                 new Request("c1", "Validating", "demo", NAME, "u1", "18", Action.PAUSE, null, null, "wrong"))) {

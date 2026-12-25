@@ -6,6 +6,8 @@ import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerStatus;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 
@@ -15,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static com.coding.k8score.operations.core.GpuRuntimeInventory.*;
@@ -25,18 +28,18 @@ final class GpuNodeEvidence {
     static void collectNodes(GpuOperatorPreflightDTO result, List<NodeDTO> nodes, List<Pod> pods,
                                      List<DaemonSet> daemonSets) {
         Map<String, NodePodStatDTO> stats = new HashMap<>();
-        for (var node : nodes) {
-            var stat = new NodePodStatDTO();
+        for (NodeDTO node : nodes) {
+            NodePodStatDTO stat = new NodePodStatDTO();
             stat.setNodeName(node.getName());
             stats.put(node.getName(), stat);
         }
         GpuPodInventory.observeOperands(orEmpty(pods), orEmpty(daemonSets), new ArrayList<>(stats.values()));
-        var plugins = runningPlugins(orEmpty(pods), orEmpty(daemonSets));
+        Map<String, Plugin> plugins = runningPlugins(orEmpty(pods), orEmpty(daemonSets));
         int discovered = 0;
         int reported = 0;
         int available = 0;
-        for (var node : nodes) {
-            var gpu = node.getGpu();
+        for (NodeDTO node : nodes) {
+            NodeGpuDTO gpu = node.getGpu();
             String discovery = gpu == null ? "ABSENT" : gpu.getDiscovery();
             if ("DISCOVERED".equals(discovery) || "REPORTED".equals(discovery)) {
                 discovered++;
@@ -49,11 +52,11 @@ final class GpuNodeEvidence {
             if ("AVAILABLE".equals(availability)) {
                 available++;
             }
-            var operands = stats.get(node.getName()).getGpuOperands();
+            Map<String, String> operands = stats.get(node.getName()).getGpuOperands();
             if (gpu != null && operands != null) {
                 observe(gpu.getDriver(), operands.get("driver"));
             }
-            var plugin = plugins.get(node.getName());
+            Plugin plugin = plugins.get(node.getName());
             result.getNodes().add(new NodeEvidence(node.getName(), node.getOs(), node.getOsImage(), node.getKernelVersion(),
                     node.getContainerRuntimeVersion(), discovery, gpu == null ? null : gpu.getProduct(),
                     gpu == null ? List.of() : List.copyOf(gpu.getResources().keySet()), gpu == null ? null : gpu.getDriver(),
@@ -94,16 +97,16 @@ final class GpuNodeEvidence {
 
     private static Map<String, Plugin> runningPlugins(List<Pod> pods, List<DaemonSet> sets) {
         Set<String> known = new HashSet<>();
-        for (var set : sets) {
-            var md = set.getMetadata();
+        for (DaemonSet set : sets) {
+            ObjectMeta md = set.getMetadata();
             if (md.getUid() != null && set.getSpec() != null
                     && isDraDriver(containers(set.getSpec().getTemplate()))) {
                 known.add(key(md) + "/" + md.getUid());
             }
         }
         Map<String, Plugin> result = new HashMap<>();
-        for (var pod : pods) {
-            var md = pod.getMetadata();
+        for (Pod pod : pods) {
+            ObjectMeta md = pod.getMetadata();
             if (pod.getSpec() == null || pod.getSpec().getNodeName() == null || pod.getStatus() == null
                     || md.getDeletionTimestamp() != null || !"Running".equals(pod.getStatus().getPhase())) {
                 continue;
@@ -113,11 +116,11 @@ final class GpuNodeEvidence {
             if (!owned) {
                 continue;
             }
-            for (var status : pod.getStatus().getContainerStatuses()) {
+            for (ContainerStatus status : pod.getStatus().getContainerStatuses()) {
                 if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) {
                     continue;
                 }
-                var tag = PLUGIN_TAG.matcher(status.getImage());
+                Matcher tag = PLUGIN_TAG.matcher(status.getImage());
                 if (!tag.find()) {
                     // containerd can report only repo@digest for a tag@digest reference.
                     int at = status.getImage().lastIndexOf("@sha256:");
@@ -125,7 +128,7 @@ final class GpuNodeEvidence {
                         continue;
                     }
                     String digest = status.getImage().substring(at);
-                    var pinned = pod.getSpec().getContainers().stream()
+                    String pinned = pod.getSpec().getContainers().stream()
                             .filter(c -> status.getName() != null && status.getName().equals(c.getName()))
                             .map(Container::getImage).filter(image -> image != null && image.endsWith(digest))
                             .findFirst().orElse("");
@@ -134,7 +137,7 @@ final class GpuNodeEvidence {
                         continue;
                     }
                 }
-                var observed = new Plugin(tag.group(1), status.getImageID());
+                Plugin observed = new Plugin(tag.group(1), status.getImageID());
                 result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
             }
         }

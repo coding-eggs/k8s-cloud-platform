@@ -122,10 +122,10 @@ class ExternalGatewayObjectsTest {
 
     @Test
     void applicationHttpsUsesGatewayMetadataAndRejectsIncompleteSettings() {
-        var gateway = ExternalGatewayObjects.build("istio-system", "external-gateway", "external-gateway",
+        GenericKubernetesResource gateway = ExternalGatewayObjects.build("istio-system", "external-gateway", "external-gateway",
                 List.of(listener("http", 80, "HTTP", null)));
         assertThat(ExternalGatewayObjects.applicationHttps(gateway)).isEqualTo(AppGatewayHttps.DEFAULTS);
-        var custom = new AppGatewayHttps.Settings("API.demo.test", "demo-tls");
+        AppGatewayHttps.Settings custom = new AppGatewayHttps.Settings("API.demo.test", "demo-tls");
         ExternalGatewayObjects.setApplicationHttps(gateway, custom);
         assertThat(gateway.getMetadata().getAnnotations())
                 .containsEntry("platform.coding/ingress-https-hostname", "api.demo.test")

@@ -13,10 +13,10 @@ import static org.mockito.Mockito.*;
 
 class GpuValidationAccessTest {
     @Test void listHistoryRetestAndLogsAreRestrictedToTheAuthorizedCluster() {
-        var access = mock(ResourceAccessResolver.class);
-        var worker = mock(GpuValidationWorker.class);
-        var controller = new GpuValidationController(access,worker);
-        var q = new Query("other","group","id");
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        GpuValidationWorker worker = mock(GpuValidationWorker.class);
+        GpuValidationController controller = new GpuValidationController(access,worker);
+        Query q = new Query("other","group","id");
         doThrow(new IllegalStateException("denied")).when(access).assertClusterAccess("other");
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThatThrownBy(() -> controller.list(q)).hasMessage("denied");
@@ -27,11 +27,11 @@ class GpuValidationAccessTest {
 
     @Test void bothDatabaseInstallationsBindTheThreeEndpointsToClusterManagement() throws Exception {
         for (String file : List.of("install.sql","migration/V2026_12_10_6__gpu_validation.sql")) {
-            var sql = Files.readString(Path.of("../platform-data/src/main/resources/db",file));
-            for (var suffix : List.of("","/retest","/log")) {
+            String sql = Files.readString(Path.of("../platform-data/src/main/resources/db",file));
+            for (String suffix : List.of("","/retest","/log")) {
                 assertThat(sql).contains("'/cluster/gpu-validations" + suffix + "','POST','platform:cluster:manage'");
             }
-            for (var id : List.of("list","retest","log")) {
+            for (String id : List.of("list","retest","log")) {
                 assertThat(sql).contains("'builtin_role_admin','perm_gpu_val_" + id + "'");
             }
         }

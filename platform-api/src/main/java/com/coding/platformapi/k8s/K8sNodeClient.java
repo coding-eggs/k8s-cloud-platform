@@ -86,7 +86,7 @@ public class K8sNodeClient {
 
     /**列出节点上的 Pod（按 spec.nodeName，跨命名空间）：GET /nodes/{name}/pods?clusterId */
     public List<PodDTO> pods(String name, String clusterId, String namespace, String podName) {
-        var params = new LinkedHashMap<String,String>();
+        LinkedHashMap<String, String> params = new LinkedHashMap<String,String>();
         params.put("clusterId", clusterId);
         if (namespace != null) {
             params.put("namespace", namespace);

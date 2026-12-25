@@ -118,7 +118,7 @@ public class AlertWebhookController {
                 log.error("触发告警投递失败（cluster={}）", clusterId, e);
             }
         }
-        var result = Map.of("accepted", stored.size());
+        Map<String, Integer> result = Map.of("accepted", stored.size());
         if (retry) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(new ResponseData<>(EnumResponseType.ERROR.getCode(), "告警落库失败，请重试。", result));

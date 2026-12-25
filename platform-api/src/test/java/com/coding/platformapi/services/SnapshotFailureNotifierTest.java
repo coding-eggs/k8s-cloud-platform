@@ -12,17 +12,17 @@ import static org.mockito.Mockito.*;
 
 class SnapshotFailureNotifierTest {
     @Test void concurrentDeliveryClaimsSendOnlyOnceAndRecheckChannelOwnership() throws Exception {
-        var rows=mock(SnapshotAutomationMapper.class);
-        var channels=mock(NotificationChannelService.class);
-        var users=mock(NotificationUserService.class);
-        var sender=mock(NotificationSender.class);
-        var notifier=new SnapshotFailureNotifier(rows,channels,users,List.of(sender),JsonMapper.builder().build());
+        SnapshotAutomationMapper rows=mock(SnapshotAutomationMapper.class);
+        NotificationChannelService channels=mock(NotificationChannelService.class);
+        NotificationUserService users=mock(NotificationUserService.class);
+        NotificationSender sender=mock(NotificationSender.class);
+        SnapshotFailureNotifier notifier=new SnapshotFailureNotifier(rows,channels,users,List.of(sender),JsonMapper.builder().build());
         when(rows.notices()).thenReturn(List.of("r"));
         when(rows.claimNotice("r")).thenReturn(1,0,1);
-        var plan=new SnapshotPlan(); plan.setId("p"); plan.setChannel("ch"); plan.setTenantId("t"); plan.setClusterId("c");
-        var run=new SnapshotRun(); run.setPlanId("p"); run.setMessage("CSI unavailable"); run.setSnapshotName("backup");
+        SnapshotPlan plan=new SnapshotPlan(); plan.setId("p"); plan.setChannel("ch"); plan.setTenantId("t"); plan.setClusterId("c");
+        SnapshotRun run=new SnapshotRun(); run.setPlanId("p"); run.setMessage("CSI unavailable"); run.setSnapshotName("backup");
         when(rows.lockRun("r")).thenReturn(run); when(rows.lockPlan("p")).thenReturn(plan);
-        var channel=new NotificationChannel(); channel.setType("EMAIL");
+        NotificationChannel channel=new NotificationChannel(); channel.setType("EMAIL");
         when(channels.resolveEnabled("ch")).thenReturn(channel);
         when(sender.type()).thenReturn("EMAIL");
         when(users.tenantAdminUserIds("t")).thenReturn(List.of("admin"));

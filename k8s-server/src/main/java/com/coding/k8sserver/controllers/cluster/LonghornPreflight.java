@@ -3,10 +3,16 @@ package com.coding.k8sserver.controllers.cluster;
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.EventList;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeSystemInfo;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.PodList;
+import io.fabric8.kubernetes.api.model.PodStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.PodResource;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -14,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -52,7 +59,7 @@ final class LonghornPreflight {
         if (n == null || n.getStatus() == null || n.getStatus().getNodeInfo() == null) {
             return "节点不存在或尚未上报系统信息";
         }
-        var info = n.getStatus().getNodeInfo();
+        NodeSystemInfo info = n.getStatus().getNodeInfo();
         if (!"linux".equals(info.getOperatingSystem()) || !List.of("amd64", "arm64").contains(info.getArchitecture())) {
             return "仅支持 Linux amd64 / arm64 节点";
         }
@@ -90,12 +97,12 @@ final class LonghornPreflight {
     static Report inspect(KubernetesClient client, LonghornPlan plan, String host, String project) {
         plan.validate();
         String image = ImageReference.parse(PROBE_IMAGE).mirror(host, project);
-        var results = new ArrayList<Result>();
+        ArrayList<LonghornPlan.Result> results = new ArrayList<Result>();
         int parallelism = Math.min(10, plan.nodes().size());
-        try (var pool = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(plan.nodes().size()), Thread.ofPlatform().name("longhorn-preflight-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var checks = plan.nodes().stream().map(name -> pool.submit(() -> {
+            List<Future<LonghornPlan.Result>> checks = plan.nodes().stream().map(name -> pool.submit(() -> {
                 try {
                     Node n = client.nodes().withName(name).get();
                     String reason = blocked(n);
@@ -109,7 +116,7 @@ final class LonghornPreflight {
                     return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
                 }
             })).toList();
-            for (var check : checks) {
+            for (Future<LonghornPlan.Result> check : checks) {
                 results.add(check.get());
             }
         } catch (InterruptedException e) {
@@ -124,7 +131,7 @@ final class LonghornPreflight {
     private static String mountFailure(KubernetesClient client, Pod created, String diskPath) {
         String uid = created.getMetadata().getUid();
         try {
-            var events = client.v1().events().inNamespace(PROBE_NS).withField("involvedObject.uid", uid).list();
+            EventList events = client.v1().events().inNamespace(PROBE_NS).withField("involvedObject.uid", uid).list();
             return mountFailure(events.getItems(), uid, diskPath);
         } catch (RuntimeException unavailable) {
             // 事件查询权限不足时，仍可根据容器退出状态完成预检。
@@ -133,7 +140,7 @@ final class LonghornPreflight {
     }
 
     static String mountFailure(List<Event> events, String uid, String path) {
-        for (var event : events) {
+        for (Event event : events) {
             if (!"FailedMount".equals(event.getReason()) || event.getInvolvedObject() == null
                     || !uid.equals(event.getInvolvedObject().getUid())) {
                 continue;
@@ -154,19 +161,19 @@ final class LonghornPreflight {
     }
 
     private static Result check(KubernetesClient client, String name, String diskPath, Pod pod) {
-        var pods = client.pods().inNamespace(PROBE_NS);
-        var created = pods.resource(pod).create();
-        var resource = pods.withName(created.getMetadata().getName());
+        NonNamespaceOperation<Pod, PodList, PodResource> pods = client.pods().inNamespace(PROBE_NS);
+        Pod created = pods.resource(pod).create();
+        PodResource resource = pods.withName(created.getMetadata().getName());
         try {
             // 挂载失败时容器根本不会启动，Pod 可能一直 Pending。按 UID 查事件，避免等到超时。
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
             int delay = 1;
             while (true) {
-                var current = resource.get();
+                Pod current = resource.get();
                 if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid())) {
                     return new Result(name, false, "预检 Pod 已被移除，请重新检查");
                 }
-                var status = current.getStatus();
+                PodStatus status = current.getStatus();
                 if (status != null && "Succeeded".equals(status.getPhase())) {
                     return new Result(name, true, resource.getLog().strip());
                 }

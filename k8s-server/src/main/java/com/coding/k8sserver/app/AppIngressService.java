@@ -4,11 +4,13 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.NodePortUseDTO;
+import com.coding.common.models.k8s.dto.IngressListenerDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
 import com.coding.k8sserver.components.IngressListenerSetObjects;
 import com.coding.k8sserver.components.IstioGatewayCertificate;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.Namespace;
@@ -61,20 +63,21 @@ public class AppIngressService {
             return true;
         }
         // 父 Gateway 不存在时 SSA 也会成功，但 ListenerSet 永远不会被接受、路由挂不上：当作「不支持」返回
-        var gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
+        GenericKubernetesResource gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                 .inNamespace(request.getParentNamespace()).withName(request.getParentName()).get();
         if (gateway == null) {
             return false;
         }
         String ns = request.getNamespace();
         boolean https = request.getListeners().stream().anyMatch(l -> "HTTPS".equals(l.getProtocol()));
-        var settings = https ? ExternalGatewayObjects.applicationHttps(gateway) : AppGatewayHttps.DEFAULTS;
+        AppGatewayHttps.Settings settings =
+                https ? ExternalGatewayObjects.applicationHttps(gateway) : AppGatewayHttps.DEFAULTS;
         if (https) {
             checkChangedTlsReferences(client, request, settings);
         }
         Map<String, String> labels = request.getNamespaceLabels() == null ? Map.of() : request.getNamespaceLabels();
         Namespace namespace = applyNamespaceLabels(client, ns, labels);
-        var change = https ? AppGatewayGrant.ensure(client, ns, namespace, settings) : null;
+        AppGatewayGrant.Change change = https ? AppGatewayGrant.ensure(client, ns, namespace, settings) : null;
         try {
             client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                     .inNamespace(ns).resource(IngressListenerSetObjects.build(request, settings))
@@ -98,15 +101,16 @@ public class AppIngressService {
     /** 共享证书只检查一次。既有引用不变时，证书异常不应阻塞其他服务发布或回收。 */
     private static void checkChangedTlsReferences(KubernetesClient client, IngressListenerSetRequestDTO request,
                                                   AppGatewayHttps.Settings settings) {
-        var existing = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
+        GenericKubernetesResource existing = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                 .inNamespace(request.getNamespace()).withName(request.getName()).get();
-        var previous = new HashMap<String, IngressListenerSetStatusDTO.Listener>();
+        HashMap<String, IngressListenerSetStatusDTO.Listener> previous =
+                new HashMap<String, IngressListenerSetStatusDTO.Listener>();
         IngressListenerSetObjects.status(existing, settings).getListeners().forEach(l -> previous.put(l.getName(), l));
-        for (var listener : request.getListeners()) {
+        for (IngressListenerDTO listener : request.getListeners()) {
             if (!"HTTPS".equals(listener.getProtocol())) {
                 continue;
             }
-            var old = previous.get(listener.getName());
+            IngressListenerSetStatusDTO.Listener old = previous.get(listener.getName());
             if (old != null && listener.getPort().equals(old.getPort())
                     && settings.secretName().equals(old.getTlsSecret())) {
                 continue;
@@ -123,13 +127,13 @@ public class AppIngressService {
                 .withName(IngressListenerSetObjects.CRD_NAME).get() == null) {
             return new IngressListenerSetStatusDTO();
         }
-        var resource = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
+        GenericKubernetesResource resource = client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                 .inNamespace(namespace).withName(name).get();
-        var status = IngressListenerSetObjects.status(resource);
+        IngressListenerSetStatusDTO status = IngressListenerSetObjects.status(resource);
         if (status.getListeners().stream().noneMatch(l -> "HTTPS".equals(l.getProtocol()))) {
             return status;
         }
-        var gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
+        GenericKubernetesResource gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                 .inNamespace(AppGatewayHttps.SECRET_NAMESPACE).withName("external-gateway").get();
         return gateway == null ? new IngressListenerSetStatusDTO()
                 : IngressListenerSetObjects.status(resource, ExternalGatewayObjects.applicationHttps(gateway));
@@ -165,7 +169,7 @@ public class AppIngressService {
         if (port == null || port <= 0) {
             return;
         }
-        var row = new NodePortUseDTO();
+        NodePortUseDTO row = new NodePortUseDTO();
         row.setNamespace(svc.getMetadata().getNamespace());
         row.setName(svc.getMetadata().getName());
         row.setNodePort(port);

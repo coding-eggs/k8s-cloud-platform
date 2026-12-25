@@ -7,6 +7,7 @@ import com.coding.platformapi.k8s.K8sClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,7 +45,7 @@ class RuleSourceResolverTest {
         RuleSourceResolver resolver = new RuleSourceResolver(k8s);
         doReturn(List.of(cr("mon-app", "app-rules", "app", "HighCPU"))).when(k8s).list(any());
 
-        var map = resolver.resolve("c1", "t1", List.of(event("mon-app", "HighCPU")));
+        Map<String, List<AlertSource>> map = resolver.resolve("c1", "t1", List.of(event("mon-app", "HighCPU")));
 
         assertThat(map.get(RuleSourceResolver.key("mon-app", "HighCPU")))
                 .containsExactly(new AlertSource("app-rules", "app"));

@@ -48,7 +48,7 @@ class MiddlewareOperatorCatalogTest {
 
     @Test
     void milvusShipsCrdsInTemplatesAndDisablesWebhook() {
-        var entry = catalog.require("milvus");
+        MiddlewareOperatorCatalog.Entry entry = catalog.require("milvus");
         assertThat(entry.chartVersion()).isEqualTo("1.3.15");
         assertThat(entry.requiredCrds()).containsExactly(
                 "milvuses.milvus.io", "milvusclusters.milvus.io", "milvusupgrades.milvus.io");

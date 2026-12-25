@@ -22,14 +22,14 @@ public class NamespaceGpuRequests {
     }
 
     static List<GpuItem> snapshot(List<GpuItem> input,GpuRequestOptions options) {
-        var catalog = index(options);
-        var result = new ArrayList<GpuItem>();
-        var ids = new HashSet<String>();
-        for (var item : input) {
+        Map<String, Option> catalog = index(options);
+        ArrayList<GpuItem> result = new ArrayList<GpuItem>();
+        HashSet<String> ids = new HashSet<String>();
+        for (GpuItem item : input) {
             if (item == null || item.specId() == null || !ids.add(item.specId())) {
                 throw new IllegalArgumentException("GPU 规格无效或重复");
             }
-            var spec = catalog.get(item.specId());
+            Option spec = catalog.get(item.specId());
             if (spec == null || !"DRA".equals(spec.mode())) {
                 throw new IllegalArgumentException("规格没有可执行的分项额度：" + item.specId());
             }
@@ -57,8 +57,8 @@ public class NamespaceGpuRequests {
     }
 
     private static Map<String,Option> index(GpuRequestOptions options) {
-        var result = new HashMap<String,Option>();
-        for (var row : options.rows()) {
+        HashMap<String, Option> result = new HashMap<String,Option>();
+        for (Option row : options.rows()) {
             result.put(row.specId(),row);
         }
         return result;
@@ -66,11 +66,11 @@ public class NamespaceGpuRequests {
 
     /** 审批时重新核对申请基线和规格。保留提交时的用量，执行时使用本次核对的配额版本。 */
     static List<GpuItem> confirm(List<GpuItem> submitted,GpuRequestOptions current) {
-        var checked = snapshot(submitted,current);
-        var result = new ArrayList<GpuItem>();
+        List<GpuItem> checked = snapshot(submitted,current);
+        ArrayList<GpuItem> result = new ArrayList<GpuItem>();
         for (int i = 0; i < submitted.size(); i++) {
-            var old = submitted.get(i);
-            var fresh = checked.get(i);
+            GpuItem old = submitted.get(i);
+            GpuItem fresh = checked.get(i);
             if (!Objects.equals(old.namespaceUid(),fresh.namespaceUid()) || !Objects.equals(old.resourceKey(),fresh.resourceKey())
                     || !Objects.equals(old.product(),fresh.product()) || !Objects.equals(old.nominalGb(),fresh.nominalGb())
                     || !Objects.equals(old.mode(),fresh.mode())) {
@@ -88,16 +88,16 @@ public class NamespaceGpuRequests {
 
     void apply(NamespaceRequest request,String allocationUid) {
         String cluster = request.getClusterId(), ns = request.getNamespace();
-        var query = new GpuNamespaceQuota.Query(cluster,ns);
-        var current = options(cluster,ns);
+        GpuNamespaceQuota.Query query = new GpuNamespaceQuota.Query(cluster,ns);
+        GpuRequestOptions current = options(cluster,ns);
         String uid = current.namespaceUid();
         if (uid == null || allocationUid != null && !uid.equals(allocationUid)) {
             throw new IllegalStateException("GPU 申请关联的命名空间 UID 已变化");
         }
-        var catalog = index(current);
-        var changes = new LinkedHashMap<String,BigDecimal>();
-        for (var item : request.getGpuItems()) {
-            var spec = catalog.get(item.specId());
+        Map<String, Option> catalog = index(current);
+        LinkedHashMap<String, BigDecimal> changes = new LinkedHashMap<String,BigDecimal>();
+        for (GpuItem item : request.getGpuItems()) {
+            Option spec = catalog.get(item.specId());
             if (item.namespaceUid() != null && !uid.equals(item.namespaceUid()) || spec == null
                     || !Objects.equals(spec.product(),item.product()) || !Objects.equals(spec.nominalGb(),item.nominalGb())
                     || !Objects.equals(spec.resourceKey(),item.resourceKey())
@@ -116,7 +116,7 @@ public class NamespaceGpuRequests {
             changes.put(item.specId(),item.targetValue());
         }
         // 没有待写入项也要回读，逐项确认同一命名空间中的配额已经生效。
-        var effective = changes.isEmpty() ? client.gpuQuotas(query) : client.applyGpuQuotas(
+        GpuNamespaceQuota.View effective = changes.isEmpty() ? client.gpuQuotas(query) : client.applyGpuQuotas(
                 new GpuNamespaceQuota.Change(cluster,ns,uid,current.revision(),changes,List.of()));
         if (uid.equals(effective.namespaceUid()) && "PENDING".equals(effective.state())) {
             throw new AwaitingConfirmation(Objects.requireNonNullElse(effective.message(),"等待集群确认 GPU 配额"));
@@ -124,7 +124,7 @@ public class NamespaceGpuRequests {
         if (!uid.equals(effective.namespaceUid()) || !"EFFECTIVE".equals(effective.state())) {
             throw new IllegalStateException("GPU 配额尚未生效：" + Objects.requireNonNullElse(effective.message(),effective.state()));
         }
-        for (var item : request.getGpuItems()) {
+        for (GpuItem item : request.getGpuItems()) {
             if (effective.rows().stream().noneMatch(row -> item.specId().equals(row.specId())
                     && Objects.equals(row.resourceKey(),item.resourceKey()) && Objects.equals(row.hard(),cards(item.targetValue()))
                     && "DRA".equals(row.mode()))) {

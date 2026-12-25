@@ -104,7 +104,7 @@ public class NodeController {
     @GetMapping("/{name}")
     @Operation(summary = "查询节点")
     public ResponseData<NodeDTO> get(@PathVariable String name, @RequestParam String clusterId) {
-        var node = nodeService.get(name, clusterId);
+        NodeDTO node = nodeService.get(name, clusterId);
         if (node != null && node.getGpu() != null && "REPORTED".equals(node.getGpu().getDiscovery())) {
             metricsService.readGpuMemory(clusterId, name, node.getGpu());
         }

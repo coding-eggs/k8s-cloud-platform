@@ -43,7 +43,7 @@ class CertificateUsageServiceTest {
 
     @Test void coversWorkloadTemplatesAndStandalonePodsWithoutDuplicatingGeneratedChildren() {
         for (String kind : PATHS.keySet()) {
-            var direct = Map.of("name", "work", "namespace", "app", "labels", APP);
+            Map<String, Object> direct = Map.of("name", "work", "namespace", "app", "labels", APP);
             String owner = switch (kind) {
                 case "Pod" -> "ReplicaSet";
                 case "ReplicaSet" -> "Deployment";
@@ -54,29 +54,29 @@ class CertificateUsageServiceTest {
                 list(kind, workload(kind, direct, TLS));
             }
             else {
-                var child = Map.of("name", "generated", "namespace", "app", "ownerReferences",
+                Map<String, Object> child = Map.of("name", "generated", "namespace", "app", "ownerReferences",
                         List.of(Map.of("kind", owner, "controller", true, "name", "work", "uid", "uid")));
                 list(kind, workload(kind, direct, TLS), workload(kind, child, TLS));
             }
         }
-        var result = usage.find(api.client, "app", Set.of("serving-tls"));
+        List<Usage> result = usage.find(api.client, "app", Set.of("serving-tls"));
         assertThat(result).extracting(Usage::kind).containsExactlyInAnyOrderElementsOf(PATHS.keySet());
-        for (var row : result) {
+        for (Usage row : result) {
             assertThat(row).isEqualTo(new Usage("serving-tls", row.kind(), "work", "app-id", "backend", "api", "/tls", false));
         }
     }
 
     @Test void onlyReportsMountedSecretsWithoutReturningTemplateOrInstanceValues() {
-        var projected = Map.of("name", "bundle", "projected", Map.of("sources", List.of(
+        Map<String, Object> projected = Map.of("name", "bundle", "projected", Map.of("sources", List.of(
                 Map.of("secret", Map.of("name", "chain", "items", List.of(Map.of("key", "ca.crt", "path", "trust/ca.crt")))),
                 Map.of("secret", Map.of("name", "other", "items", List.of(Map.of("key", "key", "path", "other/key")))),
                 Map.of("configMap", Map.of("name", "public")))));
-        var spec = Map.of("volumes", List.of(projected, Map.of("name", "unused", "secret", Map.of("secretName", "unused"))),
+        Map<String, List<Map<String, Object>>> spec = Map.of("volumes", List.of(projected, Map.of("name", "unused", "secret", Map.of("secretName", "unused"))),
                 "containers", List.of(Map.of("name", "main", "env", List.of(Map.of("name", "KEY", "value", "sensitive")),
                         "envFrom", List.of(Map.of("secretRef", Map.of("name", "env-only"))))),
                 "initContainers", List.of(Map.of("name", "prepare", "volumeMounts",
                         List.of(Map.of("name", "bundle", "mountPath", "/ca", "subPath", "trust")))));
-        var template = Map.of("spec", spec, "metadata", Map.of("labels", APP));
+        Map<String, Map<String, ? extends Object>> template = Map.of("spec", spec, "metadata", Map.of("labels", APP));
         list("Deployment", Map.of("kind", "Deployment", "metadata", Map.of("namespace", "app", "name", "web"),
                 "spec", Map.of("template", template)));
         assertThat(usage.find(api.client, "app", Set.of("unused", "env-only", "chain", "other")))
@@ -109,7 +109,7 @@ class CertificateUsageServiceTest {
     }
 
     private static Map<String,?> workload(String kind, Map<String,?> meta, Map<String,?> pod) {
-        var template = Map.of("template", Map.of("spec", pod));
+        Map<String, ? extends Map<String, ? extends Map<String, ?>>> template = Map.of("template", Map.of("spec", pod));
         Object spec = switch (kind) {
             case "Pod" -> pod;
             case "CronJob" -> Map.of("jobTemplate", Map.of("spec", template));

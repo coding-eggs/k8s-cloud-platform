@@ -78,13 +78,13 @@ class AppRenderServiceTest {
                 name: app-workload
                 version: 1.0.0
                 """);
-        var guard = Mockito.mock(TenantSchedulingGuard.class);
+        TenantSchedulingGuard guard = Mockito.mock(TenantSchedulingGuard.class);
         return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, guard);
     }
 
     @Test
     void retainsOriginalDocumentsAndRejectsMissingService(@TempDir Path tempDir) throws Exception {
-        var request = request(node("web", "SERVICE"));
+        AppRenderRequestDTO request = request(node("web", "SERVICE"));
         request.setPreviousManifest("""
                 apiVersion: apps/v1
                 kind: Deployment
@@ -95,8 +95,8 @@ class AppRenderServiceTest {
                 metadata: {name: demo-api-env, namespace: demo, labels: {platform.coding/app-node: api}}
                 """);
         request.setRetainedNodes(Set.of("api"));
-        var renderer = service(tempDir);
-        var result = renderer.render(request);
+        AppRenderService renderer = service(tempDir);
+        AppRenderResultDTO result = renderer.render(request);
         assertThat(result.getProblems()).isEmpty();
         assertThat(result.getObjects()).filteredOn(o -> "api".equals(o.getRetainedNode())).hasSize(2);
         assertThat(result.getManifest()).contains("demo-api-env", "demo-web");

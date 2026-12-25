@@ -28,7 +28,7 @@ class AppVolumeGuardTest {
     private static AppVolumeGuard guard(List<String> platformRoles) {
         SecurityContextHolder.clearContext();
         if (platformRoles != null) {
-            var roles = new ArrayList<SimpleGrantedAuthority>();
+            ArrayList<SimpleGrantedAuthority> roles = new ArrayList<SimpleGrantedAuthority>();
             roles.add(new SimpleGrantedAuthority("PLATFORM_SCOPE"));
             platformRoles.forEach(role -> roles.add(new SimpleGrantedAuthority("PLATFORM:" + role)));
             SecurityContextHolder.getContext().setAuthentication(
@@ -39,7 +39,7 @@ class AppVolumeGuardTest {
 
     @Test
     void allDirectVolumesRequireAdminInPlatformView() {
-        for (var type : List.of("hostPath", "nfs", "csi")) {
+        for (String type : List.of("hostPath", "nfs", "csi")) {
             Map<String, Object> draft = Map.of("volumes", List.of(Map.of("name", "data", "type", type)));
             assertThatThrownBy(() -> guard(List.of()).assertAllowed(draft))
                     .hasMessageContaining("volumes[data]." + type);
@@ -70,7 +70,7 @@ class AppVolumeGuardTest {
     }
 
     @Test void externalAddressesRequireBothPlatformScopeAndAdminRole() {
-        for (var role : List.of("operator", "tenant-owner")) {
+        for (String role : List.of("operator", "tenant-owner")) {
             guard(List.of(role));
             assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", null)).hasMessageContaining("LoadBalancer");
             assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("ClusterIP", List.of("192.0.2.1"))).hasMessageContaining("externalIPs");

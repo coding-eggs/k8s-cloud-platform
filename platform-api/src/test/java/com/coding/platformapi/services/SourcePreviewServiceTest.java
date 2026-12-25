@@ -9,6 +9,7 @@ import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineSourceRefDTO;
 import com.coding.platformapi.outbound.OutboundProxy;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.StoredConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -98,7 +100,7 @@ class SourcePreviewServiceTest {
                     {"nodes":[{"id":"git-1","type":"git","config":{"repo":"%s"}}]}"""
                     .formatted(repo.toUri());
 
-            var refs = svc.refs(canvas, "git-1", "t1");
+            SourcePreviewService.RemoteRefs refs = svc.refs(canvas, "git-1", "t1");
 
             assertThat(refs.branches()).containsExactly("feature/login", "main");
             assertThat(refs.tags()).containsExactly("v1", "v2");
@@ -110,7 +112,7 @@ class SourcePreviewServiceTest {
         CredentialService credentials = mock(CredentialService.class);
         when(credentials.resolveForPipeline("conn-1", "GIT", "t1"))
                 .thenThrow(new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "连接未授权"));
-        var service = new SourcePreviewService(credentials, mock(PlatformPipelineRunMapper.class),
+        SourcePreviewService service = new SourcePreviewService(credentials, mock(PlatformPipelineRunMapper.class),
                 new OutboundProxy("", 0, ""), 5000, 200);
         String canvas = """
                 {"nodes":[
@@ -128,22 +130,22 @@ class SourcePreviewServiceTest {
 
     @Test
     void baselineSkipsOtherNodesReposAndRevisionsEvenWhenPinned() {
-        var runs = mock(PlatformPipelineRunMapper.class);
-        var service = new SourcePreviewService(mock(CredentialService.class), runs,
+        PlatformPipelineRunMapper runs = mock(PlatformPipelineRunMapper.class);
+        SourcePreviewService service = new SourcePreviewService(mock(CredentialService.class), runs,
                 new OutboundProxy("", 0, ""), 5000, 200);
         String canvas = """
                 {"nodes":[{"id":"git-1","type":"git","config":{"repo":"https://git.test/a","revision":"main"}}]}""";
         String sha = "9a01c2f3d4e5f60718293a4b5c6d7e8f90123456";
-        var invalid = new PlatformPipelineRun();
+        PlatformPipelineRun invalid = new PlatformPipelineRun();
         invalid.setSourceJson("{not json");
-        var unrelated = new PlatformPipelineRun();
+        PlatformPipelineRun unrelated = new PlatformPipelineRun();
         unrelated.setSourceJson("""
                 [{"nodeId":"git-2","repo":"https://git.test/a","revision":"main","sha":"%1$s"},
                  {"nodeId":"git-1","repo":"https://git.test/b","revision":"main","sha":"%1$s"},
                  {"nodeId":"git-1","repo":"https://git.test/a","revision":"develop","sha":"%1$s"},
                  {"nodeId":"git-1","repo":"https://git.test/a","revision":"main","sha":null}]"""
                 .formatted(sha));
-        var previous = new PlatformPipelineRun();
+        PlatformPipelineRun previous = new PlatformPipelineRun();
         previous.setRunName("matching-run");
         previous.setSourceJson("""
                 [{"nodeId":"git-1","repo":"https://git.test/a","revision":"main","kind":"pinned","sha":"%s"}]"""
@@ -151,7 +153,8 @@ class SourcePreviewServiceTest {
         when(runs.listRecentSucceeded(eq("pipeline"), anyInt()))
                 .thenReturn(List.of(new PlatformPipelineRun(), invalid, unrelated, previous));
 
-        var source = service.resolve("pipeline", canvas, "t1", Map.of("git-1", "f".repeat(40)), false).getFirst();
+        PipelineSourceRefDTO source =
+                service.resolve("pipeline", canvas, "t1", Map.of("git-1", "f".repeat(40)), false).getFirst();
 
         assertThat(source.baseRunName()).isEqualTo("matching-run");
         assertThat(source.baseSha()).isEqualTo(sha);
@@ -338,7 +341,7 @@ class SourcePreviewServiceTest {
      */
     private static Git openRepo(Path dir) throws Exception {
         Git git = Git.init().setDirectory(dir.toFile()).setInitialBranch("main").call();
-        var cfg = git.getRepository().getConfig();
+        StoredConfig cfg = git.getRepository().getConfig();
         cfg.setBoolean("uploadpack", null, "allowReachableSHA1InWant", true);
         cfg.setBoolean("uploadpack", null, "allowAnySHA1InWant", true);
         cfg.save();
@@ -361,7 +364,7 @@ class SourcePreviewServiceTest {
         if (!Files.exists(dir)) {
             return;
         }
-        try (var walk = Files.walk(dir)) {
+        try (Stream<Path> walk = Files.walk(dir)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);

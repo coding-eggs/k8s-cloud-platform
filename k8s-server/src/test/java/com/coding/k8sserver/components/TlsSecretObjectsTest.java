@@ -1,6 +1,7 @@
 package com.coding.k8sserver.components;
 
 import com.coding.common.exception.CloudPlatformException;
+import io.fabric8.kubernetes.api.model.Secret;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -16,7 +17,7 @@ class TlsSecretObjectsTest {
 
     @Test
     void buildsAKubernetesTlsSecret() {
-        var secret = TlsSecretObjects.build("istio-system", "harbor-tls", CRT, KEY);
+        Secret secret = TlsSecretObjects.build("istio-system", "harbor-tls", CRT, KEY);
 
         assertThat(secret.getType()).isEqualTo("kubernetes.io/tls");
         assertThat(secret.getMetadata().getNamespace()).isEqualTo("istio-system");

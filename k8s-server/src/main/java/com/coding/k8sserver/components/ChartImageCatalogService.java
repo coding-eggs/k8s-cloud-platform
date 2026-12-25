@@ -42,7 +42,7 @@ public class ChartImageCatalogService {
     private static Set<String> upstreamImages(Path file, String chart) throws IOException {
         if (chart.startsWith("components/tekton-operator/") && chart.endsWith("/chart/values.yaml")) {
             // 平台关闭两个 pruner。其余组件由 Operator 下发，运行时镜像与 Helm 和同步脚本共用一份清单。
-            var runtime = YAML.readValue(Files.readString(file.resolveSibling("harbor-images.json")),
+            Map<String, String> runtime = YAML.readValue(Files.readString(file.resolveSibling("harbor-images.json")),
                     new TypeReference<Map<String, String>>() { });
             Set<String> images = new LinkedHashSet<>(ChartImagePins.images(file.getParent()));
             images.addAll(runtime.values());
@@ -55,7 +55,7 @@ public class ChartImageCatalogService {
                 return Set.of();
             }
             Path manifest = file.getParent().resolveSibling("harbor-images.json");
-            var groups = YAML.readValue(Files.readString(manifest),
+            Map<String, Map<String, String>> groups = YAML.readValue(Files.readString(manifest),
                     new TypeReference<Map<String, Map<String, String>>>() { });
             Set<String> images = new LinkedHashSet<>();
             groups.values().forEach(group -> images.addAll(group.keySet()));

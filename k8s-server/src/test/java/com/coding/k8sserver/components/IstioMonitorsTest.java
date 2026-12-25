@@ -3,7 +3,12 @@ package com.coding.k8sserver.components;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinitionList;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
+import io.fabric8.kubernetes.api.model.apps.DeploymentList;
+import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -11,6 +16,7 @@ import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -36,9 +42,9 @@ class IstioMonitorsTest {
 
     @Test
     void installsTheMonitorAfterEitherComponentAndReusesItOnUpgrade() throws Exception {
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var stored = new ConcurrentHashMap<String, String>();
-        var writes = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ConcurrentHashMap<String, String> stored = new ConcurrentHashMap<String, String>();
+        AtomicInteger writes = new AtomicInteger();
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             String json = null;
@@ -61,7 +67,7 @@ class IstioMonitorsTest {
             } else if (path.matches(".*/namespaces/istio-system/(pod|service)monitors") && exchange.getRequestMethod().equals("POST")) {
                 json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 writes.incrementAndGet();
-                var resource = Serialization.unmarshal(json,
+                GenericKubernetesResource resource = Serialization.unmarshal(json,
                         GenericKubernetesResource.class);
                 stored.put(path + "/" + resource.getMetadata().getName(), json);
             } else if (exchange.getRequestMethod().equals("GET")) {
@@ -77,8 +83,8 @@ class IstioMonitorsTest {
             try (exchange) { exchange.getResponseBody().write(body); }
         });
         server.start();
-        var config = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build();
-        try (var kube = new KubernetesClientBuilder().withConfig(config).build()) {
+        Config config = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build();
+        try (KubernetesClient kube = new KubernetesClientBuilder().withConfig(config).build()) {
             IstioMonitors.reconcile(kube, false);
             assertThat(writes.get()).isEqualTo(5);
             assertRule(stored, "servicemonitors/istio-istiod", "uid-istiod", "app", "istiod", "http-monitoring", "/metrics", false);
@@ -101,7 +107,7 @@ class IstioMonitorsTest {
 
     private static void assertRule(Map<String, String> stored, String resource, String ownerUid, String label,
                                    String value, String port, String path, boolean allNamespaces) {
-        var obj = Serialization.unmarshal(
+        GenericKubernetesResource obj = Serialization.unmarshal(
                 stored.get("/apis/monitoring.coreos.com/v1/namespaces/istio-system/" + resource),
                 GenericKubernetesResource.class);
         assertThat(obj.getMetadata().getOwnerReferences()).singleElement().satisfies(ref -> assertThat(ref.getUid()).isEqualTo(ownerUid));
@@ -115,7 +121,7 @@ class IstioMonitorsTest {
 
     @Test
     void createsOneRuleOwnedByTheGatewayAndReplayingItIsIdempotent() {
-        var result = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, null, GATEWAY_OWNER);
+        GenericKubernetesResource result = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, null, GATEWAY_OWNER);
         assertThat(result.getMetadata().getOwnerReferences()).singleElement().satisfies(ref -> {
             assertThat(ref.getKind()).isEqualTo("Deployment");
             assertThat(ref.getName()).isEqualTo("external-gateway");
@@ -130,7 +136,7 @@ class IstioMonitorsTest {
 
     @Test
     void adoptsTheLegacyRuleInPlaceAndKeepsScrapeOptionsAndDiscoveryLabels() {
-        var old = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, null, GATEWAY_OWNER);
+        GenericKubernetesResource old = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, null, GATEWAY_OWNER);
         old.getMetadata().getOwnerReferences().clear();
         old.getMetadata().setLabels(Map.of("release", "ps"));
         old.getMetadata().setResourceVersion("42");
@@ -138,10 +144,10 @@ class IstioMonitorsTest {
                 "selector", Map.of("matchLabels", Map.of("gateway.networking.k8s.io/gateway-name", "external-gateway")),
                 "sampleLimit", 5000,
                 "podMetricsEndpoints", List.of(Map.of("port", "metrics", "path", "/stats/prometheus", "interval", "45s"))));
-        var result = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, old, GATEWAY_OWNER);
+        GenericKubernetesResource result = IstioMonitors.desired(IstioMonitors.Rule.INGRESS, old, GATEWAY_OWNER);
         assertThat(result.getMetadata().getLabels()).containsEntry("release", "ps");
         assertThat(result.getMetadata().getResourceVersion()).isEqualTo("42");
-        var spec = (Map<?, ?>) result.getAdditionalProperties().get("spec");
+        Map<?, ?> spec = (Map<?, ?>) result.getAdditionalProperties().get("spec");
         assertThat(spec.get("sampleLimit")).isEqualTo(5000);
         assertThat(spec.get("podMetricsEndpoints")).isEqualTo(List.of(Map.of(
                 "interval", "45s", "port", "http-envoy-prom", "path", "/stats/prometheus")));
@@ -152,16 +158,19 @@ class IstioMonitorsTest {
 
     @Test
     void missingCrdDefersTheMonitorUntilPrometheusIsInstalled() {
-        var kube = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var ns = mock(NonNamespaceOperation.class);
-        var deployments = kube.apps().deployments();
+        KubernetesClient kube = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        NonNamespaceOperation ns = mock(NonNamespaceOperation.class);
+        MixedOperation<Deployment, DeploymentList, RollableScalableResource<Deployment>> deployments =
+                kube.apps().deployments();
         Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
-        var named = mock(RollableScalableResource.class);
+        RollableScalableResource named = mock(RollableScalableResource.class);
         Mockito.doReturn(named).when(ns).withName("external-gateway");
         when(named.get())
                 .thenReturn(new DeploymentBuilder().withNewMetadata().withUid("uid")
                         .addToAnnotations("meta.helm.sh/release-name", "external-gateway").endMetadata().build());
-        var crds = kube.apiextensions().v1().customResourceDefinitions();
+        NonNamespaceOperation<CustomResourceDefinition,
+                CustomResourceDefinitionList, Resource<CustomResourceDefinition>> crds =
+                kube.apiextensions().v1().customResourceDefinitions();
         Mockito.doReturn(mock(Resource.class))
                 .when(crds).withName(ArgumentMatchers.anyString());
         assertThat(IstioMonitors.reconcile(kube, true)).contains("补建");

@@ -153,7 +153,7 @@ public class PermissionService {
     }
 
     public boolean delete(String id) {
-        var existing = requireOwnRow(id);
+        PlatformPermission existing = requireOwnRow(id);
         assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), id, null));
         writer.softDelete(id);
         applyToRuntime();
@@ -169,7 +169,7 @@ public class PermissionService {
     /** 写前裸端点校验：候选规则集跑与启动 Runner 同款交叉校验，有缺口即拒绝（零写入）。 */
     private void assertCoversAllEndpoints(List<PlatformPermission> candidate) {
         PermissionRegistry candidateReg = new PermissionRegistry(rulesOf(candidate));
-        var gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API,
+        List<PermissionCrossCheck.Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API,
                 MvcEndpoints.live(requestMappingHandlerMapping), candidateReg);
         if (!gaps.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.PERMISSION_ENDPOINT_UNCOVERED,
@@ -181,7 +181,7 @@ public class PermissionService {
     private void applyToRuntime() {
         List<PermissionRegistry.Rule> rules = rulesOf(permMapper.selectAllActive());
         registry.replaceRules(rules);
-        var ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API,
+        List<PermissionRegistry.Rule> ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API,
                 MvcEndpoints.live(requestMappingHandlerMapping), registry);
         if (!ghosts.isEmpty()) {
             log.warn("[RBAC] 以下权限行匹配不到任何已注册 endpoint（幽灵行，不影响运行；"
@@ -278,7 +278,7 @@ public class PermissionService {
     }
 
     private static PlatformPermission toRow(String id, Date createdAt, PermissionPointRequest req) {
-        var p = new PlatformPermission();
+        PlatformPermission p = new PlatformPermission();
         p.setId(id);
         p.setDomain(req.getDomain());
         p.setResource(req.getResource().trim());

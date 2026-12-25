@@ -1,9 +1,11 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Mountable;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Usage;
 import com.coding.k8sserver.services.CertificateAccess.Scope;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +25,7 @@ public class CertificateReferences {
 
     public List<Usage> usages(Scope scope, KubernetesClient reader, String name) {
         CertificateRules.name(name);
-        var cert = scope.client().genericKubernetesResources(CertificateManagement.CERT)
+        GenericKubernetesResource cert = scope.client().genericKubernetesResources(CertificateManagement.CERT)
                 .inNamespace(scope.ns()).withName(name).get();
         if (cert == null || scope.tenant() && !CertificateManagement.owned(scope, cert)) {
             throw invalid("证书不存在或不属于当前租户分配");
@@ -35,13 +37,13 @@ public class CertificateReferences {
 
     public List<Mountable> options(Scope scope, KubernetesClient reader) {
         // 控制器读取 Certificate，Secret 必须在调用方自身可读的同一命名空间内。
-        var certs = CertificateManagement.list(scope);
+        List<GenericKubernetesResource> certs = CertificateManagement.list(scope);
         if (certs.isEmpty()) {
             return List.of();
         }
-        var secrets = new HashMap<String,Secret>();
-        for (var item : reader.secrets().inNamespace(scope.ns()).withField("type", "kubernetes.io/tls").list().getItems()) {
-            var meta = item.getMetadata();
+        HashMap<String, Secret> secrets = new HashMap<String,Secret>();
+        for (Secret item : reader.secrets().inNamespace(scope.ns()).withField("type", "kubernetes.io/tls").list().getItems()) {
+            ObjectMeta meta = item.getMetadata();
             if (meta != null && scope.ns().equals(meta.getNamespace()) && meta.getDeletionTimestamp() == null
                     && "kubernetes.io/tls".equals(item.getType())) {
                 secrets.put(meta.getName(), item);
@@ -49,12 +51,12 @@ public class CertificateReferences {
         }
 
         List<Mountable> results = new ArrayList<>();
-        for (var cert : certs) {
-            var meta = cert.getMetadata();
+        for (GenericKubernetesResource cert : certs) {
+            ObjectMeta meta = cert.getMetadata();
             if (!scope.ns().equals(meta.getNamespace()) || Boolean.TRUE.equals(cert.get("spec", "isCA"))) {
                 continue;
             }
-            var secret = secrets.get(cert.get("spec", "secretName"));
+            Secret secret = secrets.get(cert.get("spec", "secretName"));
             // 尚无 Secret 时，只向有权查看该受管证书的命名空间展示等待状态。
             boolean own = CertificateManagement.owned(scope, cert);
             if (!own && secret == null) {
@@ -76,7 +78,7 @@ public class CertificateReferences {
                 keys.add(k);
             } });
         }
-        var status = CertificateManagement.status(scope, cert, keys);
+        ManagedTlsCertificate.Status status = CertificateManagement.status(scope, cert, keys);
         String reason = status.ready() ? null : status.message();
         if (secret != null && (secret.getMetadata().getAnnotations() == null || !status.name().equals(
                 secret.getMetadata().getAnnotations().get("cert-manager.io/certificate-name")))) {

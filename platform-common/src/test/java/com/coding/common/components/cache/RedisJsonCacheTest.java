@@ -53,7 +53,7 @@ class RedisJsonCacheTest {
     @Test
     void hit_returns_cached_value_without_calling_loader() {
         when(valueOps.get("platform:cache:k1")).thenReturn("[\"tenant:workload:list\"]");
-        var calls = new AtomicInteger();
+        AtomicInteger calls = new AtomicInteger();
 
         List<String> v = cache.get("k1", Duration.ofSeconds(30), STRING_LIST, () -> {
             calls.incrementAndGet();

@@ -81,7 +81,7 @@ public class PermissionController {
     @PostMapping("/create")
     @Auditable(action = AuditAction.PERMISSION_CREATE, target = "#r.code")
     public ResponseData<Created> create(@RequestBody PermissionPointRequest r) {
-        var row = permissionService.create(r);
+        PlatformPermission row = permissionService.create(r);
         return new ResponseData<>(new Created(row, notifyGateways("API".equals(row.getDomain()))));
     }
 

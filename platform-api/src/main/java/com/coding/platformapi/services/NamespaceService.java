@@ -407,7 +407,7 @@ public class NamespaceService {
         v.setCreationTimestamp(ns.getCreationTimestamp());
         v.setManagedBy(isManaged(ns.getLabels()));
         v.setEditable(!protection.isProtected(ns.getName()));
-        var allocation = allocatedTenant.get(ns.getName());
+        AllocationInfo allocation = allocatedTenant.get(ns.getName());
         if (allocation != null) {
             v.setAllocatedTenantName(allocation.tenantName());
             v.setAllocationId(allocation.row().getId());

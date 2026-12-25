@@ -17,11 +17,13 @@ import com.coding.data.models.system.PlatformApplicationResource;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.models.ApplicationCreateRequest;
 import com.coding.platformapi.models.ApplicationDeleteRequest;
+import com.coding.platformapi.models.ApplicationOptionsView;
 import com.coding.platformapi.models.ApplicationView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.util.Date;
@@ -145,12 +147,12 @@ class ApplicationServiceTest {
     @Test
     void getReturnsTheSameBusinessErrorForHiddenMissingAndDeletedApplications() {
         when(apps.selectById("app_1")).thenReturn(row());
-        var deleted = row();
+        PlatformApplication deleted = row();
         deleted.setDeletedAt(new Date());
         when(apps.selectAccessibleById("deleted", "t1")).thenReturn(deleted);
         when(apps.selectAccessibleById("mismatch", "someone-else")).thenReturn(row());
 
-        for (var id : List.of("app_1", "missing", "mismatch", "deleted")) {
+        for (String id : List.of("app_1", "missing", "mismatch", "deleted")) {
             String tenant = id.equals("deleted") ? "t1" : "someone-else";
             assertThatThrownBy(() -> service.get(id, tenant))
                     .hasMessage("应用不存在或已删除")
@@ -207,7 +209,7 @@ class ApplicationServiceTest {
         service.delete(req, "admin", "t1");
 
         verify(client).prune(any());
-        var order = Mockito.inOrder(appDependencies, apps);
+        InOrder order = Mockito.inOrder(appDependencies, apps);
         order.verify(appDependencies).clearMirrorSecrets(any());
         order.verify(apps).softDelete(eq("app_1"), any());
         order.verify(appDependencies).detachForAppDelete("app_1");
@@ -261,7 +263,7 @@ class ApplicationServiceTest {
         b.setId("a2"); b.setClusterId("gone"); b.setNamespace("demo"); b.setName("demo");
         when(apps.selectByTenant("t1", null)).thenReturn(List.of(a, b));
 
-        var out = service.list(null, "t1");
+        List<ApplicationView> out = service.list(null, "t1");
 
         assertThat(out).extracting(ApplicationView::getClusterName).containsExactly("coding-cluster", null);
         assertThat(out).extracting(ApplicationView::getNamespace).containsExactly("movie", "demo");
@@ -273,7 +275,7 @@ class ApplicationServiceTest {
                 alloc("t1", "c2", "web"), alloc("t1", "c1", "movie"), alloc("t1", "c1", "api"),
                 alloc("t1", "c1", "movie"), alloc("t1", "deleted-cluster", "old")));
 
-        var out = service.options(null, "t1");
+        ApplicationOptionsView out = service.options(null, "t1");
 
         assertThat(out.getTargets()).extracting(t -> t.getClusterName() + "/" + t.getNamespace())
                 .containsExactly("coding-cluster/api", "coding-cluster/movie", "work-cluster/web");
@@ -282,16 +284,16 @@ class ApplicationServiceTest {
 
     @Test
     void createAndCopyOfferOnlyEnabledClustersWithAnActiveUnexpiredAllocation() {
-        var expired = alloc("t1", "c1", "expired");
+        PlatformTenantNamespace expired = alloc("t1", "c1", "expired");
         expired.setExpiresAt(1L);
-        var stopping = alloc("t1", "c1", "stopping");
+        PlatformTenantNamespace stopping = alloc("t1", "c1", "stopping");
         stopping.setLifecycle("STOPPING");
         when(allocations.listActiveByTenant("t1")).thenReturn(List.of(expired, stopping,
                 alloc("t1", "c1", "usable"), alloc("t1", "c2", "disabled")));
         when(clusterService.options()).thenReturn(List.of(
                 new ClusterService.ClusterOption("c1", "one", 1, null),
                 new ClusterService.ClusterOption("c2", "two", 0, null)));
-        var options = service.options(null, "t1");
+        ApplicationOptionsView options = service.options(null, "t1");
         assertThat(options.getNamespaces()).containsExactly("usable");
         assertThat(options.getTargets()).extracting(t -> t.getNamespace()).containsExactly("usable");
     }
@@ -307,7 +309,7 @@ class ApplicationServiceTest {
         AppEventDTO other = event("Normal", "demo-app-other");
         when(client.events(any())).thenReturn(List.of(v2, api, other));
 
-        var out = service.events("app_1", "t1", null, null);
+        List<AppEventDTO> out = service.events("app_1", "t1", null, null);
 
         // api-v2 必须先把 api-v2 的对象认走，不能被 api 抢
         assertThat(out).extracting(AppEventDTO::getServiceKey).containsExactly("api-v2", "api", null);
@@ -321,7 +323,7 @@ class ApplicationServiceTest {
         when(client.events(any())).thenReturn(List.of(
                 event("Warning", "demo-app-api-1"), event("Normal", "demo-app-api-2")));
 
-        var out = service.events("app_1", "t1", null, true);
+        List<AppEventDTO> out = service.events("app_1", "t1", null, true);
 
         assertThat(out).extracting(AppEventDTO::getType).containsExactly("Warning");
     }
@@ -340,7 +342,7 @@ class ApplicationServiceTest {
     }
 
     private static PlatformTenantNamespace alloc(String tenant, String cluster, String ns) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setTenantId(tenant); row.setClusterId(cluster); row.setNamespace(ns);
         row.setLifecycle("ACTIVE");
         return row;

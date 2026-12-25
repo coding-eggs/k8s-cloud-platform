@@ -37,7 +37,7 @@ class PermissionRegistryTest {
 
     @Test
     void ant_wildcard_pattern_matches_deeper_paths() {
-        var reg = new PermissionRegistry(List.of(
+        PermissionRegistry reg = new PermissionRegistry(List.of(
                 new PermissionRegistry.Rule("platform-api", "POST", "/tenant/**", "tenant:any")));
         assertThat(reg.requiredCodes("platform-api", "POST", "/tenant/member/add"))
                 .contains(Set.of("tenant:any"));
@@ -48,7 +48,7 @@ class PermissionRegistryTest {
 
     @Test
     void replace_rules_atomically_swaps_snapshot() {
-        var reg = reg();
+        PermissionRegistry reg = reg();
         List<PermissionRegistry.Rule> before = reg.rules(); // 换表前拿到的引用
         reg.replaceRules(List.of(new PermissionRegistry.Rule("platform-api", "GET", "/new/**", "platform:new")));
         // 新快照整体生效：新规则命中、旧规则消失（读方只看到整旧或整新，不混合）
@@ -60,7 +60,7 @@ class PermissionRegistryTest {
 
     @Test
     void replace_rules_accepts_empty_collection() {
-        var reg = reg();
+        PermissionRegistry reg = reg();
         reg.replaceRules(List.of());
         assertThat(reg.rules()).isEmpty();
         assertThat(reg.requiredCodes("platform-api", "POST", "/tenant/member/add")).isEmpty();

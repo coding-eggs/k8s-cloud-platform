@@ -1,8 +1,10 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.k8sserver.KubernetesApiFixture;
+import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -82,15 +84,15 @@ class ComponentReadinessTest {
 
     @Test
     void checksPrometheusEvenWhenOnlyOneOfflineExporterIsMissing() {
-        var wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
         String manifest = "WARNING: test\n---\n" + DS + PROM;
-        var missing = wait.await(manifest, Duration.ZERO);
+        HelmResult missing = wait.await(manifest, Duration.ZERO);
         assertThat(missing.ok()).isFalse();
         assertThat(missing.output()).contains("Prometheus", "main");
         api.get(PROM_PATH, prometheus("False"));
         assertThat(wait.await(manifest, Duration.ZERO).ok()).isFalse();
         api.get(PROM_PATH, prometheus("True"));
-        var result = wait.await(manifest, Duration.ZERO);
+        HelmResult result = wait.await(manifest, Duration.ZERO);
         assertThat(result.ok()).isTrue();
         assertThat(result.output()).contains("gpu", "离线");
         api.forbid("/api/v1/namespaces/monitor/pods");
@@ -111,18 +113,18 @@ class ComponentReadinessTest {
         } catch (IOException missingHelm) {
             Assumptions.abort("本机未安装 Helm");
         }
-        var rendered = new HelmRunner("helm", Duration.ofSeconds(30)).renderComponent(
+        HelmResult rendered = new HelmRunner("helm", Duration.ofSeconds(30)).renderComponent(
                 "apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\n",
                 Path.of("src/main/resources/charts/components/prometheus-operator/92.10.1/chart"),
                 Files.writeString(tmp.resolve("values.yaml"), "{}\n"), "platform-kps", "monitor", true);
         assertThat(rendered.ok()).isTrue();
-        var wait = ComponentReadiness.prepare(api.client, "monitor", rendered.output());
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", rendered.output());
         assertThat(wait).isNotNull();
         String alertmanager = null;
-        for (var r : ManifestApplier.parse(rendered.output())) {
-            var name = r.getMetadata().getName();
-            var ns = Objects.requireNonNullElse(r.getMetadata().getNamespace(), "monitor");
-            var meta = Map.of("name", name, "generation", 1);
+        for (GenericKubernetesResource r : ManifestApplier.parse(rendered.output())) {
+            String name = r.getMetadata().getName();
+            String ns = Objects.requireNonNullElse(r.getMetadata().getNamespace(), "monitor");
+            Map<String, ?> meta = Map.of("name", name, "generation", 1);
             switch (r.getKind()) {
                 case "DaemonSet" -> api.get("/apis/apps/v1/namespaces/" + ns + "/daemonsets/" + name, exporter(name));
                 case "Service" -> api.get("/api/v1/namespaces/" + ns + "/services/" + name,
@@ -141,21 +143,21 @@ class ComponentReadinessTest {
         api.get(alertmanager, Map.of("kind", "Alertmanager", "apiVersion", "monitoring.coreos.com/v1",
                 "metadata", Map.of("generation", 1), "status", Map.of("conditions",
                         List.of(Map.of("type", "Available", "status", "True", "observedGeneration", 1)))));
-        var result = wait.await(rendered.output(), Duration.ZERO);
+        HelmResult result = wait.await(rendered.output(), Duration.ZERO);
         assertThat(result.ok()).as(result.output()).isTrue();
         assertThat(result.output()).contains("gpu", "离线");
     }
 
     @Test
     void offlineOnlyPluginDoesNotClaimGpuAvailabilityOrSkipTheControllerCheck() {
-        var wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
         api.get(DS_PATH, Map.of("apiVersion", "apps/v1", "kind", "DaemonSet",
                 "metadata", Map.of("name", "exporter", "uid", "ds", "generation", 1),
                 "status", Map.of("observedGeneration", 1, "desiredNumberScheduled", 1, "currentNumberScheduled", 1,
                         "updatedNumberScheduled", 0, "numberReady", 0, "numberMisscheduled", 0)));
         api.get("/api/v1/namespaces/monitor/pods", Map.of("kind", "PodList", "apiVersion", "v1",
                 "items", List.of(pod("gpu", false))));
-        var manifest = DS + """
+        String manifest = DS + """
                 ---
                 apiVersion: nvidia.com/v1alpha1
                 kind: GPUCluster
@@ -165,7 +167,7 @@ class ComponentReadinessTest {
         for (String state : List.of("notReady", "ready")) {
             api.get(path, Map.of("apiVersion", "nvidia.com/v1alpha1", "kind", "GPUCluster",
                     "metadata", Map.of("name", "gpu-cluster"), "status", Map.of("state", state)));
-            var result = wait.await(manifest, Duration.ZERO);
+            HelmResult result = wait.await(manifest, Duration.ZERO);
             assertThat(result.ok()).isEqualTo("ready".equals(state));
             assertThat(result.output()).contains(result.ok() ? "仍不可用" : "GPUCluster");
         }
@@ -183,7 +185,7 @@ class ComponentReadinessTest {
                 kind: PersistentVolumeClaim
                 metadata: {name: data}
                 """;
-        var wait = ComponentReadiness.prepare(api.client, "monitor", manifest);
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", manifest);
         String deployment = "/apis/apps/v1/namespaces/monitor/deployments/operator";
         for (int updated : List.of(0, 1)) {
             api.get(deployment, Map.of("kind", "Deployment", "apiVersion", "apps/v1",

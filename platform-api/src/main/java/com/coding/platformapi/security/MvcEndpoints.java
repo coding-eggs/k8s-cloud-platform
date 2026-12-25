@@ -1,6 +1,7 @@
 package com.coding.platformapi.security;
 
 import com.coding.common.components.permission.PermissionCrossCheck.Endpoint;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
@@ -21,7 +22,7 @@ public final class MvcEndpoints {
         List<Endpoint> eps = new ArrayList<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
             Set<String> patterns = info.getPatternValues();
-            var methods = info.getMethodsCondition().getMethods();
+            Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
             if (patterns.isEmpty()) {
                 continue;
             }

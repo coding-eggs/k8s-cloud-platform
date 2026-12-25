@@ -3,8 +3,11 @@ package com.coding.common.security;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.Collection;
 import java.util.List;
 
 /** 业务资源写入规则。权限来自当前视图的实时授权，不能用请求里的 tenantId 或使用的集群客户端推断。 */
@@ -16,11 +19,11 @@ public final class BusinessResourcePolicy {
     public static final int NODE_PORT_MAX = 32767;
 
     private static boolean platformAdmin() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) {
             return false;
         }
-        var authorities = auth.getAuthorities();
+        Collection<? extends GrantedAuthority> authorities = auth.getAuthorities();
         return authorities.stream().anyMatch(a -> PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY.equals(a.getAuthority()))
                 && authorities.stream().anyMatch(a -> (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()));
     }

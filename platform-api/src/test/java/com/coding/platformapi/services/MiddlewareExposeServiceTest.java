@@ -10,9 +10,11 @@ import com.coding.data.models.system.PlatformMiddlewareExpose;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.models.MiddlewareExposeView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -90,7 +92,7 @@ class MiddlewareExposeServiceTest {
 
         service.update("mwi_1", "rw", "GATEWAY", "t1");
 
-        var order = inOrder(listeners, client);
+        InOrder order = inOrder(listeners, client);
         order.verify(listeners).sync("c1", "shop");
         ArgumentCaptor<MiddlewareExposeRequestDTO> cap = ArgumentCaptor.forClass(MiddlewareExposeRequestDTO.class);
         order.verify(client).exposeApply(cap.capture());
@@ -153,7 +155,7 @@ class MiddlewareExposeServiceTest {
 
         service.update("mwi_1", "rw", "NONE", "t1");
 
-        var order = inOrder(client, listeners, ports);
+        InOrder order = inOrder(client, listeners, ports);
         order.verify(client).exposeApply(any());
         ArgumentCaptor<Predicate<PlatformIngressPort>> leaving = ArgumentCaptor.forClass(Predicate.class);
         order.verify(listeners).syncReleasing(eq("c1"), eq("shop"), leaving.capture(), any());
@@ -214,7 +216,7 @@ class MiddlewareExposeServiceTest {
         when(rows.selectByInstance("mwi_1")).thenReturn(List.of(row("ro", "NODEPORT", 31001)));
         when(ports.currentPool("c1")).thenReturn(POOL);
 
-        var view = service.list("mwi_1", "t1");
+        MiddlewareExposeView view = service.list("mwi_1", "t1");
 
         assertThat(view.unsupportedReason()).isNull();
         assertThat(view.endpoints()).extracting(e -> e.key()).containsExactly("rw", "ro");

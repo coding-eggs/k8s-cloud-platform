@@ -42,9 +42,9 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
         if (copy.getMetadata() == null) {
             return copy;
         }
-        var annotations = source.getMetadata().getAnnotations();
+        Map<String, String> annotations = source.getMetadata().getAnnotations();
         String name = annotations == null ? null : annotations.get(CERTIFICATE_NAME);
-        var safe = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> safe = new LinkedHashMap<String, String>();
         if (name != null) {
             safe.put(CERTIFICATE_NAME, name);
         }

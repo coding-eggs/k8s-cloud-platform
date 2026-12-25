@@ -20,7 +20,7 @@ final class NodeGpuInventory {
                 || "absent".equals(labels.get(BASE + "hardware")))) {
             return null;
         }
-        var gpu = new NodeGpuDTO();
+        NodeGpuDTO gpu = new NodeGpuDTO();
         gpu.setObservedAt(Instant.now().toString());
         gpu.setProduct(product);
         gpu.setDiscovery(hardware ? "DISCOVERED" : "PENDING");

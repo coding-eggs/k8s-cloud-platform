@@ -67,7 +67,7 @@ class LogQueryServiceTest {
         req.setStartMillis(1792386000000L);
         req.setEndMillis(1792389600000L);
 
-        var rows = svc.search(req, null);
+        List<LogEntryDTO> rows = svc.search(req, null);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> body = ArgumentCaptor.forClass(Map.class);
@@ -111,7 +111,7 @@ class LogQueryServiceTest {
         req.setStartMillis(1792386000000L);
         req.setEndMillis(1792389600000L);
 
-        var rows = svc.search(req, null);
+        List<LogEntryDTO> rows = svc.search(req, null);
 
         assertThat(rows).extracting(LogEntryDTO::getSampled)
                 .containsExactly(true, false, null);

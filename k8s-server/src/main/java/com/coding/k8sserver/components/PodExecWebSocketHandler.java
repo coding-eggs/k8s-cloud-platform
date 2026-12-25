@@ -10,6 +10,7 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.common.components.permission.PodTerminalRoute;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.ContainerResource;
 import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -83,17 +84,17 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        var row = new PlatformAuditLog();
+        PlatformAuditLog row = new PlatformAuditLog();
         row.setOccurredAt(new Date());
         row.setResult("FAILED");
         row.setAction(AuditAction.TERMINAL_CONNECT);
         row.setActorUsername("unknown");
-        var auth = (Authentication) session.getAttributes().get(ATTR_AUTH);
-        var route = (PodTerminalRoute) session.getAttributes().get("terminalRoute");
+        Authentication auth = (Authentication) session.getAttributes().get(ATTR_AUTH);
+        PodTerminalRoute route = (PodTerminalRoute) session.getAttributes().get("terminalRoute");
         if (auth != null) {
             row.setActorUsername(auth.getName());
         }
-        try (var ignored = AuditTrail.open(session.getHandshakeHeaders().getFirst(AuditHeaders.REQUEST), null)) {
+        try (AuditTrail ignored = AuditTrail.open(session.getHandshakeHeaders().getFirst(AuditHeaders.REQUEST), null)) {
             try {
                 connect(session,row,auth,route);
             } finally {
@@ -142,7 +143,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
             }
 
-            var pod = client.pods().inNamespace(namespace).withName(name)
+            ContainerResource pod = client.pods().inNamespace(namespace).withName(name)
                     .inContainer(container);
 
             StdinStream stdin = new StdinStream();
@@ -155,7 +156,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             String shellCmd = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
             String file = q.get("download");
-            var fileBytes = new AtomicLong();
+            AtomicLong fileBytes = new AtomicLong();
             ExecWatch watch;
             if (file != null) {
                 if (!file.startsWith("/") || file.indexOf('\0') >= 0) {

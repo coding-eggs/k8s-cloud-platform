@@ -33,7 +33,7 @@ class PipelineWorkspaceReaperTest {
 
     @Test
     void aTerminatingWorkspaceIsNotDeletedAgain() {
-        var deleting = pvc("deleting", "2026-10-20T11:59:59Z");
+        PersistentVolumeClaimDTO deleting = pvc("deleting", "2026-10-20T11:59:59Z");
         deleting.setDeletionTimestamp("2026-10-20T11:59:30Z");
         assertThat(PipelineWorkspaceReaper.expired(NOW, List.of(deleting))).isEmpty();
     }

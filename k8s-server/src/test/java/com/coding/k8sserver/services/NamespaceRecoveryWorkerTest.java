@@ -7,11 +7,16 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBindingList;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NamespaceableResource;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -30,14 +35,14 @@ class NamespaceRecoveryWorkerTest {
     final NamespaceRecoveryWorker worker = new NamespaceRecoveryWorker(allocations, tenants, null, clients, null);
 
     PlatformTenantNamespace allocation(String state) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setId("a"); row.setTenantId("t"); row.setNamespace("demo"); row.setClusterId("c");
         row.setNamespaceUid("original"); row.setLifecycle(state); row.setExpiresAt(1L);
-        var namespaceOperations = client.namespaces();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaceOperations = client.namespaces();
         doReturn(namespace).when(namespaceOperations).withName("demo");
         when(clients.getAdminClient("c")).thenReturn(client);
         when(allocations.selectByClusterAndNs("c","demo")).thenReturn(List.of(row));
-        var tenant = new PlatformTenant();
+        PlatformTenant tenant = new PlatformTenant();
         tenant.setServiceAccount("tenant-a");
         when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
         return row;
@@ -47,7 +52,7 @@ class NamespaceRecoveryWorkerTest {
     }
     @Test void replacementIsNeverTouchedByAnOldTask() {
         for (String state : new String[]{"DELETING","STOPPING","RESTORING","ACTIVE"}) {
-            var row = allocation(state);
+            PlatformTenantNamespace row = allocation(state);
             when(namespace.get()).thenReturn(live("replacement"));
             assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("UID");
         }
@@ -56,10 +61,10 @@ class NamespaceRecoveryWorkerTest {
         verify(client, never()).resourceQuotas();
     }
     @Test void expiredSpaceWaitsForAnAdministrator() {
-        var row = allocation("ACTIVE");
+        PlatformTenantNamespace row = allocation("ACTIVE");
         when(namespace.get()).thenReturn(live("original"));
-        var roles = client.rbac().roleBindings();
-        var bindings = mock(NonNamespaceOperation.class);
+        MixedOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> roles = client.rbac().roleBindings();
+        NonNamespaceOperation bindings = mock(NonNamespaceOperation.class);
         doReturn(bindings).when(roles).inNamespace("demo");
         doReturn(mock(Resource.class)).when(bindings).withName(anyString());
         worker.advance(row);
@@ -68,7 +73,7 @@ class NamespaceRecoveryWorkerTest {
         verify(client, never()).resourceQuotas();
     }
     @Test void expiredRenewalMustNotInitiatePodRecovery() {
-        var row = allocation("RESTORING");
+        PlatformTenantNamespace row = allocation("RESTORING");
         when(namespace.get()).thenReturn(live("original"));
         worker.advance(row);
         verify(allocations).transition(eq("a"), eq("ACTIVE"), anyString());
@@ -76,7 +81,7 @@ class NamespaceRecoveryWorkerTest {
         verify(client, never()).resourceQuotas();
     }
     @Test void recoveryOnlyWakesSetsBlockedByItsOwnQuota() {
-        var rs = new ReplicaSetBuilder()
+        ReplicaSet rs = new ReplicaSetBuilder()
                 .withNewMetadata().withName("demo").endMetadata()
                 .withNewSpec().withReplicas(1).endSpec()
                 .withNewStatus().withReplicas(0)
@@ -95,7 +100,7 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void zeroingRequiresAnAdmissionDenialFromTheRecoveryQuota() {
-        var pod = mock(NamespaceableResource.class);
+        NamespaceableResource pod = mock(NamespaceableResource.class);
         doReturn(pod).when(client).resource(any(Pod.class));
         doReturn(pod).when(pod).dryRun();
         assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("仍允许");
@@ -108,8 +113,8 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void namespaceMustDisappearBeforeReleasingTheAllocation() {
-        var row = allocation("DELETING");
-        var ns = live("original");
+        PlatformTenantNamespace row = allocation("DELETING");
+        Namespace ns = live("original");
         ns.getMetadata().setDeletionTimestamp("2026-11-19T00:00:00Z");
         when(namespace.get()).thenReturn(ns,null);
         when(allocations.deleteByPrimaryKey("a")).thenReturn(1);
@@ -122,8 +127,8 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void conflictingCreationMarkerStopsDeletionEvenForTheSameUid() {
-        var row = allocation("DELETING");
-        var ns = live("original");
+        PlatformTenantNamespace row = allocation("DELETING");
+        Namespace ns = live("original");
         ns.getMetadata().getAnnotations().put("platform.coding/namespace-request","another");
         when(namespace.get()).thenReturn(ns);
         assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("原申请标识");
@@ -132,14 +137,14 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void protectedSpaceIsBlockedEvenIfAlreadyQueued() {
-        var row = allocation("DELETING");
+        PlatformTenantNamespace row = allocation("DELETING");
         row.setNamespace("tekton-pipelines");
         assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("保护");
         verifyNoInteractions(allocations);
     }
 
     @Test void bindingMustHaveExactlyOneExpectedServiceAccountAndRole() {
-        var binding = new RoleBindingBuilder()
+        RoleBinding binding = new RoleBindingBuilder()
                 .withNewMetadata().withName("tn-demo").endMetadata()
                 .withNewRoleRef().withName("admin").withKind("ClusterRole").withApiGroup("rbac.authorization.k8s.io").endRoleRef()
                 .addNewSubject().withKind("ServiceAccount").withName("tn-demo").withNamespace("platform-system").endSubject()

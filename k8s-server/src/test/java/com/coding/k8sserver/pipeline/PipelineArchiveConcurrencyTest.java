@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -45,11 +46,11 @@ class PipelineArchiveConcurrencyTest {
         String url = mysqlUrl == null ? "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1" : mysqlUrl;
         String user = mysqlUrl == null ? "sa" : System.getenv("PIPELINE_ARCHIVE_TEST_MYSQL_USER");
         String password = mysqlUrl == null ? "" : System.getenv("PIPELINE_ARCHIVE_TEST_MYSQL_PASSWORD");
-        try (var first = replica(url, user, password); var peer = replica(url, user, password);
-             var workers = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
+        try (AnnotationConfigApplicationContext first = replica(url, user, password); AnnotationConfigApplicationContext peer = replica(url, user, password);
+             ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
                      new ArrayBlockingQueue<>(3), Thread.ofPlatform().name("test-PipelineArchiveConcurrencyTest-", 0).factory(),
                      new ThreadPoolExecutor.AbortPolicy())) {
-            var db = new JdbcTemplate(first.getBean(DataSource.class));
+            JdbcTemplate db = new JdbcTemplate(first.getBean(DataSource.class));
             db.execute("""
                     CREATE TABLE platform_pipeline_run (
                       id VARCHAR(64) PRIMARY KEY, run_name VARCHAR(253) NOT NULL UNIQUE, status VARCHAR(32) NOT NULL,
@@ -65,13 +66,13 @@ class PipelineArchiveConcurrencyTest {
             db.update("UPDATE platform_pipeline_run SET canvas_json=?, source_json=? WHERE id='a'",
                     "{\"nodes\":[{\"id\":\"build\",\"type\":\"git\",\"config\":{\"repo\":\"repo.git\"}}]}",
                     "[{\"nodeId\":\"build\",\"repo\":\"repo.git\",\"baseKind\":\"parent\"}]");
-            var firstArchive = first.getBean(PipelineArchiveService.class);
-            var peerArchive = peer.getBean(PipelineArchiveService.class);
-            var firstTx = new TransactionTemplate(first.getBean(DataSourceTransactionManager.class));
-            var contenders = new CountDownLatch(2);
-            var locked = new CountDownLatch(1);
-            var finish = new CountDownLatch(1);
-            var firstRun = workers.submit(() -> firstTx.execute(tx -> {
+            PipelineArchiveService firstArchive = first.getBean(PipelineArchiveService.class);
+            PipelineArchiveService peerArchive = peer.getBean(PipelineArchiveService.class);
+            TransactionTemplate firstTx = new TransactionTemplate(first.getBean(DataSourceTransactionManager.class));
+            CountDownLatch contenders = new CountDownLatch(2);
+            CountDownLatch locked = new CountDownLatch(1);
+            CountDownLatch finish = new CountDownLatch(1);
+            Future<String> firstRun = workers.submit(() -> firstTx.execute(tx -> {
                 // Hold A at the first statement of the archive transaction while the peer writes B.
                 first.getBean(PlatformPipelineRunMapper.class).lockForArchive("a");
                 locked.countDown();
@@ -80,11 +81,11 @@ class PipelineArchiveConcurrencyTest {
             }));
             try {
                 await(locked);
-                var lateCancel = workers.submit(() -> {
+                Future<?> lateCancel = workers.submit(() -> {
                     contenders.countDown();
                     peerArchive.persistLogs(snapshot("a", "RUNNING", "partial log"));
                 });
-                var lateFinish = workers.submit(() -> {
+                Future<String> lateFinish = workers.submit(() -> {
                     contenders.countDown();
                     return peerArchive.persist(snapshot("a", "FAILED", "late log"));
                 });
@@ -93,7 +94,7 @@ class PipelineArchiveConcurrencyTest {
                 assertThatThrownBy(() -> lateFinish.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
 
                 // Exercise the normal finisher even when called by a transactional caller.
-                var ops = peer.getBean(PipelineRunOperations.class);
+                PipelineRunOperations ops = peer.getBean(PipelineRunOperations.class);
                 when(ops.snapshot("cluster", "ns", "b", 1024)).thenAnswer(invocation -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                     return snapshot("b", "SUCCEEDED", "other log");
@@ -135,7 +136,7 @@ class PipelineArchiveConcurrencyTest {
     }
 
     private static AnnotationConfigApplicationContext replica(String url, String user, String password) {
-        var context = new AnnotationConfigApplicationContext();
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.registerBean(DataSource.class, () -> new DriverManagerDataSource(url, user, password));
         context.register(Replica.class, PipelineArchiveService.class);
         context.refresh();
@@ -150,7 +151,7 @@ class PipelineArchiveConcurrencyTest {
         }
 
         @Bean SqlSessionTemplate sqlTemplate(DataSource db) throws Exception {
-            var factory = new SqlSessionFactoryBean();
+            SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
             factory.setDataSource(db);
             factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformPipelineRunMapper.xml"),
                     new ClassPathResource("mapper/system/PlatformPipelineRunLogMapper.xml"));
@@ -171,7 +172,7 @@ class PipelineArchiveConcurrencyTest {
         }
 
         @Bean PipelineRunFinisher finisher(PipelineRunOperations operations, PipelineArchiveService archive) {
-            var factory = mock(KubernetesOperationsFactory.class);
+            KubernetesOperationsFactory factory = mock(KubernetesOperationsFactory.class);
             doReturn(operations).when(factory).getAdminNamespacedOperation(ResourceType.PIPELINE_RUN, "cluster");
             return new PipelineRunFinisher(factory, archive, 1024);
         }

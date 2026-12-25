@@ -39,10 +39,10 @@ class PostgresqlMiddlewareAdapterTest {
 
     @Test
     void singleBuildsOneInstance() {
-        var out = adapter.buildCreate(req("SINGLE", 3));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("SINGLE", 3));
 
         assertThat(out).hasSize(1);
-        var res = out.get(0).resource();
+        GenericKubernetesResource res = out.get(0).resource();
         assertThat(res.getApiVersion()).isEqualTo("postgresql.cnpg.io/v1");
         assertThat(res.getKind()).isEqualTo("Cluster");
         assertThat(spec(res)).containsEntry("instances", 1);
@@ -51,7 +51,7 @@ class PostgresqlMiddlewareAdapterTest {
     /** 实例镜像显式钉死：operator 默认值在 ghcr.io，走平台 Harbor 的环境拉不到 */
     @Test
     void instanceImageIsPinnedExplicitly() {
-        var res = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
 
         assertThat(spec(res)).containsEntry("imageName",
                 "ghcr.io/cloudnative-pg/postgresql:18.2");
@@ -59,9 +59,9 @@ class PostgresqlMiddlewareAdapterTest {
 
     @Test
     void instanceImageGoesThroughPlatformRegistry() {
-        var r = req("SINGLE", 1);
+        MiddlewareCreateRequestDTO r = req("SINGLE", 1);
         r.setImageRegistryHost("harbor.example.com");
-        var res = adapter.buildCreate(r).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
 
         assertThat(spec(res)).containsEntry("imageName",
                 "harbor.example.com/ghcr.io/cloudnative-pg/postgresql:18.2");
@@ -75,20 +75,21 @@ class PostgresqlMiddlewareAdapterTest {
 
     @Test
     void storageAndResourcesAreRendered() {
-        var res = adapter.buildCreate(req("HA", 3)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("HA", 3)).get(0).resource();
         @SuppressWarnings("unchecked")
-        var storage = (Map<String, Object>) spec(res).get("storage");
+        Map<String, Object> storage = (Map<String, Object>) spec(res).get("storage");
         assertThat(storage).containsEntry("size", "20Gi");
         assertThat((Map<String, Object>) spec(res).get("resources")).isNotNull();
     }
 
     @Test
     void explicitStorageClassIsRendered() {
-        var r = req("SINGLE", 1);
+        MiddlewareCreateRequestDTO r = req("SINGLE", 1);
         r.setStorageClass("fast-ssd");
 
         @SuppressWarnings("unchecked")
-        var storage = (Map<String, Object>) spec(adapter.buildCreate(r).get(0).resource()).get("storage");
+        Map<String, Object> storage =
+                (Map<String, Object>) spec(adapter.buildCreate(r).get(0).resource()).get("storage");
         assertThat(storage).containsEntry("storageClass", "fast-ssd");
     }
 
@@ -102,8 +103,8 @@ class PostgresqlMiddlewareAdapterTest {
 
     @Test
     void scalingSingleToMoreInstancesIsRejected() {
-        var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("SINGLE");
         scale.setReplicas(3);
 
@@ -113,8 +114,8 @@ class PostgresqlMiddlewareAdapterTest {
 
     @Test
     void scalingHaUpdatesInstancesAndResources() {
-        var live = adapter.buildCreate(req("HA", 3)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("HA", 3)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("HA");
         scale.setReplicas(5);
         scale.setCpuRequest("1");
@@ -123,7 +124,8 @@ class PostgresqlMiddlewareAdapterTest {
 
         assertThat(spec(live)).containsEntry("instances", 5);
         @SuppressWarnings("unchecked")
-        var requests = (Map<String, Object>) ((Map<String, Object>) spec(live).get("resources")).get("requests");
+        Map<String, Object> requests =
+                (Map<String, Object>) ((Map<String, Object>) spec(live).get("resources")).get("requests");
         assertThat(requests).containsEntry("cpu", "1");
     }
 
@@ -146,14 +148,14 @@ class PostgresqlMiddlewareAdapterTest {
      */
     @Test
     void appUserIsSuperuserAtBootstrap() {
-        var res = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
 
         @SuppressWarnings("unchecked")
-        var bootstrap = (Map<String, Object>) spec(res).get("bootstrap");
+        Map<String, Object> bootstrap = (Map<String, Object>) spec(res).get("bootstrap");
         assertThat(bootstrap).as("实例必须带 bootstrap.initdb").isNotNull();
 
         @SuppressWarnings("unchecked")
-        var initdb = (Map<String, Object>) bootstrap.get("initdb");
+        Map<String, Object> initdb = (Map<String, Object>) bootstrap.get("initdb");
         // 库名与属主写死成 app：下面那条 ALTER ROLE 的对象必须与 operator 生成的应用账号一致
         assertThat(initdb).containsEntry("database", "app").containsEntry("owner", "app");
         assertThat(initdb.get("postInitSQL"))

@@ -7,6 +7,7 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
 import com.coding.common.security.AuthContext;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -29,7 +30,7 @@ public class CertificateService {
     }
 
     public List<Usage> usages(boolean platform, UsageQuery body) {
-        var granted = checkAccess(platform, false, body);
+        Set<String> granted = checkAccess(platform, false, body);
         // 租户查看证书引用时，除了证书读取权限，还必须同时具备工作负载和 Pod 的列表权限。
         if (!platform && (!granted.contains(PermissionAuthorityNames.perm("tenant:workload:list"))
                 || !granted.contains(PermissionAuthorityNames.perm("tenant:pod:list")))) {
@@ -95,7 +96,7 @@ public class CertificateService {
     }
 
     private static Set<String> authorities() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()) {
             throw new CloudPlatformException(EnumResponseType.USER_UN_LOGIN);
         }
@@ -103,7 +104,7 @@ public class CertificateService {
     }
 
     private Set<String> checkAccess(boolean platform, boolean write, Scoped body) {
-        var authorities = authorities();
+        Set<String> authorities = authorities();
         if (platform) {
             if (!authorities.contains(PermissionAuthorityNames.platform("admin"))
                     || !authorities.contains(PermissionAuthorityNames.perm("platform:cluster:manage"))) {

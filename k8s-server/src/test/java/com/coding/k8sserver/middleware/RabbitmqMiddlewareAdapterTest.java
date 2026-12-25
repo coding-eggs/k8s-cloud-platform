@@ -5,6 +5,7 @@ import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,10 +39,10 @@ class RabbitmqMiddlewareAdapterTest {
 
     @Test
     void singleBuildsOneReplica() {
-        var out = adapter.buildCreate(req("SINGLE", 3));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("SINGLE", 3));
 
         assertThat(out).hasSize(1);
-        var res = out.get(0).resource();
+        GenericKubernetesResource res = out.get(0).resource();
         assertThat(res.getApiVersion()).isEqualTo("rabbitmq.com/v1beta1");
         assertThat(res.getKind()).isEqualTo("RabbitmqCluster");
         assertThat(spec(res)).containsEntry("replicas", 1);
@@ -55,9 +56,9 @@ class RabbitmqMiddlewareAdapterTest {
 
     @Test
     void persistenceAndResourcesAreRendered() {
-        var res = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
         @SuppressWarnings("unchecked")
-        var persistence = (Map<String, Object>) spec(res).get("persistence");
+        Map<String, Object> persistence = (Map<String, Object>) spec(res).get("persistence");
         assertThat(persistence).containsEntry("storage", "10Gi");
         assertThat((Map<String, Object>) spec(res).get("resources")).isNotNull();
     }
@@ -71,8 +72,8 @@ class RabbitmqMiddlewareAdapterTest {
 
     @Test
     void scalingSingleToMoreReplicasIsRejected() {
-        var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("SINGLE");
         scale.setReplicas(3);
 
@@ -82,8 +83,8 @@ class RabbitmqMiddlewareAdapterTest {
 
     @Test
     void scalingClusterUpdatesReplicas() {
-        var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(5);
 

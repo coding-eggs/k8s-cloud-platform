@@ -2,15 +2,19 @@ package com.coding.k8score.factory;
 
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBindingList;
 import io.fabric8.kubernetes.client.Config;
 import org.junit.jupiter.api.Test;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
 import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import static org.mockito.Mockito.*;
@@ -40,7 +44,7 @@ class TenantCredentialsTest {
     }
 
     @Test void onlyAnUnchangedActiveAllocationCanBeRepaired() {
-        var a = new PlatformTenantNamespace();
+        PlatformTenantNamespace a = new PlatformTenantNamespace();
         a.setId("a");
         a.setNamespaceUid("uid");
         a.setRoleTemplateId("role");
@@ -50,47 +54,48 @@ class TenantCredentialsTest {
         assertThat(KubernetesClientFactory.sameActiveAllocation(a, a, "rebuilt")).isFalse();
         a.setLifecycle("EXPIRED");
         assertThat(KubernetesClientFactory.sameActiveAllocation(a, a, "uid")).isFalse();
-        var other = new RoleBindingBuilder().withNewRoleRef().withKind("ClusterRole").withName("unrelated").endRoleRef().build();
+        RoleBinding other =
+                new RoleBindingBuilder().withNewRoleRef().withKind("ClusterRole").withName("unrelated").endRoleRef().build();
         assertThat(KubernetesClientFactory.matchesBinding(other, "sa", "expected")).isFalse();
     }
 
     @Test void onlyRepairsStillActiveSpaceOnClientRebuild() {
-        var factory = new KubernetesClientFactory();
-        var allocations = mock(PlatformTenantNamespaceMapper.class);
-        var templates = mock(PlatformRbacTemplateMapper.class);
+        KubernetesClientFactory factory = new KubernetesClientFactory();
+        PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
+        PlatformRbacTemplateMapper templates = mock(PlatformRbacTemplateMapper.class);
         ReflectionTestUtils.setField(factory, "tenantNamespaceMapper", allocations);
         ReflectionTestUtils.setField(factory, "templateMapper", templates);
-        var tenant = new PlatformTenant();
+        PlatformTenant tenant = new PlatformTenant();
         tenant.setId("t");
         tenant.setServiceAccount("demo");
-        var active = allocation("active");
-        var expired = allocation("expired");
+        PlatformTenantNamespace active = allocation("active");
+        PlatformTenantNamespace expired = allocation("expired");
         when(allocations.listByTenant("t")).thenReturn(List.of(expired, active));
         when(allocations.selectByTenantClusterNs("t","c","active")).thenReturn(active);
-        var template = new PlatformRbacTemplate();
+        PlatformRbacTemplate template = new PlatformRbacTemplate();
         template.setName("default");
         when(templates.selectByPrimaryKey("role")).thenReturn(template);
-        var admin = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var namespace = mock(Resource.class);
-        var namespaces = admin.namespaces();
+        KubernetesClient admin = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        Resource namespace = mock(Resource.class);
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = admin.namespaces();
         doReturn(namespace).when(namespaces).withName("active");
         when(namespace.get()).thenReturn(
                 new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build());
-        var bindings = admin.rbac().roleBindings();
-        var scoped = mock(NonNamespaceOperation.class);
+        MixedOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> bindings = admin.rbac().roleBindings();
+        NonNamespaceOperation scoped = mock(NonNamespaceOperation.class);
         doReturn(scoped).when(bindings).inNamespace("active");
         when(scoped.withName("tn-demo")).thenReturn(mock(Resource.class));
         doReturn(mock(Resource.class)).when(bindings).resource(any(RoleBinding.class));
         factory.ensureRoleBindings(admin, "c", tenant);
         verify(admin.namespaces(), never()).withName("expired");
-        var binding = ArgumentCaptor.forClass(RoleBinding.class);
+        ArgumentCaptor<RoleBinding> binding = ArgumentCaptor.forClass(RoleBinding.class);
         verify(bindings).resource(binding.capture());
         assertThat(binding.getValue().getMetadata().getNamespace()).isEqualTo("active");
         assertThat(binding.getValue().getSubjects().getFirst().getName()).isEqualTo("tn-demo");
     }
 
     private PlatformTenantNamespace allocation(String name) {
-        var a = new PlatformTenantNamespace();
+        PlatformTenantNamespace a = new PlatformTenantNamespace();
         a.setId(name);
         a.setTenantId("t");
         a.setClusterId("c");

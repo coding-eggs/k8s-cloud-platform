@@ -110,7 +110,7 @@ public class HpaService {
 
     /** HPA 是"另一个对象"，但把受管工作负载的副本数交给 HPA 等于绕开伸缩禁令 —— 目标受管就拒。 */
     private void assertTargetNotManaged(HpaDTO body) {
-        var ref = body.getScaleTargetRef();
+        HpaCrossVersionObjectReferenceDTO ref = body.getScaleTargetRef();
         if (ref == null || !StringUtils.hasText(ref.getName()) || !StringUtils.hasText(ref.getKind())) {
             return;
         }

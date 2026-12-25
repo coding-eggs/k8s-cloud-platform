@@ -18,6 +18,7 @@ import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformAppDependency;
 import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
+import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationReference;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
@@ -321,7 +322,7 @@ public class AppDependencyService {
             if (info.getSecretName() == null || info.getSecretName().isBlank() || dto.getNamespace().equals(app.getNamespace())) {
                 continue;
             }
-            var copy = AppDependencySecretRequestDTO.Copy.of(dto.getNamespace(), info.getSecretName(),
+            AppDependencySecretRequestDTO.Copy copy = AppDependencySecretRequestDTO.Copy.of(dto.getNamespace(), info.getSecretName(),
                     mirrorSecretName(app.getId(), dep.getDepKey(), info.getSecretName()),
                     required.contains(dep.getDepKey()));
             copy.setDependencyKey(dep.getDepKey());
@@ -665,7 +666,7 @@ public class AppDependencyService {
             }
         }
         TreeSet<String> users = new TreeSet<>();
-        for (var svc : services.selectByApp(app.getId())) {
+        for (PlatformAppService svc : services.selectByApp(app.getId())) {
             if (!Boolean.TRUE.equals(svc.getPendingDelete())
                     && AppServiceDesired.references(AppSnapshot.parseMap(svc.getDesiredJson())).contains(key)) {
                 users.add(svc.getServiceKey());
@@ -798,10 +799,10 @@ public class AppDependencyService {
         if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
             return;
         }
-        try (var ignored = executionAuthorization.open(authorization, app)) {
+        try (AppExecutionAuthorization.Scope ignored = executionAuthorization.open(authorization, app)) {
             // 排队期间同名依赖可能已重建或改绑。执行前重新核对依赖 ID、实例 ID 和应用所在的集群与空间。
-            var current = AppGuard.require(apps, app.getId(), app.getTenantId());
-            var dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
+            PlatformApplication current = AppGuard.require(apps, app.getId(), app.getTenantId());
+            PlatformAppDependency dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
             if (dependency == null || !id.equals(dependency.getId())
                     || !Objects.equals(original.getInstanceId(), dependency.getInstanceId())
                     || !Objects.equals(current.getClusterId(), app.getClusterId())

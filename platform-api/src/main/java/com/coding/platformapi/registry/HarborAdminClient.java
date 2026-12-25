@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -88,7 +89,7 @@ public class HarborAdminClient {
     }
 
     private HarborGcSchedule gcSchedule(String url, String auth) {
-        var response = restClient.get().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
+        ResponseEntity<String> response = restClient.get().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
                 .retrieve().toEntity(String.class);
         if (!response.getStatusCode().is2xxSuccessful()) {
             throw new IllegalStateException("Harbor GC 计划读取失败");
@@ -98,7 +99,7 @@ public class HarborAdminClient {
     }
 
     private void putSchedule(String url, String auth, HarborGcSchedule plan) {
-        var response = restClient.put().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
+        ResponseEntity<Void> response = restClient.put().uri(url).header(HttpHeaders.AUTHORIZATION, auth)
                 .contentType(MediaType.APPLICATION_JSON).body(plan).retrieve().toBodilessEntity();
         if (!response.getStatusCode().is2xxSuccessful()) {
             throw new IllegalStateException("Harbor GC 计划更新失败");

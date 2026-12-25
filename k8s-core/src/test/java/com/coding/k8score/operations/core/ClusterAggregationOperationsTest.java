@@ -88,11 +88,11 @@ import static org.mockito.Mockito.when;
 class ClusterAggregationOperationsTest {
     @Test
     void runtimeSummaryRequiresCompleteEvidenceAndDeduplicatesVersions() {
-        var a = new NodeBuilder().withNewStatus().withNewNodeInfo().withContainerRuntimeVersion("containerd://2.4.3")
+        Node a = new NodeBuilder().withNewStatus().withNewNodeInfo().withContainerRuntimeVersion("containerd://2.4.3")
                 .endNodeInfo().endStatus().build();
-        var b = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("containerd://2.2.1")
+        Node b = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("containerd://2.2.1")
                 .endNodeInfo().endStatus().build();
-        var c = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("docker://29.0")
+        Node c = new NodeBuilder(a).editStatus().editNodeInfo().withContainerRuntimeVersion("docker://29.0")
                 .endNodeInfo().endStatus().build();
         assertThat(ClusterAggregationOperations.runtimeTypes(List.of(a, b))).isEqualTo("containerd");
         assertThat(ClusterAggregationOperations.runtimeTypes(List.of(c, b, a))).isEqualTo("containerd、docker");

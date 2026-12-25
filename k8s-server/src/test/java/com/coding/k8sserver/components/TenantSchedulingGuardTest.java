@@ -24,7 +24,7 @@ class TenantSchedulingGuardTest {
     @Test
     void rejectsWildcardAndControlPlaneTolerationsOnTypedPodBeforeAnyNodeRequest() {
         for (String key : List.of("", "node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master")) {
-            var pod = new PodSpecBuilder().addNewToleration().withKey(key).withOperator("Exists")
+            PodSpec pod = new PodSpecBuilder().addNewToleration().withKey(key).withOperator("Exists")
                     .endToleration().build();
             assertThatThrownBy(() -> guard.enforce("c1", pod))
                     .isInstanceOf(CloudPlatformException.class).hasMessageContaining("控制面");
@@ -34,7 +34,7 @@ class TenantSchedulingGuardTest {
 
     @Test
     void untaintedNodesRemainEligibleAndGpuTolerationsArePreserved() {
-        var pod = new PodSpecBuilder().addNewToleration().withKey("nvidia.com/gpu")
+        PodSpec pod = new PodSpecBuilder().addNewToleration().withKey("nvidia.com/gpu")
                 .withOperator("Exists").endToleration()
                 .addToNodeSelector("kubernetes.io/hostname", "master").build();
         guard.enforce("c1", pod);
@@ -46,23 +46,26 @@ class TenantSchedulingGuardTest {
 
     @Test
     void keepsEveryOrBranchAndItsFieldsAndDoesNotChangeUserInput() {
-        var first = Map.of("matchExpressions", List.of(Map.of("key", "gpu-pool", "operator", "In", "values", List.of("a"))));
-        var second = Map.of("matchFields", List.of(Map.of("key", "metadata.name", "operator", "In", "values", List.of("worker"))));
-        var branches = List.of(first, second);
-        var node = Map.of("requiredDuringSchedulingIgnoredDuringExecution", Map.of("nodeSelectorTerms", branches));
-        var fields = new LinkedHashMap<String, Object>();
+        Map<String, List<Map<String, Object>>> first =
+                Map.of("matchExpressions", List.of(Map.of("key", "gpu-pool", "operator", "In", "values", List.of("a"))));
+        Map<String, List<Map<String, Object>>> second =
+                Map.of("matchFields", List.of(Map.of("key", "metadata.name", "operator", "In", "values", List.of("worker"))));
+        List<Map<String, List<Map<String, Object>>>> branches = List.of(first, second);
+        Map<String, Map<String, List<Map<String, List<Map<String, Object>>>>>> node =
+                Map.of("requiredDuringSchedulingIgnoredDuringExecution", Map.of("nodeSelectorTerms", branches));
+        LinkedHashMap<String, Object> fields = new LinkedHashMap<String, Object>();
         fields.put("affinity", Map.of("nodeAffinity", node, "podAntiAffinity", Map.of("original", true)));
-        var before = Serialization.asYaml(fields);
+        String before = Serialization.asYaml(fields);
         guard.validateApplication("c1", fields);
         assertThat(Serialization.asYaml(fields)).isEqualTo(before);
         verifyNoInteractions(clients);
-        var doc = Map.of("apiVersion", "apps/v1", "kind", "Deployment",
+        Map<String, Object> doc = Map.of("apiVersion", "apps/v1", "kind", "Deployment",
                 "spec", Map.of("template", Map.of("spec", fields)));
         guard.validateManifest("c1", Serialization.asYaml(doc));
     }
 
     private Resource<Node> nodeResource(String name) {
-        var client = mock(KubernetesClient.class);
+        KubernetesClient client = mock(KubernetesClient.class);
         @SuppressWarnings("unchecked")
         NonNamespaceOperation<Node, NodeList, Resource<Node>> nodes = mock(NonNamespaceOperation.class);
         @SuppressWarnings("unchecked")
@@ -75,11 +78,11 @@ class TenantSchedulingGuardTest {
 
     @Test
     void preventsDirectControlPlaneBindingButStillAllowsPinningWorkers() {
-        var target = nodeResource("node");
+        Resource<Node> target = nodeResource("node");
         when(target.get()).thenReturn(null, new NodeBuilder().withNewMetadata().withName("node")
                         .addToLabels("node-role.kubernetes.io/control-plane", "").endMetadata().build(),
                 new NodeBuilder().withNewMetadata().withName("node").endMetadata().build());
-        var spec = new PodSpecBuilder().withNodeName("node").build();
+        PodSpec spec = new PodSpecBuilder().withNodeName("node").build();
         assertThatThrownBy(() -> guard.enforce("c1", spec)).hasMessageContaining("无法确认");
         assertThatThrownBy(() -> guard.enforce("c1", spec)).hasMessageContaining("控制面");
         guard.enforce("c1", spec);
@@ -102,7 +105,7 @@ class TenantSchedulingGuardTest {
         assertThatThrownBy(() -> guard.validateManifest("c1", doc)).hasMessageContaining("控制面污点");
         when(access.isPlatformSide()).thenReturn(true);
         guard.validateManifest("c1", doc);
-        var spec = new PodSpecBuilder().withNodeName("master").build();
+        PodSpec spec = new PodSpecBuilder().withNodeName("master").build();
         guard.enforce("c1", spec);
         assertThat(spec.getAffinity()).isNull();
         verifyNoInteractions(clients);
@@ -110,12 +113,12 @@ class TenantSchedulingGuardTest {
 
     @Test
     void preservesExplicitExclusionsAndRejectsTaintOnlyControlPlaneBinding() {
-        var pod = new PodSpecBuilder().withNewAffinity().withNewNodeAffinity()
+        PodSpec pod = new PodSpecBuilder().withNewAffinity().withNewNodeAffinity()
                 .withNewRequiredDuringSchedulingIgnoredDuringExecution()
                 .addNewNodeSelectorTerm().addNewMatchExpression().withKey("node-role.kubernetes.io/master")
                 .withOperator("DoesNotExist").endMatchExpression().endNodeSelectorTerm()
                 .endRequiredDuringSchedulingIgnoredDuringExecution().endNodeAffinity().endAffinity().build();
-        var original = Serialization.asYaml(pod);
+        String original = Serialization.asYaml(pod);
         guard.enforce("c1", pod);
         assertThat(Serialization.asYaml(pod)).isEqualTo(original);
         when(nodeResource("cp").get()).thenReturn(new NodeBuilder().withNewMetadata().withName("cp")

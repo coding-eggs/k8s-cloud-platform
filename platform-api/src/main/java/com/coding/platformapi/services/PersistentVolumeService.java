@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.util.HashMap;
@@ -53,8 +54,8 @@ public class PersistentVolumeService {
         return all.stream()
                 .filter(pv -> candidate(pv, owned))
                 .filter(pv -> bound(pv, cache.computeIfAbsent(pv.getClaimNamespace(), ns -> {
-                    var claims = new HashMap<String, PersistentVolumeClaimDTO>();
-                    for (var claim : k8s.list(claimQuery(tenantId, query.getClusterId(), ns))) {
+                    HashMap<String, PersistentVolumeClaimDTO> claims = new HashMap<String, PersistentVolumeClaimDTO>();
+                    for (PersistentVolumeClaimDTO claim : k8s.list(claimQuery(tenantId, query.getClusterId(), ns))) {
                         claims.put(claim.getName(), claim);
                     }
                     return claims;
@@ -81,8 +82,8 @@ public class PersistentVolumeService {
                 throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             }
             // 两次读取间 PV 可能已按同名重建，必须复核实际返回的清单。
-            var manifest = YAML.readTree(yaml);
-            var ref = manifest.at("/spec/claimRef");
+            JsonNode manifest = YAML.readTree(yaml);
+            JsonNode ref = manifest.at("/spec/claimRef");
             if (!name.equals(manifest.at("/metadata/name").asString(""))
                     || !"Bound".equals(manifest.at("/status/phase").asString(""))
                     || !pv.getClaimUid().equals(ref.path("uid").asString(""))
@@ -108,7 +109,7 @@ public class PersistentVolumeService {
         }
         String claimNs = pv.getClaimNamespace();
         if (candidate(pv, ownedNamespaces(tenantId, clusterId))) {
-            var query = claimQuery(tenantId, clusterId, claimNs);
+            PersistentVolumeClaimDTO query = claimQuery(tenantId, clusterId, claimNs);
             query.setName(pv.getClaimName());
             if (bound(pv, k8s.get(query))) {
                 return;
@@ -131,7 +132,7 @@ public class PersistentVolumeService {
     }
 
     private PersistentVolumeClaimDTO claimQuery(String tenantId, String clusterId, String namespace) {
-        var query = new PersistentVolumeClaimDTO();
+        PersistentVolumeClaimDTO query = new PersistentVolumeClaimDTO();
         query.setTenantId(tenantId);
         query.setClusterId(clusterId);
         query.setNamespace(namespace);

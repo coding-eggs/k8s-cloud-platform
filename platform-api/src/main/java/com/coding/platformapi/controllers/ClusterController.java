@@ -20,6 +20,7 @@ import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.TokenUserInfo;
+import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentOperationQuery;
@@ -139,8 +140,9 @@ public class ClusterController {
     @Operation(summary = "集群组件清单（全量：状态 / 版本 / 健康 / 命名空间 / 影响的功能）",
             description = "平台侧展示用。租户侧门控走 /cluster/component-flags —— 那个投影不含版本与命名空间。")
     public ResponseData<List<ComponentStatusDTO>> components(@RequestBody ClusterKeyRequest request) {
-        var rows = componentService.adminStatus(request.getClusterId());
-        var source = componentInstallService.platformImageSource(request.getClusterId());
+        List<ComponentStatusDTO> rows = componentService.adminStatus(request.getClusterId());
+        ImageRegistryService.PlatformSource source =
+                componentInstallService.platformImageSource(request.getClusterId());
         rows.forEach(row -> {
             row.setPlatformImageSource(source.label());
             row.setPlatformImageIssue(source.gate().issue());
@@ -282,7 +284,7 @@ public class ClusterController {
     }
 
     private void requirePlatformAdmin() {
-        var user = auth.current();
+        TokenUserInfo user = auth.current();
         if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
         }
@@ -299,7 +301,7 @@ public class ClusterController {
     @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#request.configuration")
     public ResponseData<Void> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
         requirePlatformAdmin();
-        var scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
+        AuditTargetResolver.Scope scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
         String target = request.type() + "/" + request.configuration() + "/" + request.name();
         auditAdmission(request.action() + " " + target, scope);
         String change = clusterService.changeWebhook(request);

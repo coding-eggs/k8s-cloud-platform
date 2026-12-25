@@ -9,7 +9,9 @@ import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformAppCopy;
 import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.app.AppEnvResolver;
 import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppSettings;
@@ -60,7 +62,7 @@ public class AppCopyBindings {
         Set<String> used = new HashSet<>();
         Set<String> hostPathChecks = new HashSet<>();
         snapshot.services().forEach((key, config) -> {
-            var draft = AppSnapshot.parseMap(AppSnapshot.JSON.writeValueAsString(config));
+            Map<String, Object> draft = AppSnapshot.parseMap(AppSnapshot.JSON.writeValueAsString(config));
             draft.remove("nodePort");
             draft.remove("buildSource");
             if (needsEntry(draft)) {
@@ -74,7 +76,7 @@ public class AppCopyBindings {
                 draft.remove("storageClass");
             }
             // 每个资源引用位置单独生成占位符，原名称和字段路径留在待绑定清单中。
-            for (var field : AppCopyResources.fields(draft)) {
+            for (AppCopyResources.Field field : AppCopyResources.fields(draft)) {
                 String token = PREFIX + UUID.randomUUID();
                 resources.put(token, new Resource(key, field.path(), field.kind(), field.value()));
                 field.replace().accept(token);
@@ -83,10 +85,10 @@ public class AppCopyBindings {
             drafts.put(key, draft);
         });
         Map<String, Dependency> slots = new LinkedHashMap<>();
-        for (var source : snapshot.dependencies()) {
+        for (PlatformAppDependency source : snapshot.dependencies()) {
             String product = null;
             if ("MIDDLEWARE".equals(source.getType()) && source.getInstanceId() != null) {
-                var instance = instances.selectByPrimaryKey(source.getInstanceId());
+                PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(source.getInstanceId());
                 if (instance != null && instance.getDeletedAt() == null) {
                     product = instance.getCode();
                 }
@@ -115,7 +117,7 @@ public class AppCopyBindings {
         if (!needsEntry(before)) {
             return false;
         }
-        var copy = copies.selectByTarget(appId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         return copy != null && missingEntry(metadata(copy), key, before);
     }
 
@@ -151,16 +153,16 @@ public class AppCopyBindings {
 
     /** The first read avoids locking ordinary apps. Lock and re-read before merging concurrent service edits. */
     private void retire(String appId, Predicate<Pending> retire) {
-        var copy = copies.selectByTarget(appId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         if (copy == null || !retire.test(metadata(copy))) {
             return;
         }
         // 移除操作会修改传入的待绑定集合。加锁后在最新数据上重做一次，避免覆盖其他服务刚提交的修改。
-        var locked = copies.selectByTargetForUpdate(appId);
+        PlatformAppCopy locked = copies.selectByTargetForUpdate(appId);
         if (locked == null) {
             return;
         }
-        var pending = metadata(locked);
+        Pending pending = metadata(locked);
         if (retire.test(pending)) {
             copies.updatePending(appId, AppSnapshot.JSON.writeValueAsString(pending));
         }
@@ -177,20 +179,20 @@ public class AppCopyBindings {
     }
 
     public AppCopyStatus status(String appId, String tenantId) {
-        var app = AppGuard.require(apps, appId, tenantId);
-        var copy = copies.selectByTarget(appId);
+        PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         if (copy == null) {
             return new AppCopyStatus(null, null, List.of());
         }
-        var pending = metadata(copy);
-        var bound = boundKeys(dependencies.selectByApp(appId));
+        Pending pending = metadata(copy);
+        Set<String> bound = boundKeys(dependencies.selectByApp(appId));
         List<Item> items = new ArrayList<>();
         Set<String> referenced = new HashSet<>();
-        for (var row : services.selectByApp(appId)) {
+        for (PlatformAppService row : services.selectByApp(appId)) {
             if (Boolean.TRUE.equals(row.getPendingDelete())) {
                 continue;
             }
-            var desired = AppSnapshot.parseMap(row.getDesiredJson());
+            Map<String, Object> desired = AppSnapshot.parseMap(row.getDesiredJson());
             String key = row.getServiceKey();
             addRequired(items, key, desired, pending, bound);
             referenced.addAll(AppServiceDesired.references(desired));
@@ -207,9 +209,9 @@ public class AppCopyBindings {
 
     /** Caller applies this request through the ordinary versioned save with its feature/hostPath checks. */
     public AppServiceRequest bindRequest(AppCopyBindRequest req, String tenantId) {
-        var app = AppGuard.require(apps, req.appId(), tenantId);
-        var copy = copies.selectByTarget(app.getId());
-        var row = services.selectByKey(app.getId(), req.serviceKey());
+        PlatformApplication app = AppGuard.require(apps, req.appId(), tenantId);
+        PlatformAppCopy copy = copies.selectByTarget(app.getId());
+        PlatformAppService row = services.selectByKey(app.getId(), req.serviceKey());
         if (copy == null || row == null || Boolean.TRUE.equals(row.getPendingDelete())) {
             throw error("复制草稿或服务不存在");
         }
@@ -221,12 +223,12 @@ public class AppCopyBindings {
         if (name.length() > 253 || !NAME.matcher(name).matches()) {
             throw error("目标资源名称不合法");
         }
-        var desired = AppSnapshot.parseMap(row.getDesiredJson());
-        var field = AppCopyResources.fields(desired).stream().filter(f -> req.slotId().equals(f.value())
+        Map<String, Object> desired = AppSnapshot.parseMap(row.getDesiredJson());
+        AppCopyResources.Field field = AppCopyResources.fields(desired).stream().filter(f -> req.slotId().equals(f.value())
                 && f.path().equals(req.path()) && f.kind().equals(slot.kind())).findFirst()
                 .orElseThrow(() -> error("待绑定项已变化，请刷新"));
         field.replace().accept(name);
-        var save = new AppServiceRequest();
+        AppServiceRequest save = new AppServiceRequest();
         save.setAppId(req.appId());
         save.setServiceKey(req.serviceKey());
         save.setDesired(desired);
@@ -235,7 +237,7 @@ public class AppCopyBindings {
     }
 
     boolean reservedDependency(String appId, String key) {
-        var copy = copies.selectByTarget(appId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         return copy != null && metadata(copy).dependencies().containsKey(key) && referencedInDraft(appId, key);
     }
 
@@ -246,11 +248,11 @@ public class AppCopyBindings {
 
     /** Apply before creating/attaching a target instance, while the logical slot can still be satisfied. */
     void checkDependency(String appId, String key, String type, String product) {
-        var copy = copies.selectByTarget(appId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         if (copy == null) {
             return;
         }
-        var slot = metadata(copy).dependencies().get(key);
+        Dependency slot = metadata(copy).dependencies().get(key);
         if (slot == null) {
             return;
         }
@@ -264,7 +266,7 @@ public class AppCopyBindings {
     }
 
     Pending pendingForRelease(String appId) {
-        var copy = copies.selectByTarget(appId);
+        PlatformAppCopy copy = copies.selectByTarget(appId);
         return copy == null ? null : metadata(copy);
     }
 
@@ -276,7 +278,7 @@ public class AppCopyBindings {
         List<Item> items = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         for (String key : selected) {
-            var desired = next.services().get(key);
+            Map<String, Object> desired = next.services().get(key);
             if (desired == null) {
                 continue;
             }
@@ -289,7 +291,7 @@ public class AppCopyBindings {
                 problems.add("服务 " + key + "：" + e.getMessage());
             }
         }
-        for (var i : items) {
+        for (Item i : items) {
             problems.add("服务 " + i.serviceKey() + " 的 " + i.path() + " 待配置：" + i.logicalName());
         }
         return problems;
@@ -302,28 +304,28 @@ public class AppCopyBindings {
 
     private static void addRequired(List<Item> items, String key, Map<String, Object> desired,
                              Pending pending, Set<String> bound) {
-        for (var field : AppCopyResources.fields(desired)) {
+        for (AppCopyResources.Field field : AppCopyResources.fields(desired)) {
             if (!field.value().startsWith(PREFIX)) {
                 continue;
             }
-            var slot = pending.resources().get(field.value());
+            Resource slot = pending.resources().get(field.value());
             String label = slot == null ? field.kind() : slot.logicalName();
             items.add(new Item(key, field.path(), field.kind(), label, null, true, field.value()));
         }
         if (missingEntry(pending, key, desired)) {
             items.add(new Item(key, "expose", "ENTRY_PORT", String.valueOf(desired.get("expose")), null, true, null));
         }
-        for (var env : AppServiceDesired.envRows(desired)) {
+        for (AppEnvResolver.AppEnvRow env : AppServiceDesired.envRows(desired)) {
             dependencyItems(items, key, "env[" + env.name() + "].value", env.value(), pending, bound);
         }
-        for (var file : AppServiceDesired.configFiles(desired)) {
+        for (Map<String, String> file : AppServiceDesired.configFiles(desired)) {
             dependencyItems(items, key, "configFiles[" + file.get("path") + "].content", file.get("content"), pending, bound);
         }
     }
 
     private static void dependencyItems(List<Item> items, String key, String path, String value, Pending pending, Set<String> bound) {
         for (String ref : AppEnvResolver.referencesIn(value)) {
-            var dep = pending.dependencies().get(ref);
+            Dependency dep = pending.dependencies().get(ref);
             if (dep != null && !bound.contains(ref)) {
                 items.add(new Item(key, path, dep.kind(), ref, dep.productType(), true, null));
             }
@@ -334,12 +336,12 @@ public class AppCopyBindings {
         if (!AppServiceDesired.image(desired).contains("@sha256:")) {
             reminder(items, key, "imageTag", "IMAGE_TAG", "镜像缺少摘要");
         }
-        for (var env : AppServiceDesired.envRows(desired)) {
+        for (AppEnvResolver.AppEnvRow env : AppServiceDesired.envRows(desired)) {
             if (!"SECRET".equals(env.kind()) && env.value() != null && !AppEnvResolver.stripReferences(env.value()).isEmpty()) {
                 reminder(items, key, "env[" + env.name() + "].value", "ENV_LITERAL", env.name());
             }
         }
-        for (var f : AppServiceDesired.configFiles(desired)) {
+        for (Map<String, String> f : AppServiceDesired.configFiles(desired)) {
             reminder(items, key, "configFiles[" + f.get("path") + "].content", "CONFIG_FILE", f.get("path"));
         }
         for (String field : List.of("nodeSelector", "tolerations", "affinity", "otel", "metricsEnabled")) {
@@ -347,7 +349,7 @@ public class AppCopyBindings {
                 reminder(items, key, field, "REVIEW", field);
             }
         }
-        for (var volume : AppCopyResources.rows(desired.get("volumes"))) {
+        for (Map<String, Object> volume : AppCopyResources.rows(desired.get("volumes"))) {
             String type = String.valueOf(volume.get("type"));
             if (List.of("hostPath", "nfs", "csi", "projected").contains(type)) {
                 reminder(items, key, "volumes[" + volume.get("name") + "]." + type, "REVIEW", type);

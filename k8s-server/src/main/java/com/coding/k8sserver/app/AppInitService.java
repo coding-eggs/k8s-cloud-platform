@@ -9,6 +9,7 @@ import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.ConfigMap;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -111,7 +112,7 @@ public class AppInitService {
     }
 
     private void deleteScript(KubernetesClient client, ConfigMap script) {
-        var meta = script.getMetadata();
+        ObjectMeta meta = script.getMetadata();
         try {
             client.resource(script).lockResourceVersion(meta.getResourceVersion()).delete();
         } catch (RuntimeException e) {

@@ -24,10 +24,10 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void kafkaUsesTheServedApiForListingCreatingAndResettingAnAccount() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var kafka = new KafkaUserAdapter();
-            var user = KafkaUserAdapter.userCr("alice", "orders");
-            var path = KAFKA + "kafkausers/alice";
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KafkaUserAdapter kafka = new KafkaUserAdapter();
+            GenericKubernetesResource user = KafkaUserAdapter.userCr("alice", "orders");
+            String path = KAFKA + "kafkausers/alice";
             api.get(KAFKA + "kafkas/orders", Map.of("spec", Map.of("kafka",
                     Map.of("listeners", KafkaMiddlewareAdapter.listeners()))));
             api.write("PATCH", path, 201, user);
@@ -52,9 +52,9 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void kafkaCannotResetOrRemoveAnotherInstancesUser() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var kafka = new KafkaUserAdapter();
-            var path = KAFKA + "kafkausers/alice";
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KafkaUserAdapter kafka = new KafkaUserAdapter();
+            String path = KAFKA + "kafkausers/alice";
             api.get(KAFKA + "kafkas/orders", Map.of("spec", Map.of("kafka", Map.of("listeners",
                     List.of(Map.of("authentication", Map.of("type", "scram-sha-512")))))));
             api.get(SECRETS + "bob", Map.of("data", Map.of("password", "eA==")));
@@ -77,11 +77,11 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void postgresRotatesAnExistingPasswordAndEnablesReloadInTheSameUpdate() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var name = "orders-user-alice";
-            var path = SECRETS + name;
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            String name = "orders-user-alice";
+            String path = SECRETS + name;
             api.get(ROLES + "/alice", PostgresqlUserAdapter.databaseRole("alice", "orders", name, "只读"));
-            var original = Map.of("metadata", Map.of("name", name, "resourceVersion", "71",
+            Map<String, Object> original = Map.of("metadata", Map.of("name", name, "resourceVersion", "71",
                             "labels", Map.of("team", "orders")),
                     "type", "kubernetes.io/basic-auth",
                     "data", Map.of("username", "YWxpY2U=", "password", "b2xk", "extra", "eA=="));
@@ -90,7 +90,7 @@ class MiddlewareUserOwnershipTest {
 
             assertThat(new PostgresqlUserAdapter().changePassword(api.client, INSTANCE, "alice", "changed123"))
                     .isEqualTo("changed123");
-            var updated = new KubernetesSerialization().unmarshal(api.written("PUT", path), Secret.class);
+            Secret updated = new KubernetesSerialization().unmarshal(api.written("PUT", path), Secret.class);
             assertThat(updated.getMetadata().getResourceVersion()).isEqualTo("71");
             assertThat(updated.getMetadata().getLabels()).containsEntry("cnpg.io/reload", "true")
                     .containsEntry("team", "orders");
@@ -103,17 +103,18 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void postgresRequiresTheExpectedClusterAndCredentialBeforeChangingAnAccount() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var pg = new PostgresqlUserAdapter();
-            var path = ROLES + "/alice";
-            var secret = SECRETS + "orders-user-alice";
-            var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            PostgresqlUserAdapter pg = new PostgresqlUserAdapter();
+            String path = ROLES + "/alice";
+            String secret = SECRETS + "orders-user-alice";
+            GenericKubernetesResource own =
+                    PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
             own.getMetadata().setResourceVersion("41");
             spec(own).put("databaseRoleReclaimPolicy", "retain");
             api.get(ROLES, Map.of("items", List.of(own,
                     PostgresqlUserAdapter.databaseRole("bob", "other", "other-user-bob", "只读"))));
             assertThat(pg.list(api.client, INSTANCE)).extracting("username").containsExactly("app", "alice");
-            for (var foreign : List.of(
+            for (GenericKubernetesResource foreign : List.of(
                     PostgresqlUserAdapter.databaseRole("alice", "other", "orders-user-alice", "只读"),
                     PostgresqlUserAdapter.databaseRole("alice", "orders", "other-user-alice", "只读"))) {
                 api.get(path, foreign);
@@ -154,11 +155,12 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void postgresKeepsCredentialsIfDeletionIsRejected() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var pg = new PostgresqlUserAdapter();
-            var path = ROLES + "/alice";
-            var secret = SECRETS + "orders-user-alice";
-            var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            PostgresqlUserAdapter pg = new PostgresqlUserAdapter();
+            String path = ROLES + "/alice";
+            String secret = SECRETS + "orders-user-alice";
+            GenericKubernetesResource own =
+                    PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
             spec(own).put("databaseRoleReclaimPolicy", "delete");
             own.getMetadata().setResourceVersion("14");
             api.get(path, own);
@@ -174,10 +176,11 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void postgresDoesNotRemoveCredentialsAfterRoleReplacement() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var path = ROLES + "/alice";
-            var secret = SECRETS + "orders-user-alice";
-            var own = PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            String path = ROLES + "/alice";
+            String secret = SECRETS + "orders-user-alice";
+            GenericKubernetesResource own =
+                    PostgresqlUserAdapter.databaseRole("alice", "orders", "orders-user-alice", "只读");
             own.getMetadata().setResourceVersion("14");
             own.getMetadata().setUid("original");
             spec(own).put("databaseRoleReclaimPolicy", "delete");

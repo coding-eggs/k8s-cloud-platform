@@ -5,10 +5,13 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.springframework.stereotype.Component;
 
@@ -106,12 +109,12 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
 
     private static GenericKubernetesResource requireRoleOwner(KubernetesClient client, MiddlewareUserRef ref,
                                                                String username) {
-        var live = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace())
+        GenericKubernetesResource live = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace())
                 .withName(username).get();
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "账号不存在：" + username);
         }
-        var spec = spec(live);
+        Map<String, Object> spec = spec(live);
         if (!inCluster(spec, ref) || !username.equals(spec.get("name"))
                 || !(spec.get("passwordSecret") instanceof Map<?, ?> secret)
                 || !userSecretName(ref.instanceName(), username).equals(secret.get("name"))) {
@@ -134,10 +137,12 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         if (appUsername(client, ref).equals(username)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "内置应用账号不允许删除：" + username);
         }
-        var live = requireRoleOwner(client, ref, username);
+        GenericKubernetesResource live = requireRoleOwner(client, ref, username);
         String secretName = userSecretName(ref.instanceName(), username);
         Secret secret = accountSecret(client, ref, username, secretName);
-        var roles = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace());
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> roles =
+                client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace());
         // CNPG 默认 retain。仅在明确删除账号时修改，保留普通 CR 清理时的默认行为。
         if (!"delete".equals(spec(live).get("databaseRoleReclaimPolicy"))) {
             if (live.getMetadata().getDeletionTimestamp() != null) {
@@ -160,9 +165,10 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
 
     // DELETE 可先返回 202，等待 CNPG 完成回收。用 get 确认，无需额外授予 watch。
     private static void awaitRoleDeletion(KubernetesClient client, MiddlewareUserRef ref, String username, String uid) {
-        var role = client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace()).withName(username);
+        Resource<GenericKubernetesResource> role =
+                client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace()).withName(username);
         for (int attempt = 0; attempt <= 20; attempt++) {
-            var remaining = role.get();
+            GenericKubernetesResource remaining = role.get();
             if (remaining == null) {
                 return;
             }
@@ -194,7 +200,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         if (current == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "找不到凭据 Secret：" + secretName);
         }
-        var updated = new SecretBuilder(current)
+        SecretBuilder updated = new SecretBuilder(current)
                 .addToData("password", Base64.getEncoder().encodeToString(newPassword.getBytes(StandardCharsets.UTF_8)));
         // 旧版创建的账号缺少重载标签。与口令一起更新，让 CNPG 立即收到同一版本的变更。
         // 内置应用账号的 Secret 由 CNPG 自己管理。

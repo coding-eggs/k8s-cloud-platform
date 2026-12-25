@@ -44,14 +44,14 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
     public void afterSingletonsInstantiated() {
         List<Endpoint> eps = new ArrayList<>(MvcEndpoints.live(requestMappingHandlerMapping));
         // WebSocket handlers do not appear in RequestMappingHandlerMapping.
-        for (var entry : PodTerminalRoute.values()) {
+        for (PodTerminalRoute entry : PodTerminalRoute.values()) {
             eps.add(new Endpoint("GET", entry.path()));
             if (!registry.requiredCodes(PlatformServices.API, "GET", entry.path())
                     .orElse(Set.of()).equals(Set.of(entry.permission()))) {
                 throw new IllegalStateException("终端权限配置错误，请核对权限迁移脚本 " + entry.path());
             }
         }
-        var gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API, eps, registry);
+        List<Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API, eps, registry);
         if (!gaps.isEmpty()) {
             String msg = "[RBAC] 以下 endpoint 既无权限行也不在豁免清单，启动失败: " + gaps;
             log.error(msg);
@@ -59,7 +59,7 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
         }
         // §5.3 反向核账：规则匹配不到任何真实端点 = 幽灵行。只 WARN（v1 有意保留三条
         // "计划端点"行：/tenant/update、/user/update、/role/update，其 warn 即"未交付"标记）。
-        var ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API, eps, registry);
+        List<PermissionRegistry.Rule> ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API, eps, registry);
         if (!ghosts.isEmpty()) {
             log.warn("[RBAC] 以下权限行匹配不到任何已注册 endpoint（幽灵行，不影响启动；"
                     + "计划端点可暂时保留，已删除/改名的须清理 seed）: {}", ghosts);

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.auth.*;
+import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
@@ -32,22 +33,23 @@ class TenantCreationTest {
     private TenantService service;
 
     @BeforeEach void setUp() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        var db = new JdbcTemplate(ds);
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        JdbcTemplate db = new JdbcTemplate(ds);
         db.execute("CREATE TABLE platform_tenant(id VARCHAR PRIMARY KEY, name VARCHAR, service_account VARCHAR UNIQUE, "
                 + "status TINYINT, created_at TIMESTAMP, updated_at TIMESTAMP, deleted_at TIMESTAMP)");
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
                 new ClassPathResource("mapper/auth/PlatformTenantMapper.xml"));
         tenants = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformTenantMapper.class);
-        var users = mock(PlatformUserMapper.class);
-        var roles = mock(PlatformUserRoleMapper.class);
-        var owner = new PlatformUser();
+        PlatformUserMapper users = mock(PlatformUserMapper.class);
+        PlatformUserRoleMapper roles = mock(PlatformUserRoleMapper.class);
+        PlatformUser owner = new PlatformUser();
         owner.setStatus((byte) 1);
         when(users.selectByPrimaryKey("platform-user")).thenReturn(owner);
         when(roles.selectRoleCodesByUser("platform-user")).thenReturn(List.of("admin"));
-        var members = new TenantMemberService(mock(PlatformUserTenantMapper.class), mock(PlatformUserTenantRoleMapper.class),
+        TenantMemberService members = new TenantMemberService(mock(PlatformUserTenantMapper.class), mock(PlatformUserTenantRoleMapper.class),
                 mock(PlatformRoleMapper.class), users, roles, kube, invalidation);
         service = new TenantService(tenants, spaces, mock(K8sProvisioningService.class),
                 kube, members, harbor, mock(RegistryPullSecretService.class),
@@ -55,7 +57,7 @@ class TenantCreationTest {
     }
 
     @Test void rejectedOwnerRollsBackTenantAndAllowsRetryWithSameServiceAccount() {
-        var req = new TenantCreateRequest();
+        TenantCreateRequest req = new TenantCreateRequest();
         req.setName("test");
         req.setServiceAccount("test");
         req.setStatus(0);
@@ -66,21 +68,21 @@ class TenantCreationTest {
         assertThatThrownBy(() -> service.create(req)).isInstanceOf(CloudPlatformException.class).hasMessageContaining("负责人不存在");
         assertThat(tenants.selectByServiceAccount("test")).isNull();
         req.setOwnerUserId(null);
-        var tenant = service.create(req);
+        PlatformTenant tenant = service.create(req);
         assertThat(tenant.getId()).isEqualTo(tenants.selectByServiceAccount("test").getId());
     }
 
     @Test void deletionRequiresCompletedNamespaceRecoveryBeforeTenantCleanup() {
-        var req = new TenantCreateRequest();
+        TenantCreateRequest req = new TenantCreateRequest();
         req.setName("test");
         req.setServiceAccount("test");
         req.setStatus(0);
-        var tenant = service.create(req);
-        var row = new PlatformTenantNamespace();
+        PlatformTenant tenant = service.create(req);
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setClusterId("cluster");
         row.setNamespace("demo");
         when(spaces.listByTenant(tenant.getId())).thenReturn(List.of(row));
-        var key = new TenantKeyRequest();
+        TenantKeyRequest key = new TenantKeyRequest();
         key.setId(tenant.getId());
         for (String lifecycle : List.of("ACTIVE", "DELETING")) {
             row.setLifecycle(lifecycle);

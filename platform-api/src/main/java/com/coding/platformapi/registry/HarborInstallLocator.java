@@ -3,6 +3,7 @@ package com.coding.platformapi.registry;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.services.K8sProvisioningService;
 import com.coding.platformapi.services.ClusterComponentService;
 import com.coding.platformapi.services.ComponentFeatureGuard;
@@ -92,7 +93,7 @@ public class HarborInstallLocator {
 
     public Gate gate(String clusterId) {
         try {
-            var flag = components.localRegistryFlag(clusterId);
+            ComponentFlagDTO flag = components.localRegistryFlag(clusterId);
             return new Gate(ComponentFeatureGuard.unavailableReason(flag), flag == null ? null : flag.warning());
         } catch (RuntimeException e) {
             log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);
@@ -107,7 +108,7 @@ public class HarborInstallLocator {
     /** 受管凭据即使失去安装记录也不能作为外部连接继续使用。 */
     public Gate endpointGate(String endpoint, boolean managed) {
         String host = canonicalHost(endpoint);
-        for (var installation : all()) {
+        for (InstalledHarbor installation : all()) {
             if (host.equalsIgnoreCase(canonicalHost(installation.access().host()))) {
                 return gate(installation.clusterId());
             }

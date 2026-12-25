@@ -33,16 +33,16 @@ class UsersSecretTest {
 
     @Test
     void mergeKeepsOtherUsersAndOverwritesTheSameName() {
-        var current = Map.of("alice", b64("old"), "bob", b64("pw-bob"));
+        Map<String, String> current = Map.of("alice", b64("old"), "bob", b64("pw-bob"));
 
-        var merged = UsersSecret.merge(current, "alice", "new");
+        Map<String, String> merged = UsersSecret.merge(current, "alice", "new");
 
         assertThat(merged).containsEntry("alice", b64("new")).containsEntry("bob", b64("pw-bob"));
     }
 
     @Test
     void removeDropsOnlyThatKey() {
-        var current = Map.of("alice", b64("a"), "bob", b64("b"));
+        Map<String, String> current = Map.of("alice", b64("a"), "bob", b64("b"));
 
         assertThat(UsersSecret.without(current, "alice")).containsOnlyKeys("bob");
     }
@@ -61,7 +61,7 @@ class UsersSecretTest {
 
     @Test
     void mergeWritesPasswordAndRoleTogetherAndRemoveDropsBoth() {
-        var merged = UsersSecret.merge(Map.of(), "alice", "pw-123456", "读写");
+        Map<String, String> merged = UsersSecret.merge(Map.of(), "alice", "pw-123456", "读写");
         assertThat(merged).containsKeys("alice", "role.alice");
 
         assertThat(UsersSecret.without(merged, "alice")).isEmpty();

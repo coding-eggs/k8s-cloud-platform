@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.components.jwt.AuthorizationView;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,18 +22,18 @@ import static org.mockito.Mockito.*;
 
 class AppExecutionAuthorizationTest {
     @Test void rechecksPermissionAndOriginalAllocationAtEveryStage() {
-        var jwt = mock(JwtDecoder.class);
-        var auth = new AuthContext(JsonMapper.builder().build(), "data");
-        var permissions = mock(PermissionClosureService.class);
-        var allocations = mock(PlatformTenantNamespaceMapper.class);
-        var checks = new AppExecutionAuthorization(jwt, auth, permissions, allocations);
-        var app = new PlatformApplication();
+        JwtDecoder jwt = mock(JwtDecoder.class);
+        AuthContext auth = new AuthContext(JsonMapper.builder().build(), "data");
+        PermissionClosureService permissions = mock(PermissionClosureService.class);
+        PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
+        AppExecutionAuthorization checks = new AppExecutionAuthorization(jwt, auth, permissions, allocations);
+        PlatformApplication app = new PlatformApplication();
         app.setTenantId("t");
         app.setClusterId("c");
         app.setNamespace("ns");
         app.setAllocationId("original");
         app.setNamespaceUid("uid");
-        var allocation = new PlatformTenantNamespace();
+        PlatformTenantNamespace allocation = new PlatformTenantNamespace();
         allocation.setId("original");
         allocation.setNamespaceUid("uid");
         when(allocations.selectByTenantClusterNs("t", "c", "ns")).thenReturn(allocation);
@@ -40,9 +41,9 @@ class AppExecutionAuthorizationTest {
                 .claim("data", Map.of("username", "u", "tenantInfo", Map.of("tenantId", "t")))
                 .expiresAt(Instant.now().plusSeconds(60)).build());
         when(permissions.view("u","t")).thenReturn(new AuthorizationView(List.of(), List.of("tenant:application:write"), true));
-        var previous = SecurityContextHolder.getContext();
+        SecurityContext previous = SecurityContextHolder.getContext();
         assertThatThrownBy(() -> {
-            try (var ignored = checks.open("Bearer token", app)) {
+            try (AppExecutionAuthorization.Scope ignored = checks.open("Bearer token", app)) {
                 assertThat(auth.hatTenantId()).isEqualTo("t");
                 assertThat(auth.isPlatformSide()).isFalse();
                 throw new IllegalStateException("stage failed");

@@ -76,11 +76,11 @@ public final class ExpansionUsage {
 
     static History aggregate(long start, long end, int step, List<PromResult<Labels>> rows) {
         NavigableMap<Long, Frame> frames = new TreeMap<>();
-        for (var row : rows) {
+        for (PromResult<Labels> row : rows) {
             if (row.getMetric() == null || row.getMetric().metric() == null || row.getValues() == null) {
                 continue;
             }
-            for (var point : row.getValues()) {
+            for (List<String> point : row.getValues()) {
                 if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) {
                     continue;
                 }
@@ -104,10 +104,10 @@ public final class ExpansionUsage {
         int missingUsage = 0;
         Long first = null;
         Long last = null;
-        for (var sample : frames.entrySet()) {
+        for (Map.Entry<Long, Frame> sample : frames.entrySet()) {
             Frame frame = sample.getValue();
-            var used = frame.series.getOrDefault(resource, Map.of());
-            var requested = frame.series.getOrDefault(resource + "Request", Map.of());
+            Map<String, Double> used = frame.series.getOrDefault(resource, Map.of());
+            Map<String, Double> requested = frame.series.getOrDefault(resource + "Request", Map.of());
             // 只要有声明请求量的 Pod 缺少用量，就跳过该时刻的空间合计，避免低估实际用量。
             if (!used.isEmpty() && used.keySet().containsAll(requested.keySet())) {
                 totals.accept(used.values().stream().mapToDouble(Double::doubleValue).sum());
@@ -137,7 +137,7 @@ public final class ExpansionUsage {
             gaps.forEach((name, gap) -> differences.computeIfAbsent(name, k -> new DoubleSummaryStatistics()).accept(gap));
         }
         // 先按工作负载计算请求量减用量的平均值，再按绝对值取前五名。返回值保留正负号。
-        var largest = differences.entrySet().stream()
+        List<Gap> largest = differences.entrySet().stream()
                 .map(e -> new Gap(e.getKey(), e.getValue().getAverage(), e.getValue().getCount()))
                 .sorted(Comparator.<Gap>comparingDouble(g -> Math.abs(g.gap())).reversed().thenComparing(Gap::workload))
                 .limit(5).toList();

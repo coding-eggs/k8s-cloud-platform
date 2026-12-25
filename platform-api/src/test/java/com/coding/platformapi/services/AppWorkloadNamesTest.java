@@ -17,9 +17,9 @@ class AppWorkloadNamesTest {
 
     @Test
     void checksExactNamesInDesiredLiveAndRegisteredWorkloads() {
-        var names = Set.of("shop-prod-api");
+        Set<String> names = Set.of("shop-prod-api");
         String live = "{\"services\":{\"prod-api\":{}}}";
-        for (var claim : List.of(new WorkloadClaim("shop", "prod-api", null, null),
+        for (WorkloadClaim claim : List.of(new WorkloadClaim("shop", "prod-api", null, null),
                 new WorkloadClaim("shop", null, live, null),
                 new WorkloadClaim(null, null, null, "shop-prod-api"))) {
             when(services.listWorkloadClaims("c", "ns", "target", "shop-prod", names)).thenReturn(List.of(claim));

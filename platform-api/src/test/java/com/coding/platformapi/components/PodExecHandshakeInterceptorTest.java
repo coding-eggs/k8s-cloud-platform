@@ -29,22 +29,23 @@ class PodExecHandshakeInterceptorTest {
             permissions, allocations, clusters);
 
     private Target target(PodTerminalRoute route, String tenant) {
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setEnabled(1);
         when(clusters.selectConnectionState("cluster")).thenReturn(cluster);
         return new Target(route, "user", tenant, "cluster", "ns", "pod", "app", "exec", Instant.now().plusSeconds(60), "allocation", "ns-uid");
     }
 
     @Test void tenantNeedsExecAndCurrentAllocationEvenAfterConnecting() {
-        var t = target(PodTerminalRoute.TENANT, "t");
+        Target t = target(PodTerminalRoute.TENANT, "t");
         when(permissions.view("user", "t")).thenReturn(new AuthorizationView(List.of(), List.of("tenant:pod:read")));
         assertThat(auth.allowed(t)).isFalse();
         when(permissions.view("user", "t")).thenReturn(new AuthorizationView(List.of(), List.of(t.route().permission())));
-        var ns = new PlatformTenantNamespace();
+        PlatformTenantNamespace ns = new PlatformTenantNamespace();
         ns.setId("allocation");
         ns.setNamespaceUid("ns-uid");
         when(allocations.selectByTenantClusterNs("t", "cluster", "ns")).thenReturn(ns);
-        var round = new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
+        HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView> round =
+                new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
         assertThat(auth.allowed(t, round)).isTrue();
         ns.setNamespaceUid("recreated");
         assertThat(auth.allowed(t, round)).isFalse();
@@ -55,7 +56,7 @@ class PodExecHandshakeInterceptorTest {
     }
 
     @Test void clusterNeedsBothLiveAdministratorRoleAndExec() {
-        var t = target(PodTerminalRoute.CLUSTER, null);
+        Target t = target(PodTerminalRoute.CLUSTER, null);
         assertThat(auth.allowed(t)).isFalse();
         when(permissions.view("user", null)).thenReturn(
                 new AuthorizationView(List.of("admin"), List.of(t.route().permission())),

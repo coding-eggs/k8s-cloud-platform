@@ -4,6 +4,7 @@ import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -36,7 +37,7 @@ public final class ExecutionIdentity {
             throw new InvalidBearerTokenException("缺少用户身份");
         }
 
-        var authorities = new HashSet<GrantedAuthority>();
+        HashSet<GrantedAuthority> authorities = new HashSet<GrantedAuthority>();
         if (data.get("tenantInfo") != null) {
             if (!(data.get("tenantInfo") instanceof Map<?, ?> tenant)
                     || !(tenant.get("tenantId") instanceof String id) || id.isBlank()) {
@@ -63,8 +64,8 @@ public final class ExecutionIdentity {
             return null;
         }
         try {
-            var current = currentAccess.convert(jwt);
-            var required = new SimpleGrantedAuthority(PermissionAuthorityNames.perm(permission));
+            AbstractAuthenticationToken current = currentAccess.convert(jwt);
+            SimpleGrantedAuthority required = new SimpleGrantedAuthority(PermissionAuthorityNames.perm(permission));
             return current.getAuthorities().contains(required) ? current : null;
         } catch (InvalidBearerTokenException denied) {
             return null;

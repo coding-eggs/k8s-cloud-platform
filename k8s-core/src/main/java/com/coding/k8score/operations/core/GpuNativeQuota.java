@@ -2,6 +2,8 @@ package com.coding.k8score.operations.core;
 
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import java.util.*;
 
 /** A dedicated, namespace-owned quota. */
@@ -13,7 +15,7 @@ public final class GpuNativeQuota {
     private GpuNativeQuota() {}
 
     static void checkNamespace(KubernetesClient client, String ns, String uid) {
-        var namespace = client.namespaces().withName(ns).get();
+        Namespace namespace = client.namespaces().withName(ns).get();
         if (uid == null || namespace == null || !uid.equals(namespace.getMetadata().getUid())
                 || namespace.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("GPU 配额的命名空间身份不匹配或已进入删除流程");
@@ -33,16 +35,16 @@ public final class GpuNativeQuota {
     }
 
     public static boolean isDedicated(ResourceQuota rq) {
-        var meta = rq.getMetadata();
+        ObjectMeta meta = rq.getMetadata();
         if (meta == null || !NAME.equals(meta.getName()) || rq.getSpec() == null) {
             return false;
         }
-        var uid = meta.getAnnotations().get(OWNER);
-        var managed = meta.getAnnotations().get(MANAGED_KEYS);
+        String uid = meta.getAnnotations().get(OWNER);
+        String managed = meta.getAnnotations().get(MANAGED_KEYS);
         if (uid == null || managed == null || managed.isBlank()) {
             return false;
         }
-        var keys = new HashSet<>(Arrays.asList(managed.split(",")));
+        HashSet<String> keys = new HashSet<>(Arrays.asList(managed.split(",")));
         return keys.equals(rq.getSpec().getHard().keySet())
                 && keys.stream().allMatch(k -> k.startsWith("requests." + DraInventory.PREFIX))
                 && meta.getOwnerReferences().stream().anyMatch(o -> "v1".equals(o.getApiVersion())
@@ -60,12 +62,13 @@ public final class GpuNativeQuota {
 
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard, ResourceQuota live) {
         checkNamespace(client,ns,uid);
-        var next = desired(live,ns,uid,hard);
+        ResourceQuota next = desired(live,ns,uid,hard);
         if (!next.equals(live)) {
             long before = live == null ? 0L : Long.parseLong(live.getMetadata().getAnnotations().getOrDefault(REVISION,"0"));
             next.getMetadata().getAnnotations().put(REVISION,Long.toString(Math.incrementExact(before)));
         }
-        var api = client.resourceQuotas().inNamespace(ns);
+        NonNamespaceOperation<ResourceQuota, ResourceQuotaList, Resource<ResourceQuota>> api =
+                client.resourceQuotas().inNamespace(ns);
         if (live == null) {
             return api.resource(next).create();
         }
@@ -88,8 +91,8 @@ public final class GpuNativeQuota {
             }
             next = new ResourceQuotaBuilder(live).build();
         }
-        var values = new TreeMap<>(next.getSpec().getHard());
-        var managed = new TreeSet<String>();
+        TreeMap<String, Quantity> values = new TreeMap<>(next.getSpec().getHard());
+        TreeSet<String> managed = new TreeSet<String>();
         String previous = next.getMetadata().getAnnotations().get(MANAGED_KEYS);
         if (previous != null && !previous.isBlank()) {
             managed.addAll(Arrays.asList(previous.split(",")));
@@ -116,10 +119,10 @@ public final class GpuNativeQuota {
         if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) {
             return false;
         }
-        var expected = desired(live,ns,uid,hard);
+        ResourceQuota expected = desired(live,ns,uid,hard);
         String keys = expected.getMetadata().getAnnotations().get(MANAGED_KEYS);
         for (String key : keys.split(",")) {
-            var value = expected.getSpec().getHard().get(key);
+            Quantity value = expected.getSpec().getHard().get(key);
             if (!same(value,live.getSpec().getHard().get(key)) || !same(value,live.getStatus().getHard().get(key))
                     || live.getStatus().getUsed().get(key) == null) {
                 return false;
@@ -136,7 +139,7 @@ public final class GpuNativeQuota {
         if (live == null || live.getStatus() == null) {
             return null;
         }
-        var amount = live.getStatus().getUsed().get("requests." + resourceKey);
+        Quantity amount = live.getStatus().getUsed().get("requests." + resourceKey);
         return amount == null ? null : amount.getNumericalAmount().longValueExact();
     }
 }

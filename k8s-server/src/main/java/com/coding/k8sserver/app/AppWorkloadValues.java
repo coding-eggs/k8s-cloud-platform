@@ -72,7 +72,7 @@ public final class AppWorkloadValues {
         // 只覆盖「会进容器的配置」，不含 revision：revision 每次发布都变，会让没改配置的发布也滚动。
         // 配置文件以 subPath 挂载，ConfigMap 改了容器里也不会更新，必须靠这个哈希滚动 Pod
         workload.put("configHash", configHash(env, secretEnv, inlineEnv, files));
-        var gpu = AppGpuRequest.from(params);
+        AppGpuRequest gpu = AppGpuRequest.from(params);
         workload.put("resources", resources(params, gpu, approved));
         if (gpu != null && gpu.releaseFirst() && (worker || !bool(params.get("persistenceEnabled")))) {
             workload.put("gpuReleaseFirst", true);
@@ -138,7 +138,7 @@ public final class AppWorkloadValues {
         if (!("http".equals(kind) || "tcp".equals(kind)) || parentName.isBlank() || sectionName.isBlank()) {
             return Map.of("enabled", false);
         }
-        var route = new LinkedHashMap<String, Object>(Map.of("enabled", true, "kind", kind, "parentName", parentName,
+        LinkedHashMap<String, Object> route = new LinkedHashMap<String, Object>(Map.of("enabled", true, "kind", kind, "parentName", parentName,
                 "sectionName", sectionName, "port", num(params.get("port"), 8080),
                 "canary", canary(r.get("canary"), "tcp".equals(kind))));
         // 域名由 Istio 组件管理的 HTTPS 监听限制，切换域名时无需重新发布应用。
@@ -389,7 +389,7 @@ public final class AppWorkloadValues {
         r.put("requests", Map.of(
                 "cpu", strOrDefault(params.get("cpuRequest"), "100m"),
                 "memory", strOrDefault(params.get("memoryRequest"), "128Mi")));
-        var limits = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> limits = new LinkedHashMap<String, String>();
         limits.put("cpu", strOrDefault(params.get("cpuLimit"), "1"));
         limits.put("memory", strOrDefault(params.get("memoryLimit"), "1Gi"));
         if (gpu != null) {

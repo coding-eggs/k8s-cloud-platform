@@ -11,6 +11,8 @@ import com.coding.k8score.operations.ClusterOperations;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.fabric8.kubernetes.api.model.APIResourceList;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -72,9 +74,9 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
 
     private List<String> servedResources(String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
-        var client = clientFactory.getAdminClient(clusterId);
+        KubernetesClient client = clientFactory.getAdminClient(clusterId);
         try {
-            var api = client.getApiResources("snapshot.storage.k8s.io/v1");
+            APIResourceList api = client.getApiResources("snapshot.storage.k8s.io/v1");
             // Fabric8 7.9 的 restCall 会把 discovery 端点的 404 转成 null。
             if (api == null) {
                 return List.of();
@@ -94,7 +96,7 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
     @Operation(summary = "快照类窄投影",
             description = "返回 servedResources、crdInstalled 和快照类的 name / driver / deletionPolicy / isDefault。")
     public ResponseData<VolumeSnapshotClassOptionsDTO> options(@RequestBody VolumeSnapshotClassDTO body) {
-        var resources = servedResources(body.getClusterId());
+        List<String> resources = servedResources(body.getClusterId());
         VolumeSnapshotClassOptionsDTO out = new VolumeSnapshotClassOptionsDTO();
         out.setServedResources(resources);
         if (!resources.contains(SNAPSHOT_CLASS)) {

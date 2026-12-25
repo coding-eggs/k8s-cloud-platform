@@ -267,7 +267,8 @@ public class PipelineRunService {
         PlatformPipelineRun row = requireRun(runName);
         String blockedReason = retryBlockedReason(row);
         if (blockedReason == null) {
-            var workspace = k8s.retryWorkspace(row.getClusterId(), tenantId, row.getNamespace(), row.getWorkspacePvc());
+            PipelineRetryWorkspaceDTO workspace =
+                    k8s.retryWorkspace(row.getClusterId(), tenantId, row.getNamespace(), row.getWorkspacePvc());
             if (workspace == null) {
                 blockedReason = "工作区已释放，请重新运行整条流水线";
             }
@@ -439,7 +440,7 @@ public class PipelineRunService {
             String clusterId, String namespace, String tenantId) {
         access.assertAccessible(clusterId, namespace);
         // 先读卷再核对运行。新任务先落库再建卷，重试链上的运行还会共享同一个卷。
-        var workspaces = k8s.listRetryWorkspaces(clusterId, tenantId, namespace);
+        List<PipelineRetryWorkspaceDTO> workspaces = k8s.listRetryWorkspaces(clusterId, tenantId, namespace);
         Set<String> inUse = new LinkedHashSet<>(runMapper.selectRunningWorkspacePvcs(clusterId, namespace));
         List<PipelineRetryWorkspaceDTO> free = workspaces.stream()
                 .filter(item -> !item.deleting() && !inUse.contains(item.name()))
@@ -451,7 +452,7 @@ public class PipelineRunService {
 
     /** 清掉全部待重试工作区。⚠️ 清掉之后那些运行就**不能**再从断点继续了。 */
     public void clearRetryWorkspaces(String clusterId, String namespace, String tenantId) {
-        for (var item : retryWorkspaces(clusterId, namespace, tenantId).items()) {
+        for (PipelineRetryWorkspaceDTO item : retryWorkspaces(clusterId, namespace, tenantId).items()) {
             k8s.deleteRetryWorkspace(clusterId, tenantId, namespace, item.name());
         }
     }

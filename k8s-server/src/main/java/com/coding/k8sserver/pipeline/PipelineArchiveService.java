@@ -12,6 +12,7 @@ import com.coding.data.models.system.PlatformPipelineRunLog;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -144,7 +145,7 @@ public class PipelineArchiveService {
     /** 只补写本次成功检出的 Git 节点。重试没跑到的节点沿用父运行的源码记录。 */
     private static void mergeCommits(PlatformPipelineRun row, List<PipelineRunSnapshotDTO.StepLog> steps) {
         Map<String, PipelineGitCommit> commits = new HashMap<>();
-        for (var step : steps) {
+        for (PipelineRunSnapshotDTO.StepLog step : steps) {
             if ("SUCCEEDED".equals(step.status()) && step.gitCommit() != null) {
                 commits.put(step.nodeName(), step.gitCommit());
             }
@@ -153,27 +154,27 @@ public class PipelineArchiveService {
             return;
         }
         try {
-            var tree = row.getSourceJson() == null ? JSON.createArrayNode() : JSON.readTree(row.getSourceJson());
+            JsonNode tree = row.getSourceJson() == null ? JSON.createArrayNode() : JSON.readTree(row.getSourceJson());
             if (!(tree instanceof ArrayNode sources)) {
                 return;
             }
             Map<String, ObjectNode> byId = new HashMap<>();
-            for (var source : sources) {
+            for (JsonNode source : sources) {
                 if (source instanceof ObjectNode object) {
                     byId.put(object.path("nodeId").asString(""), object);
                 }
             }
             boolean changed = false;
-            for (var node : JSON.readTree(row.getCanvasJson()).path("nodes")) {
+            for (JsonNode node : JSON.readTree(row.getCanvasJson()).path("nodes")) {
                 String id = node.path("id").asString("");
                 if (id.isBlank() || !"git".equals(node.path("type").asString(""))) {
                     continue;
                 }
-                var commit = commits.get(id);
+                PipelineGitCommit commit = commits.get(id);
                 if (commit == null) {
                     continue;
                 }
-                var config = node.path("config");
+                JsonNode config = node.path("config");
                 String repo = config.path("repo").asString("");
                 if (repo.isBlank()) {
                     continue;

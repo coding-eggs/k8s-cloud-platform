@@ -1,5 +1,7 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.gpu.GpuValidationGroups;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import com.coding.k8score.operations.core.CoreV1NodeOperations;
@@ -18,16 +20,16 @@ public class GpuValidationInventory {
             .maximumSize(128).expireAfterWrite(Duration.ofMinutes(2)).build();
 
     List<GpuValidationGroups.Group> recent(String clusterId, KubernetesClient client) {
-        var snapshot = recent.getIfPresent(new Scope(clusterId,client));
+        List<GpuValidationGroups.Group> snapshot = recent.getIfPresent(new Scope(clusterId,client));
         return snapshot == null ? List.of() : snapshot;
     }
 
     public List<GpuValidationGroups.Group> current(String clusterId, KubernetesClient client) {
-        var operations = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
-        var nodes = operations.list(null, null);
+        CoreV1NodeOperations operations = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
+        List<NodeDTO> nodes = operations.list(null, null);
         List<GpuValidationGroups.Group> groups = List.of();
         if (nodes.stream().anyMatch(n -> n.getGpu() != null && !n.getGpu().getResources().isEmpty())) {
-            var observation = GpuRuntimeInventory.observe(client, clusterId, nodes);
+            GpuOperatorPreflightDTO observation = GpuRuntimeInventory.observe(client, clusterId, nodes);
             groups = GpuValidationGroups.build(clusterId, nodes, observation);
         }
         recent.put(new Scope(clusterId,client), groups);

@@ -23,31 +23,35 @@ class PermissionRegistryRuntimeMatchTest {
 
     @Test
     void matches_exact_path_and_method() {
-        var rule = new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
+        PermissionRegistry.Rule rule =
+                new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
         assertThat(reg.runtimeMatches(rule, "platform-api", "GET", "/workloads/list")).isTrue();
     }
 
     @Test
     void method_is_case_insensitive() {
-        var rule = new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
+        PermissionRegistry.Rule rule =
+                new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
         assertThat(reg.runtimeMatches(rule, "platform-api", "get", "/workloads/list")).isTrue();
     }
 
     @Test
     void different_method_does_not_match() {
-        var rule = new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
+        PermissionRegistry.Rule rule =
+                new PermissionRegistry.Rule("platform-api", "GET", "/workloads/{name}", "tenant:workload:get");
         assertThat(reg.runtimeMatches(rule, "platform-api", "POST", "/workloads/list")).isFalse();
     }
 
     @Test
     void ant_wildcard_matches_deeper_paths() {
-        var rule = new PermissionRegistry.Rule("platform-api", "POST", "/role/**", "platform:role:manage");
+        PermissionRegistry.Rule rule =
+                new PermissionRegistry.Rule("platform-api", "POST", "/role/**", "platform:role:manage");
         assertThat(reg.runtimeMatches(rule, "platform-api", "POST", "/role/permission/save")).isTrue();
     }
 
     @Test
     void star_method_is_not_a_runtime_wildcard() {
-        var rule = new PermissionRegistry.Rule("platform-api", "*", "/anything/**", "platform:any");
+        PermissionRegistry.Rule rule = new PermissionRegistry.Rule("platform-api", "*", "/anything/**", "platform:any");
         // 与 requiredCodes 一致：运行时 requiredCodes 用 equalsIgnoreCase，* 不会命中 GET
         assertThat(reg.runtimeMatches(rule, "platform-api", "GET", "/anything/x")).isFalse();
         assertThat(reg.requiredCodes("platform-api", "GET", "/anything/x")).isEmpty();

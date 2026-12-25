@@ -33,14 +33,14 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         if (retained.isEmpty()) {
             return services;
         }
-        var publishing = new LinkedHashMap<>(services);
+        LinkedHashMap<String, Map<String, Object>> publishing = new LinkedHashMap<>(services);
         publishing.keySet().removeAll(retained);
         return publishing;
     }
 
     public Set<String> retainedNodes() {
         // 保留服务对应的灰度节点也要加入集合，节点名由原服务键派生。
-        var nodes = new LinkedHashSet<>(retained);
+        LinkedHashSet<String> nodes = new LinkedHashSet<>(retained);
         for (String key : retained) {
             if (AppCanary.of(services.get(key)) != null) {
                 nodes.add(AppCanary.nodeKey(key));
@@ -101,9 +101,9 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         if (a != null && a.isObject()) {
             app = JSON.convertValue(a, Map.class);
         }
-        var retained = new LinkedHashSet<String>();
+        LinkedHashSet<String> retained = new LinkedHashSet<String>();
         if (root.path("retained").isArray()) {
-            for (var key : root.path("retained")) {
+            for (JsonNode key : root.path("retained")) {
                 if (services.containsKey(key.asString())) {
                     retained.add(key.asString());
                 }

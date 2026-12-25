@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,8 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 读取新安装实际使用的内置模板，避免测试单独维护一份授权数据。 */
 public record TenantRbacRules(List<PolicyRuleDTO> rules) {
     public static TenantRbacRules installed() throws IOException {
-        var sql = Files.readString(Path.of("../platform-data/src/main/resources/db/install.sql"));
-        var row = Pattern.compile("\\('builtin_tenant_ns_admin',\\s*'[^']*',\\s*'[^']*',\\s*'([^']+)'").matcher(sql);
+        String sql = Files.readString(Path.of("../platform-data/src/main/resources/db/install.sql"));
+        Matcher row =
+                Pattern.compile("\\('builtin_tenant_ns_admin',\\s*'[^']*',\\s*'[^']*',\\s*'([^']+)'").matcher(sql);
         assertThat(row.find()).as("内置租户模板").isTrue();
         return new TenantRbacRules(JsonMapper.builder().build().readValue(row.group(1), RulesPayload.class).rules());
     }
@@ -33,7 +35,7 @@ public record TenantRbacRules(List<PolicyRuleDTO> rules) {
     }
 
     public void require(String group, String resource, String... verbs) {
-        for (var verb : verbs) {
+        for (String verb : verbs) {
             assertThat(allows(group, resource, verb)).as("%s %s/%s", verb, group, resource).isTrue();
         }
     }

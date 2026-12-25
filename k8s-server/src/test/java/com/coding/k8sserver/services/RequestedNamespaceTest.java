@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
@@ -14,9 +15,11 @@ import io.fabric8.kubernetes.api.model.batch.v1.JobList;
 import io.fabric8.kubernetes.api.model.networking.v1.IngressList;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingList;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.AppsAPIGroupDSL;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.*;
@@ -37,7 +40,8 @@ class RequestedNamespaceTest {
     }
 
     @Test void existingUnownedNamespaceCannotBeClaimed() {
-        var existing = new NamespaceBuilder().withNewMetadata().withName("demo").withUid("old").endMetadata().build();
+        Namespace existing =
+                new NamespaceBuilder().withNewMetadata().withName("demo").withUid("old").endMetadata().build();
         when(named.get()).thenReturn(existing);
         assertThatThrownBy(() -> service.ensureRequestedNamespace("c","demo","request-a",null)).hasMessageContaining("不能");
         verify(client.namespaces(),never()).resource(any(Namespace.class));
@@ -57,15 +61,15 @@ class RequestedNamespaceTest {
         when(client.namespaces().resource(any(Namespace.class))).thenReturn(named);
         when(named.create()).thenReturn(owned("one"));
         assertThat(service.ensureRequestedNamespace("c","demo","request-a",null)).isEqualTo("one");
-        var actual = ArgumentCaptor.forClass(Namespace.class);
+        ArgumentCaptor<Namespace> actual = ArgumentCaptor.forClass(Namespace.class);
         verify(client.namespaces()).resource(actual.capture());
         assertThat(actual.getValue().getMetadata().getAnnotations()).containsEntry("platform.coding/namespace-request","request-a");
     }
 
     @Test void stoppedSpacePreviewShowsControllersWithoutPods() {
         when(named.get()).thenReturn(owned("uid"));
-        var apps = client.apps();
-        var batch = client.batch().v1();
+        AppsAPIGroupDSL apps = client.apps();
+        V1BatchAPIGroupDSL batch = client.batch().v1();
         stubList(client.persistentVolumeClaims(), new PersistentVolumeClaimList());
         stubList(client.pods(), new PodList());
         stubList(apps.deployments(), new DeploymentListBuilder()
@@ -77,7 +81,7 @@ class RequestedNamespaceTest {
         stubList(client.services(), new ServiceList());
         stubList(client.rbac().roleBindings(), new RoleBindingList());
         stubList(client.network().v1().ingresses(), new IngressList());
-        var impact = service.recoveryPreview("c", "demo");
+        NamespaceRecoveryPreview impact = service.recoveryPreview("c", "demo");
         assertThat(impact.pods()).isZero();
         assertThat(impact.workloads()).containsExactly("Deployment/web");
         when(named.get()).thenReturn(owned("original"), owned("replacement"));
@@ -86,7 +90,7 @@ class RequestedNamespaceTest {
 
     @SuppressWarnings({"rawtypes","unchecked"})
     private void stubList(MixedOperation op, Object list) {
-        var scoped = mock(NonNamespaceOperation.class);
+        NonNamespaceOperation scoped = mock(NonNamespaceOperation.class);
         doReturn(scoped).when(op).inNamespace("demo");
         doReturn(list).when(scoped).list();
     }

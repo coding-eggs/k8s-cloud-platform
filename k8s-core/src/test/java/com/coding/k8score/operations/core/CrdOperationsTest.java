@@ -6,9 +6,11 @@ import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.ListMetaBuilder;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinitionList;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinitionListBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import io.fabric8.kubernetes.client.utils.Serialization;
@@ -54,12 +56,14 @@ class CrdOperationsTest {
 
     @Test
     void followsDefinitionPagesWithoutListingInstances() {
-        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var api = client.apiextensions().v1().customResourceDefinitions();
-        var first = definition();
-        var second = definition();
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        NonNamespaceOperation<CustomResourceDefinition,
+                CustomResourceDefinitionList, Resource<CustomResourceDefinition>> api =
+                client.apiextensions().v1().customResourceDefinitions();
+        CustomResourceDefinition first = definition();
+        CustomResourceDefinition second = definition();
         second.getMetadata().setName("extras.example.org");
-        var firstPage = new CustomResourceDefinitionListBuilder().withItems(first).build();
+        CustomResourceDefinitionList firstPage = new CustomResourceDefinitionListBuilder().withItems(first).build();
         firstPage.setMetadata(new ListMetaBuilder().withContinue("next").build());
         when(api.list(50, null)).thenReturn(firstPage);
         when(api.list(50, "next")).thenReturn(new CustomResourceDefinitionListBuilder()
@@ -71,8 +75,8 @@ class CrdOperationsTest {
 
     @Test
     void identifiesReleaseAndOnlyExposesUrlOrigin() {
-        var crd = definition();
-        var row = CrdOperations.describe(crd, new WebhookBackends(mock(KubernetesClient.class), Map.of()));
+        CustomResourceDefinition crd = definition();
+        CrdDTO row = CrdOperations.describe(crd, new WebhookBackends(mock(KubernetesClient.class), Map.of()));
         assertThat(row.conversionTarget()).isEqualTo("https://example.org:8443");
         assertThat(row.conversionStatus()).isEqualTo("URL");
         assertThat(row.releaseName()).isEqualTo("widget");
@@ -88,7 +92,7 @@ class CrdOperationsTest {
 
     @Test
     void rejectsInvalidPathsAndScopeAndUsesOnlyServedVersions() {
-        var crd = definition();
+        CustomResourceDefinition crd = definition();
         for (String bad : List.of("", "..", "abc/../secrets", "foo%2fbar", "?watch=true", "a..b")) {
             assertThatThrownBy(() -> CrdOperations.checked(bad)).isInstanceOf(CloudPlatformException.class);
         }
@@ -105,7 +109,7 @@ class CrdOperationsTest {
 
     @Test
     void redactsNestedContentWithoutChangingTheResource() {
-        var item = Serialization.unmarshal("""
+        GenericKubernetesResource item = Serialization.unmarshal("""
                 apiVersion: example.org/v1
                 kind: Widget
                 metadata:
@@ -126,8 +130,8 @@ class CrdOperationsTest {
     @Test
     @SuppressWarnings("unchecked")
     void instancePageUsesRealDefinitionAndReturnsOnlyMetadata() {
-        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var definition = definition();
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        CustomResourceDefinition definition = definition();
         Resource<CustomResourceDefinition> live = mock(Resource.class);
         when(client.apiextensions().v1().customResourceDefinitions().withName(NAME)).thenReturn(live);
         when(live.get()).thenReturn(definition);
@@ -135,14 +139,15 @@ class CrdOperationsTest {
                 op = mock(MixedOperation.class);
         when(client.genericKubernetesResources(any(ResourceDefinitionContext.class))).thenReturn(op);
         when(op.inNamespace("demo")).thenReturn(op);
-        var items = new GenericKubernetesResourceList();
+        GenericKubernetesResourceList items = new GenericKubernetesResourceList();
         items.setMetadata(new ListMetaBuilder().withContinue("next").withRemainingItemCount(2L).build());
         items.setItems(List.of(Serialization.unmarshal("""
                 metadata: {name: w1, namespace: demo}
                 spec: {password: hidden}
                 """, GenericKubernetesResource.class)));
         when(op.list(50, "cursor")).thenReturn(items);
-        var page = new CrdOperations(client).instances(new CrdDTO.Query("cluster", NAME, "demo", null, "cursor"));
+        CrdDTO.Page page =
+                new CrdOperations(client).instances(new CrdDTO.Query("cluster", NAME, "demo", null, "cursor"));
         assertThat(page.continueToken()).isEqualTo("next");
         assertThat(page.remaining()).isEqualTo(2L);
         assertThat(page.items().getFirst().namespace()).isEqualTo("demo");

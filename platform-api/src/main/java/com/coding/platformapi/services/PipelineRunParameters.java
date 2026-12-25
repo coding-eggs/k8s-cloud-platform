@@ -95,7 +95,7 @@ public record PipelineRunParameters(Map<String, String> revisionOverrides,
             });
         }
         if (autoDeploy != null) {
-            for (var binding : autoDeploy.bindings()) {
+            for (PipelineAutoDeployService.Binding binding : autoDeploy.bindings()) {
                 config(nodes, binding.nodeId(), "image");
             }
         }

@@ -8,6 +8,7 @@ import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.chart.ClusterScopeIndex;
 import com.coding.k8sserver.chart.ManifestInspector;
@@ -77,15 +78,16 @@ public class AppRenderService {
                 List<AppInjectDTO> inject =
                         req.getInjectByNode() == null ? List.of()
                                 : req.getInjectByNode().getOrDefault(node.getKey(), List.of());
-                var selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
+                AppGpuRequest selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
                 if (selection != null && quota == null) {
                     quota = gpu.quota(req.getClusterId(), req.getNamespace());
                 }
-                var row = selection == null ? null : AppGpuRelease.approved(quota, selection.specId());
-                var chartValues = AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
+                GpuNamespaceQuota.Row row =
+                        selection == null ? null : AppGpuRelease.approved(quota, selection.specId());
+                Map<String, Object> chartValues = AppWorkloadValues.build(req.getAppId(), req.getAppSlug(),
                         req.getRevision() == null ? 0 : req.getRevision(), node, inject, row);
                 @SuppressWarnings("unchecked")
-                var workload = (Map<String, Object>) chartValues.get("workload");
+                Map<String, Object> workload = (Map<String, Object>) chartValues.get("workload");
                 scheduling.validateApplication(req.getClusterId(), workload);
                 values = writeValues(chartValues);
                 HelmResult rendered;
@@ -135,12 +137,12 @@ public class AppRenderService {
             problems.add(problemFrom(v));
         }
         AppRenderResultDTO out = new AppRenderResultDTO();
-        var refs = new ArrayList<>(docs.stream().map(d -> refOf(d, req.getNamespace()))
+        ArrayList<AppObjectRefDTO> refs = new ArrayList<>(docs.stream().map(d -> refOf(d, req.getNamespace()))
                 .filter(Objects::nonNull).toList());
         // 未参与本次发布的服务沿用线上原文，不能让它们落入后续的删除差集。
         if (req.getRetainedNodes() != null && !req.getRetainedNodes().isEmpty()) {
-            var missing = new LinkedHashSet<>(req.getRetainedNodes());
-            for (var doc : split(req.getPreviousManifest())) {
+            LinkedHashSet<String> missing = new LinkedHashSet<>(req.getRetainedNodes());
+            for (String doc : split(req.getPreviousManifest())) {
                 String key = nodeKey(doc);
                 if (key.isBlank()) {
                     problems.add(AppProblemDTO.error(null, "线上对象缺少服务标签，无法安全地局部发布，请勾选全部服务"));
@@ -149,7 +151,7 @@ public class AppRenderService {
                 if (!req.getRetainedNodes().contains(key)) {
                     continue;
                 }
-                var ref = refOf(doc, req.getNamespace());
+                AppObjectRefDTO ref = refOf(doc, req.getNamespace());
                 if (ref == null || !req.getNamespace().equals(ref.getNamespace())
                         || !seen.add(ref.getKind() + "/" + ref.getName())) {
                     problems.add(AppProblemDTO.error(key, "服务 " + key + " 的线上对象无效或与本次发布重名"));

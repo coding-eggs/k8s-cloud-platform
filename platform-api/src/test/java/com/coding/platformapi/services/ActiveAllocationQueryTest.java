@@ -31,7 +31,8 @@ class ActiveAllocationQueryTest {
 
     @BeforeEach
     void setup() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("create table platform_tenant(id varchar primary key, status int, deleted_at timestamp)");
         db.execute("create table k8s_cluster(cluster_id varchar primary key, cluster_name varchar, enabled int, deleted_at timestamp)");
@@ -66,14 +67,14 @@ class ActiveAllocationQueryTest {
                   ('delete','a','c','delete','DELETING',null,'delete'),
                   ('other','b','c','other','ACTIVE',null,'other')
                 """);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
                 new ClassPathResource("mapper/auth/PlatformTenantMapper.xml"),
                 new ClassPathResource("mapper/k8s/PlatformAlertEventMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformMiddlewareInstanceMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
         tenants = session.getMapper(PlatformTenantMapper.class);
         allocations = session.getMapper(PlatformTenantNamespaceMapper.class);
         apps = session.getMapper(PlatformApplicationMapper.class);
@@ -98,7 +99,7 @@ class ActiveAllocationQueryTest {
                   (4,'c','other','2026-02-02'),
                   (5,'d','demo','2026-01-25')
                 """);
-        var q = new PlatformAlertEventQuery();
+        PlatformAlertEventQuery q = new PlatformAlertEventQuery();
         q.setClusterId("c");
         q.setTenantId("a");
         q.setLimit(1);

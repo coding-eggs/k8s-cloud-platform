@@ -10,6 +10,7 @@ import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -28,11 +29,11 @@ public class WorkloadGpuService {
     private static boolean hasText(String s) { return s != null && !s.isBlank(); }
 
     public GpuWorkloadOptions options(String cluster,String ns) {
-        var observation = snapshots.catalog(cluster,clients.getAdminClient(cluster));
-        var view = quotas.read(new GpuNamespaceQuota.Query(cluster,ns),observation.rules());
-        var approved = view.rows().stream().filter(r -> approved(view,r)).toList();
-        var warnings = new ArrayList<String>();
-        for (var row : view.rows()) {
+        GpuReadSnapshots.Snapshot observation = snapshots.catalog(cluster,clients.getAdminClient(cluster));
+        GpuNamespaceQuota.View view = quotas.read(new GpuNamespaceQuota.Query(cluster,ns),observation.rules());
+        List<GpuNamespaceQuota.Row> approved = view.rows().stream().filter(r -> approved(view,r)).toList();
+        ArrayList<String> warnings = new ArrayList<String>();
+        for (GpuNamespaceQuota.Row row : view.rows()) {
             if (row.hard() == null || row.hard() <= 0 || "DRA".equals(row.mode())) {
                 continue;
             }
@@ -58,14 +59,16 @@ public class WorkloadGpuService {
         } catch (RuntimeException unavailable) {
             evidence = List.of();
         }
-        var rows = new ArrayList<GpuWorkloadOptions.Row>();
-        for (var row : approved) {
-            var eligibleNodes = observation.nodes().stream().filter(n -> observation.rules().supplies(row.specId(),n))
+        ArrayList<GpuWorkloadOptions.Row> rows = new ArrayList<GpuWorkloadOptions.Row>();
+        for (GpuNamespaceQuota.Row row : approved) {
+            Set<String> eligibleNodes = observation.nodes().stream().filter(n -> observation.rules().supplies(row.specId(),n))
                     .map(NodeDTO::getName).collect(Collectors.toSet());
-            var groups = evidence.stream().filter(g -> row.specId().equals(g.getSpecId()) && g.getNodes() != null
+            List<GpuValidationView> groups = evidence.stream().filter(g -> row.specId().equals(g.getSpecId()) && g.getNodes() != null
                     && g.getNodes().stream().anyMatch(eligibleNodes::contains)).toList();
-            var statuses = groups.stream().map(GpuValidationView::getStatus).filter(Objects::nonNull).distinct().sorted().toList();
-            var official = groups.stream().map(GpuValidationView::getOfficialStatus).filter(Objects::nonNull).distinct().sorted().toList();
+            List<String> statuses =
+                    groups.stream().map(GpuValidationView::getStatus).filter(Objects::nonNull).distinct().sorted().toList();
+            List<String> official =
+                    groups.stream().map(GpuValidationView::getOfficialStatus).filter(Objects::nonNull).distinct().sorted().toList();
             rows.add(new GpuWorkloadOptions.Row(row.specId(),observation.rules().product(row.specId()),
                     observation.rules().nominalGb(row.specId()),row.resourceKey(),row.mode(),row.hard(),row.used(),row.remaining(),
                     statuses.isEmpty() ? List.of("UNKNOWN") : statuses,official.isEmpty() ? List.of("UNKNOWN") : official));
@@ -91,8 +94,8 @@ public class WorkloadGpuService {
     }
 
     private static Set<String> deviceKeys(Pod pod) {
-        var keys = new TreeSet<String>();
-        for (var c : containers(pod)) {
+        TreeSet<String> keys = new TreeSet<String>();
+        for (Container c : containers(pod)) {
             if (c.getResources() == null) {
                 continue;
             }
@@ -129,15 +132,15 @@ public class WorkloadGpuService {
 
     private void validateTarget(String cluster, String namespace, Pod pod, Integer requested,
                                 Deployment old, Deployment next) {
-        var id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
-        var devices = deviceKeys(pod);
+        String id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
+        Set<String> devices = deviceKeys(pod);
         if (id == null && devices.isEmpty()) {
             return;
         }
-        var observation = GpuReadSnapshots.fresh(clients.getAdminClient(cluster));
+        GpuReadSnapshots.Snapshot observation = GpuReadSnapshots.fresh(clients.getAdminClient(cluster));
 
-        var view = quotas.read(new GpuNamespaceQuota.Query(cluster,namespace),observation.rules());
-        var selection = selection(view,pod);
+        GpuNamespaceQuota.View view = quotas.read(new GpuNamespaceQuota.Query(cluster,namespace),observation.rules());
+        GpuNamespaceQuota.Row selection = selection(view,pod);
         String binding = GpuScheduling.directBindingError(observation.nodes(),observation.rules(),selection.specId(),pod.getSpec().getNodeName());
         if (binding != null) {
             throw new IllegalArgumentException(binding);
@@ -155,7 +158,7 @@ public class WorkloadGpuService {
                 || !GpuRollout.needsExtraPod(next.getSpec().getStrategy(), replicas)) {
             return;
         }
-        var prior = old.getSpec().getTemplate();
+        PodTemplateSpec prior = old.getSpec().getTemplate();
         if (prior == null || prior.getMetadata() == null
                 || !id.equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) {
             return;
@@ -168,7 +171,7 @@ public class WorkloadGpuService {
         if (Objects.equals(prior, next.getSpec().getTemplate())) {
             return;
         }
-        var converter = new WorkloadConverter();
+        WorkloadConverter converter = new WorkloadConverter();
         if (oldAmount == amount && Objects.equals(converter.revert(old).getPodTemplate(),
                 converter.revert(next).getPodTemplate())) {
             return;
@@ -185,16 +188,16 @@ public class WorkloadGpuService {
         if (!hasText(id)) {
             throw new IllegalArgumentException("请选择本命名空间已获批的整卡规格");
         }
-        var row = view.rows().stream().filter(r -> id.equals(r.specId()) && approved(view,r)).findFirst()
+        GpuNamespaceQuota.Row row = view.rows().stream().filter(r -> id.equals(r.specId()) && approved(view,r)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("此 GPU 规格的配额未获批、尚未生效，或暂无节点提供该规格：" + id));
-        for (var c : containers(pod)) {
-            var resources = c.getResources();
+        for (Container c : containers(pod)) {
+            ResourceRequirements resources = c.getResources();
             if (resources == null) {
                 continue;
             }
-            var key = row.resourceKey();
-            var req = resources.getRequests().get(key);
-            var lim = resources.getLimits().get(key);
+            String key = row.resourceKey();
+            Quantity req = resources.getRequests().get(key);
+            Quantity lim = resources.getLimits().get(key);
             if (req == null && lim == null) {
                 continue;
             }
@@ -214,15 +217,17 @@ public class WorkloadGpuService {
     }
 
     public GpuSchedulingPreview preview(WorkloadDTO body) {
-        var client = clients.getAdminClient(body.getClusterId());
-        var observation = snapshots.catalog(body.getClusterId(),client);
-        var view = quotas.read(new GpuNamespaceQuota.Query(body.getClusterId(),body.getNamespace()),observation.rules());
-        var pod = pod(body);
+        KubernetesClient client = clients.getAdminClient(body.getClusterId());
+        GpuReadSnapshots.Snapshot observation = snapshots.catalog(body.getClusterId(),client);
+        GpuNamespaceQuota.View view =
+                quotas.read(new GpuNamespaceQuota.Query(body.getClusterId(),body.getNamespace()),observation.rules());
+        Pod pod = pod(body);
         scheduling.enforce(body.getClusterId(), pod.getSpec());
-        var row = selection(view,pod);
-        var used = snapshots.allocated(body.getClusterId(),client);
-        var result = GpuScheduling.preview(observation.at(),observation.nodes(),used,observation.rules(),pod,row.specId(),row.resourceKey());
-        var notes = new ArrayList<>(result.notes());
+        GpuNamespaceQuota.Row row = selection(view,pod);
+        Map<String, Map<String, Long>> used = snapshots.allocated(body.getClusterId(),client);
+        GpuSchedulingPreview result =
+                GpuScheduling.preview(observation.at(),observation.nodes(),used,observation.rules(),pod,row.specId(),row.resourceKey());
+        ArrayList<String> notes = new ArrayList<>(result.notes());
         if (row.remaining() == null) {
             notes.add("当前命名空间该规格的剩余额度未知。");
         }

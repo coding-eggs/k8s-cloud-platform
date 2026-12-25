@@ -1,10 +1,12 @@
 package com.coding.k8sserver.services;
 
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO.Result;
+import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.gpu.GpuValidationGroups.Group;
 import com.coding.data.mapper.k8s.GpuValidationMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -36,15 +38,16 @@ class GpuValidationWorkerTest {
     GpuValidationWorker worker;
 
     @BeforeEach void setup() throws Exception {
-        var db = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
-        var sql = new JdbcTemplate(db);
+        DriverManagerDataSource db =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        JdbcTemplate sql = new JdbcTemplate(db);
         sql.execute("CREATE TABLE k8s_cluster(cluster_id varchar(64) primary key, enabled boolean, deleted_at timestamp)");
         sql.update("INSERT INTO k8s_cluster VALUES('c',true,null)");
         String migration = Files.readString(Path.of("../platform-data/src/main/resources/db/migration/V2026_12_10_6__gpu_validation.sql"));
         sql.execute(migration.substring(0, migration.indexOf(" ENGINE=InnoDB")));
-        var cfg = new Configuration();
+        Configuration cfg = new Configuration();
         cfg.setMapUnderscoreToCamelCase(true);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(db);
         factory.setConfiguration(cfg);
         factory.setMapperLocations(new ClassPathResource("mapper/k8s/GpuValidationMapper.xml"));
@@ -62,7 +65,7 @@ class GpuValidationWorkerTest {
     }
 
     private Result result(String status, String uid) {
-        var r = new Result();
+        Result r = new Result();
         r.setStatus(status);
         r.setJobUid(uid);
         return r;
@@ -75,7 +78,7 @@ class GpuValidationWorkerTest {
         when(inventory.current("c",client)).thenReturn(List.of(group("g",null)));
         worker.tick();
         worker.tick();
-        var view = worker.list("c",null).getFirst();
+        GpuValidationView view = worker.list("c",null).getFirst();
         assertThat(view.getOfficialStatus()).isEqualTo("UNLISTED");
         assertThat(view.getStatus()).isEqualTo("WAITING");
         assertThat(view.getAttempt()).isEqualTo(1);
@@ -85,11 +88,11 @@ class GpuValidationWorkerTest {
 
     @Test void twoWorkersRetestingOneGroupPersistOnlyOneAttempt() throws Exception {
         when(inventory.current("c",client)).thenReturn(List.of(group("g","node-a")));
-        try (var workers = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        try (ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-GpuValidationWorkerTest-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var first = workers.submit(() -> worker.retest("c","g"));
-            var second = workers.submit(() -> replica().retest("c","g"));
+            Future<GpuValidationView> first = workers.submit(() -> worker.retest("c","g"));
+            Future<GpuValidationView> second = workers.submit(() -> replica().retest("c","g"));
             assertThat(first.get().getId()).isEqualTo(second.get().getId());
         }
         assertThat(mapper.history("c","g")).hasSize(1);
@@ -98,7 +101,7 @@ class GpuValidationWorkerTest {
 
     @Test void restartResumesSameJobAndArchivesBeforeUidScopedCleanup() {
         when(inventory.current("c",client)).thenReturn(List.of(group("g","node-a")));
-        var passed = result("PASSED","uid-a");
+        Result passed = result("PASSED","uid-a");
         passed.setGpuUuid("GPU-simulated"); passed.setProduct("GeForce RTX 4090");
         passed.setNodeName("node-a"); passed.setComputation("verified checksum");
         passed.setImageDigest("example@sha256:test"); passed.setDriverVersion("590.12"); passed.setLog("archived output");
@@ -132,11 +135,11 @@ class GpuValidationWorkerTest {
                 .thenReturn(result("ABSENT",null));
         when(jobs.ensure(eq(client),any())).thenReturn(result("PENDING","uid"));
         worker.tick();
-        var blocked = worker.list("c",null).getFirst();
+        GpuValidationView blocked = worker.list("c",null).getFirst();
         assertThat(blocked.getStatus()).isEqualTo("BLOCKED");
         assertThat(blocked.getMessage()).contains("403");
         replica().tick();
-        var resumed = worker.list("c",null).getFirst();
+        GpuValidationView resumed = worker.list("c",null).getFirst();
         assertThat(resumed.getStatus()).isEqualTo("RUNNING");
         assertThat(resumed.getId()).isEqualTo(blocked.getId());
         verify(jobs,times(1)).ensure(eq(client),any());
@@ -155,15 +158,15 @@ class GpuValidationWorkerTest {
     @Test void selectionFreezesActualGroupMembershipAfterWaiting() {
         when(inventory.current("c",client)).thenReturn(List.of(group("g",null)));
         worker.tick();
-        var original = group("g","node-a");
-        var expanded = new Group(original.groupKey(),original.pool(),original.specId(),original.product(),original.architecture(),
+        Group original = group("g","node-a");
+        Group expanded = new Group(original.groupKey(),original.pool(),original.specId(),original.product(),original.architecture(),
                 original.resourceKey(),original.officialStatus(),original.officialSource(),List.of("node-a","node-b"),"node-b",
                 original.selector(),original.baseline(),original.scope(),null);
         when(inventory.current("c",client)).thenReturn(List.of(expanded));
         when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
         when(jobs.ensure(eq(client),any())).thenReturn(result("PENDING","uid"));
         worker.tick();
-        var historic = worker.list("c","g").getFirst();
+        GpuValidationView historic = worker.list("c","g").getFirst();
         assertThat(historic.getRepresentative()).isEqualTo("node-b");
         assertThat(historic.getNodes()).containsExactly("node-a","node-b");
     }

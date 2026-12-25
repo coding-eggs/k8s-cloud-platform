@@ -158,8 +158,9 @@ class WorkloadProbeOperationsTest {
 
     @Test
     void exactNameWinsOverEarlierHealthyWorkloadWithTheSameImage() {
-        var ops = seaweed(weedRole("filer", 1), weedRole("master", 0), weedRole("volume", 1));
-        var hit = ops.probe(List.of(target("platform-storage", "statefulset", "chrislusf/seaweedfs", "seaweedfs-master"))).getFirst();
+        WorkloadProbeOperations ops = seaweed(weedRole("filer", 1), weedRole("master", 0), weedRole("volume", 1));
+        WorkloadProbeResultDTO hit =
+                ops.probe(List.of(target("platform-storage", "statefulset", "chrislusf/seaweedfs", "seaweedfs-master"))).getFirst();
         assertThat(hit.getName()).isEqualTo("seaweedfs-master");
         assertThat(hit.getReady()).isZero();
         assertThat(hit.getDetail()).isEqualTo("0/1 就绪");
@@ -167,8 +168,8 @@ class WorkloadProbeOperationsTest {
 
     @Test
     void missingMasterDoesNotMatchFilerOrVolumeForANameOnlyProbe() {
-        var ops = seaweed(weedRole("filer", 1), weedRole("volume", 1));
-        var results = ops.probe(List.of(
+        WorkloadProbeOperations ops = seaweed(weedRole("filer", 1), weedRole("volume", 1));
+        List<WorkloadProbeResultDTO> results = ops.probe(List.of(
                 target("platform-storage", "statefulset", null, "seaweedfs-master"),
                 target("platform-storage", "statefulset", null, "seaweedfs-filer")));
         assertThat(results.getFirst().isFound()).isFalse();
@@ -178,8 +179,10 @@ class WorkloadProbeOperationsTest {
 
     @Test
     void configuredImageFallbackStillFindsRevisionNamedDeployments() {
-        var ops = opsWithDeployments(List.of(withImage("istiod-1-30", "istio-system", "docker.io/istio/pilot:1.30")));
-        var hit = ops.probe(List.of(target("istio-system", "deployment", "istio/pilot", "istiod"))).getFirst();
+        WorkloadProbeOperations ops =
+                opsWithDeployments(List.of(withImage("istiod-1-30", "istio-system", "docker.io/istio/pilot:1.30")));
+        WorkloadProbeResultDTO hit =
+                ops.probe(List.of(target("istio-system", "deployment", "istio/pilot", "istiod"))).getFirst();
         assertThat(hit.getName()).isEqualTo("istiod-1-30");
     }
 

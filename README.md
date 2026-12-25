@@ -547,6 +547,8 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 
 ### 7.10 Java 开发与代码审查
 
+**项目强制约定**　后端生产和测试代码默认禁用 `var`，局部变量、循环变量和 try-with-resources 资源均显式声明类型。类型选择、特殊情况及验证方式见 [Java 编码](docs/standards/java.md)。
+
 Agent 开发从 [AGENTS.md](AGENTS.md) 开始。按任务查阅 [Java 编码](docs/standards/java.md)、[数据访问](docs/standards/database.md)、[接口与分层](docs/standards/api.md)、[安全边界](docs/standards/security.md)、[测试与验证](docs/standards/testing.md) 和[审查清单](docs/standards/review.md)。专题文档提炼手册高频规则和项目约定，条款等级以手册原文为准。
 
 以下约定适用于各后端模块的业务代码和测试代码。

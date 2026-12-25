@@ -5,6 +5,9 @@ import com.coding.common.models.app.AppEventsRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.ObjectReference;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -19,9 +22,9 @@ public class AppEventsService {
     public AppEventsService(KubernetesClientFactory clients) { this.clients = clients; }
 
     public List<AppEventDTO> events(AppEventsRequestDTO req) {
-        var client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
+        KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         String ns = req.getNamespace();
-        var selector = Map.of(APP_LABEL, req.getAppId());
+        Map<String, String> selector = Map.of(APP_LABEL, req.getAppId());
         Map<String,String> byUid = new HashMap<>();
         index(byUid,client.apps().deployments().inNamespace(ns).withLabels(selector).list().getItems());
         index(byUid,client.apps().statefulSets().inNamespace(ns).withLabels(selector).list().getItems());
@@ -35,15 +38,15 @@ public class AppEventsService {
                 .filter(e -> !Boolean.TRUE.equals(req.getWarningsOnly()) || "Warning".equalsIgnoreCase(e.getType()))
                 .sorted(latestFirst()).limit(limit)
                 .map(e -> {
-                    var view = viewOf(e);
+                    AppEventDTO view = viewOf(e);
                     view.setServiceKey(byUid.get(view.getObjectUid()));
                     return view;
                 }).toList();
     }
 
     private static void index(Map<String,String> byUid, List<? extends HasMetadata> resources) {
-        for (var resource : resources) {
-            var meta = resource.getMetadata();
+        for (HasMetadata resource : resources) {
+            ObjectMeta meta = resource.getMetadata();
             if (meta.getUid() != null) {
                 byUid.put(meta.getUid(),meta.getLabels().get(SERVICE_LABEL));
             }
@@ -71,7 +74,7 @@ public class AppEventsService {
     }
 
     public static AppEventDTO viewOf(Event e) {
-        var ref = e.getInvolvedObject();
+        ObjectReference ref = e.getInvolvedObject();
         AppEventDTO v = new AppEventDTO();
         v.setType(e.getType());
         v.setReason(e.getReason());

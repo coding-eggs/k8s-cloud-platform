@@ -189,7 +189,7 @@ class WorkloadServiceObservabilityTest {
     @Test
     void aNonEmptyDirVolumeWithTheSameNameIsRejected() {
         WorkloadDTO existing = workload();
-        var volume = new VolumeDTO();
+        VolumeDTO volume = new VolumeDTO();
         volume.setName("platform-otel-logs");
         volume.setType("configMap");
         existing.getPodTemplate().getSpec().setVolumes(new ArrayList<>(List.of(volume)));

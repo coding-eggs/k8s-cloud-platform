@@ -41,9 +41,9 @@ class WorkloadServiceActionsTest {
 
     @Test
     void newVolumeTemplatesCheckDefaultStorageButWorkloadsWithoutTemplatesDoNot() {
-        var workload = new WorkloadDTO();
+        WorkloadDTO workload = new WorkloadDTO();
         workload.setClusterId("c1");
-        var sc = new StorageClassProvisionerDTO();
+        StorageClassProvisionerDTO sc = new StorageClassProvisionerDTO();
         sc.setName("custom");
         sc.setIsDefault(true);
         sc.setUnavailableReason("Longhorn 未安装");

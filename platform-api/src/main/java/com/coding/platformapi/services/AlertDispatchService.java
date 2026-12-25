@@ -178,8 +178,8 @@ public class AlertDispatchService {
                 if (!StringUtils.hasText(ruleName)) {
                     ruleName = ruleSourceResolver.crNameOf(clusterId, tenantId, e);
                 }
-                var rule = new RuleScope(tenantId, e.getNamespace(), ruleName);
-                var recipients = recipientsByRule.computeIfAbsent(rule, key -> recipientsFor(clusterId, key));
+                RuleScope rule = new RuleScope(tenantId, e.getNamespace(), ruleName);
+                List<String> recipients = recipientsByRule.computeIfAbsent(rule, key -> recipientsFor(clusterId, key));
                 if (recipients.isEmpty()) {
                     deliveries.markFailed(d.getId(), "无有效收件人", 0);
                     continue;
@@ -197,8 +197,8 @@ public class AlertDispatchService {
 
     private void sendBatch(NotificationChannel channel, List<String> recipients, List<Pending> pending,
                            NotifyContext context) {
-        var mailEvents = pending.stream().map(Pending::event).toList();
-        var claimed = pending.stream().map(Pending::delivery).toList();
+        List<PlatformAlertEvent> mailEvents = pending.stream().map(Pending::event).toList();
+        List<AlertDelivery> claimed = pending.stream().map(Pending::delivery).toList();
         NotificationSender sender = senders.get(channel.getType());
         if (sender == null) {
             String reason = "不支持的通知类型: " + channel.getType();

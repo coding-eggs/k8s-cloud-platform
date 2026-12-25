@@ -6,6 +6,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.image.ImageMirroring;
+import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
@@ -267,7 +268,7 @@ public class ComponentInstallService {
                 : null;
         if (recipe.seaweedStorage()) {
             requireSeaweed(seaweed);
-            var old = last == null ? null : resolveSeaweed(null, previousPlatform.get("seaweed"));
+            SeaweedInstallRequest old = last == null ? null : resolveSeaweed(null, previousPlatform.get("seaweed"));
             if (old == null || !seaweed.getStorageClass().equals(old.getStorageClass())
                     || seaweed.getMasterReplicas() > old.getMasterReplicas()
                     || seaweed.getVolumeReplicas() > old.getVolumeReplicas()
@@ -312,13 +313,14 @@ public class ComponentInstallService {
         // spec §3.3：升级复用上次成功操作里的 values（本次显式传入的字段覆盖它）
         Map<String, Object> editable = gpu ? GpuComponent.inputs(preflight, req.getEditableValues())
                 : req.getEditableValues();
-        var previousValues = parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot());
+        Map<String, Map<String, Object>> previousValues =
+                parseSnapshot(baseline == null ? null : baseline.getValuesSnapshot());
         if (gpu && "PLATFORM".equals(preflight.getReleaseOwnership())
                 && !previousValues.containsKey(GpuOperatorPolicy.RELEASE)) {
             GpuComponent.reject("发现平台 release，但没有可恢复的安装策略快照，请先核对操作记录");
         }
         if (gpu) {
-            var saved = previousValues.getOrDefault(GpuOperatorPolicy.RELEASE, Map.of());
+            Map<String, Object> saved = previousValues.getOrDefault(GpuOperatorPolicy.RELEASE, Map.of());
             previousValues = Map.of(GpuOperatorPolicy.RELEASE, GpuComponent.savedSwitches(saved));
         }
         if ("prometheus-operator".equals(req.getComponentCode())) {
@@ -331,7 +333,7 @@ public class ComponentInstallService {
         }
         List<ReleaseSpec> merged = mergeValues(recipe.releases(), editable, previousValues);
         if (longhorn) {
-            var release = recipe.releases().getFirst();
+            ReleaseSpec release = recipe.releases().getFirst();
             boolean owned = baseline != null && !"UNINSTALL".equals(baseline.getAction());
             if (!owned && !"INSTALL".equals(action)) {
                 LonghornPlan.reject("没有平台安装 Longhorn 的记录");
@@ -343,13 +345,14 @@ public class ComponentInstallService {
                 }
                 values = Map.of("confirmRelease", LonghornPlan.RELEASE);
             } else {
-                var plan = editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
+                LonghornPlan plan =
+                        editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
                 if (plan == null) {
                     LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
                 }
                 plan.validate();
                 if (last != null) {
-                    var old = previousValues.getOrDefault(LonghornPlan.RELEASE, Map.of()).get("platformLonghorn");
+                    Object old = previousValues.getOrDefault(LonghornPlan.RELEASE, Map.of()).get("platformLonghorn");
                     if (old == null) {
                         LonghornPlan.reject("缺少原 Longhorn 磁盘配置，请先核对组件记录");
                     }
@@ -377,8 +380,8 @@ public class ComponentInstallService {
             alignHarborStorageClasses(req.getClusterId(), harbor, merged);
         } else {
             // 监控与 Tempo 在安装时创建卷模板。检查合并后的值，覆盖默认值与失败重试。
-            var names = new LinkedHashSet<String>();
-            for (var release : merged) {
+            LinkedHashSet<String> names = new LinkedHashSet<String>();
+            for (ReleaseSpec release : merged) {
                 if (last != null && previousValues.containsKey(release.releaseName())) {
                     continue;
                 }
@@ -447,7 +450,7 @@ public class ComponentInstallService {
         op.setToVersion(uninstall ? null : targetVersion);
         op.setReleaseNames(JSON.writeValueAsString(
                 effective.stream().map(ReleaseSpec::releaseName).distinct().toList()));
-        var snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
+        Map<String, Object> snapshot = snapshotWithPlatformInputs(releases, recipe, alertWebhookUrl, thanosUrl, thanos, calico,
                         tektonProfile, otel, seaweed, harbor, istioHttps.settings(), imageSource);
         if (gpu) {
             snapshot.put("__gpuPreflight", preflight);
@@ -477,7 +480,7 @@ public class ComponentInstallService {
     }
 
     private Long recordGpuReuse(String clusterId, String profile, String operator, GpuOperatorPreflightDTO p) {
-        var op = new PlatformComponentOperation();
+        PlatformComponentOperation op = new PlatformComponentOperation();
         op.setClusterId(clusterId);
         op.setProfile(profile);
         op.setComponentCode(GpuOperatorPolicy.CODE);
@@ -520,7 +523,7 @@ public class ComponentInstallService {
         if ("PLATFORM".equalsIgnoreCase(query.imageSource())) {
             imageRegistry.requirePlatform(query.clusterId());
         }
-        var registry = ImageSource.of(query.imageSource())
+        ImageRegistry registry = ImageSource.of(query.imageSource())
                 == ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
                 : ImageRegistry.OFFICIAL;
         return client.longhornPreflight(new LonghornPlan.Probe(query.clusterId(), query.plan(), registry.host(), registry.project()));
@@ -558,7 +561,7 @@ public class ComponentInstallService {
         if (recipe.requires() == null || recipe.requires().isEmpty()) {
             return;
         }
-        var states = components.status(clusterId).stream()
+        Map<String, ComponentStatusDTO> states = components.status(clusterId).stream()
                 .collect(Collectors.toMap(ComponentStatusDTO::getCode, row -> row));
         for (String dep : recipe.requires()) {
             String reason = ClusterComponentService.reasonOf(states.get(dep), dep, dep);
@@ -1045,7 +1048,7 @@ public class ComponentInstallService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "只允许导入到专用 Secret " + AppGatewayHttps.DEFAULTS.secretName() + "，其他 Secret 请直接引用");
         }
-        var requested = new IstioHttpsInstallRequest(settings.hostname(), settings.secretName(),
+        IstioHttpsInstallRequest requested = new IstioHttpsInstallRequest(settings.hostname(), settings.secretName(),
                 upload ? input.getTlsCert() : null, upload ? input.getTlsKey() : null);
         return new IstioHttps(settings, requested, !settings.equals(previous));
     }
@@ -1502,7 +1505,7 @@ public class ComponentInstallService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "修改 HostEndpoint 需要当前配置版本，请重新探测 Calico 后再提交");
         }
-        var live = client.calicoHostEndpoint(clusterId);
+        CalicoHostEndpointStatusDTO live = client.calicoHostEndpoint(clusterId);
         if (live == null || !live.editable() || live.enabled() == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     live != null && !isBlank(live.reason()) ? live.reason() : "无法确认 HostEndpoint 配置可修改，请重新探测 Calico");
@@ -1807,7 +1810,7 @@ public class ComponentInstallService {
 
     /** route 模式必须已有健康的 istio（external-gateway）；另两种模式不要求 */
     private void requireHarborRouteDependency(String clusterId) {
-        var istio = components.status(clusterId).stream().filter(row -> "istio".equals(row.getCode()))
+        ComponentStatusDTO istio = components.status(clusterId).stream().filter(row -> "istio".equals(row.getCode()))
                 .findFirst().orElse(null);
         String reason = ClusterComponentService.reasonOf(istio, "Istio", ClusterComponentService.HARBOR_ROUTE);
         if (reason != null) {
@@ -2014,7 +2017,7 @@ public class ComponentInstallService {
             return;
         }
         Map<String, String> bound = existingStorageClasses(clusterId, target.namespace());
-        var newVolumes = new LinkedHashSet<String>();
+        LinkedHashSet<String> newVolumes = new LinkedHashSet<String>();
         Map<String, Object> values = target.contractValues();
         for (Map.Entry<String, String> e : harborPvcKeys(harbor, values).entrySet()) {
             String existing = bound.get(e.getValue());
@@ -2463,7 +2466,7 @@ public class ComponentInstallService {
             done.setLogTail(tailOf(result));
             if (GpuOperatorPolicy.CODE.equals(componentCode) && result.isSuccess()) {
                 try {
-                    var after = client.gpuPreflight(clusterId);
+                    GpuOperatorPreflightDTO after = client.gpuPreflight(clusterId);
                     done.setMessage(truncate(joinNotes(done.getMessage(), GpuComponent.summary(after)
                             + "。节点 CUDA 验收待执行"), 1000));
                 } catch (RuntimeException unavailable) {
@@ -2735,8 +2738,8 @@ public class ComponentInstallService {
                             + "。请先修改这些服务的对外暴露方式");
         }
         // 池内 nodePort = port。普通端口行只有显式填写的 nodePort 才会占用指定端口。
-        var fixed = new LinkedHashSet<Integer>();
-        for (var row : rows) {
+        LinkedHashSet<Integer> fixed = new LinkedHashSet<Integer>();
+        for (Map<String, Object> row : rows) {
             Integer port = asInt(row.get("nodePort"));
             if (port != null && port > 0) {
                 fixed.add(port);
@@ -2845,7 +2848,7 @@ public class ComponentInstallService {
         if (result.isSuccess()) {
             return SUCCESS;
         }
-        var releases = result.getReleases();
+        List<ComponentInstallResultDTO.ReleaseStatusDTO> releases = result.getReleases();
         if (releases != null && releases.stream().anyMatch(r -> "SKIPPED".equals(r.getStatus()))
                 && releases.stream().noneMatch(r -> "FAILED".equals(r.getStatus()))) {
             return CANCELED;

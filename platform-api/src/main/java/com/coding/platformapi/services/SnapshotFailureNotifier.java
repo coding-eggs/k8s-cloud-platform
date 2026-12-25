@@ -1,7 +1,10 @@
 package com.coding.platformapi.services;
 
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
+import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.data.models.k8s.SnapshotPlan;
+import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.platformapi.notify.NotificationSender;
 import com.coding.platformapi.notify.NotifyContext;
 import lombok.RequiredArgsConstructor;
@@ -26,23 +29,23 @@ public class SnapshotFailureNotifier {
 
     @Scheduled(fixedDelayString="${platform.snapshot.notify-ms:15000}")
     public void dispatch() {
-        for (var id : records.notices()) {
+        for (String id : records.notices()) {
             // Commit the claim before calling SMTP, which has no idempotency key.
             // SENDING after process loss denotes unknown delivery; automatic retries could duplicate it.
             if (records.claimNotice(id)!=1) {
                 continue;
             }
             try {
-                var run=records.lockRun(id);
-                var plan=records.lockPlan(run.getPlanId());
+                SnapshotRun run=records.lockRun(id);
+                SnapshotPlan plan=records.lockPlan(run.getPlanId());
                 // 投递时重新检查渠道。租户专属渠道必须仍归计划所属租户，未绑定租户的渠道可共用。
-                var channel=channels.resolveEnabled(plan.getChannel());
+                NotificationChannel channel=channels.resolveEnabled(plan.getChannel());
                 if (channel==null || (channel.getTenantId()!=null && !channel.getTenantId().equals(plan.getTenantId()))) {
                     throw new IllegalStateException("通知渠道已停用或归属已变更");
                 }
-                var sender=senders.stream().filter(s -> s.type().equals(channel.getType())).findFirst().orElseThrow();
-                var recipients=users.emailsOf(users.tenantAdminUserIds(plan.getTenantId()));
-                var event=new PlatformAlertEvent();
+                NotificationSender sender=senders.stream().filter(s -> s.type().equals(channel.getType())).findFirst().orElseThrow();
+                List<String> recipients=users.emailsOf(users.tenantAdminUserIds(plan.getTenantId()));
+                PlatformAlertEvent event=new PlatformAlertEvent();
                 event.setAlertname("卷快照失败 · "+run.getSnapshotName());
                 event.setSeverity("warning");
                 event.setStatus("firing");

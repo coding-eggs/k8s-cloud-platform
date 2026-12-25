@@ -9,7 +9,8 @@ import java.util.List;
 @Repository
 public interface PlatformTenantNamespaceMapper {
     default void requireDeletable(PlatformTenantNamespace row) {
-        var blocked = impact(row).stream().filter(i -> "BLOCK".equals(i.category())).map(Impact::detail).toList();
+        List<String> blocked =
+                impact(row).stream().filter(i -> "BLOCK".equals(i.category())).map(Impact::detail).toList();
         if (!blocked.isEmpty()) {
             throw new IllegalStateException("暂时无法回收：" + String.join("、", blocked));
         }

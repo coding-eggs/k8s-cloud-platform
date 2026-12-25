@@ -28,7 +28,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        for (var route : PodTerminalRoute.values()) {
+        for (PodTerminalRoute route : PodTerminalRoute.values()) {
             registry.addHandler(podExecWebSocketHandler, route.path())
                     .addInterceptors(new SecurityContextHandshakeInterceptor(route, identity))
                     .setAllowedOriginPatterns("*");

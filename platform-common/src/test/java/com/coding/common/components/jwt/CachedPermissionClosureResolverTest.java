@@ -89,7 +89,7 @@ class CachedPermissionClosureResolverTest {
     }
     @Test void redisFailureFallsBackToCurrentDatabaseState() {
         when(valueOps.get(anyString())).thenThrow(new IllegalStateException("offline"));
-        var view = new AuthorizationView(List.of("auditor"), List.of("platform:read"));
+        AuthorizationView view = new AuthorizationView(List.of("auditor"), List.of("platform:read"));
         when(closureService.directView("alice", null)).thenReturn(view);
         assertThat(resolver.view("alice", null)).isEqualTo(view);
     }

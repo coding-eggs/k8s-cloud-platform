@@ -4,11 +4,22 @@ import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServiceSpec;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.api.model.apps.ControllerRevision;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStatus;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import lombok.extern.slf4j.Slf4j;
 
@@ -48,7 +59,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             return null;
         }
         try {
-            var offline = DaemonSetReadiness.offlineNodes(client.nodes().list().getItems());
+            Map<String, String> offline = DaemonSetReadiness.offlineNodes(client.nodes().list().getItems());
             return offline.isEmpty() ? null : new ComponentReadiness(client, namespace, offline);
         } catch (RuntimeException e) {
             log.warn("无法确认离线节点，保留 Helm 默认等待策略。{}", e.getMessage());
@@ -63,7 +74,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         if (firstDoc >= 0 && !manifest.startsWith("---") && !manifest.substring(0, firstDoc).contains("apiVersion:")) {
             manifest = manifest.substring(firstDoc + 1);
         }
-        var resources = ManifestApplier.parse(manifest).stream()
+        List<GenericKubernetesResource> resources = ManifestApplier.parse(manifest).stream()
                 .filter(r -> TRACKED.contains(r.getKind()))
                 .filter(r -> r.getMetadata().getAnnotations() == null
                         || !r.getMetadata().getAnnotations().containsKey("helm.sh/hook")).toList();
@@ -72,10 +83,10 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         }
         long end = System.nanoTime() + limit.toNanos();
         while (true) {
-            var ignored = new TreeSet<String>();
-            var snapshot = new Snapshot();
+            TreeSet<String> ignored = new TreeSet<String>();
+            Snapshot snapshot = new Snapshot();
             String waiting = null;
-            for (var resource : resources) {
+            for (GenericKubernetesResource resource : resources) {
                 String ns = resource.getMetadata().getNamespace();
                 if (ns == null || ns.isBlank()) {
                     ns = namespace;
@@ -128,8 +139,8 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
 
         String check(GenericKubernetesResource resource, String ns, String name, Set<String> ignored) {
             if ("DaemonSet".equals(resource.getKind())) {
-                var ds = client.apps().daemonSets().inNamespace(ns).withName(name).get();
-                var result = DaemonSetReadiness.check(ds, offline, this::nodes,
+                DaemonSet ds = client.apps().daemonSets().inNamespace(ns).withName(name).get();
+                DaemonSetReadiness.Result result = DaemonSetReadiness.check(ds, offline, this::nodes,
                         () -> pods.computeIfAbsent(ns, key -> client.pods().inNamespace(key).list().getItems()),
                         () -> revisions.computeIfAbsent(ns, key -> client.apps().controllerRevisions()
                                 .inNamespace(key).list().getItems()));
@@ -141,36 +152,36 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             }
             boolean ready = switch (resource.getKind()) {
                 case "Deployment" -> {
-                    var d = client.apps().deployments().inNamespace(ns).withName(name).get();
+                    Deployment d = client.apps().deployments().inNamespace(ns).withName(name).get();
                     if (d == null || d.getStatus() == null || d.getMetadata().getDeletionTimestamp() != null) {
                         yield false;
                     }
-                    var s = d.getStatus();
-                    var replicas = ComponentReplicas.read(d);
+                    DeploymentStatus s = d.getStatus();
+                    ComponentReplicas replicas = ComponentReplicas.read(d);
                     int desired = replicas.desired();
                     yield observed(d.getMetadata().getGeneration(), s.getObservedGeneration())
                             && replicas.pending() == null && replicas.ready() == desired
                             && count(s.getReplicas()) == desired && count(s.getAvailableReplicas()) == desired;
                 }
                 case "StatefulSet" -> {
-                    var sts = client.apps().statefulSets().inNamespace(ns).withName(name).get();
+                    StatefulSet sts = client.apps().statefulSets().inNamespace(ns).withName(name).get();
                     if (sts == null || sts.getStatus() == null || sts.getMetadata().getDeletionTimestamp() != null) {
                         yield false;
                     }
-                    var replicas = ComponentReplicas.read(sts);
+                    ComponentReplicas replicas = ComponentReplicas.read(sts);
                     yield observed(sts.getMetadata().getGeneration(), sts.getStatus().getObservedGeneration())
                             && replicas.pending() == null && Objects.equals(replicas.ready(), replicas.desired());
                 }
                 case "PersistentVolumeClaim" -> {
-                    var pvc = client.persistentVolumeClaims().inNamespace(ns).withName(name).get();
+                    PersistentVolumeClaim pvc = client.persistentVolumeClaims().inNamespace(ns).withName(name).get();
                     yield pvc != null && pvc.getStatus() != null && "Bound".equals(pvc.getStatus().getPhase());
                 }
                 case "Service" -> {
-                    var svc = client.services().inNamespace(ns).withName(name).get();
+                    Service svc = client.services().inNamespace(ns).withName(name).get();
                     if (svc == null || svc.getSpec() == null) {
                         yield false;
                     }
-                    var spec = svc.getSpec();
+                    ServiceSpec spec = svc.getSpec();
                     yield "ExternalName".equals(spec.getType()) || (spec.getClusterIP() != null && !spec.getClusterIP().isBlank()
                             && (!"LoadBalancer".equals(spec.getType()) || !spec.getExternalIPs().isEmpty()
                             || svc.getStatus() != null && svc.getStatus().getLoadBalancer() != null
@@ -180,7 +191,8 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
                 case "ReplicaSet" -> client.apps().replicaSets().inNamespace(ns).withName(name).isReady();
                 case "ReplicationController" -> client.replicationControllers().inNamespace(ns).withName(name).isReady();
                 case "CustomResourceDefinition" -> {
-                    var crd = client.apiextensions().v1().customResourceDefinitions().withName(name).get();
+                    CustomResourceDefinition crd =
+                            client.apiextensions().v1().customResourceDefinitions().withName(name).get();
                     yield crd != null && crd.getStatus() != null && crd.getStatus().getConditions().stream()
                             .anyMatch(c -> "Established".equals(c.getType()) && "True".equals(c.getStatus()));
                 }
@@ -199,10 +211,12 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             case "ClusterPolicy" -> "clusterpolicies";
             default -> kind.toLowerCase(Locale.ROOT) + "s";
         };
-        var type = new CustomResourceDefinitionContext.Builder().withGroup(version[0]).withVersion(version[1])
+        CustomResourceDefinitionContext type = new CustomResourceDefinitionContext.Builder().withGroup(version[0]).withVersion(version[1])
                 .withKind(kind).withPlural(plural).withScope(gpu ? "Cluster" : "Namespaced").build();
-        var crs = client.genericKubernetesResources(type);
-        var live = gpu ? crs.withName(name).get() : crs.inNamespace(ns).withName(name).get();
+        MixedOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> crs =
+                client.genericKubernetesResources(type);
+        GenericKubernetesResource live = gpu ? crs.withName(name).get() : crs.inNamespace(ns).withName(name).get();
         if (live == null || live.getMetadata().getDeletionTimestamp() != null) {
             return false;
         }

@@ -59,11 +59,11 @@ class IstioGatewayCertificateTest {
 
     @BeforeAll
     static void generateEphemeralCertificate() throws Exception {
-        var generator = KeyPairGenerator.getInstance("RSA");
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         pair = generator.generateKeyPair();
         crt = certificate(false, false, KeyPurposeId.id_kp_serverAuth);
-        var encoded = pair.getPrivate().getEncoded();
+        byte[] encoded = pair.getPrivate().getEncoded();
         pkcs8 = pem("PRIVATE KEY", encoded);
         pkcs1 = pem("RSA PRIVATE KEY", PrivateKeyInfo.getInstance(encoded).parsePrivateKey().toASN1Primitive().getEncoded());
     }
@@ -76,8 +76,8 @@ class IstioGatewayCertificateTest {
     /** 只在内存中生成测试用证书，不读取真实的证书文件。 */
     @SuppressWarnings("deprecation")
     private static String certificate(boolean ca, boolean expired, KeyPurposeId usage) throws Exception {
-        var cert = new X509V3CertificateGenerator();
-        var name = new X500Principal("CN=test-only");
+        X509V3CertificateGenerator cert = new X509V3CertificateGenerator();
+        X500Principal name = new X500Principal("CN=test-only");
         cert.setIssuerDN(name);
         cert.setSubjectDN(name);
         cert.setSerialNumber(BigInteger.ONE);
@@ -105,9 +105,9 @@ class IstioGatewayCertificateTest {
 
     @Test
     void reuseValidatesPublicCertificateAndNeverReadsOrWritesPrivateKeyMaterial() {
-        var selected = new AppGatewayHttps.Settings("service.example.test", "external-tls");
+        AppGatewayHttps.Settings selected = new AppGatewayHttps.Settings("service.example.test", "external-tls");
         when(namespace.withName("external-tls")).thenReturn(target);
-        var secret = TlsSecretObjects.build(SECRET_NAMESPACE, "external-tls", crt, pkcs8);
+        Secret secret = TlsSecretObjects.build(SECRET_NAMESPACE, "external-tls", crt, pkcs8);
         secret.getData().put("tls.key", "not-base64-never-decode");
         when(target.get()).thenReturn(secret);
         IstioGatewayCertificate.configure(client, selected, " ", null);
@@ -121,20 +121,20 @@ class IstioGatewayCertificateTest {
     void acceptsRsaPkcs1ChainAndUpdatesWithPkcs8UsingTheCurrentVersion() throws Exception {
         String chain = crt + certificate(true, false, KeyPurposeId.id_kp_serverAuth);
         IstioGatewayCertificate.configure(client, DEFAULTS, chain, pkcs1);
-        var captured = ArgumentCaptor.forClass(Secret.class);
+        ArgumentCaptor<Secret> captured = ArgumentCaptor.forClass(Secret.class);
         verify(namespace).resource(captured.capture());
         verify(write).create();
-        var created = captured.getValue();
+        Secret created = captured.getValue();
         assertThat(created.getMetadata().getNamespace()).isEqualTo("istio-system");
         assertThat(created.getMetadata().getName()).isEqualTo("ackcp-cloud-tls");
         assertThat(created.getType()).isEqualTo("kubernetes.io/tls");
         assertThat(created.getData().keySet()).containsExactlyInAnyOrder("tls.crt", "tls.key");
-        var current = new SecretBuilder(created).editMetadata().withResourceVersion("42")
+        Secret current = new SecretBuilder(created).editMetadata().withResourceVersion("42")
                 .addToAnnotations("keep", "this").endMetadata().build();
         when(target.get()).thenReturn(current);
         IstioGatewayCertificate.configure(client, DEFAULTS, crt, pkcs8);
         verify(namespace, Mockito.times(2)).resource(captured.capture());
-        var updated = captured.getValue();
+        Secret updated = captured.getValue();
         assertThat(updated.getMetadata().getResourceVersion()).isEqualTo("42");
         assertThat(updated.getMetadata().getAnnotations()).containsEntry("keep", "this");
         assertThat(updated.getData().get("tls.key").equals(created.getData().get("tls.key"))).isFalse();
@@ -144,9 +144,9 @@ class IstioGatewayCertificateTest {
 
     @Test
     void rejectsExpiredCaClientOnlyAndMismatchedPrivateKeyBeforeWriting() throws Exception {
-        var expired = certificate(false, true, KeyPurposeId.id_kp_serverAuth);
-        var ca = certificate(true, false, KeyPurposeId.id_kp_serverAuth);
-        var clientOnly = certificate(false, false, KeyPurposeId.id_kp_clientAuth);
+        String expired = certificate(false, true, KeyPurposeId.id_kp_serverAuth);
+        String ca = certificate(true, false, KeyPurposeId.id_kp_serverAuth);
+        String clientOnly = certificate(false, false, KeyPurposeId.id_kp_clientAuth);
         assertThatThrownBy(() -> IstioGatewayCertificate.configure(client, DEFAULTS, expired, pkcs8))
                 .hasMessageContaining("有效期");
         assertThatThrownBy(() -> IstioGatewayCertificate.configure(client, DEFAULTS, ca, pkcs8))
@@ -165,14 +165,14 @@ class IstioGatewayCertificateTest {
 
     @Test
     void importCannotTakeOverExistingOrCertManagerSecrets() {
-        var external = new AppGatewayHttps.Settings("ackcp.cloud", "other");
+        AppGatewayHttps.Settings external = new AppGatewayHttps.Settings("ackcp.cloud", "other");
         assertThatThrownBy(() -> IstioGatewayCertificate.configure(client, external, crt, pkcs8))
                 .hasMessageContaining("专用");
-        var unrelated = new SecretBuilder(TlsSecretObjects.build(SECRET_NAMESPACE, SECRET_NAME, crt, pkcs8))
+        Secret unrelated = new SecretBuilder(TlsSecretObjects.build(SECRET_NAMESPACE, SECRET_NAME, crt, pkcs8))
                 .editMetadata().withResourceVersion("1").endMetadata().build();
-        var managed = new SecretBuilder(unrelated).editMetadata()
+        Secret managed = new SecretBuilder(unrelated).editMetadata()
                 .addToLabels("platform.coding/istio-gateway-tls", "true").endMetadata().build();
-        var certManager = new SecretBuilder(managed).editMetadata()
+        Secret certManager = new SecretBuilder(managed).editMetadata()
                 .addToAnnotations("cert-manager.io/certificate-name", "existing").endMetadata().build();
         when(target.get()).thenReturn(unrelated, certManager, new SecretBuilder(managed).withImmutable(true).build());
         for (int i = 0; i < 3; i++) {

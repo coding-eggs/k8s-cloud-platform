@@ -25,18 +25,18 @@ class NfdGpuDiscoveryTest {
     @Test
     void acceptsBundledAndStandaloneWorkerInventories() {
         for (String namespace : List.of("gpu-operator", "node-feature-discovery", "kube-system")) {
-            var node = pending();
+            NodeDTO node = pending();
             discover(node, report(namespace, "8086"));
             assertThat(node.getGpu()).as(namespace).isNull();
         }
-        var node = pending();
+        NodeDTO node = pending();
         discover(node, report("gpu-operator", "10de"));
         assertThat(node.getGpu().getDiscovery()).isEqualTo("DISCOVERED");
     }
 
     @Test
     void pinnedNamespaceOverridesAllDefaults() {
-        var node = pending();
+        NodeDTO node = pending();
         discover(node, report("custom-nfd", "8086"));
         assertThat(node.getGpu().getDiscovery()).isEqualTo("PENDING");
         node.getLabels().put("platform.node-restriction.kubernetes.io/gpu-nfd-namespace", "custom-nfd");
@@ -49,13 +49,13 @@ class NfdGpuDiscoveryTest {
 
     @Test
     void unverifiedOrConflictingReportsCannotDeclareAnAbsentGpu() {
-        var node = pending();
-        var mismatch = report("gpu-operator", "8086");
+        NodeDTO node = pending();
+        GenericKubernetesResource mismatch = report("gpu-operator", "8086");
         mismatch.getMetadata().getLabels().put("nfd.node.kubernetes.io/node-name", "other");
-        var anonymous = report("kube-system", "8086");
+        GenericKubernetesResource anonymous = report("kube-system", "8086");
         anonymous.getMetadata().getAnnotations().put("nfd.node.kubernetes.io/worker.version", " ");
-        var incomplete = report("node-feature-discovery", "invalid");
-        for (var report : List.of(mismatch, anonymous, incomplete)) {
+        GenericKubernetesResource incomplete = report("node-feature-discovery", "invalid");
+        for (GenericKubernetesResource report : List.of(mismatch, anonymous, incomplete)) {
             discover(node, report);
             assertThat(node.getGpu().getDiscovery()).isEqualTo("PENDING");
         }
@@ -65,18 +65,18 @@ class NfdGpuDiscoveryTest {
 
     @Test
     void pciInventoryCannotExcludeWslGpuExposedThroughDxg() {
-        var kernel = pending();
+        NodeDTO kernel = pending();
         kernel.setKernelVersion("6.6.87.2-microsoft-standard-WSL2");
-        var manual = pending();
+        NodeDTO manual = pending();
         manual.getLabels().put("platform.coding.com/gpu-discovery", "wsl-dxg-manual");
-        for (var node : List.of(kernel, manual)) {
+        for (NodeDTO node : List.of(kernel, manual)) {
             discover(node, report("gpu-operator", "1414"));
             assertThat(node.getGpu().getDiscovery()).isEqualTo("PENDING");
         }
     }
 
     private static NodeDTO pending() {
-        var node = new NodeDTO();
+        NodeDTO node = new NodeDTO();
         node.setName("worker-1");
         node.setLabels(new HashMap<>(Map.of("feature.node.kubernetes.io/cpu-cpuid.AVX", "true")));
         node.setGpu(new NodeGpuDTO());
@@ -106,12 +106,12 @@ class NfdGpuDiscoveryTest {
     }
 
     private static void discover(NodeDTO node, GenericKubernetesResource... reports) {
-        var client = mock(KubernetesClient.class);
+        KubernetesClient client = mock(KubernetesClient.class);
         MixedOperation<GenericKubernetesResource, GenericKubernetesResourceList, Resource<GenericKubernetesResource>> op = mock();
         AnyNamespaceOperation<GenericKubernetesResource, GenericKubernetesResourceList, Resource<GenericKubernetesResource>> all = mock();
         when(client.genericKubernetesResources(any(ResourceDefinitionContext.class))).thenReturn(op);
         when(op.inAnyNamespace()).thenReturn(all);
-        var list = new GenericKubernetesResourceList();
+        GenericKubernetesResourceList list = new GenericKubernetesResourceList();
         list.setItems(List.of(reports));
         when(all.list()).thenReturn(list);
         NfdGpuDiscovery.complete(client, List.of(node));

@@ -20,7 +20,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        for (var route : PodTerminalRoute.values()) {
+        for (PodTerminalRoute route : PodTerminalRoute.values()) {
             registry.addHandler(podExecRelayHandler, route.path())
                     .addInterceptors(authorization.forRoute(route))
                     .setAllowedOriginPatterns("*");

@@ -127,7 +127,7 @@ class PipelineRunFinisherTest {
     @Test
     void aDelayedTimeoutKeepsTektonsObservedTerminalStatus() {
         opsAre(ops);
-        var succeeded = snapshot("SUCCEEDED");
+        PipelineRunSnapshotDTO succeeded = snapshot("SUCCEEDED");
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(succeeded);
 
         assertThat(finisher.finish("c1", "ns1", "r1", true)).isTrue();
@@ -137,7 +137,7 @@ class PipelineRunFinisherTest {
     @Test
     void aDuplicateFinisherUsesTheCommittedOutcomeForWorkspaceCleanup() {
         opsAre(ops);
-        var stale = snapshot("SUCCEEDED");
+        PipelineRunSnapshotDTO stale = snapshot("SUCCEEDED");
         when(ops.snapshot("c1", "ns1", "r1", 1024)).thenReturn(stale);
         when(archive.persist(stale)).thenReturn("TIMEOUT");
         when(ops.workspaceClaimName("ns1", "r1")).thenReturn("claim");

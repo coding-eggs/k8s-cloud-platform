@@ -2,6 +2,9 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
@@ -19,14 +22,14 @@ class AppInitScriptsTest {
     @ParameterizedTest
     @ValueSource(strings = {"mysql", "postgresql", "redis", "elasticsearch", "kafka"})
     void actualManifestParserFindsScriptMountOnTheInitContainer(String code) {
-        var request = req(code, "test payload");
+        AppInitRequestDTO request = req(code, "test payload");
         if ("kafka".equals(code)) {
             request.setSecretName(null);
         }
-        var parsed = ManifestApplier.parse(AppInitScripts.jobFor(request)).getFirst();
+        GenericKubernetesResource parsed = ManifestApplier.parse(AppInitScripts.jobFor(request)).getFirst();
         Job job = Serialization.unmarshal(Serialization.asJson(parsed), Job.class);
-        var pod = job.getSpec().getTemplate().getSpec();
-        var container = pod.getContainers().getFirst();
+        PodSpec pod = job.getSpec().getTemplate().getSpec();
+        Container container = pod.getContainers().getFirst();
         assertThat(container.getName()).isEqualTo("init");
         assertThat(container.getEnv()).extracting(e -> e.getName()).contains("HOST", "PORT");
         assertThat(container.getVolumeMounts()).singleElement().satisfies(mount -> {

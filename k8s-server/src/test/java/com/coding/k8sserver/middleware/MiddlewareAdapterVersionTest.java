@@ -1,5 +1,6 @@
 package com.coding.k8sserver.middleware;
 
+import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
@@ -19,7 +20,7 @@ class MiddlewareAdapterVersionTest {
     private final MiddlewareAdapter adapter = new RedisMiddlewareAdapter();
 
     private static Pod pod(String... images) {
-        var containers = Arrays.stream(images)
+        List<Container> containers = Arrays.stream(images)
                 .map(img -> new ContainerBuilder().withName("c" + img.hashCode()).withImage(img).build())
                 .toList();
         return new PodBuilder().withNewMetadata().withName("p").endMetadata()
@@ -29,7 +30,7 @@ class MiddlewareAdapterVersionTest {
     @Test
     void versionComesFromTheMainContainerImage() {
         // 主容器在前、exporter 边车在后：不能取错成 exporter 的 tag
-        var pods = List.of(pod("docker.io/redis:7.2.5", "quay.io/prometheuscommunity/exporter:v1.7.0"));
+        List<Pod> pods = List.of(pod("docker.io/redis:7.2.5", "quay.io/prometheuscommunity/exporter:v1.7.0"));
 
         assertThat(adapter.deployedVersion(null, pods)).isEqualTo("7.2.5");
     }
@@ -45,7 +46,7 @@ class MiddlewareAdapterVersionTest {
     void firstImageSkipsPodsWithoutContainers() {
         Pod empty = new PodBuilder().withNewMetadata().withName("pending").endMetadata()
                 .withNewSpec().endSpec().build();
-        var pods = List.of(empty, pod("ghcr.io/cloudnative-pg/postgresql:16.4"));
+        List<Pod> pods = List.of(empty, pod("ghcr.io/cloudnative-pg/postgresql:16.4"));
 
         assertThat(MiddlewareAdapter.firstImage(pods)).isEqualTo("ghcr.io/cloudnative-pg/postgresql:16.4");
     }

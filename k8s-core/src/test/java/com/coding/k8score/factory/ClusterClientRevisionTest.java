@@ -27,11 +27,11 @@ class ClusterClientRevisionTest {
     private final K8sClusterMapper store = mock(K8sClusterMapper.class);
 
     private KubernetesClientFactory replica() {
-        var factory = spy(new KubernetesClientFactory());
+        KubernetesClientFactory factory = spy(new KubernetesClientFactory());
         ReflectionTestUtils.setField(factory, "k8sClusterMapper", store);
         doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createAdminClient(any());
-        var tenants = mock(PlatformTenantMapper.class);
-        var tenant = new PlatformTenant();
+        PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
+        PlatformTenant tenant = new PlatformTenant();
         tenant.setId("t");
         tenant.setServiceAccount("tenant");
         tenant.setStatus((byte) 1);
@@ -46,7 +46,7 @@ class ClusterClientRevisionTest {
     }
 
     private K8sCluster register(long revision, boolean enabled) {
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setClusterId("c");
         cluster.setConnectionRevision(revision);
         cluster.setEnabled(enabled ? 1 : 0);
@@ -59,17 +59,17 @@ class ClusterClientRevisionTest {
     @Test
     void everyReplicaRotatesOnAccessAndRefusesDisabledOrDeletedCluster() {
         register(1, true);
-        var first = replica();
-        var second = replica();
-        var previous = second.getAdminClient("c");
-        var previousTenant = second.getTenantClient("c", "t");
+        KubernetesClientFactory first = replica();
+        KubernetesClientFactory second = replica();
+        KubernetesClient previous = second.getAdminClient("c");
+        KubernetesClient previousTenant = second.getTenantClient("c", "t");
         assertThat(second.getAdminClient("c")).isSameAs(previous);
         assertThat(second.getTenantClient("c", "t")).isSameAs(previousTenant);
         first.getAdminClient("c");
 
         register(2, true);
         first.evictAdminClient("c");
-        var newTenant = second.getTenantClient("c", "t");
+        KubernetesClient newTenant = second.getTenantClient("c", "t");
         assertThat(newTenant).isNotSameAs(previousTenant);
         assertThat(second.getAdminClient("c")).isNotSameAs(previous);
         verify(previous).close();
@@ -80,7 +80,7 @@ class ClusterClientRevisionTest {
         verify(newTenant).close();
         assertThatThrownBy(() -> first.adminKubeconfig("c")).isInstanceOf(CloudPlatformException.class);
         register(4, true);
-        var reactivated = second.getAdminClient("c");
+        KubernetesClient reactivated = second.getAdminClient("c");
         when(store.selectConnectionState("c")).thenReturn(null);
         assertThatThrownBy(() -> second.getAdminClient("c")).isInstanceOf(CloudPlatformException.class);
         verify(reactivated).close();
@@ -89,9 +89,9 @@ class ClusterClientRevisionTest {
     @Test
     void idleReplicaClosesOldConnectionsOnProbeAndIgnoresOlderSnapshot() {
         register(7, true);
-        var factory = replica();
-        var admin = factory.getAdminClient("c");
-        var tenant = factory.getTenantClient("c", "t");
+        KubernetesClientFactory factory = replica();
+        KubernetesClient admin = factory.getAdminClient("c");
+        KubernetesClient tenant = factory.getTenantClient("c", "t");
         register(6, false);
         factory.probeAllClusters();
         verify(admin, never()).close();

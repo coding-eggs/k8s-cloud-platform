@@ -1,10 +1,12 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.*;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigDecimal;
@@ -23,8 +25,8 @@ public class GpuQuotaManagement {
                 || !ns.matches("[a-z0-9]([-a-z0-9]*[a-z0-9])?")) {
             throw invalid("请选择集群和命名空间");
         }
-        var client = clients.getAdminClient(cluster);
-        var current = client.namespaces().withName(ns).get();
+        KubernetesClient client = clients.getAdminClient(cluster);
+        Namespace current = client.namespaces().withName(ns).get();
         if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("命名空间不存在或正在删除");
         }
@@ -45,7 +47,7 @@ public class GpuQuotaManagement {
     }
 
     private static Map<String,Long> limits(ResourceQuota live) {
-        var hard = new TreeMap<String,Long>();
+        TreeMap<String, Long> hard = new TreeMap<String,Long>();
         if (live != null) {
             live.getSpec().getHard().forEach((key,q) -> hard.put(key,q.getNumericalAmount().longValueExact()));
         }
@@ -53,15 +55,15 @@ public class GpuQuotaManagement {
     }
 
     public View apply(Change change) {
-        var t = target(change.clusterId(),change.namespace());
-        var live = GpuNativeQuota.read(t.client,t.ns);
+        Target t = target(change.clusterId(),change.namespace());
+        ResourceQuota live = GpuNativeQuota.read(t.client,t.ns);
         long revision = revision(live);
         if (!t.uid.equals(change.namespaceUid()) || !Objects.equals(change.revision(),revision)) {
             throw invalid("命名空间或配额版本已变化，请刷新");
         }
-        var rules = GpuQuotaRules.observe(t.client);
-        var hard = limits(live);
-        var requested = change.limits() == null ? Map.<String,BigDecimal>of() : change.limits();
+        GpuQuotaRules rules = GpuQuotaRules.observe(t.client);
+        Map<String, Long> hard = limits(live);
+        Map<String, BigDecimal> requested = change.limits() == null ? Map.<String,BigDecimal>of() : change.limits();
         if (change.revoke() != null) {
             for (String id : change.revoke()) {
                 if (!hard.containsKey(KEY + id) || requested.containsKey(id)) {
@@ -70,9 +72,9 @@ public class GpuQuotaManagement {
                 hard.put(KEY + id,0L);
             }
         }
-        for (var entry : requested.entrySet()) {
+        for (Map.Entry<String, BigDecimal> entry : requested.entrySet()) {
             String id = entry.getKey();
-            var value = entry.getValue();
+            BigDecimal value = entry.getValue();
             if (!rules.ids().contains(id) || value == null || value.signum()<0 || value.stripTrailingZeros().scale()>0
                     || value.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE))>0) {
                 throw invalid("需选择已发现的 DRA 规格并填写非负整数张数");
@@ -87,7 +89,7 @@ public class GpuQuotaManagement {
         if (hard.isEmpty()) {
             throw invalid("请选择 GPU 规格");
         }
-        for (var id : requested.keySet()) {
+        for (String id : requested.keySet()) {
             rules.ensureClass(t.client,id);
         }
         if (!hard.equals(limits(live))) {
@@ -97,26 +99,26 @@ public class GpuQuotaManagement {
     }
 
     public View read(Query query) {
-        var t = target(query.clusterId(),query.namespace());
+        Target t = target(query.clusterId(),query.namespace());
         return view(t,GpuQuotaRules.observe(t.client));
     }
 
     View read(Query query,GpuQuotaRules rules) { return view(target(query.clusterId(),query.namespace()),rules); }
 
     private static View view(Target t,GpuQuotaRules rules) {
-        var live = GpuNativeQuota.read(t.client,t.ns);
+        ResourceQuota live = GpuNativeQuota.read(t.client,t.ns);
         long revision = revision(live);
-        var hard = limits(live);
-        var ids = new TreeSet<>(rules.ids());
+        Map<String, Long> hard = limits(live);
+        TreeSet<String> ids = new TreeSet<>(rules.ids());
         hard.keySet().forEach(key -> ids.add(key.substring(KEY.length())));
         boolean ready = live == null || GpuNativeQuota.effective(live,t.ns,t.uid,hard);
-        var specs = rules.describe(t.client, ids);
-        var rows = new ArrayList<Row>();
+        Map<String, GpuQuotaRules.QuotaSpec> specs = rules.describe(t.client, ids);
+        ArrayList<GpuNamespaceQuota.Row> rows = new ArrayList<Row>();
         for (String id : ids) {
             String key = DraInventory.PREFIX + id;
             Long limit = hard.get(KEY + id);
             Long used = GpuNativeQuota.used(live,key);
-            var spec = specs.get(id);
+            GpuQuotaRules.QuotaSpec spec = specs.get(id);
             rows.add(new Row(id,key,mode(spec.state(), limit),limit,used,
                     ready && limit != null && used != null ? Math.max(0,limit-used) : null,
                     rules.allocatable(id),spec.product(),spec.nominalGb()));
@@ -133,12 +135,12 @@ public class GpuQuotaManagement {
     }
 
     public GpuRequestOptions options(Query query) {
-        var client = clients.getAdminClient(query.clusterId());
+        KubernetesClient client = clients.getAdminClient(query.clusterId());
         // 此接口也用于提交、审批和重试，读取当前供给，避免沿用预览时的缓存。
-        var rules = GpuQuotaRules.observe(client);
+        GpuQuotaRules rules = GpuQuotaRules.observe(client);
         View view;
         if (query.namespace() == null) {
-            var specs = rules.describe(client, rules.ids());
+            Map<String, GpuQuotaRules.QuotaSpec> specs = rules.describe(client, rules.ids());
             view = new View(null,0,"NEW",null,rules.ids().stream()
                     .map(id -> new Row(id,DraInventory.PREFIX+id,mode(specs.get(id).state(),null),null,null,null,
                             rules.allocatable(id),rules.product(id),rules.nominalGb(id))).toList());

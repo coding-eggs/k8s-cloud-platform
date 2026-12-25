@@ -50,9 +50,9 @@ class AppServiceFeaturesTest {
 
     @Test
     void aSharedFlagDoesNotHideNewTracingOrLogCapture() {
-        var logs = d("otel", Map.of("logs", true));
-        var both = d("otel", Map.of("logs", true, "tracing", true));
-        var file = d("otel", Map.of("logs", true, "tracing", true, "logMode", "file"));
+        Map<String, Object> logs = d("otel", Map.of("logs", true));
+        Map<String, Object> both = d("otel", Map.of("logs", true, "tracing", true));
+        Map<String, Object> file = d("otel", Map.of("logs", true, "tracing", true, "logMode", "file"));
         assertThat(AppServiceFeatures.newlyEnabled(logs, both)).containsExactly("otel-collection");
         assertThat(AppServiceFeatures.newlyEnabled(both, logs)).isEmpty();
         assertThat(AppServiceFeatures.newlyEnabled(both, file)).containsExactly("otel-logs");
@@ -61,8 +61,8 @@ class AppServiceFeaturesTest {
 
     @Test
     void aSharedFlagDoesNotHideFirstWaypointOrGatewayProtocolChanges() {
-        var l4 = d("mesh", Map.of("dataplaneMode", "ambient", "useWaypoint", "none"));
-        var l7 = d("mesh", Map.of("dataplaneMode", "ambient", "useWaypoint", "wp"));
+        Map<String, Object> l4 = d("mesh", Map.of("dataplaneMode", "ambient", "useWaypoint", "none"));
+        Map<String, Object> l7 = d("mesh", Map.of("dataplaneMode", "ambient", "useWaypoint", "wp"));
         assertThat(AppServiceFeatures.newlyEnabled(l4, l7)).containsExactly("ambient-mesh");
         assertThat(AppServiceFeatures.newlyEnabled(d("mesh", Map.of("useWaypoint", "wp")), l7))
                 .containsExactly("ambient-mesh");

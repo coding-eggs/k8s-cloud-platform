@@ -26,23 +26,23 @@ class K8sComponentClientTest {
 
     @Test
     void onlyTheDedicatedHttpsEndpointReceivesThePem() {
-        var gateway = mock(K8sServerGateway.class);
-        var client = new K8sComponentClient(gateway);
+        K8sServerGateway gateway = mock(K8sServerGateway.class);
+        K8sComponentClient client = new K8sComponentClient(gateway);
         client.applyIstioHttps("c1", AppGatewayHttps.DEFAULTS, "cert-pem", "key-pem");
         client.ensureExternalGateway("c1", "istio-system", "external-gateway", "external-gateway",
                 List.of(), null, AppGatewayHttps.DEFAULTS);
 
-        var input = ArgumentCaptor.forClass(IstioHttpsRequestDTO.class);
+        ArgumentCaptor<IstioHttpsRequestDTO> input = ArgumentCaptor.forClass(IstioHttpsRequestDTO.class);
         verify(gateway).exchange(eq(HttpMethod.POST), eq("/components/istio-https"),
                 isNull(), input.capture(), any());
-        var value = input.getValue();
+        IstioHttpsRequestDTO value = input.getValue();
         assertThat(value.getClusterId()).isEqualTo("c1");
         assertThat(value.getSettings()).isEqualTo(AppGatewayHttps.DEFAULTS);
         assertThat(value.getTlsCert()).isEqualTo("cert-pem");
         assertThat(value.getTlsKey()).isEqualTo("key-pem");
         assertThat(value.toString()).doesNotContain("cert-pem", "key-pem");
 
-        var external = ArgumentCaptor.forClass(ExternalGatewayRequestDTO.class);
+        ArgumentCaptor<ExternalGatewayRequestDTO> external = ArgumentCaptor.forClass(ExternalGatewayRequestDTO.class);
         verify(gateway).exchange(eq(HttpMethod.POST), eq("/components/external-gateway"),
                 isNull(), external.capture(), any());
         assertThat(external.getValue().getIstioHttps()).isEqualTo(AppGatewayHttps.DEFAULTS);
@@ -51,7 +51,7 @@ class K8sComponentClientTest {
 
     @Test
     void calicoHostEndpointUsesTheCurrentClustersReadEndpoint() {
-        var gateway = mock(K8sServerGateway.class);
+        K8sServerGateway gateway = mock(K8sServerGateway.class);
         new K8sComponentClient(gateway).calicoHostEndpoint("c1");
         verify(gateway).exchange(eq(HttpMethod.GET), eq("/components/calico-host-endpoint"),
                 eq(Map.of("clusterId", "c1")), isNull(), any());

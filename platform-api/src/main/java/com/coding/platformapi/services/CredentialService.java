@@ -641,7 +641,7 @@ public class CredentialService {
                 .sorted(Comparator.comparing(PlatformCredential::getName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(c -> {
-                    var gate = pipelineRegistryGate(c, gates);
+                    HarborInstallLocator.Gate gate = pipelineRegistryGate(c, gates);
                     return new ConnectionView(c.getId(), c.getName(), c.getEndpoint(),
                             projectByCredential.get(c.getId()), gate.issue(), gate.warning());
                 })

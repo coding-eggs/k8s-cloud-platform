@@ -39,7 +39,7 @@ class CredentialControllerTest {
 
     @Test
     void auditedTargetsNeverReachSensitiveRequestFields() {
-        var offenders = auditedMethods().stream()
+        List<String> offenders = auditedMethods().stream()
                 .map(m -> m.getAnnotation(Auditable.class).target())
                 .filter(t -> !ALLOWED_TARGETS.contains(t))
                 .toList();
@@ -53,7 +53,7 @@ class CredentialControllerTest {
     void auditedMethodsAreExactlyTheThreeWritesPlusTest() {
         // 列表是纯读，不标审计；其余四个（create/update/delete/test）全标。
         // 测试连接要标 —— 它真的解密凭据并出站打对端，是本批唯一的「使用」路径。
-        var actions = auditedMethods().stream()
+        List<String> actions = auditedMethods().stream()
                 .map(m -> m.getAnnotation(Auditable.class).action())
                 .sorted()
                 .toList();

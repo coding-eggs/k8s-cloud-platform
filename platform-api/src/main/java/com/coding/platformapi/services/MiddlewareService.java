@@ -26,6 +26,7 @@ import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -45,6 +46,7 @@ import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
+import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import com.coding.platformapi.models.MiddlewareInstanceDetail;
 import com.coding.platformapi.models.MiddlewareDeleteRequest;
@@ -207,7 +209,7 @@ public class MiddlewareService {
     public MiddlewareFormOptionsDTO formOptions(String clusterId, String tenantId) {
         requireCluster(clusterId);
         MiddlewareFormOptionsDTO out = new MiddlewareFormOptionsDTO();
-        var spaces = tenantId == null ? allocations.listActiveByCluster(clusterId)
+        List<PlatformTenantNamespace> spaces = tenantId == null ? allocations.listActiveByCluster(clusterId)
                 : allocations.listByTenantAndCluster(tenantId, clusterId);
         out.setNamespaces(spaces.stream()
                 .filter(a -> tenantId == null || tenantId.equals(a.getTenantId()))
@@ -217,12 +219,12 @@ public class MiddlewareService {
         Map<String, String> issues = new LinkedHashMap<>();
         Map<String, String> warnings = new LinkedHashMap<>();
         try {
-            var provisioners = storageClasses.provisioners(clusterId);
+            List<StorageClassProvisionerDTO> provisioners = storageClasses.provisioners(clusterId);
             out.setStorageClasses(provisioners.stream()
                     .map(StorageClassProvisionerDTO::getName)
                     .filter(Objects::nonNull)
                     .sorted().toList());
-            for (var sc : provisioners) {
+            for (StorageClassProvisionerDTO sc : provisioners) {
                 if (sc.getName() == null) {
                     continue;
                 }
@@ -247,7 +249,7 @@ public class MiddlewareService {
         out.setStorageClassIssues(issues);
         out.setStorageClassWarnings(warnings);
         try {
-            var objectStorage = components.flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE);
+            ComponentFlagDTO objectStorage = components.flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE);
             out.setObjectStorageIssue(ComponentFeatureGuard.unavailableReason(objectStorage));
             if (out.getObjectStorageIssue() == null) {
                 out.setObjectStorageWarning(objectStorage.warning());
@@ -256,7 +258,7 @@ public class MiddlewareService {
             out.setObjectStorageIssue("无法读取对象存储状态，请重新探测");
         }
         out.setObjectStorageAvailable(out.getObjectStorageIssue() == null);
-        var imageGate = imageRegistry.platformGate(clusterId);
+        HarborInstallLocator.Gate imageGate = imageRegistry.platformGate(clusterId);
         out.setPlatformImageIssue(imageGate.issue());
         out.setPlatformImageWarning(imageGate.warning());
         return out;
@@ -370,16 +372,16 @@ public class MiddlewareService {
             req.setInstanceIds(group.stream().collect(Collectors.toMap(
                     PlatformMiddlewareInstance::getName, PlatformMiddlewareInstance::getId, (a, b) -> a)));
             req.setTenantId(first.getTenantId());
-            var result = client.status(first.getCode(), req);
+            List<MiddlewareStatusResultDTO> result = client.status(first.getCode(), req);
             // 空响应仍视为调用成功，保留原状态。只有捕获到运行时异常才返回 false。
             if (result == null || result.isEmpty()) {
                 return true;
             }
-            var byName = result.stream().collect(Collectors.toMap(
+            Map<String, MiddlewareStatusResultDTO> byName = result.stream().collect(Collectors.toMap(
                     MiddlewareStatusResultDTO::getName, r -> r,
                     (a, b) -> a));
             for (PlatformMiddlewareInstance row : group) {
-                var s = byName.get(row.getName());
+                MiddlewareStatusResultDTO s = byName.get(row.getName());
                 if (s != null) {
                     row.setStatus(mapK8sStatus(row.getStatus(), s.getStatus()));
                     row.setMessage(s.getMessage());
@@ -424,8 +426,8 @@ public class MiddlewareService {
         if (tenantId != null && allocations.selectByTenantClusterNs(tenantId, req.getClusterId(), req.getNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "该命名空间未分配、已到期或正在回收");
         }
-        var item = catalog.require(req.getCode());
-        var mode = catalog.requireMode(item, req.getMode());
+        MiddlewareCatalog.Item item = catalog.require(req.getCode());
+        MiddlewareCatalog.Mode mode = catalog.requireMode(item, req.getMode());
         if (req.getReplicas() != null && req.getReplicas() < mode.minReplicas()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     item.name() + " 的「" + mode.label() + "」至少需要 " + mode.minReplicas() + " 个节点");
@@ -903,7 +905,8 @@ public class MiddlewareService {
         }
         String regex = "^(?:" + pods.stream().map(MiddlewareService::escapeRegex)
                 .collect(Collectors.joining("|")) + ")$";
-        var base = metrics.middlewareInstance(instance.getClusterId(), instance.getNamespace(), regex, start, end);
+        MiddlewareMetricsResponse base =
+                metrics.middlewareInstance(instance.getClusterId(), instance.getNamespace(), regex, start, end);
         // 业务指标默认不采：只有创建时打开了开关（spec_json.metricsEnabled）才去查
         if (!Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("metricsEnabled"))) {
             return base.withBusiness(List.of());
@@ -1223,7 +1226,7 @@ public class MiddlewareService {
 
     /** 该中间件的默认形态（画布建实例时没选形态就用它）。 */
     public String defaultMode(String code) {
-        var item = catalog.require(code);
+        MiddlewareCatalog.Item item = catalog.require(code);
         return item.modes().isEmpty() ? null : item.modes().get(0).mode();
     }
 
@@ -1259,7 +1262,7 @@ public class MiddlewareService {
         MiddlewareOperatorStatusRequestDTO req = new MiddlewareOperatorStatusRequestDTO();
         req.setClusterId(clusterId);
         req.setCodes(List.of(code));
-        var status = client.operatorStatus(req).stream()
+        MiddlewareOperatorStatusDTO status = client.operatorStatus(req).stream()
                 .filter(s -> code.equals(s.getCode())).findFirst().orElse(null);
         if (status == null || !status.isAvailable()) {
             String reason = status == null || isBlank(status.getMessage())

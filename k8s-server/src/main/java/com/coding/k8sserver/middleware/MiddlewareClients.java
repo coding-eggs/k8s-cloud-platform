@@ -18,8 +18,9 @@ final class MiddlewareClients {
     private final KubernetesClientFactory clients;
 
     KubernetesClient namespaced(String tenantId, String clusterId, String namespace) {
-        var ctx = access.resolveNamespacedAccessOrPlatform(tenantId, clusterId, namespace);
-        var client = ctx.adminMode()
+        ResourceAccessResolver.AccessContext ctx =
+                access.resolveNamespacedAccessOrPlatform(tenantId, clusterId, namespace);
+        KubernetesClient client = ctx.adminMode()
                 ? clients.getAdminClient(clusterId)
                 : clients.getTenantClient(clusterId, ctx.tenantId());
         if (client == null) {

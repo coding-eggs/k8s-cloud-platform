@@ -134,7 +134,7 @@ public final class AppServiceDesired {
             throw bad("副本数不能为负");
         }
         out.put("replicas", replicas);
-        var gpu = AppGpuRequest.from(raw);
+        AppGpuRequest gpu = AppGpuRequest.from(raw);
         if (gpu != null) {
             out.put("gpuSpecId", gpu.specId());
             out.put("gpuCards", gpu.cards());

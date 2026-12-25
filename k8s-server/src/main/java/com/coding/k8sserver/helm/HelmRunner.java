@@ -307,7 +307,7 @@ public class HelmRunner {
 
     private HelmResult awaitComponent(String kubeconfig, String release, String namespace, long revision,
                                       ComponentWait wait, Duration limit) {
-        var manifest = exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace,
+        HelmResult manifest = exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace,
                 "--revision", String.valueOf(revision)), false);
         if (!manifest.ok()) {
             return new HelmResult(false, -1, "无法读取 " + release + " 的发布清单");

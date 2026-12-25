@@ -59,8 +59,10 @@ class ControlPlaneSchedulingTest {
     }
 
     private static Map<String, ?> affinity(String field, String key, String operator) {
-        var ordinary = Map.of("matchExpressions", List.of(Map.of("key", "disk", "operator", "Exists")));
-        var match = Map.of("matchExpressions", List.of(Map.of("key", key, "operator", operator)));
+        Map<String, List<Map<String, String>>> ordinary =
+                Map.of("matchExpressions", List.of(Map.of("key", "disk", "operator", "Exists")));
+        Map<String, List<Map<String, String>>> match =
+                Map.of("matchExpressions", List.of(Map.of("key", key, "operator", operator)));
         Object terms = field.startsWith("required")
                 ? Map.of("nodeSelectorTerms", List.of(ordinary, match))
                 : List.of(Map.of("weight", 20, "preference", ordinary), Map.of("weight", 60, "preference", match));

@@ -1,6 +1,7 @@
 package com.coding.platformapi.services.overview;
 
 import com.coding.data.models.system.StatusCount;
+import com.coding.platformapi.models.overview.AlertBreakdown;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper.NamespaceSeverityCount;
 import com.coding.platformapi.models.overview.CountBreakdown;
 import org.junit.jupiter.api.Test;
@@ -42,12 +43,12 @@ class OverviewBucketsTest {
 
     @Test
     void alertsBucketUnknownSeverityAsOther() {
-        var scopes = OverviewBuckets.namespaceAlerts("cluster-a", List.of(
+        List<AlertBreakdown.NamespaceAlerts> scopes = OverviewBuckets.namespaceAlerts("cluster-a", List.of(
                 new NamespaceSeverityCount("demo", "Critical", 1),
                 new NamespaceSeverityCount("demo", "warning", 2),
                 new NamespaceSeverityCount(null, null, 1),
                 new NamespaceSeverityCount("demo", "info", 3)));
-        var b = OverviewBuckets.alertBreakdown(scopes);
+        AlertBreakdown b = OverviewBuckets.alertBreakdown(scopes);
 
         assertThat(b.byStatus()).containsEntry("CRITICAL", 1L).containsEntry("WARNING", 2L).containsEntry("OTHER", 4L);
         assertThat(b.total()).isEqualTo(7);

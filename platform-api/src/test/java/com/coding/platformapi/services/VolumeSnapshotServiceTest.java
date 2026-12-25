@@ -100,13 +100,13 @@ class VolumeSnapshotServiceTest {
     @Test
     void snapshotWarningsOnlyApplyToUsableDriverPairsAndDoNotPreventCreation() {
         classes(true, cls("nfs-snap", NFS_CSI, true));
-        var nfs = sc("custom", NFS_CSI);
+        StorageClassProvisionerDTO nfs = sc("custom", NFS_CSI);
         nfs.setWarning("节点插件部分就绪（3/4）");
         nfs.setSnapshotWarning("快照控制器部分就绪（1/2）");
-        var other = sc("other", "external.csi");
+        StorageClassProvisionerDTO other = sc("other", "external.csi");
         other.setWarning("无匹配快照类");
         storageClasses(nfs, other);
-        var cap = svc.capability(query());
+        VolumeSnapshotCapability cap = svc.capability(query());
         assertThat(cap.available()).isTrue();
         assertThat(cap.reason()).isNull();
         assertThat(cap.warning()).contains("3/4", "1/2").doesNotContain("无匹配");
@@ -120,7 +120,7 @@ class VolumeSnapshotServiceTest {
     @Test
     void leftoverClassesCannotEnableCreationOrVerificationWithMissingDriver() {
         classes(true, cls("nfs-snap", NFS_CSI, true));
-        var nfs = sc("custom", NFS_CSI);
+        StorageClassProvisionerDTO nfs = sc("custom", NFS_CSI);
         nfs.setUnavailableReason("NFS CSI 未安装");
         storageClasses(nfs);
         pvc("Bound", "custom");
@@ -135,10 +135,10 @@ class VolumeSnapshotServiceTest {
     @Test
     void noSnapshotControllerDoesNotHideUnrelatedCsiProviders() {
         classes(true, cls("nfs-snap", NFS_CSI, true), cls("external-snap","ebs.csi.aws.com",true));
-        var nfs = sc("custom", NFS_CSI);
+        StorageClassProvisionerDTO nfs = sc("custom", NFS_CSI);
         nfs.setSnapshotUnavailableReason("快照控制器未就绪");
         storageClasses(nfs, sc("external", "ebs.csi.aws.com"));
-        var cap = svc.capability(query());
+        VolumeSnapshotCapability cap = svc.capability(query());
         assertThat(cap.available()).isTrue();
         assertThat(cap.storageClasses().getFirst().unavailableReason()).contains("快照控制器未就绪");
         assertThat(cap.storageClasses().getFirst().snapshotClasses()).isEmpty();
@@ -163,7 +163,7 @@ class VolumeSnapshotServiceTest {
 
     @Test
     void classAloneCannotEnableCreationOrCauseInvalidSnapshotReads() {
-        var options = new VolumeSnapshotClassOptionsDTO();
+        VolumeSnapshotClassOptionsDTO options = new VolumeSnapshotClassOptionsDTO();
         options.setCrdInstalled(true);
         options.setClasses(List.of(cls("snap", NFS_CSI, true)));
         options.setServedResources(List.of("volumesnapshotclasses"));
@@ -171,7 +171,7 @@ class VolumeSnapshotServiceTest {
         when(classClient.discovery("c1")).thenReturn(options.getServedResources());
         storageClasses(sc("nfs", NFS_CSI));
         pvc("Bound", "nfs");
-        var cap = svc.capability(query());
+        VolumeSnapshotCapability cap = svc.capability(query());
         assertThat(cap.available()).isFalse();
         assertThat(cap.snapshotApiAvailable()).isFalse();
         assertThat(cap.reason()).contains("VolumeSnapshot、VolumeSnapshotContent", "v1 API");
@@ -188,15 +188,15 @@ class VolumeSnapshotServiceTest {
 
     @Test
     void existingSnapshotsCanStillBeReadAndCleanedUpWithoutClassOrContent() {
-        var options = new VolumeSnapshotClassOptionsDTO();
+        VolumeSnapshotClassOptionsDTO options = new VolumeSnapshotClassOptionsDTO();
         options.setServedResources(List.of("volumesnapshots"));
         when(classClient.options("c1")).thenReturn(options);
         when(classClient.discovery("c1")).thenReturn(options.getServedResources());
-        var cap = svc.capability(query());
+        VolumeSnapshotCapability cap = svc.capability(query());
         assertThat(cap.available()).isFalse();
         assertThat(cap.reason()).contains("VolumeSnapshotClass", "VolumeSnapshotContent");
         assertThat(cap.snapshotApiAvailable()).isTrue();
-        var snapshot = request("old");
+        VolumeSnapshotDTO snapshot = request("old");
         when(k8s.list(any(VolumeSnapshotDTO.class))).thenReturn(List.of(snapshot));
         assertThat(svc.list(query())).containsExactly(snapshot);
         svc.delete("old", "t1", "c1", "ns");

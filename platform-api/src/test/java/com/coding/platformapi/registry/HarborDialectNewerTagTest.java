@@ -40,9 +40,9 @@ class HarborDialectNewerTagTest {
         String older = art("2026-01-01T00:00:00Z", "v1");
         String newer = art("2026-02-01T00:00:00Z", "latest", "v2")
                 .replace("sha256:2026-02-01T00:00:00Z", digest);
-        var http = mock(RegistryHttpClient.class);
+        RegistryHttpClient http = mock(RegistryHttpClient.class);
         when(http.get(eq(CRED), anyString())).thenReturn(artifacts(older, newer));
-        var dialect = new HarborDialect(http);
+        HarborDialect dialect = new HarborDialect(http);
         assertThat(dialect.newerTag(CRED, "proj/web", "v1")).contains("v2@" + digest);
         assertThat(dialect.newerTag(CRED, "proj/web", "v2@" + digest)).isEmpty();
     }
@@ -50,7 +50,7 @@ class HarborDialectNewerTagTest {
     @Test
     void newestPushIsOfferedEvenWhenItsTagSortsLower() {
         // 1.9.0 比 1.10.0 晚推送：字面顺序会选错
-        var arts = HarborDialect.parsePushed(artifacts(
+        List<HarborDialect.Pushed> arts = HarborDialect.parsePushed(artifacts(
                 art("2026-01-01T00:00:00.000Z", "1.8.0"),
                 art("2026-02-01T00:00:00.000Z", "1.10.0"),
                 art("2026-03-01T00:00:00.000Z", "1.9.0")));
@@ -59,7 +59,7 @@ class HarborDialectNewerTagTest {
 
     @Test
     void nothingNewerMeansNoHint() {
-        var arts = HarborDialect.parsePushed(artifacts(
+        List<HarborDialect.Pushed> arts = HarborDialect.parsePushed(artifacts(
                 art("2026-01-01T00:00:00.000Z", "1.8.0"),
                 art("2026-02-01T00:00:00.000Z", "1.9.0")));
         assertThat(HarborDialect.newerTagOf(arts, "1.9.0")).isNull();
@@ -68,13 +68,14 @@ class HarborDialectNewerTagTest {
     @Test
     void liveTagThatCannotBeFoundGivesNoHint() {
         // 线上 tag 已被删或不在最近一页：无法比较，宁可不提示
-        var arts = HarborDialect.parsePushed(artifacts(art("2026-02-01T00:00:00.000Z", "1.9.0")));
+        List<HarborDialect.Pushed> arts =
+                HarborDialect.parsePushed(artifacts(art("2026-02-01T00:00:00.000Z", "1.9.0")));
         assertThat(HarborDialect.newerTagOf(arts, "0.1.0")).isNull();
     }
 
     @Test
     void aMovingLatestAliasIsNotOfferedWhenAConcreteTagSharesTheArtifact() {
-        var arts = HarborDialect.parsePushed(artifacts(
+        List<HarborDialect.Pushed> arts = HarborDialect.parsePushed(artifacts(
                 art("2026-01-01T00:00:00.000Z", "1.0.0"),
                 art("2026-02-01T00:00:00.000Z", "latest", "1.1.0")));
         assertThat(HarborDialect.newerTagOf(arts, "1.0.0")).isEqualTo("1.1.0");
@@ -82,7 +83,7 @@ class HarborDialectNewerTagTest {
 
     @Test
     void latestAloneIsOfferedBecauseItIsAllThereIs() {
-        var arts = HarborDialect.parsePushed(artifacts(
+        List<HarborDialect.Pushed> arts = HarborDialect.parsePushed(artifacts(
                 art("2026-01-01T00:00:00.000Z", "1.0.0"),
                 art("2026-02-01T00:00:00.000Z", "latest")));
         assertThat(HarborDialect.newerTagOf(arts, "1.0.0")).isEqualTo("latest");
@@ -90,7 +91,7 @@ class HarborDialectNewerTagTest {
 
     @Test
     void untaggedAndUnparseableRowsAreIgnored() {
-        var arts = HarborDialect.parsePushed(artifacts(
+        List<HarborDialect.Pushed> arts = HarborDialect.parsePushed(artifacts(
                 art("2026-01-01T00:00:00.000Z", "1.0.0"),
                 art("2026-03-01T00:00:00.000Z"),                       // 无 tag
                 "{\"push_time\":\"yesterday\",\"tags\":[{\"name\":\"x\"}]}",   // 时间坏了
@@ -134,7 +135,8 @@ class HarborDialectNewerTagTest {
 
     @Test
     void aFullPageWithoutTheLiveTagOffersTheNewestArtifact() {
-        var arts = HarborDialect.parsePushed(artifacts(art("2026-02-01T00:00:00.000Z", "1.9.0")));
+        List<HarborDialect.Pushed> arts =
+                HarborDialect.parsePushed(artifacts(art("2026-02-01T00:00:00.000Z", "1.9.0")));
         assertThat(HarborDialect.newerTagOf(arts, "0.1.0", true)).isEqualTo("1.9.0");
         assertThat(HarborDialect.newerTagOf(arts, "0.1.0", false)).isNull();
     }

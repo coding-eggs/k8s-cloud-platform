@@ -33,7 +33,7 @@ class RoleServiceTest {
     RoleService svc = new RoleService(roleMapper, permMapper, rpMapper, Mockito.mock(AuthorizationInvalidation.class));
 
     private PlatformRole role(String code, String scope, byte built) {
-        var r = new PlatformRole();
+        PlatformRole r = new PlatformRole();
         r.setId("r1");
         r.setCode(code);
         r.setScope(scope);
@@ -42,7 +42,7 @@ class RoleServiceTest {
     }
 
     private PlatformPermission perm(String id, String code) {
-        var p = new PlatformPermission();
+        PlatformPermission p = new PlatformPermission();
         p.setId(id);
         p.setCode(code);
         return p;
@@ -192,7 +192,7 @@ class RoleServiceTest {
     }
 
     private RoleCreateRequest req(String code, String scope) {
-        var r = new RoleCreateRequest();
+        RoleCreateRequest r = new RoleCreateRequest();
         r.setName(code);
         r.setCode(code);
         r.setScope(scope);
@@ -202,7 +202,7 @@ class RoleServiceTest {
     // ---- /role/update：只改名称 / 描述；code、scope 永不改（code 被按码引用，scope 改了已勾权限就违反不变量） ----
 
     private RoleUpdateRequest upd(String id, String name, String desc) {
-        var r = new RoleUpdateRequest();
+        RoleUpdateRequest r = new RoleUpdateRequest();
         r.setId(id);
         r.setName(name);
         r.setDescription(desc);

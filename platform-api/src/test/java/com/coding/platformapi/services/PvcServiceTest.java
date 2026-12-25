@@ -302,7 +302,7 @@ class PvcServiceTest {
 
     @Test
     void missingSnapshotResourceStopsRestoreBeforeLookingUpTheSource() {
-        var options = new VolumeSnapshotClassOptionsDTO();
+        VolumeSnapshotClassOptionsDTO options = new VolumeSnapshotClassOptionsDTO();
         options.setCrdInstalled(true);
         options.setServedResources(List.of("volumesnapshotclasses", "volumesnapshotcontents"));
         when(snapshotClasses.options("c1")).thenReturn(options);

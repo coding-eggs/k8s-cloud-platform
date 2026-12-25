@@ -71,7 +71,7 @@ class CoreV1NodeConverterTest {
 
     @Test
     void nodeHintsAndCapacityCannotCreateDraSupply() {
-        var n = new NodeBuilder().withNewMetadata().withName("g1")
+        Node n = new NodeBuilder().withNewMetadata().withName("g1")
                 .addToLabels("nvidia.com/gpu.product", "NVIDIA-GeForce-RTX-4090")
                 .addToLabels("nvidia.com/gpu.memory", "24564")
                 .endMetadata().withNewStatus().addToAllocatable("nvidia.com/gpu", new Quantity("2"))
@@ -90,7 +90,7 @@ class CoreV1NodeConverterTest {
 
     @Test
     void partialMigOrUnknownSharingEvidenceDoesNotPublishWholeCards() {
-        var n = new NodeBuilder().withNewMetadata().withName("a")
+        Node n = new NodeBuilder().withNewMetadata().withName("a")
                 .addToLabels("nvidia.com/gpu.product", "NVIDIA-A100-SXM4-80GB")
                 .addToLabels("nvidia.com/gpu.sharing-strategy", "none")
                 .addToLabels("nvidia.com/mig.strategy", "single")

@@ -45,7 +45,7 @@ class UserServiceTest {
     UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient, Mockito.mock(AuthorizationInvalidation.class));
 
     private PlatformUser user(String id, String username, int status) {
-        var u = new PlatformUser();
+        PlatformUser u = new PlatformUser();
         u.setId(id);
         u.setUsername(username);
         u.setStatus((byte) status);
@@ -53,13 +53,13 @@ class UserServiceTest {
     }
 
     private void actingAs(String username) {
-        var t = new TokenUserInfo();
+        TokenUserInfo t = new TokenUserInfo();
         t.setUsername(username);
         when(auth.current()).thenReturn(t);
     }
 
     private UserUpdateRequest upd(String id, String displayName, String email, Integer status) {
-        var r = new UserUpdateRequest();
+        UserUpdateRequest r = new UserUpdateRequest();
         r.setId(id);
         r.setDisplayName(displayName);
         r.setEmail(email);
@@ -158,7 +158,7 @@ class UserServiceTest {
     @Test void password_is_encoded() {
         when(userMapper.selectByUsername(any())).thenReturn(null);
         when(encoder.encode("secret")).thenReturn("HASH");
-        var u = svc.create(req("bob"));
+        PlatformUser u = svc.create(req("bob"));
         assertThat(u.getPassword()).isEqualTo("HASH");
         verify(userMapper).insert(any());
     }
@@ -214,7 +214,7 @@ class UserServiceTest {
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(new PlatformUser());
         when(urMapper.selectRoleIdsByUser("u1")).thenReturn(List.of("r1", "r2"));
         when(roleMapper.selectByIds(List.of("r1", "r2"))).thenReturn(List.of(platformRole("r1"), platformRole("r2")));
-        var roles = svc.platformRolesOf("u1");
+        List<PlatformRole> roles = svc.platformRolesOf("u1");
         assertThat(roles).extracting(PlatformRole::getId).containsExactly("r1", "r2");
     }
 
@@ -233,7 +233,7 @@ class UserServiceTest {
     }
 
     private static PlatformRole platformRole(String id) {
-        var r = new PlatformRole();
+        PlatformRole r = new PlatformRole();
         r.setId(id);
         r.setCode("admin");
         r.setScope("PLATFORM");
@@ -242,14 +242,14 @@ class UserServiceTest {
     }
 
     private UserCreateRequest req(String n) {
-        var r = new UserCreateRequest();
+        UserCreateRequest r = new UserCreateRequest();
         r.setUsername(n);
         r.setPassword("secret");
         return r;
     }
 
     @Test void lastAdminRoleCannotBeRemovedWhileMemberRetainsCaNamespaceAccess() {
-        var role = platformRole("r");
+        PlatformRole role = platformRole("r");
         role.setCode("admin");
         when(roleMapper.selectByPrimaryKey("r")).thenReturn(role);
         when(utMapper.selectTenantIdsByUser("u")).thenReturn(List.of("t"));

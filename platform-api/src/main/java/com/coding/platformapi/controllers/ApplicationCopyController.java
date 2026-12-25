@@ -7,6 +7,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
 import com.coding.common.security.AuthContext;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.AppCopyRequest;
 import com.coding.platformapi.models.ApplicationView;
 import com.coding.platformapi.services.AppCopyService;
@@ -41,7 +42,7 @@ public class ApplicationCopyController {
         if (auth.hatTenantId() == null && !auth.isPlatformSide()) {
             throw new CloudPlatformException(EnumResponseType.TOKEN_TENANT_MISSING);
         }
-        var me = auth.current();
+        TokenUserInfo me = auth.current();
         return new ResponseData<>(copy.create(request, auth.effectiveTenantId(request.tenantId()), me.getUsername()));
     }
 }

@@ -1,14 +1,19 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.ResourceQuota;
+import io.fabric8.kubernetes.api.model.ResourceQuotaList;
 import java.util.regex.Pattern;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import java.util.regex.Matcher;
 
 import java.util.*;
 
@@ -23,9 +28,9 @@ public final class GpuDeviceClassOperations {
     }
 
     static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes, boolean complete) {
-        var rules = GpuQuotaRules.from(nodes);
-        var actual = DraInventory.readClasses(client);
-        var ids = new TreeSet<>(rules.ids());
+        GpuQuotaRules rules = GpuQuotaRules.from(nodes);
+        Map<String, GenericKubernetesResource> actual = DraInventory.readClasses(client);
+        TreeSet<String> ids = new TreeSet<>(rules.ids());
         if (actual != null) {
             actual.forEach((id, item) -> {
                 if (DraInventory.managed(item)) {
@@ -33,14 +38,15 @@ public final class GpuDeviceClassOperations {
                 }
             });
         }
-        var quotas = ids.isEmpty() ? Map.<String, List<Quota>>of() : quotas(client, ids);
-        var classes = new TreeMap<String, Summary>();
+        Map<String, List<GpuDeviceClass.Quota>> quotas =
+                ids.isEmpty() ? Map.<String, List<Quota>>of() : quotas(client, ids);
+        TreeMap<String, GpuDeviceClass.Summary> classes = new TreeMap<String, Summary>();
         for (String id : ids) {
-            var refs = quotas == null ? List.<Quota>of() : quotas.getOrDefault(id, List.of());
+            List<GpuDeviceClass.Quota> refs = quotas == null ? List.<Quota>of() : quotas.getOrDefault(id, List.of());
             if (rules.ids().contains(id)) {
                 classes.put(id, new Summary(DraInventory.classState(actual, id, rules.requireSpec(id)), quotas != null, refs));
             } else {
-                var spec = historicalSpec(actual.get(id));
+                NodeGpuDTO.Resource spec = historicalSpec(actual.get(id));
                 classes.put(id, spec == null ? new Summary("CLASS_CONFLICT", quotas != null, refs)
                         : new Summary(complete ? "NO_DEVICES" : "SUPPLY_UNKNOWN", quotas != null, refs,
                                 spec.getProduct(), spec.getNominalGb()));
@@ -59,12 +65,12 @@ public final class GpuDeviceClassOperations {
                 || !(selector.get("cel") instanceof Map<?, ?> cel) || !(cel.get("expression") instanceof String expr)) {
             return null;
         }
-        var product = PRODUCT.matcher(expr);
-        var memory = MEMORY.matcher(expr);
+        Matcher product = PRODUCT.matcher(expr);
+        Matcher memory = MEMORY.matcher(expr);
         if (!product.find() || !memory.find()) {
             return null;
         }
-        var spec = new NodeGpuDTO.Resource();
+        NodeGpuDTO.Resource spec = new NodeGpuDTO.Resource();
         spec.setProduct(product.group(1));
         spec.setNominalGb(Long.parseLong(memory.group(1)));
         spec.setDriver(DraInventory.NVIDIA);
@@ -82,19 +88,19 @@ public final class GpuDeviceClassOperations {
 
     /** 外部配额也可能限制同一规格，分开列出，不能把多份上限相加。 */
     private static Map<String, List<Quota>> quotas(KubernetesClient client, Set<String> ids) {
-        var bySpec = new HashMap<String, List<Quota>>();
+        HashMap<String, List<GpuDeviceClass.Quota>> bySpec = new HashMap<String, List<Quota>>();
         try {
-            var list = client.resourceQuotas().inAnyNamespace().list();
+            ResourceQuotaList list = client.resourceQuotas().inAnyNamespace().list();
             if (list == null || list.getItems() == null || list.getMetadata() != null
                     && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
                 return null;
             }
-            for (var quota : list.getItems()) {
-                var meta = quota.getMetadata();
+            for (ResourceQuota quota : list.getItems()) {
+                ObjectMeta meta = quota.getMetadata();
                 if (meta == null || meta.getDeletionTimestamp() != null || quota.getSpec() == null) {
                     continue;
                 }
-                for (var entry : quota.getSpec().getHard().entrySet()) {
+                for (Map.Entry<String, Quantity> entry : quota.getSpec().getHard().entrySet()) {
                     String key = entry.getKey();
                     if (!key.startsWith(REQUEST)) {
                         continue;
@@ -103,7 +109,7 @@ public final class GpuDeviceClassOperations {
                     if (!ids.contains(id)) {
                         continue;
                     }
-                    var used = quota.getStatus() == null ? null : quota.getStatus().getUsed().get(key);
+                    Quantity used = quota.getStatus() == null ? null : quota.getStatus().getUsed().get(key);
                     bySpec.computeIfAbsent(id, ignored -> new ArrayList<>()).add(new Quota(meta.getNamespace(),
                             meta.getName(), GpuNativeQuota.isDedicated(quota), cards(entry.getValue()), cards(used)));
                 }
@@ -128,7 +134,8 @@ public final class GpuDeviceClassOperations {
 
     public static Detail detail(KubernetesClient client, GpuQuotaRules rules, String id) {
         validateId(id);
-        var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        GenericKubernetesResource actual =
+                client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
         boolean supplied = rules.ids().contains(id);
         if (!supplied && !DraInventory.managed(actual)) {
             throw new IllegalArgumentException("该规格已不存在或不属于平台，请刷新目录");
@@ -136,7 +143,7 @@ public final class GpuDeviceClassOperations {
         if (actual != null) {
             actual.getMetadata().setManagedFields(null);
         }
-        var spec = supplied ? rules.requireSpec(id) : historicalSpec(actual);
+        NodeGpuDTO.Resource spec = supplied ? rules.requireSpec(id) : historicalSpec(actual);
         if (spec == null) {
             return new Detail(id, "CLASS_CONFLICT", null, Serialization.asYaml(actual), null);
         }

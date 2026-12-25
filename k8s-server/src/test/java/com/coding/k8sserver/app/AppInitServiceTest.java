@@ -2,6 +2,7 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInitRequestDTO;
+import com.coding.common.models.app.AppInitResultDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
@@ -104,7 +105,7 @@ class AppInitServiceTest {
     void onlyTerminalJobsReleaseTheirScriptImmediately(int exit) {
         when(manifests.waitJob(client, "demo-init", "demo", Duration.ofMinutes(10)))
                 .thenReturn(new HelmResult(exit == 0, exit, "wait"));
-        var result = service.run(req);
+        AppInitResultDTO result = service.run(req);
         assertThat(result.isOk()).isEqualTo(exit == 0);
         assertThat(result.getLogTail()).isEqualTo("result");
         assertThat(calls).startsWith("POST jobs", "POST configmaps", "PATCH jobs/demo-init");
@@ -151,7 +152,7 @@ class AppInitServiceTest {
         reject = "DELETE configmaps/demo-init-sql";
         when(manifests.waitJob(client, "demo-init", "demo", Duration.ofMinutes(10)))
                 .thenReturn(new HelmResult(true, 0, "ok"));
-        var result = service.run(req);
+        AppInitResultDTO result = service.run(req);
         assertThat(result.isOk()).isTrue();
         assertThat(result.getLogTail()).isEqualTo("result");
         assertThat(calls).contains("DELETE configmaps/demo-init-sql");

@@ -52,17 +52,18 @@ class ReleaseArtifactLookupTest {
         app.setTenantId("t");
         app.setClusterId("c");
         app.setNamespace("dev");
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
                 create table platform_pipeline_run (id varchar primary key, run_name varchar, pipeline_id varchar,
                     tenant_id varchar, cluster_id varchar, namespace varchar, status varchar, artifacts_json text,
                     source_json text, canvas_json text, created_at int, namespace_retired boolean default false)
                 """);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformPipelineRunMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
         mapper = mock(PlatformPipelineRunMapper.class, delegatesTo(session.getMapper(PlatformPipelineRunMapper.class)));
         lookup = new ReleaseArtifactLookup(mapper);
     }
@@ -76,7 +77,7 @@ class ReleaseArtifactLookupTest {
     @Test
     void batchesAllServicesAndChecksFullImageAndDigestOnTheSameArtifact() {
         run("build", 1, SOURCES);
-        var matches = lookup.find(app, Map.of(
+        Map<String, ReleaseArtifactLookup.Match> matches = lookup.find(app, Map.of(
                 "api", A + "@" + DIGEST_A, "worker", A + "@" + DIGEST_A, "web", B + "@" + DIGEST_B,
                 "different-tag", A.replace(":main", ":other") + "@" + DIGEST_A,
                 "different-repo", A.replace("team/", "other/") + "@" + DIGEST_A,
@@ -120,8 +121,8 @@ class ReleaseArtifactLookupTest {
     void repeatedBuildsOfTheSameCommitPreferFullMessagesAndIgnoreUnrelatedBranchesOfTheCanvas() {
         run("full", 1, SOURCES);
         run("title", 2, SOURCES.replace("message", "subject").replace(SHA_B, "3".repeat(40)));
-        var images = Map.of("api", A + "@" + DIGEST_A, "web", B + "@" + DIGEST_B);
-        var matches = lookup.find(app, images);
+        Map<String, String> images = Map.of("api", A + "@" + DIGEST_A, "web", B + "@" + DIGEST_B);
+        Map<String, ReleaseArtifactLookup.Match> matches = lookup.find(app, images);
         assertThat(matches).containsOnlyKeys("api");
         assertThat(matches.get("api").run().getRunName()).isEqualTo("full");
         run("another-repo", 3, SOURCES.replace("repo-a", "repo-other"));

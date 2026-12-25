@@ -4,11 +4,13 @@ import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.models.k8s.SnapshotSchedule;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
+import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.SnapshotPlan;
 import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.snapshot.SnapshotAutomationOperations;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +19,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -64,13 +67,13 @@ public class SnapshotAutomationWorker {
     }
 
     void enqueue(String id,long now) {
-        var plan=records.lockPlan(id);
+        SnapshotPlan plan=records.lockPlan(id);
         if (plan==null || plan.isPaused() || plan.getNextAt()>now) {
             return;
         }
-        var schedule=new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId());
+        SnapshotSchedule schedule=new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId());
         long due=schedule.latest(now);
-        var run=new SnapshotRun();
+        SnapshotRun run=new SnapshotRun();
         run.setId(UUID.randomUUID().toString().replace("-",""));
         run.setPlanId(plan.getId());
         run.setAllocationId(plan.getAllocationId());
@@ -88,11 +91,11 @@ public class SnapshotAutomationWorker {
     }
 
     void advance(String id,long now) {
-        var run=records.lockRun(id);
+        SnapshotRun run=records.lockRun(id);
         if (run==null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) {
             return;
         }
-        var allocation=allocations.lock(run.getAllocationId());
+        PlatformTenantNamespace allocation=allocations.lock(run.getAllocationId());
         SnapshotPlan plan=run.getPlanId()==null ? null : records.lockPlan(run.getPlanId());
         try {
             boolean verifying="VERIFY".equals(run.getKind());
@@ -106,7 +109,7 @@ public class SnapshotAutomationWorker {
                     || plan.getAllocationId()==null || !plan.getAllocationId().equals(run.getAllocationId()))) {
                 throw new IllegalStateException("快照计划不存在或空间分配已变更");
             }
-            var admin=clients.getAdminClient(allocation.getClusterId());
+            KubernetesClient admin=clients.getAdminClient(allocation.getClusterId());
             String observed=namespaceUid(admin,allocation);
             if (observed==null || (allocation.getNamespaceUid()!=null && !allocation.getNamespaceUid().equals(observed))
                     || (run.getNamespaceUid()!=null && !run.getNamespaceUid().equals(observed))) {
@@ -118,14 +121,14 @@ public class SnapshotAutomationWorker {
                 records.progress(run);
                 return;
             }
-            var tenant=clients.getTenantClient(allocation.getClusterId(),allocation.getTenantId());
-            var ops=new SnapshotAutomationOperations(tenant,admin,allocation.getNamespace());
+            KubernetesClient tenant=clients.getTenantClient(allocation.getClusterId(),allocation.getTenantId());
+            SnapshotAutomationOperations ops=new SnapshotAutomationOperations(tenant,admin,allocation.getNamespace());
             if (run.isCleanupPending()) {
                 boolean done=rotate(plan,ops);
                 run.setCleanupPending(!done);
             } else {
                 boolean elapsed=expired(run,now);
-                var result=verifying
+                SnapshotAutomationOperations.SnapshotProgress result=verifying
                         ? (ops.verify(run,readerImage,elapsed) ? SnapshotAutomationOperations.SnapshotProgress.READY
                                                       : SnapshotAutomationOperations.SnapshotProgress.WAITING)
                         : ops.snapshot(run,plan,elapsed);
@@ -160,7 +163,7 @@ public class SnapshotAutomationWorker {
     }
 
     private String namespaceUid(KubernetesClient admin,PlatformTenantNamespace row) {
-        var ns=admin.namespaces().withName(row.getNamespace()).get();
+        Namespace ns=admin.namespaces().withName(row.getNamespace()).get();
         return ns==null || ns.getMetadata().getDeletionTimestamp()!=null ? null : ns.getMetadata().getUid();
     }
 
@@ -170,13 +173,13 @@ public class SnapshotAutomationWorker {
         if (row==null) {
             throw new SnapshotAutomationOperations.UnprovenIdentity("原空间分配已回收，需运维核对临时 Pod/PVC sv-"+run.getId());
         }
-        var admin=clients.getAdminClient(row.getClusterId());
+        KubernetesClient admin=clients.getAdminClient(row.getClusterId());
         if (!run.getNamespaceUid().equals(namespaceUid(admin,row))) {
             // The original namespace no longer exists or Kubernetes is already deleting it.
             run.setCleanupPending(false);
             return;
         }
-        var ops=new SnapshotAutomationOperations(admin,admin,row.getNamespace());
+        SnapshotAutomationOperations ops=new SnapshotAutomationOperations(admin,admin,row.getNamespace());
         run.setCleanupPending(!ops.cleanup(run));
         if (!run.isCleanupPending()) {
             run.setMessage(Objects.toString(run.getMessage(),"").split("\\n清理",2)[0]);
@@ -187,7 +190,7 @@ public class SnapshotAutomationWorker {
         if (row==null || !"ACTIVE".equals(row.getLifecycle()) || (row.getExpiresAt()!=null && row.getExpiresAt()<=now)) {
             throw new InactiveScope("原空间分配已失效");
         }
-        var tenant=tenants.selectByPrimaryKey(row.getTenantId());
+        PlatformTenant tenant=tenants.selectByPrimaryKey(row.getTenantId());
         if (tenant==null || !Objects.equals(tenant.getStatus(),(byte)1)) {
             throw new InactiveScope("租户已停用");
         }
@@ -203,10 +206,10 @@ public class SnapshotAutomationWorker {
     }
 
     boolean rotate(SnapshotPlan plan, SnapshotAutomationOperations ops) {
-        var retained=records.retained(plan.getId());
+        List<SnapshotRun> retained=records.retained(plan.getId());
         boolean done=true;
         int available=0;
-        for (var old : retained) {
+        for (SnapshotRun old : retained) {
             if (available<plan.getRetainCount()) {
                 if (ops.isRetainedReady(old)) {
                     available++;

@@ -3,6 +3,7 @@ package com.coding.k8sserver.middleware;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
 import com.coding.k8sserver.components.ManagedResourceGuard;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
@@ -35,7 +36,7 @@ class MiddlewareExposeObjectsTest {
     @Test
     @SuppressWarnings("unchecked")
     void tcpRouteHangsOnTheListenerSetSectionAndPointsAtTheTargetService() {
-        var route = MiddlewareExposeObjects.route(req("GATEWAY", "TCP"));
+        GenericKubernetesResource route = MiddlewareExposeObjects.route(req("GATEWAY", "TCP"));
 
         assertThat(route.getKind()).isEqualTo("TCPRoute");
         assertThat(route.getMetadata().getName()).isEqualTo("orders-expose-rw");
@@ -53,7 +54,7 @@ class MiddlewareExposeObjectsTest {
     void exposeObjectsAreMarkedManagedSoResourcePagesCannotEditOrDeleteThem() {
         ManagedResourceGuard guard =
                 new ManagedResourceGuard("platform-system");
-        var route = MiddlewareExposeObjects.route(req("GATEWAY", "TCP"));
+        GenericKubernetesResource route = MiddlewareExposeObjects.route(req("GATEWAY", "TCP"));
         assertThat(guard.managedBy(route.getMetadata().getLabels(), null, null))
                 .isEqualTo(ManagedResourceGuard.MIDDLEWARE);
         Service target = new ServiceBuilder().withNewSpec().withSelector(Map.of("a", "b"))

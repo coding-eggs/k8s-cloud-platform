@@ -78,9 +78,9 @@ class InternalChainSecurityTest {
 
     @Test
     void directAuthUsesCurrentPermissionsEvenWithTheSameJwt() throws Exception {
-        var resolver = ctx.getBean(JwtPermissionResolver.class);
-        var reader = new AuthorizationView(List.of("reader"), List.of(InternalSliceConfig.VIEW));
-        var revoked = new AuthorizationView(List.of("reader"), List.of());
+        JwtPermissionResolver resolver = ctx.getBean(JwtPermissionResolver.class);
+        AuthorizationView reader = new AuthorizationView(List.of("reader"), List.of(InternalSliceConfig.VIEW));
+        AuthorizationView revoked = new AuthorizationView(List.of("reader"), List.of());
         when(resolver.view("reader", null)).thenReturn(reader);
         String bearer = "Bearer " + InternalSliceConfig.token(InternalSliceConfig.AUDIENCE,
                 Map.of("username", "reader", "permissions", List.of(InternalSliceConfig.JWK)));
@@ -111,10 +111,10 @@ class InternalChainSecurityTest {
 
     @Test
     void publicAuthenticationRoutesDoNotRunInternalAuthorization() {
-        var proxy = ctx.getBean("springSecurityFilterChain", FilterChainProxy.class);
+        FilterChainProxy proxy = ctx.getBean("springSecurityFilterChain", FilterChainProxy.class);
         for (String path : List.of("/login.html", "/user/login", "/.well-known/openid-configuration",
                 "/oauth2/authorize", "/oauth2/token", "/oauth2/jwks")) {
-            var request = new MockHttpServletRequest("GET", "/auth" + path);
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/auth" + path);
             request.setContextPath("/auth");
             Assertions.assertThat(proxy.getFilterChains()).noneMatch(chain -> chain.matches(request));
         }

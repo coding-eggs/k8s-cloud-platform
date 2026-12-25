@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -134,7 +135,7 @@ public class PipelineService {
         List<PlatformTenantNamespace> pairs = null; // 仅平台全量使用 null
         if (namespaced) {
             access.assertAccessible(clusterId, namespace);
-            var location = new PlatformTenantNamespace();
+            PlatformTenantNamespace location = new PlatformTenantNamespace();
             location.setClusterId(clusterId);
             location.setNamespace(namespace);
             pairs = List.of(location);
@@ -190,7 +191,7 @@ public class PipelineService {
 
     /** 旧运行可能没有源码快照，回退到当次运行画布，避免把后来编辑的默认分支当成构建分支。 */
     private static List<BuildRef> lastBuildRefs(LatestBuild build) {
-        var masked = PipelineRunService.parseIds(build.maskedNodesJson());
+        Set<String> masked = PipelineRunService.parseIds(build.maskedNodesJson());
         Map<String, BuildRef> refs = new LinkedHashMap<>();
         for (JsonNode source : snapshotArray(build.sourceJson(), false)) {
             String id = source.path("nodeId").asString("");

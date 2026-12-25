@@ -3,6 +3,7 @@ package com.coding.k8score.operations.core;
 import io.fabric8.kubernetes.api.model.DeleteOptions;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.api.model.policy.v1.Eviction;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -25,7 +26,7 @@ class NodeEvictionTest {
     @ParameterizedTest
     @ValueSource(ints = {403, 409, 429})
     void forceDoesNotDeleteOnOrdinaryApiFailure(int code) {
-        var denied = new KubernetesClientException("refused", code, null);
+        KubernetesClientException denied = new KubernetesClientException("refused", code, null);
         when(client.raw(eq(path + "/eviction"), eq("POST"), any())).thenThrow(denied);
         assertThatThrownBy(() -> ops.evict(pod, true)).isSameAs(denied);
         verify(client, never()).raw(any(), eq("DELETE"), any());
@@ -33,12 +34,12 @@ class NodeEvictionTest {
 
     @Test
     void pdbOverrideStillPinsTheOriginalPodVersion() {
-        var status = new StatusBuilder().withCode(429).withNewDetails()
+        Status status = new StatusBuilder().withCode(429).withNewDetails()
                 .addNewCause().withReason("DisruptionBudget").endCause().endDetails().build();
         when(client.raw(eq(path + "/eviction"), eq("POST"), any(Eviction.class)))
                 .thenThrow(new KubernetesClientException(status));
         ops.evict(pod, true);
-        var options = ArgumentCaptor.forClass(DeleteOptions.class);
+        ArgumentCaptor<DeleteOptions> options = ArgumentCaptor.forClass(DeleteOptions.class);
         verify(client).raw(eq(path), eq("DELETE"), options.capture());
         assertThat(options.getValue().getPreconditions().getUid()).isEqualTo("first-uid");
         assertThat(options.getValue().getPreconditions().getResourceVersion()).isEqualTo("14");

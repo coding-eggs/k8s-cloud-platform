@@ -10,6 +10,7 @@ import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineSourceRefDTO;
 import com.coding.platformapi.outbound.OutboundProxy;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.LsRemoteCommand;
 import org.eclipse.jgit.diff.DiffEntry;
@@ -584,7 +585,7 @@ public class SourcePreviewService {
 
         /** 按 sha 浅取到一个临时 ref —— git 协议允许 depth 1 只取那一个提交（整棵树）。 */
         private void fetch(String sha, String refName) throws Exception {
-            var fetch = git.fetch()
+            FetchCommand fetch = git.fetch()
                     .setRemote(url)
                     .setRefSpecs(new RefSpec("+" + sha + ":" + refName))
                     .setDepth(1)

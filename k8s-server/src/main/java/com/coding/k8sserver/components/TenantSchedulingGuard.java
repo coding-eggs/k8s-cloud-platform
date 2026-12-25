@@ -8,6 +8,7 @@ import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.Toleration;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +28,7 @@ public class TenantSchedulingGuard {
             return;
         }
         if (spec.getTolerations() != null) {
-            for (var t : spec.getTolerations()) {
+            for (Toleration t : spec.getTolerations()) {
                 if (t != null) {
                     ControlPlaneScheduling.validateToleration(t.getKey(), t.getOperator());
                 }
@@ -47,8 +48,8 @@ public class TenantSchedulingGuard {
         if (access.isPlatformSide()) {
             return;
         }
-        for (var item : ManifestApplier.parse(manifest)) {
-            var spec = podSpec(item);
+        for (GenericKubernetesResource item : ManifestApplier.parse(manifest)) {
+            Map<String, ?> spec = podSpec(item);
             if (spec != null) {
                 validate(clusterId, spec);
             }
@@ -67,7 +68,7 @@ public class TenantSchedulingGuard {
         if (name == null || name.isBlank()) {
             return;
         }
-        var node = clients.getAdminClient(clusterId).nodes().withName(name).get();
+        Node node = clients.getAdminClient(clusterId).nodes().withName(name).get();
         if (node == null || node.getMetadata() == null || node.getMetadata().getDeletionTimestamp() != null) {
             throw denied("无法确认指定节点 " + name + " 的角色，请重新选择工作节点");
         }
@@ -77,14 +78,14 @@ public class TenantSchedulingGuard {
     }
 
     private static boolean controlPlane(Node node) {
-        var labels = node.getMetadata().getLabels();
+        Map<String, String> labels = node.getMetadata().getLabels();
         return labels != null && ROLE_KEYS.stream().anyMatch(labels::containsKey)
                 || node.getSpec() != null && node.getSpec().getTaints() != null
                 && node.getSpec().getTaints().stream().anyMatch(t -> ROLE_KEYS.contains(t.getKey()));
     }
 
     private static Map<String, ?> podSpec(GenericKubernetesResource item) {
-        var spec = map(item.getAdditionalProperties().get("spec"));
+        Map<String, ?> spec = map(item.getAdditionalProperties().get("spec"));
         return switch (item.getKind()) {
             case "Pod" -> spec;
             case "Deployment", "DaemonSet", "ReplicaSet", "StatefulSet", "Job", "ReplicationController" ->

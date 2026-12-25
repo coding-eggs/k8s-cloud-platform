@@ -1,10 +1,16 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
 import com.coding.k8sserver.services.CertificateAccess.Scope;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -42,35 +48,35 @@ public class CertificateManagement {
     }
 
     private void checkIssuer(Scope s, String kind, String name, boolean delegated) {
-        var issuer = issuers.requireReady(s.client(), s.cluster(), s.ns(), kind, name);
+        ManagedTlsCertificate.Issuer issuer = issuers.requireReady(s.client(), s.cluster(), s.ns(), kind, name);
         if (delegated && ("SelfSigned".equals(issuer.type()) || "未知".equals(issuer.type()))) {
             throw invalid("请选择可供租户使用的 CA、ACME、Vault 或 Venafi 签发者");
         }
     }
 
     public View read(Scope s) {
-        var grant = policies.read(s);
-        var catalog = issuers.list(s.client(), s.cluster(), s.ns());
-        var choices = catalog.issuers().stream()
+        ManagedTlsCertificate.Policy grant = policies.read(s);
+        CertificateIssuers.Catalog catalog = issuers.list(s.client(), s.cluster(), s.ns());
+        List<ManagedTlsCertificate.Issuer> choices = catalog.issuers().stream()
                 .filter(i -> !s.tenant() || grant != null && i.kind().equals(grant.issuerKind())
                         && i.name().equals(grant.issuerName())).toList();
-        var rows = list(s).stream().filter(c -> !s.tenant() || owned(s, c)).toList();
+        List<GenericKubernetesResource> rows = list(s).stream().filter(c -> !s.tenant() || owned(s, c)).toList();
         // 只在服务端检查托管 Secret 的键，不把证书、私钥或整个 Secret 交给接口调用方。
-        var keys = new HashMap<String,Set<String>>();
+        HashMap<String, Set<String>> keys = new HashMap<String,Set<String>>();
         if (rows.stream().anyMatch(c -> owned(s, c))) {
-            for (var secret : s.client().secrets().inNamespace(s.ns()).withLabel(MANAGER, "cert-manager").list().getItems()) {
+            for (Secret secret : s.client().secrets().inNamespace(s.ns()).withLabel(MANAGER, "cert-manager").list().getItems()) {
                 if (!"kubernetes.io/tls".equals(secret.getType()) || secret.getMetadata().getDeletionTimestamp() != null
                         || secret.getData() == null) {
                     continue;
                 }
-                var present = new HashSet<String>();
+                HashSet<String> present = new HashSet<String>();
                 secret.getData().forEach((k, v) -> { if (v != null && !v.isBlank()) {
                     present.add(k);
                 } });
                 keys.put(secret.getMetadata().getName(), present);
             }
         }
-        var results = rows.stream().map(c -> status(s, c, keys.getOrDefault(c.get("spec","secretName"), Set.of())))
+        List<ManagedTlsCertificate.Status> results = rows.stream().map(c -> status(s, c, keys.getOrDefault(c.get("spec","secretName"), Set.of())))
                 .sorted(Comparator.comparing(Status::name)).toList();
         return new View(choices, results, grant, s.tenant() ? null : issuers.clusterResourceNamespace(),
                 s.tenant() ? null : catalog.clusterCa(), s.tenant() ? null : catalog.localCaBlockedReason());
@@ -88,21 +94,24 @@ public class CertificateManagement {
     }
 
     public Status issue(Scope s, Issue input, boolean update) {
-        var request = CertificateRules.validate(input);
+        ManagedTlsCertificate.Issue request = CertificateRules.validate(input);
         if (s.tenant()) {
             policies.authorize(s, request);
         }
         checkIssuer(s, request.issuerKind(), request.issuerName(), s.tenant());
-        var op = s.client().genericKubernetesResources(CERT).inNamespace(s.ns());
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> op =
+                s.client().genericKubernetesResources(CERT).inNamespace(s.ns());
         if (update) {
-            var current = editable(s, new Action(s.cluster(), s.ns(), request.name(), request.resourceVersion()));
+            GenericKubernetesResource current =
+                    editable(s, new Action(s.cluster(), s.ns(), request.name(), request.resourceVersion()));
             if (!request.secretName().equals(current.get("spec","secretName"))) {
                 throw invalid("更新证书时不可更换目标 Secret");
             }
             current.setAdditionalProperty("spec", spec(request));
             return status(s, op.resource(current).lockResourceVersion().update(), Set.of());
         }
-        for (var other : list(s)) {
+        for (GenericKubernetesResource other : list(s)) {
             if (request.name().equals(other.getMetadata().getName())) {
                 throw invalid("同名 Certificate 已存在，请刷新列表");
             }
@@ -113,18 +122,18 @@ public class CertificateManagement {
         if (s.client().secrets().inNamespace(s.ns()).withName(request.secretName()).get() != null) {
             throw invalid("目标 Secret 已存在，请更换名称，平台不会覆盖已有证书");
         }
-        var created = op.resource(certificate(s, request)).create();
+        GenericKubernetesResource created = op.resource(certificate(s, request)).create();
         return status(s, created, Set.of());
     }
 
     static GenericKubernetesResource certificate(Scope s, Issue r) {
-        var meta = new ObjectMetaBuilder().withName(r.name()).withNamespace(s.ns())
+        ObjectMetaBuilder meta = new ObjectMetaBuilder().withName(r.name()).withNamespace(s.ns())
                 .addToLabels(MANAGER, "cert-manager").addToLabels(SOURCE, s.tenant() ? "tenant" : "platform")
                 .addToAnnotations(OWNER, s.uid());
         if (s.tenant()) {
             meta.addToAnnotations(CertificatePolicy.ALLOCATION, s.allocation());
         }
-        var cert = new GenericKubernetesResource();
+        GenericKubernetesResource cert = new GenericKubernetesResource();
         cert.setApiVersion("cert-manager.io/v1");
         cert.setKind("Certificate");
         cert.setMetadata(meta.build());
@@ -133,7 +142,7 @@ public class CertificateManagement {
     }
 
     private static Map<String,Object> spec(Issue r) {
-        var spec = new LinkedHashMap<String,Object>();
+        LinkedHashMap<String, Object> spec = new LinkedHashMap<String,Object>();
         spec.put("secretName", r.secretName());
         spec.put("secretTemplate", Map.of("labels", Map.of(MANAGER, "cert-manager")));
         spec.put("issuerRef", Map.of("group", "cert-manager.io", "kind", r.issuerKind(), "name", r.issuerName()));
@@ -153,12 +162,12 @@ public class CertificateManagement {
     }
 
     static boolean tenantIssued(GenericKubernetesResource cert) {
-        var labels = cert.getMetadata().getLabels();
+        Map<String, String> labels = cert.getMetadata().getLabels();
         return labels != null && "tenant".equals(labels.get(SOURCE));
     }
 
     static boolean owned(Scope s, GenericKubernetesResource cert) {
-        var meta = cert.getMetadata();
+        ObjectMeta meta = cert.getMetadata();
         if (meta.getAnnotations() == null || !s.uid().equals(meta.getAnnotations().get(OWNER))
                 || meta.getLabels() == null || !"cert-manager".equals(meta.getLabels().get(MANAGER))
                 || Boolean.TRUE.equals(cert.get("spec", "isCA"))) {
@@ -174,7 +183,8 @@ public class CertificateManagement {
 
     private static GenericKubernetesResource editable(Scope s, Action action) {
         CertificateRules.name(action.name());
-        var live = s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).withName(action.name()).get();
+        GenericKubernetesResource live =
+                s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).withName(action.name()).get();
         if (live == null || !owned(s, live) || live.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("证书不存在、只读或正在删除");
         }
@@ -185,15 +195,15 @@ public class CertificateManagement {
     }
 
     public void delete(Scope s, Action action) {
-        var cert = editable(s, action);
+        GenericKubernetesResource cert = editable(s, action);
         s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).resource(cert).lockResourceVersion().delete();
     }
 
     public Status renew(Scope s, Action action) {
-        var cert = editable(s, action);
-        var view = status(s, cert, Set.of());
+        GenericKubernetesResource cert = editable(s, action);
+        ManagedTlsCertificate.Status view = status(s, cert, Set.of());
         if (s.tenant()) {
-            var request = CertificateRules.validate(new Issue(s.cluster(), s.ns(), view.name(), view.secretName(),
+            ManagedTlsCertificate.Issue request = CertificateRules.validate(new Issue(s.cluster(), s.ns(), view.name(), view.secretName(),
                     view.issuerKind(), view.issuerName(), view.dnsNames(), view.ipAddresses(), view.durationDays(),
                     view.renewBeforeDays(), view.rotateKey(), view.resourceVersion()));
             policies.authorize(s, request);
@@ -201,12 +211,12 @@ public class CertificateManagement {
         checkIssuer(s, view.issuerKind(), view.issuerName(), s.tenant());
         // 与 cmctl renew 一致，保留旧证书和其他 conditions，使用版本前置条件更新 status 子资源。
         Map<String,Object> old = cert.get("status");
-        var updated = new LinkedHashMap<String,Object>();
+        LinkedHashMap<String, Object> updated = new LinkedHashMap<String,Object>();
         if (old != null) {
             updated.putAll(old);
         }
-        var conditions = new ArrayList<Map<String,Object>>();
-        for (var c : conditions(cert)) {
+        ArrayList<Map<String, Object>> conditions = new ArrayList<Map<String,Object>>();
+        for (Map<String, Object> c : conditions(cert)) {
             if (!"Issuing".equals(c.get("type"))) {
                 conditions.add(c);
             }
@@ -219,7 +229,7 @@ public class CertificateManagement {
                 "observedGeneration", cert.getMetadata().getGeneration()));
         updated.put("conditions", conditions);
         cert.setAdditionalProperty("status", updated);
-        var result = s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).resource(cert)
+        GenericKubernetesResource result = s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).resource(cert)
                 .lockResourceVersion().updateStatus();
         return status(s, result, Set.of());
     }
@@ -239,10 +249,10 @@ public class CertificateManagement {
     }
 
     static Status status(Scope s, GenericKubernetesResource cert, Set<String> keys) {
-        var meta = cert.getMetadata();
+        ObjectMeta meta = cert.getMetadata();
         boolean ready = false;
         String message = "等待 cert-manager 签发";
-        for (var c : conditions(cert)) {
+        for (Map<String, Object> c : conditions(cert)) {
             if (c.get("observedGeneration") instanceof Number g && meta.getGeneration() != null &&
                     g.longValue() != meta.getGeneration()) {
                 continue;

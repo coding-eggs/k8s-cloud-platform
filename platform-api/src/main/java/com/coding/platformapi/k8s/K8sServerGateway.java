@@ -141,7 +141,7 @@ public class K8sServerGateway {
                                Object body, JavaType respType) {
         String uri = buildUri(path, params);
         try {
-            var spec = client.method(method)
+            RestClient.RequestBodySpec spec = client.method(method)
                     .uri(uri)
                     .headers(this::passThroughAuthorization);
             if (body != null) {

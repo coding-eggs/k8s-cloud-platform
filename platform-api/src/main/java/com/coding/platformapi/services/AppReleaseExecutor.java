@@ -140,7 +140,7 @@ public class AppReleaseExecutor {
 
     /** 推进一个阶段。调用方负责持有租约。 */
     public void advance(PlatformAppExecution execution) {
-        try (var ignored = AuditTrail.open(null,null)) {
+        try (AuditTrail ignored = AuditTrail.open(null,null)) {
             AuditTrail.execution(execution.getId());
             advanceAudited(execution);
         }
@@ -181,7 +181,7 @@ public class AppReleaseExecutor {
             throw reject("当前请求没有可用的凭据");
         }
         // 先记凭据再重开：否则 worker 可能抢在中间，因没有凭据又把它打回 INTERRUPTED
-        var target = requireApp(execution);
+        PlatformApplication target = requireApp(execution);
         this.authorization.check(authorization, target);
         AuditTrail.target(target.getTenantId(),target.getClusterId(),target.getNamespace());
         AuditTrail.execution(executionId);
@@ -249,7 +249,7 @@ public class AppReleaseExecutor {
     }
 
     private void step(PlatformAppExecution execution, String bearer) {
-        try (var ignored = authorization.open(bearer, requireApp(execution))) {
+        try (AppExecutionAuthorization.Scope ignored = authorization.open(bearer, requireApp(execution))) {
             String stage = execution.getStage();
             execution.setStatus(RUNNING);
             String next = switch (stage == null ? "PRECHECK" : stage) {
@@ -324,7 +324,7 @@ public class AppReleaseExecutor {
             if (rendered.getObjects() == null) {
                 throw reject("执行端未返回保留服务清单");
             }
-            var preserved = rendered.getObjects().stream().map(AppObjectRefDTO::getRetainedNode)
+            Set<String> preserved = rendered.getObjects().stream().map(AppObjectRefDTO::getRetainedNode)
                     .filter(Objects::nonNull).collect(Collectors.toSet());
             if (!preserved.equals(request.getRetainedNodes())) {
                 throw reject("执行端未返回完整的保留服务清单，请核对 k8s-server 版本");
@@ -402,11 +402,11 @@ public class AppReleaseExecutor {
 
     /** 这次快照里被环境变量 / 配置文件引用到的依赖 key（跨 ns 凭据副本的「必须有」集合）。 */
     private void applyAndRecord(PlatformAppExecution execution, AppApplyRequestDTO request) {
-        var applied = client.apply(request);
+        List<AppObjectRefDTO> applied = client.apply(request);
         if (applied == null) {
             throw reject("执行端未返回资源身份，请核实 k8s-server 版本");
         }
-        for (var ref : applied) {
+        for (AppObjectRefDTO ref : applied) {
             if (resources.bindUid(execution.getAppId(), execution.getReleaseNo(), ref.getKind(),
                     ref.getNamespace(), ref.getName(), ref.getObjectUid()) != 1) {
                 throw reject("无法登记应用资源 UID：" + ref.getKind() + "/" + ref.getName());

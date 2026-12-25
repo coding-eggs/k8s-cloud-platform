@@ -13,9 +13,11 @@ import org.mockito.ArgumentCaptor;
 import java.time.Instant;
 import java.util.List;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
@@ -29,7 +31,7 @@ class SnapshotAutomationWorkerTest {
             mock(PlatformPermissionMapper.class),"image");
 
     @Test void repeatAndPauseNeverEnqueueTheSameTick() {
-        var plan=new SnapshotPlan();
+        SnapshotPlan plan=new SnapshotPlan();
         plan.setId("plan"); plan.setZoneId("Asia/Shanghai"); plan.setLocalTime("09:00");
         when(rows.lockPlan("plan")).thenReturn(plan);
         long now=Instant.parse("2026-12-10T04:12:00Z").toEpochMilli();
@@ -39,7 +41,7 @@ class SnapshotAutomationWorkerTest {
         plan.setPaused(false);
         worker.enqueue("plan",now);
         worker.enqueue("plan",now);
-        var run=ArgumentCaptor.forClass(SnapshotRun.class);
+        ArgumentCaptor<SnapshotRun> run=ArgumentCaptor.forClass(SnapshotRun.class);
         verify(rows).insertRun(run.capture());
         assertThat(run.getValue().getDueAt()).isEqualTo(Instant.parse("2026-12-10T01:00:00Z").toEpochMilli());
         assertThat(run.getValue().getSnapshotName()).isEqualTo("ss-plan-"+run.getValue().getDueAt());
@@ -47,16 +49,16 @@ class SnapshotAutomationWorkerTest {
     }
 
     @Test void revokedVerifierFailsBeforeUsingAnyClusterCredentials() {
-        var run=new SnapshotRun();
+        SnapshotRun run=new SnapshotRun();
         run.setId("run"); run.setPlanId("plan"); run.setKind("VERIFY"); run.setState("PENDING");
         run.setAllocationId("allocation"); run.setOwnerName("old");
-        var plan=new SnapshotPlan(); plan.setChannel("pager");
+        SnapshotPlan plan=new SnapshotPlan(); plan.setChannel("pager");
         when(rows.lockPlan("plan")).thenReturn(plan);
         when(rows.lockRun("run")).thenReturn(run);
-        var allocation=new PlatformTenantNamespace();
+        PlatformTenantNamespace allocation=new PlatformTenantNamespace();
         allocation.setTenantId("t"); allocation.setLifecycle("ACTIVE");
         when(allocations.lock("allocation")).thenReturn(allocation);
-        var tenant=new PlatformTenant(); tenant.setStatus((byte)1);
+        PlatformTenant tenant=new PlatformTenant(); tenant.setStatus((byte)1);
         when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
         worker.advance("run",100L);
         assertThat(run.getState()).isEqualTo("FAILED");
@@ -66,17 +68,17 @@ class SnapshotAutomationWorkerTest {
     }
 
     @Test void scheduledBackupContinuesForOriginalActiveAllocationAfterOwnerLeaves() {
-        var run=new SnapshotRun();
+        SnapshotRun run=new SnapshotRun();
         run.setId("r"); run.setPlanId("p"); run.setKind("SNAPSHOT"); run.setState("PENDING");
         run.setAllocationId("a"); run.setOwnerName("departed");
-        var plan=new SnapshotPlan(); plan.setAllocationId("a");
+        SnapshotPlan plan=new SnapshotPlan(); plan.setAllocationId("a");
         when(rows.lockRun("r")).thenReturn(run);
         when(rows.lockPlan("p")).thenReturn(plan);
-        var allocation=new PlatformTenantNamespace();
+        PlatformTenantNamespace allocation=new PlatformTenantNamespace();
         allocation.setTenantId("t"); allocation.setLifecycle("ACTIVE");
         allocation.setClusterId("c"); allocation.setNamespace("ns"); allocation.setNamespaceUid("uid");
         when(allocations.lock("a")).thenReturn(allocation);
-        var tenant=new PlatformTenant(); tenant.setStatus((byte)1);
+        PlatformTenant tenant=new PlatformTenant(); tenant.setStatus((byte)1);
         when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
         KubernetesClient admin=mock(RETURNS_DEEP_STUBS);
         when(clients.getAdminClient("c")).thenReturn(admin);
@@ -90,11 +92,11 @@ class SnapshotAutomationWorkerTest {
     }
 
     @Test void rotationDefersVerificationAndRetriesAnAcceptedDelete() {
-        var plan=new SnapshotPlan(); plan.setId("p"); plan.setRetainCount(1);
-        var keep=new SnapshotRun(); var old=new SnapshotRun(); old.setId("old");
+        SnapshotPlan plan=new SnapshotPlan(); plan.setId("p"); plan.setRetainCount(1);
+        SnapshotRun keep=new SnapshotRun(); SnapshotRun old=new SnapshotRun(); old.setId("old");
         when(rows.retained("p")).thenReturn(List.of(keep,old));
         when(rows.verifying(old)).thenReturn(1,0,0);
-        var ops=mock(SnapshotAutomationOperations.class);
+        SnapshotAutomationOperations ops=mock(SnapshotAutomationOperations.class);
         when(ops.isRetainedReady(keep)).thenReturn(true);
         when(ops.prune(old)).thenReturn(false,true);
         assertThat(worker.rotate(plan,ops)).isFalse();
@@ -106,17 +108,17 @@ class SnapshotAutomationWorkerTest {
     }
 
     @Test void cleanupAfterAnExpiredAllocationChecksOriginalNamespaceWithoutCreatorCredentials() {
-        var r=new SnapshotRun(); r.setId("r"); r.setAllocationId("a"); r.setKind("VERIFY");
+        SnapshotRun r=new SnapshotRun(); r.setId("r"); r.setAllocationId("a"); r.setKind("VERIFY");
         r.setState("FAILED"); r.setNamespaceUid("original"); r.setCleanupPending(true);
         r.setMessage("验证卷挂载失败");
         when(rows.lockRun("r")).thenReturn(r);
-        var allocation=new PlatformTenantNamespace();
+        PlatformTenantNamespace allocation=new PlatformTenantNamespace();
         allocation.setNamespace("demo"); allocation.setClusterId("c"); allocation.setLifecycle("EXPIRED");
         when(allocations.lock("a")).thenReturn(allocation);
-        var admin=mock(KubernetesClient.class,RETURNS_DEEP_STUBS);
+        KubernetesClient admin=mock(KubernetesClient.class,RETURNS_DEEP_STUBS);
         when(clients.getAdminClient("c")).thenReturn(admin);
         Resource<Namespace> named=mock();
-        var namespaces=admin.namespaces();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces=admin.namespaces();
         doReturn(named).when(namespaces).withName("demo");
         when(named.get()).thenReturn(new NamespaceBuilder().withNewMetadata().withUid("replacement").endMetadata().build());
         worker.advance("r",100L);

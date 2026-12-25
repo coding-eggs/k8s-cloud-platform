@@ -2,7 +2,12 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.ExtensionSourceDTO;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServicePort;
+import io.fabric8.kubernetes.api.model.ServiceSpec;
+import io.fabric8.kubernetes.api.model.discovery.v1.Endpoint;
+import io.fabric8.kubernetes.api.model.discovery.v1.EndpointConditions;
 import io.fabric8.kubernetes.api.model.discovery.v1.EndpointSlice;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -23,9 +28,9 @@ final class WebhookBackends {
     record Target(String address, String status, ExtensionSourceDTO serviceSource) {}
 
     static ExtensionSourceDTO source(ObjectMeta metadata) {
-        var annotations = metadata.getAnnotations();
-        var labels = metadata.getLabels();
-        var ref = metadata.getOwnerReferences().stream()
+        Map<String, String> annotations = metadata.getAnnotations();
+        Map<String, String> labels = metadata.getLabels();
+        OwnerReference ref = metadata.getOwnerReferences().stream()
                 .filter(owner -> Boolean.TRUE.equals(owner.getController())).findFirst().orElse(null);
         String version = ref == null ? null : ref.getApiVersion();
         String group = version != null && version.contains("/") ? version.substring(0, version.indexOf('/')) : null;
@@ -42,8 +47,8 @@ final class WebhookBackends {
 
     Target service(String namespace, String name, Integer requestedPort) {
         int port = Objects.requireNonNullElse(requestedPort, 443);
-        var backend = byNamespace.get(namespace);
-        var svc = backend.services() == null ? null : backend.services().get(name);
+        Backends backend = byNamespace.get(namespace);
+        Service svc = backend.services() == null ? null : backend.services().get(name);
         return new Target(namespace + "/" + name + ":" + port, backend.status(name, port),
                 svc == null ? null : source(svc.getMetadata()));
     }
@@ -56,7 +61,7 @@ final class WebhookBackends {
     private static Backends read(KubernetesClient client, String namespace, Set<String> names) {
         Map<String, Service> services = new HashMap<>();
         try {
-            for (var svc : client.services().inNamespace(namespace).list().getItems()) {
+            for (Service svc : client.services().inNamespace(namespace).list().getItems()) {
                 String name = svc.getMetadata().getName();
                 if (names.contains(name)) {
                     services.put(name, svc);
@@ -69,7 +74,7 @@ final class WebhookBackends {
             return new Backends(services, Map.of());
         }
         try {
-            var slices = client.discovery().v1().endpointSlices().inNamespace(namespace)
+            List<EndpointSlice> slices = client.discovery().v1().endpointSlices().inNamespace(namespace)
                     .withLabelIn(SERVICE_LABEL, services.keySet().toArray(String[]::new)).list().getItems();
             return new Backends(services, slices.stream().collect(Collectors.groupingBy(
                     slice -> slice.getMetadata().getLabels().get(SERVICE_LABEL))));
@@ -83,15 +88,15 @@ final class WebhookBackends {
             if (services == null) {
                 return "UNKNOWN";
             }
-            var service = services.get(name);
+            Service service = services.get(name);
             if (service == null) {
                 return "MISSING_SERVICE";
             }
-            var spec = service.getSpec();
+            ServiceSpec spec = service.getSpec();
             if ("ExternalName".equals(spec.getType())) {
                 return "EXTERNAL_NAME";
             }
-            var match = spec.getPorts().stream().filter(p -> Objects.equals(port, p.getPort())
+            Optional<ServicePort> match = spec.getPorts().stream().filter(p -> Objects.equals(port, p.getPort())
                     && "TCP".equals(Objects.requireNonNullElse(p.getProtocol(), "TCP"))).findFirst();
             if (match.isEmpty()) {
                 return "MISSING_PORT";
@@ -100,13 +105,13 @@ final class WebhookBackends {
                 return "UNKNOWN";
             }
             String portName = Objects.toString(match.get().getName(), "");
-            for (var slice : slices.getOrDefault(name, List.of())) {
+            for (EndpointSlice slice : slices.getOrDefault(name, List.of())) {
                 if (slice.getPorts().stream().noneMatch(p -> portName.equals(Objects.toString(p.getName(), ""))
                         && p.getPort() != null && "TCP".equals(Objects.requireNonNullElse(p.getProtocol(), "TCP")))) {
                     continue;
                 }
-                for (var endpoint : slice.getEndpoints()) {
-                    var conditions = endpoint.getConditions();
+                for (Endpoint endpoint : slice.getEndpoints()) {
+                    EndpointConditions conditions = endpoint.getConditions();
                     if (!endpoint.getAddresses().isEmpty() && (conditions == null
                             || !Boolean.FALSE.equals(conditions.getReady()))) {
                         return "READY_ENDPOINT";
@@ -123,7 +128,7 @@ final class WebhookBackends {
             return "—";
         }
         try {
-            var uri = URI.create(url);
+            URI uri = URI.create(url);
             if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null) {
                 return "https://" + uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
             }

@@ -37,7 +37,7 @@ class CurrentUserQueryTest {
 
     /** 权限码自 2026-10-09 起不随 token 下发 → /user/me 必须现算，且租户上下文取自 token 帽。 */
     @Test void me_fills_permissions_from_resolver_using_token_hat() {
-        var hat = new UserTenantInfo();
+        UserTenantInfo hat = new UserTenantInfo();
         hat.setTenantId("t1");
         TokenUserInfo t = TokenUserInfo.builder().username("alice").tenantInfo(hat).build();
         when(auth.current()).thenReturn(t);

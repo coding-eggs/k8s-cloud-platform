@@ -7,6 +7,8 @@ import com.coding.common.models.app.AppDependencySecretRequestDTO;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
+import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.Secret;
@@ -53,16 +55,16 @@ public class AppDependencySecretService {
         if (copies.isEmpty()) {
             return approved;
         }
-        var registered = dependencies.selectByApp(req.getAppId());
+        List<PlatformAppDependency> registered = dependencies.selectByApp(req.getAppId());
         String tenant = req.getContext().tenantId();
-        for (var copy : copies) {
+        for (AppDependencySecretRequestDTO.Copy copy : copies) {
             if (!copy.isRequired()) {
                 continue;
             }
-            var dep = registered.stream().filter(d -> "MIDDLEWARE".equals(d.getType())
+            PlatformAppDependency dep = registered.stream().filter(d -> "MIDDLEWARE".equals(d.getType())
                     && d.getDepKey().equals(copy.getDependencyKey()) && !isBlank(d.getInstanceId()))
                     .findFirst().orElseThrow(AppDependencySecretService::invalidSource);
-            var instance = instances.selectByPrimaryKey(dep.getInstanceId());
+            PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(dep.getInstanceId());
             if (instance == null || instance.getDeletedAt() != null || !tenant.equals(instance.getTenantId())
                     || !req.getClusterId().equals(instance.getClusterId()) || isBlank(instance.getNamespace())
                     || !instance.getNamespace().equals(copy.getSourceNamespace())
@@ -93,8 +95,8 @@ public class AppDependencySecretService {
         }
         List<AppDependencySecretRequestDTO.Copy> copies = req.getCopies() == null
                 ? List.of() : req.getCopies();
-        var approved = verifySources(req, copies);
-        var scope = credentials.scope(req.getClusterId(), req.getContext());
+        Map<String, Set<String>> approved = verifySources(req, copies);
+        BusinessCredentials.Scope scope = credentials.scope(req.getClusterId(), req.getContext());
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         Set<String> wanted = new LinkedHashSet<>();
         for (AppDependencySecretRequestDTO.Copy copy : copies) {
@@ -125,7 +127,7 @@ public class AppDependencySecretService {
             throw new CloudPlatformException(EnumResponseType.ERROR, "依赖的凭据 Secret 不存在：" + source);
         }
         scope.requireSource(from, copy.getSourceNamespace(), copy.getSourceName(), copy.getTargetName());
-        var data = BusinessCredentials.mirrorData(from, keys, source);
+        Map<String, String> data = BusinessCredentials.mirrorData(from, keys, source);
         Secret existing = client.secrets().inNamespace(namespace).withName(copy.getTargetName()).get();
         if (existing != null && !ours(existing, appId)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,

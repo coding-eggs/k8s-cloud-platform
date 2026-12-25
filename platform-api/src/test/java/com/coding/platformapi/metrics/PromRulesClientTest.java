@@ -66,7 +66,7 @@ class PromRulesClientTest {
                 ]}}
                 """);
 
-        var snapshot = client.alertSnapshot(BASE, NOW);
+        Map<String, PromRulesClient.AlertRuleSnapshot> snapshot = client.alertSnapshot(BASE, NOW);
 
         assertThat(snapshot).containsOnlyKeys("NodeDown", "LowDisk");
         assertThat(snapshot.get("NodeDown").evaluatedAt()).isEqualTo(NOW.minusSeconds(120));
@@ -142,7 +142,7 @@ class PromRulesClientTest {
                   {"name":"A","type":"alerting","state":"inactive","health":"ok","alerts":[],"lastEvaluation":"%s"}
                 ]}]}}
                 """.formatted(NOW);
-        var invalid = List.of(
+        List<String> invalid = List.of(
                 response.replace("\"data\":", "\"warnings\":[\"partial result\"],\"data\":"),
                 response.replace("\"groups\":", "\"groupNextToken\":\"more\",\"groups\":"),
                 response.replace("\"alerts\":[]", "\"alerts\":[{}],\"alerts\":[]"));
@@ -166,7 +166,7 @@ class PromRulesClientTest {
                 ]}}
                 """, MediaType.APPLICATION_JSON));
 
-        var groups = client.groups(BASE);
+        List<PromRulesClient.RuleGroup> groups = client.groups(BASE);
 
         assertThat(groups).hasSize(1);
         assertThat(groups.get(0).name()).isEqualTo("app");
@@ -228,7 +228,7 @@ class PromRulesClientTest {
                 ]}}
                 """, MediaType.APPLICATION_JSON));
 
-        var rules = client.groups(BASE).get(0).rules();
+        List<PromRulesClient.RuleView> rules = client.groups(BASE).get(0).rules();
 
         assertThat(rules.get(0).state()).isNull();
         assertThat(rules.get(0).activeAlerts()).isNull();
@@ -249,7 +249,7 @@ class PromRulesClientTest {
                 ]}}
                 """, MediaType.APPLICATION_JSON));
 
-        var r = client.groups(BASE).get(0).rules().get(0);
+        PromRulesClient.RuleView r = client.groups(BASE).get(0).rules().get(0);
 
         assertThat(r.activeAlerts()).isNull();
         assertThat(r.state()).isNull();
@@ -276,7 +276,7 @@ class PromRulesClientTest {
                 ]}}
                 """, MediaType.APPLICATION_JSON));
 
-        var m = client.alertExpressions(BASE);
+        Map<String, String> m = client.alertExpressions(BASE);
 
         assertThat(m).containsEntry("HighCPU", "rate(x[5m]) > 1");
         assertThat(m).doesNotContainKey("job:rate5m");

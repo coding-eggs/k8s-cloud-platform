@@ -8,10 +8,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,12 +53,12 @@ class ChartImageRenderGuardTest {
         Path chart = CHARTS.resolve("components/otel-operator/0.126.0/chart");
         String repo = "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib";
         String upstream = repo + ":0.161.0";
-        var collectors = Stream.of("deployment", "sidecar").map(mode -> Map.of(
+        List<Map<String, Object>> collectors = Stream.of("deployment", "sidecar").map(mode -> Map.of(
                 "apiVersion", "opentelemetry.io/v1beta1", "kind", "OpenTelemetryCollector",
                 "metadata", Map.of("name", mode), "spec", Map.of("mode", mode, "image", upstream))).toList();
         Map<String, Object> contract = Map.of("manager", Map.of("collectorImage", Map.of(
                 "repository", repo, "tag", "0.161.0")), "extraObjects", collectors);
-        var values = ChartImageOverlay.forRelease(chart, "otel-operator", contract, host, project);
+        Map<String, Object> values = ChartImageOverlay.forRelease(chart, "otel-operator", contract, host, project);
         String yaml = render(chart, values);
         String expected = host.isEmpty() ? upstream : host + (project.isEmpty() ? "/" : "/" + project + "/") + upstream;
         assertThat(yaml).contains("--collector-image=" + expected);
@@ -103,7 +105,7 @@ class ChartImageRenderGuardTest {
         assertThat(images.size()).isEqualTo(23);
         if (host.isEmpty()) {
             assertThat(env).doesNotContainKey("TEKTON_REGISTRY_OVERRIDE");
-            for (var image : images.properties()) {
+            for (Map.Entry<String, JsonNode> image : images.properties()) {
                 assertThat(env).doesNotContainKey(image.getKey());
             }
             return;
@@ -114,7 +116,7 @@ class ChartImageRenderGuardTest {
                         "IMAGE_PIPELINES_ARG__ENTRYPOINT_IMAGE", "IMAGE_PIPELINES_ARG__NOP_IMAGE",
                         "IMAGE_PIPELINES_ARG__SIDECARLOGRESULTS_IMAGE", "IMAGE_PIPELINES_ARG__WORKINGDIRINIT_IMAGE",
                         "IMAGE_PIPELINES_ARG__SHELL_IMAGE", "IMAGE_PIPELINES_ARG__SHELL_IMAGE_WIN");
-        for (var image : images.properties()) {
+        for (Map.Entry<String, JsonNode> image : images.properties()) {
             assertThat(env).containsEntry(image.getKey(), prefix + image.getValue().asString());
         }
     }
@@ -137,7 +139,7 @@ class ChartImageRenderGuardTest {
                 overlay = ChartImageOverlay.merge(overlay, draValues(true,true));
             }
             String stdout = render(chartDir, overlay);
-            var images = name.startsWith("components/gpu-operator/")
+            Collection<String> images = name.startsWith("components/gpu-operator/")
                     ? gpuRender(stdout).images().values()
                     : stdout.lines().map(IMAGE::matcher).filter(Matcher::matches).map(m -> m.group(1)).toList();
             for (String image : images) {
@@ -237,12 +239,12 @@ class ChartImageRenderGuardTest {
     void wslDraNeverRequiresAnAbsentExternalNfdOrOverridesTheNativeDriver() throws Exception {
         assumeTrue(helmAvailable());
         Path chart = CHARTS.resolve("components/gpu-operator/v26.7.3/chart");
-        var registry = ChartImageOverlay.of(chart, "mirror.test:8443", "team");
-        var values = ChartImageOverlay.merge(registry, draValues(true, false));
+        Map<String, Object> registry = ChartImageOverlay.of(chart, "mirror.test:8443", "team");
+        Map<String, Object> values = ChartImageOverlay.merge(registry, draValues(true, false));
         String nativeOnly = render(chart, values);
         assertThat(nativeOnly).doesNotContain("platform-wsl-dra-kubelet-plugin");
-        var withNfd = ChartImageOverlay.merge(registry, draValues(true, true));
-        var mixed = gpuRender(render(chart, withNfd)).images();
+        Map<String, Object> withNfd = ChartImageOverlay.merge(registry, draValues(true, true));
+        Map<String, String> mixed = gpuRender(render(chart, withNfd)).images();
         assertThat(mixed.get("platform-wsl-dra-kubelet-plugin/gpus"))
                 .startsWith("mirror.test:8443/platform/dra-driver-nvidia-gpu:v0.5.1-wsl.1@sha256:");
         assertThat(mixed.get("policy.draDriver")).isEqualTo(gpuRender(nativeOnly).images().get("policy.draDriver"));
@@ -254,16 +256,16 @@ class ChartImageRenderGuardTest {
     @CsvSource({"false, None", "true, Webhook"})
     void milvusConversionMatchesWebhookService(boolean enabled, String strategy) throws Exception {
         assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染检查");
-        var entry = new MiddlewareOperatorCatalog().require("milvus");
-        var chart = CHARTS.resolve("middleware/milvus").resolve(entry.chartVersion()).resolve("chart");
-        var output = render(chart, Map.of("enableWebhook", enabled, "installCRDs", true), "--is-upgrade");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("milvus");
+        Path chart = CHARTS.resolve("middleware/milvus").resolve(entry.chartVersion()).resolve("chart");
+        String output = render(chart, Map.of("enableWebhook", enabled, "installCRDs", true), "--is-upgrade");
         Map<String, JsonNode> crds = new LinkedHashMap<>();
         List<String> services = new ArrayList<>();
         for (String doc : output.split("(?m)^---[ \t]*$")) {
             if (doc.isBlank()) {
                 continue;
             }
-            var obj = YAML.readTree(doc);
+            JsonNode obj = YAML.readTree(doc);
             String name = obj.at("/metadata/name").asString("");
             switch (obj.path("kind").asString("")) {
                 case "CustomResourceDefinition" -> crds.put(name, obj);
@@ -271,13 +273,13 @@ class ChartImageRenderGuardTest {
             }
         }
         assertThat(crds.keySet()).containsExactlyInAnyOrderElementsOf(entry.requiredCrds());
-        for (var crd : crds.values()) {
+        for (JsonNode crd : crds.values()) {
             assertThat(crd.at("/metadata/annotations").has("cert-manager.io/inject-ca-from")).isEqualTo(enabled);
         }
-        var milvus = crds.get("milvuses.milvus.io").path("spec");
+        JsonNode milvus = crds.get("milvuses.milvus.io").path("spec");
         List<String> served = new ArrayList<>();
         List<String> stored = new ArrayList<>();
-        for (var version : milvus.path("versions")) {
+        for (JsonNode version : milvus.path("versions")) {
             if (version.path("served").asBoolean()) {
                 served.add(version.path("name").asString());
             }
@@ -288,10 +290,10 @@ class ChartImageRenderGuardTest {
         assertThat(stored).containsExactly("v1beta1");
         assertThat(served).containsExactlyInAnyOrderElementsOf(
                 enabled ? List.of("v1alpha1", "v1beta1") : List.of("v1beta1"));
-        var conversion = milvus.path("conversion");
+        JsonNode conversion = milvus.path("conversion");
         assertThat(conversion.path("strategy").asString()).isEqualTo(strategy);
         if (enabled) {
-            var service = conversion.at("/webhook/clientConfig/service");
+            JsonNode service = conversion.at("/webhook/clientConfig/service");
             assertThat(services).contains(service.path("name").asString());
             assertThat(service.path("namespace").asString()).isEqualTo("t-check");
             assertThat(service.path("path").asString()).isEqualTo("/convert");
@@ -343,7 +345,7 @@ class ChartImageRenderGuardTest {
             refs.put(path, node.path("repository").asString("") + "/" + node.path("image").asString()
                     + ":" + node.path("version").asString(""));
         }
-        for (var entry : node.properties()) {
+        for (Map.Entry<String, JsonNode> entry : node.properties()) {
             if (entry.getValue().isObject()) {
                 collectPolicyImages(entry.getValue(), path + "." + entry.getKey(), refs);
             }
@@ -361,7 +363,7 @@ class ChartImageRenderGuardTest {
         }
         command.addAll(List.of(options));
         Process process = new ProcessBuilder(command).start();
-        try (var stdin = process.getOutputStream()) {
+        try (OutputStream stdin = process.getOutputStream()) {
             if (!values.isEmpty()) {
                 stdin.write(YAML.writeValueAsString(values).getBytes(StandardCharsets.UTF_8));
             }

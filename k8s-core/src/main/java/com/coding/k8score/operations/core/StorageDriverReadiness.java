@@ -2,6 +2,8 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.ReplicaAvailability;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.storage.StorageClass;
 import io.fabric8.kubernetes.client.KubernetesClient;
 
 import java.util.HashMap;
@@ -33,7 +35,8 @@ public final class StorageDriverReadiness {
             return;
         }
         String namespace = nfs ? "kube-system" : "longhorn-system";
-        var provisioner = controller(namespace, nfs ? "csi-nfs-controller" : "csi-provisioner", name + " 卷供应控制器");
+        ControllerStatus provisioner =
+                controller(namespace, nfs ? "csi-nfs-controller" : "csi-provisioner", name + " 卷供应控制器");
         row.setUnavailableReason(provisioner.unavailableReason());
         row.setWarning(provisioner.warning());
         if (provisioner.unavailableReason() != null) {
@@ -41,17 +44,18 @@ public final class StorageDriverReadiness {
         }
 
         // NFS 的快照控制器随驱动安装。Longhorn 的快照插件独立部署，不要求安装 NFS。
-        var snapshot = controller(namespace, nfs ? "snapshot-controller" : "csi-snapshotter", name + " 快照控制器");
+        ControllerStatus snapshot =
+                controller(namespace, nfs ? "snapshot-controller" : "csi-snapshotter", name + " 快照控制器");
         row.setSnapshotUnavailableReason(snapshot.unavailableReason());
         row.setSnapshotWarning(snapshot.warning());
     }
 
     private ControllerStatus controller(String namespace, String name, String label) {
         return deployments.computeIfAbsent(namespace + "/" + name, key -> {
-            var unknown = new ControllerStatus("暂时无法获取 " + label + "状态，请重新探测", null);
-            var offline = new ControllerStatus(label + "未就绪，请检查集群组件", null);
+            ControllerStatus unknown = new ControllerStatus("暂时无法获取 " + label + "状态，请重新探测", null);
+            ControllerStatus offline = new ControllerStatus(label + "未就绪，请检查集群组件", null);
             try {
-                var d = client.apps().deployments().inNamespace(namespace).withName(name).get();
+                Deployment d = client.apps().deployments().inNamespace(namespace).withName(name).get();
                 if (d == null || (d.getMetadata() != null && d.getMetadata().getDeletionTimestamp() != null)) {
                     return offline;
                 }
@@ -79,7 +83,7 @@ public final class StorageDriverReadiness {
         if (storageClassName == null || storageClassName.isBlank()) {
             throw new IllegalStateException("无法确认快照所用的存储类");
         }
-        var sc = client.storage().v1().storageClasses().withName(storageClassName).get();
+        StorageClass sc = client.storage().v1().storageClasses().withName(storageClassName).get();
         if (sc == null) {
             throw new IllegalStateException("未找到存储类 " + storageClassName);
         }
@@ -89,7 +93,7 @@ public final class StorageDriverReadiness {
         if (!"nfs.csi.k8s.io".equals(snapshotDriver) && !"driver.longhorn.io".equals(snapshotDriver)) {
             return;
         }
-        var row = new StorageClassDTO();
+        StorageClassDTO row = new StorageClassDTO();
         row.setProvisioner(sc.getProvisioner());
         new StorageDriverReadiness(client, CoreV1StorageClassOperations.csiDriverNames(client)).inspect(row);
         if (row.getUnavailableReason() != null) {

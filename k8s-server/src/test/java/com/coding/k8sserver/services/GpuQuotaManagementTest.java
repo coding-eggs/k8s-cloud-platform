@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.GpuNativeQuota;
@@ -23,10 +24,10 @@ class GpuQuotaManagementTest {
     private static final Query QUERY = new Query("cluster", "demo");
 
     @Test void createsClassAndNativeQuotaThenReadsUsageEvenWhenSupplyDisappears() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var clients = mock(KubernetesClientFactory.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
             when(clients.getAdminClient("cluster")).thenReturn(api.client);
-            var service = new GpuQuotaManagement(clients);
+            GpuQuotaManagement service = new GpuQuotaManagement(clients);
             api.get("/api/v1/namespaces/demo", new NamespaceBuilder().withNewMetadata()
                     .withName("demo").withUid("uid").endMetadata().build());
             api.get("/api/v1/nodes", new NodeListBuilder().withNewMetadata().withResourceVersion("1").endMetadata().addNewItem().withNewMetadata()
@@ -34,21 +35,22 @@ class GpuQuotaManagementTest {
                     .addNewCondition().withType("Ready").withStatus("True").endCondition()
                     .withNewNodeInfo().withOperatingSystem("linux").withContainerRuntimeVersion("containerd://2.4.3")
                     .endNodeInfo().endStatus().endItem().build());
-            var spec = Map.of("driver", "gpu.nvidia.com", "nodeName", "gpu",
+            Map<String, Object> spec = Map.of("driver", "gpu.nvidia.com", "nodeName", "gpu",
                     "pool", Map.of("name","gpu","generation",1,"resourceSliceCount",1),
                     "devices",List.of(Map.of("name","card","attributes",Map.of(
                             "productName",Map.of("string","NVIDIA GeForce RTX 5090 D"),"type",Map.of("string","gpu")),
                             "capacity",Map.of("memory",Map.of("value","32579Mi")))));
             api.get(API + "resourceslices", Map.of("items",List.of(Map.of("metadata", Map.of("name","gpu"),"spec",spec))));
-            var change = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.ONE),List.of());
-            var before = service.read(QUERY);
+            GpuNamespaceQuota.Change change = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.ONE),List.of());
+            GpuNamespaceQuota.View before = service.read(QUERY);
             assertThat(before.state()).isEqualTo("UNMANAGED");
             assertThat(before.rows().getFirst().product()).isEqualTo("NVIDIA GeForce RTX 5090 D");
             assertThat(before.rows().getFirst().nominalGb()).isEqualTo(32L);
-            var classes = API + "deviceclasses";
+            String classes = API + "deviceclasses";
             assertThat(service.options(new Query("cluster",null)).rows().getFirst().allocatable()).isOne();
             assertThat(service.options(QUERY).rows().getFirst().allocatable()).isOne();
-            var tooMany = new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.TWO),List.of());
+            GpuNamespaceQuota.Change tooMany =
+                    new Change("cluster","demo","uid",0L,Map.of(ID,BigDecimal.TWO),List.of());
             assertThatThrownBy(() -> service.apply(tooMany)).hasMessageContaining("集群可分配总量 1 张");
             assertThat(api.posted(classes)).isNull();
             assertThat(api.posted(QUOTAS)).isNull();
@@ -60,11 +62,12 @@ class GpuQuotaManagementTest {
             api.post(QUOTAS, new ResourceQuotaBuilder().withNewMetadata().withName(GpuNativeQuota.NAME).endMetadata().build());
             service.apply(change);
             assertThat(api.posted(classes)).contains("gpu.nvidia.com","31Gi","32Gi","NVIDIA GeForce RTX 5090 D");
-            var quota = new KubernetesSerialization().unmarshal(api.posted(QUOTAS), ResourceQuota.class);
+            ResourceQuota quota = new KubernetesSerialization().unmarshal(api.posted(QUOTAS), ResourceQuota.class);
             assertThat(quota.getSpec().getHard()).containsOnlyKeys(LIMIT);
             assertThat(GpuNativeQuota.isDedicated(quota)).isTrue();
             String path = QUOTAS + "/" + GpuNativeQuota.NAME;
-            var desired = new KubernetesSerialization().unmarshal(api.posted(classes), GenericKubernetesResource.class);
+            GenericKubernetesResource desired =
+                    new KubernetesSerialization().unmarshal(api.posted(classes), GenericKubernetesResource.class);
             api.get(classes,Map.of("items",List.of(desired)));
             api.get(path,quota);
             assertThat(service.read(QUERY).state()).isEqualTo("PENDING");
@@ -87,16 +90,17 @@ class GpuQuotaManagementTest {
             assertThat(service.read(QUERY).rows().getFirst().remaining()).isOne();
             assertThat(service.read(QUERY).rows().getFirst().mode()).isEqualTo("DRA");
             api.get(classes,Map.of("items",List.of()));
-            var missing = service.read(QUERY);
+            GpuNamespaceQuota.View missing = service.read(QUERY);
             assertThat(missing.state()).isEqualTo("EFFECTIVE");
             assertThat(missing.rows().getFirst().mode()).isEqualTo("CLASS_MISSING");
             assertThat(missing.rows().getFirst().hard()).isOne();
             assertThat(missing.rows().getFirst().used()).isZero();
-            var repair = new Change("cluster","demo","uid",missing.revision(),Map.of(ID,BigDecimal.ONE),List.of());
+            GpuNamespaceQuota.Change repair =
+                    new Change("cluster","demo","uid",missing.revision(),Map.of(ID,BigDecimal.ONE),List.of());
             api.get(classes,Map.of("items",List.of(desired)));
             assertThat(service.apply(repair).rows().getFirst().mode()).isEqualTo("DRA");
             api.get(API+"resourceslices", Map.of("items",List.of()));
-            var retired = service.read(QUERY).rows().getFirst();
+            GpuNamespaceQuota.Row retired = service.read(QUERY).rows().getFirst();
             assertThat(retired.mode()).isEqualTo("UNAVAILABLE");
             assertThat(retired.product()).isEqualTo("NVIDIA GeForce RTX 5090 D");
             assertThat(retired.nominalGb()).isEqualTo(32L);
@@ -112,7 +116,7 @@ class GpuQuotaManagementTest {
             api.forbid(classes);
             assertThat(service.read(QUERY).rows().getFirst().mode()).isEqualTo("CLASS_UNKNOWN");
             api.get(API+"resourceslices", Map.of("items",List.of()));
-            var unavailable = service.read(QUERY).rows().getFirst();
+            GpuNamespaceQuota.Row unavailable = service.read(QUERY).rows().getFirst();
             assertThat(unavailable.mode()).isEqualTo("UNAVAILABLE");
             assertThat(unavailable.product()).isNull();
             assertThat(unavailable.nominalGb()).isNull();

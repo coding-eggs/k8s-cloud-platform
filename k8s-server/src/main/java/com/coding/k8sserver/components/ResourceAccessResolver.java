@@ -3,12 +3,14 @@ package com.coding.k8sserver.components;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import io.fabric8.kubernetes.api.model.Namespace;
 import com.coding.common.audit.AuditTrail;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.data.models.system.UserTenantInfo;
 import lombok.RequiredArgsConstructor;
@@ -66,9 +68,9 @@ public class ResourceAccessResolver {
             if (!StringUtils.hasText(namespace)) {
                 throw NamespaceOwnership.mismatch();
             }
-            var owner = NamespaceOwnership.verify(allocations.selectByClusterAndNs(clusterId, namespace),
+            PlatformTenantNamespace owner = NamespaceOwnership.verify(allocations.selectByClusterAndNs(clusterId, namespace),
                     explicitTenantId, () -> AuditTrail.verifying(() -> {
-                        var live = clients.getAdminClient(clusterId).namespaces().withName(namespace).get();
+                        Namespace live = clients.getAdminClient(clusterId).namespaces().withName(namespace).get();
                         return live == null || live.getMetadata().getDeletionTimestamp() != null
                                 ? null : live.getMetadata().getUid();
                     }));
@@ -114,7 +116,7 @@ public class ResourceAccessResolver {
 
     /** 平台视图可代管，租户视图必须与服务端确认的目标租户一致。 */
     public void assertTenantOrPlatform(String tenantId) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         String current = tokenTenantIdFrom(auth);
         if (!StringUtils.hasText(current)) {
             assertPlatformSide(auth);

@@ -22,6 +22,7 @@ import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import java.util.HashMap;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
@@ -292,10 +293,10 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         }
         String ns = request.getNamespace();
         String name = request.getName();
-        var patchType = PatchContext.of(PatchType.JSON_MERGE);
+        PatchContext patchType = PatchContext.of(PatchType.JSON_MERGE);
         if (WorkloadConverter.KIND_DEPLOYMENT.equals(request.getKind())) {
-            var resource = client.apps().deployments().inNamespace(ns).withName(name);
-            var live = resource.get();
+            RollableScalableResource<Deployment> resource = client.apps().deployments().inNamespace(ns).withName(name);
+            Deployment live = resource.get();
             if (live == null) {
                 throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             }
@@ -304,8 +305,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
         }
         if (WorkloadConverter.KIND_STATEFULSET.equals(request.getKind())) {
-            var resource = client.apps().statefulSets().inNamespace(ns).withName(name);
-            var live = resource.get();
+            RollableScalableResource<StatefulSet> resource =
+                    client.apps().statefulSets().inNamespace(ns).withName(name);
+            StatefulSet live = resource.get();
             if (live == null) {
                 throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             }
@@ -355,7 +357,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     public WorkloadDTO updateImage(String namespace, String name, String containerName, String image) {
         Resolved resolved = resolve(namespace, name);
-        var previous = Serialization.clone(resolved.object());
+        HasMetadata previous = Serialization.clone(resolved.object());
         PodSpec spec = podSpecOf(resolved.object());
         if (!setContainerImage(spec, containerName, image)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
@@ -410,7 +412,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     "工作负载「" + name + "」没有版本 " + revision + " 的历史记录"
                             + "（可能已被控制器回收，或被清理策略删除）");
         }
-        var previous = Serialization.clone(resolved.object());
+        HasMetadata previous = Serialization.clone(resolved.object());
         setTemplate(resolved.object(), target);
         return applyAndRevert(resolved, previous);
     }
@@ -622,14 +624,14 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             if (prior == null) {
                 return;
             }
-            var a = templates.get(prior);
-            var b = templates.get(rev);
+            PodTemplateSpec a = templates.get(prior);
+            PodTemplateSpec b = templates.get(rev);
             if (a == null || b == null || a.getSpec() == null || b.getSpec() == null) {
                 return;
             }
             List<String> changes = new ArrayList<>();
-            var previous = containerFields(a, Container::getImage);
-            var current = containerFields(b, Container::getImage);
+            Map<String, Object> previous = containerFields(a, Container::getImage);
+            Map<String, Object> current = containerFields(b, Container::getImage);
             if (!previous.keySet().equals(current.keySet())) {
                 item.setChangeCause("相比 #" + prior + " 变更了容器列表");
                 return;
@@ -656,7 +658,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private static Map<String, Object> containerFields(PodTemplateSpec template,
                                                         Function<Container, ?> read) {
         Map<String, Object> result = new HashMap<>();
-        var spec = template.getSpec();
+        PodSpec spec = template.getSpec();
         if (spec.getInitContainers() != null) {
             spec.getInitContainers().forEach(c -> result.put("init/" + c.getName(), read.apply(c)));
         }

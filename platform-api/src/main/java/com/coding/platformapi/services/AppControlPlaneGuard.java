@@ -19,11 +19,11 @@ class AppControlPlaneGuard {
         if (auth.isPlatformSide()) {
             return;
         }
-        for (var entry : services.entrySet()) {
-            var desired = entry.getValue();
+        for (Map.Entry<String, Map<String, Object>> entry : services.entrySet()) {
+            Map<String, Object> desired = entry.getValue();
             validate(entry.getKey(), desired);
             // 灰度版本有独立的调度配置，租户提交的两个版本都要通过控制面调度校验。
-            var canary = AppCanary.of(desired);
+            AppCanary.Spec canary = AppCanary.of(desired);
             if (canary != null) {
                 validate(entry.getKey() + "（灰度）", canary.desired());
             }

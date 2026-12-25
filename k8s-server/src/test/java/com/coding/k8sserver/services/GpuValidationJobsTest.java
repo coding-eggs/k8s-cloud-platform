@@ -4,7 +4,9 @@ import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.batch.v1.*;
+import io.fabric8.kubernetes.api.model.node.v1.RuntimeClass;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
+import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,7 +31,7 @@ class GpuValidationJobsTest {
     final GpuValidationJobs jobs = new GpuValidationJobs();
 
     static GpuValidationJobDTO request() {
-        var r = new GpuValidationJobDTO();
+        GpuValidationJobDTO r = new GpuValidationJobDTO();
         r.setClusterId("c1"); r.setAttemptKey("attempt-11"); r.setNodeName("worker-2");
         r.setExpectedProduct("NVIDIA-GeForce-RTX-4090"); r.setExpectedMemoryGb(24L);
         r.setResourceKey(KEY); r.setNodeSelector(Map.of("trusted-pool","p1"));
@@ -37,10 +39,10 @@ class GpuValidationJobsTest {
     }
 
     @Test void confinesOneCardToSpecificNodeAndPreservesDefaultScheduler() {
-        var r = request();
-        var job = jobs.build(r, "amd64");
-        var spec = job.getSpec().getTemplate().getSpec();
-        var c = spec.getContainers().getFirst();
+        GpuValidationJobDTO r = request();
+        Job job = jobs.build(r, "amd64");
+        PodSpec spec = job.getSpec().getTemplate().getSpec();
+        Container c = spec.getContainers().getFirst();
         assertThat(spec.getNodeName()).isNull();
         assertThat(spec.getAffinity().getNodeAffinity().getRequiredDuringSchedulingIgnoredDuringExecution()
                 .getNodeSelectorTerms().getFirst().getMatchFields().getFirst().getValues()).containsExactly("worker-2");
@@ -61,8 +63,8 @@ class GpuValidationJobsTest {
     }
 
     @Test void cleanRequiresArchivedEvidenceAndOriginalUid() {
-        var client = mock(KubernetesClient.class);
-        var r = request();
+        KubernetesClient client = mock(KubernetesClient.class);
+        GpuValidationJobDTO r = request();
         assertThatThrownBy(() -> jobs.cleanup(client, r)).isInstanceOf(IllegalArgumentException.class);
         r.setArchived(true);
         assertThatThrownBy(() -> jobs.cleanup(client, r)).isInstanceOf(IllegalArgumentException.class);
@@ -73,32 +75,34 @@ class GpuValidationJobsTest {
     @NullSource
     @ValueSource(strings = "harbor.example/project/docker.io/nvidia/cuda")
     void successRequiresJointJobPodNodeImageAndComputationEvidence(String mirror) {
-        var r = request();
+        GpuValidationJobDTO r = request();
         r.setCudaRepository(mirror);
-        var job = jobs.build(r,"amd64");
+        Job job = jobs.build(r,"amd64");
         job.getMetadata().setUid("uid-a");
         job.setStatus(new JobStatusBuilder().addNewCondition().withType("Complete").withStatus("True").endCondition().build());
         String image = job.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage();
         assertThat(image).startsWith((mirror == null ? "docker.io/nvidia/cuda" : r.getCudaRepository()) + "@sha256:");
-        var p = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation").addToLabels("app.kubernetes.io/managed-by","platform-gpu-validation").addNewOwnerReference()
+        Pod p = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation").addToLabels("app.kubernetes.io/managed-by","platform-gpu-validation").addNewOwnerReference()
                 .withApiVersion("batch/v1").withName(job.getMetadata().getName()).withKind("Job").withUid("uid-a").withController(true).endOwnerReference().endMetadata()
                 .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().withPhase("Succeeded")
                 .addNewContainerStatus().withName("cuda").withImageID(image).withNewState()
                 .withNewTerminated().withExitCode(0).withFinishedAt("2026-12-10T00:01:00Z").endTerminated().endState()
                 .endContainerStatus().endStatus().build();
         p.getSpec().setNodeName("worker-2");
-        var terminated = p.getStatus().getContainerStatuses().getFirst().getState().getTerminated();
-        var evidence = "GPU-PROBE-V1\tGPU-9df84b01-0000-4111-9000-222222222222\tNVIDIA GeForce RTX 4090\t24000\t12040\t98176\t570.11";
+        ContainerStateTerminated terminated =
+                p.getStatus().getContainerStatuses().getFirst().getState().getTerminated();
+        String evidence =
+                "GPU-PROBE-V1\tGPU-9df84b01-0000-4111-9000-222222222222\tNVIDIA GeForce RTX 4090\t24000\t12040\t98176\t570.11";
         terminated.setMessage(evidence);
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
-        var modifiedPod = new PodBuilder(p).build();
+        Pod modifiedPod = new PodBuilder(p).build();
         modifiedPod.getSpec().getSecurityContext().setRunAsUser(null);
         assertThat(jobs.evaluate(r, job, modifiedPod, null).getStatus()).isEqualTo("BLOCKED");
-        var cs = p.getStatus().getContainerStatuses().getFirst();
+        ContainerStatus cs = p.getStatus().getContainerStatuses().getFirst();
         cs.setImageID("docker://sha256:0131784115794405cb36a8068a82d7aea0937196d1d6e844b9dd021252ccf7e4");
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
         cs.setImageID(image);
-        var real = p.getSpec().getContainers().getFirst().getCommand();
+        List<String> real = p.getSpec().getContainers().getFirst().getCommand();
         p.getSpec().getContainers().getFirst().setCommand(List.of("echo","fake"));
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("BLOCKED");
         p.getSpec().getContainers().getFirst().setCommand(real);
@@ -118,14 +122,14 @@ class GpuValidationJobsTest {
     }
 
     @Test void missingCdiHookExplainsStartupBlockWithoutExposingRuntimeDetails() {
-        var req = request();
-        var job = jobs.build(req, "amd64");
+        GpuValidationJobDTO req = request();
+        Job job = jobs.build(req, "amd64");
         job.getMetadata().setUid("uid-a");
         job.setStatus(new JobStatusBuilder().addNewCondition().withType("Failed").withStatus("True")
                 .withReason("BackoffLimitExceeded").endCondition().build());
         String message = "error running createContainer hook #0: fork/exec /usr/local/nvidia/toolkit/nvidia-cdi-hook: "
                 + "no such file or directory, token=private";
-        var pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation")
+        Pod pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace("platform-gpu-validation")
                 .addToLabels("app.kubernetes.io/managed-by", "platform-gpu-validation").addNewOwnerReference()
                 .withApiVersion("batch/v1").withName(job.getMetadata().getName()).withKind("Job")
                 .withUid("uid-a").withController(true).endOwnerReference().endMetadata()
@@ -134,10 +138,10 @@ class GpuValidationJobsTest {
                 .withReason("StartError").withMessage(message).endTerminated().endState()
                 .endContainerStatus().endStatus().build();
         pod.getSpec().setNodeName("worker-2");
-        var result = jobs.evaluate(req, job, pod, null);
+        GpuValidationJobDTO.Result result = jobs.evaluate(req, job, pod, null);
         assertThat(result.getStatus()).isEqualTo("BLOCKED");
         assertThat(result.getReason()).contains("nvidia-cdi-hook", "Toolkit").doesNotContain("private", "BackoffLimitExceeded");
-        var state = pod.getStatus().getContainerStatuses().getFirst().getState();
+        ContainerState state = pod.getStatus().getContainerStatuses().getFirst().getState();
         state.getTerminated().setExitCode(41);
         assertThat(jobs.evaluate(req, job, pod, null).getStatus()).isEqualTo("FAILED");
         state.getTerminated().setExitCode(128);
@@ -154,23 +158,23 @@ class GpuValidationJobsTest {
     }
 
     @Test void backoffOnlyUsesMatchingPodFailureEventsAndToleratesDeniedReads() throws Exception {
-        var req = request();
-        var job = jobs.build(req, "amd64");
+        GpuValidationJobDTO req = request();
+        Job job = jobs.build(req, "amd64");
         job.getMetadata().setUid("job-a");
         job.setStatus(new JobStatusBuilder().addNewCondition().withType("Failed").withStatus("True")
                 .withReason("BackoffLimitExceeded").endCondition().build());
         String ns = GpuValidationJobs.NAMESPACE;
-        var pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace(ns).withUid("pod-uid")
+        Pod pod = new PodBuilder().withNewMetadata().withName("pod-a").withNamespace(ns).withUid("pod-uid")
                 .addToLabels("app.kubernetes.io/managed-by", ns).addNewOwnerReference().withApiVersion("batch/v1")
                 .withKind("Job").withName(job.getMetadata().getName()).withUid("job-a").withController(true)
                 .endOwnerReference().endMetadata().withSpec(job.getSpec().getTemplate().getSpec())
                 .withNewStatus().withPhase("Failed").endStatus().build();
         pod.getSpec().setNodeName("worker-2");
-        var event = new EventBuilder().withNewMetadata().withNamespace(ns).endMetadata()
+        Event event = new EventBuilder().withNewMetadata().withNamespace(ns).endMetadata()
                 .withNewInvolvedObject().withKind("Pod").withNamespace(ns).withUid("pod-uid").withName("pod-a")
                 .endInvolvedObject().withType("Warning").withReason("Failed")
                 .withMessage("fork/exec /usr/local/nvidia/toolkit/nvidia-cdi-hook: no such file or directory, token=private").build();
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             String core = "/api/v1/namespaces/" + ns + "/";
             api.get("/apis/batch/v1/namespaces/" + ns + "/jobs/" + job.getMetadata().getName(), job);
             api.get(core + "pods", new PodListBuilder().withItems(pod).build());
@@ -183,23 +187,23 @@ class GpuValidationJobsTest {
                     new EventBuilder(event).withReason("Other").build()).build());
             assertThat(jobs.observe(api.client, req).getReason()).contains("BackoffLimitExceeded");
             api.get(core + "events", new EventListBuilder().withItems(event).build());
-            var result = jobs.observe(api.client, req);
+            GpuValidationJobDTO.Result result = jobs.observe(api.client, req);
             assertThat(result.getStatus()).isEqualTo("BLOCKED");
             assertThat(result.getReason()).contains("nvidia-cdi-hook", "Toolkit").doesNotContain("private", "BackoffLimitExceeded");
         }
     }
 
     @Test void pendingCapacityRaceRetainsJobUidAndNonGpuSchedulingFailuresRemainBlocked() {
-        var r = request();
-        var job = jobs.build(r,"amd64");
+        GpuValidationJobDTO r = request();
+        Job job = jobs.build(r,"amd64");
         job.getMetadata().setUid("uid-a");
-        var pod = new PodBuilder().withNewMetadata().withName("pending").withNamespace("platform-gpu-validation")
+        Pod pod = new PodBuilder().withNewMetadata().withName("pending").withNamespace("platform-gpu-validation")
                 .addToLabels("app.kubernetes.io/managed-by","platform-gpu-validation")
                 .addNewOwnerReference().withApiVersion("batch/v1").withName(job.getMetadata().getName())
                 .withKind("Job").withUid("uid-a").withController(true).endOwnerReference().endMetadata()
                 .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().addNewCondition().withType("PodScheduled")
                 .withStatus("False").withReason("Unschedulable").withMessage("1 Insufficient " + KEY).endCondition().endStatus().build();
-        var result = jobs.evaluate(r,job,pod,null);
+        GpuValidationJobDTO.Result result = jobs.evaluate(r,job,pod,null);
         assertThat(result.getJobUid()).isEqualTo("uid-a");
         assertThat(result.getStatus()).isEqualTo("WAITING_GPU");
         pod.getStatus().getConditions().getFirst().setMessage("1 Insufficient cpu");
@@ -210,19 +214,20 @@ class GpuValidationJobsTest {
     }
 
     @Test void acceptsOnlyTheSchedulingAndOverheadDeclaredByTheSelectedRuntimeClass() {
-        var req = request();
+        GpuValidationJobDTO req = request();
         req.setRuntimeClassName("nvidia");
-        var job = jobs.build(req,"amd64");
+        Job job = jobs.build(req,"amd64");
         job.getMetadata().setUid("u");
-        var tol = new TolerationBuilder().withKey("runtime.node/ready").withOperator("Exists").withEffect("NoSchedule").build();
-        var runtime = new RuntimeClassBuilder().withNewMetadata().withName("nvidia").endMetadata().withHandler("nvidia")
+        Toleration tol =
+                new TolerationBuilder().withKey("runtime.node/ready").withOperator("Exists").withEffect("NoSchedule").build();
+        RuntimeClass runtime = new RuntimeClassBuilder().withNewMetadata().withName("nvidia").endMetadata().withHandler("nvidia")
                 .withNewOverhead().addToPodFixed("cpu",new Quantity("40m")).endOverhead()
                 .withNewScheduling().addToNodeSelector("runtime.node/type","nvidia").withTolerations(tol).endScheduling().build();
-        var pod = new PodBuilder().withNewMetadata().withName("p").withNamespace("platform-gpu-validation")
+        Pod pod = new PodBuilder().withNewMetadata().withName("p").withNamespace("platform-gpu-validation")
                 .addToLabels("app.kubernetes.io/managed-by","platform-gpu-validation").addNewOwnerReference()
                 .withApiVersion("batch/v1").withKind("Job").withController(true).withName(job.getMetadata().getName())
                 .withUid("u").endOwnerReference().endMetadata().withSpec(job.getSpec().getTemplate().getSpec()).build();
-        var spec = pod.getSpec();
+        PodSpec spec = pod.getSpec();
         spec.setNodeName("worker-2");
         spec.getNodeSelector().put("runtime.node/type","nvidia");
         spec.getTolerations().add(tol);
@@ -240,12 +245,12 @@ class GpuValidationJobsTest {
 
     @Test
     void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion() throws Exception {
-        var req = request();
-        var objects = new ConcurrentHashMap<String,HasMetadata>();
-        var requests = new CopyOnWriteArrayList<String>();
-        var deletion = new AtomicReference<DeleteOptions>();
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
-        var node = new NodeBuilder().withNewMetadata().withName("worker-2").withLabels(Map.of(
+        GpuValidationJobDTO req = request();
+        ConcurrentHashMap<String, HasMetadata> objects = new ConcurrentHashMap<String,HasMetadata>();
+        CopyOnWriteArrayList<String> requests = new CopyOnWriteArrayList<String>();
+        AtomicReference<DeleteOptions> deletion = new AtomicReference<DeleteOptions>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        Node node = new NodeBuilder().withNewMetadata().withName("worker-2").withLabels(Map.of(
                 "kubernetes.io/os","linux","trusted-pool","p1","nvidia.com/gpu.sharing-strategy","none",
                 "nvidia.com/gpu.product","NVIDIA-GeForce-RTX-4090")).endMetadata().withNewSpec().endSpec()
                 .withNewStatus().withNewNodeInfo().withArchitecture("amd64").endNodeInfo()
@@ -253,13 +258,13 @@ class GpuValidationJobsTest {
         objects.put("/api/v1/nodes/worker-2", node);
         server.createContext("/", exchange -> {
             try (exchange) {
-                var path = exchange.getRequestURI().getPath();
-                var method = exchange.getRequestMethod();
+                String path = exchange.getRequestURI().getPath();
+                String method = exchange.getRequestMethod();
                 requests.add(method + " " + path);
                 int code = 200;
                 Object response;
                 if ("POST".equals(method)) {
-                    var created = (HasMetadata)Serialization.unmarshal(exchange.getRequestBody());
+                    HasMetadata created = (HasMetadata)Serialization.unmarshal(exchange.getRequestBody());
                     created.getMetadata().setUid("uid-" + created.getKind());
                     objects.put(path + "/" + created.getMetadata().getName(), created);
                     response = created; code = 201;
@@ -291,9 +296,9 @@ class GpuValidationJobsTest {
             }
         });
         server.start();
-        var cfg = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build();
-        try (var client = new KubernetesClientBuilder().withConfig(cfg).build()) {
-            var first = jobs.ensure(client, req);
+        Config cfg = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build();
+        try (KubernetesClient client = new KubernetesClientBuilder().withConfig(cfg).build()) {
+            GpuValidationJobDTO.Result first = jobs.ensure(client, req);
             assertThat(first.getStatus()).isEqualTo("PENDING");
             assertThat(first.getJobUid()).isEqualTo("uid-Job");
             assertThat(jobs.ensure(client,req).getJobUid()).isEqualTo(first.getJobUid());
@@ -304,14 +309,14 @@ class GpuValidationJobsTest {
             assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("CLEANED");
             assertThat(deletion.get()).isNull();
             req.setJobUid(first.getJobUid());
-            var ownedJob = (Job)objects.values().stream().filter(item -> item instanceof Job).findFirst().orElseThrow();
-            var security = ownedJob.getSpec().getTemplate().getSpec().getSecurityContext();
+            Job ownedJob = (Job)objects.values().stream().filter(item -> item instanceof Job).findFirst().orElseThrow();
+            PodSecurityContext security = ownedJob.getSpec().getTemplate().getSpec().getSecurityContext();
             security.setRunAsUser(0L);
             assertThat(jobs.observe(client,req).getJobUid()).isNull();
             assertThat(jobs.cleanup(client,req).getStatus()).isEqualTo("BLOCKED");
             assertThat(deletion.get()).isNull();
             security.setRunAsUser(65532L);
-            var observed = jobs.observe(client, req);
+            GpuValidationJobDTO.Result observed = jobs.observe(client, req);
             assertThat(observed.getStatus()).isEqualTo("PENDING");
             assertThat(observed.getJobUid()).isEqualTo("uid-Job");
             ownedJob.getMetadata().getAnnotations().put("platform.coding.com/cuda-target","another-node");
@@ -329,16 +334,16 @@ class GpuValidationJobsTest {
     }
 
     @Test void cleanupNeedsBothTerminalJobAndReleasedPodsToFreeSlot() throws Exception {
-        var req = request();
+        GpuValidationJobDTO req = request();
         req.setJobUid("job-a");
-        var job = jobs.build(req,"amd64");
+        Job job = jobs.build(req,"amd64");
         job.getMetadata().setUid(req.getJobUid());
-        var pod = new PodBuilder().withNewMetadata().addNewOwnerReference().withKind("Job")
+        Pod pod = new PodBuilder().withNewMetadata().addNewOwnerReference().withKind("Job")
                 .withUid(req.getJobUid()).withController(true).endOwnerReference().endMetadata()
                 .withNewStatus().withPhase("Running").endStatus().build();
         String path = "/apis/batch/v1/namespaces/" + GpuValidationJobs.NAMESPACE + "/jobs/" + job.getMetadata().getName();
         String pods = "/api/v1/namespaces/" + GpuValidationJobs.NAMESPACE + "/pods";
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             api.get(path,job);
             api.get(pods,new PodListBuilder().build());
             assertThat(jobs.released(api.client,req)).isFalse();

@@ -17,6 +17,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.type.TypeFactory;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -86,7 +87,7 @@ public class ThanosQueryClient {
 
     /** 应用健康判定需要完整响应，单数据源超时后仍可展示其余数据源。 */
     public <T> List<PromResult<T>> monitor(String sql, long start, long end, int step, boolean instant, Class<T> labels) {
-        var p = common();
+        Map<String, String> p = common();
         p.put("partial_response", "false");
         p.put("timeout", "6s");
         if (instant) {
@@ -102,7 +103,7 @@ public class ThanosQueryClient {
 
     /** 两个方法共用的通用参数 */
     private Map<String, String> common() {
-        var m = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> m = new LinkedHashMap<String, String>();
         m.put("dedup", "true");
         m.put("partial_response", "true");
         return m;
@@ -122,7 +123,7 @@ public class ThanosQueryClient {
         params.forEach(form::add);
         form.add("query", scope.restrict(sql));
 
-        var tf = jsonMapper.getTypeFactory();
+        TypeFactory tf = jsonMapper.getTypeFactory();
         JavaType type = tf.constructParametricType(PromApiResponse.class,
                 tf.constructParametricType(PromQueryData.class,
                         tf.constructParametricType(PromResult.class, labels)));

@@ -7,7 +7,11 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.LabelSelector;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.api.model.policy.v1.PodDisruptionBudget;
+import io.fabric8.kubernetes.api.model.policy.v1.PodDisruptionBudgetStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 
@@ -37,11 +41,11 @@ final class DrainImpact {
 
     NodeDrainPreviewDTO preview(List<Pod> pods, boolean allowEmptyDir, boolean force) {
         String observed = Instant.now().toString();
-        var groups = new LinkedHashMap<GroupKey, Group>();
+        LinkedHashMap<GroupKey, Group> groups = new LinkedHashMap<GroupKey, Group>();
         for (Pod pod : pods) {
             String ns = pod.getMetadata().getNamespace();
-            var owner = owner(ns, controller(pod));
-            var group = groups.computeIfAbsent(new GroupKey(ns, owner), key -> new Group());
+            Owner owner = owner(ns, controller(pod));
+            Group group = groups.computeIfAbsent(new GroupKey(ns, owner), key -> new Group());
             String skip = skipReason(pod, allowEmptyDir);
             BudgetAssessment budget = skip == null ? budgets.computeIfAbsent(ns, this::loadBudgets).evaluate(pod)
                     : new BudgetAssessment("跳过", "SKIP");
@@ -77,19 +81,19 @@ final class DrainImpact {
         try {
             resolved = switch (ref.getKind()) {
                 case "ReplicaSet" -> {
-                    var rs = client.apps().replicaSets().inNamespace(ns).withName(ref.getName()).get();
+                    ReplicaSet rs = client.apps().replicaSets().inNamespace(ns).withName(ref.getName()).get();
                     verifyIdentity(rs, ref);
                     OwnerReference parent = controller(rs);
                     yield parent != null && "Deployment".equals(parent.getKind()) ? owner(ns, parent)
                             : new Owner(name, rs.getStatus() == null ? null : rs.getStatus().getReadyReplicas(), null);
                 }
                 case "Deployment" -> {
-                    var d = client.apps().deployments().inNamespace(ns).withName(ref.getName()).get();
+                    Deployment d = client.apps().deployments().inNamespace(ns).withName(ref.getName()).get();
                     verifyIdentity(d, ref);
                     yield new Owner(name, d.getStatus() == null ? null : d.getStatus().getReadyReplicas(), null);
                 }
                 case "StatefulSet" -> {
-                    var s = client.apps().statefulSets().inNamespace(ns).withName(ref.getName()).get();
+                    StatefulSet s = client.apps().statefulSets().inNamespace(ns).withName(ref.getName()).get();
                     verifyIdentity(s, ref);
                     yield new Owner(name, s.getStatus() == null ? null : s.getStatus().getReadyReplicas(), null);
                 }
@@ -143,7 +147,7 @@ final class DrainImpact {
         try {
             return new Budgets(client.policy().v1().podDisruptionBudget().inNamespace(ns).list().getItems());
         } catch (KubernetesClientException ex) {
-            var result = new Budgets(List.of());
+            Budgets result = new Budgets(List.of());
             result.failure = "未知：预算读取失败（HTTP " + ex.getCode() + "）";
             return result;
         }
@@ -163,7 +167,7 @@ final class DrainImpact {
             if (failure != null) {
                 return new BudgetAssessment(failure, "UNKNOWN");
             }
-            var matches = items.stream().filter(b -> b.getSpec() != null
+            List<PodDisruptionBudget> matches = items.stream().filter(b -> b.getSpec() != null
                     && matches(b.getSpec().getSelector(), pod.getMetadata().getLabels())).toList();
             if (matches.isEmpty()) {
                 return new BudgetAssessment("无匹配预算", "EVICT");
@@ -171,9 +175,9 @@ final class DrainImpact {
             if (matches.size() > 1) {
                 return new BudgetAssessment("阻断：多个预算同时匹配", "BLOCKED");
             }
-            var b = matches.getFirst();
+            PodDisruptionBudget b = matches.getFirst();
             String name = b.getMetadata().getName();
-            var s = b.getStatus();
+            PodDisruptionBudgetStatus s = b.getStatus();
             if (s == null || s.getDisruptionsAllowed() == null
                     || !Objects.equals(s.getObservedGeneration(), b.getMetadata().getGeneration())) {
                 return new BudgetAssessment(name + "：未知，等待预算状态更新", "UNKNOWN");

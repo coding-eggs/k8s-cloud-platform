@@ -310,7 +310,7 @@ public class GatewayConverter {
         GatewaySpecUtil.putNonEmpty(m, "matchLabels", sel.getMatchLabels());
         if (GatewaySpecUtil.notEmpty(sel.getMatchExpressions())) {
             List<Map<String, Object>> exprs = new ArrayList<>();
-            for (var e : sel.getMatchExpressions()) {
+            for (NodeSelectorRequirementDTO e : sel.getMatchExpressions()) {
                 Map<String, Object> em = new LinkedHashMap<>();
                 GatewaySpecUtil.putStr(em, "key", e.getKey());
                 GatewaySpecUtil.putStr(em, "operator", e.getOperator());

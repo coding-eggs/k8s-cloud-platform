@@ -20,9 +20,10 @@ class NamespaceRetirementTest {
     PlatformTenantNamespace row = new PlatformTenantNamespace();
 
     @BeforeEach void setup() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"));
         mapper = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformTenantNamespaceMapper.class);

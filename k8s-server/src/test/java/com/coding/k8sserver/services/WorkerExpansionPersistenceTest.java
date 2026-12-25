@@ -6,6 +6,7 @@ import com.coding.data.mapper.system.WorkerExpansionMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -43,7 +45,8 @@ class WorkerExpansionPersistenceTest {
     private final WorkerExpansion.Request request = new WorkerExpansion.Request("a", List.of(a,b));
 
     @BeforeEach void setup() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
             CREATE TABLE platform_worker_expansion(job_id VARCHAR PRIMARY KEY, cluster_id VARCHAR, cluster_uid VARCHAR,
@@ -58,7 +61,7 @@ class WorkerExpansionPersistenceTest {
             """);
         Configuration cfg = new Configuration();
         cfg.setMapUnderscoreToCamelCase(true);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(cfg);
         factory.setMapperLocations(new ClassPathResource("mapper/system/WorkerExpansionMapper.xml"));
@@ -66,7 +69,7 @@ class WorkerExpansionPersistenceTest {
         tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
         service = new WorkerExpansionService(mapper, clients, tx);
         when(clients.getAdminClient("a")).thenReturn(client);
-        var namespaces = client.namespaces();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = client.namespaces();
         doReturn(kubeSystem).when(namespaces).withName("kube-system");
         when(kubeSystem.get()).thenReturn(namespace("physical-a"));
         when(client.nodes().list()).thenReturn(new NodeListBuilder().build());
@@ -84,12 +87,12 @@ class WorkerExpansionPersistenceTest {
     }
 
     @Test void backgroundObservationPersistsPartialJoinAndRetryAcrossReopen() {
-        var job = service.create(request).getFirst().jobId();
-        var target = new WorkerExpansion.Target("a", job);
+        String job = service.create(request).getFirst().jobId();
+        WorkerExpansion.Target target = new WorkerExpansion.Target("a", job);
         when(client.nodes().list()).thenReturn(new NodeListBuilder().withItems(node(a)).build());
         db.update("UPDATE platform_worker_expansion SET checked_at=0");
         service.reconcile();
-        var reopened = new WorkerExpansionService(mapper, clients, tx);
+        WorkerExpansionService reopened = new WorkerExpansionService(mapper, clients, tx);
         assertThat(reopened.list("a")).extracting(WorkerExpansion.Status::phase).containsExactly("READY","WAITING");
         assertThat(reopened.list("b")).isEmpty();
         assertThatThrownBy(() -> reopened.recheck(new WorkerExpansion.Target("b",job))).isInstanceOf(CloudPlatformException.class);
@@ -101,7 +104,7 @@ class WorkerExpansionPersistenceTest {
         doReturn(client).when(clients).getAdminClient("a");
         when(client.nodes().list()).thenReturn(new NodeListBuilder().withItems(node(a),node(b)).build());
         when(kubeSystem.get()).thenReturn(namespace("wrong-cluster"));
-        var wrong = tx.execute(ignored -> reopened.recheck(target));
+        List<WorkerExpansion.Status> wrong = tx.execute(ignored -> reopened.recheck(target));
         assertThat(wrong.getLast().error()).contains("集群身份");
         assertThat(wrong.getLast().phase()).isEqualTo("WAITING");
         when(kubeSystem.get()).thenReturn(namespace("physical-a"));
@@ -109,18 +112,18 @@ class WorkerExpansionPersistenceTest {
     }
 
     @Test void concurrentRegistrationsCannotShareNameOrAddressAndFailedBatchRollsBack() throws Exception {
-        var barrier = new CyclicBarrier(2);
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-WorkerExpansionPersistenceTest-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var first = pool.submit(() -> register(barrier));
-            var second = pool.submit(() -> register(barrier));
+            Future<Boolean> first = pool.submit(() -> register(barrier));
+            Future<Boolean> second = pool.submit(() -> register(barrier));
             assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true,false);
         }
         assertThat(db.queryForObject("SELECT count(*) FROM platform_worker_expansion", Integer.class)).isOne();
         assertThat(service.list("a")).hasSize(2);
-        var conflict = new WorkerExpansion.Host("different", b.ip(), "ops", 22);
+        WorkerExpansion.Host conflict = new WorkerExpansion.Host("different", b.ip(), "ops", 22);
         assertThatThrownBy(() -> service.create(new WorkerExpansion.Request("a", List.of(conflict)))).isInstanceOf(CloudPlatformException.class);
     }
 

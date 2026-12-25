@@ -47,7 +47,7 @@ class MeshServiceTest {
 
     @Test
     void gatewayClassReadsReportMissingApiBeforeKubernetesLookup() {
-        var query = new GatewayClassDTO();
+        GatewayClassDTO query = new GatewayClassDTO();
         query.setClusterId("c1");
         for (String snapshot : new String[]{null, "{\"networking.istio.io\":[\"v1\"]}", "{\"gateway.networking.k8s.io\":[]}"}) {
             stubCapability(snapshot);
@@ -66,9 +66,9 @@ class MeshServiceTest {
     @Test
     void gatewayClassReadsWorkWithoutIstioAndReportActualLookupFailures() {
         stubCapability("{\"gateway.networking.k8s.io\":[\"v1\"]}");
-        var query = new GatewayClassDTO();
+        GatewayClassDTO query = new GatewayClassDTO();
         query.setClusterId("c1");
-        var external = new GatewayClassDTO();
+        GatewayClassDTO external = new GatewayClassDTO();
         external.setName("demo");
         external.setControllerName("acme.example/gateway");
         when(mesh.listGatewayClasses(query)).thenReturn(List.of(external));
@@ -117,7 +117,7 @@ class MeshServiceTest {
     @Test
     void missingDataPlaneBlocksAmbientEvenWhenIstiodIsHealthy() {
         stubCapability(null);
-        var istio = status("istio", ClusterComponentService.HEALTHY);
+        ComponentStatusDTO istio = status("istio", ClusterComponentService.HEALTHY);
         istio.setFeatureBlocks(Map.of("ambient-mesh", "缺少 ztunnel"));
         when(componentService.status("c1")).thenReturn(List.of(istio));
 
@@ -204,7 +204,7 @@ class MeshServiceTest {
     @Test
     void ambientRemainsAvailableWithPartialControlPlaneAndNodeCoverage() {
         stubCapability(null);
-        var istio = status("istio", ClusterComponentService.UNHEALTHY);
+        ComponentStatusDTO istio = status("istio", ClusterComponentService.UNHEALTHY);
         istio.setReady(1);
         istio.setDesired(2);
         istio.setFeatureWarning("Istio 部分就绪（1/2）");
@@ -212,7 +212,7 @@ class MeshServiceTest {
         istio.setFeatureBlocks(Map.of("harbor-route", "缺少 external-gateway"));
         when(componentService.status("c1")).thenReturn(List.of(istio));
 
-        var dto = svc.meshStatus("c1");
+        MeshStatusDTO dto = svc.meshStatus("c1");
         assertThat(dto.isHasIstio()).isTrue();
         assertThat(dto.isIstioAmbient()).isTrue();
 
@@ -222,12 +222,12 @@ class MeshServiceTest {
 
     @Test
     void istioWithZeroReadyReplicasIsInstalledButCannotServeAmbient() {
-        var istio = status("istio", ClusterComponentService.UNHEALTHY);
+        ComponentStatusDTO istio = status("istio", ClusterComponentService.UNHEALTHY);
         istio.setReady(0);
         istio.setDesired(2);
         when(componentService.status("c1")).thenReturn(List.of(istio));
 
-        var dto = svc.meshStatus("c1");
+        MeshStatusDTO dto = svc.meshStatus("c1");
         assertThat(dto.isHasIstio()).isTrue();
         assertThat(dto.isIstioAmbient()).isFalse();
     }
@@ -235,7 +235,7 @@ class MeshServiceTest {
     @Test
     void unknownReplicaCountsDoNotAllowAmbientOnUnhealthyIstio() {
         when(componentService.status("c1")).thenReturn(List.of(status("istio", ClusterComponentService.UNHEALTHY)));
-        var status = svc.meshStatus("c1");
+        MeshStatusDTO status = svc.meshStatus("c1");
         assertThat(status.isHasIstio()).isTrue();
         assertThat(status.isIstioAmbient()).isFalse();
     }

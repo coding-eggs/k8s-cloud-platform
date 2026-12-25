@@ -172,7 +172,7 @@ class RegistryServiceTest {
                 row("c2", "harbor-old", "HARBOR", "old.example.com", 0),
                 row("c3", "gitlab", "GIT", "https://gitlab.example.com", 1)));
 
-        var items = svc.connections();
+        List<RegistryConnectionView> items = svc.connections();
 
         assertThat(items).hasSize(1);
         assertThat(items.get(0).id()).isEqualTo("c1");

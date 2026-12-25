@@ -75,7 +75,7 @@ class AlertServiceTest {
 
     /** 让 authContext.current() 返回一个带 tenantInfo 的身份。 */
     private void asTenant(String tenantId) {
-        var info = mock(TokenUserInfo.class);
+        TokenUserInfo info = mock(TokenUserInfo.class);
         UserTenantInfo ti = new UserTenantInfo();
         ti.setTenantId(tenantId);
         when(info.getTenantInfo()).thenReturn(ti);
@@ -84,7 +84,7 @@ class AlertServiceTest {
 
     /** 让 authContext.current() 返回一个**不带** tenantInfo 的平台身份。 */
     private void asPlatformAdmin() {
-        var info = mock(TokenUserInfo.class);
+        TokenUserInfo info = mock(TokenUserInfo.class);
         when(info.getTenantInfo()).thenReturn(null);
         when(auth.current()).thenReturn(info);
         when(auth.isPlatformSide()).thenReturn(true);

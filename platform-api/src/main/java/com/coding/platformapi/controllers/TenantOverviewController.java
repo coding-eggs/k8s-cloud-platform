@@ -9,6 +9,7 @@ import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
 import com.coding.platformapi.models.TenantOverviewRequest;
 import com.coding.common.security.AuthContext;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.security.TenantContextResolver;
 import com.coding.platformapi.services.TenantOverviewService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -99,7 +100,7 @@ public class TenantOverviewController {
 
     /** token 内租户身份（自管用户）；admin/base token 无 tenantInfo → null（代管）。写法同 {@code TenantController}。 */
     private String tokenTenantId() {
-        var info = auth.current();
+        TokenUserInfo info = auth.current();
         return (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
     }
 }

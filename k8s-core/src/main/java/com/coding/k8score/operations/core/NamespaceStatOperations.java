@@ -5,6 +5,7 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.k8score.operations.core.ClusterAggregationOperations.ClusterObjects;
+import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
@@ -38,7 +39,7 @@ public class NamespaceStatOperations {
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
         // 老版本权限模板可能缺少 resourcequotas 的 list 权限，先读配额，避免失败前加载整批 Pod 和工作负载。
-        var quotas = client.resourceQuotas().inNamespace(namespace).list().getItems();
+        List<ResourceQuota> quotas = client.resourceQuotas().inNamespace(namespace).list().getItems();
         ClusterObjects objects = new ClusterObjects(
                 client.pods().inNamespace(namespace).list().getItems(),
                 client.apps().deployments().inNamespace(namespace).list().getItems(),

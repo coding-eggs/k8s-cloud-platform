@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppProblemDTO;
+import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.data.mapper.system.*;
 import com.coding.data.models.system.*;
 import com.coding.platformapi.app.*;
@@ -171,7 +172,8 @@ public class AppPromotionService {
                             .forEach(w -> warnings.add(key + "：" + w));
                 }
                 if (problems.isEmpty()) {
-                    var rendered = client.render(pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true));
+                    AppRenderResultDTO rendered =
+                            client.render(pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true));
                     if (rendered.getProblems() != null) {
                         for (AppProblemDTO p : rendered.getProblems()) {
                             ("ERROR".equals(p.getSeverity()) ? problems : warnings).add(p.getMessage());

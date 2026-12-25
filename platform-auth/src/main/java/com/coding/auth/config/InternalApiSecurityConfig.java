@@ -32,6 +32,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -80,16 +81,16 @@ public class InternalApiSecurityConfig {
         if (!(auth instanceof JwtAuthenticationToken) || !auth.isAuthenticated()) {
             return new AuthorizationDecision(false);
         }
-        var authorities = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
+        List<String> authorities = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
         if (!authorities.contains(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY)) {
             return new AuthorizationDecision(false);
         }
         // 仅内部管理请求读取本服务的规则，权限变更提交后立即生效。登录和授权协议走独立的链。
-        var registry = new PermissionRegistry(rules.selectActiveApiByService(PlatformServices.AUTH)
+        PermissionRegistry registry = new PermissionRegistry(rules.selectActiveApiByService(PlatformServices.AUTH)
                 .stream().map(PermissionRegistry.Rule::from).toList());
         // 权限表按服务内路径匹配。去掉 /auth 上下文后保留 /internal 前缀。
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        var decision = new PermissionDecider(registry).decide(
+        PermissionDecider.Decision decision = new PermissionDecider(registry).decide(
                 PlatformServices.AUTH, request.getMethod(), path, authorities, false);
         return new AuthorizationDecision(decision instanceof PermissionDecider.Allow);
     }

@@ -39,7 +39,7 @@ public class GatewayClassRefsController implements AccessBoundaryAware {
         ClusterOperations<GatewayClassDTO> ops =
                 operationsFactory.getClusterOperation(ResourceType.GATEWAY_CLASS, clusterId);
         return new ResponseData<>(ops.list(null, null).stream().map(source -> {
-            var ref = new GatewayClassDTO();
+            GatewayClassDTO ref = new GatewayClassDTO();
             ref.setName(source.getName());
             ref.setControllerName(source.getControllerName());
             ref.setDescription(source.getDescription());

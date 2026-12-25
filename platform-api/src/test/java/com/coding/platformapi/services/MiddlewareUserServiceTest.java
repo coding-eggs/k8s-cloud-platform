@@ -50,7 +50,7 @@ class MiddlewareUserServiceTest {
             return out;
         });
 
-        var out = service.create(req("alice", null, "只读"), "t1");
+        MiddlewareUserCredentialDTO out = service.create(req("alice", null, "只读"), "t1");
 
         assertThat(out.getUsername()).isEqualTo("alice");
         assertThat(out.getPassword()).hasSizeGreaterThanOrEqualTo(8);
@@ -91,7 +91,7 @@ class MiddlewareUserServiceTest {
         assertThatThrownBy(() -> service.create(req("root", null, "只读"), "t1"))
                 .hasMessageContaining("内置账号");
 
-        var del = new MiddlewareUserDeleteRequestDTO();
+        MiddlewareUserDeleteRequestDTO del = new MiddlewareUserDeleteRequestDTO();
         del.setInstanceId("mwi_1");
         del.setUsername("root");
         assertThatThrownBy(() -> service.drop(del, "t1"))
@@ -110,7 +110,7 @@ class MiddlewareUserServiceTest {
     void nacosUserManagementIsDeferredForNow() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("nacos", "t1", null));
 
-        var q = new MiddlewareUserListRequestDTO();
+        MiddlewareUserListRequestDTO q = new MiddlewareUserListRequestDTO();
         q.setInstanceId("mwi_1");
         assertThatThrownBy(() -> service.list(q, "t1"))
                 .hasMessageContaining("暂不支持用户管理");

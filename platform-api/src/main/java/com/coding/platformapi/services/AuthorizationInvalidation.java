@@ -24,21 +24,21 @@ public class AuthorizationInvalidation {
 
     /** 账号变更同时清除平台视图和调用方列出的租户视图缓存。 */
     void account(String username, List<String> tenants) {
-        var keys = new ArrayList<String>();
+        ArrayList<String> keys = new ArrayList<String>();
         keys.add(CachedPermissionClosureResolver.key(username, null));
         tenants.forEach(id -> keys.add(CachedPermissionClosureResolver.key(username, id)));
         schedule(keys);
     }
 
     void user(String userId, String tenantId) {
-        var username = targets.username(userId);
+        String username = targets.username(userId);
         if (username != null) {
             schedule(List.of(CachedPermissionClosureResolver.key(username, tenantId)));
         }
     }
 
     void tenant(String id) {
-        var keys = new ArrayList<>(keysOf(targets.members(id)));
+        ArrayList<String> keys = new ArrayList<>(keysOf(targets.members(id)));
         keys.add(CachedPermissionClosureResolver.tenantKey(id));
         schedule(keys);
     }

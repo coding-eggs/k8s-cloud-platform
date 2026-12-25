@@ -69,7 +69,7 @@ final class ReleaseNotes {
 
     static String compose(List<CommitMessage> messages, String supplement, String automaticRun) {
         List<String> parts = new ArrayList<>();
-        for (var commit : messages) {
+        for (CommitMessage commit : messages) {
             String sha = commit.sha();
             parts.add("[" + sha.substring(0, Math.min(7, sha.length())) + "] " + commit.message());
         }

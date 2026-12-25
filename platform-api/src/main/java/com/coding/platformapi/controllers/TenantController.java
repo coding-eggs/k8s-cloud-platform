@@ -5,6 +5,7 @@ import com.coding.common.audit.Auditable;
 import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.AllocationCreateRequest;
 import com.coding.platformapi.models.AllocationQueryRequest;
 import com.coding.platformapi.models.MemberAddRequest;
@@ -172,7 +173,7 @@ public class TenantController {
 
     /** token 内租户身份（自管用户）；admin/base token 无 tenantInfo → null（代管）。 */
     private String tokenTenantId() {
-        var info = auth.current();
+        TokenUserInfo info = auth.current();
         return (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
     }
 }

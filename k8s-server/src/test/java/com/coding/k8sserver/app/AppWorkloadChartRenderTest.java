@@ -1,6 +1,7 @@
 package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppNodeDTO;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
@@ -119,17 +120,17 @@ class AppWorkloadChartRenderTest {
     void tlsMountUsesExistingSecretAndReceivesDirectoryUpdates() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         for (boolean stateful : List.of(false, true)) {
-            var docs = render(Map.of("image", "demo:v1", "port", 443, "persistenceEnabled", stateful,
+            List<Map<String, Object>> docs = render(Map.of("image", "demo:v1", "port", 443, "persistenceEnabled", stateful,
                     "podVolumes", List.of(Map.of("name", "tls-web", "secret", Map.of("secretName", "web-tls"))),
                     "podVolumeMounts", List.of(Map.of("name", "tls-web", "mountPath", "/etc/tls", "readOnly", true))));
-            var controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-api");
-            var pod = at(controller, "spec", "template", "spec");
-            var volumes = (List<Map<String, Object>>) pod.get("volumes");
+            Map<String, Object> controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-api");
+            Map<String, Object> pod = at(controller, "spec", "template", "spec");
+            List<Map<String, Object>> volumes = (List<Map<String, Object>>) pod.get("volumes");
             assertThat(volumes).anySatisfy(v -> {
                 assertThat(v.get("name")).isEqualTo("tls-web");
                 assertThat(at(v, "secret")).containsOnlyKeys("secretName").containsEntry("secretName", "web-tls");
             });
-            var container = ((List<Map<String, Object>>) pod.get("containers")).getFirst();
+            Map<String, Object> container = ((List<Map<String, Object>>) pod.get("containers")).getFirst();
             assertThat((List<Map<String, Object>>) container.get("volumeMounts")).anySatisfy(m ->
                     assertThat(m).containsEntry("name","tls-web").containsEntry("readOnly",true)
                             .containsEntry("mountPath","/etc/tls").doesNotContainKeys("subPath","subPathExpr"));
@@ -140,13 +141,15 @@ class AppWorkloadChartRenderTest {
     @Test
     void tenantGpuTemplatesKeepGpuTolerationsWithoutForcedControlPlaneExclusions() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        var guard = new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
-        var row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
+        TenantSchedulingGuard guard =
+                new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
+        GpuNamespaceQuota.Row row =
+                AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
         for (boolean stateful : List.of(false, true)) {
-            var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
+            AppNodeDTO n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
                     "gpuCards", 1, "gpuSpecId", row.specId(),
                     "tolerations", List.of(Map.of("key", "nvidia.com/gpu", "operator", "Exists"))));
-            var values = AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row);
+            Map<String, Object> values = AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row);
             guard.validateApplication("c1", at(values, "workload"));
             String guarded = renderYaml(values);
             assertThat(guarded).contains("key: nvidia.com/gpu")
@@ -158,12 +161,13 @@ class AppWorkloadChartRenderTest {
     @Test
     void gpuReleaseFirstIsOptInAndOnlyChangesDeployments() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        var row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/a100-80gb");
-        for (var strategy : List.of("RollingUpdate", "ReleaseFirst")) {
-            var n = node(Map.of("image","demo:v2","gpuSpecId",row.specId(),"gpuCards",1,"gpuUpdateStrategy",strategy));
+        GpuNamespaceQuota.Row row = AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/a100-80gb");
+        for (String strategy : List.of("RollingUpdate", "ReleaseFirst")) {
+            AppNodeDTO n =
+                    node(Map.of("image","demo:v2","gpuSpecId",row.specId(),"gpuCards",1,"gpuUpdateStrategy",strategy));
             n.setKey("api");
-            var docs = renderValues(AppWorkloadValues.build("app_1","shop",1,n,List.of(),row));
-            var controller = find(docs, "Deployment", "shop-api");
+            List<Map<String, Object>> docs = renderValues(AppWorkloadValues.build("app_1","shop",1,n,List.of(),row));
+            Map<String, Object> controller = find(docs, "Deployment", "shop-api");
             if (strategy.equals("ReleaseFirst")) {
                 assertThat(at(controller,"spec","strategy","rollingUpdate"))
                         .containsEntry("maxSurge",0).containsEntry("maxUnavailable",1);
@@ -177,16 +181,18 @@ class AppWorkloadChartRenderTest {
     void podTemplatesContainOnlyTheirOwnDraResource() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         for (boolean stateful : List.of(false, true)) {
-            var row = AppWorkloadValuesTest.approved(stateful ? "deviceclass.resource.kubernetes.io/a100-80gb" : "deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
-            var n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
+            GpuNamespaceQuota.Row row =
+                    AppWorkloadValuesTest.approved(stateful ? "deviceclass.resource.kubernetes.io/a100-80gb" : "deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
+            AppNodeDTO n = node(Map.of("image", "demo:v1", "port", 80, "persistenceEnabled", stateful,
                     "gpuCards", 2, "gpuSpecId", row.specId(), "cpuLimit", "750m"));
             n.setKey(stateful ? "api" : "api-canary");
-            var docs = renderValues(AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row));
-            var controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-" + n.getKey());
-            var tpl = at(controller, "spec", "template");
+            List<Map<String, Object>> docs =
+                    renderValues(AppWorkloadValues.build("app_1", "shop", 1, n, List.of(), row));
+            Map<String, Object> controller = find(docs, stateful ? "StatefulSet" : "Deployment", "shop-" + n.getKey());
+            Map<String, Object> tpl = at(controller, "spec", "template");
             assertThat(at(tpl, "metadata", "labels")).containsEntry("platform.io/gpu-spec", row.specId());
             assertThat(at(tpl, "spec")).doesNotContainKey("affinity");
-            var c = ((List<?>)at(tpl, "spec").get("containers")).getFirst();
+            Object c = ((List<?>)at(tpl, "spec").get("containers")).getFirst();
             assertThat(at(c,"resources","limits")).containsEntry(row.resourceKey(), "2").containsEntry("cpu", "750m")
                     .hasSize(3);
             assertThat(at(c,"resources","requests")).doesNotContainKey(row.resourceKey());
@@ -495,18 +501,18 @@ class AppWorkloadChartRenderTest {
     @SuppressWarnings("unchecked")
     void httpsListenerRoutesPlainHttpAndLimitsBothCanaryAndStableRules() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        var params = new LinkedHashMap<>(canaryRoute("http"));
+        LinkedHashMap<String, Object> params = new LinkedHashMap<>(canaryRoute("http"));
         params.put("sectionName", "p20000-https");
         params.put("pathPrefix", "/hooks");
-        var docs = render(Map.of("image", "nginx", "port", 8080, "route", params));
-        var spec = at(find(docs, "HTTPRoute", "shop-api"), "spec");
+        List<Map<String, Object>> docs = render(Map.of("image", "nginx", "port", 8080, "route", params));
+        Map<String, Object> spec = at(find(docs, "HTTPRoute", "shop-api"), "spec");
         assertThat(spec).doesNotContainKey("hostnames");
         assertThat(((List<Map<String, Object>>) spec.get("parentRefs")).get(0))
                 .containsEntry("sectionName", "p20000-https").containsEntry("kind", "ListenerSet");
-        var rules = (List<Map<String, Object>>) spec.get("rules");
+        List<Map<String, Object>> rules = (List<Map<String, Object>>) spec.get("rules");
         assertThat(rules).hasSize(2);
-        for (var rule : rules) {
-            var matches = (List<Map<String, Object>>) rule.get("matches");
+        for (Map<String, Object> rule : rules) {
+            List<Map<String, Object>> matches = (List<Map<String, Object>>) rule.get("matches");
             assertThat(matches).hasSize(1);
             assertThat(matches.get(0).get("path")).isEqualTo(Map.of("type", "PathPrefix", "value", "/hooks"));
             assertThat((List<Map<String, Object>>) rule.get("backendRefs"))

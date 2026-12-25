@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.CalicoPolicyKind;
 import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ListOptions;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -44,7 +45,7 @@ public final class CalicoPolicyOperations {
     }
 
     public List<CalicoPolicyResourceDTO> list(String labelSelector) {
-        var options = new ListOptions();
+        ListOptions options = new ListOptions();
         if (StringUtils.hasText(labelSelector)) {
             options.setLabelSelector(labelSelector);
         }
@@ -54,18 +55,18 @@ public final class CalicoPolicyOperations {
     public CalicoPolicyResourceDTO get(String name) { return view(required(name)); }
 
     public String yaml(String name) {
-        var current = required(name);
+        GenericKubernetesResource current = required(name);
         current.getMetadata().setManagedFields(null);
         return Serialization.asYaml(current);
     }
 
     public CalicoPolicyResourceDTO create(CalicoPolicyResourceDTO body) {
         String name = checkedName(body.getName());
-        var spec = checkedSpec(body);
+        Map<String, Object> spec = checkedSpec(body);
         if (policy) {
             name = checkedName(api.policyName(name, tier(spec)));
         }
-        var resource = new GenericKubernetesResource();
+        GenericKubernetesResource resource = new GenericKubernetesResource();
         resource.setApiVersion(api.apiVersion());
         resource.setKind(context.getKind());
         resource.setMetadata(new ObjectMetaBuilder().withName(name).build());
@@ -74,8 +75,8 @@ public final class CalicoPolicyOperations {
     }
 
     public CalicoPolicyResourceDTO update(String name, CalicoPolicyResourceDTO body) {
-        var current = editable(name, body.getResourceVersion());
-        var spec = checkedSpec(body);
+        GenericKubernetesResource current = editable(name, body.getResourceVersion());
+        Map<String, Object> spec = checkedSpec(body);
         if (policy && !tier(spec).equals(tier(specOf(current)))) {
             throw invalid("修改策略时不能更换 tier");
         }
@@ -84,12 +85,12 @@ public final class CalicoPolicyOperations {
     }
 
     public void delete(String name, String resourceVersion) {
-        var current = editable(name, resourceVersion);
+        GenericKubernetesResource current = editable(name, resourceVersion);
         client.genericKubernetesResources(context).resource(current).lockResourceVersion().delete();
     }
 
     private GenericKubernetesResource required(String name) {
-        var live = client.genericKubernetesResources(context).withName(checkedName(name)).get();
+        GenericKubernetesResource live = client.genericKubernetesResources(context).withName(checkedName(name)).get();
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
@@ -97,7 +98,7 @@ public final class CalicoPolicyOperations {
     }
 
     private GenericKubernetesResource editable(String name, String version) {
-        var current = required(name);
+        GenericKubernetesResource current = required(name);
         assertEditable(current);
         if (!StringUtils.hasText(version) || !version.equals(current.getMetadata().getResourceVersion())) {
             throw invalid("资源版本已变化，请刷新后重试");
@@ -106,7 +107,7 @@ public final class CalicoPolicyOperations {
     }
 
     private void populate(GenericKubernetesResource resource, CalicoPolicyResourceDTO body, Map<String, Object> spec) {
-        var meta = resource.getMetadata();
+        ObjectMeta meta = resource.getMetadata();
         if (body.getLabels() != null) {
             meta.setLabels(new LinkedHashMap<>(body.getLabels()));
         }
@@ -114,7 +115,8 @@ public final class CalicoPolicyOperations {
             meta.setAnnotations(new LinkedHashMap<>(body.getAnnotations()));
         }
         if (policy) {
-            var labels = meta.getLabels() == null ? new LinkedHashMap<String, String>() : new LinkedHashMap<>(meta.getLabels());
+            LinkedHashMap<String, String> labels =
+                    meta.getLabels() == null ? new LinkedHashMap<String, String>() : new LinkedHashMap<>(meta.getLabels());
             labels.put(TIER_LABEL, tier(spec));
             meta.setLabels(labels);
         }
@@ -124,17 +126,18 @@ public final class CalicoPolicyOperations {
     }
 
     private void assertEditable(GenericKubernetesResource resource) {
-        var reason = readOnlyReason(resource);
+        String reason = readOnlyReason(resource);
         if (reason != null) {
             throw invalid(reason);
         }
     }
 
     private String readOnlyReason(GenericKubernetesResource resource) {
-        var meta = resource.getMetadata();
+        ObjectMeta meta = resource.getMetadata();
         String name = meta.getName();
-        var labels = meta.getLabels() == null ? Map.<String, String>of() : meta.getLabels();
-        var annotations = meta.getAnnotations() == null ? Map.<String, String>of() : meta.getAnnotations();
+        Map<String, String> labels = meta.getLabels() == null ? Map.<String, String>of() : meta.getLabels();
+        Map<String, String> annotations =
+                meta.getAnnotations() == null ? Map.<String, String>of() : meta.getAnnotations();
         if (labels.containsKey(AUTO_LABEL)) {
             return "Calico 自动管理的资源仅供查看";
         }
@@ -154,8 +157,8 @@ public final class CalicoPolicyOperations {
     }
 
     private CalicoPolicyResourceDTO view(GenericKubernetesResource resource) {
-        var meta = resource.getMetadata();
-        var dto = new CalicoPolicyResourceDTO();
+        ObjectMeta meta = resource.getMetadata();
+        CalicoPolicyResourceDTO dto = new CalicoPolicyResourceDTO();
         dto.setClusterId(clusterId);
         dto.setKind(context.getKind());
         dto.setApiVersion(api.apiVersion());
@@ -183,7 +186,7 @@ public final class CalicoPolicyOperations {
         if (body.getSpec() == null || body.getSpec().isEmpty()) {
             throw invalid("请填写 spec");
         }
-        var spec = new LinkedHashMap<>(body.getSpec());
+        LinkedHashMap<String, Object> spec = new LinkedHashMap<>(body.getSpec());
         if (policy) {
             validatePolicy(spec);
         }
@@ -218,14 +221,14 @@ public final class CalicoPolicyOperations {
         if ((preDnat || untracked) && !Boolean.TRUE.equals(spec.get("applyOnForward"))) {
             throw invalid("启用 preDNAT 或 doNotTrack 时需同时开启 applyOnForward");
         }
-        var ingress = list(spec, "ingress");
-        var egress = list(spec, "egress");
+        List<?> ingress = list(spec, "ingress");
+        List<?> egress = list(spec, "egress");
         if (!spec.containsKey("types")) {
             // 旧版存储 CRD 没有 v3 的准入默认值。
             spec.put("types", egress.isEmpty() ? List.of("Ingress")
                     : ingress.isEmpty() ? List.of("Egress") : List.of("Ingress", "Egress"));
         }
-        var types = list(spec, "types");
+        List<?> types = list(spec, "types");
         if (types.isEmpty() || types.stream().anyMatch(t -> !"Ingress".equals(t) && !"Egress".equals(t))) {
             throw invalid("策略方向必须为 Ingress 或 Egress");
         }
@@ -235,8 +238,8 @@ public final class CalicoPolicyOperations {
         if ((!ingress.isEmpty() && !types.contains("Ingress")) || (!egress.isEmpty() && !types.contains("Egress"))) {
             throw invalid("策略规则与 types 指定的方向不一致");
         }
-        for (var rules : List.of(ingress, egress)) {
-            for (var rule : rules) {
+        for (List<? extends Object> rules : List.of(ingress, egress)) {
+            for (Object rule : rules) {
                 if (!(rule instanceof Map<?, ?> map) || !(map.get("action") instanceof String action)
                         || !ACTIONS.contains(action)) {
                     throw invalid("策略规则必须指定 Allow、Deny、Log 或 Pass");
@@ -249,7 +252,7 @@ public final class CalicoPolicyOperations {
         if (!hasText(spec, "node")) {
             throw invalid("请填写主机端点所在节点");
         }
-        var ips = list(spec, "expectedIPs");
+        List<?> ips = list(spec, "expectedIPs");
         if (!hasText(spec, "interfaceName") && ips.isEmpty()) {
             throw invalid("接口名称和预期 IP 至少需要一项");
         }

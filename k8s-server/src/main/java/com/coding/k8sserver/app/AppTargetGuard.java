@@ -8,12 +8,18 @@ import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformApplicationResourceMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationResource;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -55,15 +61,16 @@ public class AppTargetGuard {
             throw deny("发布目标不完整或不匹配，请核对应用与命名空间分配");
         }
         access.assertTenantOrPlatform(ctx.tenantId());
-        var app = applications.selectById(ctx.appId());
-        var allocation = allocations.selectByTenantClusterNs(ctx.tenantId(), cluster, namespace);
+        PlatformApplication app = applications.selectById(ctx.appId());
+        PlatformTenantNamespace allocation = allocations.selectByTenantClusterNs(ctx.tenantId(), cluster, namespace);
         if (app == null || app.getDeletedAt() != null || !ctx.equals(AppExecutionContext.from(app))
                 || allocation == null || !ctx.allocationId().equals(allocation.getId())
                 || !ctx.namespaceUid().equals(allocation.getNamespaceUid())) {
             throw deny("应用原命名空间分配已失效或变更");
         }
         // Namespace UID is a cluster-scoped read. Ordinary resource operations always use the tenant SA.
-        var ns = AuditTrail.verifying(() -> clients.getAdminClient(cluster).namespaces().withName(namespace).get());
+        Namespace ns =
+                AuditTrail.verifying(() -> clients.getAdminClient(cluster).namespaces().withName(namespace).get());
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
                 || !ctx.namespaceUid().equals(ns.getMetadata().getUid())) {
             throw deny("目标命名空间已删除或重建");
@@ -88,7 +95,7 @@ public class AppTargetGuard {
     }
 
     public void validateRefs(AppExecutionContext ctx, List<AppObjectRefDTO> refs) {
-        for (var ref : refs) {
+        for (AppObjectRefDTO ref : refs) {
             validate(ctx, ref.getNamespace(), ref.getApiVersion(), ref.getKind(), ref.getName());
         }
     }
@@ -97,14 +104,14 @@ public class AppTargetGuard {
 
     // 新版本先登记再下发，不能让尚无 UID 的记录遮住历史版本已确认的对象身份。
     private Map<ObjectKey, PlatformApplicationResource> ledger(AppExecutionContext ctx) {
-        var index = new HashMap<ObjectKey, PlatformApplicationResource>();
-        var order = Comparator.comparing((PlatformApplicationResource r) -> StringUtils.hasText(r.getObjectUid()))
+        HashMap<ObjectKey, PlatformApplicationResource> index = new HashMap<ObjectKey, PlatformApplicationResource>();
+        Comparator<PlatformApplicationResource> order = Comparator.comparing((PlatformApplicationResource r) -> StringUtils.hasText(r.getObjectUid()))
                 .thenComparing(PlatformApplicationResource::getRevision);
-        for (var row : resources.selectByApp(ctx.appId())) {
+        for (PlatformApplicationResource row : resources.selectByApp(ctx.appId())) {
             if (!ctx.namespace().equals(row.getNamespace())) {
                 continue;
             }
-            var key = new ObjectKey(row.getApiVersion(), row.getKind(), row.getName());
+            ObjectKey key = new ObjectKey(row.getApiVersion(), row.getKind(), row.getName());
             index.merge(key, row, BinaryOperator.maxBy(order));
         }
         return index;
@@ -112,7 +119,7 @@ public class AppTargetGuard {
 
     private static String expectedUid(Map<ObjectKey, PlatformApplicationResource> index,
                                       String kind, String name, String version) {
-        var row = index.get(new ObjectKey(version, kind, name));
+        PlatformApplicationResource row = index.get(new ObjectKey(version, kind, name));
         if (row == null) {
             throw deny("应用资源台账中未找到 " + kind + "/" + name);
         }
@@ -120,7 +127,7 @@ public class AppTargetGuard {
     }
 
     static void requireOwner(AppExecutionContext ctx, GenericKubernetesResource live, String expectedUid) {
-        var meta = live.getMetadata();
+        ObjectMeta meta = live.getMetadata();
         if (meta.getLabels() == null || !ctx.appId().equals(meta.getLabels().get("platform.coding/app"))
                 || (expectedUid != null && !expectedUid.equals(meta.getUid()))) {
             throw deny("同名对象已变更或不属于本应用，已停止操作：" + live.getKind() + "/" + meta.getName());
@@ -132,19 +139,19 @@ public class AppTargetGuard {
     }
 
     void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest, boolean previewOnly) {
-        var objects = ManifestApplier.parse(manifest);
-        for (var obj : objects) {
-            var meta = obj.getMetadata();
+        List<GenericKubernetesResource> objects = ManifestApplier.parse(manifest);
+        for (GenericKubernetesResource obj : objects) {
+            ObjectMeta meta = obj.getMetadata();
             if (meta == null) {
                 throw deny("应用资源缺少元数据");
             }
             validate(ctx, meta.getNamespace(), obj.getApiVersion(), obj.getKind(), meta.getName());
             requireOwner(ctx, obj, null);
         }
-        var index = ledger(ctx);
-        for (var obj : objects) {
+        Map<ObjectKey, PlatformApplicationResource> index = ledger(ctx);
+        for (GenericKubernetesResource obj : objects) {
             String name = obj.getMetadata().getName();
-            var live = client.resource(obj).get();
+            GenericKubernetesResource live = client.resource(obj).get();
             // 预览时新对象尚未入账，只有线上也不存在时才能按新建预检。
             if (previewOnly && live == null) {
                 continue;
@@ -154,7 +161,7 @@ public class AppTargetGuard {
                 requireOwner(ctx, live, uid);
             }
         }
-        var preview = manifests.preview(client, manifest, ctx.namespace());
+        HelmResult preview = manifests.preview(client, manifest, ctx.namespace());
         if (!preview.ok()) {
             throw deny("租户身份发布预检失败：" + preview.output());
         }
@@ -173,12 +180,12 @@ public class AppTargetGuard {
         return ManifestApplier.parse(manifest).stream().map(obj -> {
             validate(ctx, obj.getMetadata().getNamespace(), obj.getApiVersion(), obj.getKind(), obj.getMetadata().getName());
             String uid = existing == null ? null : expectedUid(existing, obj.getKind(), obj.getMetadata().getName(), obj.getApiVersion());
-            var live = client.resource(obj).get();
+            GenericKubernetesResource live = client.resource(obj).get();
             if (live == null || !StringUtils.hasText(live.getMetadata().getUid())) {
                 throw deny("无法确认已发布资源的 UID：" + obj.getKind());
             }
             requireOwner(ctx, live, uid);
-            var ref = new AppObjectRefDTO();
+            AppObjectRefDTO ref = new AppObjectRefDTO();
             ref.setNamespace(ctx.namespace());
             ref.setName(obj.getMetadata().getName());
             ref.setApiVersion(obj.getApiVersion());
@@ -190,9 +197,9 @@ public class AppTargetGuard {
 
     public void deleteOwned(KubernetesClient client, AppExecutionContext ctx, AppObjectRefDTO ref) {
         String uid = expectedUid(ledger(ctx), ref.getKind(), ref.getName(), ref.getApiVersion());
-        var resource = client.genericKubernetesResources(ref.getApiVersion(), ref.getKind())
+        Resource<GenericKubernetesResource> resource = client.genericKubernetesResources(ref.getApiVersion(), ref.getKind())
                 .inNamespace(ctx.namespace()).withName(ref.getName());
-        var live = resource.get();
+        GenericKubernetesResource live = resource.get();
         if (live == null) {
             return;
         }

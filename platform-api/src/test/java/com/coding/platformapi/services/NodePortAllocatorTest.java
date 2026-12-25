@@ -79,7 +79,7 @@ class NodePortAllocatorTest {
     @Test
     void onlyTheCurrentServiceCanRetainAnExistingPortOutsideTheNewRange() {
         when(client.usedNodePorts("c1")).thenReturn(List.of(use("demo", "shop-api", 20001)));
-        var desired = nodeport(20001);
+        Map<String, Object> desired = nodeport(20001);
         assertThat(allocator.assign(app, "api", desired)).isEqualTo(desired);
         allocator.checkRelease(app, new AppSnapshot(Map.of("api", desired), List.of()));
         assertThatThrownBy(() -> allocator.assign(app, "api", nodeport(20002))).hasMessageContaining("30000");
@@ -177,14 +177,14 @@ class NodePortAllocatorTest {
     }
 
     private ServiceDTO service(Integer... numbers) {
-        var s = new ServiceDTO();
+        ServiceDTO s = new ServiceDTO();
         s.setType("NodePort");
         s.setName("web");
         s.setNamespace("team");
         s.setClusterId("c1");
-        var rows = new ArrayList<ServicePortDTO>();
+        ArrayList<ServicePortDTO> rows = new ArrayList<ServicePortDTO>();
         for (Integer number : numbers) {
-            var row = new ServicePortDTO();
+            ServicePortDTO row = new ServicePortDTO();
             row.setPort(80 + rows.size());
             row.setNodePort(number);
             rows.add(row);
@@ -196,11 +196,11 @@ class NodePortAllocatorTest {
     @Test void independentServiceReservesExplicitPortsBeforePickingFreeOnes() {
         when(client.usedNodePorts("c1")).thenReturn(List.of(use("istio", "gw", 30001)));
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app9", "api", 30002)));
-        var s = service(null, 30000, null);
+        ServiceDTO s = service(null, 30000, null);
         allocator.assignService(s, null);
         assertThat(s.getPorts()).extracting(ServicePortDTO::getNodePort)
                 .contains(30000).doesNotContain(30001, 30002).doesNotHaveDuplicates().doesNotContainNull();
-        for (var p : List.of(30001, 30002, 29999, 32768)) {
+        for (Integer p : List.of(30001, 30002, 29999, 32768)) {
             assertThatThrownBy(() -> allocator.assignService(service(p), null)).isInstanceOf(CloudPlatformException.class);
         }
         assertThatThrownBy(() -> allocator.assignService(service(30000, 30000), null)).hasMessageContaining("重复");
@@ -208,8 +208,8 @@ class NodePortAllocatorTest {
 
     @Test void outsidePoolCanOnlyStayOnOriginalServicePort() {
         when(client.usedNodePorts("c1")).thenReturn(List.of(use("team", "web", 20001), use("other", "web", 31000)));
-        var live = service(20001);
-        var edit = service(null, 31001);
+        ServiceDTO live = service(20001);
+        ServiceDTO edit = service(null, 31001);
         allocator.assignService(edit, live);
         assertThat(edit.getPorts().getFirst().getNodePort()).isEqualTo(20001);
         assertThatThrownBy(() -> allocator.assignService(service(20002), live)).hasMessageContaining("30000");
@@ -221,7 +221,7 @@ class NodePortAllocatorTest {
     }
 
     @Test void loadBalancerHealthAndTrafficUseSeparatePorts() {
-        var s = service((Integer) null);
+        ServiceDTO s = service((Integer) null);
         s.setType("LoadBalancer");
         s.setExternalTrafficPolicy("Local");
         allocator.assignService(s, null);
@@ -232,7 +232,7 @@ class NodePortAllocatorTest {
     }
 
     @Test void internalServiceDoesNotRequireClusterWideRead() {
-        var s = service((Integer) null);
+        ServiceDTO s = service((Integer) null);
         s.setType("ClusterIP");
         allocator.assignService(s, null);
         verify(client, never()).usedNodePorts("c1");
@@ -243,7 +243,7 @@ class NodePortAllocatorTest {
     @Test void rollbackChecksOtherReservationsAndReadsTheClusterOnlyOnce() {
         when(client.usedNodePorts("c1")).thenReturn(List.of(use("demo", "shop-api", 31000)));
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app1", "api", 31000)));
-        var snapshot = new AppSnapshot(Map.of("api", nodeport(31000), "db", nodeport(31001)), List.of());
+        AppSnapshot snapshot = new AppSnapshot(Map.of("api", nodeport(31000), "db", nodeport(31001)), List.of());
         allocator.checkRelease(app, snapshot);
         verify(client).usedNodePorts("c1");
         when(services.selectNodePortServicesInCluster("c1")).thenReturn(List.of(saved("app2", "api", 31000)));

@@ -16,24 +16,24 @@ import static org.mockito.Mockito.when;
 class MiddlewareExposeServiceTest {
     @Test
     void removingExposureOnlyUsesAdminForCrdDiscovery() throws IOException {
-        try (var admin = new KubernetesApiFixture(); var tenant = new KubernetesApiFixture()) {
-            var clients = mock(KubernetesClientFactory.class);
-            var access = mock(ResourceAccessResolver.class);
+        try (KubernetesApiFixture admin = new KubernetesApiFixture(); KubernetesApiFixture tenant = new KubernetesApiFixture()) {
+            KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
+            ResourceAccessResolver access = mock(ResourceAccessResolver.class);
             when(clients.getAdminClient("c")).thenReturn(admin.client);
             when(clients.getTenantClient("c", "t")).thenReturn(tenant.client);
             when(access.resolveNamespacedAccessOrPlatform("t", "c", "shop"))
                     .thenReturn(new ResourceAccessResolver.AccessContext("t", false));
-            var service = new MiddlewareExposeService(new MiddlewareClients(access, clients));
+            MiddlewareExposeService service = new MiddlewareExposeService(new MiddlewareClients(access, clients));
             String crd = "httproutes.gateway.networking.k8s.io";
             admin.get("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + crd, Map.of(
                     "kind", "CustomResourceDefinition", "apiVersion", "apiextensions.k8s.io/v1",
                     "metadata", Map.of("name", crd)));
             String route = "/apis/gateway.networking.k8s.io/v1/namespaces/shop/httproutes/orders-expose-http";
             String svc = "/api/v1/namespaces/shop/services/orders-expose-http";
-            var ok = Map.of("kind", "Status", "apiVersion", "v1", "status", "Success");
+            Map<String, String> ok = Map.of("kind", "Status", "apiVersion", "v1", "status", "Success");
             tenant.write("DELETE", route, 200, ok);
             tenant.write("DELETE", svc, 200, ok);
-            var request = new MiddlewareExposeRequestDTO();
+            MiddlewareExposeRequestDTO request = new MiddlewareExposeRequestDTO();
             request.setTenantId("t");
             request.setClusterId("c");
             request.setNamespace("shop");

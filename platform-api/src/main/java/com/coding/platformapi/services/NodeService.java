@@ -157,7 +157,7 @@ public class NodeService {
 
     /**把该节点的聚合统计回填到 DTO；统计里没有该节点（如刚加入）则字段保持 null */
     private void fillPodStatus(NodeDTO node, Map<String, NodePodStatDTO> stats) {
-        var gpu = node.getGpu();
+        NodeGpuDTO gpu = node.getGpu();
         if (stats == null) {
             if (gpu != null) {
                 gpu.getReasons().add("无法读取集群 Pod 统计，已申请量与剩余量未知");
@@ -169,7 +169,7 @@ public class NodeService {
             Map<String, Long> requests = stat == null ? Map.of() : stat.getDeviceRequests();
             gpu.accountRequests(requests);
             if (stat != null && stat.getDeviceContainers() != null) {
-                var bound = new HashSet<String>();
+                HashSet<String> bound = new HashSet<String>();
                 gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, Set.of())));
                 gpu.setBoundContainers(bound);
             }
@@ -208,12 +208,12 @@ public class NodeService {
 
     public GpuCatalog gpuInventory(String clusterId, boolean includeClasses) {
         if (!includeClasses) {
-            var query = new NodeDTO();
+            NodeDTO query = new NodeDTO();
             query.setClusterId(clusterId);
             return GpuCatalog.from(list(query));
         }
-        var inventory = nodeClient.gpuInventory(clusterId);
-        var stats = podStatsByName(clusterId);
+        GpuDeviceClass.Inventory inventory = nodeClient.gpuInventory(clusterId);
+        Map<String, NodePodStatDTO> stats = podStatsByName(clusterId);
         inventory.nodes().forEach(node -> fillPodStatus(node, stats));
         return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats, inventory.classesKnown());
     }

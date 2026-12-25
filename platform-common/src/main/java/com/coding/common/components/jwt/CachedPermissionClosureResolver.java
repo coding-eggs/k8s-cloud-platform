@@ -33,7 +33,8 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
         if (!StringUtils.hasText(username)) {
             return null;
         }
-        var direct = cache.guardedGet(key(username, tenantId), ttl, TYPE, () -> closureService.directView(username, tenantId));
+        AuthorizationView direct =
+                cache.guardedGet(key(username, tenantId), ttl, TYPE, () -> closureService.directView(username, tenantId));
         if (direct == null || !direct.requiresDelegation()) {
             return direct;
         }
@@ -48,7 +49,7 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
 
     @Override
     public List<String> resolve(String username, String tenantId) {
-        var current = view(username, tenantId);
+        AuthorizationView current = view(username, tenantId);
         return current == null ? List.of() : current.permissions();
     }
 }

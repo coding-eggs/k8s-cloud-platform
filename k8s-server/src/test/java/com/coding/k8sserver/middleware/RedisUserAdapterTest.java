@@ -1,6 +1,8 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.middleware.MiddlewareUserView;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,7 +17,7 @@ class RedisUserAdapterTest {
 
     @Test
     void onlyTheDefaultUserIsListed() {
-        var users = RedisUserAdapter.builtinUsers();
+        List<MiddlewareUserView> users = RedisUserAdapter.builtinUsers();
 
         assertThat(users).singleElement().satisfies(u -> {
             assertThat(u.getUsername()).isEqualTo("default");
@@ -25,7 +27,7 @@ class RedisUserAdapterTest {
 
     @Test
     void creatingOrDroppingUsersIsRejected() {
-        var ref = new MiddlewareUserRef("mw-redis-abcdefgh", "demo", "mwi_1");
+        MiddlewareUserRef ref = new MiddlewareUserRef("mw-redis-abcdefgh", "demo", "mwi_1");
 
         assertThatThrownBy(() -> adapter.create(null, ref, "alice", "pw-123456", "只读"))
                 .isInstanceOf(CloudPlatformException.class)

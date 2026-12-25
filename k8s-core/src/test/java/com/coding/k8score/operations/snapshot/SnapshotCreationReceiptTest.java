@@ -15,14 +15,14 @@ class SnapshotCreationReceiptTest {
 
     Pod pod(String uid) {
         run.setId("123"); run.setOwnerToken("unguessable");
-        var pod=ops.readerPod(run,"image");
+        Pod pod=ops.readerPod(run,"image");
         pod.getMetadata().setUid(uid);
         return pod;
     }
 
     void replay(Pod first) {
         when(named.watch(any(ListOptions.class),any())).thenAnswer(call -> {
-            var options=(ListOptions)call.getArgument(0);
+            ListOptions options=(ListOptions)call.getArgument(0);
             assertThat(options.getResourceVersion()).isEqualTo("42");
             assertThat(options.getFieldSelector()).isEqualTo("metadata.name=sv-123");
             assertThat(options.getTimeoutSeconds()).isLessThanOrEqualTo(5L);
@@ -33,16 +33,16 @@ class SnapshotCreationReceiptTest {
     }
 
     @Test void resumesUnsealedLostCreateUsingFirstAdditionAfterCommittedEmptyList() {
-        var live=pod("original");
+        Pod live=pod("original");
         replay(live);
-        var baseline=new PodListBuilder().withNewMetadata().withResourceVersion("42").endMetadata().build();
-        var cursor=SnapshotCreationReceipt.cursor(baseline);
+        PodList baseline=new PodListBuilder().withNewMetadata().withResourceVersion("42").endMetadata().build();
+        String cursor=SnapshotCreationReceipt.cursor(baseline);
         assertThat(SnapshotCreationReceipt.resolve(named,live,run,null,cursor,p -> "reader".equals(p.getSpec().getContainers().getFirst().getName())))
                 .isEqualTo("original");
     }
 
     @Test void copiedIntentCannotClaimAReplacementOrAnEarlierForeignCreation() {
-        var first=pod("original"); var replacement=pod("replacement"); replay(first);
+        Pod first=pod("original"); Pod replacement=pod("replacement"); replay(first);
         assertThatThrownBy(() -> SnapshotCreationReceipt.resolve(named,replacement,run,null,"42",p -> true))
                 .isInstanceOf(SnapshotAutomationOperations.UnprovenIdentity.class);
         first.getMetadata().getLabels().remove(SnapshotCreationReceipt.INTENT);
@@ -52,7 +52,7 @@ class SnapshotCreationReceiptTest {
     }
 
     @Test void expiredWatchHistoryRequiresNamedOperatorFollowup() {
-        var live=pod("original");
+        Pod live=pod("original");
         when(named.watch(any(ListOptions.class),any())).thenThrow(new KubernetesClientException("expired",410,null));
         assertThatThrownBy(() -> SnapshotCreationReceipt.resolve(named,live,run,null,"42",p -> true))
                 .hasMessageContaining("demo/sv-123").hasMessageContaining("历史已过期");

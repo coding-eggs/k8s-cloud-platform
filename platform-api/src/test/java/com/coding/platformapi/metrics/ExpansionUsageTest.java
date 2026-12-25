@@ -14,9 +14,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ExpansionUsageTest {
     private PromResult<ExpansionUsage.Labels> row(String metric, String pod, String kind, String name, String... points) {
-        var row = new PromResult<ExpansionUsage.Labels>();
+        PromResult<ExpansionUsage.Labels> row = new PromResult<ExpansionUsage.Labels>();
         row.setMetric(new ExpansionUsage.Labels(metric, pod, null, null, kind, name));
-        var samples = new ArrayList<List<String>>();
+        ArrayList<List<String>> samples = new ArrayList<List<String>>();
         for (int i = 0; i < points.length; i += 2) {
             samples.add(List.of(points[i], points[i + 1]));
         }
@@ -25,11 +25,11 @@ class ExpansionUsageTest {
     }
 
     @Test void excludesPartialNamespaceObservationsFromMeanAndCoverage() {
-        var rows = List.of(
+        List<PromResult<ExpansionUsage.Labels>> rows = List.of(
                 row("cpu", "api", null, null, "1", "4", "2", "1"),
                 row("cpu", "worker", null, null, "1", "6"),
                 row("cpuRequest", "worker", null, null, "1", "8", "2", "8"));
-        var cpu = ExpansionUsage.aggregate(1, 2, 1, rows).cpu();
+        ExpansionUsage.Resource cpu = ExpansionUsage.aggregate(1, 2, 1, rows).cpu();
         assertEquals(1, cpu.samples());
         assertEquals(1, cpu.missingUsage());
         assertEquals(10.0, cpu.mean());
@@ -37,14 +37,14 @@ class ExpansionUsageTest {
     }
 
     @Test void sumsEachTimestampBeforePeakAndKeepsZerosAndPairedSignedGaps() {
-        var rows = List.of(
+        List<PromResult<ExpansionUsage.Labels>> rows = List.of(
             row("cpu", "a", null, null, "1","9","2","0","3","NaN"),
             row("cpu", "b", null, null, "1","0","2","7"),
             row("cpuRequest", "a", null, null, "1","1","3","100"),
             row("cpuRequest", "b", null, null, "1","2","2","9"),
             row("podOwner", "a", "StatefulSet", "api", "1","1","2","1"),
             row("memory", "b", null, null, "1","0"));
-        var result = ExpansionUsage.aggregate(1,3,1,rows);
+        ExpansionUsage.History result = ExpansionUsage.aggregate(1,3,1,rows);
         assertEquals(8.0, result.cpu().mean());
         assertEquals(9.0, result.cpu().peak());
         assertEquals(2, result.cpu().samples());
@@ -57,7 +57,7 @@ class ExpansionUsageTest {
     }
 
     @Test void groupsHistoricalReplicaSetsAndJobsAndRanksOnlyFiveByAbsoluteGap() {
-        var rows = new ArrayList<PromResult<ExpansionUsage.Labels>>();
+        ArrayList<PromResult<ExpansionUsage.Labels>> rows = new ArrayList<PromResult<ExpansionUsage.Labels>>();
         for (int i = 1; i <= 8; i++) {
             String pod = "pod-" + i;
             rows.add(row("memory", pod, null, null, "1", "0"));
@@ -65,7 +65,7 @@ class ExpansionUsageTest {
             String kind = i % 2 == 0 ? "ReplicaSet" : "Job";
             String name = "controller-" + i;
             rows.add(row("podOwner", pod, kind, name, "1","1"));
-            var parent = row("unused", pod, null, null, "1","1");
+            PromResult<ExpansionUsage.Labels> parent = row("unused", pod, null, null, "1","1");
             parent.setMetric(i % 2 == 0
                     ? new ExpansionUsage.Labels("rsOwner", null, name, null, "Deployment", "web")
                     : new ExpansionUsage.Labels("jobOwner", null, null, name, "CronJob", name));
@@ -73,7 +73,7 @@ class ExpansionUsageTest {
         }
         rows.add(row("memory", "unowned", null, null, "1","20"));
         rows.add(row("memoryRequest", "unowned", null, null, "1","1"));
-        var gaps = ExpansionUsage.aggregate(1,1,1,rows).memory().workloads();
+        List<ExpansionUsage.Gap> gaps = ExpansionUsage.aggregate(1,1,1,rows).memory().workloads();
         assertEquals(5, gaps.size());
         assertEquals(List.of("Deployment/web","未归属/unowned","CronJob/controller-7",
                         "CronJob/controller-5","CronJob/controller-3"), gaps.stream().map(ExpansionUsage.Gap::workload).toList());
@@ -82,8 +82,8 @@ class ExpansionUsageTest {
     }
 
     @Test void rangeClientRequiresCompleteStoreResultsAndDecodesControllerLabels() throws Exception {
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var form = new AtomicReference<String>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> form = new AtomicReference<String>();
         server.createContext("/api/v1/query_range", exchange -> {
             try (exchange) {
                 form.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
@@ -98,10 +98,12 @@ class ExpansionUsageTest {
         });
         server.start();
         try {
-            var scope = Mockito.mock(TenantMetricScope.class);
+            TenantMetricScope scope = Mockito.mock(TenantMetricScope.class);
             Mockito.when(scope.restrict(ArgumentMatchers.anyString())).thenAnswer(i -> i.getArgument(0));
-            var client = new ThanosQueryClient("http://127.0.0.1:" + server.getAddress().getPort(), scope);
-            var rows = client.queryCompleteRange("up", 1, 2, 1, ExpansionUsage.Labels.class);
+            ThanosQueryClient client =
+                    new ThanosQueryClient("http://127.0.0.1:" + server.getAddress().getPort(), scope);
+            List<PromResult<ExpansionUsage.Labels>> rows =
+                    client.queryCompleteRange("up", 1, 2, 1, ExpansionUsage.Labels.class);
             assertTrue(form.get().contains("partial_response=false"));
             assertTrue(form.get().contains("dedup=true"));
             assertEquals("Job", rows.getFirst().getMetric().ownerKind());

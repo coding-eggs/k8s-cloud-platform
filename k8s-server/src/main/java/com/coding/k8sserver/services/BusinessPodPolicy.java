@@ -4,8 +4,16 @@ import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.EnvFromSource;
+import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.LocalObjectReference;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServicePort;
+import io.fabric8.kubernetes.api.model.ServiceSpec;
+import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.api.model.VolumeProjection;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 
@@ -34,12 +42,12 @@ public final class BusinessPodPolicy {
         checkAccount(spec.getServiceAccountName());
         checkAccount(spec.getServiceAccount());
         spec.setAutomountServiceAccountToken(false);
-        for (var ref : spec.getImagePullSecrets()) {
+        for (LocalObjectReference ref : spec.getImagePullSecrets()) {
             scope.require(client, namespace, ref.getName(), PULL, "imagePullSecrets");
         }
         containers(spec.getContainers(), "containers", namespace, client, scope);
         containers(spec.getInitContainers(), "initContainers", namespace, client, scope);
-        for (var volume : spec.getVolumes()) {
+        for (Volume volume : spec.getVolumes()) {
             String field = "volumes[" + volume.getName() + "]";
             if (volume.getCsi() != null && volume.getCsi().getNodePublishSecretRef() != null) {
                 throw deny(field + " 普通业务不能向 CSI 驱动传递凭据，请使用已配置的 PVC");
@@ -57,7 +65,7 @@ public final class BusinessPodPolicy {
                 scope.require(client, namespace, volume.getSecret().getSecretName(), FILE, field + ".secret");
             }
             if (volume.getProjected() != null) {
-                for (var source : volume.getProjected().getSources()) {
+                for (VolumeProjection source : volume.getProjected().getSources()) {
                     if (source.getServiceAccountToken() != null) {
                         throw deny(field + " 普通业务不能投射 ServiceAccount 令牌");
                     }
@@ -74,15 +82,15 @@ public final class BusinessPodPolicy {
         if (containers == null) {
             return;
         }
-        for (var container : containers) {
+        for (Container container : containers) {
             String path = field + "[" + container.getName() + "]";
-            for (var env : container.getEnv()) {
+            for (EnvVar env : container.getEnv()) {
                 if (env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null) {
                     scope.require(client, namespace, env.getValueFrom().getSecretKeyRef().getName(), ENV,
                             path + ".env[" + env.getName() + "]", env.getValueFrom().getSecretKeyRef().getKey());
                 }
             }
-            for (var from : container.getEnvFrom()) {
+            for (EnvFromSource from : container.getEnvFrom()) {
                 if (from.getSecretRef() != null) {
                     scope.require(client, namespace, from.getSecretRef().getName(), ENV, path + ".envFrom");
                 }
@@ -98,30 +106,30 @@ public final class BusinessPodPolicy {
 
     public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
                                   BusinessCredentials credentials, boolean preview) {
-        var objects = ManifestApplier.parse(yaml);
+        List<GenericKubernetesResource> objects = ManifestApplier.parse(yaml);
         boolean changed = false;
-        var scope = credentials.scope(app.clusterId(), app);
+        BusinessCredentials.Scope scope = credentials.scope(app.clusterId(), app);
         if (preview) {
             scope.preview();
         }
-        for (var obj : objects) {
+        for (GenericKubernetesResource obj : objects) {
             if ("Secret".equals(obj.getKind())) {
                 throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
             }
             if ("Service".equals(obj.getKind())) {
-                var svc = K8S.convertValue(obj, Service.class);
-                var spec = svc.getSpec();
+                Service svc = K8S.convertValue(obj, Service.class);
+                ServiceSpec spec = svc.getSpec();
                 if (spec != null) {
                     BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs());
                     if ("NodePort".equals(spec.getType())) {
-                        for (var p : spec.getPorts()) {
+                        for (ServicePort p : spec.getPorts()) {
                             if (p.getNodePort() == null) {
                                 throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
                             }
                             int port = p.getNodePort();
                             if (port < BusinessResourcePolicy.NODE_PORT_MIN || port > BusinessResourcePolicy.NODE_PORT_MAX) {
                                 String name = svc.getMetadata().getName();
-                                var live = client.services().inNamespace(app.namespace()).withName(name).get();
+                                Service live = client.services().inNamespace(app.namespace()).withName(name).get();
                                 boolean retained = live != null && live.getMetadata().getLabels() != null
                                         && app.appId().equals(live.getMetadata().getLabels().get("platform.coding/app"))
                                         && live.getSpec() != null && "NodePort".equals(live.getSpec().getType())

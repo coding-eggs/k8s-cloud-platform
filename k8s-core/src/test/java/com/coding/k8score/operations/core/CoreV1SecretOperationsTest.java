@@ -30,7 +30,7 @@ class CoreV1SecretOperationsTest {
     private static final String PRIVATE = Base64.getEncoder().encodeToString("private-key".getBytes(StandardCharsets.UTF_8));
 
     private Secret secret(String owner) {
-        var source = new SecretBuilder().withNewMetadata().withName("web-tls").withNamespace("demo")
+        Secret source = new SecretBuilder().withNewMetadata().withName("web-tls").withNamespace("demo")
                 .addToLabels(OWNER, owner)
                 .addToAnnotations(CERT, "web-certificate")
                 .addToAnnotations(APPLIED, "original-manifest-" + PRIVATE)
@@ -56,9 +56,9 @@ class CoreV1SecretOperationsTest {
     }
 
     @Test void listDetailAndYamlHideAllCertificateDataAndUntrustedAnnotations() {
-        var source = secret("cert-manager");
-        var ops = operations(source);
-        for (var dto : List.of(ops.get("demo", "web-tls"), ops.list("demo", null, null).getFirst())) {
+        Secret source = secret("cert-manager");
+        CoreV1SecretOperations ops = operations(source);
+        for (SecretDTO dto : List.of(ops.get("demo", "web-tls"), ops.list("demo", null, null).getFirst())) {
             assertThat(dto.getKeyCount()).isEqualTo(3);
             assertThat(dto.getData()).isEmpty();
             assertThat(dto.getAnnotations()).containsOnlyKeys(CERT).containsEntry(CERT, "web-certificate");
@@ -75,20 +75,20 @@ class CoreV1SecretOperationsTest {
     }
 
     @Test void aManagedSecretWithoutAnnotationsStillHidesMalformedBase64() {
-        var source = secret("cert-manager");
+        Secret source = secret("cert-manager");
         source.getMetadata().setAnnotations(null);
         source.setData(Map.of("unexpected", "not valid base64"));
-        var dto = new CoreV1SecretConverter().revert(source);
+        SecretDTO dto = new CoreV1SecretConverter().revert(source);
         assertThat(dto.getKeys()).containsExactly("extra", "unexpected");
         assertThat(dto.getAnnotations()).isNullOrEmpty();
     }
 
     @Test void ordinarySecretRequiresExplicitReveal() {
-        var source = secret("other");
+        Secret source = secret("other");
         source.setType("Opaque");
-        var ops = operations(source).withPolicy(s -> "GENERAL");
+        CoreV1SecretOperations ops = operations(source).withPolicy(s -> "GENERAL");
         assertThat(ops.list("demo", null, null).getFirst().getKeys()).isNull();
-        var dto = ops.get("demo", "web-tls");
+        SecretDTO dto = ops.get("demo", "web-tls");
         assertThat(dto.getKeys()).containsExactly("extra", "tls.crt", "tls.key");
         assertThat(dto.getData()).isEmpty();
         assertThat(dto.getAnnotations()).doesNotContainKeys("custom", APPLIED);
@@ -99,15 +99,15 @@ class CoreV1SecretOperationsTest {
     }
 
     @Test void mergePreservesUnspecifiedBinaryDataAndRejectsStaleOrMaskedWrites() {
-        var source = secret("other");
+        Secret source = secret("other");
         source.getMetadata().setResourceVersion("5");
         source.setData(Map.of("bin", "/w==", "remove", PRIVATE));
-        var input = new SecretDTO();
+        SecretDTO input = new SecretDTO();
         input.setResourceVersion("5");
         input.setType(source.getType());
         input.setRemovedKeys(List.of("remove"));
         input.setData(Map.of("changed", "new"));
-        var updated = CoreV1SecretOperations.merge(source, input);
+        Secret updated = CoreV1SecretOperations.merge(source, input);
         assertThat(updated.getData()).containsOnlyKeys("bin").containsEntry("bin", "/w==");
         assertThat(updated.getStringData()).containsOnlyKeys("changed");
         input.setResourceVersion("4");

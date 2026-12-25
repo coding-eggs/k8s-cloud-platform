@@ -42,7 +42,7 @@ public class VolumeSnapshotService {
         List<VolumeSnapshotClassOptionDTO> classes = options.getClasses() == null ? List.of() : options.getClasses();
         String apiIssue = VolumeSnapshotApi.writeIssue(options);
         if (apiIssue != null) {
-            var resources = options.getServedResources();
+            List<String> resources = options.getServedResources();
             boolean absent = resources == null || resources.isEmpty();
             return new VolumeSnapshotCapability(false, absent ? VolumeSnapshotCapability.NO_CRD : apiIssue,
                     classes, List.of(), null, !absent && VolumeSnapshotApi.SNAPSHOT.served(resources));
@@ -50,7 +50,7 @@ public class VolumeSnapshotService {
         List<VolumeSnapshotCapability.StorageClassEntry> entries = storageClasses.provisioners(query.getClusterId())
                 .stream()
                 .map(sc -> {
-                    var matches = classes.stream()
+                    List<String> matches = classes.stream()
                             .filter(c -> sc.getProvisioner() != null && sc.getProvisioner().equals(c.getDriver()))
                             .map(VolumeSnapshotClassOptionDTO::getName).toList();
                     String issue = snapshotProblem(sc);
@@ -81,7 +81,7 @@ public class VolumeSnapshotService {
 
     static void requireRestoreTarget(List<StorageClassProvisionerDTO> rows, String name, VolumeSnapshotDTO snapshot,
                                      VolumeSnapshotClassOptionsDTO options) {
-        var target = StorageClassService.requireClass(rows, name, "从快照恢复");
+        StorageClassProvisionerDTO target = StorageClassService.requireClass(rows, name, "从快照恢复");
         if (target == null) {
             throw invalid("请选择与快照驱动匹配的存储类");
         }
@@ -89,7 +89,8 @@ public class VolumeSnapshotService {
             throw invalid(snapshotProblem(target));
         }
         VolumeSnapshotApi.requireWrite(options);
-        var classes = options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
+        List<VolumeSnapshotClassOptionDTO> classes =
+                options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
         // 恢复时按快照类查来源驱动，再与目标存储类的 provisioner 比较。快照类缺失时无法验证兼容性。
         String driver = classes.stream()
                 .filter(c -> Objects.equals(c.getName(), snapshot.getVolumeSnapshotClassName()))
@@ -154,7 +155,7 @@ public class VolumeSnapshotService {
         if (scName == null || scName.isBlank()) {
             throw invalid(UNSUPPORTED + "（这个 PVC 没写存储类）。");
         }
-        var storageClass = storageClasses.provisioners(clusterId).stream()
+        StorageClassProvisionerDTO storageClass = storageClasses.provisioners(clusterId).stream()
                 .filter(sc -> scName.equals(sc.getName()))
                 .findFirst()
                 .orElse(null);

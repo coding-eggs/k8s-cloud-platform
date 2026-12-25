@@ -135,7 +135,7 @@ class PermissionMatchServiceTest {
     }
 
     private static PermissionMatchRequest req(String method, String path) {
-        var r = new PermissionMatchRequest();
+        PermissionMatchRequest r = new PermissionMatchRequest();
         r.setMethod(method);
         r.setPath(path);
         return r;
@@ -143,7 +143,7 @@ class PermissionMatchServiceTest {
 
     private static PlatformPermission row(String id, String domain, String resource, String action,
                                           String code, String description) {
-        var p = new PlatformPermission();
+        PlatformPermission p = new PlatformPermission();
         p.setId(id);
         p.setDomain(domain);
         p.setResource(resource);

@@ -8,6 +8,7 @@ import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -27,9 +28,11 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,17 +65,17 @@ class CertificateControllerTest {
     private final TenantCertificateController tenant = new TenantCertificateController(service);
 
     private void login(List<String> roles, String tenantId, String... permissions) {
-        var data = new HashMap<String,Object>();
+        HashMap<String, Object> data = new HashMap<String,Object>();
         data.put("username","alice");
         data.put("platformRoles",roles);
         if (!tenantId.isBlank()) {
             data.put("tenantInfo", Map.of("tenantId",tenantId));
         }
-        var jwt = Jwt.withTokenValue("test").header("alg","none").subject("alice").claim("data",data).build();
-        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        Jwt jwt = Jwt.withTokenValue("test").header("alg","none").subject("alice").claim("data",data).build();
+        JwtPermissionResolver resolver = Mockito.mock(JwtPermissionResolver.class);
         Mockito.when(resolver.view("alice",tenantId.isBlank() ? null : tenantId))
                 .thenReturn(new AuthorizationView(roles,List.of(permissions)));
-        var converter = new PlatformJwtAuthenticationConverter("data", resolver);
+        PlatformJwtAuthenticationConverter converter = new PlatformJwtAuthenticationConverter("data", resolver);
         SecurityContextHolder.getContext().setAuthentication(converter.convert(jwt));
     }
 
@@ -128,7 +131,7 @@ class CertificateControllerTest {
     }
 
     @Test void mountOptionsUseSecretListPermissionAndSignedTenantScope() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(cluster, tenant).build();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(cluster, tenant).build();
         login(List.of("admin"), "", "tenant:secret:list");
         mvc.perform(post("/certificates/mount-options").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(MOUNT))).andExpect(status().isOk());
@@ -144,7 +147,7 @@ class CertificateControllerTest {
     }
 
     @Test void mountOptionsRejectMissingPermissionsForgedTenantsAndUnassignedNamespaces() {
-        var forged = new MountQuery("c", "demo", "someone-else");
+        ManagedTlsCertificate.MountQuery forged = new MountQuery("c", "demo", "someone-else");
         login(List.of("admin"), "", "platform:cluster:manage");
         assertThatThrownBy(() -> tenant.mountOptions(MOUNT)).hasMessageContaining("Secret 列表权限");
         login(List.of(), "", "tenant:secret:list");
@@ -169,7 +172,7 @@ class CertificateControllerTest {
     }
 
     @Test void endpointsUseFixedUpstreamPathsAndRestrictIssuerAndPolicyToPlatform() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(cluster, tenant).build();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(cluster, tenant).build();
         login(List.of("admin"), "", "platform:cluster:manage");
         cluster.read(new Query("c", "platform-system"));
         for (boolean platform : List.of(true, false)) {
@@ -181,10 +184,10 @@ class CertificateControllerTest {
             }
             String path = platform ? "/cluster/certificates" : "/certificates";
             String upstream = platform ? "/components/certificates" : "/certificates";
-            for (var entry : Map.<String, Scoped>of("", QUERY, "/usages", USAGES, "/issue", ISSUE, "/update", ISSUE,
+            for (Map.Entry<String, ManagedTlsCertificate.Scoped> entry : Map.<String, Scoped>of("", QUERY, "/usages", USAGES, "/issue", ISSUE, "/update", ISSUE,
                     "/renew", ACTION, "/delete", ACTION, "/issuer", ISSUER, "/policy", POLICY).entrySet()) {
                 String suffix = entry.getKey();
-                var request = post(path + suffix).contentType(MediaType.APPLICATION_JSON)
+                MockHttpServletRequestBuilder request = post(path + suffix).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(entry.getValue()));
                 if (!platform && List.of("/issuer", "/policy").contains(suffix)) {
                     mvc.perform(request).andExpect(status().isNotFound());
@@ -199,14 +202,14 @@ class CertificateControllerTest {
     }
 
     @Test void issuanceAuditResolvesRecordNameClusterAndNamespace() throws Exception {
-        var method = TenantCertificateController.class.getMethod("issue", Issue.class);
-        var audit = method.getAnnotation(Auditable.class);
-        var call = mock(ProceedingJoinPoint.class);
-        var signature = mock(MethodSignature.class);
+        Method method = TenantCertificateController.class.getMethod("issue", Issue.class);
+        Auditable audit = method.getAnnotation(Auditable.class);
+        ProceedingJoinPoint call = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
         when(call.getSignature()).thenReturn(signature);
         when(signature.getMethod()).thenReturn(method);
         when(call.getArgs()).thenReturn(new Object[]{ISSUE});
-        var resolver = new AuditTargetResolver();
+        AuditTargetResolver resolver = new AuditTargetResolver();
         assertThat(audit.action()).isEqualTo(AuditAction.CERTIFICATE_ISSUE);
         assertThat(resolver.resolveTarget(call, audit.target())).isEqualTo("web");
         assertThat(resolver.resolveScope(call, audit.scope())).isEqualTo(new AuditTargetResolver.Scope(null, "c", "demo"));

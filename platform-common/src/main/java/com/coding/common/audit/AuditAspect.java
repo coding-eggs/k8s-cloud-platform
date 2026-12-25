@@ -13,6 +13,7 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.util.StringUtils;
+import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -63,10 +64,10 @@ public class AuditAspect {
     @Around("@annotation(auditable)")
     public Object around(ProceedingJoinPoint pjp, Auditable auditable) throws Throwable {
         long start = System.currentTimeMillis();
-        var attrs = RequestContextHolder.getRequestAttributes();
+        RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
         String requestId = attrs instanceof ServletRequestAttributes servlet ?
                 servlet.getRequest().getHeader(AuditHeaders.REQUEST) : null;
-        try (var ignored = AuditTrail.open(requestId, null)) {
+        try (AuditTrail ignored = AuditTrail.open(requestId, null)) {
             Object result;
             try {
                 result = pjp.proceed();
@@ -102,7 +103,7 @@ public class AuditAspect {
                 ? user.getUsername() : sessionUsername());
         r.setActorDisplayName(user == null ? null : user.getDisplayName());
 
-        var resolvedTarget = targetResolver.takeResolvedTarget();
+        AuditTargetResolver.ResolvedTarget resolvedTarget = targetResolver.takeResolvedTarget();
         r.setTargetName(resolvedTarget != null ? resolvedTarget.name()
                 : targetResolver.resolveTarget(pjp, auditable.target()));
 
@@ -125,7 +126,7 @@ public class AuditAspect {
         }
 
         // 切在本层，请求上下文照例存在；但非 HTTP 线程（将来的定时任务）取不到时留空，绝不抛（spec §5.2）
-        var attrs = RequestContextHolder.getRequestAttributes();
+        RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
         if (attrs instanceof ServletRequestAttributes sra) {
             r.setClientIp(sra.getRequest().getRemoteAddr());
             r.setUserAgent(sra.getRequest().getHeader("User-Agent"));

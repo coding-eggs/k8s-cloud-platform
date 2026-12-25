@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -76,7 +77,8 @@ public class AlertRecoveryService {
         Map<Key, Observation> next = new HashMap<>();
         for (RecoveryTarget target : events.recoveryTargets(cutoff)) {
             try {
-                var rules = prometheus.alertSnapshot(target.prometheusUrl().replaceAll("/+$", ""), now);
+                Map<String, AlertRuleSnapshot> rules =
+                        prometheus.alertSnapshot(target.prometheusUrl().replaceAll("/+$", ""), now);
                 if (rules.isEmpty()) {
                     continue;
                 }
@@ -99,9 +101,9 @@ public class AlertRecoveryService {
         long afterId = 0;
         Date cutoff = Date.from(now.minus(GRACE));
         while (true) {
-            var page = events.firingPage(target.clusterId(), cutoff, afterId, PAGE_SIZE);
+            List<FiringEpisode> page = events.firingPage(target.clusterId(), cutoff, afterId, PAGE_SIZE);
             for (FiringEpisode event : page) {
-                var rule = rules.get(event.alertname());
+                AlertRuleSnapshot rule = rules.get(event.alertname());
                 if (rule == null || !rule.evaluatedAt().isAfter(event.receivedAt().toInstant())) {
                     continue;
                 }
@@ -110,7 +112,7 @@ public class AlertRecoveryService {
                 }
                 Key key = new Key(target, event.id());
                 // 首次观察只记录时间。确认恢复还要求等待期已过，且规则已有更新的评估结果。
-                var first = previous.get(key);
+                Observation first = previous.get(key);
                 if (first == null || !first.stillApplies(event, now)) {
                     pending.put(key, new Observation(event.receivedAt(), event.nextStart(), rule.evaluatedAt(), now));
                 } else if (now.isBefore(first.seenAt().plus(CONFIRM_AFTER))
@@ -134,11 +136,11 @@ public class AlertRecoveryService {
             return false;
         }
         try {
-            var labels = json.readTree(event.labels());
+            JsonNode labels = json.readTree(event.labels());
             if (!event.alertname().equals(labels.path("alertname").asString(""))) {
                 return false;
             }
-            for (var live : instances) {
+            for (Map<String, String> live : instances) {
                 boolean distinct = IDENTITY.stream().anyMatch(key -> {
                     String actual = live.get(key);
                     String stored = labels.path(key).asString("");

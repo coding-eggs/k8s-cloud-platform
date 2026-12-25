@@ -19,16 +19,16 @@ public final class GpuQuotaRules {
     boolean supplyKnown() { return supplyKnown; }
 
     public static GpuQuotaRules observe(KubernetesClient client) {
-        var nodes = client.nodes().list().getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
+        List<NodeDTO> nodes = client.nodes().list().getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
         boolean complete = DraInventory.populate(client,nodes);
-        var rules = from(nodes);
+        GpuQuotaRules rules = from(nodes);
         rules.supplyKnown = complete;
         return rules;
     }
 
     public static GpuQuotaRules from(List<NodeDTO> nodes) {
-        var rules = new GpuQuotaRules();
-        for (var node : nodes) {
+        GpuQuotaRules rules = new GpuQuotaRules();
+        for (NodeDTO node : nodes) {
             if (node.getGpu() == null) {
                 continue;
             }
@@ -41,7 +41,7 @@ public final class GpuQuotaRules {
                 if (eligible && resource.getAllocatable() != null) {
                     rules.allocatable.merge(id, resource.getAllocatable(), Math::addExact);
                 }
-                var prior = rules.specs.putIfAbsent(id,resource);
+                NodeGpuDTO.Resource prior = rules.specs.putIfAbsent(id,resource);
                 if (prior != null && (!Objects.equals(prior.getProduct(),resource.getProduct())
                         || !Objects.equals(prior.getDriver(),resource.getDriver()))) {
                     throw new IllegalStateException("DRA 规格名称冲突 " + id);
@@ -67,10 +67,10 @@ public final class GpuQuotaRules {
         if (ids.isEmpty()) {
             return Map.of();
         }
-        var classes = DraInventory.readClasses(client);
-        var result = new HashMap<String, QuotaSpec>();
+        Map<String, GenericKubernetesResource> classes = DraInventory.readClasses(client);
+        HashMap<String, QuotaSpec> result = new HashMap<String, QuotaSpec>();
         for (String id : ids) {
-            var spec = specs.get(id);
+            NodeGpuDTO.Resource spec = specs.get(id);
             String state = spec == null ? "UNAVAILABLE" : DraInventory.classState(classes, id, spec);
             if (spec == null && classes != null) {
                 spec = GpuDeviceClassOperations.historicalSpec(classes.get(id));

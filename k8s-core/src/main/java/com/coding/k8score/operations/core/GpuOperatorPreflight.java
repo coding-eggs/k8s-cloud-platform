@@ -1,7 +1,12 @@
 package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import io.fabric8.kubernetes.api.model.APIResourceList;
+import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
+import io.fabric8.kubernetes.api.model.authorization.v1.SubjectAccessReviewStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -10,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -27,23 +33,23 @@ public class GpuOperatorPreflight {
     }
 
     public GpuOperatorPreflightDTO inspect(String clusterId) {
-        var result = new GpuOperatorPreflightDTO();
-        var listed = read(result, "list nodes（集群）", () -> nodes.list(null, null));
+        GpuOperatorPreflightDTO result = new GpuOperatorPreflightDTO();
+        List<NodeDTO> listed = read(result, "list nodes（集群）", () -> nodes.list(null, null));
         GpuRuntimeInventory.collect(result, client, clusterId, listed);
         result.setNamespacePolicy(read(result, "get namespaces/gpu-operator", () -> {
-            var namespace = client.namespaces().withName(NS).get();
+            Namespace namespace = client.namespaces().withName(NS).get();
             if (namespace == null) {
                 return "ABSENT";
             }
-            var label = namespace.getMetadata().getLabels().get("pod-security.kubernetes.io/enforce");
+            String label = namespace.getMetadata().getLabels().get("pod-security.kubernetes.io/enforce");
             return label == null ? "UNLABELED" : label.toUpperCase(Locale.ROOT);
         }));
         if (result.getNamespacePolicy() == null) {
             result.setNamespacePolicy("UNKNOWN");
         }
-        var policy = read(result, "list clusterpolicies.nvidia.com", () -> {
+        Boolean policy = read(result, "list clusterpolicies.nvidia.com", () -> {
             try {
-                var context = new CustomResourceDefinitionContext.Builder()
+                CustomResourceDefinitionContext context = new CustomResourceDefinitionContext.Builder()
                         .withGroup("nvidia.com").withVersion("v1").withPlural("clusterpolicies")
                         .withKind("ClusterPolicy").withScope("Cluster").build();
                 return !client.genericKubernetesResources(context).list().getItems().isEmpty();
@@ -55,8 +61,8 @@ public class GpuOperatorPreflight {
             }
         });
         result.setAllocationConflict(Boolean.TRUE.equals(policy) || result.isAllocationConflict());
-        var api = read(result,"resource.k8s.io/v1",() -> client.getApiResources("resource.k8s.io/v1"));
-        var version = Pattern.compile("^v?1[.](\\d+)").matcher(Objects.toString(result.getKubernetesVersion(),""));
+        APIResourceList api = read(result,"resource.k8s.io/v1",() -> client.getApiResources("resource.k8s.io/v1"));
+        Matcher version = Pattern.compile("^v?1[.](\\d+)").matcher(Objects.toString(result.getKubernetesVersion(),""));
         result.setDraAvailable(version.find() && Integer.parseInt(version.group(1))>=36 && api!=null
                 && api.getResources().stream().map(r -> r.getName()).collect(Collectors.toSet())
                 .containsAll(List.of("deviceclasses","resourceslices","resourceclaims")));
@@ -69,7 +75,7 @@ public class GpuOperatorPreflight {
 
     private void checkPermissions(GpuOperatorPreflightDTO result) {
         // Authorization reviews are evaluated by the API server and never persisted.
-        var required = new ArrayList<>(List.of(new Permission("", "secrets", true),
+        ArrayList<Permission> required = new ArrayList<>(List.of(new Permission("", "secrets", true),
                 new Permission("resource.k8s.io","deviceclasses",false), new Permission("apps", "deployments", true), new Permission("apiextensions.k8s.io", "customresourcedefinitions", false),
                 new Permission("rbac.authorization.k8s.io", "clusterroles", false),
                 new Permission("rbac.authorization.k8s.io", "clusterrolebindings", false)));
@@ -77,21 +83,21 @@ public class GpuOperatorPreflight {
             required.add(new Permission("", "namespaces", false));
         }
         boolean complete = true;
-        for (var permission : required) {
-            for (var verb : List.of("create", "patch")) {
+        for (Permission permission : required) {
+            for (String verb : List.of("create", "patch")) {
                 if ("namespaces".equals(permission.resource()) && "patch".equals(verb)) {
                     continue;
                 }
-                var review = new SelfSubjectAccessReviewBuilder().withNewSpec().withNewResourceAttributes()
+                SelfSubjectAccessReview review = new SelfSubjectAccessReviewBuilder().withNewSpec().withNewResourceAttributes()
                         .withGroup(permission.group()).withResource(permission.resource()).withVerb(verb)
                         .withNamespace(permission.namespaced() ? NS : null).endResourceAttributes().endSpec().build();
-                var answer = read(result, "selfsubjectaccessreviews.authorization.k8s.io（安装权限）",
+                SelfSubjectAccessReview answer = read(result, "selfsubjectaccessreviews.authorization.k8s.io（安装权限）",
                         () -> client.authorization().v1().selfSubjectAccessReview().create(review));
                 if (answer == null || answer.getStatus() == null || answer.getStatus().getAllowed() == null) {
                     result.setPrerequisitesAccess(result.getMissingPermissions().isEmpty() ? "UNKNOWN" : "DENIED");
                     return;
                 }
-                var status = answer.getStatus();
+                SubjectAccessReviewStatus status = answer.getStatus();
                 String scope = verb + " " + permission.resource() + (permission.group().isEmpty() ? "" : "." + permission.group())
                         + (permission.namespaced() ? "（gpu-operator）" : "（集群）");
                 if (Boolean.TRUE.equals(status.getAllowed())) {

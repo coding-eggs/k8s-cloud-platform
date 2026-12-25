@@ -20,6 +20,7 @@ import com.coding.platformapi.models.ObjectStorageQuotaView;
 import com.coding.platformapi.models.ObjectStorageStatsQuery;
 import com.coding.platformapi.models.ObjectStorageQuery;
 import com.coding.common.security.AuthContext;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.ObjectStorageBucketAnonymous;
 import com.coding.platformapi.models.ObjectStorageBucketQuota;
 import com.coding.platformapi.services.ObjectStorageService;
@@ -220,7 +221,7 @@ public class ObjectStorageController {
     }
 
     private String operator() {
-        var me = auth.current();
+        TokenUserInfo me = auth.current();
         return me != null ? me.getUsername() : "unknown";
     }
 }

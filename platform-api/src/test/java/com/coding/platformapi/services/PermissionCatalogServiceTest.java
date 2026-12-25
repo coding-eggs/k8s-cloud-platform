@@ -81,7 +81,7 @@ class PermissionCatalogServiceTest {
 
     private static PlatformPermission row(String id, String domain, String resource, String action,
                                           String code, String description) {
-        var p = new PlatformPermission();
+        PlatformPermission p = new PlatformPermission();
         p.setId(id);
         p.setDomain(domain);
         p.setResource(resource);

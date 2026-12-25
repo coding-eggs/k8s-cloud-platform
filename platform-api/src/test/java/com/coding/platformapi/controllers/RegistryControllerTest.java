@@ -22,7 +22,7 @@ class RegistryControllerTest {
     // 镜像补全等高频只读操作不写审计日志。
     @Test
     void noneOfTheEntriesIsAudited() {
-        var methods = RegistryController.class.getDeclaredMethods();
+        Method[] methods = RegistryController.class.getDeclaredMethods();
         assertThat(methods).extracting(Method::getName)
                 .contains("suggest", "browse", "connections");
         assertThat(methods).noneMatch(m -> m.isAnnotationPresent(Auditable.class));

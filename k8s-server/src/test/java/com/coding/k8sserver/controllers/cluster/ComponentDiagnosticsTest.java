@@ -43,22 +43,23 @@ class ComponentDiagnosticsTest {
 
     @Test
     void offlineCalicoNodeHasReadyContainersButPodReadyIsFalse() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             calico(api,3);
             api.get(PODS,Map.of("items",List.of(pod("calico-node-98pk5","ds","gpu-node1",""),
                     pod("unrelated","another","master","CrashLoopBackOff"))));
-            var result = new ComponentDiagnostics(api.client).inspect(CALICO);
+            ComponentHealth result = new ComponentDiagnostics(api.client).inspect(CALICO);
             assertThat(result.issues()).containsExactly(new ComponentHealth.Issue("OFFLINE", "节点 gpu-node1 离线，1 个副本未就绪"));
         }
     }
 
     @Test
     void simultaneousOfflineAndBrokenContainerAreBothReported() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             calico(api,2);
             api.get(PODS,Map.of("items",List.of(pod("a","ds","gpu-node1",""),
                     pod("b","ds","master","CrashLoopBackOff"))));
-            var result = new ComponentDiagnostics(api.client).inspect(new Target("calico","calico-system","daemonset","calico-node",2,4));
+            ComponentHealth result =
+                    new ComponentDiagnostics(api.client).inspect(new Target("calico","calico-system","daemonset","calico-node",2,4));
             assertThat(result.issues()).extracting(ComponentHealth.Issue::category).containsExactlyInAnyOrder("OFFLINE","WORKLOAD");
             assertThat(result.issues().toString()).contains("gpu-node1", "Pod b", "CrashLoopBackOff");
         }
@@ -66,14 +67,15 @@ class ComponentDiagnosticsTest {
 
     @Test
     void deploymentMatchesThroughReplicaSetAndIgnoresUnrelatedOfflineNode() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             calico(api,3);
             api.get(APPS+"deployments/typha",Map.of("metadata",Map.of("uid","deploy"),"spec",Map.of("replicas",2),
                     "status",Map.of("replicas",2,"readyReplicas",1)));
             api.get(APPS+"replicasets",Map.of("items",List.of(Map.of("metadata",Map.of("uid","rs",
                     "ownerReferences",List.of(Map.of("uid","deploy","controller",true)))))));
             api.get(PODS,Map.of("items",List.of(pod("calico","ds","gpu-node1",""),pod("typha-1","rs","master","ImagePullBackOff"))));
-            var result = new ComponentDiagnostics(api.client).inspect(new Target("typha","calico-system","deployment","typha",1,2));
+            ComponentHealth result =
+                    new ComponentDiagnostics(api.client).inspect(new Target("typha","calico-system","deployment","typha",1,2));
             assertThat(result.issues()).singleElement().satisfies(issue -> {
                 assertThat(issue.category()).isEqualTo("WORKLOAD");
                 assertThat(issue.message()).contains("typha-1","拉取镜像失败").doesNotContain("gpu-node1");
@@ -83,8 +85,8 @@ class ComponentDiagnosticsTest {
 
     @Test
     void statefulSetOnNotReadyNodeAndMissingEvidenceAreNotCalledOffline() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var t = new Target("store","calico-system","statefulset","store",0,1);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            Target t = new Target("store","calico-system","statefulset","store",0,1);
             api.get(APPS+"statefulsets/store",Map.of("metadata",Map.of("uid","sts"),"spec",Map.of("replicas",1),
                     "status",Map.of("replicas",1)));
             api.get(NODES,Map.of("items",List.of(node("worker","False"))));
@@ -97,47 +99,47 @@ class ComponentDiagnosticsTest {
 
     @Test
     void staleSnapshotAndZeroDesiredDoNotBlameOfflineNodes() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             calico(api,4);
-            var diagnostics = new ComponentDiagnostics(api.client);
+            ComponentDiagnostics diagnostics = new ComponentDiagnostics(api.client);
             assertThat(diagnostics.inspect(CALICO).issues().getFirst().category()).isEqualTo("STALE");
             api.get(APPS+"deployments/stopped",Map.of("metadata",Map.of("uid","stopped"),"spec",Map.of("replicas",0),
                     "status",Map.of("replicas",0)));
-            var target = new Target("a","calico-system","deployment","stopped",0,0);
+            Target target = new Target("a","calico-system","deployment","stopped",0,0);
             assertThat(diagnostics.inspect(target).issues().getFirst().message()).contains("设为 0");
         }
     }
 
     @Test
     void liveLookupsReuseTheSameNamespaceSnapshotAndSeparateOfflineFromWorkloadFailure() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var failing = Map.of("metadata", Map.of("name", "agent-b", "uid", "b"),
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            Map<String, Map<String, ?>> failing = Map.of("metadata", Map.of("name", "agent-b", "uid", "b"),
                     "status", Map.of("numberReady", 0, "desiredNumberScheduled", 1));
-            var offline = Map.of("metadata", Map.of("name", "agent-a", "uid", "a"),
+            Map<String, Map<String, ?>> offline = Map.of("metadata", Map.of("name", "agent-a", "uid", "a"),
                     "status", Map.of("numberReady", 3, "desiredNumberScheduled", 4));
-            var idle = Map.of("metadata", Map.of("name", "wsl", "uid", "wsl"),
+            Map<String, Map<String, ?>> idle = Map.of("metadata", Map.of("name", "wsl", "uid", "wsl"),
                     "status", Map.of("numberReady", 0, "desiredNumberScheduled", 0));
             api.get(APPS+"daemonsets", Map.of("items", List.of(failing, offline, idle)));
             api.get(NODES, Map.of("items",List.of(node("gpu","Unknown"),node("worker","True"))));
             api.get(PODS, Map.of("items",List.of(pod("a-pod","a","gpu",""),pod("b-pod","b","worker","ImagePullBackOff"))));
-            var diagnostics = new ComponentDiagnostics(api.client);
-            var target = new Target("example","calico-system","daemonset","agent-*",null,null);
-            var result = diagnostics.inspect(target);
+            ComponentDiagnostics diagnostics = new ComponentDiagnostics(api.client);
+            Target target = new Target("example","calico-system","daemonset","agent-*",null,null);
+            ComponentHealth result = diagnostics.inspect(target);
             assertThat(result.issues()).isEmpty();
             assertThat(result.workloads()).extracting(ComponentHealth.Workload::name).containsExactly("agent-a", "agent-b");
-            var a = result.workloads().getFirst();
+            ComponentHealth.Workload a = result.workloads().getFirst();
             assertThat(a.ready()).isEqualTo(3);
             assertThat(a.desired()).isEqualTo(4);
             assertThat(a.issues()).extracting(ComponentHealth.Issue::category).containsExactly("OFFLINE");
             assertThat(result.workloads().getLast().issues()).extracting(ComponentHealth.Issue::category).containsExactly("WORKLOAD");
 
             api.forbid(APPS+"daemonsets");
-            var exact = new Target("example","calico-system","daemonset","wsl",null,null);
+            Target exact = new Target("example","calico-system","daemonset","wsl",null,null);
             assertThat(diagnostics.inspect(exact).workloads()).containsExactly(
                     new ComponentHealth.Workload("wsl", "calico-system", "daemonset", 0, 0, List.of()));
-            var absent = new Target("example","calico-system","daemonset","agent",null,null);
+            Target absent = new Target("example","calico-system","daemonset","agent",null,null);
             assertThat(diagnostics.inspect(absent).workloads()).isEmpty();
-            var denied = new ComponentDiagnostics(api.client).inspect(target);
+            ComponentHealth denied = new ComponentDiagnostics(api.client).inspect(target);
             assertThat(denied.workloads()).isNull();
             assertThat(denied.issues()).extracting(ComponentHealth.Issue::category).containsExactly("UNKNOWN");
         }
@@ -145,7 +147,7 @@ class ComponentDiagnosticsTest {
 
     @Test
     void liveCoreUsesConfiguredReplicasAndReportsIncompleteRolloutsEvenWhenReady() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             api.get(APPS+"deployments", Map.of("items",List.of(
                     Map.of("metadata",Map.of("name","dep-active", "uid","active", "generation",2), "spec",Map.of("replicas",2),
                             "status",Map.of("replicas",3, "readyReplicas",2, "updatedReplicas",1, "observedGeneration",2)),
@@ -156,8 +158,9 @@ class ComponentDiagnosticsTest {
             api.get(APPS+"statefulsets",Map.of("items",List.of(
                     Map.of("metadata",Map.of("name","store", "uid","store"),"spec",Map.of("replicas",2),
                             "status",Map.of("replicas",1,"readyReplicas",1)))));
-            var diagnostics = new ComponentDiagnostics(api.client);
-            var deployments = diagnostics.inspect(new Target("test","calico-system","deployment","dep-*",null,null)).workloads();
+            ComponentDiagnostics diagnostics = new ComponentDiagnostics(api.client);
+            List<ComponentHealth.Workload> deployments =
+                    diagnostics.inspect(new Target("test","calico-system","deployment","dep-*",null,null)).workloads();
             assertThat(deployments).hasSize(3);
             assertThat(deployments.getFirst().desired()).isEqualTo(2);
             assertThat(deployments.getFirst().issues()).extracting(ComponentHealth.Issue::category).containsExactly("PENDING");
@@ -165,7 +168,7 @@ class ComponentDiagnosticsTest {
             assertThat(deployments.getLast().issues()).isEmpty();
             api.get(PODS,Map.of("items",List.of(pod("store-1","store","worker","ErrImagePull"))));
             api.get(NODES,Map.of("items",List.of(node("worker","True"))));
-            var store = diagnostics.inspect(new Target("test","calico-system","statefulset","store",null,null))
+            ComponentHealth.Workload store = diagnostics.inspect(new Target("test","calico-system","statefulset","store",null,null))
                     .workloads().getFirst();
             assertThat(store.desired()).isEqualTo(2);
             assertThat(store.issues().getFirst().message()).contains("store-1", "拉取镜像失败");
@@ -174,12 +177,12 @@ class ComponentDiagnosticsTest {
 
     @Test
     void adminLiveQueriesKeepOrderLimitPrefixAndRestrictGpuNamespace() throws Exception {
-        var factory = mock(KubernetesClientFactory.class);
-        var access = mock(ResourceAccessResolver.class);
-        var controller = new ComponentHealthController(factory,access,List.of("calico-system"));
-        var gpu = new Target("gpu-operator","gpu-operator","daemonset","platform-wsl-*",null,null);
-        var other = new Target("calico","calico-system","deployment","calico-kube-controllers",null,null);
-        for (var invalid : List.of(new Target("calico","gpu-operator","daemonset","platform-*",null,null),
+        KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        ComponentHealthController controller = new ComponentHealthController(factory,access,List.of("calico-system"));
+        Target gpu = new Target("gpu-operator","gpu-operator","daemonset","platform-wsl-*",null,null);
+        Target other = new Target("calico","calico-system","deployment","calico-kube-controllers",null,null);
+        for (Target invalid : List.of(new Target("calico","gpu-operator","daemonset","platform-*",null,null),
                 new Target("gpu-operator","gpu-operator","statefulset","platform-*",null,null),
                 new Target("calico","calico-system","deployment","calico",1,null),
                 new Target("calico","calico-system","deployment","calico-*",1,2),
@@ -191,11 +194,12 @@ class ComponentDiagnosticsTest {
         assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",Collections.nCopies(65,gpu))))
                 .hasMessageContaining("允许探测");
         verifyNoInteractions(factory);
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             when(factory.getAdminClient("c1")).thenReturn(api.client);
             api.get("/apis/apps/v1/namespaces/gpu-operator/daemonsets",Map.of("items",List.of()));
             api.get(APPS+"deployments",Map.of("items",List.of()));
-            var result = controller.diagnose(new ComponentHealth.Query("c1",List.of(other,gpu,other))).getData();
+            List<ComponentHealth> result =
+                    controller.diagnose(new ComponentHealth.Query("c1",List.of(other,gpu,other))).getData();
             assertThat(result).extracting(ComponentHealth::code).containsExactly("calico","gpu-operator","calico");
             assertThat(result).allSatisfy(r -> assertThat(r.workloads()).isEmpty());
         }
@@ -203,9 +207,9 @@ class ComponentDiagnosticsTest {
 
     @Test
     void endpointRequiresPlatformScopeAndRestrictsNamespaces() {
-        var factory = mock(KubernetesClientFactory.class);
-        var access = mock(ResourceAccessResolver.class);
-        var controller = new ComponentHealthController(factory,access,List.of("kube-system"));
+        KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        ComponentHealthController controller = new ComponentHealthController(factory,access,List.of("kube-system"));
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",List.of(CALICO))))
                 .hasMessageContaining("允许探测");

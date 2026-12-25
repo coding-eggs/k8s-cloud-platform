@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -91,7 +92,7 @@ class AlertSelfTestTest {
                 .andRespond(withSuccess("{\"data\":{\"accepted\":2}}", MediaType.APPLICATION_JSON));
         when(mapper.findIdsByAlertname(anyString(), anyString())).thenReturn(List.of(7L, 8L));
 
-        var r = svc.selfTest("c1");
+        AlertService.SelfTestResult r = svc.selfTest("c1");
 
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.rowCount()).isEqualTo(2);
@@ -117,7 +118,7 @@ class AlertSelfTestTest {
         server.expect(requestTo(startsWith("http://127.0.0.1:8081/api/alert/webhook")))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 
-        var r = svc.selfTest("c1");
+        AlertService.SelfTestResult r = svc.selfTest("c1");
 
         assertThat(r.status()).isEqualTo(401);
         assertThat(r.error()).isNull();       // 401 是"收到了响应"，不是异常
@@ -137,7 +138,7 @@ class AlertSelfTestTest {
                     String body = ((ByteArrayOutputStream)
                             ((MockClientHttpRequest) request).getBody())
                             .toString(StandardCharsets.UTF_8);
-                    var m = Pattern.compile("\"startsAt\":\"([^\"]+)\"").matcher(body);
+                    Matcher m = Pattern.compile("\"startsAt\":\"([^\"]+)\"").matcher(body);
                     List<String> ts = new ArrayList<>();
                     while (m.find()) {
                         ts.add(m.group(1));

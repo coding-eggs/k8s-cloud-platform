@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.ObjectDiagnostics;
+import com.coding.common.models.k8s.dto.PvcTemplateDTO;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -246,8 +248,8 @@ public class WorkloadService {
         requireComponentsForTemplate(dto, null);
         // 只有新建的卷模板需要供应新卷。已有 PVC 挂载和编辑其他字段不受此检查影响。
         if (dto.getVolumeClaimTemplates() != null && !dto.getVolumeClaimTemplates().isEmpty()) {
-            var classes = storageClasses.provisioners(dto.getClusterId());
-            for (var claim : dto.getVolumeClaimTemplates()) {
+            List<StorageClassProvisionerDTO> classes = storageClasses.provisioners(dto.getClusterId());
+            for (PvcTemplateDTO claim : dto.getVolumeClaimTemplates()) {
                 StorageClassService.requireClass(classes, claim.getStorageClassName(), "创建工作负载卷模板");
             }
         }
@@ -330,7 +332,7 @@ public class WorkloadService {
             return OtelInjection.Usage.OFF;
         }
         boolean tracing = false, appLogs = false;
-        for (var entry : annotations.entrySet()) {
+        for (Map.Entry<String, ?> entry : annotations.entrySet()) {
             if (!entry.getKey().startsWith(OTEL_INJECT_PREFIX) || !injectEnabled(entry.getValue())) {
                 continue;
             }
@@ -464,7 +466,7 @@ public class WorkloadService {
         existing.getPodTemplate().setLabels(labels.isEmpty() ? null : labels);
         // 旧版编辑器将网格标签写在工作负载本身。清空 Pod 标签时避免再次继承旧值。
         if (existing.getLabels() != null) {
-            var meta = new LinkedHashMap<>(existing.getLabels());
+            LinkedHashMap<String, String> meta = new LinkedHashMap<>(existing.getLabels());
             if (req.getDataplaneMode() != null) {
                 meta.remove(LABEL_DATAPLANE_MODE);
             }

@@ -1,6 +1,7 @@
 package com.coding.k8sserver.middleware;
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Secret;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -20,7 +21,7 @@ class PostgresqlUserAdapterTest {
 
     @Test
     void databaseRoleBindsLoginToThePasswordSecret() {
-        var cr = PostgresqlUserAdapter.databaseRole("alice", "mw-pg-abcdefgh", "alice-pw", "只读");
+        GenericKubernetesResource cr = PostgresqlUserAdapter.databaseRole("alice", "mw-pg-abcdefgh", "alice-pw", "只读");
 
         assertThat(cr.getKind()).isEqualTo("DatabaseRole");
         assertThat(cr.getApiVersion()).isEqualTo("postgresql.cnpg.io/v1");
@@ -43,7 +44,7 @@ class PostgresqlUserAdapterTest {
 
     @Test
     void userSecretIsBasicAuthWithUsernameAndPassword() {
-        var secret = PostgresqlUserAdapter.userSecret("alice-pw", "alice", "pw-123456");
+        Secret secret = PostgresqlUserAdapter.userSecret("alice-pw", "alice", "pw-123456");
 
         assertThat(secret.getType()).isEqualTo("kubernetes.io/basic-auth");
         assertThat(secret.getMetadata().getLabels()).containsEntry("cnpg.io/reload", "true");
@@ -65,7 +66,7 @@ class PostgresqlUserAdapterTest {
      */
     @Test
     void adminRoleCreatesASuperuserWithoutInRoles() {
-        var spec = spec(PostgresqlUserAdapter.databaseRole("alice", "c", "s", "管理员"));
+        Map<String, Object> spec = spec(PostgresqlUserAdapter.databaseRole("alice", "c", "s", "管理员"));
 
         assertThat(spec).containsEntry("superuser", true);
         assertThat(spec).doesNotContainKey("inRoles");

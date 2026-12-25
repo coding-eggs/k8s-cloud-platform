@@ -23,8 +23,8 @@ class BgpPeerConverterTest {
         peer.setAsNumber("AS65001");
         peer.setLocalAsNumber("4294967295");
 
-        var resource = c.convert(peer);
-        var spec = CalicoSpecUtil.specOf(resource);
+        GenericKubernetesResource resource = c.convert(peer);
+        Map<String, Object> spec = CalicoSpecUtil.specOf(resource);
         assertThat(spec).containsEntry("asNumber", 65001L).containsEntry("localASNumber", 4294967295L);
         assertThat(c.revert(resource).getAsNumber()).isEqualTo("65001");
     }

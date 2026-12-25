@@ -12,8 +12,11 @@ import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.Test;
 import java.util.List;
@@ -30,7 +33,7 @@ class AppTargetGuardTest {
     final AppTargetGuard guard = new AppTargetGuard(apps, allocations, resources, clients, access, mock(ManifestApplier.class));
 
     @Test void requiresBothOriginalAllocationAndLiveNamespaceUid() {
-        var app = new PlatformApplication();
+        PlatformApplication app = new PlatformApplication();
         app.setId("app");
         app.setClusterId("c");
         app.setTenantId("t");
@@ -38,16 +41,16 @@ class AppTargetGuardTest {
         app.setAllocationId("alloc");
         app.setNamespaceUid("uid");
         when(apps.selectById("app")).thenReturn(app);
-        var allocation = new PlatformTenantNamespace();
+        PlatformTenantNamespace allocation = new PlatformTenantNamespace();
         allocation.setId("alloc");
         allocation.setNamespaceUid("uid");
         when(allocations.selectByTenantClusterNs("t","c","demo")).thenReturn(allocation);
-        var admin = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var tenant = mock(KubernetesClient.class);
+        KubernetesClient admin = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        KubernetesClient tenant = mock(KubernetesClient.class);
         when(clients.getAdminClient("c")).thenReturn(admin);
         when(clients.getTenantClient("c","t")).thenReturn(tenant);
-        var namespace = mock(Resource.class);
-        var namespaces = admin.namespaces();
+        Resource namespace = mock(Resource.class);
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = admin.namespaces();
         doReturn(namespace).when(namespaces).withName("demo");
         when(namespace.get()).thenReturn(
                 new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build(),
@@ -73,11 +76,11 @@ class AppTargetGuardTest {
     }
 
     @Test void previewAllowsNewObjectsWithoutWritingRowsButNeverAdoptsUnknownOnes() {
-        var manifests = mock(ManifestApplier.class);
-        var targets = new AppTargetGuard(apps, allocations, resources, clients, access, manifests);
-        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        ManifestApplier manifests = mock(ManifestApplier.class);
+        AppTargetGuard targets = new AppTargetGuard(apps, allocations, resources, clients, access, manifests);
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
         String manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: config, namespace: demo, labels: {platform.coding/app: app}}";
-        var live = ManifestApplier.parse(manifest).getFirst();
+        GenericKubernetesResource live = ManifestApplier.parse(manifest).getFirst();
         live.getMetadata().setUid("known");
         when(client.resource(any(GenericKubernetesResource.class)).get())
                 .thenReturn(null, live);
@@ -91,9 +94,9 @@ class AppTargetGuardTest {
     }
 
     @Test void pendingRevisionMustNotHidePriorUid() {
-        var previous = row(1, "known");
+        PlatformApplicationResource previous = row(1, "known");
         when(resources.selectByApp("app")).thenReturn(List.of(previous, row(2,null)));
-        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
         String manifest = """
                 apiVersion: v1
                 kind: ConfigMap
@@ -102,7 +105,7 @@ class AppTargetGuardTest {
                   namespace: demo
                   labels: {platform.coding/app: app}
                 """;
-        var live = ManifestApplier.parse(manifest).getFirst();
+        GenericKubernetesResource live = ManifestApplier.parse(manifest).getFirst();
         live.getMetadata().setUid("replacement");
         when(client.resource(any(GenericKubernetesResource.class)).get()).thenReturn(live);
         assertThatThrownBy(() -> guard.preflight(client, ctx, manifest)).hasMessageContaining("同名对象");
@@ -112,7 +115,7 @@ class AppTargetGuardTest {
     }
 
     private static PlatformApplicationResource row(int revision, String uid) {
-        var row = new PlatformApplicationResource();
+        PlatformApplicationResource row = new PlatformApplicationResource();
         row.setNamespace("demo");
         row.setName("config");
         row.setApiVersion("v1");

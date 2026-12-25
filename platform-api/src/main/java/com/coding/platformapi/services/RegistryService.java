@@ -172,7 +172,7 @@ public class RegistryService {
                 .filter(p -> key.equalsIgnoreCase(HarborInstallLocator.hostOf(p.getHost())))
                 .count();
         // connectionCount：没有凭据行的不计（内置档恒 0）
-        var gate = inst != null ? harborInstalls.gate(inst.clusterId())
+        HarborInstallLocator.Gate gate = inst != null ? harborInstalls.gate(inst.clusterId())
                 : managed ? HarborInstallLocator.Gate.MISSING : HarborInstallLocator.Gate.CLEAR;
         String message = gate.issue() != null ? gate.issue() : sources.stream()
                 .map(Source::verifyError).filter(Objects::nonNull).findFirst().orElse(null);

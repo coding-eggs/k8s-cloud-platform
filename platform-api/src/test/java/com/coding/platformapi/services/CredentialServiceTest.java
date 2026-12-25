@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
@@ -12,6 +13,7 @@ import com.coding.platformapi.credential.CredentialSecret;
 import com.coding.platformapi.credential.ProbeResult;
 import com.coding.platformapi.models.CredentialCreateRequest;
 import com.coding.platformapi.models.CredentialTestRequest;
+import com.coding.platformapi.models.CredentialTestResult;
 import com.coding.platformapi.models.CredentialUpdateRequest;
 import com.coding.platformapi.models.CredentialView;
 import com.coding.platformapi.registry.CredentialRef;
@@ -79,12 +81,12 @@ class CredentialServiceTest {
         c.setUsableByPipelines(1);
         c.setSource("HARBOR");
         when(mapper.selectById("cred-1")).thenReturn(c);
-        var project = new PlatformRegistryProject();
+        PlatformRegistryProject project = new PlatformRegistryProject();
         project.setCredentialId("cred-1");
         project.setProjectName("platform");
         when(projectMapper.selectAll()).thenReturn(List.of(project));
 
-        var ref = svc.resolveForPipeline("cred-1", "HARBOR", null);
+        PipelineConnectionRef ref = svc.resolveForPipeline("cred-1", "HARBOR", null);
 
         assertThat(ref.project()).isEqualTo("platform");
         assertThat(ref.host()).isEqualTo("harbor.ackcp.cloud");   // 镜像地址要的是 host，不是 URL
@@ -168,7 +170,7 @@ class CredentialServiceTest {
 
         svc.create(req);
 
-        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
+        ArgumentCaptor<PlatformCredential> captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).insert(captor.capture());
         PlatformCredential written = captor.getValue();
         assertThat(written.getSecretEncrypted()).startsWith("v1:").doesNotContain("glpat-xxxxxxxxxxxx");
@@ -251,7 +253,7 @@ class CredentialServiceTest {
         req.setId("c1");
         svc.test(req);
 
-        var url = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> url = ArgumentCaptor.forClass(String.class);
         verify(probeClient).probeRegistry(url.capture(), any(), any(), any(), any());
         assertThat(url.getValue()).isEqualTo("https://harbor.example.com/v2/");
     }
@@ -327,7 +329,7 @@ class CredentialServiceTest {
         assertThat(v.getHasSecret()).isFalse();
         assertThat(v.getFingerprint()).isNull();
 
-        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
+        ArgumentCaptor<PlatformCredential> captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).insert(captor.capture());
         // 不写密文，而不是写一份 username/secret 都是 null 的密文 ——
         // hasSecret 由「secret_encrypted 是否为空」直接得出，不用解密就能判断
@@ -365,7 +367,7 @@ class CredentialServiceTest {
         CredentialView v = svc.update(req);
 
         assertThat(v.getHasSecret()).isFalse();
-        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
+        ArgumentCaptor<PlatformCredential> captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretEncrypted()).isNull();
     }
@@ -409,7 +411,7 @@ class CredentialServiceTest {
 
         svc.update(req);
 
-        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
+        ArgumentCaptor<PlatformCredential> captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretEncrypted()).isEqualTo(oldCipher);
         assertThat(captor.getValue().getDescription()).isEqualTo("改了描述");
@@ -433,7 +435,7 @@ class CredentialServiceTest {
 
         svc.update(req);
 
-        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
+        ArgumentCaptor<PlatformCredential> captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretFingerprint()).isNotEqualTo(oldFingerprint);
         assertThat(cipher.decrypt(captor.getValue().getSecretEncrypted())).contains("new-secret");
@@ -497,7 +499,7 @@ class CredentialServiceTest {
         CredentialTestRequest req = new CredentialTestRequest();
         req.setId("c1");
 
-        var result = svc.test(req);
+        CredentialTestResult result = svc.test(req);
 
         assertThat(result.getOk()).isFalse();
         assertThat(result.getMessage()).doesNotContain("密码");
@@ -605,22 +607,22 @@ class CredentialServiceTest {
 
     @Test
     void registryOptionsProbeEachVisibleManagedHostOncePerQueryIncludingHealthyHosts() {
-        var first = registryCredential("a", "tenant-1", "HARBOR", "a");
-        var second = registryCredential("b", "tenant-1", "HARBOR", "b");
+        PlatformCredential first = registryCredential("a", "tenant-1", "HARBOR", "a");
+        PlatformCredential second = registryCredential("b", "tenant-1", "HARBOR", "b");
         second.setEndpoint("https://HARBOR.example.com:443/");
-        var manual = registryCredential("c", "tenant-1", "MANUAL", "c");
-        var hidden = registryCredential("d", "other", "HARBOR", "d");
+        PlatformCredential manual = registryCredential("c", "tenant-1", "MANUAL", "c");
+        PlatformCredential hidden = registryCredential("d", "other", "HARBOR", "d");
         hidden.setEndpoint("private.example.com");
         when(mapper.selectAll()).thenReturn(List.of(first, second, manual, hidden));
         when(harborInstalls.endpointGate("harbor.example.com", true)).thenReturn(
                 new HarborInstallLocator.Gate("Harbor 未安装", "过时提示"),
                 new HarborInstallLocator.Gate(null, "Harbor 部分就绪"),
                 HarborInstallLocator.Gate.CLEAR);
-        var blocked = svc.pipelineUsableRegistryConnections("tenant-1");
+        List<CredentialService.ConnectionView> blocked = svc.pipelineUsableRegistryConnections("tenant-1");
         assertThat(blocked).extracting(CredentialService.ConnectionView::componentIssue)
                 .containsExactly("Harbor 未安装", "Harbor 未安装", null);
         assertThat(blocked).allMatch(c -> c.componentWarning() == null);
-        var degraded = svc.pipelineUsableRegistryConnections("tenant-1");
+        List<CredentialService.ConnectionView> degraded = svc.pipelineUsableRegistryConnections("tenant-1");
         assertThat(degraded).allMatch(c -> c.componentIssue() == null);
         assertThat(degraded).extracting(CredentialService.ConnectionView::componentWarning)
                 .containsExactly("Harbor 部分就绪", "Harbor 部分就绪", null);
@@ -638,7 +640,7 @@ class CredentialServiceTest {
                 registryCredential("b", "tenant-1", "HARBOR", "b"),
                 registryCredential("c", "tenant-1", "MANUAL", "c")));
         when(harborInstalls.endpointGate("harbor.example.com", true)).thenThrow(new IllegalStateException("offline"));
-        var options = svc.pipelineUsableRegistryConnections("tenant-1");
+        List<CredentialService.ConnectionView> options = svc.pipelineUsableRegistryConnections("tenant-1");
         assertThat(options).extracting(CredentialService.ConnectionView::componentIssue)
                 .containsExactly("无法确认平台 Harbor 状态，请重新探测", "无法确认平台 Harbor 状态，请重新探测", null);
         assertThat(options).allMatch(c -> c.componentWarning() == null);

@@ -32,7 +32,7 @@ public final class ServicePortPolicy {
     }
 
     public static Integer previous(ServiceDTO live, ServicePortDTO next) {
-        for (var p : ports(live)) {
+        for (ServicePortDTO p : ports(live)) {
             if (Objects.equals(p.getPort(), next.getPort()) && protocol(p).equals(protocol(next))) {
                 return p.getNodePort();
             }
@@ -45,7 +45,7 @@ public final class ServicePortPolicy {
         boolean nodePort = "NodePort".equals(s.getType());
         Set<Integer> reserved = new HashSet<>();
         Set<String> keys = new HashSet<>();
-        for (var p : ports(s)) {
+        for (ServicePortDTO p : ports(s)) {
             if (p == null) {
                 throw invalid("Service 端口不能为空");
             }

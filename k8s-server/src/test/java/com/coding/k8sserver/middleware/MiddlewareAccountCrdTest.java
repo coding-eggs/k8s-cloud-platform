@@ -16,31 +16,31 @@ class MiddlewareAccountCrdTest {
     @Test
     void kafkaAndUserApisAreServedByTheBundledStrimziChart() throws IOException {
         servedVersion("kafka", "crds/040-Crd-kafka.yaml", KafkaMiddlewareAdapter.KAFKA);
-        var user = servedVersion("kafka", "crds/044-Crd-kafkauser.yaml", KafkaUserAdapter.USER_CRD);
+        JsonNode user = servedVersion("kafka", "crds/044-Crd-kafkauser.yaml", KafkaUserAdapter.USER_CRD);
         assertThat(KafkaUserAdapter.userCr("alice", "orders").getApiVersion())
                 .isEqualTo("kafka.strimzi.io/" + user.path("name").asString());
     }
 
     @Test
     void databaseRoleSupportsExplicitDeletionAndDefaultsToRetention() throws IOException {
-        var role = servedVersion("postgresql", "templates/crds/crds.yaml", PostgresqlUserAdapter.ROLE_CRD);
-        var policy = role.at("/schema/openAPIV3Schema/properties/spec/properties/databaseRoleReclaimPolicy");
+        JsonNode role = servedVersion("postgresql", "templates/crds/crds.yaml", PostgresqlUserAdapter.ROLE_CRD);
+        JsonNode policy = role.at("/schema/openAPIV3Schema/properties/spec/properties/databaseRoleReclaimPolicy");
         assertThat(policy.path("default").asString()).isEqualTo("retain");
         assertThat(policy.path("enum").values()).extracting(value -> value.asString()).contains("delete");
     }
 
     private static JsonNode servedVersion(String code, String file, CustomResourceDefinitionContext context)
             throws IOException {
-        var entry = new MiddlewareOperatorCatalog().require(code);
-        var chart = Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart");
-        var name = context.getPlural() + "." + context.getGroup();
-        for (var doc : Files.readString(chart.resolve(file)).split("(?m)^---\\s*$")) {
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require(code);
+        Path chart = Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart");
+        String name = context.getPlural() + "." + context.getGroup();
+        for (String doc : Files.readString(chart.resolve(file)).split("(?m)^---\\s*$")) {
             if (!doc.contains("name: " + name)) {
                 continue;
             }
-            var crd = YAMLMapper.builder().build().readTree(doc);
+            JsonNode crd = YAMLMapper.builder().build().readTree(doc);
             assertThat(crd.at("/metadata/name").asString()).isEqualTo(name);
-            for (var version : crd.at("/spec/versions")) {
+            for (JsonNode version : crd.at("/spec/versions")) {
                 if (version.path("served").asBoolean() && context.getVersion().equals(version.path("name").asString())) {
                     return version;
                 }

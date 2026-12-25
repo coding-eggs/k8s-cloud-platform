@@ -16,7 +16,9 @@ import com.coding.data.models.system.PlatformApplication;
 import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.models.AppServiceRequest;
+import com.coding.platformapi.models.AppServiceView;
 import com.coding.platformapi.models.AppSettingsRequest;
+import com.coding.platformapi.models.AppSettingsView;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -123,25 +125,25 @@ class AppServiceConfigServiceTest {
 
     @Test
     void editingReplicasPreservesCopySlotsWithoutAllocatingAnEntryPort() {
-        var source = AppSnapshot.parseMap("""
+        Map<String, Object> source = AppSnapshot.parseMap("""
                 {"imageRepo":"harbor.local/web","imageTag":"v1","port":80,"expose":"nodeport","nodePort":30001,
                  "imagePullSecrets":["platform-registry-pull"],"volumes":[
                    {"name":"cfg","type":"configMap","configMap":{"name":"source-config"}},
                    {"name":"data","type":"persistentVolumeClaim","persistentVolumeClaim":{"claimName":"source-data"}}]}
                 """);
-        var preparer = new AppCopyBindings(null, null, null, null, null, null);
-        var copied = preparer.prepare(new AppSnapshot(Map.of("api", source), List.of()));
-        var draft = copied.services().get("api");
+        AppCopyBindings preparer = new AppCopyBindings(null, null, null, null, null, null);
+        AppCopyBindings.Prepared copied = preparer.prepare(new AppSnapshot(Map.of("api", source), List.of()));
+        Map<String, Object> draft = copied.services().get("api");
         when(bindings.pendingEntry(eq("app1"), eq("api"), any())).thenReturn(true);
         when(services.selectByKey("app1", "api")).thenReturn(row("api", draft, 3));
         when(services.updateWithVersion(any())).thenReturn(1);
         when(harbor.isPlatformHost("harbor.local")).thenReturn(true);
 
-        var edit = new LinkedHashMap<>(draft);
+        LinkedHashMap<String, Object> edit = new LinkedHashMap<>(draft);
         edit.put("replicas", 5);
-        var request = req("api", edit);
+        AppServiceRequest request = req("api", edit);
         request.setVersion(3);
-        var saved = service.update(request, "t1");
+        AppServiceView saved = service.update(request, "t1");
         assertThat(saved.desired()).containsEntry("replicas", 5).doesNotContainKey("nodePort");
         assertThat(saved.desired().get("imagePullSecrets")).isEqualTo(draft.get("imagePullSecrets"));
         assertThat(saved.desired().get("volumes")).isEqualTo(draft.get("volumes"));
@@ -156,11 +158,11 @@ class AppServiceConfigServiceTest {
 
     @Test
     void createAndUpdateCheckTenantTolerationsBeforeAllocatingPortsOrWriting() {
-        var desired = web("1");
+        Map<String, Object> desired = web("1");
         desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "node-role.kubernetes.io/control-plane")));
         assertThatThrownBy(() -> service.create(req("api", desired), "t1")).hasMessageContaining("控制面");
         when(services.selectByKey("app1", "api")).thenReturn(row("api", web("0"), 3));
-        var edit = req("api", desired);
+        AppServiceRequest edit = req("api", desired);
         edit.setVersion(3);
         assertThatThrownBy(() -> service.update(edit, "t1")).hasMessageContaining("控制面");
         verifyNoInteractions(nodePorts, ports);
@@ -174,14 +176,14 @@ class AppServiceConfigServiceTest {
     @Test
     void tenantsCanSaveOrdinaryWorkloadsAndGpuTolerations() {
         service.create(req("cpu", web("1")), "t1");
-        var desired = web("2");
+        Map<String, Object> desired = web("2");
         desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "nvidia.com/gpu")));
         assertThat(service.create(req("cuda", desired), "t1").desired()).containsKey("tolerations");
     }
 
     @Test
     void tenantCanSelectUntaintedControlPlaneThroughNormalScheduling() {
-        var desired = web("1");
+        Map<String, Object> desired = web("1");
         desired.put("affinity", Map.of("nodeAffinity", Map.of("required", Map.of("nodeSelectorTerms",
                 List.of(Map.of("matchExpressions", List.of(Map.of("operator", "Exists",
                         "key", "node-role.kubernetes.io/control-plane"))))))));
@@ -191,7 +193,8 @@ class AppServiceConfigServiceTest {
 
     @Test
     void createRefusesAnExactWorkloadCollisionWithAnotherApp() {
-        var claim = new PlatformAppServiceMapper.WorkloadClaim("shop-prod", "api", null, null);
+        PlatformAppServiceMapper.WorkloadClaim claim =
+                new PlatformAppServiceMapper.WorkloadClaim("shop-prod", "api", null, null);
         when(services.listWorkloadClaims(eq("c1"), eq("demo"), eq("app1"), eq("shop"), any()))
                 .thenReturn(List.of(claim));
         assertThatThrownBy(() -> service.create(req("prod-api", web("1")), "t1"))
@@ -241,7 +244,7 @@ class AppServiceConfigServiceTest {
             return out;
         });
 
-        var view = service.create(req("api", d), "t1");
+        AppServiceView view = service.create(req("api", d), "t1");
 
         ArgumentCaptor<PlatformAppService> cap = ArgumentCaptor.forClass(PlatformAppService.class);
         verify(services).insert(cap.capture());
@@ -251,7 +254,7 @@ class AppServiceConfigServiceTest {
 
     @Test
     void createStoresDesiredAndDerivesKindFromPort() {
-        var view = service.create(req("api", web("1.0")), "t1");
+        AppServiceView view = service.create(req("api", web("1.0")), "t1");
         assertThat(view.kind()).isEqualTo("SERVICE");
         ArgumentCaptor<PlatformAppService> cap = ArgumentCaptor.forClass(PlatformAppService.class);
         verify(services).insert(cap.capture());
@@ -392,7 +395,7 @@ class AppServiceConfigServiceTest {
         r.setSettings(Map.of("mesh", Map.of("mode", "l4")));
         assertThatThrownBy(() -> service.updateSettings(r, "t1")).hasMessageContaining("冲突");
         r.setVersion(4);
-        var view = service.updateSettings(r, "t1");
+        AppSettingsView view = service.updateSettings(r, "t1");
         assertThat(view.version()).isEqualTo(5);
         verify(gate).assertSettings(ArgumentMatchers.eq(app),
                 ArgumentMatchers.eq(Map.of("tracing", true)),
@@ -568,7 +571,7 @@ class AppServiceConfigServiceTest {
         AppServiceRequest r = req("api", d);
         r.setVersion(3);
 
-        var view = service.update(r, "t1");
+        AppServiceView view = service.update(r, "t1");
 
         assertThat(updatedDesired().get("imagePullSecrets")).isEqualTo(List.of("mine", "platform-registry-pull"));
         assertThat(view.desired().get("imagePullSecrets")).isEqualTo(List.of("mine", "platform-registry-pull"));
@@ -584,7 +587,7 @@ class AppServiceConfigServiceTest {
         AppServiceRequest r = req("api", d);
         r.setVersion(3);
 
-        var view = service.update(r, "t1");
+        AppServiceView view = service.update(r, "t1");
 
         assertThat(updatedDesired().get("configFiles")).isEqualTo(files);
         assertThat(view.desired().get("configFiles")).isEqualTo(files);
@@ -595,7 +598,7 @@ class AppServiceConfigServiceTest {
     @Test
     void savingHttpsReservesThePortWithoutPublishingTheCertificate() {
         when(ports.currentPool("c1")).thenReturn(POOL);
-        var d = web("1");
+        Map<String, Object> d = web("1");
         d.put("expose", "gateway-https");
         service.create(req("api", d), "t1");
         verify(ports).lock("c1", "demo", "app1", "api", "HTTPS", POOL);

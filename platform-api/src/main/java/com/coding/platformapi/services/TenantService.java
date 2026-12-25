@@ -8,6 +8,7 @@ import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenant;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.TenantCreateRequest;
@@ -143,8 +144,8 @@ public class TenantService {
             if (tenantMapper.lockExisting(req.getId()) == null) {
                 throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
             }
-            var current = require(req.getId());
-            var spaces = allocationMapper.listByTenant(current.getId());
+            PlatformTenant current = require(req.getId());
+            List<PlatformTenantNamespace> spaces = allocationMapper.listByTenant(current.getId());
             if (!spaces.isEmpty()) {
                 String names = spaces.stream().map(r -> r.getClusterId() + "/" + r.getNamespace())
                         .collect(Collectors.joining("、"));

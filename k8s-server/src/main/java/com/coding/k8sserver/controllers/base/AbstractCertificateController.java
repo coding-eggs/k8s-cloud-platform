@@ -34,7 +34,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "查询证书的使用情况")
     @PostMapping("/usages")
     public ResponseData<List<Usage>> usages(@RequestBody UsageQuery query) {
-        var s = scope(query, false);
+        CertificateAccess.Scope s = scope(query, false);
         return new ResponseData<>(references.usages(s, access.reader(s), query.name()));
     }
 

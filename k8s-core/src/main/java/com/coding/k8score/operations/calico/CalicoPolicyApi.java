@@ -2,9 +2,11 @@ package com.coding.k8score.operations.calico;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import io.fabric8.kubernetes.api.model.APIResourceList;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import java.util.List;
 
 /** 优先使用 Calico 公共 API。仅在 v3 未提供时选择旧版 KDD CRD，读写始终使用同一版本。 */
 public enum CalicoPolicyApi {
@@ -27,13 +29,13 @@ public enum CalicoPolicyApi {
     }
 
     public static CalicoPolicyApi resolve(KubernetesClient client) {
-        for (var api : values()) {
+        for (CalicoPolicyApi api : values()) {
             try {
-                var discovery = client.getApiResources(api.apiVersion);
+                APIResourceList discovery = client.getApiResources(api.apiVersion);
                 if (discovery == null || discovery.getResources() == null) {
                     continue;
                 }
-                var resources = discovery.getResources().stream().filter(r -> !Boolean.TRUE.equals(r.getNamespaced()))
+                List<String> resources = discovery.getResources().stream().filter(r -> !Boolean.TRUE.equals(r.getNamespaced()))
                         .map(r -> r.getName()).toList();
                 if (resources.contains(api.policies.getPlural()) && resources.contains(api.endpoints.getPlural())) {
                     return api;

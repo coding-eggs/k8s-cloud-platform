@@ -158,12 +158,13 @@ public final class ExternalGatewayObjects {
 
     /** 兼容尚未配置证书的旧网关。仅缺少其中一项时拒绝使用不完整配置。 */
     public static AppGatewayHttps.Settings applicationHttps(GenericKubernetesResource gateway) {
-        var configured = configuredHttps(gateway);
+        AppGatewayHttps.Settings configured = configuredHttps(gateway);
         return configured != null ? configured : AppGatewayHttps.DEFAULTS;
     }
 
     public static AppGatewayHttps.Settings configuredHttps(GenericKubernetesResource gateway) {
-        var annotations = gateway == null || gateway.getMetadata() == null ? null : gateway.getMetadata().getAnnotations();
+        Map<String, String> annotations =
+                gateway == null || gateway.getMetadata() == null ? null : gateway.getMetadata().getAnnotations();
         if (annotations == null || !annotations.containsKey(INGRESS_HOST) && !annotations.containsKey(INGRESS_SECRET)) {
             return null;
         }

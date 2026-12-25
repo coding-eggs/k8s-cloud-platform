@@ -110,7 +110,7 @@ class AuditServiceTest {
     }
 
     private PlatformAuditLogQuery capturedQuery() {
-        var captor = ArgumentCaptor.forClass(PlatformAuditLogQuery.class);
+        ArgumentCaptor<PlatformAuditLogQuery> captor = ArgumentCaptor.forClass(PlatformAuditLogQuery.class);
         verify(mapper).query(captor.capture());
         return captor.getValue();
     }

@@ -35,7 +35,7 @@ class PipelineCanvasMaskRetryTest {
     @Test
     void onlyTheFailedNodeIsTheBreakpointWhenItsUpstreamSucceeded() {
         // a→b→c，b 失败：c 的上游没成功 → c **不是**断点
-        var plan = PipelineCanvasMask.plan(CHAIN,
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(CHAIN,
                 Map.of("a", "SUCCEEDED", "b", "FAILED"), Set.of());
 
         assertThat(plan.retryable()).containsExactly("b");
@@ -48,7 +48,7 @@ class PipelineCanvasMaskRetryTest {
     void bothBranchesBreakpointsAreRetriedTogether() {
         // A2 失败把正在跑的 B1 取消：B1 也是断点，必须一起补 —— 否则 B 永远补不了。
         // 收尾节点置为已成功，把这个用例聚焦在「并行断点合并」上（收尾可重试另有专门的用例）。
-        var plan = PipelineCanvasMask.plan(FORK,
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(FORK,
                 Map.of("git", "SUCCEEDED", "a1", "SUCCEEDED", "a2", "FAILED", "b1", "CANCELLED",
                         "fin", "SUCCEEDED"),
                 Set.of());
@@ -60,14 +60,14 @@ class PipelineCanvasMaskRetryTest {
     @Test
     void aNodeWithoutAnyStatusCountsAsNotSucceeded() {
         // 没轮到它 → 没有状态 → 如果上游成功，它就是断点
-        var plan = PipelineCanvasMask.plan(CHAIN, Map.of("a", "SUCCEEDED"), Set.of());
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(CHAIN, Map.of("a", "SUCCEEDED"), Set.of());
         assertThat(plan.retryable()).containsExactly("b");
         assertThat(plan.runNodeIds()).containsExactly("b", "c");
     }
 
     @Test
     void maskedNodesAreNeverRetryableAndStayOutOfTheScope() {
-        var plan = PipelineCanvasMask.plan(FORK,
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(FORK,
                 Map.of("git", "SUCCEEDED", "a1", "SUCCEEDED", "a2", "FAILED", "b1", "CANCELLED",
                         "fin", "SUCCEEDED"),
                 Set.of("b1", "b2"));
@@ -79,7 +79,7 @@ class PipelineCanvasMaskRetryTest {
 
     @Test
     void anUnfinishedFinallyNodeIsRetryableOnItsOwnButNotInTheScope() {
-        var plan = PipelineCanvasMask.plan(FORK,
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(FORK,
                 Map.of("git", "SUCCEEDED", "a1", "SUCCEEDED", "a2", "FAILED", "b1", "CANCELLED"),
                 Set.of());
 
@@ -89,7 +89,7 @@ class PipelineCanvasMaskRetryTest {
 
     @Test
     void aSucceededFinallyNodeIsNotRetryable() {
-        var plan = PipelineCanvasMask.plan(FORK,
+        PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(FORK,
                 Map.of("git", "SUCCEEDED", "a1", "SUCCEEDED", "a2", "FAILED", "b1", "CANCELLED",
                         "fin", "SUCCEEDED"),
                 Set.of());

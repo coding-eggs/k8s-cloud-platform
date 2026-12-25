@@ -5,6 +5,7 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.*;
 import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -27,9 +28,11 @@ public class ResourceLookupController implements AccessBoundaryAware {
     @PostMapping("/names")
     public ResponseData<Results> names(@RequestBody Query q) {
         String term = q.term();
-        var scope = access.resolveNamespacedAccess(q.tenantId(), q.clusterId(), q.namespace());
-        var client = scope.adminMode() ? clients.getAdminClient(q.clusterId()) : clients.getTenantClient(q.clusterId(), scope.tenantId());
-        var limit = new ListOptionsBuilder().withLimit(250L).build();
+        ResourceAccessResolver.AccessContext scope =
+                access.resolveNamespacedAccess(q.tenantId(), q.clusterId(), q.namespace());
+        KubernetesClient client =
+                scope.adminMode() ? clients.getAdminClient(q.clusterId()) : clients.getTenantClient(q.clusterId(), scope.tenantId());
+        ListOptions limit = new ListOptionsBuilder().withLimit(250L).build();
         List<KubernetesResourceList<? extends HasMetadata>> pages = switch (q.kind()) {
             case "Pod" -> List.of(client.pods().inNamespace(q.namespace()).list(limit));
             case "Workload" -> List.of(client.apps().deployments().inNamespace(q.namespace()).list(limit),
@@ -39,9 +42,9 @@ public class ResourceLookupController implements AccessBoundaryAware {
         };
         boolean truncated = false;
         List<Hit> hits = new ArrayList<>();
-        for (var page : pages) {
+        for (KubernetesResourceList<? extends HasMetadata> page : pages) {
             truncated |= page.getMetadata().getContinue() != null && !page.getMetadata().getContinue().isEmpty();
-            for (var item : page.getItems()) {
+            for (HasMetadata item : page.getItems()) {
                 String name = item.getMetadata().getName();
                 if (name.toLowerCase(Locale.ROOT).contains(term)) {
                     hits.add(new Hit(name,item.getKind(),q.namespace(),null));

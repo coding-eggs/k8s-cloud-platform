@@ -6,6 +6,8 @@ import com.coding.data.mapper.alert.NotificationChannelMapper;
 import com.coding.data.mapper.alert.RuleNotifyMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
 import com.coding.platformapi.k8s.K8sClient;
+import java.io.InputStream;
+import java.sql.Statement;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
@@ -36,15 +38,15 @@ class PrometheusRuleDeletionTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        var db = new JdbcDataSource();
+        JdbcDataSource db = new JdbcDataSource();
         db.setURL("jdbc:h2:mem:ruleDelete;MODE=MySQL");
-        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
+        Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
         String path = "mapper/alert/RuleNotifyMapper.xml";
-        try (var xml = Resources.getResourceAsStream(path)) {
+        try (InputStream xml = Resources.getResourceAsStream(path)) {
             new XMLMapperBuilder(xml, config, path, config.getSqlFragments()).parse();
         }
         session = new SqlSessionFactoryBuilder().build(config).openSession();
-        try (var sql = session.getConnection().createStatement()) {
+        try (Statement sql = session.getConnection().createStatement()) {
             sql.execute("""
                     create table platform_rule_notify (
                       id varchar primary key, cluster_id varchar, namespace varchar, rule_name varchar,
@@ -78,7 +80,7 @@ class PrometheusRuleDeletionTest {
         assertThat(bindings.countByChannel("ops")).isZero();
         assertThat(bindings.countByChannel("shared")).isEqualTo(3);
 
-        var replacement = new PrometheusRuleDTO();
+        PrometheusRuleDTO replacement = new PrometheusRuleDTO();
         replacement.setClusterId("east");
         replacement.setNamespace("alpha");
         replacement.setName("cpu");

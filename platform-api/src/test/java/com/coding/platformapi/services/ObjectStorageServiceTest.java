@@ -19,11 +19,13 @@ import com.coding.platformapi.k8s.K8sObjectStorageClient;
 import com.coding.platformapi.models.ObjectStorageBucketAnonymous;
 import com.coding.platformapi.models.ObjectStorageBucketQuota;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
+import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
 import com.coding.platformapi.models.ObjectStorageObjectQuery;
 import com.coding.platformapi.models.ObjectStorageObjectRef;
 import com.coding.platformapi.models.ObjectStorageObjectUpload;
 import com.coding.platformapi.models.ObjectStorageQuery;
+import com.coding.platformapi.models.ObjectStorageQuotaView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -163,7 +165,7 @@ class ObjectStorageServiceTest {
         PlatformObjectBucket mine = row("obk1", "t_acme", "t-aaaa-logs");
         when(buckets.selectByTenant("c1", "t_acme")).thenReturn(List.of(mine));
 
-        var views = service.listBuckets("c1", "t_acme");
+        List<ObjectStorageBucketView> views = service.listBuckets("c1", "t_acme");
         assertThat(views).hasSize(1);
         assertThat(views.get(0).getBucket()).isEqualTo("t-aaaa-logs");
         verify(buckets, never()).selectByCluster(anyString());
@@ -192,7 +194,7 @@ class ObjectStorageServiceTest {
 
     @Test
     void missingSeaweedBlocksPublishingButStillAllowsRevocation() {
-        var row = row("obk1", "t_acme", "t-aaaa-logs");
+        PlatformObjectBucket row = row("obk1", "t_acme", "t-aaaa-logs");
         when(buckets.selectById("obk1")).thenReturn(row);
         when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未安装");
         assertThatThrownBy(() -> service.setAnonymousRead(
@@ -357,7 +359,7 @@ class ObjectStorageServiceTest {
                     new ObjectStorageObjectRef("client-cluster", "t_other", "obk1", key)))
                     .hasMessageContaining("无权");
 
-            var records = ArgumentCaptor.forClass(PlatformAuditLog.class);
+            ArgumentCaptor<PlatformAuditLog> records = ArgumentCaptor.forClass(PlatformAuditLog.class);
             verify(recorder, Mockito.times(3)).record(records.capture());
             assertThat(records.getAllValues()).satisfiesExactly(
                     entry -> assertObjectAudit(entry, "object:upload", key),
@@ -424,7 +426,7 @@ class ObjectStorageServiceTest {
     @Test
     void quotaViewFallsBackToTheDefaultAndCountsUsage() {
         when(buckets.countActiveByTenant("c1", "t_acme")).thenReturn(3);
-        var view = service.quota("c1", "t_acme");
+        ObjectStorageQuotaView view = service.quota("c1", "t_acme");
         assertThat(view.getUsed()).isEqualTo(3);
         assertThat(view.getMaxBuckets()).isEqualTo(properties.getDefaultMaxBuckets());
     }

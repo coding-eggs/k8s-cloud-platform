@@ -6,10 +6,14 @@ import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.sql.Statement;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,20 +21,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AppDependencyInitClaimTest {
     @Test
     void peerStartupAndLateWorkerDoNotOverwriteAnotherAttempt() throws Exception {
-        var db = new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
-        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
+        UnpooledDataSource db =
+                new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
+        Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
         String mapper = "mapper/system/PlatformAppDependencyMapper.xml";
-        try (var xml = Resources.getResourceAsStream(mapper)) {
+        try (InputStream xml = Resources.getResourceAsStream(mapper)) {
             new XMLMapperBuilder(xml, config, mapper, config.getSqlFragments()).parse();
         }
-        var factory = new SqlSessionFactoryBuilder().build(config);
-        try (var first = factory.openSession(true); var peer = factory.openSession(true);
-             var sql = first.getConnection().createStatement()) {
+        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(config);
+        try (SqlSession first = factory.openSession(true); SqlSession peer = factory.openSession(true);
+             Statement sql = first.getConnection().createStatement()) {
             sql.execute("CREATE TABLE platform_app_dependency (id BIGINT PRIMARY KEY, init_status VARCHAR(16), "
                     + "init_attempt_id CHAR(36), init_hash VARCHAR(64), init_log TEXT, updated_at TIMESTAMP)");
             sql.execute("INSERT INTO platform_app_dependency (id) VALUES (1)");
-            var a = first.getMapper(PlatformAppDependencyMapper.class);
-            var b = peer.getMapper(PlatformAppDependencyMapper.class);
+            PlatformAppDependencyMapper a = first.getMapper(PlatformAppDependencyMapper.class);
+            PlatformAppDependencyMapper b = peer.getMapper(PlatformAppDependencyMapper.class);
             assertThat(a.startInit(1L, "initial-queue")).isOne();
             assertThat(a.claimQueuedInit(1L, "initial-queue", "initial-run")).isOne();
             assertThat(b.failStaleInit("restart")).isZero();

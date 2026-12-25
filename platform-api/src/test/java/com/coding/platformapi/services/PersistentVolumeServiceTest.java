@@ -48,7 +48,7 @@ class PersistentVolumeServiceTest {
     }
 
     private PersistentVolumeClaimDTO claim(String suffix) {
-        var claim = new PersistentVolumeClaimDTO();
+        PersistentVolumeClaimDTO claim = new PersistentVolumeClaimDTO();
         claim.setName("pvc-" + suffix);
         claim.setNamespace("ns-" + suffix);
         claim.setUid("uid-" + claim.getName());
@@ -61,8 +61,8 @@ class PersistentVolumeServiceTest {
     void rejectsPreviousAllocationAndReboundClaims() {
         when(auth.hatTenantId()).thenReturn("t1");
         allocationsOf("t1", "c1", "ns-a");
-        var old = pv("pv-a", "ns-a", "pvc-a");
-        var current = claim("a");
+        PersistentVolumeDTO old = pv("pv-a", "ns-a", "pvc-a");
+        PersistentVolumeClaimDTO current = claim("a");
         when(k8s.list(any(PersistentVolumeDTO.class))).thenReturn(List.of(old));
         when(k8s.get(any(PersistentVolumeDTO.class))).thenReturn(old);
         when(k8s.list(any(PersistentVolumeClaimDTO.class))).thenReturn(List.of(current));

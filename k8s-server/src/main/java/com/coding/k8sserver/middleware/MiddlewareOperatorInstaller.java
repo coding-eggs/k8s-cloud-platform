@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -75,7 +76,7 @@ public class MiddlewareOperatorInstaller {
     }
 
     void installHelm(String clusterId, String code, String imageRegistryHost, String imageRegistryProject) {
-        var entry = catalog.require(code);
+        MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
         assertCrdsNotForeign(clusterId, entry);
         Path chartDir = charts.chartDir("middleware", entry.code(), entry.chartVersion());
         Path values;
@@ -141,11 +142,11 @@ public class MiddlewareOperatorInstaller {
     }
 
     public MiddlewareOperatorStatusDTO status(String clusterId, String code) {
-        var entry = catalog.require(code);
+        MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
         KubernetesClient client = clients.getAdminClient(clusterId);
 
         boolean crds = entry.requiredCrds().stream().allMatch(n -> {
-            var crd = crdOrNull(client, n);
+            CustomResourceDefinition crd = crdOrNull(client, n);
             return crd != null && (crd.getMetadata() == null || crd.getMetadata().getDeletionTimestamp() == null);
         });
 
@@ -158,7 +159,7 @@ public class MiddlewareOperatorInstaller {
         List<String> partial = new ArrayList<>();
         if (available) {
             for (Workload w : workloads) {
-                var status = workloadStatus(client, w.kind(), w.name());
+                WorkloadStatus status = workloadStatus(client, w.kind(), w.name());
                 if (!status.available()) {
                     available = false;
                     break;
@@ -211,13 +212,13 @@ public class MiddlewareOperatorInstaller {
         String release = MiddlewareOperatorCatalog.releaseName(entry.code());
         KubernetesClient client = clients.getAdminClient(clusterId);
         for (String name : entry.requiredCrds()) {
-            var crd = crdOrNull(client, name);
+            CustomResourceDefinition crd = crdOrNull(client, name);
             if (crd == null || crd.getMetadata() == null) {
                 continue;
             }
-            var labels = crd.getMetadata().getLabels() == null ? Map.<String, String>of()
+            Map<String, String> labels = crd.getMetadata().getLabels() == null ? Map.<String, String>of()
                     : crd.getMetadata().getLabels();
-            var anns = crd.getMetadata().getAnnotations() == null ? Map.<String, String>of()
+            Map<String, String> anns = crd.getMetadata().getAnnotations() == null ? Map.<String, String>of()
                     : crd.getMetadata().getAnnotations();
             String owner = anns.get("meta.helm.sh/release-name");
             if (owner != null && !owner.equals(release)) {
@@ -243,11 +244,11 @@ public class MiddlewareOperatorInstaller {
         for (Workload w : workloads) {
             Map<String, String> labels = null;
             if ("StatefulSet".equals(w.kind())) {
-                var sts = client.apps().statefulSets()
+                StatefulSet sts = client.apps().statefulSets()
                         .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(w.name()).get();
                 labels = sts == null || sts.getMetadata() == null ? null : sts.getMetadata().getLabels();
             } else {
-                var d = client.apps().deployments()
+                Deployment d = client.apps().deployments()
                         .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(w.name()).get();
                 labels = d == null || d.getMetadata() == null ? null : d.getMetadata().getLabels();
             }
@@ -265,7 +266,7 @@ public class MiddlewareOperatorInstaller {
         if (helmChartLabel == null) {
             return null;
         }
-        var m = Pattern.compile("(\\d+\\.\\d+\\.\\d+)$").matcher(helmChartLabel.trim());
+        Matcher m = Pattern.compile("(\\d+\\.\\d+\\.\\d+)$").matcher(helmChartLabel.trim());
         return m.find() ? m.group(1) : null;
     }
 

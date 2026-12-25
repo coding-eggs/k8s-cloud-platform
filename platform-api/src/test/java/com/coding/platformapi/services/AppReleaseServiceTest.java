@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppObjectStatusDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
@@ -33,6 +34,7 @@ import com.coding.platformapi.app.AppPromotionPlan;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
+import com.coding.platformapi.models.AppOverviewView;
 import com.coding.platformapi.models.AppReleasePreviewView;
 import com.coding.platformapi.models.AppReleaseRequest;
 import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
@@ -48,6 +50,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -212,9 +215,9 @@ class AppReleaseServiceTest {
 
     @Test
     void archivedDigestIsPinnedToTheServiceAndBoundToTheTenant() {
-        var runs = mock(PipelineRunService.class);
+        PipelineRunService runs = mock(PipelineRunService.class);
         ReflectionTestUtils.setField(service, "runs", runs);
-        var run = new PlatformPipelineRun();
+        PlatformPipelineRun run = new PlatformPipelineRun();
         run.setRunName("build-1");
         run.setPipelineId("pipeline");
         run.setStatus("SUCCEEDED");
@@ -224,8 +227,8 @@ class AppReleaseServiceTest {
         String digest = "sha256:" + "a".repeat(64);
         run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image","harbor.local/demo/x:main","digest",digest))));
         when(runs.get("build-1")).thenReturn(run);
-        var artifact = new AppReleaseRequest.BuildArtifact("build-1","push","api");
-        var target = row("api",svc("1"),false);
+        BuildArtifact artifact = new AppReleaseRequest.BuildArtifact("build-1","push","api");
+        PlatformAppService target = row("api",svc("1"),false);
         when(services.selectByApp("app1")).thenReturn(List.of(target));
         when(services.selectByKey("app1","api")).thenReturn(target);
         when(services.updateWithVersion(any())).thenReturn(1);
@@ -241,20 +244,20 @@ class AppReleaseServiceTest {
         run.setSourceJson(JSON.writeValueAsString(List.of(
                 Map.of("nodeId","other","sha","2".repeat(40),"message","无关仓库"),
                 Map.of("nodeId","repo","sha",sha,"message",message))));
-        var preview = service.preview("app1", List.of("api"), Map.of(), "t1", artifact);
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), Map.of(), "t1", artifact);
         assertThat(preview.problems()).isEmpty();
         assertThat(preview.commitMessages()).singleElement().satisfies(commit -> {
             assertThat(commit.sha()).isEqualTo(sha);
             assertThat(commit.message()).isEqualTo(message);
         });
         assertThat(preview.changes()).singleElement().satisfies(change -> assertThat(change.toImage()).isEqualTo(archivedImage));
-        var render = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        ArgumentCaptor<AppRenderRequestDTO> render = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
         verify(client).render(render.capture());
         assertThat(render.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", archivedImage);
         service.create("app1",List.of("api"),Map.of(),"  请验证批量发布  ","bob","t1",artifact);
-        var release = createdRelease();
+        PlatformAppRelease release = createdRelease();
         assertThat(release.getNote()).isEqualTo("[1111111] " + message + "\n\n补充说明\n请验证批量发布");
-        var snapshot = AppSnapshot.parse(release.getSnapshotJson()).services().get("api");
+        Map<String, Object> snapshot = AppSnapshot.parse(release.getSnapshotJson()).services().get("api");
         assertThat(snapshot).containsEntry("imageTag", "main@" + digest);
         assertThat(AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
         assertThat(snapshot.get("buildSource")).asInstanceOf(InstanceOfAssertFactories.MAP)
@@ -263,7 +266,7 @@ class AppReleaseServiceTest {
 
     @Test
     void recommendedDigestUsesVerifiedArchiveEvenWithoutAnExplicitBuildArtifact() {
-        var run = new PlatformPipelineRun();
+        PlatformPipelineRun run = new PlatformPipelineRun();
         run.setRunName("build-2");
         run.setCanvasJson("""
                 {"nodes":[{"id":"repo"},{"id":"push"}],"edges":[{"from":"repo","to":"push"}]}
@@ -271,12 +274,12 @@ class AppReleaseServiceTest {
         run.setSourceJson(JSON.writeValueAsString(List.of(
                 Map.of("nodeId","repo","sha","b".repeat(40),"subject","修复超时"))));
         String tag = "main@sha256:" + "a".repeat(64);
-        var target = row("api", svc("1"), false);
+        PlatformAppService target = row("api", svc("1"), false);
         when(services.selectByApp("app1")).thenReturn(List.of(target));
         when(services.updateWithVersion(any())).thenReturn(1);
-        var pinned = Map.of("api", "harbor.local/demo/x:" + tag);
+        Map<String, String> pinned = Map.of("api", "harbor.local/demo/x:" + tag);
         when(artifactLookup.find(app, pinned)).thenReturn(Map.of("api", new ReleaseArtifactLookup.Match(run, "push")));
-        var preview = service.preview("app1", List.of("api"), Map.of("api", tag), "t1");
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), Map.of("api", tag), "t1");
         assertThat(preview.commitMessages()).singleElement().satisfies(c -> assertThat(c.message()).isEqualTo("修复超时"));
         service.create("app1", List.of("api"), Map.of("api", tag), null, "bob", "t1");
         assertThat(createdRelease().getNote()).isEqualTo("[bbbbbbb] 修复超时");
@@ -296,9 +299,9 @@ class AppReleaseServiceTest {
 
     @Test
     void automaticDeploymentChecksTheLiveServiceAndOnlyChangesItsImage() {
-        var runs = mock(PipelineRunService.class);
+        PipelineRunService runs = mock(PipelineRunService.class);
         ReflectionTestUtils.setField(service, "runs", runs);
-        var run = new PlatformPipelineRun();
+        PlatformPipelineRun run = new PlatformPipelineRun();
         run.setRunName("build");
         run.setPipelineId("pipeline");
         run.setStatus("SUCCEEDED");
@@ -308,8 +311,8 @@ class AppReleaseServiceTest {
         when(runs.get("build")).thenReturn(run);
         String digest = "sha256:" + "a".repeat(64);
         String image = "harbor.local/demo/x:main";
-        var artifact = new BuildArtifact("build","push","api");
-        var target = row("api", svc("1"), false);
+        BuildArtifact artifact = new BuildArtifact("build","push","api");
+        PlatformAppService target = row("api", svc("1"), false);
         when(services.selectByApp("app1")).thenReturn(List.of(target, row("other", svc("draft"), false)));
         when(services.updateWithVersion(any())).thenReturn(1);
         when(executions.insert(any())).thenAnswer(call -> {
@@ -319,8 +322,8 @@ class AppReleaseServiceTest {
         live(1, Map.of("api", svc("1"), "other", svc("live")));
         assertThatThrownBy(() -> service.checkAutomaticTargets(app, Map.of("api", "wrong"))).hasMessageContaining("仓库");
         assertThat(service.checkAutomaticTargets(app, Map.of("api", "harbor.local/demo/x"))).isEqualTo(1);
-        var linked = new ArrayList<Long>();
-        var automatic = new AppReleaseService.AutomaticRelease(1, null, linked::add);
+        ArrayList<Long> linked = new ArrayList<Long>();
+        AppReleaseService.AutomaticRelease automatic = new AppReleaseService.AutomaticRelease(1, null, linked::add);
         Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", List.of(artifact), automatic));
         run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image",image,"digest",""))));
@@ -336,7 +339,7 @@ class AppReleaseServiceTest {
         submit.run();
         assertThat(linked).containsExactly(32L);
         assertThat(credentials.getExecution(32L)).isEqualTo("Bearer delegated");
-        var snapshot = AppSnapshot.parse(createdSnapshot()).services();
+        Map<String, Map<String, Object>> snapshot = AppSnapshot.parse(createdSnapshot()).services();
         assertThat(snapshot.get("other")).isEqualTo(svc("live"));
         assertThat(snapshot.get("api")).containsEntry("imageTag", "main@" + digest);
         assertThat(AppPending.changedFields(svc("1"), snapshot.get("api")))
@@ -347,9 +350,9 @@ class AppReleaseServiceTest {
                          List<PlatformAppService> rows, Map<String, PipelineImageArtifact> images) {}
 
     private Batch fiveServices() {
-        var runs = mock(PipelineRunService.class);
+        PipelineRunService runs = mock(PipelineRunService.class);
         ReflectionTestUtils.setField(service, "runs", runs);
-        var run = new PlatformPipelineRun();
+        PlatformPipelineRun run = new PlatformPipelineRun();
         run.setRunName("batch");
         run.setPipelineId("pipeline");
         run.setStatus("SUCCEEDED");
@@ -358,11 +361,11 @@ class AppReleaseServiceTest {
         run.setTenantId("t1");
         run.setSourceJson("[{\"sha\":\"commit\"}]");
         when(runs.get("batch")).thenReturn(run);
-        var repositories = new LinkedHashMap<String, String>();
-        var targets = new ArrayList<BuildArtifact>();
-        var rows = new ArrayList<PlatformAppService>();
-        var images = new LinkedHashMap<String, PipelineImageArtifact>();
-        var online = new LinkedHashMap<String, Map<String, Object>>();
+        LinkedHashMap<String, String> repositories = new LinkedHashMap<String, String>();
+        ArrayList<BuildArtifact> targets = new ArrayList<BuildArtifact>();
+        ArrayList<PlatformAppService> rows = new ArrayList<PlatformAppService>();
+        LinkedHashMap<String, PipelineImageArtifact> images = new LinkedHashMap<String, PipelineImageArtifact>();
+        LinkedHashMap<String, Map<String, Object>> online = new LinkedHashMap<String, Map<String, Object>>();
         for (int i = 1; i <= 5; i++) {
             int source = i == 2 ? 1 : i;  // 两个服务使用同一个构建产物
             String key = "svc-" + i;
@@ -370,7 +373,7 @@ class AppReleaseServiceTest {
             String repo = "harbor.local/demo/repo-" + source;
             targets.add(new BuildArtifact("batch", node, key));
             repositories.put(key, repo);
-            var current = svc("old");
+            Map<String, Object> current = svc("old");
             current.put("imageRepo", repo);
             online.put(key, current);
             rows.add(row(key, current, false));
@@ -390,10 +393,10 @@ class AppReleaseServiceTest {
 
     @Test
     void automaticDeploymentRechecksSchedulingEvenWhenOnlyTheImageChanges() {
-        var batch = fiveServices();
-        var online = new LinkedHashMap<String, Map<String, Object>>();
-        for (var row : batch.rows()) {
-            var desired = AppSnapshot.parseMap(row.getDesiredJson());
+        Batch batch = fiveServices();
+        LinkedHashMap<String, Map<String, Object>> online = new LinkedHashMap<String, Map<String, Object>>();
+        for (PlatformAppService row : batch.rows()) {
+            Map<String, Object> desired = AppSnapshot.parseMap(row.getDesiredJson());
             if ("svc-2".equals(row.getServiceKey())) {
                 desired.put("tolerations", List.of(Map.of("operator", "Exists", "key", "")));
                 row.setDesiredJson(JSON.writeValueAsString(desired));
@@ -410,7 +413,7 @@ class AppReleaseServiceTest {
 
     @Test
     void automaticDeploymentCombinesDistinctCommitsOnceAndPreservesOperatorNotes() {
-        var batch = fiveServices();
+        Batch batch = fiveServices();
         batch.run().setCanvasJson("""
                 {"nodes":[{"id":"a"},{"id":"b"},{"id":"push-1"},{"id":"push-3"},{"id":"push-4"},{"id":"push-5"}],
                  "edges":[{"from":"a","to":"push-1"},{"from":"a","to":"push-3"},
@@ -421,28 +424,28 @@ class AppReleaseServiceTest {
                 Map.of("nodeId","b","sha","b".repeat(40),"message","更新前端"))));
         K8sServerGateway.runAs("Bearer delegated", () -> service.createAutomatic("app1", "alice", "t1",
                 batch.targets(), new AppReleaseService.AutomaticRelease(3, "上线后检查探针", id -> {})));
-        var release = createdRelease();
+        PlatformAppRelease release = createdRelease();
         assertThat(release.getNote()).isEqualTo("[aaaaaaa] 更新后端\n\n[bbbbbbb] 更新前端\n\n流水线自动部署 batch\n\n补充说明\n上线后检查探针");
         Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
     void fiveServicesShareOneReleaseAndEachKeepsItsOwnDigestAndNode() {
-        var batch = fiveServices();
+        Batch batch = fiveServices();
         assertThat(service.checkAutomaticTargets(app, batch.repositories())).isEqualTo(3);
         verify(services).selectByApp("app1");
         verify(releases).selectByNo("app1", 3);
-        var linked = new ArrayList<Long>();
+        ArrayList<Long> linked = new ArrayList<Long>();
         K8sServerGateway.runAs("Bearer delegated", () -> service.createAutomatic("app1", "alice", "t1",
                 batch.targets(), new AppReleaseService.AutomaticRelease(3, null, linked::add)));
         assertThat(linked).containsExactly(73L);
         verify(executions).insert(any());
         verify(services, times(5)).updateWithVersion(any());
-        var snapshot = AppSnapshot.parse(createdSnapshot()).services();
+        Map<String, Map<String, Object>> snapshot = AppSnapshot.parse(createdSnapshot()).services();
         assertThat(snapshot).hasSize(5);
-        for (var target : batch.targets()) {
-            var image = batch.images().get(target.nodeName());
-            var deployed = snapshot.get(target.serviceKey());
+        for (BuildArtifact target : batch.targets()) {
+            PipelineImageArtifact image = batch.images().get(target.nodeName());
+            Map<String, Object> deployed = snapshot.get(target.serviceKey());
             assertThat(deployed.get("imageRepo") + ":" + deployed.get("imageTag"))
                     .isEqualTo(image.image() + "@" + image.digest());
             assertThat(deployed.get("buildSource")).isEqualTo(Map.of("runName", "batch", "nodeName", target.nodeName(),
@@ -452,12 +455,12 @@ class AppReleaseServiceTest {
 
     @Test
     void oneInvalidTargetBlocksAllFiveBeforeAnyWrites() {
-        var batch = fiveServices();
-        var linked = new ArrayList<Long>();
+        Batch batch = fiveServices();
+        ArrayList<Long> linked = new ArrayList<Long>();
         Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", batch.targets(),
                         new AppReleaseService.AutomaticRelease(3, null, linked::add)));
-        var last = batch.targets().getLast();
+        BuildArtifact last = batch.targets().getLast();
         batch.targets().set(4, new BuildArtifact("other", last.nodeName(), last.serviceKey()));
         assertThatThrownBy(submit::run).hasMessageContaining("同一次运行");
         batch.targets().set(4, new BuildArtifact("batch", last.nodeName(), "svc-1"));
@@ -542,20 +545,20 @@ class AppReleaseServiceTest {
 
     @Test
     void releaseWebKeepsUnselectedHostPathServiceOutOfTheWriteSet() {
-        var server = svc("v1");
+        Map<String, Object> server = svc("v1");
         server.put("volumes", List.of(Map.of("name", "movie-data", "type", "hostPath")));
         live(106, Map.of("web", svc("v1"), "server", server));
         releases.selectByNo("app1", 106).setManifest("online");
         when(services.selectByApp("app1")).thenReturn(List.of(row("web", svc("v2"), false), row("server", server, false)));
-        var preview = service.preview("app1", List.of("web"), Map.of(), "t1");
+        AppReleasePreviewView preview = service.preview("app1", List.of("web"), Map.of(), "t1");
         assertThat(preview.problems()).isEmpty();
-        var request = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        ArgumentCaptor<AppRenderRequestDTO> request = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
         verify(client).render(request.capture());
         assertThat(request.getValue().getRetainedNodes()).containsExactly("server");
         assertThat(request.getValue().getSpec().getNodes()).extracting(n -> n.getKey()).containsExactly("web");
         assertThat(request.getValue().isPreview()).isTrue();
         service.create("app1", List.of("web"), Map.of(), null, "bob", "t1");
-        var next = AppSnapshot.parse(createdSnapshot());
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
         assertThat(next.services()).containsKeys("web", "server");
         assertThat(next.publishing()).containsOnlyKeys("web");
         assertThat(pipeline.problems(app, new AppSnapshot(next.services(), List.of())))
@@ -569,7 +572,7 @@ class AppReleaseServiceTest {
         assertThat(v.requiredKeys()).isEmpty();
 
         service.create("app1", List.of("api"), Map.of(), null, "bob", "t1");
-        var snap = JSON.readTree(createdSnapshot());
+        JsonNode snap = JSON.readTree(createdSnapshot());
         assertThat(snap.get("dependencies").get(0).get("external").get("host").asText()).isEqualTo("new.corp");
         assertThat(snap.get("services").get("job").get("imageTag").asText()).isEqualTo("1");   // 未勾选：仍是线上版本
     }
@@ -602,10 +605,11 @@ class AppReleaseServiceTest {
 
     @Test
     void copiedDraftBlocksOnlyTheServicesThatStillNeedTargetBindings() {
-        var api = svc("1");
+        Map<String, Object> api = svc("1");
         api.put("imagePullSecrets", List.of("test-registry"));
-        var draft = copyBindings.prepare(new AppSnapshot(Map.of("api", api, "jobs", svc("1")), List.of()));
-        var origin = new PlatformAppCopy();
+        AppCopyBindings.Prepared draft =
+                copyBindings.prepare(new AppSnapshot(Map.of("api", api, "jobs", svc("1")), List.of()));
+        PlatformAppCopy origin = new PlatformAppCopy();
         origin.setPendingJson(draft.pendingJson());
         when(copies.selectByTarget("app1")).thenReturn(origin);
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", draft.services().get("api"), false),
@@ -659,7 +663,7 @@ class AppReleaseServiceTest {
         service.create("app1", List.of("api", "old"), Map.of(), "note", "bob", "t1");
 
         String snap = createdSnapshot();
-        var services = JSON.readTree(snap).get("services");
+        JsonNode services = JSON.readTree(snap).get("services");
         assertThat(services.has("old")).isFalse();
         assertThat(services.get("api").get("imageTag").asText()).isEqualTo("2");
         assertThat(services.get("keep").get("imageTag").asText()).isEqualTo("1");   // 未勾选：仍是线上版本
@@ -681,7 +685,7 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", edited, false)));
 
         AppRenderRequestDTO req = pipeline.build(app, release);
-        var node = req.getSpec().getNodes().get(0);
+        AppNodeDTO node = req.getSpec().getNodes().get(0);
         assertThat(node.getParams()).containsEntry("image", "harbor.local/demo/x:1");
         assertThat(node.getParams()).containsEntry("port", 8080);
         assertThat(req.getInjectByNode().get("api")).noneMatch(i -> "MODE".equals(i.getName())
@@ -857,7 +861,7 @@ class AppReleaseServiceTest {
         assertThat(v.changes().get(0).type()).isEqualTo("DELETED");
         assertThat(v.problems()).isEmpty();
 
-        var overview = service.overview("app1", "t1");
+        AppOverviewView overview = service.overview("app1", "t1");
         assertThat(overview.services()).anySatisfy(s -> {
             assertThat(s.key()).isEqualTo("ghost");
             assertThat(s.pending()).isEqualTo("DELETED");
@@ -872,8 +876,8 @@ class AppReleaseServiceTest {
     @Test
     void overviewCarriesDesiredAndVersionAndNotReleased() {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
-        var overview = service.overview("app1", "t1");
-        var s = overview.services().get(0);
+        AppOverviewView overview = service.overview("app1", "t1");
+        AppOverviewView.ServiceRow s = overview.services().get(0);
         assertThat(s.state()).isEqualTo("NOT_RELEASED");
         assertThat(s.version()).isEqualTo(1);
         assertThat(s.desired()).containsEntry("imageTag", "1");
@@ -904,7 +908,7 @@ class AppReleaseServiceTest {
         result.setObjects(List.of(st));
         when(client.status(any())).thenReturn(result);
 
-        var s = service.overview("app1", "t1").services().get(0);
+        AppOverviewView.ServiceRow s = service.overview("app1", "t1").services().get(0);
 
         assertThat(s.state()).isEqualTo("FAILED");
         assertThat(s.podIssues())
@@ -913,16 +917,16 @@ class AppReleaseServiceTest {
 
     @Test
     void overviewShowsOnlyReleasedHttpsAddressAndPath() {
-        var d = svc("1");
+        Map<String, Object> d = svc("1");
         d.put("expose", "gateway-https");
         d.put("gatewayPathPrefix", "/published");
-        var held = new PlatformIngressPort();
+        PlatformIngressPort held = new PlatformIngressPort();
         held.setServiceKey("api");
         held.setPort(20003);
         held.setProtocol(IngressPortService.HTTPS_RESERVED);
         when(ingressPorts.activeOfApp("app1")).thenReturn(List.of(held));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false)));
-        var reserved = service.overview("app1", "t1").services().get(0).ingress();
+        AppOverviewView.Ingress reserved = service.overview("app1", "t1").services().get(0).ingress();
         assertThat(reserved.protocol()).isEqualTo("HTTPS");
         assertThat(reserved.reason()).isEqualTo("PendingRelease");
         assertThat(reserved.hostname()).isNull();
@@ -930,11 +934,11 @@ class AppReleaseServiceTest {
         held.setProtocol("HTTPS");
         d.put("gatewayPathPrefix", "/draft");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false)));
-        var ingress = service.overview("app1", "t1").services().get(0).ingress();
+        AppOverviewView.Ingress ingress = service.overview("app1", "t1").services().get(0).ingress();
         assertThat(ingress.hostname()).isNull();
         assertThat(ingress.pathPrefix()).isEqualTo("/published");
-        var status = new IngressListenerSetStatusDTO();
-        var listener = new IngressListenerSetStatusDTO.Listener();
+        IngressListenerSetStatusDTO status = new IngressListenerSetStatusDTO();
+        IngressListenerSetStatusDTO.Listener listener = new IngressListenerSetStatusDTO.Listener();
         listener.setName("p20003-https");
         listener.setProtocol("HTTPS");
         listener.setPort(20003);
@@ -946,7 +950,7 @@ class AppReleaseServiceTest {
         assertThat(service.overview("app1", "t1").services().get(0).ingress().programmed()).isTrue();
         assertThat(service.overview("app1", "t1").services().get(0).ingress().hostname()).isEqualTo("custom.example.org");
         listener.setTlsSecret(null);
-        var drift = service.overview("app1", "t1").services().get(0).ingress();
+        AppOverviewView.Ingress drift = service.overview("app1", "t1").services().get(0).ingress();
         assertThat(drift.programmed()).isFalse();
         assertThat(drift.reason()).isEqualTo("ListenerMismatch");
         listener.setProgrammed(false);
@@ -975,9 +979,9 @@ class AppReleaseServiceTest {
         st.setListeners(List.of(l));
         when(client.ingressListenerSetStatus(any(), any(), eq("platform-ingress"))).thenReturn(st);
 
-        var rows = service.overview("app1", "t1").services();
+        List<AppOverviewView.ServiceRow> rows = service.overview("app1", "t1").services();
 
-        var api = rows.stream().filter(r -> r.key().equals("api")).findFirst().orElseThrow();
+        AppOverviewView.ServiceRow api = rows.stream().filter(r -> r.key().equals("api")).findFirst().orElseThrow();
         assertThat(api.ingress().port()).isEqualTo(20003);
         assertThat(api.ingress().protocol()).isEqualTo("TCP");
         assertThat(api.ingress().programmed()).isTrue();
@@ -1006,9 +1010,9 @@ class AppReleaseServiceTest {
         result.setObjects(List.of(svcStatus, dep));
         when(client.status(any())).thenReturn(result);
 
-        var rows = service.overview("app1", "t1").services();
+        List<AppOverviewView.ServiceRow> rows = service.overview("app1", "t1").services();
 
-        var api = rows.stream().filter(x -> x.key().equals("api")).findFirst().orElseThrow();
+        AppOverviewView.ServiceRow api = rows.stream().filter(x -> x.key().equals("api")).findFirst().orElseThrow();
         assertThat(api.nodePort()).isEqualTo(31234);
         assertThat(api.state()).isEqualTo("READY");
         assertThat(rows.stream().filter(x -> x.key().equals("worker")).findFirst().orElseThrow().nodePort()).isNull();
@@ -1026,7 +1030,7 @@ class AppReleaseServiceTest {
         when(ingressPorts.activeOfApp("app1")).thenReturn(List.of(held));
         when(client.ingressListenerSetStatus(any(), any(), any())).thenThrow(new RuntimeException("down"));
 
-        var api = service.overview("app1", "t1").services().get(0);
+        AppOverviewView.ServiceRow api = service.overview("app1", "t1").services().get(0);
 
         assertThat(api.ingress().port()).isEqualTo(20001);
         assertThat(api.ingress().programmed()).isNull();   // 前端显示「状态未知」
@@ -1244,7 +1248,7 @@ class AppReleaseServiceTest {
 
     @Test
     void tenantReleaseAndRollbackRejectSnapshotsWithWildcardTolerations() {
-        var restricted = svc("1");
+        Map<String, Object> restricted = svc("1");
         restricted.put("tolerations", List.of(Map.of("operator", "Exists")));
         live(3, Map.of("api", svc("2")));
         history(1, "DEPLOYED", Map.of("api", restricted), List.of());
@@ -1292,7 +1296,7 @@ class AppReleaseServiceTest {
 
     @Test
     void previewReportsPortConflictAndSubmittingPreservesTheBusinessCode() {
-        var desired = svc("2");
+        Map<String, Object> desired = svc("2");
         desired.put("expose", "nodeport");
         desired.put("nodePort", 32397);
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", desired, false)));
@@ -1309,7 +1313,7 @@ class AppReleaseServiceTest {
 
     @Test
     void rollbackKeepsConflictCodeAndSourceReleaseWithoutChangingTheLiveVersion() {
-        var historical = svc("1");
+        Map<String, Object> historical = svc("1");
         historical.put("expose", "nodeport");
         historical.put("nodePort", 32397);
         history(1, "DEPLOYED", Map.of("api", historical), List.of());
@@ -1721,19 +1725,19 @@ class AppReleaseServiceTest {
         String ref = "2@" + digest;
         String image = "harbor.local/demo/x:" + ref;
         live(1, Map.of("api", svc("1")));
-        var target = row("api", svc("1"), false);
+        PlatformAppService target = row("api", svc("1"), false);
         when(services.selectByApp("app1")).thenReturn(List.of(target));
         when(services.selectByKey("app1", "api")).thenReturn(target);
         when(services.updateWithVersion(any())).thenReturn(1);
         when(imageUpdates.newTags(any(), eq("t1"))).thenReturn(Map.of("api", ref));
 
-        var offered = service.overview("app1", "t1").services().getFirst();
+        AppOverviewView.ServiceRow offered = service.overview("app1", "t1").services().getFirst();
         assertThat(offered.newTag()).isEqualTo("2");
-        var images = Map.of("api", offered.newTagRef());
-        var preview = service.preview("app1", List.of("api"), images, "t1");
+        Map<String, String> images = Map.of("api", offered.newTagRef());
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), images, "t1");
         assertThat(preview.problems()).isEmpty();
         assertThat(preview.changes().getFirst().toImage()).isEqualTo(image);
-        var capture = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        ArgumentCaptor<AppRenderRequestDTO> capture = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
         verify(client).render(capture.capture());
         assertThat(capture.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", image);
         service.create("app1", List.of("api"), images, null, "bob", "t1");
@@ -1749,7 +1753,7 @@ class AppReleaseServiceTest {
         when(imageUpdates.newTags(any(), ArgumentMatchers.eq("t1")))
                 .thenReturn(Map.of("api", "2"));
 
-        var overview = service.overview("app1", "t1");
+        AppOverviewView overview = service.overview("app1", "t1");
 
         assertThat(overview.services()).filteredOn(s -> s.key().equals("api"))
                 .singleElement().satisfies(s -> assertThat(s.newTag()).isEqualTo("2"));
@@ -1769,7 +1773,7 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
         when(imageUpdates.newTags(any(), any())).thenThrow(new IllegalStateException("harbor exploded"));
 
-        var overview = service.overview("app1", "t1");
+        AppOverviewView overview = service.overview("app1", "t1");
 
         assertThat(overview.services()).hasSize(1);
         assertThat(overview.services().get(0).newTag()).isNull();
@@ -2082,7 +2086,7 @@ class AppReleaseServiceTest {
         live(3, Map.of("api", canaryOf(gw("1"), "2")));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", gw("1"), false)));
 
-        var s = service.overview("app1", "t1").services().get(0);
+        AppOverviewView.ServiceRow s = service.overview("app1", "t1").services().get(0);
         assertThat(s.pending()).isNull();
     }
 
@@ -2108,9 +2112,9 @@ class AppReleaseServiceTest {
         result.setObjects(List.of(stable, canary));
         when(client.status(any())).thenReturn(result);
 
-        var rows = service.overview("app1", "t1").services();
+        List<AppOverviewView.ServiceRow> rows = service.overview("app1", "t1").services();
 
-        var c = rows.stream().filter(x -> x.key().equals("api")).findFirst().orElseThrow().canary();
+        AppOverviewView.Canary c = rows.stream().filter(x -> x.key().equals("api")).findFirst().orElseThrow().canary();
         assertThat(c.weight()).isEqualTo(30);
         assertThat(c.image()).endsWith(":2");
         assertThat(c.replicas()).isEqualTo(2);

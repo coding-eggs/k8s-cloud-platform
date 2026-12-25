@@ -28,7 +28,7 @@ class MiddlewareUserServiceTest {
     private final MiddlewareClients middleware = new MiddlewareClients(access, clients);
 
     private MiddlewareUserListRequestDTO request() {
-        var req = new MiddlewareUserListRequestDTO();
+        MiddlewareUserListRequestDTO req = new MiddlewareUserListRequestDTO();
         req.setClusterId("c");
         req.setNamespace("shop");
         req.setTenantId("t");
@@ -39,17 +39,17 @@ class MiddlewareUserServiceTest {
 
     @Test
     void accountOperationsUseTenantClientUntilCallerSwitchesBackToPlatformView() {
-        var adapter = mock(MiddlewareUserAdapter.class);
+        MiddlewareUserAdapter adapter = mock(MiddlewareUserAdapter.class);
         when(adapter.code()).thenReturn("mysql");
-        var service = new MiddlewareUserService(List.of(adapter), middleware);
-        var tenant = mock(KubernetesClient.class);
-        var admin = mock(KubernetesClient.class);
+        MiddlewareUserService service = new MiddlewareUserService(List.of(adapter), middleware);
+        KubernetesClient tenant = mock(KubernetesClient.class);
+        KubernetesClient admin = mock(KubernetesClient.class);
         when(clients.getTenantClient("c", "t")).thenReturn(tenant);
         when(clients.getAdminClient("c")).thenReturn(admin);
         when(access.resolveNamespacedAccessOrPlatform("t", "c", "shop"))
                 .thenReturn(new ResourceAccessResolver.AccessContext("t", false))
                 .thenReturn(new ResourceAccessResolver.AccessContext("t", true));
-        var ref = new MiddlewareUserRef("orders", "shop", "id");
+        MiddlewareUserRef ref = new MiddlewareUserRef("orders", "shop", "id");
 
         service.list("mysql", request());
         verify(adapter).list(tenant, ref);
@@ -60,9 +60,9 @@ class MiddlewareUserServiceTest {
 
     @Test
     void expiredNamespaceBindingStopsAccountLookupBeforeChoosingCredentials() {
-        var adapter = mock(MiddlewareUserAdapter.class);
+        MiddlewareUserAdapter adapter = mock(MiddlewareUserAdapter.class);
         when(adapter.code()).thenReturn("mysql");
-        var service = new MiddlewareUserService(List.of(adapter), middleware);
+        MiddlewareUserService service = new MiddlewareUserService(List.of(adapter), middleware);
         when(access.resolveNamespacedAccessOrPlatform("t", "c", "shop"))
                 .thenThrow(new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE));
         assertThatThrownBy(() -> service.list("mysql", request())).isInstanceOf(CloudPlatformException.class);
@@ -71,7 +71,7 @@ class MiddlewareUserServiceTest {
 
     @Test
     void unknownCodeIsRejected() {
-        var svc = new MiddlewareUserService(List.of(), middleware);
+        MiddlewareUserService svc = new MiddlewareUserService(List.of(), middleware);
 
         assertThatThrownBy(() -> svc.adapterFor("oracle"))
                 .isInstanceOf(CloudPlatformException.class)
@@ -80,9 +80,9 @@ class MiddlewareUserServiceTest {
 
     @Test
     void redisOnlyAllowsPasswordChange() {
-        var redis = mock(MiddlewareUserAdapter.class);
+        MiddlewareUserAdapter redis = mock(MiddlewareUserAdapter.class);
         when(redis.code()).thenReturn("redis");
-        var svc = new MiddlewareUserService(List.of(redis), middleware);
+        MiddlewareUserService svc = new MiddlewareUserService(List.of(redis), middleware);
 
         assertThatThrownBy(() -> svc.requireCreatable("redis"))
                 .hasMessageContaining("不支持新增用户");

@@ -67,8 +67,9 @@ public class StorageClassService {
     }
 
     public List<StorageClassDTO> list(StorageClassDTO query) {
-        var rows = k8s.list(query);
-        var flags = flagsFor(query.getClusterId(), rows.stream().map(StorageClassDTO::getProvisioner).toList());
+        List<StorageClassDTO> rows = k8s.list(query);
+        Map<String, ComponentFlagDTO> flags =
+                flagsFor(query.getClusterId(), rows.stream().map(StorageClassDTO::getProvisioner).toList());
         rows.forEach(sc -> {
             sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags));
             sc.setWarning(sc.getUnavailableReason() == null ? warning(sc.getProvisioner(), sc.getWarning(), flags) : null);
@@ -103,8 +104,9 @@ public class StorageClassService {
      * 租户调得动；卷快照用它按 {@code provisioner == driver} 匹配快照类。
      */
     public List<StorageClassProvisionerDTO> provisioners(String clusterId) {
-        var rows = pipeline.storageClassProvisioners(clusterId);
-        var flags = flagsFor(clusterId, rows.stream().map(StorageClassProvisionerDTO::getProvisioner).toList());
+        List<StorageClassProvisionerDTO> rows = pipeline.storageClassProvisioners(clusterId);
+        Map<String, ComponentFlagDTO> flags =
+                flagsFor(clusterId, rows.stream().map(StorageClassProvisionerDTO::getProvisioner).toList());
         rows.forEach(sc -> {
             sc.setUnavailableReason(reason(sc.getProvisioner(), sc.getUnavailableReason(), flags));
             sc.setWarning(sc.getUnavailableReason() == null ? warning(sc.getProvisioner(), sc.getWarning(), flags) : null);
@@ -137,7 +139,7 @@ public class StorageClassService {
 
     private static String warning(String driver, String probeWarning, Map<String, ComponentFlagDTO> flags) {
         String feature = feature(driver);
-        var flag = feature == null ? null : flags.get(feature);
+        ComponentFlagDTO flag = feature == null ? null : flags.get(feature);
         return ComponentFeatureGuard.mergeWarnings(probeWarning, flag == null ? null : flag.warning());
     }
 
@@ -146,7 +148,7 @@ public class StorageClassService {
         if (feature == null) {
             return probeIssue;
         }
-        var flag = flags.get(feature);
+        ComponentFlagDTO flag = flags.get(feature);
         if (flag == null || !flag.available()) {
             if (flag != null && StringUtils.hasText(flag.reason())) {
                 return flag.reason();
@@ -166,9 +168,9 @@ public class StorageClassService {
         if (names.isEmpty()) {
             return;
         }
-        var rows = provisioners(clusterId);
+        List<StorageClassProvisionerDTO> rows = provisioners(clusterId);
         for (String name : names) {
-            var selected = requireClass(rows, name, action);
+            StorageClassProvisionerDTO selected = requireClass(rows, name, action);
             if (selected == null) {
                 throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
                         "无法" + action + "：集群没有默认存储类，请明确选择可用的存储类");
@@ -184,7 +186,7 @@ public class StorageClassService {
         // 未指定名称时逐个校验默认类，返回最后一个匹配项。没有默认类时由调用方处理 null。
         boolean byName = StringUtils.hasText(name);
         StorageClassProvisionerDTO selected = null;
-        for (var sc : rows) {
+        for (StorageClassProvisionerDTO sc : rows) {
             if (byName ? name.trim().equals(sc.getName()) : Boolean.TRUE.equals(sc.getIsDefault())) {
                 check(sc, action);
                 selected = sc;

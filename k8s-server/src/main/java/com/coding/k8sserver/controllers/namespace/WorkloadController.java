@@ -9,6 +9,7 @@ import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
 import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.common.models.k8s.dto.PodTemplateDTO;
 import com.coding.k8sserver.services.WorkloadGpuService;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.common.models.system.ResponseData;
@@ -135,7 +136,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                         live.setReplicas(body.getReplicas());
                         checkGpu(() -> gpu.validate(live, clusterId));
                     }
-                    var template = live.getPodTemplate();
+                    PodTemplateDTO template = live.getPodTemplate();
                     if (template != null && template.getStaticIps() != null && !template.getStaticIps().isEmpty()
                             && !Integer.valueOf(1).equals(body.getReplicas())) {
                         throw new CloudPlatformException(EnumResponseType.ERROR, "固定 IP 工作负载仅支持单副本");

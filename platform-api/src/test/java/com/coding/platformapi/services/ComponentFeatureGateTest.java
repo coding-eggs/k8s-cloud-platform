@@ -198,23 +198,23 @@ class ComponentFeatureGateTest {
 
         @Test
         void topLevelMeshLabelsAreInheritedUnlessOverriddenByThePodTemplate() {
-            var body = workload(Map.of(), Map.of());
+            WorkloadDTO body = workload(Map.of(), Map.of());
             body.setLabels(Map.of(DATAPLANE, "ambient"));
             assertThatThrownBy(() -> svc.create(body)).isInstanceOf(CloudPlatformException.class);
             assertThatThrownBy(() -> svc.update(body)).isInstanceOf(CloudPlatformException.class);
             body.getPodTemplate().setLabels(Map.of(DATAPLANE, "none"));
             svc.create(body);
             when(k8s.get(any(WorkloadDTO.class))).thenReturn(body);
-            var cleared = svc.meshToggle(meshReq("", ""));
+            WorkloadDTO cleared = svc.meshToggle(meshReq("", ""));
             assertThat(cleared.getLabels()).doesNotContainKey(DATAPLANE);
         }
 
         @Test
         void staticIpsMayBeRetainedOrClearedButNotAddedOrChangedWithoutCalico() {
-            var live = workload(Map.of(), Map.of());
+            WorkloadDTO live = workload(Map.of(), Map.of());
             live.getPodTemplate().setStaticIps(List.of("10.0.0.2"));
             when(k8s.get(any(WorkloadDTO.class))).thenReturn(live);
-            var body = workload(Map.of(), Map.of());
+            WorkloadDTO body = workload(Map.of(), Map.of());
             body.getPodTemplate().setStaticIps(List.of("10.0.0.2"));
             assertThatThrownBy(() -> svc.create(body)).isInstanceOf(CloudPlatformException.class);
             svc.update(body);
@@ -425,10 +425,10 @@ class ComponentFeatureGateTest {
 
         @Test
         void unavailableCalicoAllowsShrinkingPoolBindingsButBlocksNewBindings() {
-            var live = ns(null, null);
+            NamespaceDTO live = ns(null, null);
             live.setIpv4Pools(List.of("blue", "green"));
             when(k8s.get(any(NamespaceDTO.class))).thenReturn(live);
-            var body = req(null, null);
+            NamespaceUpsertRequest body = req(null, null);
             body.setIpv4Pools(List.of("blue"));
             svc.update(body);
             body.setIpv4Pools(List.of());

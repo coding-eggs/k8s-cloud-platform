@@ -42,12 +42,13 @@ class PlatformJwtAuthenticationConverterTest {
 
     @Test
     void effectiveRolesComeOnlyFromCurrentView() {
-        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        JwtPermissionResolver resolver = Mockito.mock(JwtPermissionResolver.class);
         Mockito.when(resolver.view("alice", null)).thenReturn(
                 new AuthorizationView(List.of("auditor"), List.of("platform:tenant:read")),
                 new AuthorizationView(List.of(), List.of()));
-        var convert = new PlatformJwtAuthenticationConverter("data", resolver);
-        var old = jwt(Map.of("username","alice","platformRoles",List.of("admin"),"permissions",List.of("platform:write")));
+        PlatformJwtAuthenticationConverter convert = new PlatformJwtAuthenticationConverter("data", resolver);
+        Jwt old =
+                jwt(Map.of("username","alice","platformRoles",List.of("admin"),"permissions",List.of("platform:write")));
         assertThat(authorities((JwtAuthenticationToken) convert.convert(old)))
                 .containsExactlyInAnyOrder("PLATFORM:auditor", "PLATFORM_SCOPE", "PERM:platform:tenant:read");
         assertThat(authorities((JwtAuthenticationToken) convert.convert(old))).isEmpty();
@@ -55,12 +56,12 @@ class PlatformJwtAuthenticationConverterTest {
 
     @Test
     void resolves_permissions_when_claim_absent() {
-        var asked = new ArrayList<String>();
-        var resolver = (JwtPermissionResolver) (username, tenantId) -> {
+        ArrayList<String> asked = new ArrayList<String>();
+        JwtPermissionResolver resolver = (JwtPermissionResolver) (username, tenantId) -> {
             asked.add(username + "|" + tenantId);
             return List.of("tenant:workload:list");
         };
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("username", "alice");
         data.put("platformRoles", List.of("audit-reader"));
         data.put("tenantInfo", Map.of("tenantId", "t1"));
@@ -75,12 +76,12 @@ class PlatformJwtAuthenticationConverterTest {
     /** 平台视图（base token，无 tenantInfo）→ tenantId 传 null，实现方只算平台族。 */
     @Test
     void resolves_with_null_tenant_for_base_token() {
-        var asked = new ArrayList<String>();
-        var resolver = (JwtPermissionResolver) (username, tenantId) -> {
+        ArrayList<String> asked = new ArrayList<String>();
+        JwtPermissionResolver resolver = (JwtPermissionResolver) (username, tenantId) -> {
             asked.add(String.valueOf(tenantId));
             return List.of();
         };
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("username", "admin");
 
         new PlatformJwtAuthenticationConverter("data", resolver).convert(jwt(data));
@@ -91,10 +92,10 @@ class PlatformJwtAuthenticationConverterTest {
     /** claim 存在时**不得**再解析（回滚开关打开期间行为必须与改动前逐字一致）。 */
     @Test
     void lookupFailureOrInvalidMembershipRejectsOldJwt() {
-        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        JwtPermissionResolver resolver = Mockito.mock(JwtPermissionResolver.class);
         Mockito.when(resolver.view("alice","t1")).thenReturn(null).thenThrow(new IllegalStateException());
-        var converter = new PlatformJwtAuthenticationConverter("data", resolver);
-        var old = jwt(Map.of("username","alice","tenantInfo",Map.of("tenantId","t1"),"platformRoles",List.of("admin")));
+        PlatformJwtAuthenticationConverter converter = new PlatformJwtAuthenticationConverter("data", resolver);
+        Jwt old = jwt(Map.of("username","alice","tenantInfo",Map.of("tenantId","t1"),"platformRoles",List.of("admin")));
         for (int i=0; i<2; i++) {
             Assertions.assertThatThrownBy(() -> converter.convert(old))
                     .isInstanceOf(InvalidBearerTokenException.class);
@@ -105,8 +106,8 @@ class PlatformJwtAuthenticationConverterTest {
 
     @Test
     void resolver_falls_back_to_subject_when_username_missing() {
-        var asked = new ArrayList<String>();
-        var resolver = (JwtPermissionResolver) (username, tenantId) -> {
+        ArrayList<String> asked = new ArrayList<String>();
+        JwtPermissionResolver resolver = (JwtPermissionResolver) (username, tenantId) -> {
             asked.add(username);
             return List.of();
         };
@@ -119,13 +120,13 @@ class PlatformJwtAuthenticationConverterTest {
     /** 空白权限码不生成 authority（claim 路径的既有行为，别被重构改掉）。 */
     @Test
     void ignoresEmbeddedGrantsEvenWhenNoResolverGrantsExist() {
-        var old = jwt(Map.of("permissions",List.of("tenant:write"),"platformRoles",List.of("admin")));
+        Jwt old = jwt(Map.of("permissions",List.of("tenant:write"),"platformRoles",List.of("admin")));
         assertThat(authorities((JwtAuthenticationToken) converter("data").convert(old))).isEmpty();
     }
 
     @Test
     void tenant_member_has_no_platform_side_mark() {
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("platformRoles", List.of());
         data.put("permissions", List.of("tenant:workload:list"));
         data.put("tenantInfo", Map.of("tenantId", "t1"));
@@ -138,7 +139,7 @@ class PlatformJwtAuthenticationConverterTest {
     /** claim 缺失（老 token / 非本平台 token）同样不得凭空获得平台侧身份。 */
     @Test
     void missing_platform_roles_claim_has_no_platform_side_mark() {
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("permissions", List.of("tenant:workload:list"));
 
         JwtAuthenticationToken tok = (JwtAuthenticationToken) converter("data").convert(jwt(data));
@@ -149,7 +150,7 @@ class PlatformJwtAuthenticationConverterTest {
     /** 空白角色码不算数（与 PLATFORM:<code> 展开同一判据）。 */
     @Test
     void blank_role_code_does_not_grant_platform_side() {
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("platformRoles", List.of("  ", ""));
 
         JwtAuthenticationToken tok = (JwtAuthenticationToken) converter("data").convert(jwt(data));

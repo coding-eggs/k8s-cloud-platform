@@ -19,6 +19,8 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -45,12 +47,12 @@ public class TenantOverviewService {
     public TenantOverviewDTO overview(String tenantId) {
         List<TenantClusterSummaryDTO> clusters = new ArrayList<>();
         List<NamespaceStatEntry> rows = new ArrayList<>();
-        for (var e : groupedAllocations(tenantId).entrySet()) {
+        for (Map.Entry<String, List<PlatformTenantNamespace>> e : groupedAllocations(tenantId).entrySet()) {
             TenantClusterSummaryDTO c = new TenantClusterSummaryDTO();
             c.setClusterId(e.getKey());
             c.setClusterName(e.getValue().getFirst().getClusterName());
             c.setNamespaceCount(e.getValue().size());
-            var batch = statService.rowsForAllocations(tenantId, e.getKey(), e.getValue());
+            NamespaceStatService.Batch batch = statService.rowsForAllocations(tenantId, e.getKey(), e.getValue());
             c.setNamespaceErrors(batch.errors());
             // 至少一个空间采样成功就将集群标为可用。汇总只计成功的快照，失败的空间单独列出。
             c.setAvailable(!batch.rows().isEmpty());
@@ -60,11 +62,12 @@ public class TenantOverviewService {
             addRows(rows, e.getKey(), batch);
             clusters.add(c);
         }
-        var all = rows.stream().map(NamespaceStatEntry::getSnapshot).toList();
-        var unavailable = clusters.stream().filter(c -> !c.isAvailable()).map(TenantClusterSummaryDTO::getClusterId).toList();
+        List<NamespaceSnapshotDTO> all = rows.stream().map(NamespaceStatEntry::getSnapshot).toList();
+        List<String> unavailable =
+                clusters.stream().filter(c -> !c.isAvailable()).map(TenantClusterSummaryDTO::getClusterId).toList();
         TenantOverviewDTO overview = assemble(tenantId, all, clusters, unavailable);
         // 仅在两个端点权限完全相同时合并返回，避免首屏两次冷采样。自定义明细权限仍由独立端点核验。
-        var codes = permissions.requiredCodes(PlatformServices.API, "POST", "/tenant/overview");
+        Optional<Set<String>> codes = permissions.requiredCodes(PlatformServices.API, "POST", "/tenant/overview");
         if (codes.isPresent() && codes.equals(permissions.requiredCodes(PlatformServices.API, "POST", "/tenant/overview/breakdown"))) {
             overview.setBreakdown(rows);
         }
@@ -84,13 +87,13 @@ public class TenantOverviewService {
             log.warn("租户概览集群 {} 有 {} 个命名空间未计入统计，首个原因为 {}",
                     clusterId, batch.errors().size(), batch.errors().entrySet().iterator().next());
         }
-        for (var snapshot : batch.rows()) {
+        for (NamespaceSnapshotDTO snapshot : batch.rows()) {
             out.add(new NamespaceStatEntry(clusterId, snapshot, QuotaClassifier.state(snapshot.getStat())));
         }
     }
 
     private Map<String, List<PlatformTenantNamespace>> groupedAllocations(String tenantId) {
-        var allocations = allocationMapper.listActiveByTenant(tenantId);
+        List<PlatformTenantNamespace> allocations = allocationMapper.listActiveByTenant(tenantId);
         if (allocations == null || allocations.isEmpty()) {
             return Map.of();
         }

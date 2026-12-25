@@ -4,8 +4,12 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Issue;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Policy;
 import com.coding.k8sserver.services.CertificateAccess.Scope;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -55,10 +59,14 @@ public class CertificatePolicy {
         if (input.enabled() && s.allocation() == null) {
             throw invalid("只能向已分配且有效的租户命名空间授权");
         }
-        var policy = s.client().genericKubernetesResources(POLICY);
-        var binding = s.client().genericKubernetesResources(BINDING);
+        MixedOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> policy =
+                s.client().genericKubernetesResources(POLICY);
+        MixedOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> binding =
+                s.client().genericKubernetesResources(BINDING);
         String name = name(s);
-        var live = policy.withName(name).get();
+        GenericKubernetesResource live = policy.withName(name).get();
         if (live != null) {
             checkOwner(live, s);
         }
@@ -71,8 +79,8 @@ public class CertificatePolicy {
             }
             return;
         }
-        var grant = CertificateRules.validate(input);
-        var existing = binding.withName(name).get();
+        Policy grant = CertificateRules.validate(input);
+        GenericKubernetesResource existing = binding.withName(name).get();
         if (existing != null) {
             checkOwner(existing, s);
             if (!bindingSpec(s).equals(existing.get("spec"))) {
@@ -92,7 +100,7 @@ public class CertificatePolicy {
             policy.resource(live).lockResourceVersion().update();
         }
         if (existing == null) {
-            var desired = object(BINDING, s);
+            GenericKubernetesResource desired = object(BINDING, s);
             desired.setAdditionalProperty("spec", bindingSpec(s));
             binding.resource(desired).create();
         }
@@ -102,20 +110,20 @@ public class CertificatePolicy {
         if (s.allocation() == null) {
             return null;
         }
-        var live = s.client().genericKubernetesResources(POLICY).withName(name(s)).get();
+        GenericKubernetesResource live = s.client().genericKubernetesResources(POLICY).withName(name(s)).get();
         if (live == null) {
             return null;
         }
         checkOwner(live, s);
-        var annotations = live.getMetadata().getAnnotations();
+        Map<String, String> annotations = live.getMetadata().getAnnotations();
         if (!s.allocation().equals(annotations.get(ALLOCATION)) || !annotations.containsKey(GRANT)) {
             return null;
         }
-        var grant = JSON.readValue(annotations.get(GRANT), Policy.class);
+        Policy grant = JSON.readValue(annotations.get(GRANT), Policy.class);
         if (!s.cluster().equals(grant.clusterId()) || !s.ns().equals(grant.namespace()) || !grant.enabled()) {
             return null;
         }
-        var binding = s.client().genericKubernetesResources(BINDING).withName(name(s)).get();
+        GenericKubernetesResource binding = s.client().genericKubernetesResources(BINDING).withName(name(s)).get();
         if (binding == null) {
             return null;
         }
@@ -129,7 +137,7 @@ public class CertificatePolicy {
     public void authorize(Scope s, Issue request) {
         CertificateRules.authorize(read(s), request);
         // 使用不会落库的专用名称确认准入绑定已生效。RBAC 拒绝或其他规则的拒绝都不能代替该结果。
-        var probe = CertificateManagement.certificate(s, request);
+        GenericKubernetesResource probe = CertificateManagement.certificate(s, request);
         probe.getMetadata().setName(PROBE + UUID.randomUUID());
         try {
             s.client().genericKubernetesResources(CertificateManagement.CERT).inNamespace(s.ns())
@@ -147,7 +155,7 @@ public class CertificatePolicy {
     private static String name(Scope s) { return "platform-certificates." + s.uid(); }
 
     private static void checkOwner(GenericKubernetesResource obj, Scope s) {
-        var meta = obj.getMetadata();
+        ObjectMeta meta = obj.getMetadata();
         if (meta.getDeletionTimestamp() != null || meta.getAnnotations() == null ||
                 !Objects.equals(meta.getAnnotations().get(OWNER), s.uid()) ||
                 meta.getOwnerReferences().stream().noneMatch(r -> s.uid().equals(r.getUid()) &&
@@ -157,7 +165,7 @@ public class CertificatePolicy {
     }
 
     private static GenericKubernetesResource object(ResourceDefinitionContext type, Scope s) {
-        var obj = new GenericKubernetesResource();
+        GenericKubernetesResource obj = new GenericKubernetesResource();
         obj.setApiVersion(GROUP + "/v1");
         obj.setKind(type.getKind());
         obj.setMetadata(new ObjectMetaBuilder().withName(name(s)).addToAnnotations(OWNER, s.uid())
@@ -171,7 +179,7 @@ public class CertificatePolicy {
     }
 
     Map<String,Object> spec(Scope s) {
-        var match = Map.of("namespaceSelector", Map.of("matchLabels", Map.of("kubernetes.io/metadata.name", s.ns())),
+        Map<String, Object> match = Map.of("namespaceSelector", Map.of("matchLabels", Map.of("kubernetes.io/metadata.name", s.ns())),
                 "objectSelector", Map.of(), "matchPolicy", "Equivalent", "resourceRules", List.of(
                 rule("cert-manager.io", List.of("certificates", "certificates/status", "issuers", "issuers/status",
                         "certificaterequests", "certificaterequests/status", "certificaterequests/approval")),

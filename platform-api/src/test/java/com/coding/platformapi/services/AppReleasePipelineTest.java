@@ -139,18 +139,18 @@ class AppReleasePipelineTest {
     @Test
     @SuppressWarnings("unchecked")
     void httpsUsesThePlatformHostAndRendersOnlyThePlainHttpRoute() {
-        var spec = svc("gateway-https");
+        Map<String, Object> spec = svc("gateway-https");
         spec.put("gatewayPathPrefix", "/hooks");
         spec.put("probeType", "tcp");
-        var draft = new LinkedHashMap<>(spec);
+        LinkedHashMap<String, Object> draft = new LinkedHashMap<>(spec);
         draft.put("gatewayPathPrefix", "/new");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", draft)));
         when(ports.portOf("app1", "api")).thenReturn(20003);
         pipeline.check(execution(Map.of("api", spec)));
         verify(ports).lock("c1", "demo", "app1", "api", "HTTPS", POOL);
         verify(ports).allocate("c1", "demo", "app1", "api", "HTTPS", POOL);
-        var req = pipeline.buildRequest(app, 3, new AppSnapshot(Map.of("api", spec), List.of()));
-        var params = req.getSpec().getNodes().get(0).getParams();
+        AppRenderRequestDTO req = pipeline.buildRequest(app, 3, new AppSnapshot(Map.of("api", spec), List.of()));
+        Map<String, Object> params = req.getSpec().getNodes().get(0).getParams();
         assertThat(params).containsEntry("expose", "none")
                 .doesNotContainKeys("nodePort", "gatewayTlsSecret", "gatewayHostname", "gatewayPathPrefix", "protocol");
         assertThat(params.toString()).doesNotContain("ackcp-cloud-tls");

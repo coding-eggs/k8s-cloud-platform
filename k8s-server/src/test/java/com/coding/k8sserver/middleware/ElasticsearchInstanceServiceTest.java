@@ -3,6 +3,7 @@ package com.coding.k8sserver.middleware;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
+import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -43,10 +44,10 @@ class ElasticsearchInstanceServiceTest {
     @BeforeEach
     void setUp() throws IOException {
         api = new KubernetesApiFixture();
-        var access = mock(ResourceAccessResolver.class);
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
         when(access.resolveNamespacedAccessOrPlatform("tenant", "c", "demo"))
                 .thenReturn(new ResourceAccessResolver.AccessContext("tenant", false));
-        var clients = mock(KubernetesClientFactory.class);
+        KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
         when(clients.getTenantClient("c", "tenant")).thenReturn(api.client);
         service = new MiddlewareInstanceService(new MiddlewareClients(access, clients), null, List.of(new ElasticsearchMiddlewareAdapter()));
         api.get(ES, ES_CR);
@@ -58,7 +59,7 @@ class ElasticsearchInstanceServiceTest {
     }
 
     private MiddlewareDetailRequestDTO detailRequest() {
-        var req = new MiddlewareDetailRequestDTO();
+        MiddlewareDetailRequestDTO req = new MiddlewareDetailRequestDTO();
         req.setClusterId("c");
         req.setNamespace("demo");
         req.setTenantId("tenant");
@@ -68,7 +69,7 @@ class ElasticsearchInstanceServiceTest {
     }
 
     private MiddlewareScaleRequestDTO editRequest() {
-        var req = new MiddlewareScaleRequestDTO();
+        MiddlewareScaleRequestDTO req = new MiddlewareScaleRequestDTO();
         req.setClusterId("c");
         req.setNamespace("demo");
         req.setTenantId("tenant");
@@ -79,7 +80,7 @@ class ElasticsearchInstanceServiceTest {
 
     @Test
     void creationChecksQuotaUsingTheSameTenantCredentialsAsTheInstance() {
-        var request = new MiddlewareCreateRequestDTO();
+        MiddlewareCreateRequestDTO request = new MiddlewareCreateRequestDTO();
         request.setCode("elasticsearch");
         request.setClusterId("c");
         request.setNamespace("demo");
@@ -95,7 +96,7 @@ class ElasticsearchInstanceServiceTest {
         api.forbid(KIBANA);
         api.get(CORE + "pods", Map.of("apiVersion", "v1", "kind", "PodList", "items",
                 List.of(Map.of("metadata", Map.of("name", NAME + "-es-default-0")))));
-        var live = service.detail(detailRequest());
+        MiddlewareInstanceLiveDTO live = service.detail(detailRequest());
         assertThat(live.getKind()).isEqualTo("Elasticsearch");
         assertThat(live.getYaml()).contains("9.5.0");
         assertThat(live.getPods()).extracting("name").containsExactly(NAME + "-es-default-0");
@@ -106,7 +107,7 @@ class ElasticsearchInstanceServiceTest {
 
     @Test
     void missingKibanaIsDifferentFromUnreadableKibana() {
-        var live = service.detail(detailRequest());
+        MiddlewareInstanceLiveDTO live = service.detail(detailRequest());
         assertThat(live.getKind()).isEqualTo("Elasticsearch");
         assertThat(live.getRelatedCrs()).isEmpty();
         assertThat(live.getUnreadableRelatedKinds()).isEmpty();
@@ -127,10 +128,10 @@ class ElasticsearchInstanceServiceTest {
     void orphanKibanaCannotReplaceMissingElasticsearch() {
         api.absent(ES);
         api.get(KIBANA, KIBANA_CR);
-        var live = service.detail(detailRequest());
+        MiddlewareInstanceLiveDTO live = service.detail(detailRequest());
         assertThat(live.getKind()).isNull();
         assertThat(live.getRelatedCrs()).extracting("kind").containsExactly("Kibana");
-        var status = new MiddlewareStatusRequestDTO();
+        MiddlewareStatusRequestDTO status = new MiddlewareStatusRequestDTO();
         status.setTenantId("tenant");
         status.setClusterId("c");
         status.setNamespace("demo");
@@ -143,7 +144,7 @@ class ElasticsearchInstanceServiceTest {
     void ordinaryScaleDoesNotRequireKibanaAccess() {
         api.forbid(KIBANA);
         api.write("PATCH", ES, 200, ES_CR);
-        var req = editRequest();
+        MiddlewareScaleRequestDTO req = editRequest();
         req.setReplicas(3);
         service.scale(req);
         assertThat(api.written("PATCH", ES)).containsPattern("count[\"]?\\s*:\\s*3");
@@ -153,7 +154,7 @@ class ElasticsearchInstanceServiceTest {
 
     @Test
     void explicitKibanaChangesStillUseTenantPermissions() {
-        var req = editRequest();
+        MiddlewareScaleRequestDTO req = editRequest();
         req.setKibana(true);
         api.forbid(KIBANA);
         assertThatThrownBy(() -> service.scale(req)).isInstanceOfSatisfying(
@@ -173,7 +174,7 @@ class ElasticsearchInstanceServiceTest {
 
     @Test
     void deletingTheInstanceStillCleansUpKibana() {
-        var req = new MiddlewareDeleteRequestDTO();
+        MiddlewareDeleteRequestDTO req = new MiddlewareDeleteRequestDTO();
         req.setTenantId("tenant");
         req.setClusterId("c");
         req.setNamespace("demo");
@@ -191,10 +192,10 @@ class ElasticsearchInstanceServiceTest {
     void missingServiceMonitorBlocksBeforeCreatingOrUpdatingAnyResources() {
         api.get(MONITORING, Map.of("kind", "APIResourceList", "apiVersion", "v1",
                 "groupVersion", "monitoring.coreos.com/v1", "resources", List.of()));
-        var edit = editRequest();
+        MiddlewareScaleRequestDTO edit = editRequest();
         edit.setMetricsEnabled(true);
         assertThatThrownBy(() -> service.scale(edit)).hasMessageContaining("ServiceMonitor API");
-        var create = new MiddlewareCreateRequestDTO();
+        MiddlewareCreateRequestDTO create = new MiddlewareCreateRequestDTO();
         create.setClusterId("c");
         create.setNamespace("demo");
         create.setTenantId("tenant");
@@ -216,7 +217,7 @@ class ElasticsearchInstanceServiceTest {
         String monitors = MONITORING + "/namespaces/demo/servicemonitors";
         api.post(CORE + "services", Map.of("apiVersion", "v1", "kind", "Service"));
         api.post(monitors, Map.of("apiVersion", "monitoring.coreos.com/v1", "kind", "ServiceMonitor"));
-        var req = editRequest();
+        MiddlewareScaleRequestDTO req = editRequest();
         req.setMetricsEnabled(true);
         service.scale(req);
         assertThat(api.written("PATCH", ES)).contains("elasticsearch-exporter");

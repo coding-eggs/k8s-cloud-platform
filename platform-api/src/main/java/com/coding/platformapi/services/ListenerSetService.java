@@ -5,6 +5,7 @@ import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -100,7 +101,7 @@ public class ListenerSetService {
 
     /** 已删除的实例不给名字（页面显示「已删除」） */
     private String middlewareName(String id) {
-        var i = middleware.selectByPrimaryKey(id);
+        PlatformMiddlewareInstance i = middleware.selectByPrimaryKey(id);
         return i == null || i.getDeletedAt() != null ? null : i.getName();
     }
 

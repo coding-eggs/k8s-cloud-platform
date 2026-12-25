@@ -2,6 +2,9 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerStatus;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
@@ -23,7 +26,7 @@ final class GpuPodInventory {
         Map<String, Long> sidecars = new HashMap<>();
         Map<String, Long> peak = new HashMap<>();
         for (Container init : pod.getSpec().getInitContainers()) {
-            var stage = new HashMap<>(sidecars);
+            HashMap<String, Long> stage = new HashMap<>(sidecars);
             add(stage, init);
             if ("Always".equals(init.getRestartPolicy())) {
                 sidecars = stage;
@@ -46,7 +49,7 @@ final class GpuPodInventory {
         if (c.getResources() == null) {
             return;
         }
-        var values = new HashMap<String, Quantity>(c.getResources().getLimits());
+        HashMap<String, Quantity> values = new HashMap<String, Quantity>(c.getResources().getLimits());
         values.putAll(c.getResources().getRequests());
         values.forEach((key, value) -> {
             if (key.contains("/")) {
@@ -60,10 +63,10 @@ final class GpuPodInventory {
             return;
         }
         String prefix = pod.getMetadata().getNamespace() + "/" + pod.getMetadata().getName() + "/";
-        var containers = new ArrayList<>(pod.getSpec().getContainers());
+        ArrayList<Container> containers = new ArrayList<>(pod.getSpec().getContainers());
         containers.addAll(pod.getSpec().getInitContainers());
-        for (var container : containers) {
-            var requests = new HashMap<String, Long>();
+        for (Container container : containers) {
+            HashMap<String, Long> requests = new HashMap<String, Long>();
             add(requests, container);
             requests.forEach((key, count) -> {
                 if (count > 0) {
@@ -79,7 +82,7 @@ final class GpuPodInventory {
                 || p.getMetadata().getDeletionTimestamp() != null) {
             return null;
         }
-        for (var c : p.getStatus().getContainerStatuses()) {
+        for (ContainerStatus c : p.getStatus().getContainerStatuses()) {
             if (!Boolean.TRUE.equals(c.getReady())) {
                 continue;
             }
@@ -91,7 +94,7 @@ final class GpuPodInventory {
     }
 
     static void observeOperands(KubernetesClient client, List<Pod> pods, List<NodePodStatDTO> stats) {
-        var candidates = pods.stream().filter(p -> component(p) != null).toList();
+        List<Pod> candidates = pods.stream().filter(p -> component(p) != null).toList();
         if (candidates.isEmpty()) {
             return;
         }
@@ -104,8 +107,8 @@ final class GpuPodInventory {
 
     static void observeOperands(List<Pod> pods, List<DaemonSet> daemonSets, List<NodePodStatDTO> stats) {
         Map<String, String> controllers = new HashMap<>();
-        for (var ds : daemonSets) {
-            var m = ds.getMetadata();
+        for (DaemonSet ds : daemonSets) {
+            ObjectMeta m = ds.getMetadata();
             if (m.getUid() != null && m.getOwnerReferences().stream().anyMatch(o -> o.getApiVersion() != null
                     && o.getApiVersion().startsWith("nvidia.com/") && "NVIDIADriver".equals(o.getKind()))) {
                 controllers.put(m.getUid(), m.getNamespace() + "/" + m.getName());
@@ -113,12 +116,12 @@ final class GpuPodInventory {
         }
         Map<String, NodePodStatDTO> byNode = new HashMap<>();
         stats.forEach(stat -> byNode.put(stat.getNodeName(), stat));
-        for (var pod : pods) {
+        for (Pod pod : pods) {
             if (component(pod) == null) {
                 continue;
             }
-            var stat = byNode.get(pod.getSpec().getNodeName());
-            for (var owner : pod.getMetadata().getOwnerReferences()) {
+            NodePodStatDTO stat = byNode.get(pod.getSpec().getNodeName());
+            for (OwnerReference owner : pod.getMetadata().getOwnerReferences()) {
                 String ds = controllers.get(owner.getUid());
                 if (stat == null || ds == null || !Boolean.TRUE.equals(owner.getController())
                         || !"DaemonSet".equals(owner.getKind())

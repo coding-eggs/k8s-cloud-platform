@@ -1,10 +1,15 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeSelector;
+import io.fabric8.kubernetes.api.model.NodeSelectorRequirement;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.PodStatus;
 import io.fabric8.kubernetes.api.model.apps.ControllerRevision;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.DaemonSetStatus;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,9 +32,9 @@ final class DaemonSetReadiness {
     }
 
     static Map<String, String> offlineNodes(List<Node> nodes) {
-        var result = new HashMap<String, String>();
+        HashMap<String, String> result = new HashMap<String, String>();
         for (Node node : nodes) {
-            var meta = node.getMetadata();
+            ObjectMeta meta = node.getMetadata();
             if (meta == null || meta.getDeletionTimestamp() != null || meta.getName() == null
                     || meta.getUid() == null || meta.getUid().isBlank()) {
                 continue;
@@ -50,8 +55,8 @@ final class DaemonSetReadiness {
                 || ds.getStatus() == null) {
             return waitFor("等待控制器上报状态");
         }
-        var status = ds.getStatus();
-        var generation = ds.getMetadata().getGeneration();
+        DaemonSetStatus status = ds.getStatus();
+        Long generation = ds.getMetadata().getGeneration();
         if (generation == null || status.getObservedGeneration() == null || status.getObservedGeneration() < generation
                 || status.getDesiredNumberScheduled() == null) {
             return waitFor("等待控制器处理最新配置");
@@ -76,15 +81,15 @@ final class DaemonSetReadiness {
         if (available == desired) {
             return new Result(null, List.of());
         }
-        var uid = ds.getMetadata().getUid();
+        String uid = ds.getMetadata().getUid();
         if (uid == null || uid.isBlank() || before.size() < desired - available) {
             return waitFor("无法将所有不可用副本归因于原有离线节点");
         }
 
-        var current = nodes.get();
-        var offline = offlineNodes(current);
-        var online = new HashSet<String>();
-        for (var node : current) {
+        List<Node> current = nodes.get();
+        Map<String, String> offline = offlineNodes(current);
+        HashSet<String> online = new HashSet<String>();
+        for (Node node : current) {
             if (node.getMetadata() != null && node.getMetadata().getDeletionTimestamp() == null
                     && node.getStatus() != null && node.getStatus().getConditions().stream()
                     .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))) {
@@ -100,15 +105,15 @@ final class DaemonSetReadiness {
             }
         }
         int currentPods = 0;
-        var seen = new HashSet<String>();
-        var ignored = new TreeSet<String>();
-        for (var pod : pods.get()) {
-            var meta = pod.getMetadata();
+        HashSet<String> seen = new HashSet<String>();
+        TreeSet<String> ignored = new TreeSet<String>();
+        for (Pod pod : pods.get()) {
+            ObjectMeta meta = pod.getMetadata();
             if (!ownedBy(meta, uid)) {
                 continue;
             }
             String node = targetNode(pod);
-            var state = pod.getStatus();
+            PodStatus state = pod.getStatus();
             if (node == null || node.isBlank() || !seen.add(node)
                     || state == null || "Failed".equals(state.getPhase()) || "Succeeded".equals(state.getPhase())) {
                 return waitFor("等待 Pod " + meta.getName() + " 完成调度或替换");
@@ -147,8 +152,8 @@ final class DaemonSetReadiness {
     private static String currentHash(String uid, List<ControllerRevision> revisions) {
         long latest = 0;
         String hash = null;
-        for (var revision : revisions) {
-            var meta = revision.getMetadata();
+        for (ControllerRevision revision : revisions) {
+            ObjectMeta meta = revision.getMetadata();
             if (!ownedBy(meta, uid)) {
                 continue;
             }
@@ -168,7 +173,7 @@ final class DaemonSetReadiness {
 
     // 尚未绑定的 DaemonSet Pod 由控制器通过唯一的 metadata.name 亲和条件指定目标节点。
     static String targetNode(Pod pod) {
-        var spec = pod.getSpec();
+        PodSpec spec = pod.getSpec();
         if (spec == null) {
             return null;
         }
@@ -178,15 +183,16 @@ final class DaemonSetReadiness {
         if (spec.getAffinity() == null || spec.getAffinity().getNodeAffinity() == null) {
             return null;
         }
-        var selector = spec.getAffinity().getNodeAffinity().getRequiredDuringSchedulingIgnoredDuringExecution();
+        NodeSelector selector =
+                spec.getAffinity().getNodeAffinity().getRequiredDuringSchedulingIgnoredDuringExecution();
         if (selector == null || selector.getNodeSelectorTerms().size() != 1) {
             return null;
         }
-        var fields = selector.getNodeSelectorTerms().getFirst().getMatchFields();
+        List<NodeSelectorRequirement> fields = selector.getNodeSelectorTerms().getFirst().getMatchFields();
         if (fields.size() != 1) {
             return null;
         }
-        var field = fields.getFirst();
+        NodeSelectorRequirement field = fields.getFirst();
         return "metadata.name".equals(field.getKey()) && "In".equals(field.getOperator()) && field.getValues().size() == 1
                 ? field.getValues().getFirst() : null;
     }

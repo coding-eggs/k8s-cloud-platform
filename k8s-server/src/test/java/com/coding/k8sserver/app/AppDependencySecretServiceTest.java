@@ -64,15 +64,15 @@ class AppDependencySecretServiceTest {
         listed = mock(FilterWatchListDeletable.class);
         targetResource = mock(Resource.class);
         targetExisting = mock(Resource.class);
-        var dependencies = mock(PlatformAppDependencyMapper.class);
-        var instances = mock(PlatformMiddlewareInstanceMapper.class);
-        var tenants = mock(PlatformTenantMapper.class);
-        var dep = new PlatformAppDependency();
+        PlatformAppDependencyMapper dependencies = mock(PlatformAppDependencyMapper.class);
+        PlatformMiddlewareInstanceMapper instances = mock(PlatformMiddlewareInstanceMapper.class);
+        PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
+        PlatformAppDependency dep = new PlatformAppDependency();
         dep.setDepKey("cache");
         dep.setType("MIDDLEWARE");
         dep.setInstanceId("instance");
         when(dependencies.selectByApp("app1")).thenReturn(List.of(dep));
-        var instance = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance instance = new PlatformMiddlewareInstance();
         instance.setNamespace("middleware");
         instance.setName("cache");
         instance.setCode("redis");
@@ -96,7 +96,8 @@ class AppDependencySecretServiceTest {
     }
 
     AppDependencySecretRequestDTO.Copy copy() {
-        var copy = AppDependencySecretRequestDTO.Copy.of("middleware", "cache-credentials", TARGET, true);
+        AppDependencySecretRequestDTO.Copy copy =
+                AppDependencySecretRequestDTO.Copy.of("middleware", "cache-credentials", TARGET, true);
         copy.setDependencyKey("cache");
         return copy;
     }
@@ -129,7 +130,7 @@ class AppDependencySecretServiceTest {
 
         service.sync(req(copy()));
 
-        var target = ArgumentCaptor.forClass(Secret.class);
+        ArgumentCaptor<Secret> target = ArgumentCaptor.forClass(Secret.class);
         verify(targetNs).resource(target.capture());
         Assertions.assertThat(target.getValue().getData()).containsOnlyKeys("password");
         verify(targetResource).serverSideApply();
@@ -162,7 +163,7 @@ class AppDependencySecretServiceTest {
     void missingSourceSecretIsSkippedWhenTheDependencyIsOnlyRegistered() {
         // 实例还在创建、凭据 Secret 尚未生成：这次发布没用它，不能因此挡住发布
         when(sourceNs.withName("cache-credentials")).thenReturn(mock(Resource.class));
-        var registered = copy();
+        AppDependencySecretRequestDTO.Copy registered = copy();
         registered.setRequired(false);
 
         service.sync(req(registered));
@@ -184,9 +185,9 @@ class AppDependencySecretServiceTest {
 
     @Test
     void partialLookupPreservesOldCopiesAndIgnoresUnusedDependencies() {
-        var copy = copy();
+        AppDependencySecretRequestDTO.Copy copy = copy();
         copy.setRequired(false);
-        var request = req(copy);
+        AppDependencySecretRequestDTO request = req(copy);
         request.setSkipPrune(true);
         service.sync(request);
         verify(secrets, never()).inNamespace("middleware");
@@ -203,7 +204,7 @@ class AppDependencySecretServiceTest {
 
     @Test
     void rejectsUnregisteredSourceBeforeReadingAnySecret() {
-        var copy = copy();
+        AppDependencySecretRequestDTO.Copy copy = copy();
         copy.setSourceName("unexpected");
         assertThatThrownBy(() -> service.sync(req(copy))).hasMessageContaining("来源");
         verify(clients, never()).getAdminClient("c1");

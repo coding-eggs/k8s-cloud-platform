@@ -4,6 +4,8 @@ import com.coding.common.models.k8s.dto.CalicoFormOptionDTO;
 import com.coding.common.models.k8s.dto.SecretRefOptionDTO;
 import com.coding.common.models.k8s.dto.WorkloadOptionDTO;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 
@@ -32,10 +34,10 @@ public class CalicoFormOptionOperations {
                 .toList());
 
         List<WorkloadOptionDTO> workloads = new ArrayList<>();
-        for (var d : client.apps().deployments().inAnyNamespace().list().getItems()) {
+        for (Deployment d : client.apps().deployments().inAnyNamespace().list().getItems()) {
             workloads.add(option(d.getMetadata(), "Deployment"));
         }
-        for (var st : client.apps().statefulSets().inAnyNamespace().list().getItems()) {
+        for (StatefulSet st : client.apps().statefulSets().inAnyNamespace().list().getItems()) {
             workloads.add(option(st.getMetadata(), "StatefulSet"));
         }
         out.setWorkloads(workloads);

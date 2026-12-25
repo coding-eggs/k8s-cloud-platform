@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.RoleBindingDTO;
 import com.coding.common.models.k8s.dto.RoleRefDTO;
 import com.coding.common.models.k8s.dto.SubjectDTO;
 import com.coding.k8score.converter.CommonConverter;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleRef;
@@ -63,7 +64,7 @@ public class RbacV1RoleBindingConverter implements CommonConverter<RoleBinding, 
 
         RoleBindingDTO dto = new RoleBindingDTO();
 
-        var metadata = roleBinding.getMetadata();
+        ObjectMeta metadata = roleBinding.getMetadata();
         if (metadata != null) {
             dto.setName(metadata.getName());
             dto.setNamespace(metadata.getNamespace());

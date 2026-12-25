@@ -62,7 +62,7 @@ public class TempoTraceClient {
     }
 
     private static RestClient defaultRestClient() {
-        var factory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(30000);
         return RestClient.builder().requestFactory(factory).build();

@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GatewayDTO;
 import com.coding.common.models.k8s.dto.ParentGatewayRefDTO;
+import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
@@ -77,7 +78,7 @@ class ParentGatewayRefControllerTest {
         when(resolver.resolveNamespacedAccess(any(), any(), any())).thenReturn(TENANT);
         when(resolver.mayAccessNamespace("t1", "c1", "someone-else")).thenReturn(false);
 
-        var resp = controller.list(null, "c1", "app-a", "someone-else");
+        ResponseData<List<ParentGatewayRefDTO>> resp = controller.list(null, "c1", "app-a", "someone-else");
 
         assertThat(resp.getData()).isEmpty();
         verifyNoInteractions(factory);

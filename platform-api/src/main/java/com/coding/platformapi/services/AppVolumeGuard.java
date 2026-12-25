@@ -12,7 +12,7 @@ public class AppVolumeGuard {
         if (desired == null || !(desired.get("volumes") instanceof List<?> volumes)) {
             return;
         }
-        for (var volume : volumes) {
+        for (Object volume : volumes) {
             if (volume instanceof Map<?, ?> v) {
                 BusinessResourcePolicy.checkVolume(v.get("name"), String.valueOf(v.get("type")));
             }

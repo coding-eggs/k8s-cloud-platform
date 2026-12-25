@@ -20,8 +20,8 @@ class GpuSchedulingTest {
         cpu.setLabels(Map.of("role","cpu"));
     }
     private static NodeDTO ready(String name) {
-        var n = node(name,"rtx-4090",KEY,1);
-        var labels = new HashMap<>(n.getLabels());
+        NodeDTO n = node(name,"rtx-4090",KEY,1);
+        HashMap<String, String> labels = new HashMap<>(n.getLabels());
         labels.put("zone",name);
         n.setLabels(labels);
         n.setStatus("True");
@@ -35,7 +35,7 @@ class GpuSchedulingTest {
     @Test void replicasFitIndividuallyAndUsageNeverPoolsDevicesAcrossNodes() {
         assertThat(inspect(Map.of()).candidates()).isEqualTo(2);
         desired.getSpec().getContainers().getFirst().getResources().setLimits(Map.of(KEY,new Quantity("2")));
-        var result = inspect(Map.of());
+        GpuSchedulingPreview result = inspect(Map.of());
         assertThat(result.perPod()).isEqualTo(2);
         assertThat(result.matched()).isEqualTo(2);
         assertThat(result.maxFree()).isOne();
@@ -46,7 +46,7 @@ class GpuSchedulingTest {
     }
 
     @Test void selectorsAndOrTermsIntersectWithoutApplyingPreferences() {
-        var affinity = new NodeAffinityBuilder()
+        NodeAffinity affinity = new NodeAffinityBuilder()
                 .withNewRequiredDuringSchedulingIgnoredDuringExecution()
                     .addNewNodeSelectorTerm().addNewMatchExpression().withKey("zone").withOperator("In").withValues("one").endMatchExpression()
                     .addNewMatchExpression().withKey("extra").withOperator("Exists").endMatchExpression().endNodeSelectorTerm()
@@ -56,7 +56,7 @@ class GpuSchedulingTest {
                     .addNewMatchExpression().withKey("role").withOperator("In").withValues("cpu")
                     .endMatchExpression().endPreference().endPreferredDuringSchedulingIgnoredDuringExecution().build();
         desired.getSpec().setAffinity(new AffinityBuilder().withNodeAffinity(affinity).build());
-        var result = inspect(Map.of());
+        GpuSchedulingPreview result = inspect(Map.of());
         assertThat(result.candidates()).isOne();
         assertThat(result.excluded()).containsEntry("不满足节点亲和性的必选条件",1);
         assertThat(result.notes()).anyMatch(s -> s.contains("preferred"));
@@ -65,7 +65,7 @@ class GpuSchedulingTest {
     }
 
     @Test void hardTaintsReadinessCordonAndDirectBinding() {
-        var taint = new NodeTaintDTO();
+        NodeTaintDTO taint = new NodeTaintDTO();
         taint.setKey("dedicated"); taint.setValue("gpu"); taint.setEffect("NoSchedule");
         one.setTaints(List.of(taint));
         two.setUnschedulable(true);
@@ -83,10 +83,10 @@ class GpuSchedulingTest {
     }
 
     @Test void usageIncludesTerminatingBoundPodsAndIgnoresFinishedAndUnscheduledPods() {
-        var active = new PodBuilder(desired).editMetadata().withDeletionTimestamp("now").endMetadata()
+        Pod active = new PodBuilder(desired).editMetadata().withDeletionTimestamp("now").endMetadata()
                 .editSpec().withNodeName("one").endSpec().build();
-        var finished = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
-        var used = GpuScheduling.allocated(List.of(active,finished,desired));
+        Pod finished = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
+        Map<String, Map<String, Long>> used = GpuScheduling.allocated(List.of(active,finished,desired));
         assertThat(used).containsExactlyEntriesOf(Map.of("one",Map.of(KEY,1L)));
         assertThat(inspect(used).candidates()).isOne();
     }

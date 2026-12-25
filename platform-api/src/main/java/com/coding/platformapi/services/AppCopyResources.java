@@ -15,7 +15,7 @@ final class AppCopyResources {
         List<Field> result = new ArrayList<>();
         field(result, desired, "storageClass", "storageClass", "STORAGE_CLASS");
         if (desired.get("imagePullSecrets") instanceof List<?> list) {
-            @SuppressWarnings("unchecked") var names = (List<Object>) list;
+            @SuppressWarnings("unchecked") List<Object> names = (List<Object>) list;
             for (int i = 0; i < names.size(); i++) {
                 if (names.get(i) instanceof String value && !value.isBlank()) {
                     int index = i;
@@ -41,7 +41,7 @@ final class AppCopyResources {
                         path + ".nodePublishSecretRef.name", "SECRET");
                 // 同一个投射卷可有多个来源，字段路径保留来源下标以区分各处引用。
                 case "projected" -> {
-                    var sources = rows(source.get("sources"));
+                    List<Map<String, Object>> sources = rows(source.get("sources"));
                     for (int i = 0; i < sources.size(); i++) {
                         for (String kind : List.of("secret", "configMap", "clusterTrustBundle")) {
                             String resource = switch (kind) {

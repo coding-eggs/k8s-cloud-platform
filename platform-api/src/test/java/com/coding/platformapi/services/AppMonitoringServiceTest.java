@@ -40,7 +40,7 @@ class AppMonitoringServiceTest {
         when(apps.selectById("a")).thenReturn(app);
         when(apps.selectAccessibleById("a", "t")).thenReturn(app);
         when(namespaces.selectByTenantClusterNs("t", "c", "ns")).thenReturn(new PlatformTenantNamespace());
-        var cluster = new K8sCluster(); cluster.setClusterName("cluster-one");
+        K8sCluster cluster = new K8sCluster(); cluster.setClusterName("cluster-one");
         when(clusters.selectByPrimaryKey("c")).thenReturn(cluster);
     }
 
@@ -54,7 +54,7 @@ class AppMonitoringServiceTest {
     @Test void keepsLedgerContextWithoutReadingAmbiguousClusterMetrics() {
         when(clusters.hasOverlappingMetricName(eq("c"), eq("cluster-one"), any())).thenReturn(true);
         when(deps.selectByApp("a")).thenReturn(List.of(dependency("cache", "MIDDLEWARE", "shared")));
-        var view = service.monitor("a", "t", 6);
+        AppMonitoringService.View view = service.monitor("a", "t", 6);
         assertThat(view.issues()).anyMatch(issue -> issue.contains("cluster_name"));
         assertThat(view.dependencies().getFirst().status()).isEqualTo("AMBIGUOUS_CLUSTER");
         assertThat(view.data()).isEmpty();
@@ -67,12 +67,12 @@ class AppMonitoringServiceTest {
     }
 
     @Test void batchQueriesBoundTenantAndWorkloadRetainRealZeroAndPartialFailure() {
-        var live = new PlatformAppRelease();
+        PlatformAppRelease live = new PlatformAppRelease();
         live.setSnapshotJson("{\"services\":{\"api\":{\"port\":8080,\"expose\":\"gateway-http\"},\"worker\":{}}}");
         app.setLiveReleaseNo(2);
         when(releases.selectByNo("a",2)).thenReturn(live);
         when(perms.has("tenant:workload:get")).thenReturn(true);
-        var row = new PromResult<AppMonitoringService.Labels>();
+        PromResult<AppMonitoringService.Labels> row = new PromResult<AppMonitoringService.Labels>();
         row.setMetric(new AppMonitoringService.Labels(null,"rps"));
         row.setValues(List.of(List.of("100","0"),List.of("130","NaN")));
         when(thanos.monitor(anyString(),anyLong(),anyLong(),eq(180),anyBoolean(),eq(AppMonitoringService.Labels.class)))
@@ -83,12 +83,12 @@ class AppMonitoringServiceTest {
                     }
                     return query.contains("source_workload_namespace") ? List.of(row) : List.of();
                 });
-        var view = service.monitor("a","t",6);
+        AppMonitoringService.View view = service.monitor("a","t",6);
         assertThat(view.end() - view.start()).isEqualTo(21600);
         assertThat(view.data().get("@app").get("rps")).containsExactly(new AppMonitoringService.Point(100,0));
         assertThat(view.workloads()).extracting(AppMonitoringService.Workload::name).containsExactly("orders-api","orders-worker");
         assertThat(view.issues()).containsExactly("窗口重启数查询失败");
-        var sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(thanos,times(4)).monitor(sql.capture(),anyLong(),anyLong(),eq(180),anyBoolean(),eq(AppMonitoringService.Labels.class));
         assertThat(sql.getAllValues()).allMatch(q -> q.contains("cluster_name=\"cluster-one\""));
         assertThat(sql.getAllValues().get(0)).contains("kube_replicaset_owner","owner_name=~\"orders-api|orders-worker\"","namespace=\"ns\"");
@@ -97,16 +97,17 @@ class AppMonitoringServiceTest {
     }
 
     @Test void dependenciesRequirePermissionAndResolveSharedInstanceOnlyOnce() {
-        var shared = dependency("cache","MIDDLEWARE","shared");
-        var alias = dependency("other","MIDDLEWARE","shared");
-        var external = dependency("outside","EXTERNAL",null);
+        PlatformAppDependency shared = dependency("cache","MIDDLEWARE","shared");
+        PlatformAppDependency alias = dependency("other","MIDDLEWARE","shared");
+        PlatformAppDependency external = dependency("outside","EXTERNAL",null);
         when(deps.selectByApp("a")).thenReturn(List.of(shared,alias,external));
-        var denied = service.monitor("a","t",1);
+        AppMonitoringService.View denied = service.monitor("a","t",1);
         assertThat(denied.dependencies()).extracting(AppMonitoringService.Dependency::status)
                 .containsExactly("FORBIDDEN","FORBIDDEN","EXTERNAL");
         verifyNoInteractions(instances,thanos);
         when(perms.has(OverviewPermissions.MIDDLEWARE_READ)).thenReturn(true);
-        var instance = new PlatformMiddlewareInstance(); instance.setId("shared"); instance.setCode("redis");
+        PlatformMiddlewareInstance instance =
+                new PlatformMiddlewareInstance(); instance.setId("shared"); instance.setCode("redis");
         instance.setTenantId("t"); instance.setClusterId("c"); instance.setNamespace("other-ns");
         instance.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("shared")).thenReturn(instance);
@@ -114,11 +115,11 @@ class AppMonitoringServiceTest {
         verifyNoInteractions(middleware,thanos);
         when(namespaces.selectByTenantClusterNs("t","c","other-ns")).thenReturn(new PlatformTenantNamespace());
         when(middleware.podNames(instance,true)).thenReturn(List.of("redis-0","redis-1"));
-        var data = service.monitor("a","t",1);
+        AppMonitoringService.View data = service.monitor("a","t",1);
         assertThat(data.dependencies().getFirst().metrics()).extracting(AppMonitoringService.Definition::key)
                 .containsExactlyInAnyOrder("up","commands","memory");
         verify(middleware).podNames(instance,true);
-        var sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(thanos).monitor(sql.capture(),anyLong(),anyLong(),eq(30),eq(false),eq(AppMonitoringService.Labels.class));
         assertThat(sql.getValue()).contains("namespace=\"other-ns\"","pod=~\"redis-0|redis-1\"","dep:shared");
     }
@@ -126,21 +127,22 @@ class AppMonitoringServiceTest {
     @Test void elasticsearchHealthDistinguishesColorsInTheSameScopedQuery() {
         when(perms.has(OverviewPermissions.MIDDLEWARE_READ)).thenReturn(true);
         when(deps.selectByApp("a")).thenReturn(List.of(dependency("search", "MIDDLEWARE", "es")));
-        var instance = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance instance = new PlatformMiddlewareInstance();
         instance.setId("es"); instance.setCode("elasticsearch"); instance.setTenantId("t");
         instance.setClusterId("c"); instance.setNamespace("ns"); instance.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("es")).thenReturn(instance);
         when(middleware.podNames(instance,true)).thenReturn(List.of("es-0"));
-        var view = service.monitor("a","t",24);
+        AppMonitoringService.View view = service.monitor("a","t",24);
         assertThat(view.dependencies().getFirst().metrics()).extracting(AppMonitoringService.Definition::key)
                 .containsExactly("health", "unassigned", "search");
-        var sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(thanos).monitor(sql.capture(),anyLong(),anyLong(),eq(720),eq(false),eq(AppMonitoringService.Labels.class));
         assertThat(sql.getValue()).containsSubsequence("color=\"red\"", "color=\"yellow\"", "color=\"green\"")
                 .contains("dep:es", "cluster_name=\"cluster-one\",namespace=\"ns\",pod=~\"es-0\"");
     }
 
     private PlatformAppDependency dependency(String key, String type, String id) {
-        var d = new PlatformAppDependency(); d.setDepKey(key); d.setType(type); d.setInstanceId(id); return d;
+        PlatformAppDependency d =
+                new PlatformAppDependency(); d.setDepKey(key); d.setType(type); d.setInstanceId(id); return d;
     }
 }

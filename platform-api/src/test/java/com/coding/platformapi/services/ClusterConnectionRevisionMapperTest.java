@@ -7,11 +7,14 @@ import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.sql.Date;
+import java.sql.Statement;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,19 +22,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClusterConnectionRevisionMapperTest {
     @Test
     void normalProbeKeepsClientsWhileRotationDisableAndDeletionInvalidateThem() throws Exception {
-        var db = new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
-        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
+        UnpooledDataSource db =
+                new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
+        Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
         String path = "mapper/k8s/K8sClusterMapper.xml";
-        try (var xml = Resources.getResourceAsStream(path)) {
+        try (InputStream xml = Resources.getResourceAsStream(path)) {
             new XMLMapperBuilder(xml, config, path, config.getSqlFragments()).parse();
         }
-        try (var session = new SqlSessionFactoryBuilder().build(config).openSession(true);
-             var sql = session.getConnection().createStatement()) {
+        try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession(true);
+             Statement sql = session.getConnection().createStatement()) {
             sql.execute("CREATE TABLE k8s_cluster (cluster_id VARCHAR PRIMARY KEY, enabled INT, "
                     + "kubeconfig VARCHAR, status VARCHAR, deleted_at TIMESTAMP, probed_versions VARCHAR, connection_revision BIGINT DEFAULT 1)");
             sql.execute("INSERT INTO k8s_cluster (cluster_id,enabled) VALUES ('c',1)");
-            var mapper = session.getMapper(K8sClusterMapper.class);
-            var patch = new K8sCluster();
+            K8sClusterMapper mapper = session.getMapper(K8sClusterMapper.class);
+            K8sCluster patch = new K8sCluster();
             patch.setClusterId("c");
             patch.setStatus(K8sCluster.ClusterStatus.CONNECTED);
             mapper.updateByPrimaryKeySelective(patch);
@@ -48,7 +52,7 @@ class ClusterConnectionRevisionMapperTest {
             patch.setKubeconfig(null);
             patch.setEnabled(0);
             mapper.updateByPrimaryKeySelective(patch);
-            var disabled = mapper.selectConnectionState("c");
+            K8sCluster disabled = mapper.selectConnectionState("c");
             assertThat(disabled.getConnectionRevision()).isEqualTo(3);
             assertThat(disabled.getEnabled()).isZero();
             assertThat(mapper.lockProbedVersions("c")).isNull();

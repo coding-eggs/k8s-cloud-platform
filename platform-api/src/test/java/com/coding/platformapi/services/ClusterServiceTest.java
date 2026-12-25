@@ -85,7 +85,7 @@ class ClusterServiceTest {
 
     @Test
     void savesOnlyVerifiedFactsAndKeepsManualValuesAndMoreRecentResults() {
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setConnectionRevision(4);
         cluster.setVersion("v1.35.7");
         cluster.setProbedVersionsJson("""
@@ -94,11 +94,11 @@ class ClusterServiceTest {
                 """);
         when(clusterMapper.lockProbedVersions("c")).thenReturn(cluster);
         when(adminClient.environment("c")).thenReturn(new ClusterEnvironment("v1.37.4","docker"));
-        var calico = new ComponentStatusDTO();
+        ComponentStatusDTO calico = new ComponentStatusDTO();
         calico.setCode("calico");
         calico.setState(ClusterComponentService.UNHEALTHY);
         calico.setVersion("v3.30.3");
-        var istio = new ComponentStatusDTO();
+        ComponentStatusDTO istio = new ComponentStatusDTO();
         istio.setCode("istio");
         istio.setState(ClusterComponentService.UNKNOWN);
         when(clusterMapper.saveProbedVersions(ArgumentMatchers.eq("c"),
@@ -108,7 +108,7 @@ class ClusterServiceTest {
         });
         assertThat(svc.saveProbedVersions("c",4,20,List.of(calico,istio))).containsExactly("version","calicoVersion");
         when(clusterMapper.listAll()).thenReturn(List.of(cluster));
-        var result = svc.list().getFirst();
+        K8sCluster result = svc.list().getFirst();
         assertThat(result.getVersion()).isEqualTo("v1.35.7");
         assertThat(result.getProbedVersions().get("version").value()).isEqualTo("v1.37.4");
         assertThat(result.getProbedVersions().get("istioVersion").value()).isEqualTo("1.31.3");
@@ -199,7 +199,7 @@ class ClusterServiceTest {
     @Test
     void overview_derives_node_summary_and_lists_unready_or_pressured_nodes() {
         stubCluster(null);
-        var sample = aggregateWithNodes();
+        ClusterAggregateDTO sample = aggregateWithNodes();
         sample.setServerVersion("v1.37.4");
         when(adminClient.resourceAggregate("c1")).thenReturn(sample);
         // per-ns 与合计改由 ns 切片现算：夹具仍让它等于旧聚合里的数字（合计=Σ明细）
@@ -355,20 +355,20 @@ class ClusterServiceTest {
 
     @Test
     void deleteUnrelatedClusterAndSaveTheSameRole() {
-        var unrelated = new K8sCluster();
+        K8sCluster unrelated = new K8sCluster();
         unrelated.setClusterId("other");
         when(clusterMapper.selectByPrimaryKey("other")).thenReturn(unrelated);
-        var key = new ClusterKeyRequest();
+        ClusterKeyRequest key = new ClusterKeyRequest();
         key.setClusterId("other");
         svc.delete(key);
         verify(clusterMapper).updateByPrimaryKeySelective(argThat(change ->
                 "other".equals(change.getClusterId()) && change.getDeletedAt() != null));
 
-        var target = new K8sCluster();
+        K8sCluster target = new K8sCluster();
         target.setClusterId("business");
         target.setClusterRole("BUSINESS");
         when(clusterMapper.selectByPrimaryKey("business")).thenReturn(target);
-        var update = new ClusterUpdateRequest();
+        ClusterUpdateRequest update = new ClusterUpdateRequest();
         update.setClusterId("business");
         update.setClusterRole("business");
         update.setDescription("new description");
@@ -482,12 +482,12 @@ class ClusterServiceTest {
     }
 
     private void rejectDisable(String id, String role, String message) {
-        var c = new K8sCluster();
+        K8sCluster c = new K8sCluster();
         c.setClusterId(id);
         c.setEnabled(1);
         c.setClusterRole(role);
         when(clusterMapper.selectByPrimaryKey(id)).thenReturn(c);
-        var request = new ClusterToggleRequest();
+        ClusterToggleRequest request = new ClusterToggleRequest();
         request.setClusterId(id);
         request.setEnabled(0);
         assertThatThrownBy(() -> svc.toggleEnabled(request)).hasMessageContaining(message);
@@ -499,17 +499,17 @@ class ClusterServiceTest {
     }
 
     @Test void disabledBusinessCannotBecomeManagementAndLegacyManagementCanRecover() {
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setClusterId("c1");
         cluster.setClusterRole("BUSINESS");
         cluster.setEnabled(0);
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster);
-        var update = new ClusterUpdateRequest();
+        ClusterUpdateRequest update = new ClusterUpdateRequest();
         update.setClusterId("c1");
         update.setClusterRole("MANAGEMENT");
         assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("先启用");
         cluster.setClusterRole("MANAGEMENT");
-        var enable = new ClusterToggleRequest();
+        ClusterToggleRequest enable = new ClusterToggleRequest();
         enable.setClusterId("c1");
         enable.setEnabled(1);
         svc.toggleEnabled(enable);
@@ -517,12 +517,12 @@ class ClusterServiceTest {
     }
 
     @Test void unrelatedBusinessClusterStillAllowsDisable() {
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setClusterId("other");
         cluster.setEnabled(1);
         cluster.setClusterRole("BUSINESS");
         when(clusterMapper.selectByPrimaryKey("other")).thenReturn(cluster);
-        var toggle = new ClusterToggleRequest();
+        ClusterToggleRequest toggle = new ClusterToggleRequest();
         toggle.setClusterId("other");
         toggle.setEnabled(0);
         svc.toggleEnabled(toggle);

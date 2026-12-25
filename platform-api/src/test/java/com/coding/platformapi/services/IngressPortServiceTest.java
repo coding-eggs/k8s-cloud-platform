@@ -74,10 +74,10 @@ class IngressPortServiceTest {
 
     @Test
     void resyncOnlyActiveHttpsNamespacesOncePerNamespace() {
-        var protocols = List.of("HTTPS", "HTTP", "HTTPS_R", "HTTPS", "HTTPS", "HTTPS");
-        var namespaces = List.of("shop", "plain", "draft", "billing", "shop", "old");
+        List<String> protocols = List.of("HTTPS", "HTTP", "HTTPS_R", "HTTPS", "HTTPS", "HTTPS");
+        List<String> namespaces = List.of("shop", "plain", "draft", "billing", "shop", "old");
         for (int i = 0; i < protocols.size(); i++) {
-            var port = row(i + 1, 20000 + i, i == 5 ? "RELEASED" : "ACTIVE", i == 5 ? NOW : null);
+            PlatformIngressPort port = row(i + 1, 20000 + i, i == 5 ? "RELEASED" : "ACTIVE", i == 5 ? NOW : null);
             port.setNamespace(namespaces.get(i));
             port.setProtocol(protocols.get(i));
             rows.add(port);
@@ -169,7 +169,7 @@ class IngressPortServiceTest {
     @Test
     void httpsDraftReservesOnlyThePortAndPrecheckActivatesIt() {
         assertThat(svc.lock(C, "shop", "app1", "api", "HTTPS", POOL)).isTrue();
-        var cap = ArgumentCaptor.forClass(PlatformIngressPort.class);
+        ArgumentCaptor<PlatformIngressPort> cap = ArgumentCaptor.forClass(PlatformIngressPort.class);
         verify(mapper).insert(cap.capture());
         PlatformIngressPort draft = cap.getValue();
         assertThat(draft.getProtocol()).isEqualTo("HTTPS_R");

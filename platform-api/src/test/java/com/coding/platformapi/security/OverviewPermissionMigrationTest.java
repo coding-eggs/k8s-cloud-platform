@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +50,7 @@ class OverviewPermissionMigrationTest {
                     .containsPattern(Pattern.quote("'" + r[0] + "'") + "\\s*,\\s*'API'\\s*,\\s*'platform-api'\\s*,\\s*"
                             + Pattern.quote("'" + r[1] + "'") + "\\s*,\\s*'" + r[2] + "'\\s*,\\s*"
                             + Pattern.quote("'" + r[3] + "'"));
-            var roles = Pattern.compile("'(builtin_role_\\w+)'\\s*,\\s*'" + r[0] + "'")
+            List<String> roles = Pattern.compile("'(builtin_role_\\w+)'\\s*,\\s*'" + r[0] + "'")
                     .matcher(sql).results().map(m -> m.group(1)).toList();
             assertThat(roles).as(r[0]).containsExactlyInAnyOrder(Arrays.copyOfRange(r, 4, r.length));
         }
@@ -58,13 +59,13 @@ class OverviewPermissionMigrationTest {
     @Test
     void clusterTabMigrationsMatchBootstrap() throws Exception {
         String sql = Files.readString(SQL);
-        for (var migration : new String[]{"V2026_12_16_5__cluster_admission_webhooks.sql",
+        for (String migration : new String[]{"V2026_12_16_5__cluster_admission_webhooks.sql",
                 "V2026_12_16_6__cluster_custom_resources.sql", "V2026_12_16_7__admission_webhook_maintenance.sql",
                 "V2026_12_17_1__native_admission_policies.sql"}) {
             String script = Files.readString(DB.resolve("migration").resolve(migration));
-            var rows = script.lines().map(String::strip).filter(l -> l.startsWith("('")).toList();
+            List<String> rows = script.lines().map(String::strip).filter(l -> l.startsWith("('")).toList();
             assertThat(rows).hasSize(migration.contains("maintenance") ? 4 : migration.contains("admission_webhooks") ? 2 : 6);
-            for (var row : rows) {
+            for (String row : rows) {
                 assertThat(sql).containsOnlyOnce(row.substring(0, row.lastIndexOf(')') + 1));
             }
             assertThat(script).doesNotContain("tenant:", "builtin_role_tenant");
@@ -74,9 +75,9 @@ class OverviewPermissionMigrationTest {
     @Test
     void noRoleBindingToUnknownPermission() throws Exception {
         String sql = Files.readString(SQL);
-        var permissions = Pattern.compile("\\('([\\w-]+)'\\s*,\\s*'(?:API|Page|Button)'")
+        List<String> permissions = Pattern.compile("\\('([\\w-]+)'\\s*,\\s*'(?:API|Page|Button)'")
                 .matcher(sql).results().map(m -> m.group(1)).toList();
-        var bound = Pattern.compile("'builtin_role_\\w+'\\s*,\\s*'(perm_\\w+)'")
+        List<String> bound = Pattern.compile("'builtin_role_\\w+'\\s*,\\s*'(perm_\\w+)'")
                 .matcher(sql).results().map(m -> m.group(1)).distinct().toList();
         assertThat(bound).isNotEmpty();
         assertThat(permissions).containsAll(bound);

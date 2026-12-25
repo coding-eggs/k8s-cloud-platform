@@ -2,6 +2,7 @@ package com.coding.data.mapper.system;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -19,7 +20,7 @@ class PlatformPipelineRunMapperXmlTest {
             "parameters_json", "deploy_status");
 
     private static String xml() throws Exception {
-        try (var in = PlatformPipelineRunMapperXmlTest.class
+        try (InputStream in = PlatformPipelineRunMapperXmlTest.class
                 .getResourceAsStream("/mapper/system/PlatformPipelineRunMapper.xml")) {
             assertThat(in).as("mapper XML 必须在 classpath 上").isNotNull();
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

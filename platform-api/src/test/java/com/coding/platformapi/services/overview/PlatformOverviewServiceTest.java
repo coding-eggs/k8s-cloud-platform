@@ -108,14 +108,14 @@ class PlatformOverviewServiceTest {
 
     @Test
     void nodeIssuesIdentifyEachClusterWithNotReadyNodes() {
-        var a = snap(List.of());
+        ClusterSnapshotDTO a = snap(List.of());
         a.setNodeHealth(List.of(node("worker", false)));
-        var b = snap(List.of());
+        ClusterSnapshotDTO b = snap(List.of());
         b.setNodeHealth(List.of(node("worker", false), node("worker-2", false), node("control-plane", true)));
         when(clusters.snapshot("A")).thenReturn(a);
         when(clusters.snapshot("B")).thenReturn(b);
 
-        var view = service.overview();
+        PlatformOverviewView view = service.overview();
 
         assertThat(view.nodes().notReady()).isEqualTo(3);
         assertThat(view.nodeIssues()).extracting(issue -> issue.clusterId() + ":" + issue.notReady())

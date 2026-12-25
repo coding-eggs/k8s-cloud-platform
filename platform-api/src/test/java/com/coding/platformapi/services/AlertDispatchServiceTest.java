@@ -377,11 +377,11 @@ class AlertDispatchServiceTest {
         when(users.platformAdminUserIds()).thenReturn(List.of("platform"));
         when(users.emailsOf(any())).thenAnswer(inv -> inv.<Collection<String>>getArgument(0)
                 .stream().map(uid -> uid + "@x.com").toList());
-        var first = event(1, "first", "{\"platform_notify\":\"global\"}", "firing");
-        var second = event(2, "second", first.getLabels(), "firing");
-        var third = event(3, "first", first.getLabels(), "firing");
-        var history = event(4, "previous", first.getLabels(), "resolved");
-        var binding = new RuleNotify();
+        PlatformAlertEvent first = event(1, "first", "{\"platform_notify\":\"global\"}", "firing");
+        PlatformAlertEvent second = event(2, "second", first.getLabels(), "firing");
+        PlatformAlertEvent third = event(3, "first", first.getLabels(), "firing");
+        PlatformAlertEvent history = event(4, "previous", first.getLabels(), "resolved");
+        RuleNotify binding = new RuleNotify();
         binding.setUserIds("[\"u3\"]");
         third.setAnnotations("{\"platform_rule\":\"custom\"}");
         history.setAnnotations(third.getAnnotations());

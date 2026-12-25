@@ -28,10 +28,10 @@ class ClusterAvailabilityProberTest {
 
     @Test
     void 首轮探活在后台立即执行且阻塞时应用仍能完成启动() throws Exception {
-        var store = mock(K8sClusterMapper.class);
-        var startup = Thread.currentThread();
-        var started = new CompletableFuture<Thread>();
-        var release = new CountDownLatch(1);
+        K8sClusterMapper store = mock(K8sClusterMapper.class);
+        Thread startup = Thread.currentThread();
+        CompletableFuture<Thread> started = new CompletableFuture<Thread>();
+        CountDownLatch release = new CountDownLatch(1);
         when(store.listAll()).thenAnswer(call -> {
             started.complete(Thread.currentThread());
             if (Thread.currentThread() != startup) {
@@ -40,7 +40,7 @@ class ClusterAvailabilityProberTest {
             return List.of();
         });
 
-        try (var context = new AnnotationConfigApplicationContext()) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.registerBean(K8sClusterMapper.class, () -> store);
             context.registerBean(PlatformTenantMapper.class, () -> mock(PlatformTenantMapper.class));
             context.registerBean(PlatformTenantNamespaceMapper.class, () -> mock(PlatformTenantNamespaceMapper.class));

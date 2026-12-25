@@ -35,7 +35,7 @@ class VolumeSnapshotClusterServiceTest {
 
     @Test
     void missingApiExplainsThePrerequisiteBeforeAnyResourceRequest() {
-        var classes = new VolumeSnapshotClassDTO();
+        VolumeSnapshotClassDTO classes = new VolumeSnapshotClassDTO();
         classes.setClusterId("c1");
         when(api.discovery("c1")).thenReturn(List.of());
         for (Runnable read : List.<Runnable>of(() -> svc.listClasses(classes), () -> svc.listContents(query()),
@@ -56,7 +56,7 @@ class VolumeSnapshotClusterServiceTest {
         verify(k8s, never()).listAll(any(VolumeSnapshotDTO.class));
         assertThatThrownBy(() -> svc.getClass("sc", null, "c1")).hasMessageContaining("VolumeSnapshotClass");
         when(api.discovery("c1")).thenReturn(List.of("volumesnapshotclasses"));
-        var sc = new VolumeSnapshotClassDTO();
+        VolumeSnapshotClassDTO sc = new VolumeSnapshotClassDTO();
         sc.setClusterId("c1");
         when(k8s.list(sc)).thenReturn(List.of(sc));
         assertThat(svc.listClasses(sc)).containsExactly(sc);
@@ -65,7 +65,7 @@ class VolumeSnapshotClusterServiceTest {
 
     @Test
     void discoveryFailureIsNotReportedAsMissingCrd() {
-        var error = new CloudPlatformException(403, "禁止探测");
+        CloudPlatformException error = new CloudPlatformException(403, "禁止探测");
         when(api.discovery("c1")).thenThrow(error);
         assertThatThrownBy(() -> svc.listContents(query())).isSameAs(error);
         verifyNoInteractions(k8s);

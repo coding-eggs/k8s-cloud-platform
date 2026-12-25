@@ -11,6 +11,7 @@ import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.io.IOException;
@@ -50,7 +51,7 @@ public final class CalicoHostEndpoints {
 
     /** 只读兼容旧版数据存储。编辑仅允许平台管理的 v3 默认配置。 */
     public static CalicoHostEndpointStatusDTO status(KubernetesClient client) {
-        var current = client.genericKubernetesResources(CONFIG).withName("default").get();
+        GenericKubernetesResource current = client.genericKubernetesResources(CONFIG).withName("default").get();
         boolean legacy = current == null;
         if (legacy) {
             current = client.genericKubernetesResources(LEGACY_CONFIG).withName("default").get();
@@ -66,8 +67,9 @@ public final class CalicoHostEndpoints {
         if (legacy) {
             return readOnly(enabled, "旧版 Calico 配置仅供查看");
         }
-        var installation = client.genericKubernetesResources(INSTALLATION).withName("default").get();
-        var annotations = installation == null ? null : installation.getMetadata().getAnnotations();
+        GenericKubernetesResource installation =
+                client.genericKubernetesResources(INSTALLATION).withName("default").get();
+        Map<String, String> annotations = installation == null ? null : installation.getMetadata().getAnnotations();
         if (annotations == null || !"platform-tigera-operator".equals(annotations.get("meta.helm.sh/release-name"))
                 || !"tigera-operator".equals(annotations.get("meta.helm.sh/release-namespace"))) {
             return readOnly(enabled, "未确认由平台管理的 Calico 安装，配置仅供查看");
@@ -91,13 +93,13 @@ public final class CalicoHostEndpoints {
     /** 在 CRD 就绪后、Helm 安装前判断。升级时只有表单明确提交的变更才会写入。 */
     public static Optional<CalicoHostEndpoints> prepare(KubernetesClient client, Path chartDir, String action,
                                                        ReleaseInstallSpecDTO spec) throws IOException {
-        var config = client.genericKubernetesResources(CONFIG).withName("default");
+        Resource<GenericKubernetesResource> config = client.genericKubernetesResources(CONFIG).withName("default");
         Boolean requested = spec.getCalicoHostEndpointAutoCreate();
         if ("UPGRADE".equals(action)) {
             if (requested == null) {
                 return Optional.empty();
             }
-            var live = status(client);
+            CalicoHostEndpointStatusDTO live = status(client);
             if (!live.editable()) {
                 throw new IllegalStateException(live.reason());
             }
@@ -118,8 +120,8 @@ public final class CalicoHostEndpoints {
         if (Boolean.FALSE.equals(requested)) {
             return Optional.empty();
         }
-        var file = chartDir.resolveSibling("host-endpoint-defaults.yaml");
-        var values = YAML.readTree(Files.readString(file));
+        Path file = chartDir.resolveSibling("host-endpoint-defaults.yaml");
+        JsonNode values = YAML.readTree(Files.readString(file));
         String autoCreate = values.path("autoCreate").asString("");
         if ("Disabled".equals(autoCreate) && requested == null) {
             return Optional.empty();
@@ -138,7 +140,7 @@ public final class CalicoHostEndpoints {
             String version = expectedVersion;
             if (version == null) {
                 // 不能用只有 node 的精简对象抢先创建 default，缺失的控制器可能被禁用。
-                var current = config.get();
+                GenericKubernetesResource current = config.get();
                 if (current == null) {
                     current = config.waitUntilCondition(Objects::nonNull, 3, TimeUnit.MINUTES);
                 }
@@ -150,9 +152,10 @@ public final class CalicoHostEndpoints {
                 }
                 version = current.getMetadata().getResourceVersion();
             }
-            var patch = Map.of("metadata", Map.of("resourceVersion", version),
+            Map<String, Map<String, ? extends Object>> patch = Map.of("metadata", Map.of("resourceVersion", version),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", changes))));
-            var updated = config.patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
+            GenericKubernetesResource updated =
+                    config.patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
             if (!matches(updated)) {
                 throw new IllegalStateException("写入后核对 HostEndpoint 配置未通过");
             }

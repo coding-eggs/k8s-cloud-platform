@@ -4,12 +4,14 @@ import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.HarborExternalSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.OtelEsSecretRequestDTO;
@@ -55,10 +57,13 @@ import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.VersionInfo;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.APIResourceList;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -169,11 +174,11 @@ public class ComponentInstallController implements AccessBoundaryAware {
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
         List<ComponentInstallResultDTO.ReleaseStatusDTO> statuses = new ArrayList<>();
-        var readinessNotes = new LinkedHashSet<String>();
+        LinkedHashSet<String> readinessNotes = new LinkedHashSet<String>();
         boolean allOk = true;
         String firstError = null;
 
-        var releases = request.getReleases();
+        List<ReleaseInstallSpecDTO> releases = request.getReleases();
         for (int index = 0; index < releases.size(); index++) {
             ReleaseInstallSpecDTO spec = releases.get(index);
             try {
@@ -188,8 +193,9 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 }
                 allOk = false;
                 firstError = spec.getReleaseName() + " 未执行（" + reason + "），已停止后续操作";
-                for (var pending : releases.subList(index, releases.size())) {
-                    var skipped = new ComponentInstallResultDTO.ReleaseStatusDTO();
+                for (ReleaseInstallSpecDTO pending : releases.subList(index, releases.size())) {
+                    ComponentInstallResultDTO.ReleaseStatusDTO skipped =
+                            new ComponentInstallResultDTO.ReleaseStatusDTO();
                     skipped.setReleaseName(pending.getReleaseName());
                     skipped.setChartVersion(pending.getChartVersion());
                     skipped.setStatus("SKIPPED");
@@ -208,9 +214,11 @@ public class ComponentInstallController implements AccessBoundaryAware {
                         && helm.hasSuccessfulRevision(kubeconfig, spec.getReleaseName(), spec.getNamespace())) {
                     continue;
                 }
-                var storage = longhorn ? new LonghornLifecycle(clientFactory.getAdminClient(request.getClusterId()), request) : null;
+                LonghornLifecycle storage =
+                        longhorn ? new LonghornLifecycle(clientFactory.getAdminClient(request.getClusterId()), request) : null;
                 if (storage != null && "UNINSTALL".equals(request.getAction())) {
-                    var result = storage.uninstall(() -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
+                    HelmResult result =
+                            storage.uninstall(() -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
                     st.setStatus(result.ok() ? "SUCCESS" : "FAILED");
                     st.setMessage(result.output());
                     statuses.add(st);
@@ -301,7 +309,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 }
                 Path preparedValues = valuesFile;
                 // Longhorn 自有节点、磁盘及 CSI 验收，保持严格等待。
-                var wait = longhorn ? null : ComponentReadiness.prepare(clientFactory.getAdminClient(request.getClusterId()),
+                ComponentReadiness wait = longhorn ? null : ComponentReadiness.prepare(clientFactory.getAdminClient(request.getClusterId()),
                         spec.getNamespace(), rendered.output());
                 Supplier<HelmResult> install = () -> wait == null
                         ? helm.apply(kubeconfig, chartDir, preparedValues, spec.getReleaseName(), spec.getNamespace(), labels(request))
@@ -366,7 +374,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
     }
 
     private static boolean isOperatorBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec) {
-        var releases = request.getReleases();
+        List<ReleaseInstallSpecDTO> releases = request.getReleases();
         if (releases.size() < 2 || spec != releases.getFirst()) {
             return false;
         }
@@ -375,7 +383,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (!otel && !tekton) {
             return false;
         }
-        var last = releases.getLast();
+        ReleaseInstallSpecDTO last = releases.getLast();
         return spec.getChartCode().equals(last.getChartCode())
                 && spec.getReleaseName().equals(last.getReleaseName())
                 && spec.getNamespace().equals(last.getNamespace())
@@ -398,7 +406,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 || request.getToken() == null || request.getToken().isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "平台告警联动参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         client.secrets().inNamespace(request.getNamespace())
                 .resource(PlatformAlertingObjects.secret(request.getNamespace(), request.getToken()))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
@@ -426,7 +434,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 || isBlank(request.getTargetNamespace()) || isBlank(request.getTargetSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 对象存储参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret source = client.secrets().inNamespace(request.getNamespace())
                 .withName(request.getSecretName()).get();
         if (source == null) {
@@ -499,7 +507,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace()) || isBlank(request.getSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "SeaweedFS admin Secret 参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret existing = client.secrets().inNamespace(request.getNamespace())
                 .withName(request.getSecretName()).get();
         if (existing != null && SeaweedAdminSecretObjects.hasCredentials(existing.getData())) {
@@ -526,7 +534,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace()) || isBlank(request.getSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Harbor Secret 参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret existing = client.secrets().inNamespace(request.getNamespace())
                 .withName(request.getSecretName()).get();
         if (existing != null && HarborSecretObjects.hasAllKeys(existing.getData())) {
@@ -562,7 +570,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace()) || isBlank(request.getSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Harbor Secret 参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret secret = client.secrets().inNamespace(request.getNamespace())
                 .withName(request.getSecretName()).get();
         String encoded = secret == null || secret.getData() == null
@@ -590,7 +598,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Harbor 外部依赖参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         ensureNamespace(client, request.getNamespace());
 
         if (request.isDatabaseExternal()) {
@@ -688,7 +696,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace()) || isBlank(request.getSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "证书 Secret 参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         client.secrets().inNamespace(request.getNamespace())
                 .resource(TlsSecretObjects.build(request.getNamespace(), request.getSecretName(),
                         request.getCertPem(), request.getKeyPem()))
@@ -725,7 +733,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                                 + ThanosObjstoreObjects.supportedKeyPairs() + "）");
             }
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret target = TempoObjstoreObjects.build(credentials[0], credentials[1],
                 request.getTargetNamespace(), request.getTargetSecretName());
         client.secrets().inNamespace(request.getTargetNamespace())
@@ -753,7 +761,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 || isBlank(request.getTargetNamespace()) || isBlank(request.getTargetSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "ES 凭证参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         Secret source = client.secrets().inNamespace(request.getNamespace())
                 .withName(request.getSecretName()).get();
         if (source == null) {
@@ -803,7 +811,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         if (isBlank(request.getNamespace())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "缺少命名空间");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         if (client.apiextensions().v1().customResourceDefinitions()
                 .withName("servicemonitors.monitoring.coreos.com").get() == null) {
             return new ResponseData<>(false);
@@ -880,21 +888,21 @@ public class ComponentInstallController implements AccessBoundaryAware {
             }
             l.setTlsMode(mode);
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         if (client.apiextensions().v1().customResourceDefinitions()
                 .withName(ExternalGatewayObjects.CRD_NAME).get() == null) {
             return new ResponseData<>(false);
         }
         boolean merge = Boolean.TRUE.equals(request.getMerge());
         boolean platformGateway = "istio-system".equals(request.getNamespace()) && "external-gateway".equals(request.getName());
-        var https = request.getIstioHttps();
+        AppGatewayHttps.Settings https = request.getIstioHttps();
         if (https != null && (merge || !platformGateway)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "只有 Istio 组件可配置应用网关 HTTPS 证书");
         }
         List<Map<String, Object>> specs = ExternalGatewayObjects.listenerSpecs(request.getListeners());
         Map<String, String> allowedLabels = request.getAllowedListenerLabels();
         if (merge || platformGateway) {
-            var existing = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
+            GenericKubernetesResource existing = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                     .inNamespace(request.getNamespace()).withName(request.getName()).get();
             specs = ExternalGatewayObjects.reconcileListeners(existing, specs, merge);
             if (merge) {
@@ -907,7 +915,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 }
             }
         }
-        var gateway = ExternalGatewayObjects.buildWithSpecs(request.getNamespace(), request.getName(),
+        GenericKubernetesResource gateway = ExternalGatewayObjects.buildWithSpecs(request.getNamespace(), request.getName(),
                 request.getServiceName(), specs, allowedLabels);
         ExternalGatewayObjects.setApplicationHttps(gateway, https);
         client.genericKubernetesResources(ExternalGatewayObjects.CRD)
@@ -933,7 +941,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 || isBlank(request.getGatewayName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Telemetry 参数不完整");
         }
-        var client = clientFactory.getAdminClient(request.getClusterId());
+        KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         if (client.apiextensions().v1().customResourceDefinitions()
                 .withName("telemetries.telemetry.istio.io").get() == null) {
             return new ResponseData<>(false);
@@ -969,12 +977,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
                                                                   @RequestParam String namespace,
                                                                   @RequestParam String name) {
         accessResolver.assertClusterAccess(clusterId);
-        var client = clientFactory.getAdminClient(clusterId);
+        KubernetesClient client = clientFactory.getAdminClient(clusterId);
         if (client.apiextensions().v1().customResourceDefinitions()
                 .withName("telemetries.telemetry.istio.io").get() == null) {
             return new ResponseData<>(new OtelTelemetryStateDTO(false, null));
         }
-        var resource = client.genericKubernetesResources(OtelTelemetryObjects.CRD)
+        GenericKubernetesResource resource = client.genericKubernetesResources(OtelTelemetryObjects.CRD)
                 .inNamespace(namespace).withName(name).get();
         if (resource == null) {
             return new ResponseData<>(new OtelTelemetryStateDTO(false, null));
@@ -995,7 +1003,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
 
     /** 集群的 {@code major.minor}（minor 可能带 "+"）：渲染要按它算 capabilities */
     static String kubeVersion(KubernetesClient client) {
-        var version = client.getKubernetesVersion();
+        VersionInfo version = client.getKubernetesVersion();
         String minor = version.getMinor() == null ? "" : version.getMinor().replaceAll("\\D", "");
         return version.getMajor() + "." + minor;
     }
@@ -1011,7 +1019,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         List<String> out = new ArrayList<>();
         for (String version : List.of("v1", "v1beta1", "v1alpha1")) {
             try {
-                var resources = client.getApiResources("admissionregistration.k8s.io/" + version);
+                APIResourceList resources = client.getApiResources("admissionregistration.k8s.io/" + version);
                 boolean served = resources != null && resources.getResources() != null
                         && resources.getResources().stream()
                         .anyMatch(r -> "mutatingadmissionpolicies".equals(r.getName()));
@@ -1059,7 +1067,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
     /** Recheck ownership at the Helm write boundary, including callers of the adapter itself. */
     private void verifyGpuInstall(ComponentInstallRequestDTO request) {
         boolean gpu = "gpu-operator".equals(request.getComponentCode());
-        for (var spec : request.getReleases()) {
+        for (ReleaseInstallSpecDTO spec : request.getReleases()) {
             if (!gpu && !"gpu-operator".equals(spec.getChartCode())
                     && !"platform-gpu-operator".equals(spec.getReleaseName())) {
                 continue;
@@ -1069,10 +1077,10 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction()))) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
             }
-            var client = clientFactory.getAdminClient(request.getClusterId());
-            var nodes = new CoreV1NodeOperations(client,
+            KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
+            CoreV1NodeOperations nodes = new CoreV1NodeOperations(client,
                     new CoreV1NodeConverter());
-            var live = new GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
+            GpuOperatorPreflightDTO live = new GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
             String blocked = GpuOperatorPolicy.valuesBlock(live, spec.getValues());
             if (blocked != null) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, blocked);

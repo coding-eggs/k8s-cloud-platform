@@ -39,8 +39,8 @@ final class SnapshotCreationReceipt {
         if (knownUid!=null || cursor==null || !intentMatches(live,run)) {
             throw uncertain(live,"资源身份不符");
         }
-        var first=new CompletableFuture<T>();
-        var options=new ListOptionsBuilder(exactName(live.getMetadata().getName()))
+        CompletableFuture<T> first=new CompletableFuture<T>();
+        ListOptions options=new ListOptionsBuilder(exactName(live.getMetadata().getName()))
                 .withResourceVersion(cursor).withTimeoutSeconds(4L).build();
         try (Watch ignored=named.watch(options,new Watcher<>() {
             public void eventReceived(Action action,T obj) {

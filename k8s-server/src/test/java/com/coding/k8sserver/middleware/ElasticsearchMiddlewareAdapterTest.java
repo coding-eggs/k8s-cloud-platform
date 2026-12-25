@@ -43,20 +43,21 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void buildsSingleNodeSetWithVersionAndStorage() {
-        var res = adapter.buildCreate(req(3)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req(3)).get(0).resource();
 
         assertThat(res.getApiVersion()).isEqualTo("elasticsearch.k8s.elastic.co/v1");
         assertThat(res.getKind()).isEqualTo("Elasticsearch");
         assertThat(spec(res)).containsEntry("version", "9.5.0");
         assertThat(nodeSet(res)).containsEntry("count", 3);
         @SuppressWarnings("unchecked")
-        var claim = (Map<String, Object>) ((List<Map<String, Object>>) nodeSet(res).get("volumeClaimTemplates")).get(0);
+        Map<String, Object> claim =
+                (Map<String, Object>) ((List<Map<String, Object>>) nodeSet(res).get("volumeClaimTemplates")).get(0);
         assertThat(((Map<String, Object>) claim.get("spec")).get("accessModes")).isEqualTo(List.of("ReadWriteOnce"));
     }
 
     @Test
     void explicitVersionIsHonoured() {
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setVersion("9.4.2");
 
         assertThat(spec(adapter.buildCreate(r).get(0).resource())).containsEntry("version", "9.4.2");
@@ -65,14 +66,15 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     void mmapIsDisabledToAvoidHostTuning() {
         @SuppressWarnings("unchecked")
-        var config = (Map<String, Object>) nodeSet(adapter.buildCreate(req(1)).get(0).resource()).get("config");
+        Map<String, Object> config =
+                (Map<String, Object>) nodeSet(adapter.buildCreate(req(1)).get(0).resource()).get("config");
         assertThat(config).containsEntry("node.store.allow_mmap", false);
     }
 
     @Test
     void scaleChangesCountAndResources() {
-        var live = adapter.buildCreate(req(1)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req(1)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setReplicas(3);
         scale.setCpuRequest("1");
         scale.setMemoryRequest("4Gi");
@@ -81,7 +83,7 @@ class ElasticsearchMiddlewareAdapterTest {
 
         assertThat(nodeSet(live)).containsEntry("count", 3);
         @SuppressWarnings("unchecked")
-        var containers = (List<Map<String, Object>>) ((Map<String, Object>) ((Map<String, Object>)
+        List<Map<String, Object>> containers = (List<Map<String, Object>>) ((Map<String, Object>) ((Map<String, Object>)
                 nodeSet(live).get("podTemplate")).get("spec")).get("containers");
         assertThat((Map<String, Object>) containers.get(0).get("resources")).isNotNull();
     }
@@ -93,17 +95,17 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void desiredPodsFollowNodeSetCount() {
-        var res = adapter.buildCreate(req(3)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req(3)).get(0).resource();
 
         assertThat(adapter.desiredPods(res, "Elasticsearch")).isEqualTo(3);
     }
 
     @Test
     void kibanaUsesTheSameRegistryAsElasticsearch() {
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setKibana(true);
         r.setImageRegistryHost("harbor.example");
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
         assertThat(spec(out.get(0).resource())).containsEntry("image",
                 "harbor.example/docker.elastic.co/elasticsearch/elasticsearch:9.5.0");
         assertThat(spec(out.get(1).resource())).containsEntry("image",
@@ -112,26 +114,27 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void kibanaToggleAddsASecondCrPointingAtTheInstance() {
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setKibana(true);
 
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
 
         assertThat(out).extracting(c -> c.resource().getKind()).containsExactly("Elasticsearch", "Kibana");
-        var kibana = out.get(1).resource();
+        GenericKubernetesResource kibana = out.get(1).resource();
         assertThat(kibana.getApiVersion()).isEqualTo("kibana.k8s.elastic.co/v1");
         // 与 ES 同名：删除/状态都按实例名逐个 context 找，不需要额外映射
         assertThat(kibana.getMetadata().getName()).isEqualTo("mw-es-abc12345");
         assertThat(spec(kibana)).containsEntry("count", 1);
         @SuppressWarnings("unchecked")
-        var ref = (Map<String, Object>) spec(kibana).get("elasticsearchRef");
+        Map<String, Object> ref = (Map<String, Object>) spec(kibana).get("elasticsearchRef");
         assertThat(ref).containsEntry("name", "mw-es-abc12345");
         assertThat(spec(kibana)).containsEntry("version", "9.5.0");
         // 命名空间有 limits 配额时，Kibana 容器没资源字段会被 quota 拒（真集群验证：一直 Pending）
         @SuppressWarnings("unchecked")
-        var podSpec = (Map<String, Object>) spec(kibana).get("podTemplate");
+        Map<String, Object> podSpec = (Map<String, Object>) spec(kibana).get("podTemplate");
         @SuppressWarnings("unchecked")
-        var containers = (List<Map<String, Object>>) ((Map<String, Object>) podSpec.get("spec")).get("containers");
+        List<Map<String, Object>> containers =
+                (List<Map<String, Object>>) ((Map<String, Object>) podSpec.get("spec")).get("containers");
         assertThat((Map<String, Object>) containers.get(0).get("resources")).containsKeys("requests", "limits");
     }
 
@@ -139,8 +142,8 @@ class ElasticsearchMiddlewareAdapterTest {
     void kibanaIsOffByDefaultAndScaleLeavesItAlone() {
         assertThat(adapter.buildCreate(req(1))).hasSize(1);
 
-        var live = adapter.buildCreate(req(3)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req(3)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(5);
         // 即便直接传入 Kibana，也不能把 ES 的扩容参数写进去。
@@ -158,7 +161,7 @@ class ElasticsearchMiddlewareAdapterTest {
     void kibanaProblemIsNullWhenGreenOrAbsent() {
         assertThat(ElasticsearchMiddlewareAdapter.kibanaProblem(null)).isNull();
 
-        var kibana = new GenericKubernetesResource();
+        GenericKubernetesResource kibana = new GenericKubernetesResource();
         kibana.setAdditionalProperty("status", Map.of("health", "green"));
         assertThat(ElasticsearchMiddlewareAdapter.kibanaProblem(kibana)).isNull();
     }
@@ -166,7 +169,7 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     void kibanaProblemSurfacesConditionMessage() {
         // ES 全绿但 Kibana 起不来时，实例状态要降级并说清原因
-        var kibana = new GenericKubernetesResource();
+        GenericKubernetesResource kibana = new GenericKubernetesResource();
         kibana.setAdditionalProperty("status", Map.of(
                 "health", "red",
                 "conditions", List.of(Map.of(
@@ -179,7 +182,7 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void kibanaProblemFallsBackToHealthWhenNoMessage() {
-        var kibana = new GenericKubernetesResource();
+        GenericKubernetesResource kibana = new GenericKubernetesResource();
         kibana.setAdditionalProperty("status", Map.of("health", "yellow"));
 
         assertThat(ElasticsearchMiddlewareAdapter.kibanaProblem(kibana)).contains("yellow");
@@ -187,41 +190,41 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void tlsIsOnByDefault() {
-        var res = adapter.buildCreate(req(1)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req(1)).get(0).resource();
 
         assertThat(spec(res)).doesNotContainKey("http");
     }
 
     @Test
     void tlsCanBeDisabledForBothElasticsearchAndKibana() {
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setTls(false);
         r.setKibana(true);
 
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
 
         @SuppressWarnings("unchecked")
-        var esHttp = (Map<String, Object>) spec(out.get(0).resource()).get("http");
+        Map<String, Object> esHttp = (Map<String, Object>) spec(out.get(0).resource()).get("http");
         assertThat(esHttp.toString()).contains("selfSignedCertificate").contains("disabled=true");
         @SuppressWarnings("unchecked")
-        var kbHttp = (Map<String, Object>) spec(out.get(1).resource()).get("http");
+        Map<String, Object> kbHttp = (Map<String, Object>) spec(out.get(1).resource()).get("http");
         assertThat(kbHttp.toString()).contains("selfSignedCertificate").contains("disabled=true");
     }
 
     @Test
     void ikInstallsViaInitContainerIntoASharedPluginsVolume() {
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setIk(true);
 
-        var res = adapter.buildCreate(r).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
         @SuppressWarnings("unchecked")
-        var podSpec = (Map<String, Object>) ((Map<String, Object>) ((List<?>) spec(res).get("nodeSets")).get(0)
+        Map<String, Object> podSpec = (Map<String, Object>) ((Map<String, Object>) ((List<?>) spec(res).get("nodeSets")).get(0)
                 instanceof Map<?, ?> ns ? ((Map<String, Object>) ns).get("podTemplate") : null);
         @SuppressWarnings("unchecked")
-        var pod = (Map<String, Object>) podSpec.get("spec");
+        Map<String, Object> pod = (Map<String, Object>) podSpec.get("spec");
 
         @SuppressWarnings("unchecked")
-        var inits = (List<Map<String, Object>>) pod.get("initContainers");
+        List<Map<String, Object>> inits = (List<Map<String, Object>>) pod.get("initContainers");
         assertThat(inits).hasSize(1);
         assertThat(inits.get(0)).containsEntry("name", "install-ik");
         assertThat(inits.get(0).get("image")).isEqualTo("docker.elastic.co/elasticsearch/elasticsearch:9.5.0");
@@ -231,25 +234,25 @@ class ElasticsearchMiddlewareAdapterTest {
         assertThat(inits.get(0).get("resources")).isNotNull();   // 配额要求 init 容器也有资源
         assertThat((List<?>) pod.get("volumes")).hasSize(1);
         @SuppressWarnings("unchecked")
-        var containers = (List<Map<String, Object>>) pod.get("containers");
+        List<Map<String, Object>> containers = (List<Map<String, Object>>) pod.get("containers");
         assertThat(containers.get(0).get("volumeMounts")).isNotNull();
     }
 
     @Test
     void ikDownloadPrefixIsConfigurable() {
         adapter.ikDownloadPrefixOverride = "https://mirror.internal/ik";   // 不带结尾斜杠
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setIk(true);
 
         @SuppressWarnings("unchecked")
-        var spec = (Map<String, Object>) adapter.buildCreate(r).get(0).resource()
+        Map<String, Object> spec = (Map<String, Object>) adapter.buildCreate(r).get(0).resource()
                 .getAdditionalProperties().get("spec");
         @SuppressWarnings("unchecked")
-        var ns = (Map<String, Object>) ((List<?>) spec.get("nodeSets")).get(0);
+        Map<String, Object> ns = (Map<String, Object>) ((List<?>) spec.get("nodeSets")).get(0);
         @SuppressWarnings("unchecked")
-        var podSpec = (Map<String, Object>) ((Map<String, Object>) ns.get("podTemplate")).get("spec");
+        Map<String, Object> podSpec = (Map<String, Object>) ((Map<String, Object>) ns.get("podTemplate")).get("spec");
         @SuppressWarnings("unchecked")
-        var inits = (List<Map<String, Object>>) podSpec.get("initContainers");
+        List<Map<String, Object>> inits = (List<Map<String, Object>>) podSpec.get("initContainers");
 
         assertThat((String) inits.get(0).get("command").toString())
                 .contains("https://mirror.internal/ik/9.5.0.zip");
@@ -258,39 +261,40 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     void ikIsOffByDefault() {
         @SuppressWarnings("unchecked")
-        var nodeSet = (Map<String, Object>) ((List<?>) spec(adapter.buildCreate(req(1)).get(0).resource())
+        Map<String, Object> nodeSet = (Map<String, Object>) ((List<?>) spec(adapter.buildCreate(req(1)).get(0).resource())
                 .get("nodeSets")).get(0);
         @SuppressWarnings("unchecked")
-        var pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
+        Map<String, Object> pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
         assertThat(pod).doesNotContainKey("initContainers");
     }
 
     @Test
     void editingCanInstallIkOnAnExistingInstanceIdempotently() {
-        var live = adapter.buildCreate(req(1)).get(0).resource();   // 创建时没勾 ik
+        GenericKubernetesResource live = adapter.buildCreate(req(1)).get(0).resource();   // 创建时没勾 ik
 
-        var scale = new MiddlewareScaleRequestDTO();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setIk(true);
         adapter.applyScale(live, ElasticsearchMiddlewareAdapter.CRD, scale);
 
         @SuppressWarnings("unchecked")
-        var nodeSet = (Map<String, Object>) ((List<?>) spec(live).get("nodeSets")).get(0);
+        Map<String, Object> nodeSet = (Map<String, Object>) ((List<?>) spec(live).get("nodeSets")).get(0);
         @SuppressWarnings("unchecked")
-        var pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
+        Map<String, Object> pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
         @SuppressWarnings("unchecked")
-        var inits = (List<Map<String, Object>>) pod.get("initContainers");
+        List<Map<String, Object>> inits = (List<Map<String, Object>>) pod.get("initContainers");
         assertThat(inits).hasSize(1);
         assertThat(inits.get(0)).containsEntry("name", "install-ik");
         // 资源没带时不能被抹掉
         @SuppressWarnings("unchecked")
-        var resources = (Map<String, Object>) ((List<Map<String, Object>>) pod.get("containers")).get(0).get("resources");
+        Map<String, Object> resources =
+                (Map<String, Object>) ((List<Map<String, Object>>) pod.get("containers")).get(0).get("resources");
         assertThat(resources).containsKeys("requests", "limits");
 
         // 再提交一次（编辑弹窗重复保存）不会加第二个 initContainer
         adapter.applyScale(live, ElasticsearchMiddlewareAdapter.CRD, scale);
         @SuppressWarnings("unchecked")
-        var again = (List<Map<String, Object>>) pod.get("initContainers");
+        List<Map<String, Object>> again = (List<Map<String, Object>>) pod.get("initContainers");
         assertThat(again).hasSize(1);
     }
 
@@ -298,7 +302,7 @@ class ElasticsearchMiddlewareAdapterTest {
     void reportsIkStateFromTheLiveCr() {
         // 详情页「已安装」按 CR 现读：台账 spec_json 只有编辑补装时才回写，
         // 创建时就勾了 IK 的老实例库里没有标记 —— 只看 DB 会把已安装显示成未安装
-        var withIk = req(1);
+        MiddlewareCreateRequestDTO withIk = req(1);
         withIk.setIk(true);
         assertThat(adapter.ikInstalled(adapter.buildCreate(withIk).get(0).resource())).isTrue();
         assertThat(adapter.ikInstalled(adapter.buildCreate(req(1)).get(0).resource())).isFalse();
@@ -308,17 +312,17 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void editingWithoutIkFlagLeavesThePodTemplateAlone() {
-        var live = adapter.buildCreate(req(1)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req(1)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(3);
 
         adapter.applyScale(live, ElasticsearchMiddlewareAdapter.CRD, scale);
 
         @SuppressWarnings("unchecked")
-        var nodeSet = (Map<String, Object>) ((List<?>) spec(live).get("nodeSets")).get(0);
+        Map<String, Object> nodeSet = (Map<String, Object>) ((List<?>) spec(live).get("nodeSets")).get(0);
         @SuppressWarnings("unchecked")
-        var pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
+        Map<String, Object> pod = (Map<String, Object>) ((Map<String, Object>) nodeSet.get("podTemplate")).get("spec");
         assertThat(pod).doesNotContainKey("initContainers");
     }
 
@@ -338,21 +342,21 @@ class ElasticsearchMiddlewareAdapterTest {
         // 默认关：只有 ES 容器
         assertThat(containers(adapter.buildCreate(req(1)).get(0).resource())).hasSize(1);
 
-        var r = req(1);
+        MiddlewareCreateRequestDTO r = req(1);
         r.setMetricsEnabled(true);
-        var cs = containers(adapter.buildCreate(r).get(0).resource());
+        List<Map<String, Object>> cs = containers(adapter.buildCreate(r).get(0).resource());
 
         assertThat(cs).hasSize(2);
-        var exporter = cs.get(1);
+        Map<String, Object> exporter = cs.get(1);
         assertThat(exporter).containsEntry("name", "elasticsearch-exporter");
         // 凭据取 ECK 生成的 Secret（实测它比 Pod 早创建，sidecar 的 secretKeyRef 安全）
-        var env = (List<Map<String, Object>>) exporter.get("env");
+        List<Map<String, Object>> env = (List<Map<String, Object>>) exporter.get("env");
         assertThat(env).anySatisfy(e -> {
             assertThat(e).containsEntry("name", "ES_PASSWORD");
             assertThat((Map<String, Object>) e.get("valueFrom")).containsKey("secretKeyRef");
         });
         // 默认开 HTTPS：地址与 TLS 跳过校验必须走命令行参数（该镜像不认 ES_URI/ES_SKIP_TLS_VERIFY——实测）
-        var args = (List<String>) exporter.get("args");
+        List<String> args = (List<String>) exporter.get("args");
         assertThat(args).contains("--es.uri=https://localhost:9200", "--es.ssl-skip-verify");
         // ECK 在 Pod 级设了 runAsNonRoot，镜像用户是 nobody（非数字）→ 必须给数字 uid
         assertThat((Map<String, Object>) exporter.get("securityContext"))
@@ -361,7 +365,7 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @Test
     void metricsSpecTargetsTheExporterPort() {
-        var spec = adapter.metricsSpec("mw-es-x", "Elasticsearch", "mwi_1");
+        MiddlewareAdapter.MetricsSpec spec = adapter.metricsSpec("mw-es-x", "Elasticsearch", "mwi_1");
 
         assertThat(spec.port()).isEqualTo(9114);
         assertThat(spec.podSelector()).isEqualTo("elasticsearch.k8s.elastic.co/cluster-name=mw-es-x");
@@ -369,19 +373,20 @@ class ElasticsearchMiddlewareAdapterTest {
 
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> containers(GenericKubernetesResource res) {
-        var pod = (Map<String, Object>) ((Map<String, Object>) nodeSet(res).get("podTemplate")).get("spec");
+        Map<String, Object> pod =
+                (Map<String, Object>) ((Map<String, Object>) nodeSet(res).get("podTemplate")).get("spec");
         return (List<Map<String, Object>>) pod.get("containers");
     }
 
     @Test
     @SuppressWarnings("unchecked")
     void ensureMetricsAddsExporterSidecarIdempotently() {
-        var live = adapter.buildCreate(req(1)).get(0).resource();   // 创建时没开指标
-        var scaleReq = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req(1)).get(0).resource();   // 创建时没开指标
+        MiddlewareScaleRequestDTO scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-es-abc12345");
 
         assertThat(adapter.ensureMetrics(live, ElasticsearchMiddlewareAdapter.CRD, scaleReq)).isTrue();
-        var cs = containers(live);
+        List<Map<String, Object>> cs = containers(live);
         assertThat(cs).hasSize(2);
         assertThat(cs.get(1)).containsEntry("name", "elasticsearch-exporter");
         assertThat((Map<String, Object>) cs.get(1).get("securityContext")).containsEntry("runAsUser", 65534);
@@ -396,7 +401,7 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     @SuppressWarnings("unchecked")
     void kibanaSpecKeepsVersionTlsAndResourcesForRecreate() {
-        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-abc12345", "9.6.1", true,
+        Map<String, Object> spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-abc12345", "9.6.1", true,
                 "harbor.example/docker.elastic.co/kibana/kibana:9.6.1");
         assertThat(spec).containsEntry("image", "harbor.example/docker.elastic.co/kibana/kibana:9.6.1");
 
@@ -404,8 +409,8 @@ class ElasticsearchMiddlewareAdapterTest {
         assertThat((Map<String, Object>) spec.get("elasticsearchRef"))
                 .containsEntry("name", "mw-es-abc12345");
         assertThat(spec).doesNotContainKey("http");   // 开 TLS 时不写 http（ECK 默认自签）
-        var pod = (Map<String, Object>) ((Map<String, Object>) spec.get("podTemplate")).get("spec");
-        var cs = (List<Map<String, Object>>) pod.get("containers");
+        Map<String, Object> pod = (Map<String, Object>) ((Map<String, Object>) spec.get("podTemplate")).get("spec");
+        List<Map<String, Object>> cs = (List<Map<String, Object>>) pod.get("containers");
         assertThat(cs).hasSize(1);
         assertThat(cs.get(0)).containsEntry("name", "kibana");
         // 命名空间有 limits 配额时缺资源会被拒（真集群验证过），补建同样要带
@@ -416,7 +421,7 @@ class ElasticsearchMiddlewareAdapterTest {
     @Test
     @SuppressWarnings("unchecked")
     void kibanaSpecFollowsEsHttpWhenTlsDisabled() {
-        var spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-x", "9.5.0", false,
+        Map<String, Object> spec = ElasticsearchMiddlewareAdapter.kibanaSpec("mw-es-x", "9.5.0", false,
                 "docker.elastic.co/kibana/kibana:9.5.0");
         assertThat(spec).doesNotContainKey("image");
 
@@ -429,13 +434,13 @@ class ElasticsearchMiddlewareAdapterTest {
         assertThat(ElasticsearchMiddlewareAdapter.esVersion(adapter.buildCreate(req(1)).get(0).resource()))
                 .isEqualTo("9.5.0");
 
-        var v = req(1);
+        MiddlewareCreateRequestDTO v = req(1);
         v.setVersion("9.4.2");
         assertThat(ElasticsearchMiddlewareAdapter.esVersion(adapter.buildCreate(v).get(0).resource()))
                 .isEqualTo("9.4.2");
 
         // CR 里没写 version（被手工改过/剥离）→ 平台默认
-        var bare = new GenericKubernetesResource();
+        GenericKubernetesResource bare = new GenericKubernetesResource();
         bare.setAdditionalProperty("spec", Map.of());
         assertThat(ElasticsearchMiddlewareAdapter.esVersion(bare)).isEqualTo("9.5.0");
     }
@@ -458,7 +463,7 @@ class ElasticsearchMiddlewareAdapterTest {
     }
 
     private static GenericKubernetesResource liveWithHealth(String health) {
-        var res = new GenericKubernetesResource();
+        GenericKubernetesResource res = new GenericKubernetesResource();
         res.setAdditionalProperty("status", health == null ? Map.of() : Map.of("health", health));
         return res;
     }

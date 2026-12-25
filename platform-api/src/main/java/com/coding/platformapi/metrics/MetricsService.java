@@ -217,14 +217,15 @@ public class MetricsService {
     public void readGpuMemory(String clusterId, String node, NodeGpuDTO gpu) {
         String cluster = clusterName(clusterId);
         try {
-            var labels = "__name__=~\"DCGM_FI_DEV_FB_(TOTAL|USED|FREE)\",cluster_name=" + promString(cluster);
+            String labels = "__name__=~\"DCGM_FI_DEV_FB_(TOTAL|USED|FREE)\",cluster_name=" + promString(cluster);
             // Use bounded monitor queries for the two exporter label formats.
             // A subquery would replace the original scrape timestamp, so use raw range vectors.
-            var devices = new ArrayList<NodeGpuDTO.DeviceMemory>();
+            ArrayList<NodeGpuDTO.DeviceMemory> devices = new ArrayList<NodeGpuDTO.DeviceMemory>();
             long now = Instant.now().getEpochSecond();
             for (String hostLabel : List.of("Hostname", "hostname")) {
                 String sql = "{" + labels + "," + hostLabel + "=" + promString(node) + "}[2m]";
-                var rows = client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
+                List<PromResult<GpuMemorySamples.Labels>> rows =
+                        client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
                 devices.addAll(GpuMemorySamples.latest(rows, gpu.getBoundContainers()));
                 if (!devices.isEmpty()) {
                     break;
@@ -420,7 +421,7 @@ public class MetricsService {
                 ? ",source_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\",destination_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\""
                 : "";
         String span = window + "s";
-        var scopedExecutor = new DelegatingSecurityContextExecutor(
+        DelegatingSecurityContextExecutor scopedExecutor = new DelegatingSecurityContextExecutor(
                 ForkJoinPool.commonPool());
 
         CompletableFuture<List<PromResult<MeshEdgeLabels>>> edgesF = CompletableFuture.supplyAsync(() ->

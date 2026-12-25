@@ -123,7 +123,7 @@ class HarborRegistryServiceTest {
     void deletedTenantIsNotProvisionedFromAnEarlierFullSyncList() {
         when(tenants.listAll()).thenReturn(List.of(tenant("tenant-1", "acme")));
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(null);
-        var result = svc.ensureAll("c1");
+        HarborRegistryService.SyncResult result = svc.ensureAll("c1");
 
         assertThat(result.items()).extracting(HarborRegistryService.SyncItem::status)
                 .containsExactly("READY", "SKIPPED");
@@ -133,9 +133,9 @@ class HarborRegistryServiceTest {
 
     @Test
     void oneBusyProjectDoesNotBlockOtherClusterCredentialStatusSync() {
-        var first = platformRow();
+        PlatformRegistryProject first = platformRow();
         first.setProjectName("t-acme");
-        var second = platformRow();
+        PlatformRegistryProject second = platformRow();
         second.setClusterId("c2");
         second.setProjectName("t-acme");
         when(projects.selectByTenant("tenant-1")).thenReturn(List.of(first, second));

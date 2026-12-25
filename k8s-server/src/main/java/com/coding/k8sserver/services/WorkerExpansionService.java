@@ -33,12 +33,12 @@ public class WorkerExpansionService {
     private final TransactionTemplate tx;
 
     public List<WorkerExpansion.Status> create(WorkerExpansion.Request request) {
-        var hosts = request.workers();
+        List<WorkerExpansion.Host> hosts = request.workers();
         if (hosts == null || hosts.isEmpty() || hosts.size() > 100) {
             throw invalid("请登记 1 至 100 个节点");
         }
         Set<String> names = new HashSet<>(), ips = new HashSet<>();
-        for (var host : hosts) {
+        for (WorkerExpansion.Host host : hosts) {
             if (host == null || !validName(host.name()) || !validIp(host.ip()) || host.sshUser() == null ||
                     !SSH_USER.matcher(host.sshUser()).matches() || host.sshPort() < 1 || host.sshPort() > 65535) {
                 throw invalid("请检查节点名称、IPv4 地址、SSH 用户和端口");
@@ -48,7 +48,8 @@ public class WorkerExpansionService {
             }
         }
         long startedAt = System.currentTimeMillis();
-        var observed = WorkerExpansionObservation.read(clients.getAdminClient(request.clusterId()));
+        WorkerExpansion.Observation observed =
+                WorkerExpansionObservation.read(clients.getAdminClient(request.clusterId()));
         if (observed.nodes().stream().anyMatch(n -> names.contains(n.name()) || n.internalIps().stream().anyMatch(ips::contains))) {
             throw invalid("已有集群节点占用登记的名称或地址");
         }
@@ -62,7 +63,7 @@ public class WorkerExpansionService {
         try {
             return tx.execute(ignored -> {
                 mapper.addJob(job);
-                for (var host : hosts.stream().sorted(Comparator.comparing(WorkerExpansion.Host::name)).toList()) {
+                for (WorkerExpansion.Host host : hosts.stream().sorted(Comparator.comparing(WorkerExpansion.Host::name)).toList()) {
                     WorkerRegistration row = new WorkerRegistration();
                     row.setJobId(job.getJobId());
                     row.setClusterUid(job.getClusterUid());
@@ -85,7 +86,7 @@ public class WorkerExpansionService {
 
     @Transactional
     public List<WorkerExpansion.Status> recheck(WorkerExpansion.Target target) {
-        var job = requireJob(target);
+        WorkerRegistration job = requireJob(target);
         job.setDeadline(System.currentTimeMillis() + WAIT);
         observe(job, true);
         return statuses(mapper.workers(job.getJobId()));
@@ -93,8 +94,8 @@ public class WorkerExpansionService {
 
     @Transactional
     public List<WorkerExpansion.Status> cancel(WorkerExpansion.Target target) {
-        var job = requireJob(target);
-        for (var row : mapper.workers(job.getJobId())) {
+        WorkerRegistration job = requireJob(target);
+        for (WorkerRegistration row : mapper.workers(job.getJobId())) {
             if (terminal(row)) {
                 continue;
             }
@@ -105,7 +106,7 @@ public class WorkerExpansionService {
     }
 
     private WorkerRegistration requireJob(WorkerExpansion.Target target) {
-        var job = mapper.lockJob(target.jobId());
+        WorkerRegistration job = mapper.lockJob(target.jobId());
         if (job == null || !job.getClusterId().equals(target.clusterId())) {
             throw invalid("此集群没有该登记记录");
         }
@@ -118,7 +119,7 @@ public class WorkerExpansionService {
         for (String id : mapper.due(before)) {
             try {
                 tx.executeWithoutResult(ignored -> {
-                    var job = mapper.lockJob(id);
+                    WorkerRegistration job = mapper.lockJob(id);
                     if (job != null && job.getCheckedAt() < before) {
                         observe(job, false);
                     }
@@ -137,7 +138,8 @@ public class WorkerExpansionService {
         }
         Map<String, WorkerExpansion.Observed> observed = Map.of();
         try {
-            var snapshot = WorkerExpansionObservation.read(clients.getAdminClient(job.getClusterId()));
+            WorkerExpansion.Observation snapshot =
+                    WorkerExpansionObservation.read(clients.getAdminClient(job.getClusterId()));
             if (!snapshot.clusterUid().equals(job.getClusterUid())) {
                 throw invalid("集群身份已变更");
             }
@@ -151,8 +153,8 @@ public class WorkerExpansionService {
         }
         long now = System.currentTimeMillis();
         Set<String> baseline = new HashSet<>(Arrays.asList(job.getBaselineUids().split(",")));
-        for (var row : rows) {
-            var node = observed.get(row.getName());
+        for (WorkerRegistration row : rows) {
+            WorkerExpansion.Observed node = observed.get(row.getName());
             String next = job.getError() == null ? phase(row, node, baseline) : row.getPhase();
             if (recheck && "TIMEOUT".equals(next)) {
                 next = "WAITING";

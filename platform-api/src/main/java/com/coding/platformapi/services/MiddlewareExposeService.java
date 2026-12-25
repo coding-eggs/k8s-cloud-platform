@@ -86,7 +86,8 @@ public class MiddlewareExposeService {
                         PlatformMiddlewareExpose.NODEPORT, r.getNodePort(), null, null, null));
             } else {
                 Integer port = ports.portOf(instance.getId(), ep.key());
-                var l = port == null ? null : listenerStatus.get(IngressListenerSync.sectionName(port));
+                IngressListenerSetStatusDTO.Listener l =
+                        port == null ? null : listenerStatus.get(IngressListenerSync.sectionName(port));
                 String reason = l == null ? null : (nz(l.getReason()) + " " + nz(l.getMessage())).trim();
                 out.add(new MiddlewareExposeView.Endpoint(ep.key(), ep.label(), target, ep.protocol(),
                         PlatformMiddlewareExpose.GATEWAY, port,
@@ -249,7 +250,7 @@ public class MiddlewareExposeService {
     private Map<String, IngressListenerSetStatusDTO.Listener> listenerStatus(PlatformMiddlewareInstance instance) {
         Map<String, IngressListenerSetStatusDTO.Listener> out = new HashMap<>();
         try {
-            var st = appClient.ingressListenerSetStatus(instance.getClusterId(), instance.getNamespace(),
+            IngressListenerSetStatusDTO st = appClient.ingressListenerSetStatus(instance.getClusterId(), instance.getNamespace(),
                     IngressListenerSync.LISTENER_SET);
             if (st != null && st.getListeners() != null) {
                 st.getListeners().forEach(l -> out.put(l.getName(), l));

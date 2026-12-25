@@ -30,7 +30,7 @@ class AppEnvResolverTest {
 
     @Test
     void builtInUserIsNotReadFromThePasswordKey() {
-        var info = ConnInfo.of("mysql", "db", 3306).secret("db-sec", null, "root")
+        ConnInfo info = ConnInfo.of("mysql", "db", 3306).secret("db-sec", null, "root")
                 .extra(Map.of("username", "root")).build();
         Result result = run(List.of(lit("USER", "${db.username}"), lit("PASSWORD", "${db.password}")), Map.of("db", info), Map.of());
         assertThat(result.problems()).isEmpty();

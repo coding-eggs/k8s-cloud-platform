@@ -49,15 +49,15 @@ class WorkloadOperationsSchedulingTest {
         when(resource.get()).thenReturn(null, live);
         when(converter.convertDeployment(body)).thenAnswer(call -> new DeploymentBuilder(live).build());
         when(ns.resource(any(Deployment.class))).thenReturn(resource);
-        var calls = new AtomicInteger();
-        var guarded = ops.withSchedulingGuards(spec -> {
+        AtomicInteger calls = new AtomicInteger();
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             assertThat(spec.getContainers().getFirst().getImage()).isEqualTo("v1");
             calls.incrementAndGet();
         });
         guarded.create(body);
         guarded.update(body);
         assertThat(calls.get()).isEqualTo(2);
-        var writes = ArgumentCaptor.forClass(Deployment.class);
+        ArgumentCaptor<Deployment> writes = ArgumentCaptor.forClass(Deployment.class);
         verify(ns, times(2)).resource(writes.capture());
         assertThat(writes.getAllValues()).allSatisfy(deployment ->
                 assertThat(deployment.getSpec().getTemplate().getSpec().getAffinity()).isNull());
@@ -65,7 +65,7 @@ class WorkloadOperationsSchedulingTest {
 
     @Test
     void imageUpdateValidatesChangedTemplateBeforeWriting() {
-        var guarded = ops.withSchedulingGuards(spec -> {
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             assertThat(spec.getContainers().get(0).getImage()).isEqualTo("v2");
             throw new IllegalArgumentException("blocked");
         });
@@ -75,7 +75,7 @@ class WorkloadOperationsSchedulingTest {
 
     @Test
     void rollbackChecksHistoricalTemplateInsteadOfCurrentOne() {
-        var history = new ReplicaSetBuilder().withNewMetadata()
+        ReplicaSet history = new ReplicaSetBuilder().withNewMetadata()
                 .addToAnnotations(WorkloadOperations.REVISION_ANNOTATION, "1")
                 .addNewOwnerReference().withKind("Deployment").withName("web").withController(true).endOwnerReference()
                 .endMetadata().withNewSpec().withNewTemplate().withNewSpec().withNodeName("master")
@@ -85,7 +85,7 @@ class WorkloadOperationsSchedulingTest {
         when(apps.replicaSets()).thenReturn(sets);
         when(sets.inNamespace("team")).thenReturn(historyNs);
         when(historyNs.list()).thenReturn(new ReplicaSetListBuilder().withItems(history).build());
-        var guarded = ops.withSchedulingGuards(spec -> {
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             if ("master".equals(spec.getNodeName())) {
                 throw new IllegalArgumentException("blocked");
             }
@@ -96,7 +96,7 @@ class WorkloadOperationsSchedulingTest {
 
     @Test
     void scaleUpChecksLiveSpecButScaleDownRemainsAvailable() {
-        var guarded = ops.withSchedulingGuards(spec -> {
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             assertThat(spec).isSameAs(live.getSpec().getTemplate().getSpec());
             throw new IllegalArgumentException("blocked");
         });
@@ -112,7 +112,7 @@ class WorkloadOperationsSchedulingTest {
     @Test
     void detailExplainsLegacyScaleRestrictionWithoutMutatingLiveTemplate() {
         when(converter.revert(live)).thenReturn(body);
-        var guarded = ops.withSchedulingGuards(spec -> {
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             assertThat(spec).isSameAs(live.getSpec().getTemplate().getSpec());
             throw new CloudPlatformException(
                     EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "请先重新保存工作负载");
@@ -125,7 +125,7 @@ class WorkloadOperationsSchedulingTest {
 
     @Test
     void imageUpdateComparesOriginalAndFinalTemplateBeforeApplying() {
-        var guarded = ops.withSchedulingGuards(spec -> {}, (old, next) -> {
+        WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {}, (old, next) -> {
             assertThat(((Deployment) old).getSpec().getTemplate().getSpec().getContainers().get(0).getImage()).isEqualTo("v1");
             assertThat(((Deployment) next).getSpec().getTemplate().getSpec().getContainers().get(0).getImage()).isEqualTo("v2");
             throw new IllegalArgumentException("no capacity");

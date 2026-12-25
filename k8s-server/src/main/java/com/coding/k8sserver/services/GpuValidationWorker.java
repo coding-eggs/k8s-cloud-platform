@@ -80,22 +80,23 @@ public class GpuValidationWorker {
         if (groups.isEmpty()) {
             return List.of();
         }
-        var latest = records.latestForCluster(cluster).stream().collect(Collectors.toMap(GpuValidationRun::getGroupKey, Function.identity()));
+        Map<String, GpuValidationRun> latest =
+                records.latestForCluster(cluster).stream().collect(Collectors.toMap(GpuValidationRun::getGroupKey, Function.identity()));
         return groups.stream().map(g -> view(g, latest.get(g.groupKey()))).toList();
     }
 
     public String log(String cluster, String id) {
-        var content = records.archivedLog(cluster, id);
+        String content = records.archivedLog(cluster, id);
         return content == null ? "" : content;
     }
 
     public GpuValidationView retest(String cluster, String key) {
-        var groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
+        Map<String, Group> groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
         Group group = groups.get(key);
         if (group == null) {
             throw invalid("GPU 配置已变化，请刷新验收列表");
         }
-        var row = tx.execute(ignored -> {
+        GpuValidationRun row = tx.execute(ignored -> {
             requireCluster(cluster);
             return prepare(cluster, group, true);
         });
@@ -103,16 +104,16 @@ public class GpuValidationWorker {
     }
 
     void reconcile(String cluster) {
-        var client = clients.getAdminClient(cluster);
-        var groups = indexed(inventory.current(cluster, client));
+        KubernetesClient client = clients.getAdminClient(cluster);
+        Map<String, Group> groups = indexed(inventory.current(cluster, client));
         // Recover and archive previous attempts even after their configuration has left the inventory.
-        var released = new HashSet<String>();
-        for (var old : records.work(cluster)) {
+        HashSet<String> released = new HashSet<String>();
+        for (GpuValidationRun old : records.work(cluster)) {
             tx.executeWithoutResult(ignored -> advance(client, old.getId(), groups));
             // A failed DELETE must not reserve a GPU after the Job and all its Pods are terminal.
             // Check outside the cluster lock. New attempts always have distinct IDs.
             if (old.isCleanupPending() && old.getJobUid() != null) {
-                var req = JSON.readValue(old.getRequestJson(), GpuValidationJobDTO.class);
+                GpuValidationJobDTO req = JSON.readValue(old.getRequestJson(), GpuValidationJobDTO.class);
                 req.setJobUid(old.getJobUid());
                 try {
                     if (jobs.released(client, req)) {
@@ -128,13 +129,13 @@ public class GpuValidationWorker {
         }
 
         // At most one GPU Job per cluster. Commit its stable identity and exact selection before any API write.
-        var selected = tx.execute(ignored -> {
+        String selected = tx.execute(ignored -> {
             requireCluster(cluster);
             boolean occupied = records.work(cluster).stream()
                     .anyMatch(row -> !row.isCleanupPending() || !released.contains(row.getId()));
             String claim = null;
-            for (var group : groups.values()) {
-                var row = prepare(cluster, group, false);
+            for (Group group : groups.values()) {
+                GpuValidationRun row = prepare(cluster, group, false);
                 if (!occupied && claim == null && group.representative() != null && group.blockedReason() == null
                         && pending(row)) {
                     claim = assign(row, group);
@@ -159,7 +160,7 @@ public class GpuValidationWorker {
 
     /** Caller holds the cluster row lock. Retries and scheduled scans share this deduplication point. */
     private GpuValidationRun prepare(String cluster, Group group, boolean manual) {
-        var last = records.latest(cluster, group.groupKey());
+        GpuValidationRun last = records.latest(cluster, group.groupKey());
         int retries = 0;
         if (last != null) {
             if (manual && (last.isCleanupPending() || ("RUNNING".equals(last.getStatus()) && has(last.getRecoveryMessage())))) {
@@ -175,7 +176,7 @@ public class GpuValidationWorker {
                 retries = last.getRaceRetries() + 1;
             }
         }
-        var row = new GpuValidationRun();
+        GpuValidationRun row = new GpuValidationRun();
         row.setId(UUID.randomUUID().toString());
         row.setClusterId(cluster);
         row.setGroupKey(group.groupKey());
@@ -189,7 +190,7 @@ public class GpuValidationWorker {
     }
 
     private String assign(GpuValidationRun row, Group group) {
-        var req = new GpuValidationJobDTO();
+        GpuValidationJobDTO req = new GpuValidationJobDTO();
         req.setClusterId(row.getClusterId());
         req.setAttemptKey(row.getId());
         req.setNodeName(group.representative());
@@ -213,7 +214,7 @@ public class GpuValidationWorker {
 
     /** The attempt lock serializes observation/archival; cleanup is only eligible in a later transaction. */
     private void advance(KubernetesClient client, String id, Map<String,Group> groups) {
-        var row = records.lock(id);
+        GpuValidationRun row = records.lock(id);
         if (row == null || row.getRequestJson() == null) {
             return;
         }
@@ -228,11 +229,11 @@ public class GpuValidationWorker {
 
     private void advanceLocked(KubernetesClient client, GpuValidationRun row, Map<String,Group> groups) {
         row.setRecoveryMessage(null);
-        var req = JSON.readValue(row.getRequestJson(), GpuValidationJobDTO.class);
+        GpuValidationJobDTO req = JSON.readValue(row.getRequestJson(), GpuValidationJobDTO.class);
         req.setJobUid(row.getJobUid());
         if (row.isCleanupPending()) {
             req.setArchived(true);
-            var cleanup = jobs.cleanup(client, req);
+            Result cleanup = jobs.cleanup(client, req);
             if ("CLEANED".equals(cleanup.getStatus()) || "ABSENT".equals(cleanup.getStatus())) {
                 row.setCleanupPending(false);
             } else if ("BLOCKED".equals(cleanup.getStatus())) {
@@ -244,8 +245,8 @@ public class GpuValidationWorker {
         if (!"RUNNING".equals(row.getStatus())) {
             return;
         }
-        var group = groups.get(row.getGroupKey());
-        var result = jobs.observe(client, req);
+        Group group = groups.get(row.getGroupKey());
+        Result result = jobs.observe(client, req);
         boolean matches = group != null && group.nodes().contains(row.getRepresentative());
         if ("ABSENT".equals(result.getStatus())) {
             if (row.getJobUid() != null || !matches) {
@@ -321,7 +322,7 @@ public class GpuValidationWorker {
     }
 
     static GpuValidationView view(Group g, GpuValidationRun row) {
-        var view = new GpuValidationView();
+        GpuValidationView view = new GpuValidationView();
         view.setGroupKey(g.groupKey());
         view.setPool(g.pool());
         view.setScope(g.scope());
@@ -353,7 +354,7 @@ public class GpuValidationWorker {
                 view.setFinishedAt(Instant.ofEpochMilli(row.getFinishedAt()).toString());
             }
             if (row.getEvidenceJson() != null) {
-                var r = JSON.readValue(row.getEvidenceJson(), Result.class);
+                Result r = JSON.readValue(row.getEvidenceJson(), Result.class);
                 view.setDeviceUuid(r.getGpuUuid());
                 view.setActualProduct(r.getProduct());
                 view.setImage(r.getImageDigest());

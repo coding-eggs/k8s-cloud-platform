@@ -39,10 +39,10 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void standaloneBuildsOneRedisResource() {
-        var out = adapter.buildCreate(req("STANDALONE", 1));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("STANDALONE", 1));
 
         assertThat(out).hasSize(1);
-        var res = out.get(0).resource();
+        GenericKubernetesResource res = out.get(0).resource();
         assertThat(res.getApiVersion()).isEqualTo("redis.redis.opstreelabs.in/v1beta2");
         assertThat(res.getKind()).isEqualTo("Redis");
         assertThat(res.getMetadata().getName()).isEqualTo("mw-redis-abc12345");
@@ -51,7 +51,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void sentinelBuildsReplicationAndSentinel() {
-        var out = adapter.buildCreate(req("SENTINEL", 3));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("SENTINEL", 3));
 
         assertThat(out).extracting(c -> c.resource().getKind())
                 .containsExactly("RedisReplication", "RedisSentinel");
@@ -68,7 +68,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void clusterBuildsRedisClusterWithReplicas() {
-        var out = adapter.buildCreate(req("CLUSTER", 3));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("CLUSTER", 3));
 
         assertThat(out.get(0).resource().getKind()).isEqualTo("RedisCluster");
         assertThat(spec(out.get(0).resource())).containsEntry("clusterSize", 3);
@@ -77,7 +77,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void clusterEnforcesMinimumOfThreeShards() {
-        var out = adapter.buildCreate(req("CLUSTER", 1));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("CLUSTER", 1));
 
         assertThat(spec(out.get(0).resource())).containsEntry("clusterSize", 3);
     }
@@ -86,7 +86,7 @@ class RedisMiddlewareAdapterTest {
     void sentinelCrUsesSentinelImage() {
         // 真集群验证：sentinel CR 用 redis 镜像时，容器以 standalone 起不来（30s 后被 SIGTERM），
         // 三个哨兵 Pod 永远 CrashLoop；必须用 redis-sentinel 镜像
-        var out = adapter.buildCreate(req("SENTINEL", 3));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("SENTINEL", 3));
 
         assertThat(imageOf(out.get(0).resource())).isEqualTo("quay.io/opstree/redis:v7.0.15");
         assertThat(imageOf(out.get(1).resource())).isEqualTo("quay.io/opstree/redis-sentinel:v7.0.15");
@@ -109,7 +109,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void desiredPodsCountsSentinelPods() {
-        var out = adapter.buildCreate(req("SENTINEL", 2));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("SENTINEL", 2));
 
         // 数据节点从 RedisReplication 里读，哨兵固定 3 个另加
         assertThat(adapter.desiredPods(out.get(0).resource(), "RedisReplication")).isEqualTo(5);
@@ -129,9 +129,9 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void passwordIsReferencedBySecretNotInlined() {
-        var r = req("STANDALONE", 1);
+        MiddlewareCreateRequestDTO r = req("STANDALONE", 1);
         r.setPassword("s3cret-should-not-leak");
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
 
         assertThat(out.get(0).resource().getAdditionalProperties().toString())
                 .doesNotContain("s3cret-should-not-leak")
@@ -140,7 +140,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void labelsMarkTheResourceAsManaged() {
-        var out = adapter.buildCreate(req("STANDALONE", 1));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("STANDALONE", 1));
 
         assertThat(out.get(0).resource().getMetadata().getLabels())
                 .containsEntry("platform.coding/managed-by", "middleware")
@@ -150,19 +150,20 @@ class RedisMiddlewareAdapterTest {
     @Test
     void pvcTemplateCarriesPlatformLabels() {
         // 删除实例时按这个标签找 PVC：operator 自己打的标签不保证存在
-        var out = adapter.buildCreate(req("STANDALONE", 1));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("STANDALONE", 1));
         @SuppressWarnings("unchecked")
-        var storage = (Map<String, Object>) spec(out.get(0).resource()).get("storage");
+        Map<String, Object> storage = (Map<String, Object>) spec(out.get(0).resource()).get("storage");
         @SuppressWarnings("unchecked")
-        var meta = (Map<String, Object>) ((Map<String, Object>) storage.get("volumeClaimTemplate")).get("metadata");
+        Map<String, Object> meta =
+                (Map<String, Object>) ((Map<String, Object>) storage.get("volumeClaimTemplate")).get("metadata");
         @SuppressWarnings("unchecked")
-        var labels = (Map<String, Object>) meta.get("labels");
+        Map<String, Object> labels = (Map<String, Object>) meta.get("labels");
         assertThat(labels).containsEntry("platform.coding/middleware-instance", "mwi_1");
     }
 
     @Test
     void clusterDefaultKeepsOneFollowerPerShard() {
-        var res = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
 
         // Operator 的 redisFollower.replicas 是从节点总数；不设时默认等于 clusterSize
         assertThat((Map<String, Object>) spec(res).get("redisFollower"))
@@ -172,9 +173,9 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void clusterHonoursReplicasPerShard() {
-        var r = req("CLUSTER", 3);
+        MiddlewareCreateRequestDTO r = req("CLUSTER", 3);
         r.setReplicasPerShard(2);
-        var res = adapter.buildCreate(r).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
 
         assertThat((Map<String, Object>) spec(res).get("redisFollower")).containsEntry("replicas", 6);
         assertThat(res.getMetadata().getAnnotations())
@@ -184,8 +185,8 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void scalingClusterKeepsFollowersInSync() {
-        var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scale = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
         scale.setReplicas(5);
 
         adapter.applyScale(live, RedisMiddlewareAdapter.CLUSTER, scale);
@@ -196,8 +197,8 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void scaleClampsClusterToThreeShards() {
-        var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scaleReq = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
+        MiddlewareScaleRequestDTO scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setReplicas(1);
 
         adapter.applyScale(live, RedisMiddlewareAdapter.CLUSTER, scaleReq);
@@ -207,7 +208,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void unknownModeIsRejected() {
-        var r = req("REPLICA", 1);
+        MiddlewareCreateRequestDTO r = req("REPLICA", 1);
         Assertions.assertThatThrownBy(() -> adapter.buildCreate(r))
                 .hasMessageContaining("不支持的形态");
     }
@@ -217,31 +218,31 @@ class RedisMiddlewareAdapterTest {
     @Test
     @SuppressWarnings("unchecked")
     void exporterSidecarIsEnabledWithPasswordFromSecret() {
-        var r = req("STANDALONE", 1);
+        MiddlewareCreateRequestDTO r = req("STANDALONE", 1);
         r.setMetricsEnabled(true);
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
         Map<String, Object> exporter = (Map<String, Object>) spec(out.get(0).resource()).get("redisExporter");
 
         assertThat(exporter).containsEntry("enabled", true).containsEntry("port", 9121);
         assertThat((String) exporter.get("image")).contains("redis-exporter");
         // 口令必须从 Secret 取：不带 REDIS_PASSWORD 时 exporter 的 INFO 会失败，指标全空
-        var env = (List<Map<String, Object>>) exporter.get("env");
+        List<Map<String, Object>> env = (List<Map<String, Object>>) exporter.get("env");
         assertThat(env).anySatisfy(e -> assertThat(e).containsEntry("name", "REDIS_PASSWORD"));
     }
 
     @Test
     void metricsAreNotCollectedUnlessTheSwitchIsOn() {
         // 默认关：不装 exporter 边车（资源用量不受影响）
-        var out = adapter.buildCreate(req("STANDALONE", 1));
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(req("STANDALONE", 1));
 
         assertThat(spec(out.get(0).resource())).doesNotContainKey("redisExporter");
     }
 
     @Test
     void sentinelCrHasNoExporterSidecar() {
-        var r = req("SENTINEL", 3);
+        MiddlewareCreateRequestDTO r = req("SENTINEL", 3);
         r.setMetricsEnabled(true);
-        var out = adapter.buildCreate(r);
+        List<MiddlewareAdapter.CrSpec> out = adapter.buildCreate(r);
 
         // 数据 CR 装 exporter；哨兵 CR 不装（哨兵 Pod 没有可导出的数据）
         assertThat(spec(out.get(0).resource())).containsKey("redisExporter");
@@ -250,7 +251,7 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void metricsSelectorOnlyMatchesDataPods() {
-        var spec = adapter.metricsSpec("mw-redis-abc12345", "RedisReplication", "mwi_1");
+        MiddlewareAdapter.MetricsSpec spec = adapter.metricsSpec("mw-redis-abc12345", "RedisReplication", "mwi_1");
 
         assertThat(spec.port()).isEqualTo(9121);
         // 哨兵 Pod 是 app=<name>-sentinel：选进来只会得到 down 的 target
@@ -259,8 +260,8 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void ensureMetricsAddsExporterIdempotently() {
-        var live = adapter.buildCreate(req("STANDALONE", 1)).get(0).resource();
-        var scaleReq = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("STANDALONE", 1)).get(0).resource();
+        MiddlewareScaleRequestDTO scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-redis-abc12345");
 
         assertThat(adapter.ensureMetrics(live, RedisMiddlewareAdapter.REDIS, scaleReq)).isTrue();
@@ -271,8 +272,8 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void ensureMetricsSkipsSentinelCr() {
-        var live = adapter.buildCreate(req("SENTINEL", 3)).get(1).resource();   // RedisSentinel
-        var scaleReq = new MiddlewareScaleRequestDTO();
+        GenericKubernetesResource live = adapter.buildCreate(req("SENTINEL", 3)).get(1).resource();   // RedisSentinel
+        MiddlewareScaleRequestDTO scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-redis-abc12345");
 
         assertThat(adapter.ensureMetrics(live, RedisMiddlewareAdapter.SENTINEL, scaleReq)).isFalse();
@@ -282,11 +283,11 @@ class RedisMiddlewareAdapterTest {
 
     @Test
     void imagesFollowTheRegistryWhenConfigured() {
-        var req = req("STANDALONE", 1);
+        MiddlewareCreateRequestDTO req = req("STANDALONE", 1);
         req.setImageRegistryHost("harbor.ackcp.cloud");
         req.setImageRegistryProject("platform");
 
-        var spec = spec(adapter.buildCreate(req).get(0).resource());
+        Map<String, Object> spec = spec(adapter.buildCreate(req).get(0).resource());
 
         assertThat(spec.toString()).contains("harbor.ackcp.cloud/platform/quay.io/opstree/redis:v7.0.15");
     }

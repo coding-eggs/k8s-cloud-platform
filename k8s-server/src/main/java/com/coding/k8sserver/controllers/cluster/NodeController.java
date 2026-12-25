@@ -85,7 +85,7 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-inventory")
     public ResponseData<GpuDeviceClass.Inventory> gpuInventory(@RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
-        var inventory = ops(clusterId).gpuInventory();
+        GpuDeviceClass.Inventory inventory = ops(clusterId).gpuInventory();
         inventory.nodes().forEach(node -> node.setClusterId(clusterId));
         return new ResponseData<>(inventory);
     }
@@ -94,7 +94,7 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-device-class/detail")
     public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        var client = clientFactory.getAdminClient(query.clusterId());
+        KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
     }
 
@@ -102,7 +102,7 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-device-class/check")
     public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        var client = clientFactory.getAdminClient(query.clusterId());
+        KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         try {
             return new ResponseData<>(GpuDeviceClassCleanup.check(client, query.specId()));
         } catch (IllegalArgumentException e) {
@@ -114,7 +114,7 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-device-class/delete")
     public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        var client = clientFactory.getAdminClient(query.clusterId());
+        KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         try {
             GpuDeviceClassCleanup.delete(client, query);
         } catch (IllegalArgumentException e) {
@@ -133,7 +133,7 @@ public class NodeController implements AccessBoundaryAware {
     @PostMapping("/gpu-device-class/repair")
     public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
-        var client = clientFactory.getAdminClient(query.clusterId());
+        KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         // 重新确认供给，复用验收与配额的仅创建逻辑。并发同名对象必须重新核对归属及选择器。
         GpuQuotaRules.observe(client).ensureClass(client, query.specId());
         return new ResponseData<>();
@@ -220,7 +220,7 @@ public class NodeController implements AccessBoundaryAware {
             if (!StringUtils.hasText(namespace) || !StringUtils.hasText(podName)) {
                 throw new IllegalArgumentException("请同时指定命名空间和 Pod 名称");
             }
-            var pod = podOps.get(namespace, podName);
+            PodDTO pod = podOps.get(namespace, podName);
             return new ResponseData<>(pod != null && name.equals(pod.getNodeName()) ? List.of(pod) : List.of());
         }
         return new ResponseData<>(podOps.list(null, null, "spec.nodeName=" + name));

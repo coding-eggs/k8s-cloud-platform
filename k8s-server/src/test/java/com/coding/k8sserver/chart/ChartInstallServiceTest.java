@@ -2,7 +2,9 @@ package com.coding.k8sserver.chart;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ChartApplyRequestDTO;
+import com.coding.common.models.k8s.dto.ChartApplyResultDTO;
 import com.coding.common.models.k8s.dto.ChartPreviewRequestDTO;
+import com.coding.common.models.k8s.dto.ChartPreviewResultDTO;
 import com.coding.common.models.k8s.dto.ChartRefDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
@@ -75,7 +77,7 @@ class ChartInstallServiceTest {
         req.setChart(chart());
         req.setValues("a: 1\n");
 
-        var result = service.preview(req);
+        ChartPreviewResultDTO result = service.preview(req);
 
         assertThat(result.getViolations())
                 .anyMatch(v -> v.getType().equals("CROSS_NAMESPACE") && "BLOCK".equals(v.getSeverity()));
@@ -133,7 +135,7 @@ class ChartInstallServiceTest {
         req.setValues("a: 1\n");
         req.setLabels(Map.of());
 
-        var result = service.apply(req);
+        ChartApplyResultDTO result = service.apply(req);
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getViolations()).isEmpty();   // 复核结果来自 helm get manifest，不是预渲染

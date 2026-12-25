@@ -9,8 +9,11 @@ import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
+import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppObjectNames;
 import com.coding.platformapi.app.AppServiceDesired;
@@ -63,23 +66,24 @@ public class AppMonitoringService {
             "nacos", List.of("heap","http","http_rt"), "milvus", List.of("req","latency","insert_rows"));
 
     public View monitor(String appId, String tenantId, int hours) {
-        var app = AppGuard.require(apps, appId, tenantId);
+        PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         if (hours != 1 && hours != 6 && hours != 24) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "监控时间窗仅支持 1、6 或 24 小时");
         }
         if (tenantId != null && namespaces.selectByTenantClusterNs(tenantId, app.getClusterId(), app.getNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无权查看此命名空间");
         }
-        var cluster = clusters.selectByPrimaryKey(app.getClusterId());
+        K8sCluster cluster = clusters.selectByPrimaryKey(app.getClusterId());
         if (cluster == null || cluster.getDeletedAt() != null) {
             throw new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST);
         }
         long end = Instant.now().getEpochSecond();
         long start = end - hours * 3600L;
-        var markers = releases.monitorMarkers(appId, new Date(start * 1000), new Date(end * 1000)).stream()
+        List<Marker> markers = releases.monitorMarkers(appId, new Date(start * 1000), new Date(end * 1000)).stream()
                 .map(r -> new Marker(r.getReleaseNo(), r.getCreatedAt().getTime() / 1000)).toList();
-        var live = app.getLiveReleaseNo() == null || app.getLiveReleaseNo() == 0 ? null : releases.selectByNo(appId, app.getLiveReleaseNo());
-        var workloads = new ArrayList<Workload>();
+        PlatformAppRelease live =
+                app.getLiveReleaseNo() == null || app.getLiveReleaseNo() == 0 ? null : releases.selectByNo(appId, app.getLiveReleaseNo());
+        ArrayList<Workload> workloads = new ArrayList<Workload>();
         if (live != null) {
             AppSnapshot.parse(live.getSnapshotJson()).services().forEach((key, spec) -> {
                 boolean http = "SERVICE".equals(AppServiceDesired.kindOf(spec)) && "HTTP".equals(AppServiceDesired.serviceProtocol(spec));
@@ -91,13 +95,14 @@ public class AppMonitoringService {
                 }
             });
         }
-        var objects = live == null ? List.<AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
+        List<AppObjectRefDTO> objects =
+                live == null ? List.<AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
         View view = new View(start, end, hours * 30, workloads, markers, objects, new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>());
         String clusterName = cluster.getClusterName();
         // Thanos 使用集群名称作为外部标签。同名集群的时序无法按平台 cluster_id 拆分。
         if (clusters.hasOverlappingMetricName(app.getClusterId(), clusterName, new Date(start * 1000))) {
             view.issues().add("时间窗内有多个集群使用相同的 cluster_name 指标标签，无法归属指标。请核对集群名称与采集配置。");
-            for (var dep : dependencies.selectByApp(appId)) {
+            for (PlatformAppDependency dep : dependencies.selectByApp(appId)) {
                 String status = "EXTERNAL".equals(dep.getType()) ? "EXTERNAL" : "AMBIGUOUS_CLUSTER";
                 view.dependencies().add(new Dependency(dep.getDepKey(), status, null, List.of()));
             }
@@ -127,11 +132,11 @@ public class AppMonitoringService {
 
     private void loadDependencies(PlatformApplication app, String tenantId, String clusterName, View view) {
         boolean allowed = permissions.has(OverviewPermissions.MIDDLEWARE_READ);
-        var queries = new ArrayList<String>();
-        var known = new LinkedHashMap<String, Dependency>();
+        ArrayList<String> queries = new ArrayList<String>();
+        LinkedHashMap<String, Dependency> known = new LinkedHashMap<String, Dependency>();
         // 同一应用的依赖共享 20 秒的发现时限。超时后仍可复用已查过的实例结果。
         long discoveryDeadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-        for (var dep : dependencies.selectByApp(app.getId())) {
+        for (PlatformAppDependency dep : dependencies.selectByApp(app.getId())) {
             String id = dep.getInstanceId();
             Dependency row;
             if ("EXTERNAL".equals(dep.getType())) {
@@ -141,7 +146,7 @@ public class AppMonitoringService {
                 row = new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());
             }
             else if (known.containsKey(id)) {
-                var cached = known.get(id);
+                Dependency cached = known.get(id);
                 row = new Dependency(dep.getDepKey(), cached.status(), cached.instanceId(), cached.metrics());
             } else if (System.nanoTime() > discoveryDeadline) {
                 row = new Dependency(dep.getDepKey(), "TIMEOUT", null, List.of());
@@ -162,7 +167,8 @@ public class AppMonitoringService {
     }
 
     private Dependency dependency(PlatformApplication app, String tenantId, String clusterName, PlatformAppDependency dep, List<String> queries) {
-        var instance = dep.getInstanceId() == null ? null : instances.selectByPrimaryKey(dep.getInstanceId());
+        PlatformMiddlewareInstance instance =
+                dep.getInstanceId() == null ? null : instances.selectByPrimaryKey(dep.getInstanceId());
         if (instance == null || instance.getDeletedAt() != null || !Objects.equals(instance.getTenantId(), app.getTenantId())
                 || !Objects.equals(instance.getClusterId(), app.getClusterId())) {
             return new Dependency(dep.getDepKey(), "UNAVAILABLE", null, List.of());
@@ -175,13 +181,13 @@ public class AppMonitoringService {
         if (!Boolean.TRUE.equals(AppSnapshot.parseMap(instance.getSpecJson()).get("metricsEnabled"))) {
             return new Dependency(dep.getDepKey(), "DISABLED", null, List.of());
         }
-        var pods = middleware.podNames(instance, true);
+        List<String> pods = middleware.podNames(instance, true);
         if (pods.isEmpty()) {
             return new Dependency(dep.getDepKey(), "NO_PODS", null, List.of());
         }
-        var definitions = new ArrayList<Definition>();
-        var selected = DEPENDENCY_METRICS.getOrDefault(instance.getCode(), List.of());
-        for (var def : catalog.require(instance.getCode()).metrics().stream().filter(d -> selected.contains(d.key())).toList()) {
+        ArrayList<Definition> definitions = new ArrayList<Definition>();
+        List<String> selected = DEPENDENCY_METRICS.getOrDefault(instance.getCode(), List.of());
+        for (MiddlewareCatalog.MetricDef def : catalog.require(instance.getCode()).metrics().stream().filter(d -> selected.contains(d.key())).toList()) {
             boolean esHealth = "elasticsearch".equals(instance.getCode()) && "health".equals(def.key());
             String expr = esHealth ? AppMonitorQueries.elasticsearchHealth(clusterName, instance.getNamespace(), pods)
                     : String.format(def.query(), AppMonitorQueries.literal(clusterName),
@@ -194,19 +200,22 @@ public class AppMonitoringService {
 
     private void read(View view, String sql, boolean instant, String source) {
         try {
-            var rows = thanos.monitor(sql, view.start(), view.end(), view.step(), instant, Labels.class);
+            List<PromResult<Labels>> rows =
+                    thanos.monitor(sql, view.start(), view.end(), view.step(), instant, Labels.class);
             for (PromResult<Labels> row : rows) {
                 Labels labels = row.getMetric();
                 if (labels == null || labels.metric() == null) {
                     continue;
                 }
-                var series = view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
-                var samples = instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
+                Map<String, List<Point>> series =
+                        view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
+                List<List<String>> samples =
+                        instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
                 if (samples == null) {
                     continue;
                 }
-                var points = new ArrayList<Point>();
-                for (var pair : samples) {
+                ArrayList<Point> points = new ArrayList<Point>();
+                for (List<String> pair : samples) {
                     if (pair.size() < 2) {
                         continue;
                     }

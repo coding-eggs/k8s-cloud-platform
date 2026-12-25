@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.system.ResponseData;
 import com.coding.common.security.AuthContext;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.AppPromotionRequest;
 import com.coding.platformapi.services.AppPromotionService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,7 +36,7 @@ public class ApplicationPromotionController {
     @Auditable(action = AuditAction.APPLICATION_PROMOTION, target = "#request.appId + '@' + #request.releaseNo + ' → ' + #request.targetAppId")
     @Operation(summary = "创建目标环境发布并返回执行 ID")
     public ResponseData<Long> create(@RequestBody AppPromotionRequest request) {
-        var user = auth.current();
+        TokenUserInfo user = auth.current();
         return new ResponseData<>(promotion.create(request, auth.effectiveTenantId(request.tenantId()),
                 user == null ? "unknown" : user.getUsername()));
     }

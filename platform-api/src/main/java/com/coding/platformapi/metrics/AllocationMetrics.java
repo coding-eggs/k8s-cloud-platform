@@ -25,11 +25,11 @@ public final class AllocationMetrics {
                 "kube_deployment_spec_replicas", "kube_statefulset_replicas",
                 "istio_tcp_received_bytes_total", "istio_tcp_connections_opened_total"));
         names.addAll(EDGES);
-        for (var item : new MiddlewareCatalog().items()) {
+        for (MiddlewareCatalog.Item item : new MiddlewareCatalog().items()) {
             if (item.metrics() == null) {
                 continue;
             }
-            for (var metric : item.metrics()) {
+            for (MiddlewareCatalog.MetricDef metric : item.metrics()) {
                 if (metric.query() != null) {
                     SELECTOR.matcher(metric.query()).results().forEach(m -> names.add(m.group(1)));
                 }

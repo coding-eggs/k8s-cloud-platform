@@ -3,12 +3,20 @@ package com.coding.k8sserver.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Usage;
+import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
+import io.fabric8.kubernetes.api.model.SecretProjection;
 import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.api.model.VolumeMount;
+import io.fabric8.kubernetes.api.model.VolumeProjection;
+import io.fabric8.kubernetes.api.model.batch.v1.JobTemplateSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.AppsAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -28,8 +36,8 @@ public class CertificateUsageService {
             return List.of();
         }
         secretNames.forEach(CertificateRules::name);
-        var scan = new Scan(namespace, Set.copyOf(secretNames), new LinkedHashSet<>());
-        var apps = client.apps();
+        Scan scan = new Scan(namespace, Set.copyOf(secretNames), new LinkedHashSet<>());
+        AppsAPIGroupDSL apps = client.apps();
         scan.templates("deployments.apps", () -> apps.deployments().inNamespace(namespace).list().getItems(),
                 d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
         scan.templates("statefulsets.apps", () -> apps.statefulSets().inNamespace(namespace).list().getItems(),
@@ -38,11 +46,11 @@ public class CertificateUsageService {
                 d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
         scan.templates("replicasets.apps", () -> apps.replicaSets().inNamespace(namespace).list().getItems(),
                 r -> r.getSpec() == null ? null : r.getSpec().getTemplate());
-        var batch = client.batch().v1();
+        V1BatchAPIGroupDSL batch = client.batch().v1();
         scan.templates("jobs.batch", () -> batch.jobs().inNamespace(namespace).list().getItems(),
                 j -> j.getSpec() == null ? null : j.getSpec().getTemplate());
         scan.templates("cronjobs.batch", () -> batch.cronjobs().inNamespace(namespace).list().getItems(), c -> {
-            var job = c.getSpec() == null ? null : c.getSpec().getJobTemplate();
+            JobTemplateSpec job = c.getSpec() == null ? null : c.getSpec().getJobTemplate();
             return job == null || job.getSpec() == null ? null : job.getSpec().getTemplate();
         });
         scan.templates("pods", () -> client.pods().inNamespace(namespace).list().getItems(),
@@ -63,17 +71,17 @@ public class CertificateUsageService {
                 throw new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN,
                         "无法完整查询证书挂载，缺少命名空间 " + namespace + " 的 " + resource + " list 权限");
             }
-            for (var workload : items) {
-                var meta = workload.getMetadata();
+            for (T workload : items) {
+                ObjectMeta meta = workload.getMetadata();
                 if (meta == null || !namespace.equals(meta.getNamespace()) || meta.getName() == null
                         || meta.getDeletionTimestamp() != null || generated(workload)) {
                     continue;
                 }
-                var pod = template.apply(workload);
+                PodTemplateSpec pod = template.apply(workload);
                 if (pod == null || pod.getSpec() == null) {
                     continue;
                 }
-                var podMeta = pod.getMetadata();
+                ObjectMeta podMeta = pod.getMetadata();
                 if (podMeta != null && podMeta.getNamespace() != null && !namespace.equals(podMeta.getNamespace())) {
                     continue;
                 }
@@ -82,9 +90,9 @@ public class CertificateUsageService {
         }
 
         private void mounts(HasMetadata workload, PodTemplateSpec pod) {
-            var spec = pod.getSpec();
+            PodSpec spec = pod.getSpec();
             Map<String,Volume> volumes = new HashMap<>();
-            for (var volume : spec.getVolumes()) {
+            for (Volume volume : spec.getVolumes()) {
                 if (volume.getSecret() != null || volume.getProjected() != null) {
                     volumes.put(volume.getName(), volume);
                 }
@@ -94,15 +102,15 @@ public class CertificateUsageService {
             }
 
             // chart 的 app 是应用 ID，app-node 是服务节点 key。不能从名称或第三方 Helm 标签推断归属。
-            var labels = labels(workload.getMetadata());
+            Map<String, String> labels = labels(workload.getMetadata());
             if (!labels.containsKey(APP)) {
                 labels = labels(pod.getMetadata());
             }
             String app = labels.get(APP);
             String node = app == null ? null : labels.get(NODE);
-            for (var container : Stream.concat(spec.getContainers().stream(), spec.getInitContainers().stream()).toList()) {
-                for (var mount : container.getVolumeMounts()) {
-                    var volume = volumes.get(mount.getName());
+            for (Container container : Stream.concat(spec.getContainers().stream(), spec.getInitContainers().stream()).toList()) {
+                for (VolumeMount mount : container.getVolumeMounts()) {
+                    Volume volume = volumes.get(mount.getName());
                     if (volume == null || mount.getMountPath() == null) {
                         continue;
                     }
@@ -125,13 +133,13 @@ public class CertificateUsageService {
     }
 
     private static List<String> mountedSecrets(Volume volume, String subPath) {
-        var result = new ArrayList<String>();
+        ArrayList<String> result = new ArrayList<String>();
         if (volume.getSecret() != null && volume.getSecret().getSecretName() != null) {
             result.add(volume.getSecret().getSecretName());
         }
         if (volume.getProjected() != null) {
-            for (var projection : volume.getProjected().getSources()) {
-                var secret = projection.getSecret();
+            for (VolumeProjection projection : volume.getProjected().getSources()) {
+                SecretProjection secret = projection.getSecret();
                 if (secret == null || secret.getName() == null) {
                     continue;
                 }

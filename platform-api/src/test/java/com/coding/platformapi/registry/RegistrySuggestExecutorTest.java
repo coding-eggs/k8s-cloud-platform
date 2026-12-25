@@ -22,8 +22,8 @@ class RegistrySuggestExecutorTest {
 
     @Test
     void registryWorkersForwardOnlyTheActiveCredentialAndDoNotLeakItToTheNextCall() {
-        var ex = new RegistrySuggestExecutor();
-        var request = new MockHttpServletRequest();
+        RegistrySuggestExecutor ex = new RegistrySuggestExecutor();
+        MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer request");
         Callable<List<String>> probe = () -> List.of(
                 String.valueOf(K8sServerGateway.delegatedAuthorization()),

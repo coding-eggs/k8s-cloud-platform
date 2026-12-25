@@ -109,7 +109,7 @@ class RegistryWarehouseTest {
                 cred("a", "team-a", "HARBOR", "harbor.test", "t1", "HARBOR"),
                 cred("b", "team-b", "HARBOR", "harbor.test", "t1", "HARBOR"),
                 cred("c", "外部仓库", "HARBOR", "external.test", "t1", "MANUAL")));
-        var all = service(true).warehouses("t1");
+        List<RegistryWarehouseView> all = service(true).warehouses("t1");
         assertThat(all).hasSize(3);
         assertThat(all).allMatch(w -> w.componentIssue() == null && "OK".equals(w.health()) && w.message() == null);
         assertThat(all).filteredOn(w -> w.origin().equals("INSTALLED"))
@@ -125,7 +125,7 @@ class RegistryWarehouseTest {
         when(mapper.selectAll()).thenReturn(List.of(
                 cred("a", "team-a", "HARBOR", "harbor.test", "t1", "HARBOR"),
                 cred("b", "team-b", "HARBOR", "gone.test", "t1", "HARBOR")));
-        var all = service(false).warehouses("t1");
+        List<RegistryWarehouseView> all = service(false).warehouses("t1");
         assertThat(all).hasSize(2);
         assertThat(all).allMatch(w -> w.componentIssue() != null && w.componentWarning() == null
                 && "ERROR".equals(w.health()) && w.componentIssue().equals(w.message()));

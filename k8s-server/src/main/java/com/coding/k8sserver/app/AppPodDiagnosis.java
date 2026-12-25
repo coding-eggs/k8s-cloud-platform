@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.LabelSelector;
@@ -43,9 +44,9 @@ final class AppPodDiagnosis {
             if (uid == null || labels == null || labels.isEmpty()) {
                 return List.of();
             }
-            var sets = deployment ? client.apps().replicaSets().inNamespace(namespace).withLabels(labels).list()
+            List<ReplicaSet> sets = deployment ? client.apps().replicaSets().inNamespace(namespace).withLabels(labels).list()
                     .getItems().stream().filter(rs -> ownedBy(rs, uid)).toList() : List.<ReplicaSet>of();
-            var owners = new HashSet<String>();
+            HashSet<String> owners = new HashSet<String>();
             if (deployment) {
                 sets.forEach(rs -> owners.add(rs.getMetadata().getUid()));
             }
@@ -184,7 +185,7 @@ final class AppPodDiagnosis {
                 return kind + c.getName() + " " + waitingText(reason) + (msg.isEmpty() ? "" : "：" + msg) + last;
             }
             if (c.getState() != null && c.getState().getTerminated() != null) {
-                var t = c.getState().getTerminated();
+                ContainerStateTerminated t = c.getState().getTerminated();
                 return kind + c.getName() + " 已退出（退出码 " + t.getExitCode() + "，" + nz(t.getReason()) + "）"
                         + (nz(t.getMessage()).isEmpty() ? "" : "：" + t.getMessage());
             }
@@ -216,7 +217,7 @@ final class AppPodDiagnosis {
         if (c.getLastState() == null || c.getLastState().getTerminated() == null) {
             return "";
         }
-        var t = c.getLastState().getTerminated();
+        ContainerStateTerminated t = c.getLastState().getTerminated();
         return "；上次退出码 " + t.getExitCode() + "（" + nz(t.getReason()) + "），已重启 " + c.getRestartCount() + " 次";
     }
 

@@ -116,20 +116,20 @@ class PipelineRunOperationsTest {
     void onlySuccessfulTasksCarryDecodedCheckoutResultsInTheArchive() {
         String sha = "b".repeat(40);
         String body = "标题\n\n多行 '正文'\n$(echo test)";
-        var result = new TaskRunResult();
+        TaskRunResult result = new TaskRunResult();
         result.setName("git-commit");
         result.setValue(new ParamValue(Base64.getEncoder().encodeToString(
                 (sha + "\n" + body + "\n").getBytes(StandardCharsets.UTF_8))));
-        var task = taskRun("git-pod", "step-clone", "True", "Succeeded");
+        TaskRun task = taskRun("git-pod", "step-clone", "True", "Succeeded");
         task.getStatus().setResults(List.of(result));
-        var step = PipelineRunOperations.toStepRef("git", task);
+        PipelineStepRefDTO step = PipelineRunOperations.toStepRef("git", task);
         assertThat(step.gitCommit().sha()).isEqualTo(sha);
         assertThat(step.gitCommit().message()).isEqualTo(body);
-        var json = JsonMapper.builder().build();
+        JsonMapper json = JsonMapper.builder().build();
         String response = json.writeValueAsString(step);
         assertThat(response).doesNotContain("gitCommit", sha);
         assertThat(json.readValue(response, PipelineStepRefDTO.class).nodeName()).isEqualTo("git");
-        var failed = taskRun("git-pod", "step-clone", "False", "Failed");
+        TaskRun failed = taskRun("git-pod", "step-clone", "False", "Failed");
         failed.getStatus().setResults(List.of(result));
         assertThat(PipelineRunOperations.toStepRef("git", failed).gitCommit()).isNull();
         result.setValue(new ParamValue("bad-data"));
@@ -455,7 +455,7 @@ class PipelineRunOperationsTest {
 
         // 首跑缺卷是正常的（本次要新建）；沿用且卷在：放行
         PipelineRunOperations.assertWorkspaceUsable(null, false, "ws-x");
-        var pvc = new PersistentVolumeClaimBuilder()
+        PersistentVolumeClaim pvc = new PersistentVolumeClaimBuilder()
                 .withNewMetadata().withName("ws-x").addToLabels("platform.pipeline/role", "workspace")
                 .endMetadata().build();
         PipelineRunOperations.assertWorkspaceUsable(pvc, true, "ws-x");

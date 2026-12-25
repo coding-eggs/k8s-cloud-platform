@@ -7,6 +7,8 @@ import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.operations.core.GpuScheduling;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import io.fabric8.kubernetes.api.model.NodeList;
+import io.fabric8.kubernetes.api.model.PodList;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.time.Duration;
@@ -35,7 +37,7 @@ public class GpuReadSnapshots {
     private static Map<String,Map<String,Long>> loadUsage(KubernetesClient client) {
         Map<String,Map<String,Long>> used = null;
         try {
-            var all = client.pods().inAnyNamespace().list();
+            PodList all = client.pods().inAnyNamespace().list();
             if (all != null && all.getItems() != null && all.getMetadata() != null && hasText(all.getMetadata().getResourceVersion())
                     && !hasText(all.getMetadata().getContinue())) {
                 used = GpuScheduling.allocated(all.getItems());
@@ -48,13 +50,13 @@ public class GpuReadSnapshots {
 
     record Snapshot(String at, List<NodeDTO> nodes, GpuQuotaRules rules) {}
     static Snapshot fresh(KubernetesClient client) {
-        var at = Instant.now().toString();
-        var list = client.nodes().list();
+        String at = Instant.now().toString();
+        NodeList list = client.nodes().list();
         if (list == null || list.getItems() == null || list.getMetadata() == null || !hasText(list.getMetadata().getResourceVersion())
                 || hasText(list.getMetadata().getContinue())) {
             throw new IllegalStateException("节点快照不完整，请刷新");
         }
-        var nodes = list.getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
+        List<NodeDTO> nodes = list.getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
         DraInventory.populate(client,nodes);
         return new Snapshot(at,nodes,GpuQuotaRules.from(nodes));
     }

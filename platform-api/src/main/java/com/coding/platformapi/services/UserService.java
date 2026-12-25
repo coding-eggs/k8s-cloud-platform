@@ -16,6 +16,7 @@ import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.auth.PlatformUserRole;
 import com.coding.data.models.auth.RoleScope;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.UserCreateRequest;
 import com.coding.platformapi.models.UserUpdateRequest;
 import lombok.RequiredArgsConstructor;
@@ -123,7 +124,7 @@ public class UserService {
     }
 
     private void assertNotSelf(PlatformUser target, String verb) {
-        var me = auth.current();
+        TokenUserInfo me = auth.current();
         if (me != null && target.getUsername() != null && target.getUsername().equals(me.getUsername())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "不能" + verb + "自己");
         }
@@ -204,9 +205,10 @@ public class UserService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revokePlatformRole(String userId, String roleId) {
-        var role = roleMapper.selectByPrimaryKey(roleId);
+        PlatformRole role = roleMapper.selectByPrimaryKey(roleId);
         boolean admin = role != null && ADMIN_ROLE_CODE.equals(role.getCode());
-        var tenants = admin ? userTenantMapper.selectTenantIdsByUser(userId).stream().sorted().toList() : List.<String>of();
+        List<String> tenants =
+                admin ? userTenantMapper.selectTenantIdsByUser(userId).stream().sorted().toList() : List.<String>of();
         tenants.forEach(userTenantMapper::lockTenant);
         int removed = userRoleMapper.deleteByUserAndRole(userId, roleId);
         if (removed > 0) {

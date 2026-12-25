@@ -12,9 +12,9 @@ import static org.mockito.Mockito.*;
 
 class GpuOperatorPreflightControllerTest {
     @Test void requiresPlatformBoundaryAndAssertsClusterAccessBeforeAdminClient() {
-        var factory = mock(KubernetesClientFactory.class);
-        var resolver = mock(ResourceAccessResolver.class);
-        var controller = new GpuOperatorPreflightController(factory, resolver);
+        KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
+        ResourceAccessResolver resolver = mock(ResourceAccessResolver.class);
+        GpuOperatorPreflightController controller = new GpuOperatorPreflightController(factory, resolver);
         doThrow(new AccessDeniedException("无权访问集群")).when(resolver).assertClusterAccess("other");
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThatThrownBy(() -> controller.preflight("other")).isInstanceOf(AccessDeniedException.class);

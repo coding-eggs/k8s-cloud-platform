@@ -83,7 +83,7 @@ public class AlertIngestService {
                 mapper.upsert(row);
                 // upsert 命中已有行时不一定回填 id。只分发数据库确认的当前状态，
                 // 避免把被 SQL 拦下的旧 firing 当成新通知，也不为它补发一次恢复。
-                var stored = mapper.selectByEpisode(clusterId, row.getFingerprint(), row.getStartsAt());
+                PlatformAlertEvent stored = mapper.selectByEpisode(clusterId, row.getFingerprint(), row.getStartsAt());
                 if (stored != null && "resolved".equals(stored.getStatus()) && "firing".equals(row.getStatus())) {
                     continue;
                 }

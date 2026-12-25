@@ -44,6 +44,7 @@ import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
 import com.coding.platformapi.registry.HarborInstallLocator;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -133,7 +134,7 @@ class ComponentInstallServiceTest {
     }
 
     private ComponentInstallService service(ComponentRecipeCatalog catalog) {
-        var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
+        ComponentInstallService service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
                 harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, nodePorts, ingressListeners,
                 authorization, storageClasses);
         ReflectionTestUtils.setField(service, "alertGatewayUrls",
@@ -143,8 +144,8 @@ class ComponentInstallServiceTest {
 
     @Test
     void componentImagesReportTheSelectedRegistryGateWithoutRecheckingPerComponent() {
-        var warning = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
-        var source = new ImageRegistryService.PlatformSource("管理集群 Harbor", warning);
+        HarborInstallLocator.Gate warning = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
+        ImageRegistryService.PlatformSource source = new ImageRegistryService.PlatformSource("管理集群 Harbor", warning);
         when(imageRegistry.platformSource("biz")).thenReturn(source);
         assertThat(service().platformImageSource("biz")).isEqualTo(source);
         verify(imageRegistry).platformSource("biz");
@@ -152,7 +153,7 @@ class ComponentInstallServiceTest {
     }
 
     private GpuOperatorPreflightDTO gpuPreflight() {
-        var p = new GpuOperatorPreflightDTO();
+        GpuOperatorPreflightDTO p = new GpuOperatorPreflightDTO();
         p.setOperatorOwnership("ABSENT");
         p.setDraAvailable(true);
         p.setReleaseOwnership("ABSENT");
@@ -171,16 +172,17 @@ class ComponentInstallServiceTest {
     void longhornPlanIsSavedAndOnlyApprovedInputsCanReachTheAdapter() {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var plan = Map.of("nodes", List.of("node1", "node2"), "diskPath", "/mnt/longhorn", "replicas", 2, "reservedPercentage", 10);
+        Map<String, Object> plan =
+                Map.of("nodes", List.of("node1", "node2"), "diskPath", "/mnt/longhorn", "replicas", 2, "reservedPercentage", 10);
         service().apply(new ComponentApplyRequest("c1", "longhorn", "INSTALL", null,
                 Map.of("longhorn", plan, "persistence.defaultClass", true)), "admin");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("longhorn"), eq("INSTALL"), actual.capture());
-        var release = actual.getValue().getFirst();
+        ReleaseInstallSpecDTO release = actual.getValue().getFirst();
         assertThat(release.getReleaseName()).isEqualTo("platform-longhorn");
         assertThat(release.getValues()).isEqualTo(Map.of("platformLonghorn", plan));
-        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
         assertThat(saved.getValue().getValuesSnapshot()).contains("platformLonghorn", "/mnt/longhorn");
     }
@@ -188,14 +190,15 @@ class ComponentInstallServiceTest {
     @Test
     void longhornRejectsRemovingNodesAndUnconfirmedUninstall() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        var previous = new PlatformComponentOperation();
+        PlatformComponentOperation previous = new PlatformComponentOperation();
         previous.setAction("INSTALL");
         previous.setValuesSnapshot("""
                 {"platform-longhorn":{"platformLonghorn":{"nodes":["a","b"],"diskPath":"/mnt/lh","replicas":1,"reservedPercentage":10}}}
                 """);
         when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(previous);
-        var svc = service();
-        var plan = Map.of("nodes", List.of("a"), "diskPath", "/mnt/lh", "replicas", 1, "reservedPercentage", 10);
+        ComponentInstallService svc = service();
+        Map<String, Object> plan =
+                Map.of("nodes", List.of("a"), "diskPath", "/mnt/lh", "replicas", 1, "reservedPercentage", 10);
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest("c1", "longhorn", "UPGRADE", null,
                 Map.of("longhorn", plan)), "admin")).hasMessageContaining("只能增加");
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest("c1", "longhorn", "UNINSTALL", null,
@@ -205,7 +208,7 @@ class ComponentInstallServiceTest {
 
     @Test
     void onlyDraWithExclusiveAllocationCanInstall() {
-        var p = gpuPreflight();
+        GpuOperatorPreflightDTO p = gpuPreflight();
         p.setDraAvailable(false);
         assertThat(GpuOperatorPolicy.helmBlock(p)).contains("DRA");
         p.setDraAvailable(true);
@@ -216,15 +219,15 @@ class ComponentInstallServiceTest {
 
     @Test
     void gpuExternalReuseRecordsEvidenceWithoutHelmAndBlocksDirectInstall() {
-        var p = gpuPreflight();
+        GpuOperatorPreflightDTO p = gpuPreflight();
         p.setPluginState("EXTERNAL");
         p.setReportedGpuNodes(1);
-        var svc = service();
-        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        ComponentInstallService svc = service();
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
         assertThatThrownBy(() -> svc.apply(req, "admin")).hasMessageContaining("复用");
         req.setAction("REUSE");
         assertThat(svc.apply(req, "admin")).isEqualTo(1L);
-        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
         assertThat(saved.getValue().getAction()).isEqualTo("REUSE");
         assertThat(saved.getValue().getToVersion()).isNull();
@@ -234,8 +237,8 @@ class ComponentInstallServiceTest {
 
     @Test
     void gpuPreflightFailsClosedForIncompleteScopeOrRestrictedNamespace() {
-        var p = gpuPreflight();
-        var req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
+        GpuOperatorPreflightDTO p = gpuPreflight();
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "gpu-operator", "INSTALL", null, Map.of());
         p.getUnknownScopes().add("list daemonsets");
         assertThatThrownBy(() -> service().apply(req, "admin")).hasMessageContaining("探测不完整");
         p.getUnknownScopes().clear();
@@ -246,18 +249,18 @@ class ComponentInstallServiceTest {
 
     @Test
     void gpuInstallOnMixedConsumerAndA100NodesReusesExternalNfdAndKeepsPerNodeDriverDetection() {
-        var p = gpuPreflight();
+        GpuOperatorPreflightDTO p = gpuPreflight();
         p.setNfdOwnership("EXTERNAL");
-        var geforce = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO.NodeEvidence geforce = new GpuOperatorPreflightDTO.NodeEvidence();
         geforce.setName("rtx");
         geforce.setOs("linux");
         geforce.setRuntime("containerd://2.1.0");
         geforce.setProduct("NVIDIA-GeForce-RTX-4090");
         geforce.setDiscovery("DISCOVERED");
-        var hostDriver = new NodeGpuDTO.Owner();
+        NodeGpuDTO.Owner hostDriver = new NodeGpuDTO.Owner();
         hostDriver.setObserved("EXTERNAL");
         geforce.setDriver(hostDriver);
-        var a100 = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO.NodeEvidence a100 = new GpuOperatorPreflightDTO.NodeEvidence();
         a100.setName("a100");
         a100.setOs("linux");
         a100.setRuntime("containerd://2.1.0");
@@ -273,7 +276,7 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> actual = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), actual.capture());
-        var values = actual.getValue().getFirst().getValues();
+        Map<String, Object> values = actual.getValue().getFirst().getValues();
         assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(true);
         assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
         assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
@@ -282,18 +285,18 @@ class ComponentInstallServiceTest {
 
     @Test
     void nodeWithDisabledDriverDoesNotConstrainOtherNodesDriverOsImage() {
-        var p = gpuPreflight();
-        var skipped = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO p = gpuPreflight();
+        GpuOperatorPreflightDTO.NodeEvidence skipped = new GpuOperatorPreflightDTO.NodeEvidence();
         skipped.setName("geforce");
         skipped.setOs("linux");
         skipped.setRuntime("containerd://2.1");
         skipped.setDiscovery("DISCOVERED");
         skipped.setOsImage("Ubuntu 24.04");
-        var driver = new NodeGpuDTO.Owner();
+        NodeGpuDTO.Owner driver = new NodeGpuDTO.Owner();
         driver.setExpected("NOT_DEPLOYED");
         skipped.setDriver(driver);
         skipped.setSkipDriver(true);
-        var target = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO.NodeEvidence target = new GpuOperatorPreflightDTO.NodeEvidence();
         target.setName("a100");
         target.setOs("linux");
         target.setRuntime("containerd://2.1");
@@ -301,7 +304,7 @@ class ComponentInstallServiceTest {
         target.setOsImage("Ubuntu 22.04");
         p.setNodes(List.of(target, skipped));
 
-        var values = Map.<String, Object>of("driver", Map.of("enabled", true,"nvidiaDriverCRD", Map.of("enabled",true)),
+        Map<String, Object> values = Map.<String, Object>of("driver", Map.of("enabled", true,"nvidiaDriverCRD", Map.of("enabled",true)),
                 "nfd", Map.of("enabled", true), "gpuCluster", Map.of("deployCR",true), "clusterPolicy", Map.of("deployCR",false));
         assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
         skipped.setSkipDriver(false);
@@ -312,7 +315,7 @@ class ComponentInstallServiceTest {
     @ValueSource(booleans = {true, false})
     void gpuReinstallRebuildsDraValuesFromEditableSettingsOnly(boolean previousSuccess) throws Exception {
         gpuPreflight(); // The old release has already been uninstalled.
-        var previous = new PlatformComponentOperation();
+        PlatformComponentOperation previous = new PlatformComponentOperation();
         previous.setValuesSnapshot("""
                 {"platform-gpu-operator":{
                   "driver":{"enabled":false,"version":"old-driver"},
@@ -337,9 +340,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("INSTALL"), releases.capture());
-        var spec = releases.getValue().getFirst();
+        ReleaseInstallSpecDTO spec = releases.getValue().getFirst();
         assertThat(spec.getImageRegistryHost()).isEqualTo(HARBOR_REGISTRY.host());
-        var values = spec.getValues();
+        Map<String, Object> values = spec.getValues();
         assertThat(values).containsOnlyKeys("driver", "nfd", "gpuCluster", "clusterPolicy", "operator", "draDriver");
         assertThat(values.get("driver")).isEqualTo(Map.of("enabled", false,
                 "nvidiaDriverCRD", Map.of("enabled", true, "deployDefaultCR", true)));
@@ -347,21 +350,21 @@ class ComponentInstallServiceTest {
         assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
         assertThat(values.get("clusterPolicy")).isEqualTo(Map.of("deployCR", false));
         assertThat(values.get("operator")).isEqualTo(Map.of("upgradeCRD", true));
-        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
-        var json = JsonMapper.builder().build();
+        JsonMapper json = JsonMapper.builder().build();
         assertThat(json.readTree(saved.getValue().getValuesSnapshot()).path("platform-gpu-operator"))
                 .isEqualTo(json.valueToTree(values));
     }
 
     @Test
     void gpuUpgradeAndFailedInstallRetryKeepExplicitFalseValues() {
-        var p = gpuPreflight();
+        GpuOperatorPreflightDTO p = gpuPreflight();
         p.setReleaseOwnership("PLATFORM");
         p.setOperatorOwnership("PLATFORM");
         p.setNfdOwnership("EXTERNAL");
         when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
-        var last = new PlatformComponentOperation();
+        PlatformComponentOperation last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
                 {"platform-gpu-operator":{"driver":{"enabled":false},"nfd":{"enabled":false}}}
                 """);
@@ -369,15 +372,15 @@ class ComponentInstallServiceTest {
         when(mapper.selectLatestAttempt("c1", "gpu-operator")).thenReturn(last);
         when(mapper.countAttempted("c1", "gpu-operator")).thenReturn(1);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var svc = service();
-        for (var action : List.of("UPGRADE", "INSTALL")) {
+        ComponentInstallService svc = service();
+        for (String action : List.of("UPGRADE", "INSTALL")) {
             svc.apply(new ComponentApplyRequest("c1", "gpu-operator", action, null, Map.of()), "admin");
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
             verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq(action), releases.capture());
             // 旧版 GPU 快照没有镜像来源，升级和失败后重试都保留官方源。
             assertThat(releases.getValue().getFirst().getImageRegistryHost()).isNull();
-            var values = releases.getValue().getFirst().getValues();
+            Map<String, Object> values = releases.getValue().getFirst().getValues();
             assertThat(((Map<?,?>) values.get("driver")).get("enabled")).isEqualTo(false);
         assertThat(values.get("gpuCluster")).isEqualTo(Map.of("deployCR", true));
             assertThat(values.get("nfd")).isEqualTo(Map.of("enabled", false));
@@ -455,13 +458,13 @@ class ComponentInstallServiceTest {
     private ComponentApplyRequest istioRequest(IstioHttpsInstallRequest input) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var req = new ComponentApplyRequest("c1", "istio", "EDIT", null, Map.of());
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "EDIT", null, Map.of());
         req.setIstioHttps(input);
         return req;
     }
 
     private void previousIstioHttps() {
-        var op = new PlatformComponentOperation();
+        PlatformComponentOperation op = new PlatformComponentOperation();
         op.setValuesSnapshot("""
                 {"__platform":{"istioHttps":{"hostname":"previous.example.com","secretName":"previous-tls"}}}
                 """);
@@ -470,12 +473,13 @@ class ComponentInstallServiceTest {
 
     @Test
     void allowsCertificateRenewalOnTheSameHostname() {
-        var op = new PlatformComponentOperation();
+        PlatformComponentOperation op = new PlatformComponentOperation();
         op.setValuesSnapshot("""
                 {"__platform":{"istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls"}}}
                 """);
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(op);
-        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        ComponentApplyRequest req =
+                istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(AppGatewayHttps.DEFAULTS)))
                 .thenReturn(true);
         service().apply(req, "admin");
@@ -487,8 +491,9 @@ class ComponentInstallServiceTest {
     @Test
     void istioUploadsAfterHelmThenUpdatesGatewayAndAllExistingHttpsNamespaces() {
         previousIstioHttps();
-        var settings = AppGatewayHttps.DEFAULTS;
-        var req = istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
+        AppGatewayHttps.Settings settings = AppGatewayHttps.DEFAULTS;
+        ComponentApplyRequest req =
+                istioRequest(new IstioHttpsInstallRequest(" ACKCP.CLOUD ", "ackcp-cloud-tls", CRT_PEM, KEY_PEM));
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
         when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("orders", "accounts"));
 
@@ -496,7 +501,7 @@ class ComponentInstallServiceTest {
 
         verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
-        var order = Mockito.inOrder(client, ingressListeners);
+        InOrder order = Mockito.inOrder(client, ingressListeners);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
         order.verify(client).applyComponent(eq("c1"), eq("istio"), eq("EDIT"), specs.capture());
@@ -506,11 +511,11 @@ class ComponentInstallServiceTest {
         order.verify(ingressListeners).sync("c1", "orders");
         order.verify(ingressListeners).sync("c1", "accounts");
 
-        var json = JsonMapper.builder().build();
-        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        JsonMapper json = JsonMapper.builder().build();
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
         String snapshot = saved.getValue().getValuesSnapshot();
-        var current = json.readTree(snapshot).path("__platform").path("istioHttps");
+        tools.jackson.databind.JsonNode current = json.readTree(snapshot).path("__platform").path("istioHttps");
         assertThat(current.size()).isEqualTo(2);
         assertThat(current.path("hostname").asString()).isEqualTo("ackcp.cloud");
         assertThat(current.path("secretName").asString()).isEqualTo("ackcp-cloud-tls");
@@ -524,8 +529,8 @@ class ComponentInstallServiceTest {
     @Test
     void istioOmittedInputInheritsOnlyNonSensitiveSettingsWithoutUploadingOrResyncing() {
         previousIstioHttps();
-        var req = istioRequest(null);
-        var saved = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        ComponentApplyRequest req = istioRequest(null);
+        AppGatewayHttps.Settings saved = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(saved))).thenReturn(true);
 
         service().apply(req, "admin");
@@ -541,8 +546,8 @@ class ComponentInstallServiceTest {
     @Test
     void istioExplicitExistingSecretIsCheckedWithoutUploadingPem() {
         previousIstioHttps();
-        var req = istioRequest(new IstioHttpsInstallRequest(null, "previous-tls", " ", null));
-        var settings = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
+        ComponentApplyRequest req = istioRequest(new IstioHttpsInstallRequest(null, "previous-tls", " ", null));
+        AppGatewayHttps.Settings settings = new AppGatewayHttps.Settings("previous.example.com", "previous-tls");
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(settings))).thenReturn(true);
 
         service().apply(req, "admin");
@@ -555,13 +560,13 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioRejectsIncompleteOrUnsafeHttpsInputBeforeWritingAnOperation() {
-        for (var input : List.of(
+        for (IstioHttpsInstallRequest input : List.of(
                 new IstioHttpsInstallRequest(null, null, CRT_PEM, null),
                 new IstioHttpsInstallRequest(null, null, "", KEY_PEM),
                 new IstioHttpsInstallRequest(null, "other", CRT_PEM, KEY_PEM),
                 new IstioHttpsInstallRequest("https://bad.host", null, null, null),
                 new IstioHttpsInstallRequest(null, "other-ns/tls", null, null))) {
-            var req = istioRequest(input);
+            ComponentApplyRequest req = istioRequest(input);
             assertThatThrownBy(() -> service().apply(req, "admin"))
                     .isInstanceOf(CloudPlatformException.class)
                     .hasMessageNotContaining("BEGIN");
@@ -572,7 +577,7 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioFailureDoesNotPersistSensitiveErrorsOrApplyGateway() {
-        var req = istioRequest(new IstioHttpsInstallRequest(null, null, CRT_PEM, KEY_PEM));
+        ComponentApplyRequest req = istioRequest(new IstioHttpsInstallRequest(null, null, CRT_PEM, KEY_PEM));
         doThrow(new IllegalStateException(KEY_PEM)).when(client).applyIstioHttps(any(), any(), any(), any());
         service().apply(req, "admin");
         verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
@@ -584,7 +589,7 @@ class ComponentInstallServiceTest {
     @Test
     void istioGatewayFailureWithInheritedSettingsFailsOperation() {
         previousIstioHttps();
-        var req = istioRequest(null);
+        ComponentApplyRequest req = istioRequest(null);
         service().apply(req, "admin");
         verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("external-gateway")));
@@ -594,7 +599,8 @@ class ComponentInstallServiceTest {
     @Test
     void istioRecordsFailedSyncAfterTryingEveryHttpsNamespace() {
         previousIstioHttps();
-        var req = istioRequest(new IstioHttpsInstallRequest("new.example.org", "new-tls", null, null));
+        ComponentApplyRequest req =
+                istioRequest(new IstioHttpsInstallRequest("new.example.org", "new-tls", null, null));
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
         when(ingressPorts.httpsNamespaces("c1")).thenReturn(List.of("first", "second"));
         doThrow(new IllegalArgumentException(KEY_PEM)).when(ingressListeners).sync("c1", "first");
@@ -608,8 +614,8 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioPemIsAcceptedFromJsonButNeverSerializedBack() {
-        var json = JsonMapper.builder().build();
-        var request = json.readValue("""
+        JsonMapper json = JsonMapper.builder().build();
+        ComponentApplyRequest request = json.readValue("""
                 {"componentCode":"istio","istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls",
                 "tlsCert":"example-cert","tlsKey":"example-private-key"}}
                 """, ComponentApplyRequest.class);
@@ -747,11 +753,11 @@ class ComponentInstallServiceTest {
         used.setAppId("shop");
         used.setServiceKey("api");
         used.setPort(20500);
-        var range = disable ? null : new IngressPortService.PortRange(20000, 20099);
+        IngressPortService.PortRange range = disable ? null : new IngressPortService.PortRange(20000, 20099);
         when(ingressPorts.activeOutside("c1", range))
                 .thenReturn(List.of(used));
 
-        var pool = new HashMap<String, Integer>();
+        HashMap<String, Integer> pool = new HashMap<String, Integer>();
         pool.put("from", disable ? null : 20000);
         pool.put("to", disable ? null : 20099);
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
@@ -763,7 +769,7 @@ class ComponentInstallServiceTest {
     }
 
     private static NodePortUseDTO occupied(String namespace, String name, int port) {
-        var use = new NodePortUseDTO();
+        NodePortUseDTO use = new NodePortUseDTO();
         use.setNamespace(namespace);
         use.setName(name);
         use.setNodePort(port);
@@ -774,14 +780,14 @@ class ComponentInstallServiceTest {
     @CsvSource({"other,external-gateway", "istio-system,other"})
     void expandingGatewayPoolRejectsAnotherServiceBeforeStartingHelm(String namespace, String name) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        var last = new PlatformComponentOperation();
+        PlatformComponentOperation last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
                 {"external-gateway":{"platform":{"ingressPortPool":{"from":32180,"to":32180}}}}
                 """);
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(last);
         when(appClient.usedNodePorts("c1")).thenReturn(List.of(
                 occupied("istio-system", "external-gateway", 32180), occupied(namespace, name, 32181)));
-        var req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
                 Map.of("platform.ingressPortPool", Map.of("from", 32180, "to", 32181)));
 
         assertThatThrownBy(() -> service().apply(req, "admin"))
@@ -797,17 +803,17 @@ class ComponentInstallServiceTest {
     void gatewayInstallRespectsUnpublishedNodePortReservations(boolean app) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         if (app) {
-            var draft = new PlatformAppService();
+            PlatformAppService draft = new PlatformAppService();
             draft.setDesiredJson("""
                     {"expose":"nodeport","nodePort":32180}
                     """);
             when(appServices.selectNodePortServicesInCluster("c1")).thenReturn(List.of(draft));
         } else {
-            var endpoint = new PlatformMiddlewareExpose();
+            PlatformMiddlewareExpose endpoint = new PlatformMiddlewareExpose();
             endpoint.setNodePort(32180);
             when(middleware.selectNodePortsInCluster("c1")).thenReturn(List.of(endpoint));
         }
-        var req = new ComponentApplyRequest("c1", "istio", "INSTALL", null,
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "INSTALL", null,
                 Map.of("platform.ingressPortPool", Map.of("from", 32180, "to", 32181)));
 
         assertThatThrownBy(() -> service().apply(req, "admin"))
@@ -821,10 +827,10 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(appClient.usedNodePorts("c1")).thenReturn(List.of(occupied("other", "svc", 30443)))
                 .thenReturn(List.of());
-        var req = new ComponentApplyRequest("c1", "istio", "INSTALL", null, Map.of(
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "INSTALL", null, Map.of(
                 "service.ports", List.of(Map.of("name", "https", "port", 443, "nodePort", 30443))));
 
-        var service = service();
+        ComponentInstallService service = service();
         assertThatThrownBy(() -> service.apply(req, "admin"))
                 .hasMessageContaining("30443")
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10054));
@@ -843,7 +849,7 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
         when(appClient.usedNodePorts("c1")).thenThrow(new IllegalStateException("unavailable"));
-        var req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of());
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of());
 
         assertThatThrownBy(() -> service().apply(req, "admin"))
                 .hasMessageContaining("读取集群已占用的 NodePort 失败")
@@ -940,7 +946,7 @@ class ComponentInstallServiceTest {
     void aSuccessfulUpgradePreservesTheOfflineNodeNotice() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countAttempted("c1", "metrics-server")).thenReturn(1);
-        var result = successResult();
+        ComponentInstallResultDTO result = successResult();
         result.setMessage("节点 gpu-node1 离线，恢复后请检查组件状态。");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(result);
 
@@ -966,8 +972,8 @@ class ComponentInstallServiceTest {
     @Test
     void partialRevocationShowsWhatRanAndWhatWasSkipped() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        var result = successResult();
-        var skipped = new ComponentInstallResultDTO.ReleaseStatusDTO();
+        ComponentInstallResultDTO result = successResult();
+        ComponentInstallResultDTO.ReleaseStatusDTO skipped = new ComponentInstallResultDTO.ReleaseStatusDTO();
         skipped.setReleaseName("next");
         skipped.setStatus("SKIPPED");
         skipped.setMessage("当前账号已无权管理集群组件");
@@ -1249,12 +1255,12 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var catalog = mock(ComponentRecipeCatalog.class);
-        var release = new ReleaseSpec(
+        ComponentRecipeCatalog catalog = mock(ComponentRecipeCatalog.class);
+        ReleaseSpec release = new ReleaseSpec(
                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of());
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
                 new ComponentRecipe("BUSINESS", List.of(release), List.of(), true));
-        var svc = service(catalog);
+        ComponentInstallService svc = service(catalog);
         ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
         return svc;
     }
@@ -1284,7 +1290,7 @@ class ComponentInstallServiceTest {
 
     @Test
     void aMissingWebhookUrlIsRejectedBeforeInstalling() {
-        var svc = alertingService();
+        ComponentInstallService svc = alertingService();
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest(
                 "c1", "prometheus-operator", "INSTALL", null, Map.of()), "admin"))
                 .hasMessageContaining("告警回调地址");
@@ -1664,8 +1670,8 @@ class ComponentInstallServiceTest {
     private ComponentApplyRequest calicoRequest(String action, Boolean enabled, String resourceVersion) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
-        var req = new ComponentApplyRequest("c1", "calico", action, null, Map.of());
-        var config = "INSTALL".equals(action)
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "calico", action, null, Map.of());
+        CalicoInstallRequest config = "INSTALL".equals(action)
                 ? new CalicoInstallRequest("172.16.0.0/16", "IPIP") : new CalicoInstallRequest();
         config.setHostEndpointAutoCreate(enabled);
         config.setHostEndpointResourceVersion(resourceVersion);
@@ -1674,7 +1680,7 @@ class ComponentInstallServiceTest {
     }
 
     private void existingCalicoInstallation() {
-        var op = new PlatformComponentOperation();
+        PlatformComponentOperation op = new PlatformComponentOperation();
         op.setValuesSnapshot("""
                 {"__platform":{"calicoInstall":{"podCidr":"172.16.0.0/16","encapsulation":"IPIP",
                     "hostEndpointAutoCreate":true,"hostEndpointResourceVersion":"old"}}}
@@ -1698,12 +1704,12 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("calico"), eq(action), releases.capture());
-        var specs = releases.getValue();
+        List<ReleaseInstallSpecDTO> specs = releases.getValue();
         assertThat(specs).extracting(ReleaseInstallSpecDTO::getChartCode)
                 .containsExactly("projectcalico-crds", "tigera-operator");
         assertThat(specs.getFirst().getCalicoHostEndpointAutoCreate()).isNull();
         assertThat(specs.getFirst().getCalicoHostEndpointResourceVersion()).isNull();
-        var operator = specs.getLast();
+        ReleaseInstallSpecDTO operator = specs.getLast();
         assertThat(operator.getCalicoHostEndpointAutoCreate()).isEqualTo(enabled);
         assertThat(operator.getCalicoHostEndpointResourceVersion()).isEqualTo(resourceVersion);
         assertThat(operator.getValues().toString()).contains("172.16.0.0/16", "IPIP").doesNotContain("hostEndpoint");
@@ -1715,7 +1721,7 @@ class ComponentInstallServiceTest {
     @Test
     void hostEndpointEditRequiresCurrentEditableConfigurationAndAResourceVersion() {
         existingCalicoInstallation();
-        var svc = service();
+        ComponentInstallService svc = service();
         assertThatThrownBy(() -> svc.apply(calicoRequest("UPGRADE", false, null), "admin"))
                 .hasMessageContaining("当前配置版本");
         when(client.calicoHostEndpoint("c1"))
@@ -1782,13 +1788,13 @@ class ComponentInstallServiceTest {
     @Test
     void seaweedRejectsUnavailableStorageBeforeSchedulingTheInstall() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        var catalog = mock(ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog = mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
                 new ComponentRecipe("BUSINESS", List.of(), List.of(),
                         false, false, false, false, null, false, null, true));
         Mockito.doThrow(new IllegalStateException("NFS CSI 未安装"))
                 .when(storageClasses).requireProvisioning("c1", Set.of("custom"), "配置 SeaweedFS 存储");
-        var request = new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
                 null, null, null, new SeaweedInstallRequest(
                         "custom", "2Gi", "50Gi", "20Gi", 1, 2, 1, false, null));
         assertThatThrownBy(() -> service(catalog).apply(request, "admin")).hasMessageContaining("NFS CSI 未安装");
@@ -2567,10 +2573,10 @@ class ComponentInstallServiceTest {
             "PLATFORM,OFFICIAL,OFFICIAL"
     })
     void gpuUpgradeKeepsPreviousImageSourceUnlessExplicitlyChanged(String previous, String requested, String expected) {
-        var p = gpuPreflight();
+        GpuOperatorPreflightDTO p = gpuPreflight();
         p.setReleaseOwnership("PLATFORM");
         p.setOperatorOwnership("PLATFORM");
-        var last = new PlatformComponentOperation();
+        PlatformComponentOperation last = new PlatformComponentOperation();
         last.setValuesSnapshot("""
                 {"platform-gpu-operator":{"driver":{"enabled":false},"gpuCluster":{"deployCR":true}},
                  "__platform":{"imageSource":"%s"}}
@@ -2578,7 +2584,7 @@ class ComponentInstallServiceTest {
         when(mapper.selectLatestSuccess("c1", "gpu-operator")).thenReturn(last);
         when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var request = new ComponentApplyRequest("c1", "gpu-operator", "UPGRADE", null, Map.of());
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "gpu-operator", "UPGRADE", null, Map.of());
         request.setImageSource(requested);
 
         service().apply(request, "admin");
@@ -2588,9 +2594,10 @@ class ComponentInstallServiceTest {
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("gpu-operator"), eq("UPGRADE"), specs.capture());
         assertThat(specs.getValue()).singleElement().extracting(ReleaseInstallSpecDTO::getImageRegistryHost)
                 .isEqualTo("PLATFORM".equals(expected) ? HARBOR_REGISTRY.host() : null);
-        var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
-        var snapshot = JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
+        tools.jackson.databind.JsonNode snapshot =
+                JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
         assertThat(snapshot.path("__platform").path("imageSource").asString()).isEqualTo(expected);
     }
 
@@ -2819,7 +2826,7 @@ class ComponentInstallServiceTest {
     @Test
     void harborRouteRequiresThePlatformIngressEvenWhenIstiodIsHealthy() {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
-        var row = new ComponentStatusDTO();
+        ComponentStatusDTO row = new ComponentStatusDTO();
         row.setCode("istio");
         row.setState(ClusterComponentService.HEALTHY);
         row.setFeatureBlocks(Map.of("harbor-route", "缺少 external-gateway"));
@@ -3039,8 +3046,8 @@ class ComponentInstallServiceTest {
 
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(3000)).applyComponent(anyString(), anyString(), anyString(), specs.capture());
-        var json = new ObjectMapper();
-        var values = json.valueToTree(specs.getValue().getFirst().getValues());
+        ObjectMapper json = new ObjectMapper();
+        JsonNode values = json.valueToTree(specs.getValue().getFirst().getValues());
         assertThat(values.at("/database/type").asText()).isEqualTo("external");
         assertThat(values.at("/core/replicas").asInt(-1)).isZero();
         ArgumentCaptor<PlatformComponentOperation> operation = ArgumentCaptor.forClass(PlatformComponentOperation.class);
@@ -3058,7 +3065,7 @@ class ComponentInstallServiceTest {
         }
         verify(mapper, Mockito.times(2)).insert(operation.capture());
         last.setValuesSnapshot(operation.getValue().getValuesSnapshot());
-        var snapshot = json.readTree(last.getValuesSnapshot());
+        JsonNode snapshot = json.readTree(last.getValuesSnapshot());
         assertThat(snapshot.at("/__platform/harbor/migrationPaused").asBoolean()).isTrue();
         assertThat(snapshot.at("/platform-harbor/core/replicas").asInt()).isEqualTo(2);
         verify(harborRegistry, never()).refreshGcSchedule(anyString(), anyString(), ArgumentMatchers.anyBoolean());
@@ -3078,7 +3085,7 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         when(clusterService.requireName("c1")).thenReturn("test-cluster");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        var last = new PlatformComponentOperation();
+        PlatformComponentOperation last = new PlatformComponentOperation();
         last.setToVersion("1.19.4");
         last.setValuesSnapshot("{}");
         when(mapper.selectLatestSuccess("c1", "harbor")).thenReturn(last);
@@ -3086,7 +3093,7 @@ class ComponentInstallServiceTest {
                 .thenThrow(new IllegalStateException("tenant sync"));
         when(harborRegistry.refreshGcSchedule("c1", "10.0.0.5:30002", false))
                 .thenThrow(new IllegalStateException("secret response"));
-        var req = harborRequest(new HarborInstallRequest("10.0.0.5"));
+        ComponentApplyRequest req = harborRequest(new HarborInstallRequest("10.0.0.5"));
         req.setAction("UPGRADE");
         service().apply(req, "admin");
         verify(mapper, timeout(3000)).updateById(ArgumentMatchers.argThat(o ->
@@ -3130,9 +3137,9 @@ class ComponentInstallServiceTest {
     }
 
     private static ComponentInstallResultDTO successResult() {
-        var r = new ComponentInstallResultDTO();
+        ComponentInstallResultDTO r = new ComponentInstallResultDTO();
         r.setSuccess(true);
-        var s = new ComponentInstallResultDTO.ReleaseStatusDTO();
+        ComponentInstallResultDTO.ReleaseStatusDTO s = new ComponentInstallResultDTO.ReleaseStatusDTO();
         s.setReleaseName("platform-metrics-server");
         s.setStatus("SUCCESS");
         r.setReleases(List.of(s));
@@ -3140,7 +3147,7 @@ class ComponentInstallServiceTest {
     }
 
     private static ComponentInstallResultDTO failureResult() {
-        var r = successResult();
+        ComponentInstallResultDTO r = successResult();
         r.setSuccess(false);
         r.setMessage("预检失败：values path not found");
         r.getReleases().get(0).setStatus("FAILED");

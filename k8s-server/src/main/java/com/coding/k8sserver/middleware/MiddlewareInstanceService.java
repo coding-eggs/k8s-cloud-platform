@@ -14,6 +14,7 @@ import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.k8score.operations.ServerSideApply;
+import io.fabric8.kubernetes.api.model.APIResourceList;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -25,6 +26,7 @@ import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -87,7 +89,7 @@ public class MiddlewareInstanceService {
         GenericKubernetesResource live = null;
         List<MiddlewareInstanceLiveDTO.CrView> related = new ArrayList<>();
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
-            var found = client.genericKubernetesResources(crd)
+            GenericKubernetesResource found = client.genericKubernetesResources(crd)
                     .inNamespace(req.getNamespace()).withName(req.getName()).get();
             if (found == null) {
                 continue;
@@ -99,9 +101,9 @@ public class MiddlewareInstanceService {
             }
         }
         List<String> unreadable = new ArrayList<>();
-        for (var crd : adapter.accessoryContexts()) {
+        for (CustomResourceDefinitionContext crd : adapter.accessoryContexts()) {
             try {
-                var found = client.genericKubernetesResources(crd)
+                GenericKubernetesResource found = client.genericKubernetesResources(crd)
                         .inNamespace(req.getNamespace()).withName(req.getName()).get();
                 if (found != null) {
                     related.add(toCrView(found));
@@ -145,7 +147,7 @@ public class MiddlewareInstanceService {
                 .list().getItems().stream().map(MiddlewareInstanceService::toPodView).toList()));
 
         block(warnings, "PVC", () -> {
-            var pvcs = isNacos(req.getCode()) ? nacosPvcs(client, req.getNamespace(), req.getName())
+            List<PersistentVolumeClaim> pvcs = isNacos(req.getCode()) ? nacosPvcs(client, req.getNamespace(), req.getName())
                     : client.persistentVolumeClaims().inNamespace(req.getNamespace())
                             .withLabelSelector(pvcSelector).list().getItems();
             out.setPvcs(pvcs.stream().map(MiddlewareInstanceService::toPvcView).toList());
@@ -472,7 +474,7 @@ public class MiddlewareInstanceService {
 
         boolean found = false;
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
-            var live = client.genericKubernetesResources(crd)
+            GenericKubernetesResource live = client.genericKubernetesResources(crd)
                     .inNamespace(req.getNamespace())
                     .withName(req.getName())
                     .get();
@@ -579,7 +581,7 @@ public class MiddlewareInstanceService {
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
             deleteQuietly(client, crd, req.getNamespace(), req.getName());
         }
-        for (var crd : adapter.accessoryContexts()) {
+        for (CustomResourceDefinitionContext crd : adapter.accessoryContexts()) {
             deleteQuietly(client, crd, req.getNamespace(), req.getName());
         }
         // 采集资源跟随实例（keepPvc 只影响数据卷）
@@ -666,7 +668,7 @@ public class MiddlewareInstanceService {
         for (String name : req.getNames()) {
             GenericKubernetesResource live = null;
             for (CustomResourceDefinitionContext crd : adapter.contexts()) {
-                var found = client.genericKubernetesResources(crd)
+                GenericKubernetesResource found = client.genericKubernetesResources(crd)
                         .inNamespace(req.getNamespace()).withName(name).get();
                 if (found != null) {
                     live = found;
@@ -704,7 +706,7 @@ public class MiddlewareInstanceService {
                 // Milvus 的条件是 StorageReady/EtcdReady/...，共享规则匹配不到
                 failure = adapter.crProblem(live);
             }
-            var verdict = MiddlewareStatusEvaluator.evaluate(pods.size(), ready,
+            MiddlewareStatusEvaluator.Result verdict = MiddlewareStatusEvaluator.evaluate(pods.size(), ready,
                     adapter.desiredPods(live, live.getKind()),
                     crInitializing(live), failure);
             dto.setStatus(verdict.status());
@@ -831,7 +833,7 @@ public class MiddlewareInstanceService {
 
     /** Chart 卷名固定为 data-<StatefulSet 名>-<序号>，不能把同前缀的其他卷一起展示或删除。 */
     private static List<PersistentVolumeClaim> nacosPvcs(KubernetesClient client, String namespace, String name) {
-        var volumeName = Pattern.compile("data-" + Pattern.quote(name) + "-[0-9]+");
+        Pattern volumeName = Pattern.compile("data-" + Pattern.quote(name) + "-[0-9]+");
         return client.persistentVolumeClaims().inNamespace(namespace).list().getItems().stream()
                 .filter(p -> p.getMetadata() != null && p.getMetadata().getName() != null
                         && volumeName.matcher(p.getMetadata().getName()).matches())
@@ -844,7 +846,7 @@ public class MiddlewareInstanceService {
         for (String name : req.getNames()) {
             MiddlewareStatusResultDTO dto = new MiddlewareStatusResultDTO();
             dto.setName(name);
-            var sts = client.apps().statefulSets().inNamespace(req.getNamespace()).withName(name).get();
+            StatefulSet sts = client.apps().statefulSets().inNamespace(req.getNamespace()).withName(name).get();
             if (sts == null) {
                 dto.setStatus("FAILED");
                 dto.setMessage("未找到 Nacos StatefulSet " + name);
@@ -857,7 +859,7 @@ public class MiddlewareInstanceService {
             dto.setReplicas(pods.size());
             dto.setReadyReplicas((int) ready);
             dto.setVersion(MiddlewareAdapter.imageTag(MiddlewareAdapter.firstImage(pods)));
-            var verdict = MiddlewareStatusEvaluator.evaluate(pods.size(), ready,
+            MiddlewareStatusEvaluator.Result verdict = MiddlewareStatusEvaluator.evaluate(pods.size(), ready,
                     sts.getSpec() == null ? null : sts.getSpec().getReplicas(), false, null);
             dto.setStatus(verdict.status());
             dto.setMessage(verdict.message());
@@ -987,9 +989,9 @@ public class MiddlewareInstanceService {
 
     // 租户 SA 可管理命名空间内的 ServiceMonitor，但通常无权读取集群级 CRD。
     private static void requireMonitoringApi(KubernetesClient client) {
-        var monitor = MetricsResources.SERVICE_MONITOR;
+        CustomResourceDefinitionContext monitor = MetricsResources.SERVICE_MONITOR;
         try {
-            var api = client.getApiResources(monitor.getGroup() + "/" + monitor.getVersion());
+            APIResourceList api = client.getApiResources(monitor.getGroup() + "/" + monitor.getVersion());
             if (api != null && api.getResources() != null && api.getResources().stream()
                     .anyMatch(r -> monitor.getPlural().equals(r.getName()))) {
                 return;

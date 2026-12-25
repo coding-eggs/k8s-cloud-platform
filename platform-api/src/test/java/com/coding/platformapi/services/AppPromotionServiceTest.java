@@ -61,7 +61,7 @@ class AppPromotionServiceTest {
             invocation.<PlatformAppExecution>getArgument(0).setId(42L);
             return 1;
         });
-        var req = new MockHttpServletRequest();
+        MockHttpServletRequest req = new MockHttpServletRequest();
         req.addHeader("Authorization", "Bearer test-token");
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
     }
@@ -71,7 +71,7 @@ class AppPromotionServiceTest {
     }
 
     private PlatformApplication app(String id, String cluster, String ns, int no) {
-        var app = new PlatformApplication();
+        PlatformApplication app = new PlatformApplication();
         app.setId(id);
         app.setTenantId("tenant");
         app.setClusterId(cluster);
@@ -84,7 +84,7 @@ class AppPromotionServiceTest {
     }
 
     private PlatformAppRelease release(String id, int no, String tag) {
-        var release = new PlatformAppRelease();
+        PlatformAppRelease release = new PlatformAppRelease();
         release.setAppId(id);
         release.setReleaseNo(no);
         release.setStatus("DEPLOYED");
@@ -98,10 +98,10 @@ class AppPromotionServiceTest {
     }
 
     @Test void crossClusterHistoricalReleaseCreatesIndependentAuditableExecutionAndRetryReturnsIt() {
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         assertThat(preview.problems()).isEmpty();
         assertThat(service.create(request(preview.previewToken()), "tenant", "alice")).isEqualTo(42L);
-        var captured = ArgumentCaptor.forClass(PlatformAppRelease.class);
+        ArgumentCaptor<PlatformAppRelease> captured = ArgumentCaptor.forClass(PlatformAppRelease.class);
         verify(releases).insert(captured.capture());
         PlatformAppRelease created = captured.getValue();
         assertThat(created.getAppId()).isEqualTo("prod");
@@ -119,7 +119,7 @@ class AppPromotionServiceTest {
     }
 
     @Test void conflictAfterPromotionPreviewPreservesNodePortCode() {
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         when(pipeline.validate(eq(target), any())).thenThrow(new CloudPlatformException(10054, "端口已预留"));
 
         assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
@@ -129,7 +129,7 @@ class AppPromotionServiceTest {
     }
 
     @Test void locksBeforeRecheckingSameRequestCommittedByAnotherReplica() {
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         when(releases.selectPromotionExecution(eq("prod"), anyString())).thenReturn(null, 43L);
         assertThat(service.create(request(preview.previewToken()), "tenant", "alice")).isEqualTo(43L);
         verify(apps).selectByIdForUpdate("prod");
@@ -138,7 +138,7 @@ class AppPromotionServiceTest {
     }
 
     @Test void draftEditedDuringClusterPreflightRequiresFreshPreview() {
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         PlatformAppService changed = new PlatformAppService();
         changed.setId(draft.getId());
         changed.setServiceKey(draft.getServiceKey());
@@ -152,11 +152,11 @@ class AppPromotionServiceTest {
 
     @Test void previewListsUnselectedDraftsAndApplicationSettingsWithoutPublishingThem() {
         target.setSettingsJson("{\"mesh\":{\"enabled\":true}}");
-        var staged = new PlatformAppService();
+        PlatformAppService staged = new PlatformAppService();
         staged.setServiceKey("worker");
         staged.setDesiredJson(AppSnapshot.JSON.writeValueAsString(AppReleaseServiceTest.svc("next")));
         when(services.selectByApp("prod")).thenReturn(List.of(draft, staged));
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         assertThat(preview.problems()).isEmpty();
         assertThat(preview.pendingKeys()).containsExactly("@app", "worker");
         assertThat(preview.services()).hasSize(1);
@@ -183,7 +183,7 @@ class AppPromotionServiceTest {
         assertThatThrownBy(() -> service.options(request(null), "tenant")).hasMessageContaining("成功上线");
         source.setStatus("DEPLOYED");
         when(k8s.render(any())).thenThrow(new IllegalStateException("渲染不可用"));
-        var preview = service.preview(request(null), "tenant");
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         assertThat(preview.problems()).anyMatch(p -> p.contains("渲染不可用"));
         assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
                 .hasMessageContaining("渲染不可用");

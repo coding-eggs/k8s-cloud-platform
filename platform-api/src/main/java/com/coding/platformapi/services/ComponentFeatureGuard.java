@@ -74,7 +74,7 @@ public class ComponentFeatureGuard {
 
     /** 同一依赖可能在两个入口被探测到。保留各自的副本数，同一影响只解释一次。 */
     static String mergeWarnings(String... warnings) {
-        var messages = new LinkedHashSet<String>();
+        LinkedHashSet<String> messages = new LinkedHashSet<String>();
         for (String warning : warnings) {
             if (warning == null || warning.isBlank()) {
                 continue;
@@ -85,7 +85,7 @@ public class ComponentFeatureGuard {
             return null;
         }
         for (String note : List.of(ReplicaAvailability.SERVICE_NOTICE, ReplicaAvailability.NODE_NOTICE)) {
-            var counts = messages.stream().filter(s -> s.endsWith(note))
+            List<String> counts = messages.stream().filter(s -> s.endsWith(note))
                     .map(s -> s.substring(0, s.length() - note.length())).toList();
             if (counts.size() < 2) {
                 continue;

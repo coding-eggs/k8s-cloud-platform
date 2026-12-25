@@ -59,7 +59,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void standaloneBuildsStandaloneModeWithoutPersistence() {
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
         Map<String, Object> spec = spec(res);
 
         assertThat(res.getApiVersion()).isEqualTo("milvus.io/v1beta1");
@@ -76,7 +76,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void standaloneEtcdGetsResourcesAndPlatformPvcLabel() {
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
         Map<String, Object> deps = map(spec(res).get("dependencies"));
 
         assertThat(deps).doesNotContainKey("msgStreamType");
@@ -91,7 +91,7 @@ class MilvusMiddlewareAdapterTest {
     /** 内置 etcd 的镜像必须显式钉死：operator 的默认值不受平台控制，离线环境也拉不到 */
     @Test
     void inClusterEtcdImageIsPinned() {
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
         Map<String, Object> values = etcdValues(res);
 
         assertThat(map(values.get("image")))
@@ -105,9 +105,9 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void inClusterEtcdImageGoesThroughPlatformRegistry() {
-        var r = req("STANDALONE");
+        MiddlewareCreateRequestDTO r = req("STANDALONE");
         r.setImageRegistryHost("harbor.example.com");
-        var res = adapter.buildCreate(r).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
 
         assertThat(map(etcdValues(res).get("image")))
                 .containsEntry("registry", "harbor.example.com/docker.io")
@@ -116,7 +116,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void storageIsAlwaysExternalS3WithSecretRef() {
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
         Map<String, Object> storage = map(map(spec(res).get("dependencies")).get("storage"));
 
         assertThat(storage).containsEntry("external", true)
@@ -132,10 +132,10 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void clusterUsesWoodpeckerAndQueryNodeReplicas() {
-        var r = req("CLUSTER");
+        MiddlewareCreateRequestDTO r = req("CLUSTER");
         r.setReplicas(3);
-        var res = adapter.buildCreate(r).get(0).resource();
-        var spec = spec(res);
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
+        Map<String, Object> spec = spec(res);
 
         assertThat(spec).containsEntry("mode", "cluster");
         assertThat(spec).doesNotContainKey("persistence");
@@ -147,10 +147,10 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void tlsWritesSslFlagInBothPlaces() {
-        var r = req("STANDALONE");
+        MiddlewareCreateRequestDTO r = req("STANDALONE");
         r.setObjectStorageEndpoint("https://s3.example.com:9443/");
         r.setObjectStorageUseSsl(true);
-        var spec = spec(adapter.buildCreate(r).get(0).resource());
+        Map<String, Object> spec = spec(adapter.buildCreate(r).get(0).resource());
 
         Map<String, Object> storage = map(map(spec.get("dependencies")).get("storage"));
         assertThat(storage).containsEntry("endpoint", "s3.example.com:9443");
@@ -168,7 +168,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void rejectsEtcdReplicasOutsideRange() {
-        var r = req("CLUSTER");
+        MiddlewareCreateRequestDTO r = req("CLUSTER");
         r.setEtcdReplicas(4);
         assertThatThrownBy(() -> adapter.buildCreate(r))
                 .isInstanceOf(CloudPlatformException.class)
@@ -177,7 +177,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void rejectsMissingObjectStorageParameters() {
-        var r = req("STANDALONE");
+        MiddlewareCreateRequestDTO r = req("STANDALONE");
         r.setObjectStorageBucket("  ");
         assertThatThrownBy(() -> adapter.buildCreate(r))
                 .isInstanceOf(CloudPlatformException.class)
@@ -190,7 +190,7 @@ class MilvusMiddlewareAdapterTest {
                 .isEqualTo("mw-milvus-abc12345-milvus-storage");
         assertThat(adapter.extraSecretData(req("STANDALONE")))
                 .isEqualTo(Map.of("accesskey", "AK", "secretkey", "SK"));
-        var missing = req("STANDALONE");
+        MiddlewareCreateRequestDTO missing = req("STANDALONE");
         missing.setObjectStorageSecretKey("");
         assertThat(adapter.extraSecretData(missing)).isEmpty();
     }
@@ -198,11 +198,11 @@ class MilvusMiddlewareAdapterTest {
     @Test
     void authEnabledTurnsOnAuthorizationAndReadsThePasswordFromASecret() {
         // 密码不能落进 CR（CR 是人可读的）：CR 里只放 secretKeyRef，值在平台写的 Secret 里
-        var r = req("STANDALONE");
+        MiddlewareCreateRequestDTO r = req("STANDALONE");
         r.setAuthEnabled(true);
         r.setPassword("s3cret-generated");
 
-        var res = adapter.buildCreate(r).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(r).get(0).resource();
 
         Map<String, Object> config = map(spec(res).get("config"));
         assertThat(map(map(config.get("common")).get("security")))
@@ -223,7 +223,7 @@ class MilvusMiddlewareAdapterTest {
 
     @Test
     void authDisabledKeepsTheCrWithoutSecurityOrEnv() {
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
 
         assertThat(map(spec(res).get("config"))).doesNotContainKey("common");
         assertThat(map(spec(res).get("components"))).doesNotContainKey("env");
@@ -234,13 +234,13 @@ class MilvusMiddlewareAdapterTest {
     void authSecretCarriesRootUsernameAndTheGeneratedPassword() {
         assertThat(adapter.authSecretName("mw-milvus-abc12345"))
                 .isEqualTo("mw-milvus-abc12345-milvus-auth");
-        var r = req("STANDALONE");
+        MiddlewareCreateRequestDTO r = req("STANDALONE");
         r.setAuthEnabled(true);
         r.setPassword("s3cret-generated");
         assertThat(adapter.authSecretData(r))
                 .isEqualTo(Map.of("username", "root", "password", "s3cret-generated"));
 
-        var noPassword = req("STANDALONE");
+        MiddlewareCreateRequestDTO noPassword = req("STANDALONE");
         noPassword.setAuthEnabled(true);
         assertThatThrownBy(() -> adapter.authSecretData(noPassword))
                 .hasMessageContaining("root 口令");
@@ -250,7 +250,7 @@ class MilvusMiddlewareAdapterTest {
     void statusSelectorAndMetricsMatchOperatorLabels() {
         assertThat(adapter.statusSelector("mw-milvus-abc12345", "Milvus"))
                 .isEqualTo("app.kubernetes.io/instance=mw-milvus-abc12345,app.kubernetes.io/name=milvus");
-        var metrics = adapter.metricsSpec("mw-milvus-abc12345", "Milvus", "mwi_1");
+        MiddlewareAdapter.MetricsSpec metrics = adapter.metricsSpec("mw-milvus-abc12345", "Milvus", "mwi_1");
         assertThat(metrics.port()).isEqualTo(9091);
         assertThat(metrics.path()).isEqualTo("/metrics");
         assertThat(metrics.scheme()).isEqualTo("http");
@@ -303,7 +303,7 @@ class MilvusMiddlewareAdapterTest {
     @Test
     void etcdReleaseIsDeletedWithTheCrSoNothingIsLeftRunning() {
         // CRD 默认 deletionPolicy=Retain：不显式改成 Delete，删 CR 后 etcd 的 Helm release 会留下
-        var res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
+        GenericKubernetesResource res = adapter.buildCreate(req("STANDALONE")).get(0).resource();
         Map<String, Object> etcd = map(map(map(spec(res).get("dependencies")).get("etcd")).get("inCluster"));
 
         assertThat(map(etcd.get("values"))).containsEntry("replicaCount", 1);
@@ -316,7 +316,7 @@ class MilvusMiddlewareAdapterTest {
     void applyScaleRejectsStandaloneReplicaChange() {
         GenericKubernetesResource live = new GenericKubernetesResource();
         live.setAdditionalProperty("spec", new LinkedHashMap<>(Map.of("mode", "standalone")));
-        var req = new MiddlewareScaleRequestDTO();
+        MiddlewareScaleRequestDTO req = new MiddlewareScaleRequestDTO();
         req.setMode("STANDALONE");
         req.setReplicas(2);
 
@@ -333,7 +333,7 @@ class MilvusMiddlewareAdapterTest {
         live.setAdditionalProperty("spec",
                 new LinkedHashMap<>(Map.of("mode", "cluster", "components", components)));
 
-        var req = new MiddlewareScaleRequestDTO();
+        MiddlewareScaleRequestDTO req = new MiddlewareScaleRequestDTO();
         req.setMode("CLUSTER");
         req.setReplicas(4);
         req.setCpuRequest("1");

@@ -1,8 +1,12 @@
 package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.fabric8.kubernetes.api.model.DeleteOptions;
 import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -54,18 +58,19 @@ public final class GpuDeviceClassCleanup {
         if (!command.uid().equals(now.uid()) || !command.resourceVersion().equals(now.resourceVersion())) {
             throw new IllegalArgumentException("DeviceClass 已变化，请重新检查后再删除");
         }
-        var options = new DeleteOptionsBuilder().withPropagationPolicy("Orphan").withNewPreconditions()
+        DeleteOptions options = new DeleteOptionsBuilder().withPropagationPolicy("Orphan").withNewPreconditions()
                 .withUid(now.uid()).withResourceVersion(now.resourceVersion()).endPreconditions().build();
         client.raw(DRA + "deviceclasses/" + command.specId(), "DELETE", options);
     }
 
     private Check inspect() {
-        var actual = client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
-        var spec = GpuDeviceClassOperations.historicalSpec(actual);
+        GenericKubernetesResource actual =
+                client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        NodeGpuDTO.Resource spec = GpuDeviceClassOperations.historicalSpec(actual);
         if (spec == null || !id.equals(actual.getMetadata().getName())) {
             throw new IllegalArgumentException("DeviceClass 已不存在、正在删除或不符合平台管理条件，请刷新目录");
         }
-        var meta = actual.getMetadata();
+        ObjectMeta meta = actual.getMetadata();
         if (blank(meta.getUid()) || blank(meta.getResourceVersion())) {
             throw new IllegalArgumentException("无法确认 DeviceClass 版本，请刷新目录");
         }
@@ -94,7 +99,7 @@ public final class GpuDeviceClassCleanup {
     private void scan(String kind, String path, Consumer<JsonNode> visitor) {
         try {
             String token = "";
-            var seen = new HashSet<String>();
+            HashSet<String> seen = new HashSet<String>();
             do {
                 String url = path + "?limit=250" + (token.isEmpty() ? "" :
                         "&continue=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
@@ -102,7 +107,7 @@ public final class GpuDeviceClassCleanup {
                 if (page == null || !page.path("items").isArray()) {
                     throw new IllegalArgumentException();
                 }
-                for (var item : page.path("items")) {
+                for (JsonNode item : page.path("items")) {
                     if (item.at("/metadata/name").asText("").isBlank()) {
                         throw new IllegalArgumentException();
                     }
@@ -126,7 +131,7 @@ public final class GpuDeviceClassCleanup {
     }
 
     private void quota(JsonNode item) {
-        var hard = item.at("/spec/hard");
+        JsonNode hard = item.at("/spec/hard");
         for (String quotaKey : List.of("requests." + key, key, id + ".deviceclass.resource.k8s.io/devices")) {
             if (hard.has(quotaKey)) {
                 add("ResourceQuota", item, null, "配额上限 " + hard.path(quotaKey).asText() + "，仍保留规格引用");
@@ -139,7 +144,7 @@ public final class GpuDeviceClassCleanup {
         if (!spec.isObject()) {
             throw new IllegalArgumentException();
         }
-        for (var name : spec.path("devices").path("requests").findValues("deviceClassName")) {
+        for (JsonNode name : spec.path("devices").path("requests").findValues("deviceClassName")) {
             if (id.equals(name.asText())) {
                 add(kind, item, null, "设备请求引用了此规格");
                 return;
@@ -160,14 +165,14 @@ public final class GpuDeviceClassCleanup {
         if (!template.isObject() && "ReplicationController".equals(kind)) {
             return;
         }
-        var spec = template.path("spec");
+        JsonNode spec = template.path("spec");
         if (!spec.isObject()) {
             throw new IllegalArgumentException();
         }
         boolean uses = id.equals(template.at("/metadata/labels").path(GpuQuotaRules.SPEC_LABEL).asText())
                 || references(spec.path("resources"));
         for (String containers : List.of("containers", "initContainers", "ephemeralContainers")) {
-            for (var container : spec.path(containers)) {
+            for (JsonNode container : spec.path(containers)) {
                 uses |= references(container.path("resources"));
             }
         }
@@ -188,21 +193,21 @@ public final class GpuDeviceClassCleanup {
     private record Pool(long generation, int expected, int count) {}
 
     private void slice(JsonNode item, Map<String, Pool> pools) {
-        var spec = item.path("spec");
+        JsonNode spec = item.path("spec");
         if (spec.path("driver").asText().isBlank()) {
             throw new IllegalArgumentException();
         }
         if (!DraInventory.NVIDIA.equals(spec.path("driver").asText())) {
             return;
         }
-        var pool = spec.path("pool");
-        var name = pool.path("name").asText();
+        JsonNode pool = spec.path("pool");
+        String name = pool.path("name").asText();
         long generation = pool.path("generation").asLong(-1L);
         int expected = pool.path("resourceSliceCount").asInt();
         if (name.isBlank() || generation < 0 || expected < 1) {
             throw new IllegalArgumentException();
         }
-        var current = pools.get(name);
+        Pool current = pools.get(name);
         if (current == null || current.generation() < generation) {
             pools.put(name, new Pool(generation, expected, 1));
         }
@@ -212,8 +217,8 @@ public final class GpuDeviceClassCleanup {
             }
             pools.put(name, new Pool(generation, expected, current.count() + 1));
         }
-        for (var device : spec.path("devices")) {
-            var attributes = device.path("attributes");
+        for (JsonNode device : spec.path("devices")) {
+            JsonNode attributes = device.path("attributes");
             if (!"gpu".equals(attribute(attributes, "type").path("string").asText())) {
                 continue;
             }

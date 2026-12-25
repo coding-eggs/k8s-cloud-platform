@@ -1,6 +1,7 @@
 package com.coding.common.lock;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 
@@ -22,12 +23,12 @@ class DistributedLockExecutorTest {
         when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
         when(lock.tryLock(1_250, MILLISECONDS)).thenReturn(true);
         when(lock.isHeldByCurrentThread()).thenReturn(true);
-        var result = executor.withLock(KEY, Duration.ofMillis(1_250), () -> {
+        String result = executor.withLock(KEY, Duration.ofMillis(1_250), () -> {
             executor.requireOwnership(KEY);
             return "done";
         });
         assertThat(result).isEqualTo("done");
-        var order = inOrder(lock);
+        InOrder order = inOrder(lock);
         order.verify(lock).tryLock(1_250, MILLISECONDS);
         order.verify(lock).isHeldByCurrentThread();
         order.verify(lock).unlock();
@@ -35,7 +36,7 @@ class DistributedLockExecutorTest {
 
     @Test void busyImmediateAttemptSkipsActionAndUnlock() throws Exception {
         when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
-        var invoked = new AtomicBoolean();
+        AtomicBoolean invoked = new AtomicBoolean();
         assertThatThrownBy(() -> executor.withLock(KEY, Duration.ZERO, () -> invoked.getAndSet(true)))
                 .isInstanceOfSatisfying(DistributedLockException.class,
                         e -> assertThat(e.reason()).isEqualTo(DistributedLockException.Reason.BUSY));
@@ -46,7 +47,7 @@ class DistributedLockExecutorTest {
 
     @Test void interruptedAttemptRestoresInterruptStatus() throws Exception {
         when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
-        var interruption = new InterruptedException();
+        InterruptedException interruption = new InterruptedException();
         when(lock.tryLock(30_000, MILLISECONDS)).thenThrow(interruption);
         try {
             assertThatThrownBy(() -> executor.withLock(KEY, Duration.ofSeconds(30), () -> "unexpected"))
@@ -75,8 +76,8 @@ class DistributedLockExecutorTest {
     @Test void keepsBusinessFailureIfUnlockAlsoFails() throws Exception {
         when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
         when(lock.tryLock(0, MILLISECONDS)).thenReturn(true);
-        var businessFailure = new IllegalStateException("business action failed");
-        var unlockFailure = new IllegalStateException("Redis unavailable");
+        IllegalStateException businessFailure = new IllegalStateException("business action failed");
+        IllegalStateException unlockFailure = new IllegalStateException("Redis unavailable");
         doThrow(unlockFailure).when(lock).unlock();
         assertThatThrownBy(() -> executor.withLock(KEY, Duration.ZERO, () -> { throw businessFailure; }))
                 .isSameAs(businessFailure);

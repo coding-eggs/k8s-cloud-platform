@@ -2,18 +2,29 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO.Result;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import com.coding.k8score.operations.core.DraInventory;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.JobCondition;
+import io.fabric8.kubernetes.api.model.batch.v1.JobSpec;
+import io.fabric8.kubernetes.api.model.batch.v1.JobStatus;
 import io.fabric8.kubernetes.api.model.scheduling.v1.PriorityClassBuilder;
+import io.fabric8.kubernetes.api.model.scheduling.v1.PriorityClassList;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClass;
+import io.fabric8.kubernetes.api.model.node.v1.Scheduling;
+import io.fabric8.kubernetes.api.model.scheduling.v1.PriorityClass;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -40,7 +51,7 @@ public class GpuValidationJobs {
     private static final String COMMAND = probeCommand();
 
     public Result ensure(KubernetesClient client, GpuValidationJobDTO req) {
-        var existing = observe(client, req);
+        Result existing = observe(client, req);
         if (!"ABSENT".equals(existing.getStatus())) {
             return existing;
         }
@@ -50,7 +61,7 @@ public class GpuValidationJobs {
         if (!present(req.getNodeName()) || !present(req.getResourceKey()) || !present(req.getExpectedProduct())) {
             return status(existing, "BLOCKED", "缺少测试节点名称、GPU 资源名或型号。");
         }
-        var node = new CoreV1NodeConverter().revert(client.nodes().withName(req.getNodeName()).get());
+        NodeDTO node = new CoreV1NodeConverter().revert(client.nodes().withName(req.getNodeName()).get());
         if (node == null || !"True".equals(node.getStatus()) || Boolean.TRUE.equals(node.getUnschedulable())) {
             return status(existing, "WAITING_GPU", "测试节点当前无法调度 Pod。");
         }
@@ -58,7 +69,7 @@ public class GpuValidationJobs {
             return status(existing, "BLOCKED", "当前节点操作系统或架构缺少已核验的 CUDA 镜像");
         }
         DraInventory.populate(client,List.of(node));
-        var gpu = node.getGpu();
+        NodeGpuDTO gpu = node.getGpu();
         if (gpu == null || !"WHOLE".equals(gpu.getMode()) || !gpu.getResources().containsKey(req.getResourceKey())
                 || !canonical(req.getExpectedProduct()).equals(canonical(gpu.getResources().get(req.getResourceKey()).getProduct()))
                 || !node.getLabels().entrySet().containsAll(selectors(req).entrySet())) {
@@ -70,7 +81,7 @@ public class GpuValidationJobs {
             if (conflict != null) {
                 return status(existing, "BLOCKED", conflict);
             }
-            var desired = build(req, node.getArch());
+            Job desired = build(req, node.getArch());
             createIfMissing(() -> client.resource(desired).create());
         } catch (KubernetesClientException e) {
             if (e.getCode() != 400 && e.getCode() != 403 && e.getCode() != 422) {
@@ -82,8 +93,8 @@ public class GpuValidationJobs {
     }
 
     public Result observe(KubernetesClient client, GpuValidationJobDTO req) {
-        var result = base(req);
-        var job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(result.getJobName()).get();
+        Result result = base(req);
+        Job job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(result.getJobName()).get();
         if (job == null) {
             return status(result, "ABSENT", "验收 Job 不存在");
         }
@@ -94,11 +105,11 @@ public class GpuValidationJobs {
             return status(result, "BLOCKED", "原尝试的目标节点或 Job 清单不符");
         }
         result.setJobUid(job.getMetadata().getUid());
-        var pods = ownedPods(client, result.getJobUid());
+        List<Pod> pods = ownedPods(client, result.getJobUid());
         if (pods.size() > 1) {
             return status(result, "BLOCKED", "本次验收创建了多个 Pod，无法确定实际使用的 GPU。");
         }
-        var pod = pods.isEmpty() ? null : pods.getFirst();
+        Pod pod = pods.isEmpty() ? null : pods.getFirst();
         RuntimeClass runtime = pod != null && present(req.getRuntimeClassName())
                 ? client.resources(RuntimeClass.class).withName(req.getRuntimeClassName()).get() : null;
         result = evaluate(req, job, pod, runtime);
@@ -107,7 +118,7 @@ public class GpuValidationJobs {
                     && missingCdiHookEvent(client, pod)) {
                 result.setReason(MISSING_CDI_HOOK);
             }
-            var c = containerStatus(pod);
+            ContainerStatus c = containerStatus(pod);
             // A pending Pod never opened a log. Finished probes must archive their log before deletion.
             if (c != null && c.getState() != null && c.getState().getTerminated() != null) {
                 result.setLog(client.pods().inNamespace(NAMESPACE).withName(pod.getMetadata().getName()).inContainer("cuda").getLog());
@@ -120,7 +131,7 @@ public class GpuValidationJobs {
         if (!present(req.getJobUid())) {
             return false;
         }
-        var job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(base(req).getJobName()).get();
+        Job job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(base(req).getJobName()).get();
         if (job != null && req.getJobUid().equals(job.getMetadata().getUid())
                 && (job.getStatus() == null || job.getStatus().getConditions().stream().noneMatch(condition ->
                 "True".equals(condition.getStatus()) && ("Complete".equals(condition.getType())
@@ -135,10 +146,10 @@ public class GpuValidationJobs {
         if (!Boolean.TRUE.equals(req.getArchived()) || !present(req.getJobUid())) {
             throw new IllegalArgumentException("清理需要已归档记录和原 Job UID");
         }
-        var result = base(req);
+        Result result = base(req);
         String uid = req.getJobUid();
         result.setJobUid(uid);
-        var job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(result.getJobName()).get();
+        Job job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(result.getJobName()).get();
         if (job == null || !uid.equals(job.getMetadata().getUid())) {
             if (ownedPods(client, uid).isEmpty()) {
                 return status(result, "CLEANED", "原 Job 和 Pod 均已释放");
@@ -149,7 +160,7 @@ public class GpuValidationJobs {
             return status(result, "BLOCKED", "同名 Job 的身份已改变，清理停止");
         }
         if (job.getMetadata().getDeletionTimestamp() == null) {
-            var options = new DeleteOptionsBuilder().withPropagationPolicy("Foreground").withNewPreconditions()
+            DeleteOptions options = new DeleteOptionsBuilder().withPropagationPolicy("Foreground").withNewPreconditions()
                     .withUid(uid).withResourceVersion(job.getMetadata().getResourceVersion()).endPreconditions().build();
             String path = "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs/" + result.getJobName();
             try {
@@ -164,10 +175,10 @@ public class GpuValidationJobs {
     }
 
     private static String ensureInfrastructure(KubernetesClient client) {
-        var namespaces = client.namespaces();
-        var ns = namespaces.withName(NAMESPACE).get();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = client.namespaces();
+        Namespace ns = namespaces.withName(NAMESPACE).get();
         if (ns == null) {
-            var desired = new NamespaceBuilder().withNewMetadata().withName(NAMESPACE)
+            Namespace desired = new NamespaceBuilder().withNewMetadata().withName(NAMESPACE)
                     .addToLabels(OWNER, NAMESPACE).endMetadata().build();
             createIfMissing(() -> namespaces.resource(desired).create());
             ns = namespaces.withName(NAMESPACE).require();
@@ -175,10 +186,11 @@ public class GpuValidationJobs {
         if (!NAMESPACE.equals(ns.getMetadata().getLabels().get(OWNER))) {
             return "验收命名空间归属不符";
         }
-        var classes = client.scheduling().v1().priorityClasses();
-        var pc = classes.withName(NAMESPACE).get();
+        NonNamespaceOperation<PriorityClass, PriorityClassList, Resource<PriorityClass>> classes =
+                client.scheduling().v1().priorityClasses();
+        PriorityClass pc = classes.withName(NAMESPACE).get();
         if (pc == null) {
-            var desired = new PriorityClassBuilder().withNewMetadata().withName(NAMESPACE)
+            PriorityClass desired = new PriorityClassBuilder().withNewMetadata().withName(NAMESPACE)
                     .addToLabels(OWNER, NAMESPACE).endMetadata().withValue(-100).withGlobalDefault(false)
                     .withPreemptionPolicy("Never").build();
             createIfMissing(() -> classes.resource(desired).create());
@@ -216,16 +228,16 @@ public class GpuValidationJobs {
     }
 
     Job build(GpuValidationJobDTO req, String arch) {
-        var selectors = new TreeMap<>(selectors(req));
+        TreeMap<String, String> selectors = new TreeMap<>(selectors(req));
         selectors.put("kubernetes.io/os", "linux");
         selectors.put("kubernetes.io/arch", arch);
-        var pin = new NodeSelectorRequirementBuilder().withKey("metadata.name").withOperator("In")
+        NodeSelectorRequirement pin = new NodeSelectorRequirementBuilder().withKey("metadata.name").withOperator("In")
                 .withValues(req.getNodeName()).build();
-        var affinity = new AffinityBuilder().withNewNodeAffinity().withNewRequiredDuringSchedulingIgnoredDuringExecution()
+        Affinity affinity = new AffinityBuilder().withNewNodeAffinity().withNewRequiredDuringSchedulingIgnoredDuringExecution()
                 .addNewNodeSelectorTerm().withMatchFields(pin).endNodeSelectorTerm()
                 .endRequiredDuringSchedulingIgnoredDuringExecution().endNodeAffinity().build();
-        var one = new Quantity("1");
-        var container = new ContainerBuilder().withName("cuda").withImage(probeImage(req, arch))
+        Quantity one = new Quantity("1");
+        Container container = new ContainerBuilder().withName("cuda").withImage(probeImage(req, arch))
                 .withCommand("/bin/sh", "-ec", COMMAND).withWorkingDir("/tmp").withTerminationMessagePolicy("File")
                 .withNewSecurityContext().withRunAsNonRoot(true).withRunAsUser(65532L).withPrivileged(false)
                 .withReadOnlyRootFilesystem(true).withAllowPrivilegeEscalation(false)
@@ -234,7 +246,7 @@ public class GpuValidationJobs {
                 .addNewEnv().withName("HOME").withValue("/tmp").endEnv()
                 .withNewResources().addToRequests(req.getResourceKey(), one).addToLimits(req.getResourceKey(), one)
                 .endResources().build();
-        var spec = new PodSpecBuilder().withSchedulerName("default-scheduler").withPriorityClassName(NAMESPACE)
+        PodSpec spec = new PodSpecBuilder().withSchedulerName("default-scheduler").withPriorityClassName(NAMESPACE)
                 .withPreemptionPolicy("Never").withRestartPolicy("Never").withAutomountServiceAccountToken(false)
                 .withRuntimeClassName(req.getRuntimeClassName()).withNodeSelector(selectors).withAffinity(affinity)
                 .withTerminationGracePeriodSeconds(5L)
@@ -253,15 +265,15 @@ public class GpuValidationJobs {
     }
 
     private PodSpec verifiedTemplate(GpuValidationJobDTO req, Job job) {
-        var actualTemplate = job.getSpec() == null ? null : job.getSpec().getTemplate();
-        var templateSpec = actualTemplate == null ? null : actualTemplate.getSpec();
+        PodTemplateSpec actualTemplate = job.getSpec() == null ? null : job.getSpec().getTemplate();
+        PodSpec templateSpec = actualTemplate == null ? null : actualTemplate.getSpec();
         String arch = templateSpec == null ? null : templateSpec.getNodeSelector().get("kubernetes.io/arch");
         if (arch == null || !DIGEST.containsKey(arch) || !owned(job,req) || !base(req).getJobName().equals(job.getMetadata().getName())
                 || !NAMESPACE.equals(job.getMetadata().getNamespace()) || !present(job.getMetadata().getUid())
                 || !present(req.getNodeName()) || !req.getNodeName().equals(job.getMetadata().getAnnotations().get(TARGET))) {
             return null;
         }
-        var desired = build(req,arch).getSpec();
+        JobSpec desired = build(req,arch).getSpec();
         if (!Objects.equals(desired.getActiveDeadlineSeconds(),job.getSpec().getActiveDeadlineSeconds())
                 || !Objects.equals(0,job.getSpec().getBackoffLimit()) || !Objects.equals(1,job.getSpec().getParallelism())
                 || !Objects.equals(1,job.getSpec().getCompletions()) || Boolean.TRUE.equals(job.getSpec().getSuspend())
@@ -274,8 +286,8 @@ public class GpuValidationJobs {
 
 
     Result evaluate(GpuValidationJobDTO req, Job job, Pod pod, RuntimeClass runtime) {
-        var r = base(req);
-        var desired = verifiedTemplate(req,job);
+        Result r = base(req);
+        PodSpec desired = verifiedTemplate(req,job);
         if (desired == null) {
             return status(r,"BLOCKED","原 Job 的身份、目标节点或探针清单不符");
         }
@@ -290,7 +302,7 @@ public class GpuValidationJobs {
                 || !matchesProbeSpec(desired,pod.getSpec(),runtime))) {
             return status(r,"BLOCKED","实际 Pod 的归属或探针清单不符");
         }
-        var js = job.getStatus();
+        JobStatus js = job.getStatus();
         if (js != null) {
             r.setStartedAt(js.getStartTime());
             r.setFinishedAt(js.getCompletionTime());
@@ -302,14 +314,14 @@ public class GpuValidationJobs {
                 return status(r, "BLOCKED", "验收 Pod 未在选定的节点上运行。");
             }
         }
-        var c = pod == null ? null : containerStatus(pod);
-        var state = c == null ? null : c.getState();
-        var terminated = state == null ? null : state.getTerminated();
-        var waiting = state == null ? null : state.getWaiting();
+        ContainerStatus c = pod == null ? null : containerStatus(pod);
+        ContainerState state = c == null ? null : c.getState();
+        ContainerStateTerminated terminated = state == null ? null : state.getTerminated();
+        ContainerStateWaiting waiting = state == null ? null : state.getWaiting();
         if (terminated != null && terminated.getFinishedAt() != null) {
             r.setFinishedAt(terminated.getFinishedAt());
         }
-        var failed = js == null ? null : js.getConditions().stream()
+        JobCondition failed = js == null ? null : js.getConditions().stream()
                 .filter(i -> "True".equals(i.getStatus()) && "Failed".equals(i.getType())).findFirst().orElse(null);
         if (failed != null && terminated != null && Objects.equals(terminated.getExitCode(),41)) {
             return status(r, "FAILED", "CUDA 计算执行或逐项数值校验失败");
@@ -329,8 +341,9 @@ public class GpuValidationJobs {
                     || terminated == null || !Objects.equals(0,terminated.getExitCode())) {
                 return status(r, "BLOCKED", "验收任务已结束，但无法确认 Pod 和容器是否正常退出。");
             }
-            var spec = pod.getSpec().getContainers().stream().filter(i -> "cuda".equals(i.getName())).findFirst().orElse(null);
-            var digest = DIGEST.get(arch);
+            Container spec =
+                    pod.getSpec().getContainers().stream().filter(i -> "cuda".equals(i.getName())).findFirst().orElse(null);
+            String digest = DIGEST.get(arch);
             if (digest == null || spec == null || !probeImage(req, arch).equals(spec.getImage())
                     || !matchesImageId(c.getImageID(), arch)) {
                 return status(r, "BLOCKED", "实际镜像 ID 与架构对应的固定清单摘要不符");
@@ -339,7 +352,7 @@ public class GpuValidationJobs {
             return evidence(r,req,terminated.getMessage());
         }
         if (pod != null && pod.getStatus() != null) {
-            for (var condition : pod.getStatus().getConditions()) {
+            for (PodCondition condition : pod.getStatus().getConditions()) {
                 if ("PodScheduled".equals(condition.getType()) && "False".equals(condition.getStatus())
                         && "Unschedulable".equals(condition.getReason())) {
                     String msg = Objects.toString(condition.getMessage(),"调度条件不满足");
@@ -363,15 +376,15 @@ public class GpuValidationJobs {
     }
 
     private static boolean missingCdiHookEvent(KubernetesClient client, Pod pod) {
-        var uid = pod.getMetadata().getUid();
+        String uid = pod.getMetadata().getUid();
         if (!present(uid)) {
             return false;
         }
         try {
-            var events = client.v1().events().inNamespace(NAMESPACE).withField("involvedObject.uid", uid)
+            List<Event> events = client.v1().events().inNamespace(NAMESPACE).withField("involvedObject.uid", uid)
                     .withField("reason", "Failed").list().getItems();
             return events.stream().anyMatch(event -> {
-                var ref = event.getInvolvedObject();
+                ObjectReference ref = event.getInvolvedObject();
                 return ref != null && "Pod".equals(ref.getKind()) && uid.equals(ref.getUid())
                         && NAMESPACE.equals(ref.getNamespace()) && pod.getMetadata().getName().equals(ref.getName())
                         && event.getMetadata() != null && NAMESPACE.equals(event.getMetadata().getNamespace())
@@ -398,7 +411,7 @@ public class GpuValidationJobs {
         if (live == null) {
             return false;
         }
-        var spec = new PodSpecBuilder(live).build();
+        PodSpec spec = new PodSpecBuilder(live).build();
         if (runtime != null) {
             if (!Objects.equals(desired.getRuntimeClassName(), runtime.getMetadata().getName())) {
                 return false;
@@ -409,7 +422,7 @@ public class GpuValidationJobs {
                 }
                 spec.setOverhead(desired.getOverhead());
             }
-            var scheduling = runtime.getScheduling();
+            Scheduling scheduling = runtime.getScheduling();
             if (scheduling != null) {
                 // Admission intersects selectors. Never erase any part of the Job's original node constraints.
                 if (!spec.getNodeSelector().entrySet().containsAll(scheduling.getNodeSelector().entrySet())) {
@@ -437,7 +450,7 @@ public class GpuValidationJobs {
         spec.getTolerations().removeIf(t -> "Exists".equals(t.getOperator())
                 && (("NoExecute".equals(t.getEffect()) && Set.of("node.kubernetes.io/not-ready","node.kubernetes.io/unreachable")
                         .contains(Objects.toString(t.getKey(),""))) || ("NoSchedule".equals(t.getEffect()) && "nvidia.com/gpu".equals(t.getKey()))));
-        for (var c : spec.getContainers()) {
+        for (Container c : spec.getContainers()) {
             if ("IfNotPresent".equals(c.getImagePullPolicy()) || "Always".equals(c.getImagePullPolicy())) {
                 c.setImagePullPolicy(null);
             }
@@ -496,7 +509,7 @@ public class GpuValidationJobs {
         if (!present(req.getAttemptKey()) || !present(req.getClusterId())) {
             throw new IllegalArgumentException("缺少集群或验收尝试标识");
         }
-        var r = new Result();
+        Result r = new Result();
         r.setNamespace(NAMESPACE);
         try {
             byte[] identity = (req.getClusterId() + "\n" + req.getAttemptKey()).getBytes(StandardCharsets.UTF_8);
@@ -516,7 +529,7 @@ public class GpuValidationJobs {
     private static boolean present(String value) { return value != null && !value.isBlank(); }
 
     private static String probeCommand() {
-        try (var in = GpuValidationJobs.class.getResourceAsStream("/gpu-validation/probe.cu")) {
+        try (InputStream in = GpuValidationJobs.class.getResourceAsStream("/gpu-validation/probe.cu")) {
             if (in == null) {
                 throw new IllegalStateException("缺少 CUDA 探针程序");
             }

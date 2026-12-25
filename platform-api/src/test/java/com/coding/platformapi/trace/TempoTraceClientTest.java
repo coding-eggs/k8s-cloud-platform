@@ -46,7 +46,7 @@ class TempoTraceClientTest {
         req.setStart(1000L);
         req.setEnd(2000L);
 
-        var out = client.search(req);
+        List<TraceSummaryDTO> out = client.search(req);
 
         assertThat(out).hasSize(1);
         assertThat(out.get(0).getTraceId()).isEqualTo("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -71,10 +71,10 @@ class TempoTraceClientTest {
         server.expect(request -> assertThat(request.getURI().getPath()).isEqualTo("/api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
                 .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
 
-        var out = client.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        TraceDetailDTO out = client.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 
         assertThat(out.getSpans()).hasSize(1);
-        var span = out.getSpans().get(0);
+        SpanDTO span = out.getSpans().get(0);
         assertThat(span.getServiceName()).isEqualTo("movie");
         assertThat(span.getClusterName()).isEqualTo("coding-cluster");
         assertThat(span.getNamespace()).isEqualTo("default");
@@ -95,7 +95,7 @@ class TempoTraceClientTest {
         server.expect(request -> assertThat(request.getURI().getPath()).isEqualTo("/api/traces/dddddddddddddddddddddddddddddddd"))
                 .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
 
-        var out = client.get("dddddddddddddddddddddddddddddddd");
+        TraceDetailDTO out = client.get("dddddddddddddddddddddddddddddddd");
 
         assertThat(out.getSpans()).hasSize(1);
         assertThat(out.getSpans().get(0).getServiceName()).isEqualTo("web");
@@ -114,7 +114,7 @@ class TempoTraceClientTest {
                         {"tagValues":[{"type":"string","value":"movie"},{"type":"string","value":"order"}]}
                         """, MediaType.APPLICATION_JSON));
 
-        var out = client.serviceNames("coding-cluster", 1000L, 2000L);
+        List<String> out = client.serviceNames("coding-cluster", 1000L, 2000L);
 
         assertThat(out).containsExactly("movie", "order");
         server.verify();
@@ -157,7 +157,7 @@ class TempoTraceClientTest {
         req.setStart(1000L);
         req.setEnd(2000L);
 
-        var out = client.search(req);
+        List<TraceSummaryDTO> out = client.search(req);
 
         assertThat(out).hasSize(1);
         assertThat(out.get(0).getDurationMs()).isEqualTo(1500);
@@ -228,7 +228,7 @@ class TempoTraceClientTest {
 
     @Test
     void selectedSpaceWithMixedFiltersOnlyQueriesItsOwnAllocation() {
-        var scopes = new ArrayList<>(IntStream.range(0, 20)
+        ArrayList<TraceScope> scopes = new ArrayList<>(IntStream.range(0, 20)
                 .mapToObj(i -> new TraceScope("coding-cluster", "team-" + i, "unrelated-" + i))
                 .toList());
         scopes.add(new TraceScope("coding-cluster", "monitor", "other-cluster"));
@@ -255,7 +255,8 @@ class TempoTraceClientTest {
 
     @Test
     void emptyIntersectionNeverRunsAnUnscopedQuery() {
-        var scopes = List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "app", "second"));
+        List<TraceScope> scopes =
+                List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "app", "second"));
         TraceSearchRequest req = new TraceSearchRequest();
         req.setClusterName("a");
         req.setNamespace("app");
@@ -267,7 +268,7 @@ class TempoTraceClientTest {
 
     @Test
     void serviceTagsAndFallbackExcludeOtherClustersAndNamespaces() {
-        var scopes = List.of(new TraceScope("coding", "platform-system", "platform-id"),
+        List<TraceScope> scopes = List.of(new TraceScope("coding", "platform-system", "platform-id"),
                 new TraceScope("coding", "monitor", "monitor-id"),
                 new TraceScope("work", "monitor", "work-id"));
         for (String path : List.of("/api/v2/search/tag/resource.service.name/values", "/api/search")) {
@@ -287,7 +288,7 @@ class TempoTraceClientTest {
 
     @Test
     void namespaceOnlyServiceOptionsUseMatchedSpansAcrossAllowedClusters() {
-        var scopes = List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "monitor", "second"),
+        List<TraceScope> scopes = List.of(new TraceScope("a", "monitor", "first"), new TraceScope("b", "monitor", "second"),
                 new TraceScope("b", "app", "unrelated"));
         server.expect(request -> {
             assertThat(request.getURI().getPath()).isEqualTo("/api/search");
@@ -308,14 +309,14 @@ class TempoTraceClientTest {
 
     @Test
     void utf8BudgetIncludesEscapesAndProjectionAndPreservesEverySelectedAllocation() {
-        var scopes = new ArrayList<>(IntStream.range(0, 22)
+        ArrayList<TraceScope> scopes = new ArrayList<>(IntStream.range(0, 22)
                 .mapToObj(i -> new TraceScope("a", "ns-" + i, "allocation-" + i)).toList());
         scopes.add(new TraceScope("b", "ns-0", "other-cluster"));
         TraceSearchRequest req = new TraceSearchRequest();
         req.setClusterName("a");
         // 前五条分配连同筛选条件不到 1000 字节，追加 select 后超过 1024 字节。
         req.setServiceName("服务".repeat(54) + "\"v2\"");
-        var sent = new ArrayList<String>();
+        ArrayList<String> sent = new ArrayList<String>();
         server.expect(ExpectedCount.manyTimes(), request -> {
             String params = request.getURI().getQuery();
             String query = params.substring("q=".length(), params.indexOf("&start="));
@@ -357,7 +358,7 @@ class TempoTraceClientTest {
                           }]}]}]}
                         """, MediaType.APPLICATION_JSON));
 
-        var rows = client.search(new TraceSearchRequest(),
+        List<TraceSummaryDTO> rows = client.search(new TraceSearchRequest(),
                 List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(rows).singleElement().satisfies(row -> {
@@ -385,7 +386,7 @@ class TempoTraceClientTest {
                         ]}
                         """, MediaType.APPLICATION_JSON));
 
-        var rows = client.search(new TraceSearchRequest(),
+        List<TraceSummaryDTO> rows = client.search(new TraceSearchRequest(),
                 List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(rows).extracting(TraceSummaryDTO::getRootService).containsExactly("worker", null);
@@ -425,7 +426,7 @@ class TempoTraceClientTest {
         TraceSearchRequest req = new TraceSearchRequest();
         req.setStart(1000L);
         req.setEnd(2000L);
-        var out = client.search(req, scopes);
+        List<TraceSummaryDTO> out = client.search(req, scopes);
         assertThat(out).allMatch(row -> row.getRootService() == null);
 
         assertThat(out).extracting(TraceSummaryDTO::getTraceId).containsExactly(
@@ -447,7 +448,7 @@ class TempoTraceClientTest {
                         {"tagValues":[{"type":"string","value":"movie"}]}
                         """, MediaType.APPLICATION_JSON));
 
-        var services = client.serviceNames("coding-cluster", 1000L, 2000L,
+        List<String> services = client.serviceNames("coding-cluster", 1000L, 2000L,
                 List.of(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns")));
 
         assertThat(services).containsExactly("movie");
@@ -481,7 +482,7 @@ class TempoTraceClientTest {
                         ]}
                         """, MediaType.APPLICATION_JSON));
 
-        var services = client.serviceNames("business", "shared", 1000L, 2000L,
+        List<String> services = client.serviceNames("business", "shared", 1000L, 2000L,
                 List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(services).containsExactly("movie", "worker");

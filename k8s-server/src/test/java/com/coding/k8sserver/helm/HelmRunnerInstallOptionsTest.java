@@ -60,8 +60,8 @@ class HelmRunnerInstallOptionsTest {
     void gpuReleaseUsesTheUpstreamCrdUpgradeOptions() throws Exception {
         Path log = tmp.resolve("argv.log");
         Path values = Files.writeString(tmp.resolve("values.yaml"), "{}");
-        var helm = runner(log);
-        var chart = chart();
+        HelmRunner helm = runner(log);
+        Path chart = chart();
         helm.dryRunServer("kubeconfig", chart, values, "platform-gpu-operator", "gpu-operator");
         assertThat(Files.readString(log)).contains("--dry-run=server", "--disable-openapi-validation");
         Files.writeString(log, "");

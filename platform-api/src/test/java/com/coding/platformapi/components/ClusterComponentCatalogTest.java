@@ -2,6 +2,7 @@ package com.coding.platformapi.components;
 
 import com.coding.common.constants.ProbeCrds;
 import com.coding.common.constants.ProbeNamespaces;
+import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,11 @@ class ClusterComponentCatalogTest {
 
     @Test
     void seaweedRequiresTheChartMasterEvenWhenOtherRolesShareItsImage() {
-        var probes = catalog.byCode("seaweedfs").probes();
+        List<ComponentProbe> probes = catalog.byCode("seaweedfs").probes();
         assertThat(probes).containsExactly(new ComponentProbe("platform-storage", "statefulset", null, "seaweedfs-master"));
-        var recipes = new ComponentRecipeCatalog();
+        ComponentRecipeCatalog recipes = new ComponentRecipeCatalog();
         for (String profile : List.of("BUSINESS", "MANAGEMENT")) {
-            var release = recipes.recipeOf("seaweedfs", profile).releases().getFirst();
+            ReleaseSpec release = recipes.recipeOf("seaweedfs", profile).releases().getFirst();
             assertThat(probes.getFirst().namespace()).isEqualTo(release.namespace());
             assertThat(probes.getFirst().name()).isEqualTo(release.contractValues().get("fullnameOverride") + "-master");
         }
@@ -60,10 +61,10 @@ class ClusterComponentCatalogTest {
 
     @Test
     void allInstalledComponentsFitOneAdminProbeWithoutExpandingTenantAccess() {
-        var coverage = new LinkedHashSet<String>();
+        LinkedHashSet<String> coverage = new LinkedHashSet<String>();
         int count = 0;
-        for (var def : catalog.all()) {
-            var row = new ComponentStatusDTO();
+        for (ComponentDef def : catalog.all()) {
+            ComponentStatusDTO row = new ComponentStatusDTO();
             row.setCode(def.code());
             row.setInstalledChartVersion("1.0");
             row.setThanosInstall(true);
@@ -71,11 +72,11 @@ class ClusterComponentCatalogTest {
             row.setWorkloadKind("deployment");
             row.setNamespace(def.probes().isEmpty() ? "gpu-operator" : def.probes().getFirst().namespace());
             row.setWorkloadName(def.code().equals("prometheus-operator") ? "platform-kps-kube-promethe-operator" : "controller");
-            var probes = ComponentWorkloads.forComponent(row);
+            List<ComponentWorkloads.Probe> probes = ComponentWorkloads.forComponent(row);
             assertThat(probes).isNotEmpty();
             count += probes.size();
-            for (var part : probes) {
-                var t = part.target();
+            for (ComponentWorkloads.Probe part : probes) {
+                ComponentHealth.Target t = part.target();
                 if ("daemonset".equals(t.kind())) {
                     coverage.add(t.code());
                 }
@@ -98,8 +99,8 @@ class ClusterComponentCatalogTest {
     }
 
     private List<ComponentWorkloads.Probe> tektonProbes(ReleaseSpec release) {
-        var primary = catalog.byCode("tekton").probes().getFirst();
-        var row = new ComponentStatusDTO();
+        ComponentProbe primary = catalog.byCode("tekton").probes().getFirst();
+        ComponentStatusDTO row = new ComponentStatusDTO();
         row.setCode("tekton");
         row.setInstalledChartVersion(release.chartVersion());
         row.setWorkloadKind(primary.kind());
@@ -110,8 +111,8 @@ class ClusterComponentCatalogTest {
 
     @Test
     void managedTektonRequiresBothPipelineAndOperatorDeployments() {
-        var release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
-        var targets = tektonProbes(release);
+        ReleaseSpec release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
+        List<ComponentWorkloads.Probe> targets = tektonProbes(release);
         assertThat(targets).hasSize(4).allMatch(ComponentWorkloads.Probe::required);
         assertThat(targets).extracting(p -> p.target().namespace(), p -> p.target().kind(), p -> p.target().name())
                 .containsExactlyInAnyOrder(
@@ -124,8 +125,8 @@ class ClusterComponentCatalogTest {
     @Test
     void tektonOperatorProbesMatchRenderedChart() throws Exception {
         // 两个 Pipeline Deployment 由 Operator 创建，只有 Operator 的两个 Deployment 来自 Helm。
-        var release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
-        var chart = Path.of("../k8s-server/src/main/resources/charts/components",
+        ReleaseSpec release = new ComponentRecipeCatalog().recipeOf("tekton", "BUSINESS").releases().getFirst();
+        Path chart = Path.of("../k8s-server/src/main/resources/charts/components",
                 release.chartCode(), release.chartVersion(), "chart");
         Process helm;
         try {
@@ -137,10 +138,10 @@ class ClusterComponentCatalogTest {
             Assumptions.abort("未安装 Helm，跳过实际 Chart 渲染");
             return;
         }
-        var manifest = new String(helm.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String manifest = new String(helm.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(helm.waitFor()).as("渲染 Tekton Operator Chart").isZero();
-        var names = new ArrayList<String>();
-        for (var doc : new Yaml().loadAll(manifest)) {
+        ArrayList<String> names = new ArrayList<String>();
+        for (Object doc : new Yaml().loadAll(manifest)) {
             if (doc instanceof Map<?, ?> obj && "Deployment".equals(obj.get("kind"))
                     && obj.get("metadata") instanceof Map<?, ?> meta) {
                 names.add((String) meta.get("name"));
@@ -223,7 +224,7 @@ class ClusterComponentCatalogTest {
 
     @Test
     void extensionGroupsDoNotChangeTheInstalledComponentProbe() {
-        var tekton = catalog.byCode("tekton");
+        ComponentDef tekton = catalog.byCode("tekton");
         assertThat(tekton.extensionGroups())
                 .contains("tekton.dev", "operator.tekton.dev", "pipelinesascode.tekton.dev");
         assertThat(tekton.apiGroup()).isEqualTo("tekton.dev");

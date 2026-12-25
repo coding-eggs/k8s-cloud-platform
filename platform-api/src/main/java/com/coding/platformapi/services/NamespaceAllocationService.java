@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import java.util.function.Consumer;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.utils.K8sNaming;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
@@ -13,6 +14,7 @@ import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.AllocationCreateRequest;
 import com.coding.platformapi.models.AllocationQueryRequest;
@@ -71,16 +73,16 @@ public class NamespaceAllocationService {
             throw new CloudPlatformException(
                     EnumResponseType.NON_AUTH_ENTRY_POINT, "请切换到平台视图后再分配命名空间");
         }
-        var tenant = requireEnabledTenant(req.getTenantId());
+        PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
         requireEnabledCluster(req.getClusterId());
         K8sNaming.validateRawName(req.getNamespace(), "", "namespace");
         if (!allocationMapper.selectByClusterAndNs(req.getClusterId(),req.getNamespace()).isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_ALREADY_ALLOCATED, "该命名空间已有分配或正在回收");
         }
-        var scope = new PlatformTenantNamespace();
+        PlatformTenantNamespace scope = new PlatformTenantNamespace();
         scope.setClusterId(req.getClusterId());
         scope.setNamespace(req.getNamespace());
-        var conflicts = new ArrayList<>(allocationMapper.adoptionConflicts(scope));
+        ArrayList<String> conflicts = new ArrayList<>(allocationMapper.adoptionConflicts(scope));
         if (invalidSystemAssignment(req, tenant)) {
             conflicts.add("系统空间仅允许由平台默认租户（tn-default）长期代管");
         }
@@ -88,7 +90,7 @@ public class NamespaceAllocationService {
         if (uid == null) {
             return new Adoption(null,0,List.of(),List.of(),List.of(),conflicts);
         }
-        var info = adminClient.recoveryPreview(req.getClusterId(),req.getNamespace());
+        NamespaceRecoveryPreview info = adminClient.recoveryPreview(req.getClusterId(),req.getNamespace());
         if (!uid.equals(info.uid())) {
             throw allocationValidation("命名空间已发生变化，请重新预览并确认分配");
         }
@@ -110,11 +112,11 @@ public class NamespaceAllocationService {
         if (authContext.hatTenantId() != null) {
             throw new IllegalArgumentException("请在平台视图操作");
         }
-        var row = allocationMapper.selectByPrimaryKey(id);
+        PlatformTenantNamespace row = allocationMapper.selectByPrimaryKey(id);
         if (row == null || allocationMapper.fromRequest(id) != 0) {
             throw new IllegalArgumentException("原分配不存在或需在空间申请中重试");
         }
-        var req = new AllocationCreateRequest();
+        AllocationCreateRequest req = new AllocationCreateRequest();
         req.setTenantId(row.getTenantId());
         req.setClusterId(row.getClusterId());
         req.setNamespace(row.getNamespace());
@@ -176,7 +178,7 @@ public class NamespaceAllocationService {
             throw new IllegalStateException("系统空间仅允许由平台默认租户（tn-default）长期代管");
         }
         if (!requested && !resuming) {
-            var impact = preview(req);
+            Adoption impact = preview(req);
             if (!impact.conflicts().isEmpty()) {
                 throw allocationValidation("无法分配，" + String.join("、", impact.conflicts()));
             }
@@ -241,7 +243,7 @@ public class NamespaceAllocationService {
             adminClient.ensureTenantSa(req.getClusterId(), tenant.getServiceAccount());
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 // 授权前重新锁定分配记录。执行时间戳标识本轮分配，UID 标识本轮使用的命名空间。
-                var current = allocationMapper.lock(row.getId());
+                PlatformTenantNamespace current = allocationMapper.lock(row.getId());
                 if (current == null || !"ALLOCATING".equals(current.getLifecycle())
                         || !Objects.equals(current.getLifecycleAttemptAt(), attemptAt)
                         || !row.getNamespaceUid().equals(current.getNamespaceUid())) {
@@ -276,7 +278,7 @@ public class NamespaceAllocationService {
      * 不得列其他租户。无租户 claim 的 admin/base token（代管）保持原过滤语义。
      */
     public List<PlatformTenantNamespace> list(AllocationQueryRequest req) {
-        var info = authContext.current();
+        TokenUserInfo info = authContext.current();
         String tokenTenantId = (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
         if (StringUtils.hasText(tokenTenantId)) {
             return allocationMapper.listByTenantWithClusterName(tokenTenantId);

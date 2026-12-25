@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Read-time and write-time decisions on the same live observation. */
@@ -22,7 +23,7 @@ public final class GpuOperatorPolicy {
             Pattern.CASE_INSENSITIVE);
 
     static CdiSupport cdiSupport(String runtime) {
-        var version = CONTAINERD_VERSION.matcher(Objects.toString(runtime, ""));
+        Matcher version = CONTAINERD_VERSION.matcher(Objects.toString(runtime, ""));
         if (!version.matches()) {
             return CdiSupport.UNKNOWN;
         }
@@ -87,7 +88,7 @@ public final class GpuOperatorPolicy {
         if (!"ABSENT".equals(policy) && !"PRIVILEGED".equals(policy) && !"UNLABELED".equals(policy)) {
             return "gpu-operator 命名空间的 Pod 安全策略不允许或尚未确认允许特权组件";
         }
-        for (var node : p.getNodes()) {
+        for (GpuOperatorPreflightDTO.NodeEvidence node : p.getNodes()) {
             if (!isGpuTarget(node)) {
                 continue;
             }
@@ -156,8 +157,9 @@ public final class GpuOperatorPolicy {
                 || values.containsKey("toolkit") || values.containsKey("devicePlugin")) {
             return "仅支持 GPUCluster DRA 整卡模式";
         }
-        var targets = p.getNodes().stream().filter(GpuOperatorPolicy::isGpuTarget).toList();
-        for (var node : targets) {
+        List<GpuOperatorPreflightDTO.NodeEvidence> targets =
+                p.getNodes().stream().filter(GpuOperatorPolicy::isGpuTarget).toList();
+        for (GpuOperatorPreflightDTO.NodeEvidence node : targets) {
             if (!isWslKernel(node.getKernelVersion()) && !Boolean.TRUE.equals(node.getWslGpuHint())) {
                 continue;
             }

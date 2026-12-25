@@ -1,12 +1,21 @@
 package com.coding.k8sserver.components;
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinitionList;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.DaemonSetList;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 
 import java.util.LinkedHashMap;
@@ -55,7 +64,7 @@ public final class IstioMonitors {
     private IstioMonitors() {}
 
     public static String reconcile(KubernetesClient client, boolean installingIstio) {
-        var gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();
+        Deployment gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();
         if (!belongsTo(gateway, GATEWAY)) {
             if (installingIstio) {
                 throw new IllegalStateException("未找到平台 Helm release 的 external-gateway Deployment");
@@ -63,7 +72,9 @@ public final class IstioMonitors {
             return null;
         }
 
-        var crds = client.apiextensions().v1().customResourceDefinitions();
+        NonNamespaceOperation<CustomResourceDefinition,
+                CustomResourceDefinitionList, Resource<CustomResourceDefinition>> crds =
+                client.apiextensions().v1().customResourceDefinitions();
         boolean pods = crds.withName("podmonitors.monitoring.coreos.com").get() != null;
         boolean services = crds.withName("servicemonitors.monitoring.coreos.com").get() != null;
         OwnerReference istiod = null;
@@ -72,7 +83,8 @@ public final class IstioMonitors {
         }
         if (pods) {
             ensure(client, Rule.INGRESS, owner(gateway, GATEWAY));
-            var daemonSets = client.apps().daemonSets().inNamespace(NS);
+            NonNamespaceOperation<DaemonSet, DaemonSetList, Resource<DaemonSet>> daemonSets =
+                    client.apps().daemonSets().inNamespace(NS);
             ensure(client, Rule.CNI, owner(daemonSets.withName("istio-cni-node").get(), "istio-cni"));
             ensure(client, Rule.ZTUNNEL, owner(daemonSets.withName("ztunnel").get(), "ztunnel"));
             ensure(client, Rule.WAYPOINT, istiod);
@@ -103,10 +115,12 @@ public final class IstioMonitors {
     }
 
     private static void ensure(KubernetesClient client, Rule rule, OwnerReference owner) {
-        var monitors = client.genericKubernetesResources(rule == Rule.ISTIOD ? SERVICE : POD).inNamespace(NS);
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> monitors =
+                client.genericKubernetesResources(rule == Rule.ISTIOD ? SERVICE : POD).inNamespace(NS);
         for (int attempt = 1; ; attempt++) {
-            var existing = monitors.withName(rule.name).get();
-            var wanted = desired(rule, existing, owner);
+            GenericKubernetesResource existing = monitors.withName(rule.name).get();
+            GenericKubernetesResource wanted = desired(rule, existing, owner);
             if (wanted.equals(existing)) {
                 return;
             }
@@ -127,17 +141,17 @@ public final class IstioMonitors {
     }
 
     static GenericKubernetesResource desired(Rule rule, GenericKubernetesResource existing, OwnerReference owner) {
-        var result = new GenericKubernetesResource();
+        GenericKubernetesResource result = new GenericKubernetesResource();
         result.setApiVersion(API_VERSION);
         result.setKind(rule == Rule.ISTIOD ? "ServiceMonitor" : "PodMonitor");
         String endpointsKey = rule == Rule.ISTIOD ? "endpoints" : "podMetricsEndpoints";
         Map<String, ?> namespaces = rule == Rule.WAYPOINT ? Map.of("any", true) : Map.of("matchNames", List.of(NS));
-        var metadata = new ObjectMetaBuilder().withNamespace(NS).withName(rule.name);
-        var spec = new LinkedHashMap<String, Object>();
-        var endpoint = new LinkedHashMap<String, Object>();
+        ObjectMetaBuilder metadata = new ObjectMetaBuilder().withNamespace(NS).withName(rule.name);
+        LinkedHashMap<String, Object> spec = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> endpoint = new LinkedHashMap<String, Object>();
         endpoint.put("interval", "30s");
         if (existing != null) {
-            var meta = existing.getMetadata();
+            ObjectMeta meta = existing.getMetadata();
             Object raw = existing.getAdditionalProperties().get("spec");
             if (meta.getAnnotations().containsKey("meta.helm.sh/release-name")
                     || meta.getOwnerReferences().stream().anyMatch(ref -> !owner.getUid().equals(ref.getUid()))

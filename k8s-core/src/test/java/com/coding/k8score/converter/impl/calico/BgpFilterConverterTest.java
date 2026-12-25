@@ -1,6 +1,7 @@
 package com.coding.k8score.converter.impl.calico;
 
 import com.coding.common.models.k8s.dto.BgpFilterDTO;
+import com.coding.common.models.k8s.dto.BgpFilterRuleDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import org.junit.jupiter.api.Test;
@@ -54,7 +55,7 @@ class BgpFilterConverterTest {
         assertThat(dto.getName()).isEqualTo("filter-a");
         assertThat(dto.getCreationTime()).isEqualTo("2026-01-03T00:00:00Z");
         assertThat(dto.getExportV4()).hasSize(1);
-        var r = dto.getExportV4().get(0);
+        BgpFilterRuleDTO r = dto.getExportV4().get(0);
         assertThat(r.getCidr()).isEqualTo("10.48.0.0/16");
         assertThat(r.getPrefixLengthMin()).isEqualTo(16);
         assertThat(r.getPrefixLengthMax()).isEqualTo(24);
@@ -72,7 +73,7 @@ class BgpFilterConverterTest {
         assertThat(r.getOperations().get(2).getSetPriority()).isEqualTo(2048);
 
         assertThat(dto.getImportV4()).hasSize(1);
-        var rr = dto.getImportV4().get(0);
+        BgpFilterRuleDTO rr = dto.getImportV4().get(0);
         assertThat(rr.getAction()).isEqualTo("Reject");
         assertThat(rr.getOperations()).isNull(); // 缺席 → null
         assertThat(dto.getExportV6()).isNull();

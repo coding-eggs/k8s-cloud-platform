@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -27,13 +28,13 @@ public final class KubernetesApiFixture implements AutoCloseable {
     public KubernetesApiFixture() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/", exchange -> {
-            var responses = "PATCH".equals(exchange.getRequestMethod()) && exchange.getRequestURI().getQuery() != null
+            Map<String, Reply> responses = "PATCH".equals(exchange.getRequestMethod()) && exchange.getRequestURI().getQuery() != null
                     && exchange.getRequestURI().getQuery().contains("dryRun=All") ? dryRuns : paths;
-            var reply = responses == paths && !"GET".equals(exchange.getRequestMethod()) ? new Reply(405,"{}")
+            Reply reply = responses == paths && !"GET".equals(exchange.getRequestMethod()) ? new Reply(405,"{}")
                     : responses.getOrDefault(exchange.getRequestURI().getPath(),new Reply(404,"{}"));
             String method = exchange.getRequestMethod();
             if ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method) || "PATCH".equals(method)) {
-                var path = exchange.getRequestURI().getPath();
+                String path = exchange.getRequestURI().getPath();
                 boolean dry = exchange.getRequestURI().getQuery() != null &&
                         exchange.getRequestURI().getQuery().contains("dryRun=All");
                 String key = (dry ? "DRY " : "") + method + " " + path;
@@ -47,7 +48,7 @@ public final class KubernetesApiFixture implements AutoCloseable {
             byte[] data = reply.json().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type","application/json");
             exchange.sendResponseHeaders(reply.status(),data.length);
-            try (var out = exchange.getResponseBody()) { out.write(data); }
+            try (OutputStream out = exchange.getResponseBody()) { out.write(data); }
         });
         server.start();
         client = new KubernetesClientBuilder().withConfig(new ConfigBuilder()

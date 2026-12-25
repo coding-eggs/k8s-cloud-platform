@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
+import io.fabric8.kubernetes.api.model.ContainerState;
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.ComponentHealth.Issue;
 import com.coding.common.models.k8s.dto.ComponentHealth.Target;
@@ -8,9 +9,16 @@ import com.coding.common.models.k8s.dto.ComponentHealth.Workload;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeCondition;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodStatus;
+import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.AppsAPIGroupDSL;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -50,14 +58,14 @@ final class ComponentDiagnostics {
     }
 
     private ComponentHealth live(Target t) {
-        var scope = new Scope(t.namespace(), t.kind());
-        var items = workloads.computeIfAbsent(scope, this::loadWorkloads);
+        Scope scope = new Scope(t.namespace(), t.kind());
+        Optional<List<? extends HasMetadata>> items = workloads.computeIfAbsent(scope, this::loadWorkloads);
         if (items.isEmpty()) {
             return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取工作负载列表，请重新探测。")));
         }
         boolean prefix = t.name().endsWith("*");
         String name = prefix ? t.name().substring(0, t.name().length() - 1) : t.name();
-        var matches = items.get().stream()
+        List<Workload> matches = items.get().stream()
                 .filter(w -> prefix ? w.getMetadata().getName().startsWith(name) : name.equals(w.getMetadata().getName()))
                 .sorted(Comparator.comparing(w -> w.getMetadata().getName()))
                 .map(w -> details(t, w)).toList();
@@ -66,7 +74,7 @@ final class ComponentDiagnostics {
 
     private Optional<List<? extends HasMetadata>> loadWorkloads(Scope scope) {
         try {
-            var apps = client.apps();
+            AppsAPIGroupDSL apps = client.apps();
             return Optional.of(switch (scope.kind()) {
                 case "daemonset" -> apps.daemonSets().inNamespace(scope.namespace()).list().getItems();
                 case "deployment" -> apps.deployments().inNamespace(scope.namespace()).list().getItems();
@@ -80,13 +88,14 @@ final class ComponentDiagnostics {
     }
 
     private Workload details(Target t, HasMetadata obj) {
-        var meta = obj.getMetadata();
-        var live = ComponentReplicas.read(obj);
-        var issues = new ArrayList<Issue>();
+        ObjectMeta meta = obj.getMetadata();
+        ComponentReplicas live = ComponentReplicas.read(obj);
+        ArrayList<Issue> issues = new ArrayList<Issue>();
         if (live.ready() == null || live.desired() == null) {
             issues.add(new Issue("UNKNOWN", "控制器尚未上报副本状态。"));
         } else if (live.ready() < live.desired() || live.desired() == 0 && !"daemonset".equals(t.kind())) {
-            var current = new Target(t.code(), t.namespace(), t.kind(), meta.getName(), live.ready(), live.desired());
+            Target current =
+                    new Target(t.code(), t.namespace(), t.kind(), meta.getName(), live.ready(), live.desired());
             try {
                 issues.addAll(diagnose(current, new Controller(meta.getUid(), live.ready(), live.desired(), live.desired())));
             } catch (RuntimeException e) {
@@ -107,18 +116,18 @@ final class ComponentDiagnostics {
     private Controller controller(Target t) {
         return switch (t.kind()) {
             case "daemonset" -> {
-                var ds = client.apps().daemonSets().inNamespace(t.namespace()).withName(t.name()).get();
+                DaemonSet ds = client.apps().daemonSets().inNamespace(t.namespace()).withName(t.name()).get();
                 yield ds == null || ds.getStatus() == null ? null : new Controller(ds.getMetadata().getUid(),
                         ds.getStatus().getNumberReady(), ds.getStatus().getDesiredNumberScheduled(), null);
             }
             case "deployment" -> {
-                var d = client.apps().deployments().inNamespace(t.namespace()).withName(t.name()).get();
+                Deployment d = client.apps().deployments().inNamespace(t.namespace()).withName(t.name()).get();
                 yield d == null || d.getStatus() == null ? null : new Controller(d.getMetadata().getUid(),
                         d.getStatus().getReadyReplicas(), GpuOperatorPolicy.CODE.equals(t.code())
                                 ? d.getSpec().getReplicas() : d.getStatus().getReplicas(), d.getSpec().getReplicas());
             }
             case "statefulset" -> {
-                var s = client.apps().statefulSets().inNamespace(t.namespace()).withName(t.name()).get();
+                StatefulSet s = client.apps().statefulSets().inNamespace(t.namespace()).withName(t.name()).get();
                 yield s == null || s.getStatus() == null ? null : new Controller(s.getMetadata().getUid(),
                         s.getStatus().getReadyReplicas(), s.getStatus().getReplicas(), s.getSpec().getReplicas());
             }
@@ -144,9 +153,9 @@ final class ComponentDiagnostics {
         }
 
         Set<String> owners = Set.of(workload.uid());
-        var issues = new ArrayList<Issue>();
+        ArrayList<Issue> issues = new ArrayList<Issue>();
         if ("deployment".equals(t.kind())) {
-            var replicas = sets.computeIfAbsent(t.namespace(), ns ->
+            List<ReplicaSet> replicas = sets.computeIfAbsent(t.namespace(), ns ->
                     client.apps().replicaSets().inNamespace(ns).list().getItems()).stream()
                     .filter(rs -> ownedBy(rs, Set.of(workload.uid())) && rs.getMetadata().getDeletionTimestamp() == null)
                     .toList();
@@ -155,9 +164,9 @@ final class ComponentDiagnostics {
                 issues.add(new Issue("WORKLOAD", "控制器创建 Pod 失败，请检查 ReplicaSet 事件。"));
             }
         }
-        var failures = new LinkedHashMap<Issue, List<String>>();
+        LinkedHashMap<Issue, List<String>> failures = new LinkedHashMap<Issue, List<String>>();
         int affected = 0;
-        for (var p : pods.computeIfAbsent(t.namespace(), ns -> client.pods().inNamespace(ns).list().getItems())) {
+        for (Pod p : pods.computeIfAbsent(t.namespace(), ns -> client.pods().inNamespace(ns).list().getItems())) {
             if (!ownedBy(p, owners) || p.getMetadata().getDeletionTimestamp() != null || p.getStatus() == null
                     || "Succeeded".equals(p.getStatus().getPhase()) || "Failed".equals(p.getStatus().getPhase())
                     || condition(p, "Ready", "True")) {
@@ -180,9 +189,9 @@ final class ComponentDiagnostics {
                     + (missing > 0 ? missing + " 个副本" : "副本") + "尚未就绪，请检查 " + t.name() + " 的工作负载事件。"));
         }
         // 前端先显示两条。同一类有很多节点时，仍优先展示不同类型的问题。
-        var first = new LinkedHashMap<String, Issue>();
-        var rest = new ArrayList<Issue>();
-        for (var issue : issues) {
+        LinkedHashMap<String, Issue> first = new LinkedHashMap<String, Issue>();
+        ArrayList<Issue> rest = new ArrayList<Issue>();
+        for (Issue issue : issues) {
             if (first.putIfAbsent(issue.category(), issue) != null) {
                 rest.add(issue);
             }
@@ -220,8 +229,8 @@ final class ComponentDiagnostics {
         if (condition(p, "PodScheduled", "False")) {
             return new Issue("SCHEDULING", "暂时无法调度，请检查节点条件和剩余资源。");
         }
-        var status = p.getStatus();
-        var failure = Stream.concat(status.getInitContainerStatuses().stream(), status.getContainerStatuses().stream())
+        PodStatus status = p.getStatus();
+        Optional<String> failure = Stream.concat(status.getInitContainerStatuses().stream(), status.getContainerStatuses().stream())
                 .map(ComponentDiagnostics::containerFailure).filter(Objects::nonNull).findFirst();
         if (failure.isPresent()) {
             return new Issue("WORKLOAD", failure.get());
@@ -236,7 +245,7 @@ final class ComponentDiagnostics {
     }
 
     private static String containerFailure(ContainerStatus container) {
-        var state = container.getState();
+        ContainerState state = container.getState();
         if (state == null) {
             return null;
         }
@@ -264,9 +273,9 @@ final class ComponentDiagnostics {
     }
 
     private Map<String, String> loadNodeIssues() {
-        var result = new HashMap<String, String>();
+        HashMap<String, String> result = new HashMap<String, String>();
         try {
-            for (var node : client.nodes().list().getItems()) {
+            for (Node node : client.nodes().list().getItems()) {
                 String reason = nodeReason(node);
                 if (reason != null) {
                     result.put(node.getMetadata().getName(), reason);
@@ -286,7 +295,7 @@ final class ComponentDiagnostics {
         if (node.getStatus() == null) {
             return null;
         }
-        for (var c : node.getStatus().getConditions()) {
+        for (NodeCondition c : node.getStatus().getConditions()) {
             if (!"Ready".equals(c.getType())) {
                 continue;
             }

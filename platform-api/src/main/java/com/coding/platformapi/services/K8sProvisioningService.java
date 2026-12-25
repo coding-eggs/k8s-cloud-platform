@@ -40,10 +40,10 @@ public class K8sProvisioningService {
      */
     public void ensureRoleBinding(String clusterId, String tenantId, String namespace, String serviceAccount, String templateName) {
         RoleBindingDTO dto = buildRoleBinding(clusterId, tenantId, namespace, serviceAccount, templateName);
-        var existing = resourceClient.get(dto);
+        RoleBindingDTO existing = resourceClient.get(dto);
         if (existing != null) {
-            var role = existing.getRoleRef();
-            var subjects = existing.getSubjects();
+            RoleRefDTO role = existing.getRoleRef();
+            List<SubjectDTO> subjects = existing.getSubjects();
             if (role == null || !"ClusterRole".equals(role.getKind()) || !"rbac.authorization.k8s.io".equals(role.getApiGroup())
                     || !dto.getRoleRef().getName().equals(role.getName()) || subjects == null || subjects.size() != 1
                     || !dto.getName().equals(subjects.getFirst().getName()) || !"ServiceAccount".equals(subjects.getFirst().getKind())
@@ -91,7 +91,7 @@ public class K8sProvisioningService {
     public List<String> syncTemplateToAllEnabledClusters(PlatformRbacTemplate template) {
         List<PolicyRuleDTO> rules = parseRules(template.getRules());
         String crName = K8sNaming.templateClusterRole(template.getName());
-        var failed = new ArrayList<String>();
+        ArrayList<String> failed = new ArrayList<String>();
         for (K8sCluster cluster : enabledClusters()) {
             try {
                 syncClusterRole(cluster.getClusterId(), crName, rules);

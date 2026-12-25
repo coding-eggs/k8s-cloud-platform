@@ -103,7 +103,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
             throw denied("缺少命名空间或名称");
         }
-        var live = client.secrets().inNamespace(namespace).withName(name).get();
+        Secret live = client.secrets().inNamespace(namespace).withName(name).get();
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
@@ -115,7 +115,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     }
 
     private void checkMutable(Secret target) {
-        var purpose = classify.apply(target);
+        String purpose = classify.apply(target);
         if ("BLOCKED".equals(purpose) || "DEPENDENCY".equals(purpose)
                 || "platform-registry-pull".equals(target.getMetadata().getName())) {
             throw denied("该凭据受保护，请通过所属服务维护");
@@ -156,7 +156,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         if (!Objects.equals(live.getType(), delta.getType())) {
             throw denied("不能更改 Secret 类型");
         }
-        var data = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> data = new LinkedHashMap<String, String>();
         if (live.getData() != null) {
             data.putAll(live.getData());
         }

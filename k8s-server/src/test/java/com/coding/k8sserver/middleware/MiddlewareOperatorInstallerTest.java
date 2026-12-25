@@ -1,5 +1,7 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.models.middleware.MiddlewareOperatorResources;
+import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
@@ -12,6 +14,7 @@ import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.file.Files;
@@ -52,7 +55,7 @@ class MiddlewareOperatorInstallerTest {
                 eq("platform-middleware-system"), any(HelmRunner.InstallOptions.class)))
                 .thenReturn(new HelmResult(true, 0, "deployed"));
 
-        var kube = mock(KubernetesClient.class,
+        KubernetesClient kube = mock(KubernetesClient.class,
                 Answers.RETURNS_DEEP_STUBS);
         when(clients.getAdminClient("c1")).thenReturn(kube);
 
@@ -64,7 +67,7 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void statusIsReadyWhenManifestWorkloadsAreReady() {
-        var installer = new MiddlewareOperatorInstaller(helm, charts, clients,
+        MiddlewareOperatorInstaller installer = new MiddlewareOperatorInstaller(helm, charts, clients,
                 new MiddlewareOperatorCatalog()) {
             @Override
             CustomResourceDefinition crdOrNull(
@@ -91,12 +94,12 @@ class MiddlewareOperatorInstallerTest {
                           name: ignored
                         """));
 
-        var status = installer.status("c1", "kafka");
+        MiddlewareOperatorStatusDTO status = installer.status("c1", "kafka");
 
         assertThat(status.isInstalled()).isTrue();
         assertThat(status.isReady()).isTrue();
         assertThat(status.isAvailable()).isTrue();
-        var resources = status.getOperatorResources();
+        MiddlewareOperatorResources resources = status.getOperatorResources();
         assertThat(resources.releaseName()).isEqualTo("platform-middleware-kafka");
         assertThat(resources.releaseNamespace()).isEqualTo(MiddlewareOperatorCatalog.NAMESPACE);
         assertThat(resources.requiredCrds()).contains("kafkas.kafka.strimzi.io");
@@ -105,12 +108,16 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void allRequiredWorkloadsMustServeButPartialReplicasDoNotCompleteInstallation() {
-        var deployment = WorkloadStatus.of(new DeploymentBuilder()
+        WorkloadStatus deployment = WorkloadStatus.of(new DeploymentBuilder()
                 .withNewSpec().withReplicas(2).endSpec().withNewStatus().withReadyReplicas(1).endStatus().build());
-        var statefulSet = WorkloadStatus.of(new StatefulSetBuilder()
+        WorkloadStatus statefulSet = WorkloadStatus.of(new StatefulSetBuilder()
                 .withNewSpec().withReplicas(3).endSpec().withNewStatus().withReadyReplicas(2).endStatus().build());
-        var installer = new MiddlewareOperatorInstaller(helm, charts, clients, new MiddlewareOperatorCatalog()) {
+        class WorkloadInstaller extends MiddlewareOperatorInstaller {
             WorkloadStatus second = statefulSet;
+
+            WorkloadInstaller(HelmRunner helm, ChartBundle charts, KubernetesClientFactory clients) {
+                super(helm, charts, clients, new MiddlewareOperatorCatalog());
+            }
 
             @Override
             CustomResourceDefinition crdOrNull(
@@ -122,7 +129,8 @@ class MiddlewareOperatorInstallerTest {
             WorkloadStatus workloadStatus(KubernetesClient client, String kind, String name) {
                 return "Deployment".equals(kind) ? deployment : second;
             }
-        };
+        }
+        WorkloadInstaller installer = new WorkloadInstaller(helm, charts, clients);
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(true, 0, """
                 kind: Deployment
@@ -131,13 +139,13 @@ class MiddlewareOperatorInstallerTest {
                 kind: StatefulSet
                 metadata: {name: helper}
                 """));
-        var status = installer.status("c1", "redis");
+        MiddlewareOperatorStatusDTO status = installer.status("c1", "redis");
         assertThat(status.isReady()).isFalse();
         assertThat(status.isAvailable()).isTrue();
         assertThat(status.getMessage()).contains("部分就绪", "1/2", "2/3", "仍可创建实例");
 
         installer.second = new WorkloadStatus(0, 2, true);
-        var offline = installer.status("c1", "redis");
+        MiddlewareOperatorStatusDTO offline = installer.status("c1", "redis");
         assertThat(offline.isAvailable()).isFalse();
         assertThat(offline.getMessage()).doesNotContain("仍可创建");
         assertThat(this.installer.status("c1", "redis").isAvailable()).isFalse(); // 缺少必需 CRD
@@ -152,7 +160,7 @@ class MiddlewareOperatorInstallerTest {
                 .withNewMetadata().withDeletionTimestamp("2026-12-20T10:00:00Z").endMetadata()
                 .withNewSpec().withReplicas(1).endSpec().withNewStatus().withReadyReplicas(1).endStatus().build())
                 .available()).isFalse();
-        var surge = new WorkloadStatus(3, 2, false);
+        WorkloadStatus surge = new WorkloadStatus(3, 2, false);
         assertThat(surge.available()).isTrue();
         assertThat(surge.complete()).isFalse();
     }
@@ -162,7 +170,7 @@ class MiddlewareOperatorInstallerTest {
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "release: not found"));
 
-        var status = installer.status("c1", "redis");
+        MiddlewareOperatorStatusDTO status = installer.status("c1", "redis");
 
         assertThat(status.isInstalled()).isFalse();
         assertThat(status.isReady()).isFalse();
@@ -174,7 +182,7 @@ class MiddlewareOperatorInstallerTest {
     void failedHelmProbeIsNotEvidenceOfUninstall() {
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "context deadline exceeded"));
-        var status = installer.status("c1", "redis");
+        MiddlewareOperatorStatusDTO status = installer.status("c1", "redis");
         assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("UNKNOWN");
         assertThat(status.getMessage()).doesNotContain("尚未安装");
     }
@@ -183,7 +191,7 @@ class MiddlewareOperatorInstallerTest {
     void legacyCrdsWithoutAReleaseAreNotReportedInstalled() {
         // 真集群验证：ECK 的 CRD 是 51 天前别人装的、operator 早已不在；
         // 只看 CRD 存在会把这一条误报成「已安装」，卡片上的按钮语义就反了
-        var installer = new MiddlewareOperatorInstaller(helm, charts, clients,
+        MiddlewareOperatorInstaller installer = new MiddlewareOperatorInstaller(helm, charts, clients,
                 new MiddlewareOperatorCatalog()) {
             @Override
             CustomResourceDefinition crdOrNull(
@@ -194,7 +202,7 @@ class MiddlewareOperatorInstallerTest {
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.manifest(any(), any(), any())).thenReturn(new HelmResult(false, 1, "release: not found"));
 
-        var status = installer.status("c1", "elasticsearch");
+        MiddlewareOperatorStatusDTO status = installer.status("c1", "elasticsearch");
         assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("MISSING");
 
         assertThat(status.isInstalled()).isFalse();
@@ -204,7 +212,7 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void unannotatedCrdsAreRejectedForChartsThatShipCrdsInTemplates() {
-        var installer = installerWithCrd(Map.of(), Map.of());
+        MiddlewareOperatorInstaller installer = installerWithCrd(Map.of(), Map.of());
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(KubernetesClient.class));
 
@@ -217,12 +225,12 @@ class MiddlewareOperatorInstallerTest {
     void unannotatedCrdsAreAllowedForChartsThatShipCrdsInCrdsDir() {
         // Helm 的 crds/ 目录不打 release 注解：这类 CRD 卸载后仍在，
         // 若一律当"外部 CRD"拒掉，平台就再也装不回来了（真集群踩过：首次安装失败后重装被挡）
-        var installer = installerWithCrd(Map.of(), Map.of());
+        MiddlewareOperatorInstaller installer = installerWithCrd(Map.of(), Map.of());
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(KubernetesClient.class));
 
         for (String code : List.of("rabbitmq", "mysql", "redis", "kafka")) {
-            var entry = new MiddlewareOperatorCatalog().require(code);
+            MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require(code);
             assertThat(Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart/crds"))
                     .isDirectory();
             installer.assertCrdsNotForeign("c1", entry);
@@ -231,7 +239,8 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void crdsOwnedByAnotherReleaseAreAlwaysRejected() {
-        var installer = installerWithCrd(Map.of(), Map.of("meta.helm.sh/release-name", "someone-else"));
+        MiddlewareOperatorInstaller installer =
+                installerWithCrd(Map.of(), Map.of("meta.helm.sh/release-name", "someone-else"));
         when(clients.getAdminClient("c1")).thenReturn(
                 mock(KubernetesClient.class));
 
@@ -247,8 +256,8 @@ class MiddlewareOperatorInstallerTest {
             @Override
             CustomResourceDefinition crdOrNull(
                     KubernetesClient client, String name) {
-                var crd = mock(CustomResourceDefinition.class);
-                var meta = new ObjectMeta();
+                CustomResourceDefinition crd = mock(CustomResourceDefinition.class);
+                ObjectMeta meta = new ObjectMeta();
                 meta.setLabels(labels);
                 meta.setAnnotations(annotations);
                 when(crd.getMetadata()).thenReturn(meta);
@@ -289,12 +298,12 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void mysqlRendersHarborRepositoryAndWatchesTenantNamespaces() {
-        var entry = new MiddlewareOperatorCatalog().require("mysql");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("mysql");
         Path chart = Path.of("src/main/resources/charts/middleware/mysql", entry.chartVersion(), "chart");
         assertThat(chart.resolve("crds/crd.yaml")).isRegularFile();
 
-        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
-        var yaml = YAMLMapper.builder().build().readTree(values);
+        String values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        JsonNode yaml = YAMLMapper.builder().build().readTree(values);
         assertThat(yaml.at("/image/repository").asString())
                 .isEqualTo("harbor.ackcp.cloud/docker.io/percona/percona-server-mysql-operator");
         assertThat(yaml.path("watchAllNamespaces").asBoolean()).isTrue();
@@ -302,10 +311,10 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void milvusOperatorUsesTheBundledVersionInHarbor() {
-        var entry = new MiddlewareOperatorCatalog().require("milvus");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("milvus");
         Path chart = Path.of("src/main/resources/charts/middleware/milvus", entry.chartVersion(), "chart");
-        var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
-        var yaml = YAMLMapper.builder().build().readTree(values);
+        String values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
+        JsonNode yaml = YAMLMapper.builder().build().readTree(values);
         assertThat(yaml.at("/image/repository").asString()).isEqualTo("harbor.ackcp.cloud/docker.io/milvusdb/milvus-operator");
         assertThat(yaml.at("/image/tag").asString()).isEqualTo("v" + entry.chartVersion());
         assertThat(yaml.path("enableWebhook").asBoolean(true)).isFalse();
@@ -316,7 +325,7 @@ class MiddlewareOperatorInstallerTest {
         Path chart = Files.createTempDirectory("chart");
         Files.writeString(chart.resolve("values.yaml"),
                 "rabbitmqImage:\n  registry: docker.io\n  repository: library/rabbitmq\n  tag: 4.1.0\n");
-        var entry = new MiddlewareOperatorCatalog().require("rabbitmq");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("rabbitmq");
 
         String values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "platform");
 
@@ -333,7 +342,7 @@ class MiddlewareOperatorInstallerTest {
         Path chart = Files.createTempDirectory("chart");
         Files.writeString(chart.resolve("values.yaml"),
                 "rabbitmqImage:\n  registry: docker.io\n  repository: library/rabbitmq\n  tag: 4.1.0\n");
-        var entry = new MiddlewareOperatorCatalog().require("rabbitmq");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("rabbitmq");
 
         String values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
 
@@ -342,7 +351,7 @@ class MiddlewareOperatorInstallerTest {
 
     @Test
     void operatorValuesAreUntouchedWithoutARegistry() {
-        var entry = new MiddlewareOperatorCatalog().require("rabbitmq");
+        MiddlewareOperatorCatalog.Entry entry = new MiddlewareOperatorCatalog().require("rabbitmq");
         String base = entry.helmValues() == null ? "" : entry.helmValues();
 
         assertThat(installer.operatorValues(Path.of("/nonexistent"), entry, null, null)).isEqualTo(base);

@@ -68,12 +68,12 @@ class AppApplyServiceTest {
 
     @Test
     void gpuDenialOnReplayPreservesReasonAndValidationErrorCode() {
-        var gpu = Mockito.mock(AppGpuRelease.class);
-        var request = new AppApplyRequestDTO();
+        AppGpuRelease gpu = Mockito.mock(AppGpuRelease.class);
+        AppApplyRequestDTO request = new AppApplyRequestDTO();
         request.setClusterId("c1");
         request.setContext(new AppExecutionContext("app", "t", "c1", "ns", "id", "uid"));
         request.setManifest("metadata: {labels: {platform.io/gpu-spec: rtx}}");
-        var reason = "主容器 GPU 规格 rtx 配额不足";
+        String reason = "主容器 GPU 规格 rtx 配额不足";
         Mockito.doThrow(new IllegalArgumentException(reason)).when(gpu).check("c1", "t", request.getManifest(), null);
         assertThatThrownBy(() -> new AppApplyService(helm(true), mock(AppTargetGuard.class), gpu, mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS)).apply(request))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> {
@@ -251,7 +251,7 @@ class AppApplyServiceTest {
 
     @Test
     void retainedDeploymentIsNeitherRevalidatedAsNewNorWritten() {
-        var req = mixed();
+        AppApplyRequestDTO req = mixed();
         req.setRetainedNodes(Set.of("server"));
         req.setManifest("""
                 apiVersion: apps/v1
@@ -263,13 +263,13 @@ class AppApplyServiceTest {
                 kind: ConfigMap
                 metadata: {name: demo-web-env, namespace: demo, labels: {platform.coding/app-node: web}}
                 """);
-        var sent = new ArrayList<String>();
-        var guard = mock(AppTargetGuard.class);
-        var existing = ref("Deployment", "demo-server");
+        ArrayList<String> sent = new ArrayList<String>();
+        AppTargetGuard guard = mock(AppTargetGuard.class);
+        AppObjectRefDTO existing = ref("Deployment", "demo-server");
         existing.setObjectUid("uid-1");
         Mockito.when(guard.retainedRefs(Mockito.any(), Mockito.eq(req.getContext()),
                 Mockito.contains("demo-server"))).thenReturn(List.of(existing));
-        var service = new AppApplyService(recording(sent), guard, null, mock(TenantSchedulingGuard.class),
+        AppApplyService service = new AppApplyService(recording(sent), guard, null, mock(TenantSchedulingGuard.class),
                 mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
         assertThat(service.apply(req)).containsExactly(existing);
         assertThat(sent).singleElement().asString().contains("demo-web-env").doesNotContain("demo-server", "hostPath");

@@ -81,7 +81,7 @@ public class NamespaceStatService {
     Batch rowsForAllocations(String tenantId, String clusterId, List<PlatformTenantNamespace> allocations) {
         String prefix = "ns-overview:" + view(tenantId) + ":" + clusterId + ":";
         Map<String, String> keys = new TreeMap<>();
-        for (var allocation : allocations) {
+        for (PlatformTenantNamespace allocation : allocations) {
             keys.put(allocation.getNamespace(), prefix + allocation.getId() + ":" + allocation.getRoleTemplateId());
         }
         Map<String, String> errors = new LinkedHashMap<>();
@@ -97,7 +97,7 @@ public class NamespaceStatService {
         Map<String, NamespaceSnapshotDTO> toWrite = new LinkedHashMap<>();
         List<NamespaceSnapshotDTO> out = new ArrayList<>();
         String clusterError = null;
-        for (var entry : keys.entrySet()) {
+        for (Map.Entry<String, String> entry : keys.entrySet()) {
             String ns = entry.getKey();
             NamespaceSnapshotDTO s = hits.get(entry.getValue());
             if (s == null || newest - s.getSampledAt() > SKEW_TOLERANCE_MILLIS) {
@@ -112,7 +112,7 @@ public class NamespaceStatService {
                     if (errors == null) {
                         throw ex;
                     }
-                    var issue = samplingIssue(ex);
+                    Issue issue = samplingIssue(ex);
                     errors.put(ns, issue.reason());
                     if (issue.clusterWide()) {
                         clusterError = issue.reason();

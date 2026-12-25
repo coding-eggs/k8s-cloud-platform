@@ -20,7 +20,7 @@ class WorkerExpansionServiceTest {
     }
 
     @Test void rejectsBaselineWrongAddressAndOldRegistration() {
-        for (var node : List.of(node("old", start, true, "10.0.0.2"),
+        for (WorkerExpansion.Observed node : List.of(node("old", start, true, "10.0.0.2"),
                                 node("uid", start - 3000, true, "10.0.0.2"),
                                 node("uid", start, true, "10.0.0.3"))) {
             assertThat(WorkerExpansionService.phase(worker, node, Set.of("old"))).isEqualTo("WAITING");

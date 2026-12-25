@@ -99,7 +99,7 @@ public class GatewayFeatureGuard {
         if (parents == null || parents.isEmpty() || !StringUtils.hasText(body.getNamespace())) {
             return false;
         }
-        for (var parent : parents) {
+        for (ParentRefDTO parent : parents) {
             if (parent == null || !StringUtils.hasText(parent.getName())
                     || (parent.getGroup() != null && !ClusterCapabilityService.GATEWAY_API_GROUP.equals(parent.getGroup()))
                     || (parent.getKind() != null && !"Gateway".equals(parent.getKind()))
@@ -115,7 +115,7 @@ public class GatewayFeatureGuard {
         query.setClusterId(body.getClusterId());
         query.setTenantId(body.getTenantId());
         query.setNamespace(body.getNamespace());
-        var names = k8s.list(query).stream()
+        Set<String> names = k8s.list(query).stream()
                 .filter(g -> !GatewayService.isWaypointGateway(g) && classes.contains(g.getGatewayClassName()))
                 .map(GatewayDTO::getName).collect(Collectors.toSet());
         return parents.stream().allMatch(p -> names.contains(p.getName()));

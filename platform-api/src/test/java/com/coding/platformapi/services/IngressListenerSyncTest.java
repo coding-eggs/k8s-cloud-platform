@@ -6,6 +6,7 @@ import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sAppClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -79,9 +80,9 @@ class IngressListenerSyncTest {
 
         sync.sync("c1", "demo");
 
-        var req = ArgumentCaptor.forClass(IngressListenerSetRequestDTO.class);
+        ArgumentCaptor<IngressListenerSetRequestDTO> req = ArgumentCaptor.forClass(IngressListenerSetRequestDTO.class);
         verify(client).applyIngressListenerSet(req.capture());
-        var rows = req.getValue().getListeners();
+        List<IngressListenerDTO> rows = req.getValue().getListeners();
         assertThat(rows).extracting(IngressListenerDTO::getName)
                 .containsExactly("p20001-https", "p20002-https", "p20003");
         assertThat(rows).extracting(IngressListenerDTO::getProtocol).containsExactly("HTTPS", "HTTPS", "HTTP");
@@ -110,14 +111,14 @@ class IngressListenerSyncTest {
                 unlock.run();
             }
         };
-        var status = mock(TransactionStatus.class);
+        TransactionStatus status = mock(TransactionStatus.class);
         when(tx.getTransaction(any())).thenReturn(status);
         when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(port(20001, "HTTP")));
         when(client.applyIngressListenerSet(any())).thenReturn(true);
 
         new IngressListenerSync(ports, client, mutex, tx).syncAllocating("c1", "demo", reserve, allocate);
 
-        var order = inOrder(reserve, tx, allocate, ports, client, unlock);
+        InOrder order = inOrder(reserve, tx, allocate, ports, client, unlock);
         order.verify(reserve).run();
         order.verify(tx).getTransaction(any());
         order.verify(allocate).run();
@@ -131,14 +132,14 @@ class IngressListenerSyncTest {
     void timeoutRollsBackListenerChangesWithoutReleasingReservedPorts() {
         Runnable reserve = mock(Runnable.class);
         Runnable allocate = mock(Runnable.class);
-        var status = mock(TransactionStatus.class);
+        TransactionStatus status = mock(TransactionStatus.class);
         when(tx.getTransaction(any())).thenReturn(status);
         when(ports.activeInNamespace("c1", "demo")).thenReturn(List.of(port(20001, "HTTP")));
         doThrow(new IllegalStateException("timeout")).when(client).applyIngressListenerSet(any());
 
         assertThatThrownBy(() -> sync.syncAllocating("c1", "demo", reserve, allocate)).hasMessage("timeout");
         assertThat(locked).containsExactly("c1/demo");
-        var order = inOrder(reserve, tx, allocate, client);
+        InOrder order = inOrder(reserve, tx, allocate, client);
         order.verify(reserve).run();
         order.verify(tx).getTransaction(any());
         order.verify(allocate).run();
@@ -218,7 +219,7 @@ class IngressListenerSyncTest {
         sync.syncReleasing("c1", "demo", p -> "app1".equals(p.getAppId()), release);
 
         ArgumentCaptor<IngressListenerSetRequestDTO> req = ArgumentCaptor.forClass(IngressListenerSetRequestDTO.class);
-        var order = Mockito.inOrder(client, release);
+        InOrder order = Mockito.inOrder(client, release);
         order.verify(client).applyIngressListenerSet(req.capture());
         order.verify(release).run();
         assertThat(req.getValue().getListeners()).extracting(IngressListenerDTO::getName).containsExactly("p20002");

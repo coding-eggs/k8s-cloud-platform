@@ -123,14 +123,14 @@ public class K8sPipelineClient {
     }
 
     public PipelineRetryWorkspaceDTO retryWorkspace(String clusterId, String tenantId, String namespace, String name) {
-        var query = workspaceQuery(clusterId, tenantId, namespace);
+        PersistentVolumeClaimDTO query = workspaceQuery(clusterId, tenantId, namespace);
         query.setFieldSelector("metadata.name=" + name);
         return k8s.list(query).stream().filter(p -> name.equals(p.getName()))
                 .findFirst().map(K8sPipelineClient::retryWorkspaceOf).orElse(null);
     }
 
     private static PersistentVolumeClaimDTO workspaceQuery(String clusterId, String tenantId, String namespace) {
-        var query = new PersistentVolumeClaimDTO();
+        PersistentVolumeClaimDTO query = new PersistentVolumeClaimDTO();
         query.setClusterId(clusterId);
         query.setTenantId(tenantId);
         query.setNamespace(namespace);

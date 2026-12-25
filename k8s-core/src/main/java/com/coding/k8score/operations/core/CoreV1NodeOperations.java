@@ -14,14 +14,20 @@ import com.coding.k8score.converter.CommonConverter;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.DeleteOptions;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ListOptionsBuilder;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeAddress;
+import io.fabric8.kubernetes.api.model.NodeCondition;
 import io.fabric8.kubernetes.api.model.NodeSpec;
 import io.fabric8.kubernetes.api.model.NodeStatus;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.ObjectReference;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.Taint;
 import io.fabric8.kubernetes.api.model.TaintBuilder;
 import io.fabric8.kubernetes.api.model.policy.v1.Eviction;
@@ -53,13 +59,13 @@ public class CoreV1NodeOperations {
     }
 
     public List<NodeDTO> list(String labelSelector, String fieldSelector) {
-        var nodes = readNodes(labelSelector, fieldSelector);
+        List<NodeDTO> nodes = readNodes(labelSelector, fieldSelector);
         DraInventory.populate(client, nodes);
         return nodes;
     }
 
     public GpuDeviceClass.Inventory gpuInventory() {
-        var nodes = readNodes(null, null);
+        List<NodeDTO> nodes = readNodes(null, null);
         boolean complete = DraInventory.populate(client, nodes);
         return GpuDeviceClassOperations.inventory(client, nodes, complete);
     }
@@ -72,14 +78,14 @@ public class CoreV1NodeOperations {
         if (StringUtils.hasText(fieldSelector)) {
             o.setFieldSelector(fieldSelector);
         }
-        var nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        List<NodeDTO> nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
         NfdGpuDiscovery.complete(client, nodes);
         return nodes;
     }
 
     public NodeDTO get(String name) {
         requireName(name);
-        var node = converter.revert(client.nodes().withName(name).get());
+        NodeDTO node = converter.revert(client.nodes().withName(name).get());
         if (node != null) {
             NfdGpuDiscovery.complete(client, List.of(node));
             DraInventory.populateDetail(client, node);
@@ -112,7 +118,7 @@ public class CoreV1NodeOperations {
             NodeStatus st = n.getStatus();
             if (st != null) {
                 if (st.getAddresses() != null) {
-                    for (var a : st.getAddresses()) {
+                    for (NodeAddress a : st.getAddresses()) {
                         if ("InternalIP".equals(a.getType())) {
                             dto.setInternalIp(a.getAddress());
                         } else if ("ExternalIP".equals(a.getType())) {
@@ -121,7 +127,7 @@ public class CoreV1NodeOperations {
                     }
                 }
                 if (st.getConditions() != null) {
-                    for (var c : st.getConditions()) {
+                    for (NodeCondition c : st.getConditions()) {
                         if ("Ready".equals(c.getType())) {
                             dto.setReady("True".equals(c.getStatus()));
                         }
@@ -202,7 +208,7 @@ public class CoreV1NodeOperations {
     public NodeDrainResultDTO drain(String name, boolean force, boolean deleteEmptyDir) {
         NodeDrainResultDTO result = new NodeDrainResultDTO();
         for (Pod pod : nodePods(name)) {
-            var md = pod.getMetadata();
+            ObjectMeta md = pod.getMetadata();
             String key = md.getNamespace() + "/" + md.getName();
             String skip = DrainImpact.skipReason(pod, deleteEmptyDir);
             if (skip != null) {
@@ -220,12 +226,12 @@ public class CoreV1NodeOperations {
     }
 
     void evict(Pod pod, boolean force) {
-        var md = pod.getMetadata();
+        ObjectMeta md = pod.getMetadata();
         if (!StringUtils.hasText(md.getUid()) || !StringUtils.hasText(md.getResourceVersion())) {
             throw new IllegalStateException("缺少 Pod 身份或版本，请刷新");
         }
         String path = "/api/v1/namespaces/" + md.getNamespace() + "/pods/" + md.getName();
-        var options = new DeleteOptionsBuilder().withNewPreconditions()
+        DeleteOptions options = new DeleteOptionsBuilder().withNewPreconditions()
                 .withUid(md.getUid()).withResourceVersion(md.getResourceVersion()).endPreconditions().build();
         Eviction eviction = new EvictionBuilder().withNewMetadata().withName(md.getName())
                 .withNamespace(md.getNamespace()).endMetadata().withDeleteOptions(options).build();
@@ -241,7 +247,7 @@ public class CoreV1NodeOperations {
     }
 
     static boolean budgetRejection(KubernetesClientException ex) {
-        var status = ex.getStatus();
+        Status status = ex.getStatus();
         return ex.getCode() == 429 && status != null && status.getDetails() != null
                 && status.getDetails().getCauses().stream().anyMatch(c -> "DisruptionBudget".equals(c.getReason()));
     }
@@ -261,8 +267,8 @@ public class CoreV1NodeOperations {
 
     /** 集群级 pod 列表按 nodeName 聚合：count + cpu/mem requests 之和。 */
     public List<NodePodStatDTO> listPodStats() {
-        var pods = client.pods().inAnyNamespace().list().getItems();
-        var stats = aggregate(pods);
+        List<Pod> pods = client.pods().inAnyNamespace().list().getItems();
+        List<NodePodStatDTO> stats = aggregate(pods);
         GpuPodInventory.observeOperands(client, pods, stats);
         return stats;
     }
@@ -283,12 +289,12 @@ public class CoreV1NodeOperations {
             String reason = ClusterAggregationOperations.abnormalReason(pod);
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
             if (!"Succeeded".equals(phase) && !"Failed".equals(phase)) {
-                var requests = GpuPodInventory.requests(pod);
+                Map<String, Long> requests = GpuPodInventory.requests(pod);
                 if (!requests.isEmpty()) {
                     GpuPodInventory.bindings(pod,
                             bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
                 }
-                var totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
+                Map<String, Long> totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
                 requests.forEach((key, count) -> totals.merge(key, count, Long::sum));
             }
             if ("Pending".equals(reason)) {
@@ -303,12 +309,12 @@ public class CoreV1NodeOperations {
                 continue;
             }
             for (Container c : containers) {
-                var req = c.getResources() != null ? c.getResources().getRequests() : null;
+                Map<String, Quantity> req = c.getResources() != null ? c.getResources().getRequests() : null;
                 if (req != null) {
                     acc[1] += cpuToMilli(req.get("cpu"));
                     acc[2] += memToBytes(req.get("memory"));
                 }
-                var lim = c.getResources() != null ? c.getResources().getLimits() : null;
+                Map<String, Quantity> lim = c.getResources() != null ? c.getResources().getLimits() : null;
                 if (lim != null) {
                     acc[3] += cpuToMilli(lim.get("cpu"));
                     acc[4] += memToBytes(lim.get("memory"));
@@ -388,7 +394,7 @@ public class CoreV1NodeOperations {
 
         List<NodeEventDTO> out = new ArrayList<>();
         for (Event e : events) {
-            var io = e.getInvolvedObject();
+            ObjectReference io = e.getInvolvedObject();
             boolean nodeSelf = io != null && "Node".equals(io.getKind()) && name.equals(io.getName());
             String reportingInstance = e.getReportingInstance();
             String sourceHost = e.getSource() != null ? e.getSource().getHost() : null;

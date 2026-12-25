@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.VolumeExpansion;
+import com.coding.common.models.k8s.dto.VolumeSnapshotClassOptionsDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.VolumeSnapshotClassClient;
@@ -75,7 +76,7 @@ public class PvcService {
             throw restoreInvalid("只能从同一命名空间的快照恢复：快照在 " + ref.getNamespace()
                     + "，新 PVC 在 " + body.getNamespace() + "。");
         }
-        var options = snapshotClasses.options(body.getClusterId());
+        VolumeSnapshotClassOptionsDTO options = snapshotClasses.options(body.getClusterId());
         VolumeSnapshotApi.requireWrite(options);
         VolumeSnapshotDTO query = new VolumeSnapshotDTO();
         query.setName(snapshotName);

@@ -25,7 +25,7 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
     @Override
     public PersistentVolumeClaim convert(PersistentVolumeClaimDTO in) {
         BigDecimal storageBytes = in.getStorage() != null ? in.getStorage() : new BigDecimal("1073741824"); // 缺省 1Gi
-        var specBuilder = new PersistentVolumeClaimSpecBuilder()
+        PersistentVolumeClaimSpecBuilder specBuilder = new PersistentVolumeClaimSpecBuilder()
                 .withStorageClassName(in.getStorageClassName())
                 .withAccessModes(in.getAccessModes())
                 .withNewResources()

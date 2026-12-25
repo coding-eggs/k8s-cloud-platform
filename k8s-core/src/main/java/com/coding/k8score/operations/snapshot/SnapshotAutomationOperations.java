@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.snapshot;
 
+import com.coding.common.models.k8s.dto.VolumeSnapshotClassDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.data.models.k8s.SnapshotPlan;
 import com.coding.data.models.k8s.SnapshotRun;
@@ -8,10 +9,13 @@ import com.coding.k8score.converter.impl.snapshot.VolumeSnapshotClassConverter;
 import com.coding.k8score.operations.core.StorageDriverReadiness;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.List;
+import java.util.Optional;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import java.util.function.Predicate;
 
@@ -52,12 +56,15 @@ public class SnapshotAutomationOperations {
     }
 
     public SnapshotProgress snapshot(SnapshotRun run,SnapshotPlan plan,boolean observeOnly) {
-        var resources = tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace);
-        var live = resources.withName(run.getSnapshotName()).get();
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources =
+                tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace);
+        GenericKubernetesResource live = resources.withName(run.getSnapshotName()).get();
         if (live==null && run.getSnapshotUid()==null && (plan.isPaused() || run.getDueAt()<plan.getSkipBefore())) {
             return SnapshotProgress.SKIPPED;
         }
-        var pvc = tenant.persistentVolumeClaims().inNamespace(namespace).withName(plan.getPvcName()).get();
+        PersistentVolumeClaim pvc =
+                tenant.persistentVolumeClaims().inNamespace(namespace).withName(plan.getPvcName()).get();
         if (!sameUid(pvc,plan.getPvcUid()) || pvc.getMetadata().getDeletionTimestamp()!=null ||
                 pvc.getStatus()==null || !"Bound".equals(pvc.getStatus().getPhase())) {
             throw new IllegalStateException("源 PVC 已更换、删除或未绑定");
@@ -73,14 +80,14 @@ public class SnapshotAutomationOperations {
                 run.setSnapshotCursor(SnapshotCreationReceipt.cursor(resources.list(SnapshotCreationReceipt.exactName(run.getSnapshotName()))));
                 return SnapshotProgress.WAITING;
             }
-            var snapshotClass = new VolumeSnapshotClassOperations(observer, new VolumeSnapshotClassConverter())
+            VolumeSnapshotClassDTO snapshotClass = new VolumeSnapshotClassOperations(observer, new VolumeSnapshotClassConverter())
                     .get(plan.getClassName());
             if (snapshotClass == null) {
                 throw new IllegalStateException("快照类不存在：" + plan.getClassName());
             }
             StorageDriverReadiness.requireSnapshotDriver(observer,
                     pvc.getSpec() == null ? null : pvc.getSpec().getStorageClassName(), snapshotClass.getDriver());
-            var spec = new VolumeSnapshotDTO();
+            VolumeSnapshotDTO spec = new VolumeSnapshotDTO();
             spec.setName(run.getSnapshotName());
             spec.setNamespace(namespace);
             spec.setSourcePvcName(plan.getPvcName());
@@ -92,10 +99,10 @@ public class SnapshotAutomationOperations {
         }
         run.setSnapshotUid(recover(resources.withName(run.getSnapshotName()),live,run,run.getSnapshotUid(),
                 run.getSnapshotCursor(),item -> {
-                    var dto=converter.revert(item);
+                    VolumeSnapshotDTO dto=converter.revert(item);
                     return plan.getPvcName().equals(dto.getSourcePvcName()) && plan.getClassName().equals(dto.getVolumeSnapshotClassName());
                 }));
-        var snap = converter.revert(live);
+        VolumeSnapshotDTO snap = converter.revert(live);
         if (!plan.getPvcName().equals(snap.getSourcePvcName()) || !plan.getClassName().equals(snap.getVolumeSnapshotClassName())
                 || snap.getDeletionTimestamp()!=null) {
             throw new IllegalStateException("快照已变化或正在删除");
@@ -111,18 +118,20 @@ public class SnapshotAutomationOperations {
     }
 
     public boolean verify(SnapshotRun run,String image,boolean observeOnly) {
-        var source = tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
+        GenericKubernetesResource source =
+                tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
         if (!sameUid(source,run.getSnapshotUid()) || source.getMetadata().getDeletionTimestamp()!=null) {
             throw new IllegalStateException("源快照已删除或 UID 改变");
         }
-        var snap = converter.revert(source);
+        VolumeSnapshotDTO snap = converter.revert(source);
         if (!Boolean.TRUE.equals(snap.getReadyToUse())) {
             throw new IllegalStateException("源快照未就绪");
         }
         if (snap.getBoundContentName()==null) {
             throw new IllegalStateException("快照尚未绑定内容");
         }
-        var content = observer.genericKubernetesResources(CONTENT).withName(snap.getBoundContentName()).get();
+        GenericKubernetesResource content =
+                observer.genericKubernetesResources(CONTENT).withName(snap.getBoundContentName()).get();
         if (content==null || !(content.getAdditionalProperties().get("spec") instanceof Map<?,?> spec)
                 || !(spec.get("volumeSnapshotRef") instanceof Map<?,?> ref)
                 || !run.getSnapshotUid().equals(ref.get("uid")) || !namespace.equals(ref.get("namespace"))
@@ -133,8 +142,9 @@ public class SnapshotAutomationOperations {
             throw new IllegalStateException("暂不支持块卷读取验证");
         }
         String name = verificationName(run);
-        var claims = tenant.persistentVolumeClaims().inNamespace(namespace);
-        var pvc = claims.withName(name).get();
+        NonNamespaceOperation<PersistentVolumeClaim, PersistentVolumeClaimList, Resource<PersistentVolumeClaim>> claims =
+                tenant.persistentVolumeClaims().inNamespace(namespace);
+        PersistentVolumeClaim pvc = claims.withName(name).get();
         if (pvc==null) {
             if (run.getPvcUid()!=null) {
                 throw new IllegalStateException("验证 PVC 已删除");
@@ -166,8 +176,8 @@ public class SnapshotAutomationOperations {
             throw new IllegalStateException("验证 PVC 状态或来源已变更");
         }
         // WaitForFirstConsumer storage classes bind only after the reader Pod is scheduled.
-        var pods = tenant.pods().inNamespace(namespace);
-        var pod = pods.withName(name).get();
+        NonNamespaceOperation<Pod, PodList, PodResource> pods = tenant.pods().inNamespace(namespace);
+        Pod pod = pods.withName(name).get();
         if (pod==null) {
             if (run.getPodUid()!=null) {
                 throw new IllegalStateException("验证 Pod 已删除");
@@ -187,8 +197,9 @@ public class SnapshotAutomationOperations {
         if (pod.getStatus()==null) {
             return false;
         }
-        var cs = pod.getStatus().getContainerStatuses().stream().filter(c -> "reader".equals(c.getName())).findFirst();
-        var waiting=cs.map(ContainerStatus::getState).map(ContainerState::getWaiting).orElse(null);
+        Optional<ContainerStatus> cs =
+                pod.getStatus().getContainerStatuses().stream().filter(c -> "reader".equals(c.getName())).findFirst();
+        ContainerStateWaiting waiting=cs.map(ContainerStatus::getState).map(ContainerState::getWaiting).orElse(null);
         if (waiting!=null) {
             run.setMessage(shortReason(waiting.getReason(),waiting.getMessage()));
         }
@@ -196,7 +207,8 @@ public class SnapshotAutomationOperations {
             pod.getStatus().getConditions().stream().filter(c -> "PodScheduled".equals(c.getType()) && "False".equals(c.getStatus()))
                     .findFirst().ifPresent(c -> run.setMessage(shortReason(c.getReason(),c.getMessage())));
         }
-        var exit = cs.map(ContainerStatus::getState).map(ContainerState::getTerminated).orElse(null);
+        ContainerStateTerminated exit =
+                cs.map(ContainerStatus::getState).map(ContainerState::getTerminated).orElse(null);
         if (exit!=null && !Objects.equals(0,exit.getExitCode())) {
             throw new IllegalStateException("验证容器读取失败，退出码 " + exit.getExitCode() + " " + Objects.toString(exit.getReason(),""));
         }
@@ -238,11 +250,11 @@ public class SnapshotAutomationOperations {
     }
 
     private static boolean claimMatches(SnapshotRun run,PersistentVolumeClaim pvc) {
-        var spec=pvc.getSpec();
+        PersistentVolumeClaimSpec spec=pvc.getSpec();
         if (spec==null || spec.getDataSource()==null || spec.getResources()==null) {
             return false;
         }
-        var storage=spec.getResources().getRequests().get("storage");
+        Quantity storage=spec.getResources().getRequests().get("storage");
         return "VolumeSnapshot".equals(spec.getDataSource().getKind()) && GROUP.equals(spec.getDataSource().getApiGroup())
                 && run.getSnapshotName().equals(spec.getDataSource().getName()) && run.getStorageClassName().equals(spec.getStorageClassName())
                 && spec.getAccessModes().equals(List.of(run.getAccessMode())) && "Filesystem".equals(spec.getVolumeMode())
@@ -250,7 +262,7 @@ public class SnapshotAutomationOperations {
     }
 
     private static boolean readerMatches(SnapshotRun run,Pod pod) {
-        var spec=pod.getSpec();
+        PodSpec spec=pod.getSpec();
         if (spec==null || !Boolean.FALSE.equals(spec.getAutomountServiceAccountToken())) {
             return false;
         }
@@ -274,16 +286,16 @@ public class SnapshotAutomationOperations {
 
     public boolean cleanup(SnapshotRun run) {
         String name = verificationName(run);
-        var pods=tenant.pods().inNamespace(namespace).withName(name);
-        var pod=pods.get();
+        PodResource pods=tenant.pods().inNamespace(namespace).withName(name);
+        Pod pod=pods.get();
         if (pod!=null && run.getPodUid()==null && run.getId().equals(pod.getMetadata().getLabels().get(TOKEN))) {
             run.setPodUid(SnapshotCreationReceipt.resolve(pods,pod,run,null,run.getPodCursor(),item -> readerMatches(run,item)));
         }
         if (deleteOwned(pod,run,run.getPodUid())) {
             return false;
         }
-        var claims=tenant.persistentVolumeClaims().inNamespace(namespace).withName(name);
-        var pvc=claims.get();
+        Resource<PersistentVolumeClaim> claims=tenant.persistentVolumeClaims().inNamespace(namespace).withName(name);
+        PersistentVolumeClaim pvc=claims.get();
         if (pvc!=null && run.getPvcUid()==null && run.getId().equals(pvc.getMetadata().getLabels().get(TOKEN))) {
             run.setPvcUid(SnapshotCreationReceipt.resolve(claims,pvc,run,null,run.getPvcCursor(),item -> claimMatches(run,item)));
         }
@@ -294,13 +306,14 @@ public class SnapshotAutomationOperations {
         if (run.getSnapshotUid()==null) {
             throw new IllegalStateException("缺少快照 UID，不能轮转");
         }
-        var snap = tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
+        GenericKubernetesResource snap =
+                tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
         return !deleteOwned(snap,run,run.getSnapshotUid());
     }
 
     /** A manually removed or replaced snapshot cannot count toward the retention minimum. */
     public boolean isRetainedReady(SnapshotRun run) {
-        var snap=tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
+        GenericKubernetesResource snap=tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
         return run.getSnapshotUid()!=null && owned(snap,run,run.getSnapshotUid())
                 && snap.getMetadata().getDeletionTimestamp()==null && Boolean.TRUE.equals(converter.revert(snap).getReadyToUse());
     }
@@ -344,7 +357,7 @@ public class SnapshotAutomationOperations {
 
     static String signature(SnapshotRun run,String uid) {
         try {
-            var mac=Mac.getInstance("HmacSHA256");
+            Mac mac=Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(run.getOwnerToken().getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
             return HexFormat.of().formatHex(mac.doFinal(uid.getBytes(StandardCharsets.UTF_8)),0,24);
         } catch (GeneralSecurityException e) {

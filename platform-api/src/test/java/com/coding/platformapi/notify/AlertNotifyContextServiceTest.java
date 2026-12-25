@@ -84,11 +84,11 @@ class AlertNotifyContextServiceTest {
     @Test
     void an_old_replayed_alert_is_not_assigned_to_the_new_tenant() {
         allocation("monitor", "new");
-        var previous = event(1, "monitor", "HighCPU");
+        PlatformAlertEvent previous = event(1, "monitor", "HighCPU");
         previous.setStartsAt(new Date(999));
         previous.setReceivedAt(new Date(3000));
-        var current = event(2, "monitor", "HighCPU");
-        var ctx = svc.ownership("c1", List.of(previous, current));
+        PlatformAlertEvent current = event(2, "monitor", "HighCPU");
+        NotifyContext ctx = svc.ownership("c1", List.of(previous, current));
 
         assertThat(ctx.tenantId(1L)).isNull();
         assertThat(ctx.tenantId(2L)).isEqualTo("new");

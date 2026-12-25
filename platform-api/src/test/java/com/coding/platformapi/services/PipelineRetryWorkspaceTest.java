@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
+import com.coding.common.models.pipeline.PipelineRetryWorkspacesDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
@@ -44,7 +45,7 @@ class PipelineRetryWorkspaceTest {
                 new PipelineRetryWorkspaceDTO("ws-2", "r2", "2026-10-20T01:00:00Z",
                         "2026-10-21T01:00:00Z", 2048L, false)));
 
-        var out = svc.retryWorkspaces("c1", "ns1", "t1");
+        PipelineRetryWorkspacesDTO out = svc.retryWorkspaces("c1", "ns1", "t1");
 
         assertThat(out.count()).isEqualTo(2);
         assertThat(out.totalBytes()).isEqualTo(3072L);
@@ -53,9 +54,9 @@ class PipelineRetryWorkspaceTest {
 
     @Test
     void boundPvcWithDeletionTimestampIsDeletingForBothListAndRetry() {
-        var resources = mock(K8sClient.class);
-        var client = new K8sPipelineClient(null, resources);
-        var pvc = new PersistentVolumeClaimDTO();
+        K8sClient resources = mock(K8sClient.class);
+        K8sPipelineClient client = new K8sPipelineClient(null, resources);
+        PersistentVolumeClaimDTO pvc = new PersistentVolumeClaimDTO();
         pvc.setName("ws-1");
         pvc.setPhase("Bound");
         pvc.setDeletionTimestamp("2026-12-21T15:41:41Z");
@@ -73,7 +74,7 @@ class PipelineRetryWorkspaceTest {
         when(k8s.listRetryWorkspaces("c1", "t1", "ns1")).thenReturn(List.of(
                 new PipelineRetryWorkspaceDTO("ws-deleting", "old", null, null, 1024L, true),
                 new PipelineRetryWorkspaceDTO("ws-running", "new", null, null, 1024L, false)));
-        var out = svc.retryWorkspaces("c1", "ns1", "t1");
+        PipelineRetryWorkspacesDTO out = svc.retryWorkspaces("c1", "ns1", "t1");
         assertThat(out.deletingCount()).isOne();
         assertThat(out.count()).isZero();
         assertThat(out.totalBytes()).isZero();
@@ -102,7 +103,7 @@ class PipelineRetryWorkspaceTest {
                 new PipelineRetryWorkspaceDTO("ws-running", "r1", null, null, 1024L, false),
                 new PipelineRetryWorkspaceDTO("ws-failed", "r2", null, null, 2048L, false)));
 
-        var out = svc.retryWorkspaces("c1", "ns1", "t1");
+        PipelineRetryWorkspacesDTO out = svc.retryWorkspaces("c1", "ns1", "t1");
 
         assertThat(out.items()).extracting(PipelineRetryWorkspaceDTO::name)
                 .containsExactly("ws-failed");

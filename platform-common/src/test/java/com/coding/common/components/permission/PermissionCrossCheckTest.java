@@ -20,7 +20,7 @@ class PermissionCrossCheckTest {
         when(reg.requiredCodes("platform-api", "POST", "/tenant/create"))
                 .thenReturn(Optional.of(Set.of("platform:tenant:provision")));
 
-        var gaps = PermissionCrossCheck.uncoveredEndpoints("platform-api", 
+        List<PermissionCrossCheck.Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints("platform-api",
                 List.of(new PermissionCrossCheck.Endpoint("POST", "/tenant/create"),
                         new PermissionCrossCheck.Endpoint("POST", "/user/create")), reg);
 
@@ -33,7 +33,7 @@ class PermissionCrossCheckTest {
         PermissionRegistry reg = mock(PermissionRegistry.class);
         when(reg.requiredCodes(anyString(), anyString(), anyString())).thenReturn(Optional.empty());
 
-        var gaps = PermissionCrossCheck.uncoveredEndpoints("platform-api", 
+        List<PermissionCrossCheck.Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints("platform-api",
                 List.of(new PermissionCrossCheck.Endpoint("GET", "/context")), reg);
 
         assertThat(gaps).isEmpty();
@@ -46,7 +46,7 @@ class PermissionCrossCheckTest {
         PermissionRegistry reg = new PermissionRegistry(List.of(
                 new PermissionRegistry.Rule("platform-api", "POST", "/tenant/create", "platform:tenant:provision"),
                 new PermissionRegistry.Rule("platform-api", "POST", "/user/update", "platform:user:manage")));
-        var eps = List.of(new PermissionCrossCheck.Endpoint("POST", "/tenant/create"));
+        List<PermissionCrossCheck.Endpoint> eps = List.of(new PermissionCrossCheck.Endpoint("POST", "/tenant/create"));
 
         assertThat(PermissionCrossCheck.ghostRules("platform-api", eps, reg))
                 .extracting(PermissionRegistry.Rule::pattern)
@@ -57,7 +57,7 @@ class PermissionCrossCheckTest {
     void no_ghosts_when_every_rule_hits_an_endpoint() {
         PermissionRegistry reg = new PermissionRegistry(List.of(
                 new PermissionRegistry.Rule("platform-api", "POST", "/tenant/create", "platform:tenant:provision")));
-        var eps = List.of(new PermissionCrossCheck.Endpoint("POST", "/tenant/create"));
+        List<PermissionCrossCheck.Endpoint> eps = List.of(new PermissionCrossCheck.Endpoint("POST", "/tenant/create"));
 
         assertThat(PermissionCrossCheck.ghostRules("platform-api", eps, reg)).isEmpty();
     }

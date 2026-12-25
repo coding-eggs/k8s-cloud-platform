@@ -193,7 +193,8 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
     /** 每轮重新读取终端权限。复查未通过或抛出运行时异常时，关闭浏览器和上游两端连接。 */
     @Scheduled(fixedDelay = 15000)
     public void recheckTerminals() {
-        var round = new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
+        HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView> round =
+                new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
         browsers.forEach((id, session) -> {
             try {
                 if (session.isOpen() && authorization.allowed((Target) session.getAttributes().get("terminalTarget"), round)) {

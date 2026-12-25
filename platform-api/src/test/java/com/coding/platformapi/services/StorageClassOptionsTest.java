@@ -30,7 +30,7 @@ class StorageClassOptionsTest {
             auth, tenants, components);
 
     private StorageClassProvisionerDTO sc(String name, String driver, boolean isDefault) {
-        var sc = new StorageClassProvisionerDTO();
+        StorageClassProvisionerDTO sc = new StorageClassProvisionerDTO();
         sc.setName(name);
         sc.setProvisioner(driver);
         sc.setIsDefault(isDefault);
@@ -39,16 +39,16 @@ class StorageClassOptionsTest {
 
     @Test
     void partialControllerAndNodeCoverageWarnWithoutDisablingDefaultProvisioning() {
-        var nfs = sc("shared", "nfs.csi.k8s.io", true);
+        StorageClassProvisionerDTO nfs = sc("shared", "nfs.csi.k8s.io", true);
         nfs.setWarning("卷供应控制器部分就绪（1/2）");
         nfs.setSnapshotWarning("快照控制器部分就绪（1/3）");
-        var other = sc("other", "external.csi", false);
+        StorageClassProvisionerDTO other = sc("other", "external.csi", false);
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs, other));
         when(components.flags("c")).thenReturn(Map.of("volume-snapshot",
                 new ComponentFlagDTO(true, null, List.of(), "节点插件部分就绪（3/4）")));
         when(auth.hatTenantId()).thenReturn("t");
         when(tenants.hasNamespaceAccess("t", "c", "ns")).thenReturn(true);
-        var options = storage.availability("t", "c", "ns");
+        List<StorageClassService.Option> options = storage.availability("t", "c", "ns");
         assertThat(options.getFirst().warning()).isNull();
         assertThat(options.getLast().warning()).contains("1/2", "3/4").doesNotContain("快照");
         assertThat(options.getLast().unavailableReason()).isNull();
@@ -59,13 +59,13 @@ class StorageClassOptionsTest {
 
     @Test
     void blocksUnavailableDriverUnderAnyClassNameIncludingDefaultButLeavesOtherCsiUsable() {
-        var stale = sc("fast","driver.longhorn.io",true);
-        var other = sc("longhorn","ebs.csi.aws.com",false);
+        StorageClassProvisionerDTO stale = sc("fast","driver.longhorn.io",true);
+        StorageClassProvisionerDTO other = sc("longhorn","ebs.csi.aws.com",false);
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(stale,other));
         when(components.flags("c")).thenReturn(Map.of("longhorn-storage",
                 new ComponentFlagDTO(false,"Longhorn 未安装",List.of("Longhorn"))));
-        var service = new PvcService(full,storage,mock(VolumeSnapshotClassClient.class));
-        var claim = new PersistentVolumeClaimDTO(); claim.setClusterId("c");
+        PvcService service = new PvcService(full,storage,mock(VolumeSnapshotClassClient.class));
+        PersistentVolumeClaimDTO claim = new PersistentVolumeClaimDTO(); claim.setClusterId("c");
         assertThatThrownBy(() -> service.create(claim)).hasMessageContaining("Longhorn 未安装");
         claim.setStorageClassName("fast");
         assertThatThrownBy(() -> service.create(claim)).hasMessageContaining("Longhorn 未安装");
@@ -77,7 +77,7 @@ class StorageClassOptionsTest {
 
     @Test
     void failedProbeDisablesOnlyManagedDriversAndSkipsStaticVolumes() {
-        var nfs = sc("cloud","nfs.csi.k8s.io",false);
+        StorageClassProvisionerDTO nfs = sc("cloud","nfs.csi.k8s.io",false);
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs));
         when(components.flags("c")).thenThrow(new IllegalStateException("offline"));
         assertThatThrownBy(() -> storage.requireAvailable("c","cloud","创建")).hasMessageContaining("重新探测");
@@ -87,8 +87,8 @@ class StorageClassOptionsTest {
 
     @Test
     void componentStorageRejectsMissingDefaultOrStaticProvisionerButAllowsExternalProviders() {
-        var local = sc("static", "kubernetes.io/no-provisioner", false);
-        var dynamic = sc("cloud", "external.csi", false);
+        StorageClassProvisionerDTO local = sc("static", "kubernetes.io/no-provisioner", false);
+        StorageClassProvisionerDTO dynamic = sc("cloud", "external.csi", false);
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(local, dynamic));
         assertThatThrownBy(() -> storage.requireProvisioning("c", Set.of(""), "安装")).hasMessageContaining("没有默认");
         assertThatThrownBy(() -> storage.requireProvisioning("c", Set.of("static"), "安装")).hasMessageContaining("不支持动态供给");
@@ -99,7 +99,7 @@ class StorageClassOptionsTest {
 
     @Test
     void unavailableSnapshotControllerDoesNotBlockProvisioning() {
-        var nfs = sc("cloud","nfs.csi.k8s.io",false);
+        StorageClassProvisionerDTO nfs = sc("cloud","nfs.csi.k8s.io",false);
         nfs.setSnapshotUnavailableReason("快照控制器未就绪");
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(nfs));
         when(components.flags("c")).thenReturn(Map.of("volume-snapshot",new ComponentFlagDTO(true,null,List.of())));
@@ -110,7 +110,7 @@ class StorageClassOptionsTest {
 
     @Test
     void tenantAndPlatformDelegateCanSelectStorageByNameOnly() {
-        var entry = new StorageClassProvisionerDTO();
+        StorageClassProvisionerDTO entry = new StorageClassProvisionerDTO();
         entry.setName("nfs-csi");
         entry.setProvisioner("nfs.csi.k8s.io");
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(entry));

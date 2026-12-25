@@ -8,9 +8,14 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Scoped;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.UsageQuery;
 import com.coding.data.mapper.auth.*;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.List;
+import java.util.Map;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
@@ -43,12 +48,13 @@ public class CertificateAccess {
     /** 挂载沿用 Secret 列表权限，工作负载编辑者不需要证书签发权限。 */
     public Scope mounts(MountQuery request) {
         CertificateRules.namespace(request.namespace());
-        var ctx = access.resolveNamespacedAccess(request.tenantId(), request.clusterId(), request.namespace());
+        ResourceAccessResolver.AccessContext ctx =
+                access.resolveNamespacedAccess(request.tenantId(), request.clusterId(), request.namespace());
         String tenantId = ctx.adminMode() ? null : ctx.tenantId();
         if (!ctx.adminMode() && tenantId == null) {
             throw forbidden();
         }
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)
                 || !permissions.permissions(username(jwt), tenantId).contains("tenant:secret:list")) {
             throw forbidden();
@@ -66,14 +72,14 @@ public class CertificateAccess {
             throw invalid("请选择集群");
         }
         CertificateRules.namespace(request.namespace());
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) {
             throw forbidden();
         }
         String cluster = request.clusterId(), ns = request.namespace();
         String tenantId = null;
         if (tenant) {
-            var ctx = access.resolveNamespacedAccess(null, cluster, ns);
+            ResourceAccessResolver.AccessContext ctx = access.resolveNamespacedAccess(null, cluster, ns);
             if (ctx.adminMode() || ctx.tenantId() == null) {
                 throw forbidden();
             }
@@ -86,7 +92,7 @@ public class CertificateAccess {
             }
         }
         String code = tenant ? "tenant:certificate:" + (write ? "manage" : "read") : "platform:cluster:manage";
-        var rights = permissions.permissions(username(jwt), tenantId);
+        List<String> rights = permissions.permissions(username(jwt), tenantId);
         if (!rights.contains(code)) {
             throw forbidden();
         }
@@ -98,13 +104,13 @@ public class CertificateAccess {
     }
 
     private static String username(Jwt jwt) {
-        var data = jwt.getClaimAsMap("data");
+        Map<String, Object> data = jwt.getClaimAsMap("data");
         return data != null && data.get("username") instanceof String u ? u : jwt.getSubject();
     }
 
     Scope target(String cluster, String ns, String tenantId) {
-        var rows = allocations.selectByClusterAndNs(cluster, ns);
-        var row = rows.size() == 1 ? rows.getFirst() : null;
+        List<PlatformTenantNamespace> rows = allocations.selectByClusterAndNs(cluster, ns);
+        PlatformTenantNamespace row = rows.size() == 1 ? rows.getFirst() : null;
         if (row != null && (!"ACTIVE".equals(row.getLifecycle()) ||
                 row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis())) {
             row = null;
@@ -112,8 +118,8 @@ public class CertificateAccess {
         if (tenantId != null && (row == null || !tenantId.equals(row.getTenantId()) || row.getId() == null)) {
             throw forbidden();
         }
-        var client = clients.getAdminClient(cluster);
-        var current = client.namespaces().withName(ns).get();
+        KubernetesClient client = clients.getAdminClient(cluster);
+        Namespace current = client.namespaces().withName(ns).get();
         if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("命名空间不存在或正在删除");
         }

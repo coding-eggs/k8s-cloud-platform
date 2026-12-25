@@ -7,11 +7,14 @@ import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.sql.Statement;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,14 +22,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClusterControlPlaneSchedulingMapperTest {
     @Test
     void clusterMapperWorksDuringRollingUpgradeAndAfterDroppingTheSwitch() throws Exception {
-        var db = new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
-        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
+        UnpooledDataSource db =
+                new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL", "sa", "");
+        Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
         String path = "mapper/k8s/K8sClusterMapper.xml";
-        try (var xml = Resources.getResourceAsStream(path)) {
+        try (InputStream xml = Resources.getResourceAsStream(path)) {
             new XMLMapperBuilder(xml, config, path, config.getSqlFragments()).parse();
         }
-        try (var session = new SqlSessionFactoryBuilder().build(config).openSession(true);
-             var sql = session.getConnection().createStatement()) {
+        try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession(true);
+             Statement sql = session.getConnection().createStatement()) {
             sql.execute("""
                     CREATE TABLE k8s_cluster (
                         cluster_id VARCHAR PRIMARY KEY, cluster_name VARCHAR, kubeconfig VARCHAR,
@@ -38,21 +42,21 @@ class ClusterControlPlaneSchedulingMapperTest {
                         updated_at TIMESTAMP, deleted_at TIMESTAMP, capability VARCHAR, cluster_role VARCHAR)
                     """);
             sql.execute("INSERT INTO k8s_cluster (cluster_id) VALUES ('old')");
-            try (var migration = Resources.getResourceAsStream(
+            try (InputStream migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql")) {
                 sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }
-            try (var migration = Resources.getResourceAsStream(
+            try (InputStream migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_20_2__cluster_probed_versions.sql")) {
                 sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }
-            var mapper = session.getMapper(K8sClusterMapper.class);
-            var cluster = new K8sCluster();
+            K8sClusterMapper mapper = session.getMapper(K8sClusterMapper.class);
+            K8sCluster cluster = new K8sCluster();
             cluster.setClusterId("new");
             cluster.setClusterRole("BUSINESS");
             mapper.insert(cluster);
             assertThat(mapper.selectByPrimaryKey("new").getClusterRole()).isEqualTo("BUSINESS");
-            try (var migration = Resources.getResourceAsStream(
+            try (InputStream migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_23_1__remove_tenant_control_plane_switch.sql")) {
                 sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }

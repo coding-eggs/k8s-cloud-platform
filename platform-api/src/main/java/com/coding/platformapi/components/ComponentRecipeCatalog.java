@@ -926,7 +926,7 @@ public class ComponentRecipeCatalog {
             Map.entry(HboneWindows.ZTUNNEL_CONNECTION_KEY, HboneWindows.ZTUNNEL_GROUP));
 
     public static String groupOf(String key) {
-        var volume = MonitoringStorage.forField(key);
+        MonitoringStorage volume = MonitoringStorage.forField(key);
         if (volume != null) {
             return volume.name();
         }
@@ -942,7 +942,7 @@ public class ComponentRecipeCatalog {
             "volumeSnapshotClass.deletionPolicy", List.of("Delete", "Retain"));
 
     public static String labelOf(String key) {
-        var volume = MonitoringStorage.forField(key);
+        MonitoringStorage volume = MonitoringStorage.forField(key);
         if (volume != null) {
             return volume.label(key);
         }

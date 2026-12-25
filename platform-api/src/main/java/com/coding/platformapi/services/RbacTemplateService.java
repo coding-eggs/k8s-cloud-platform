@@ -54,7 +54,7 @@ public class RbacTemplateService {
         template.setUpdatedAt(now);
         templateMapper.insert(template);
 
-        var result = toVO(template);
+        RbacTemplateVO result = toVO(template);
         result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(template));
         return result;
     }
@@ -75,9 +75,9 @@ public class RbacTemplateService {
      */
     public int syncAll() {
         List<PlatformRbacTemplate> templates = templateMapper.listAll();
-        var failures = new ArrayList<String>();
+        ArrayList<String> failures = new ArrayList<String>();
         for (PlatformRbacTemplate t : templates) {
-            var failed = provisioning.syncTemplateToAllEnabledClusters(t);
+            List<String> failed = provisioning.syncTemplateToAllEnabledClusters(t);
             if (!failed.isEmpty()) {
                 failures.add(t.getName() + "（" + String.join("、", failed) + "）");
             }
@@ -117,7 +117,7 @@ public class RbacTemplateService {
         templateMapper.updateByPrimaryKeySelective(upd);
 
         PlatformRbacTemplate reloaded = templateMapper.selectByPrimaryKey(existing.getId());
-        var result = toVO(reloaded);
+        RbacTemplateVO result = toVO(reloaded);
         // 是否向启用的集群同步取决于请求中是否携带规则。仅修改描述时跳过同步。
         if (req.getRules() != null) {
             result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(reloaded));

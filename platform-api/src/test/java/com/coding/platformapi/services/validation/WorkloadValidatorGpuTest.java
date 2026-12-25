@@ -16,9 +16,9 @@ class WorkloadValidatorGpuTest {
     @Test
     void identifiesInvalidMainAndInitContainers() {
         for (boolean init : List.of(true, false)) {
-            for (var values : List.of(List.of("", "1.5"), List.of("1", ""), List.of("1", "2"),
+            for (List<String> values : List.of(List.of("", "1.5"), List.of("1", ""), List.of("1", "2"),
                     List.of("", "-1"), List.of("", "0"), List.of("0", "1"))) {
-                var workload = workload(values.get(0), values.get(1), init);
+                WorkloadDTO workload = workload(values.get(0), values.get(1), init);
                 assertThatThrownBy(() -> new WorkloadValidator().validate(workload))
                         .isInstanceOf(CloudPlatformException.class).hasMessageContaining("worker").hasMessageContaining(GPU);
             }
@@ -27,9 +27,9 @@ class WorkloadValidatorGpuTest {
 
     @Test
     void acceptsWholeLimitsAndPreservesOtherResources() {
-        for (var request : List.of("", "2.00")) {
-            var workload = workload(request, "2", true);
-            var resources = workload.getPodTemplate().getSpec().getInitContainers().getFirst().getResources();
+        for (String request : List.of("", "2.00")) {
+            WorkloadDTO workload = workload(request, "2", true);
+            ResourcesDTO resources = workload.getPodTemplate().getSpec().getInitContainers().getFirst().getResources();
             resources.setLimits(Map.of(GPU, new BigDecimal("2"), "example.com/fpga", BigDecimal.ONE));
             assertThatCode(() -> new WorkloadValidator().validate(workload)).doesNotThrowAnyException();
             assertThat(resources.getLimits()).containsEntry("example.com/fpga", BigDecimal.ONE);
@@ -37,27 +37,27 @@ class WorkloadValidatorGpuTest {
     }
 
     private WorkloadDTO workload(String request, String limit, boolean init) {
-        var resources = new ResourcesDTO();
+        ResourcesDTO resources = new ResourcesDTO();
         if (!request.isEmpty()) {
             resources.setRequests(Map.of(GPU, new BigDecimal(request)));
         }
         if (!limit.isEmpty()) {
             resources.setLimits(Map.of(GPU, new BigDecimal(limit)));
         }
-        var worker = new ContainerDTO();
+        ContainerDTO worker = new ContainerDTO();
         worker.setName("worker");
         worker.setResources(resources);
-        var main = new ContainerDTO();
+        ContainerDTO main = new ContainerDTO();
         main.setName("main");
-        var spec = new PodSpecDTO();
+        PodSpecDTO spec = new PodSpecDTO();
         spec.setContainers(List.of(init ? main : worker));
         if (init) {
             spec.setInitContainers(List.of(worker));
         }
         spec.setNodeSelector(Map.of("example.com/zone", "east"));
-        var template = new PodTemplateDTO();
+        PodTemplateDTO template = new PodTemplateDTO();
         template.setSpec(spec);
-        var workload = new WorkloadDTO();
+        WorkloadDTO workload = new WorkloadDTO();
         workload.setKind("deployment");
         workload.setPodTemplate(template);
         return workload;

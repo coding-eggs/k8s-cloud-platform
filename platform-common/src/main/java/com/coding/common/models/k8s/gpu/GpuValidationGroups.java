@@ -37,22 +37,22 @@ public final class GpuValidationGroups {
         if (nodes == null) {
             return List.of();
         }
-        var evidence = new HashMap<String, NodeEvidence>();
+        HashMap<String, NodeEvidence> evidence = new HashMap<String, NodeEvidence>();
         if (preflight != null && preflight.getNodes() != null) {
             preflight.getNodes().forEach(e -> evidence.put(e.getName(), e));
         }
-        var groups = new TreeMap<String, List<Candidate>>();
-        for (var node : nodes) {
-            var gpu = node.getGpu();
+        TreeMap<String, List<Candidate>> groups = new TreeMap<String, List<Candidate>>();
+        for (NodeDTO node : nodes) {
+            NodeGpuDTO gpu = node.getGpu();
             if (node.getName() == null || gpu == null || !"REPORTED".equals(gpu.getDiscovery())
                     || !"WHOLE".equals(gpu.getMode()) || gpu.getResources().isEmpty()) {
                 continue;
             }
-            for (var key : gpu.getResources().keySet()) {
+            for (String key : gpu.getResources().keySet()) {
                 if (!key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
                     continue;
                 }
-                var candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);
+                Candidate candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);
                 groups.computeIfAbsent(fingerprint(candidate.baseline()), unused -> new ArrayList<>()).add(candidate);
             }
         }
@@ -60,12 +60,12 @@ public final class GpuValidationGroups {
     }
 
     private static Candidate candidate(String cluster, NodeDTO node, NodeEvidence evidence, GpuOperatorPreflightDTO preflight, String resourceKey) {
-        var gpu = node.getGpu();
-        var labels = node.getLabels() == null ? Map.<String,String>of() : node.getLabels();
-        var values = new TreeMap<String, String>();
+        NodeGpuDTO gpu = node.getGpu();
+        Map<String, String> labels = node.getLabels() == null ? Map.<String,String>of() : node.getLabels();
+        TreeMap<String, String> values = new TreeMap<String, String>();
         values.put("clusterId", cluster);
         put(values, "pool", labels.get(ADMIN + "pool"));
-        var resource = gpu.getResources().get(resourceKey);
+        NodeGpuDTO.Resource resource = gpu.getResources().get(resourceKey);
         put(values,"resourceKey",resourceKey);
         put(values,"specId",resourceKey.substring(resourceKey.indexOf('/')+1));
         put(values,"product",resource.getProduct());
@@ -90,8 +90,8 @@ public final class GpuValidationGroups {
         if (evidence != null && !Objects.equals(gpu.getProduct(), evidence.getProduct())) {
             evidence = null;
         }
-        var observedDriver = evidence == null ? null : evidence.getDriver();
-        var observedToolkit = evidence == null ? null : evidence.getToolkit();
+        NodeGpuDTO.Owner observedDriver = evidence == null ? null : evidence.getDriver();
+        NodeGpuDTO.Owner observedToolkit = evidence == null ? null : evidence.getToolkit();
         if (!conflicting(gpu.getDriver(), observedDriver)) {
             put(values, "driverVersion", observedVersion(gpu.getDriver(), observedDriver));
         }
@@ -105,7 +105,7 @@ public final class GpuValidationGroups {
             put(values, "pluginVersion", evidence.getPluginVersion());
             put(values, "pluginImageId", evidence.getPluginImageId());
         }
-        var selector = new TreeMap<String,String>();
+        TreeMap<String, String> selector = new TreeMap<String,String>();
         for (String key : List.of(ADMIN + "pool", ADMIN + "runtime-baseline", ADMIN + "runtime-class",
                 "nvidia.com/gpu.family", "kubernetes.io/arch")) {
             if (labels.containsKey(key)) {
@@ -153,9 +153,9 @@ public final class GpuValidationGroups {
 
     private static Group finish(String key, List<Candidate> candidates) {
         candidates.sort(Comparator.comparing(c -> c.node().getName()));
-        var representative = candidates.stream().filter(Candidate::free).findFirst();
-        var sample = representative.orElse(candidates.getFirst());
-        var b = sample.baseline();
+        Optional<Candidate> representative = candidates.stream().filter(Candidate::free).findFirst();
+        Candidate sample = representative.orElse(candidates.getFirst());
+        Map<String, String> b = sample.baseline();
         String reason = candidates.stream().anyMatch(c -> c.blocked() == null) ? null : sample.blocked();
         String version = b.getOrDefault("operatorVersion", "");
         String source = null;
@@ -221,7 +221,7 @@ public final class GpuValidationGroups {
         if (preflight == null || preflight.getControllers() == null || preflight.getControllers().size() != 1) {
             return null;
         }
-        var controller = preflight.getControllers().getFirst();
+        GpuOperatorPreflightDTO.Controller controller = preflight.getControllers().getFirst();
         if (!"PLATFORM".equals(controller.getOwnership()) || controller.getImage() == null) {
             return null;
         }
@@ -241,7 +241,7 @@ public final class GpuValidationGroups {
         if (preflight == null || preflight.getControllers() == null) {
             return null;
         }
-        var controllers = preflight.getControllers();
+        List<GpuOperatorPreflightDTO.Controller> controllers = preflight.getControllers();
         if (controllers.isEmpty() && "ABSENT".equals(preflight.getOperatorOwnership())) {
             return "ABSENT";
         }
@@ -262,7 +262,7 @@ public final class GpuValidationGroups {
     /** Length-prefix ordered UTF-8 fields so embedded separators never alias another configuration. */
     private static String fingerprint(Map<String,String> sorted) {
         try {
-            var digest = MessageDigest.getInstance("SHA-256");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             sorted.forEach((key, value) -> {
                 for (String field : List.of(key, value)) {
                     byte[] bytes = field.getBytes(StandardCharsets.UTF_8);

@@ -1,10 +1,13 @@
 package com.coding.k8sserver.services;
 
 import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.LinkedHashMap;
+import java.util.List;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,10 +28,10 @@ public class NamespaceAllocationLabels {
     public void backfill() {
         Thread.startVirtualThread(() -> {
             try {
-                for (var row : allocations.listAllActive()) {
+                for (PlatformTenantNamespace row : allocations.listAllActive()) {
                     try {
                         transaction.executeWithoutResult(tx -> {
-                            var locked = allocations.lock(row.getId());
+                            PlatformTenantNamespace locked = allocations.lock(row.getId());
                             if (locked != null && "ACTIVE".equals(locked.getLifecycle())) {
                                 ensure(row.getId());
                             }
@@ -45,17 +48,18 @@ public class NamespaceAllocationLabels {
         if (id == null || id.isBlank()) {
             throw NamespaceOwnership.mismatch();
         }
-        var row = allocations.selectByPrimaryKey(id);
+        PlatformTenantNamespace row = allocations.selectByPrimaryKey(id);
         if (row == null || !id.equals(row.getId())
                 || !("ACTIVE".equals(row.getLifecycle()) || "ALLOCATING".equals(row.getLifecycle()))) {
             throw NamespaceOwnership.mismatch();
         }
-        var matches = allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
+        List<PlatformTenantNamespace> matches =
+                allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
         if (matches == null || matches.size() != 1 || !id.equals(matches.getFirst().getId())) {
             throw NamespaceOwnership.mismatch();
         }
-        var client = clients.getAdminClient(row.getClusterId());
-        var ns = client.namespaces().withName(row.getNamespace()).get();
+        KubernetesClient client = clients.getAdminClient(row.getClusterId());
+        Namespace ns = client.namespaces().withName(row.getNamespace()).get();
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null || row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()
                 || !row.getNamespaceUid().equals(ns.getMetadata().getUid())) {
             throw NamespaceOwnership.mismatch();
@@ -65,9 +69,10 @@ public class NamespaceAllocationLabels {
 
     /** 分配和恢复流程已核对空间 UID 与唯一归属。更新时再用 resourceVersion 防止并发替换。 */
     static void ensureVerified(KubernetesClient client, Namespace ns, String id) {
-        var meta = ns.getMetadata();
-        var old = meta.getLabels() == null ? null : meta.getLabels().get(NamespaceOwnership.LABEL);
-        var request = meta.getAnnotations() == null ? null : meta.getAnnotations().get("platform.coding/namespace-request");
+        ObjectMeta meta = ns.getMetadata();
+        String old = meta.getLabels() == null ? null : meta.getLabels().get(NamespaceOwnership.LABEL);
+        String request =
+                meta.getAnnotations() == null ? null : meta.getAnnotations().get("platform.coding/namespace-request");
         if (request != null && !id.equals(request)) {
             throw NamespaceOwnership.mismatch();
         }
@@ -77,7 +82,7 @@ public class NamespaceAllocationLabels {
         if (old != null || meta.getResourceVersion() == null) {
             throw NamespaceOwnership.mismatch();
         }
-        var updated = new LinkedHashMap<String, String>();
+        LinkedHashMap<String, String> updated = new LinkedHashMap<String, String>();
         if (meta.getLabels() != null) {
             updated.putAll(meta.getLabels());
         }

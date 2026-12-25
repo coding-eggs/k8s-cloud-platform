@@ -45,7 +45,7 @@ public class VolumeSnapshotClusterService {
      * 宁可不标，也不能把正常内容误标成孤儿。
      */
     public List<VolumeSnapshotContentDTO> listContents(VolumeSnapshotContentDTO query) {
-        var resources = classClient.discovery(query.getClusterId());
+        List<String> resources = classClient.discovery(query.getClusterId());
         VolumeSnapshotApi.CONTENT.require(resources);
         List<VolumeSnapshotContentDTO> contents = k8s.list(query);
         if (contents.isEmpty() || !VolumeSnapshotApi.SNAPSHOT.served(resources)) {

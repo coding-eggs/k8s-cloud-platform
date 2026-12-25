@@ -1,5 +1,6 @@
 package com.coding.platformapi.metrics;
 
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.platformapi.metrics.model.PromResult;
 import org.junit.jupiter.api.Test;
 import java.util.List;
@@ -8,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GpuMemorySamplesTest {
     private PromResult<GpuMemorySamples.Labels> metric(String uuid, String name, String time, String value, String pod) {
-        var result = new PromResult<GpuMemorySamples.Labels>();
+        PromResult<GpuMemorySamples.Labels> result = new PromResult<GpuMemorySamples.Labels>();
         result.setMetric(new GpuMemorySamples.Labels("DCGM_FI_DEV_FB_" + name, uuid, null,
                 "exporter", "exporter", "exporter", "team", pod, "app"));
         result.setValues(List.of(List.of(time, value)));
@@ -17,14 +18,14 @@ class GpuMemorySamplesTest {
 
     @Test
     void joinsOnlySameDeviceAndSampleAndCrossChecksTheContainer() {
-        var samples = GpuMemorySamples.latest(List.of(
+        List<NodeGpuDTO.DeviceMemory> samples = GpuMemorySamples.latest(List.of(
                 metric("GPU-1", "USED", "1700000001.25", "1200", "train"),
                 metric("GPU-1", "FREE", "1700000001.25", "23000", "train"),
                 metric("GPU-1", "TOTAL", "1700000000", "24564", "old"),
                 metric("GPU-2", "USED", "1700000001.25", "0", "old"),
                 metric("GPU-3", "FREE", "1700000001.25", "NaN", "train")), Set.of("team/train/app"));
         assertThat(samples).hasSize(2);
-        var device = samples.getFirst();
+        NodeGpuDTO.DeviceMemory device = samples.getFirst();
         assertThat(device.totalMiB()).isNull();
         assertThat(device.usedMiB()).isEqualTo(1200L);
         assertThat(device.freeMiB()).isEqualTo(23000L);

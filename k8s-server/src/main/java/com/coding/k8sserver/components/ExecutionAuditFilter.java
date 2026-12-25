@@ -13,8 +13,8 @@ import org.slf4j.MDC;
 public class ExecutionAuditFilter extends OncePerRequestFilter {
     @Override protected void doFilterInternal(HttpServletRequest req, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        try (var ignored = AuditTrail.open(req.getHeader(AuditHeaders.REQUEST), response::setHeader);
-             var request = MDC.putCloseable("requestId",AuditTrail.requestId())) {
+        try (AuditTrail ignored = AuditTrail.open(req.getHeader(AuditHeaders.REQUEST), response::setHeader);
+             MDC.MDCCloseable request = MDC.putCloseable("requestId",AuditTrail.requestId())) {
             String id = req.getHeader(AuditHeaders.EXECUTION);
             if (id != null && id.matches("[0-9]{1,18}")) {
                 AuditTrail.execution(Long.parseLong(id));

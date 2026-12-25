@@ -11,12 +11,15 @@ import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.VersionInfo;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -27,22 +30,22 @@ public final class GpuRuntimeInventory {
     private static final String RELEASE = "platform-gpu-operator";
 
     public static GpuOperatorPreflightDTO observe(KubernetesClient client, String clusterId, List<NodeDTO> listed) {
-        var result = new GpuOperatorPreflightDTO();
+        GpuOperatorPreflightDTO result = new GpuOperatorPreflightDTO();
         collect(result, client, clusterId, listed);
         return result;
     }
 
     static void collect(GpuOperatorPreflightDTO result, KubernetesClient client, String clusterId, List<NodeDTO> listed) {
-        var serverVersion = read(result, "get /version", client::getKubernetesVersion);
+        VersionInfo serverVersion = read(result, "get /version", client::getKubernetesVersion);
         if (serverVersion != null) {
             result.setKubernetesVersion(serverVersion.getGitVersion());
         }
-        var deployments = read(result, "list deployments.apps（所有命名空间）",
+        List<Deployment> deployments = read(result, "list deployments.apps（所有命名空间）",
                 () -> client.apps().deployments().inAnyNamespace().list().getItems());
-        var daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
+        List<DaemonSet> daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
                 () -> client.apps().daemonSets().inAnyNamespace().list().getItems());
-        var pods = read(result, "list pods（所有命名空间）", () -> client.pods().inAnyNamespace().list().getItems());
-        var revisions = read(result, "list secrets（gpu-operator，Helm release）",
+        List<Pod> pods = read(result, "list pods（所有命名空间）", () -> client.pods().inAnyNamespace().list().getItems());
+        List<Secret> revisions = read(result, "list secrets（gpu-operator，Helm release）",
                 () -> client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list().getItems());
         result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
         collectWorkloads(result, deployments, daemonSets, pods);
@@ -50,8 +53,8 @@ public final class GpuRuntimeInventory {
             GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
         }
         if (listed != null && pods != null) {
-            var allocated = GpuScheduling.allocated(pods);
-            for (var node : listed) {
+            Map<String, Map<String, Long>> allocated = GpuScheduling.allocated(pods);
+            for (NodeDTO node : listed) {
                 if (node.getGpu() != null) {
                     node.getGpu().accountRequests(allocated.getOrDefault(node.getName(), Map.of()));
                 }
@@ -77,9 +80,9 @@ public final class GpuRuntimeInventory {
         }
         int latest = 0;
         Map<String, String> latestLabels = Map.of();
-        for (var secret : revisions) {
-            var md = secret.getMetadata();
-            var labels = md.getLabels();
+        for (Secret secret : revisions) {
+            ObjectMeta md = secret.getMetadata();
+            Map<String, String> labels = md.getLabels();
             String revision = labels.get("version");
             if (!"helm.sh/release.v1".equals(secret.getType()) || revision == null
                     || !revision.matches("[1-9][0-9]{0,8}") || !NS.equals(md.getNamespace())
@@ -98,7 +101,7 @@ public final class GpuRuntimeInventory {
     }
 
     private static String workloadOwnership(ObjectMeta md, String release) {
-        var annotations = md.getAnnotations();
+        Map<String, String> annotations = md.getAnnotations();
         if (!NS.equals(md.getNamespace()) || !"Helm".equals(md.getLabels().get("app.kubernetes.io/managed-by"))
                 || !RELEASE.equals(annotations.get("meta.helm.sh/release-name"))
                 || !NS.equals(annotations.get("meta.helm.sh/release-namespace"))) {
@@ -126,11 +129,11 @@ public final class GpuRuntimeInventory {
         String release = result.getReleaseOwnership();
         String operator = deployments == null ? ownership("UNKNOWN", release) : release;
         String nfd = deployments == null || daemonSets == null ? "UNKNOWN" : "ABSENT";
-        for (var deployment : orEmpty(deployments)) {
-            var md = deployment.getMetadata();
-            var template = deployment.getSpec() == null ? null : deployment.getSpec().getTemplate();
+        for (Deployment deployment : orEmpty(deployments)) {
+            ObjectMeta md = deployment.getMetadata();
+            PodTemplateSpec template = deployment.getSpec() == null ? null : deployment.getSpec().getTemplate();
             List<Container> containers = containers(template);
-            var controller = containers.stream().filter(c -> imageIs(c, "gpu-operator")).findFirst();
+            Optional<Container> controller = containers.stream().filter(c -> imageIs(c, "gpu-operator")).findFirst();
             if (controller.isPresent() || (NS.equals(md.getNamespace()) && NS.equals(md.getName()))
                     || NS.equals(md.getLabels().get("app.kubernetes.io/name")) && NS.equals(md.getName())) {
                 String owner = workloadOwnership(md, release);
@@ -155,9 +158,9 @@ public final class GpuRuntimeInventory {
         }
         result.setOperatorOwnership(operator);
         Set<String> knownPluginControllers = new HashSet<>();
-        for (var ds : orEmpty(daemonSets)) {
-            var md = ds.getMetadata();
-            var containers = containers(ds.getSpec() == null ? null : ds.getSpec().getTemplate());
+        for (DaemonSet ds : orEmpty(daemonSets)) {
+            ObjectMeta md = ds.getMetadata();
+            List<Container> containers = containers(ds.getSpec() == null ? null : ds.getSpec().getTemplate());
             if (isNfd(containers, md)) {
                 result.getNfdWorkloads().add("DaemonSet " + key(md));
                 String owner = workloadOwnership(md, release);
@@ -178,8 +181,8 @@ public final class GpuRuntimeInventory {
                 }
             }
         }
-        for (var pod : orEmpty(pods)) {
-            var md = pod.getMetadata();
+        for (Pod pod : orEmpty(pods)) {
+            ObjectMeta md = pod.getMetadata();
             if (pod.getSpec() == null || !isDraDriver(pod.getSpec().getContainers())) {
                 continue;
             }
@@ -203,8 +206,8 @@ public final class GpuRuntimeInventory {
     }
 
     private static Controller controller(Deployment dep, String image, String owner) {
-        var md = dep.getMetadata();
-        var status = dep.getStatus();
+        ObjectMeta md = dep.getMetadata();
+        DeploymentStatus status = dep.getStatus();
         Integer desired = dep.getSpec() == null ? null : dep.getSpec().getReplicas();
         Integer ready = status == null ? null : status.getReadyReplicas();
         boolean available = desired != null && desired > 0 && ready != null && ready >= desired

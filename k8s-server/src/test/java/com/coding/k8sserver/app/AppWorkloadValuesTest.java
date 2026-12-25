@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.io.Serializable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,24 +36,24 @@ class AppWorkloadValuesTest {
 
     @Test
     void gpuIsResolvedAtRenderWithoutAddingAffinityAndRemovedCleanlyOnClear() {
-        var params = new LinkedHashMap<String,Object>();
+        LinkedHashMap<String, Object> params = new LinkedHashMap<String,Object>();
         params.put("image", "nginx");
         params.put("memoryRequest", "4Gi");
         params.put("cpuLimit", "750m");
         params.put("nodeSelector", Map.of("disk", "ssd"));
         params.put("podLabels", Map.of("otel", "active"));
-        var expr = Map.of("key", "zone", "operator", "In", "values", List.of("one"));
-        var original = Map.of("nodeAffinity", Map.of("requiredDuringSchedulingIgnoredDuringExecution",
+        Map<String, Object> expr = Map.of("key", "zone", "operator", "In", "values", List.of("one"));
+        Map<String, Map<String, Map<String, List<Map<String, List<Map<String, Object>>>>>>> original = Map.of("nodeAffinity", Map.of("requiredDuringSchedulingIgnoredDuringExecution",
                 Map.of("nodeSelectorTerms", List.of(Map.of("matchExpressions", List.of(expr))))));
         params.put("podAffinity", original);
-        var cpuOnly = AppWorkloadValues.build("a", "app", 1, node(params));
-        for (var key : List.of("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb", "deviceclass.resource.kubernetes.io/a100-80gb")) {
-            var approved = approved(key);
+        Map<String, Object> cpuOnly = AppWorkloadValues.build("a", "app", 1, node(params));
+        for (String key : List.of("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb", "deviceclass.resource.kubernetes.io/a100-80gb")) {
+            GpuNamespaceQuota.Row approved = approved(key);
             params.put("gpuSpecId", approved.specId());
             params.put("gpuCards", 2);
-            var w = workload(AppWorkloadValues.build("a", "app", 1, node(params), List.of(), approved));
+            Map<String, Object> w = workload(AppWorkloadValues.build("a", "app", 1, node(params), List.of(), approved));
             assertThat(w.get("podLabels")).isEqualTo(Map.of("otel", "active", "platform.io/gpu-spec", approved.specId()));
-            var resources = AppGpuPlacement.map(w.get("resources"));
+            Map<String, Object> resources = AppGpuPlacement.map(w.get("resources"));
             assertThat(resources.get("limits")).isEqualTo(Map.of("cpu", "750m", "memory", "1Gi", key, "2"));
             assertThat(resources.get("requests")).isEqualTo(Map.of("cpu", "100m", "memory", "4Gi"));
             assertThat(w.get("nodeSelector")).isEqualTo(Map.of("disk", "ssd"));
@@ -297,8 +298,8 @@ class AppWorkloadValuesTest {
 
     @Test
     void invalidPrefixMustNotSilentlyRenderACatchAllRoute() {
-        for (var bad : List.of("/private/../public", "/api?x=1", "relative", 123)) {
-            var route = Map.of("kind", "http", "parentName", "platform-ingress", "sectionName", "p20003-https",
+        for (Serializable bad : List.of("/private/../public", "/api?x=1", "relative", 123)) {
+            Map<String, ?> route = Map.of("kind", "http", "parentName", "platform-ingress", "sectionName", "p20003-https",
                     "pathPrefix", bad);
             Assertions.assertThatThrownBy(() ->
                     values(Map.of("image", "nginx", "port", 8080, "route", route)))

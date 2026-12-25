@@ -2,7 +2,9 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -24,7 +26,7 @@ final class NfdGpuDiscovery {
 
     static void complete(KubernetesClient client, List<NodeDTO> nodes) {
         Map<String, NodeDTO> pending = new HashMap<>();
-        for (var node : nodes) {
+        for (NodeDTO node : nodes) {
             if (node.getGpu() != null && "PENDING".equals(node.getGpu().getDiscovery()) && node.getLabels() != null
                     && node.getLabels().keySet().stream().anyMatch(k -> k.startsWith("feature.node.kubernetes.io/")
                     || k.equals(NAMESPACE))) {
@@ -37,13 +39,13 @@ final class NfdGpuDiscovery {
         try {
             // Multiple NFD deployments can coexist. A conflicting or partial inventory is inconclusive.
             Map<String, Boolean> evidence = new HashMap<>();
-            for (var report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
-                var md = report.getMetadata();
+            for (GenericKubernetesResource report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
+                ObjectMeta md = report.getMetadata();
                 if (md == null || md.getName() == null) {
                     continue;
                 }
                 String name = md.getName();
-                var node = pending.get(name);
+                NodeDTO node = pending.get(name);
                 if (node == null || !trustedNamespace(node, md.getNamespace())
                         || md.getLabels() == null || !name.equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
                         || md.getAnnotations() == null) {
@@ -60,9 +62,9 @@ final class NfdGpuDiscovery {
                 evidence.put(name, present);
             }
             evidence.forEach((name, present) -> {
-                var node = pending.get(name);
+                NodeDTO node = pending.get(name);
                 if (Boolean.TRUE.equals(present)) {
-                    var gpu = node.getGpu();
+                    NodeGpuDTO gpu = node.getGpu();
                     gpu.setDiscovery("DISCOVERED");
                     gpu.getReasons().clear();
                     gpu.getReasons().add("NFD PCI 盘点发现 NVIDIA GPU，等待 DRA 驱动发布 ResourceSlice");
@@ -78,7 +80,7 @@ final class NfdGpuDiscovery {
     }
 
     static boolean wslGpuHint(NodeDTO node) {
-        var labels = node.getLabels();
+        Map<String, String> labels = node.getLabels();
         return labels != null && ("wsl-dxg-manual".equals(labels.get("platform.coding.com/gpu-discovery"))
                 || (GpuOperatorPolicy.isWslKernel(node.getKernelVersion())
                 && ("wsl-dxg".equals(labels.get("platform.coding.com/gpu-discovery"))
@@ -105,7 +107,7 @@ final class NfdGpuDiscovery {
             return null;
         }
         boolean complete = true;
-        for (var device : devices) {
+        for (Object device : devices) {
             if (!(device instanceof Map<?, ?> entry) || !(entry.get("attributes") instanceof Map<?, ?> attrs)
                     || !(attrs.get("vendor") instanceof String vendor) || !(attrs.get("class") instanceof String pciClass)
                     || !vendor.matches("(?i)[0-9a-f]{4}") || !pciClass.matches("(?i)(?:[0-9a-f]{2}){1,3}")) {

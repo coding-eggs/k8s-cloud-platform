@@ -48,9 +48,9 @@ class KafkaUserAdapterTest {
 
     @Test
     void hasScramListenerReadsTheKafkaCr() {
-        var withScram = cr(Map.of("name", "scram", "port", 9093,
+        GenericKubernetesResource withScram = cr(Map.of("name", "scram", "port", 9093,
                 "authentication", Map.of("type", "scram-sha-512")));
-        var plainOnly = cr(Map.of("name", "plain", "port", 9092, "tls", false));
+        GenericKubernetesResource plainOnly = cr(Map.of("name", "plain", "port", 9092, "tls", false));
 
         assertThat(KafkaUserAdapter.hasScramListener(withScram)).isTrue();
         assertThat(KafkaUserAdapter.hasScramListener(plainOnly)).isFalse();
@@ -59,7 +59,7 @@ class KafkaUserAdapterTest {
     }
 
     private static GenericKubernetesResource cr(Map<String, Object> listener) {
-        var cr = new GenericKubernetesResource();
+        GenericKubernetesResource cr = new GenericKubernetesResource();
         cr.setAdditionalProperties(Map.of("spec",
                 Map.of("kafka", Map.of("listeners", List.of(listener)))));
         return cr;

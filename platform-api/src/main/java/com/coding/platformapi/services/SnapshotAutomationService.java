@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.SnapshotSchedule;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
+import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -53,13 +54,13 @@ public class SnapshotAutomationService {
     public record Overview(List<PlanView> plans, List<RunView> runs, List<NotificationChannelOption> channels) {}
 
     public Overview overview(Request q) {
-        var scope = scope(q,"tenant:volumesnapshot:read");
+        PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:read");
         return new Overview(records.plans(scope.getId()).stream().map(PlanView::from).toList(),
                 records.history(scope.getId()).stream().map(RunView::from).toList(),notifications.options(scope.getTenantId()));
     }
 
     public void create(Request q) {
-        var scope = scope(q,"tenant:volumesnapshot:plan");
+        PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:plan");
         if (q.retainCount()==null || q.retainCount()<1 || q.retainCount()>100) {
             throw invalid("成功份数必须在 1 到 100 之间");
         }
@@ -76,16 +77,16 @@ public class SnapshotAutomationService {
         if (!has(q.pvcName())) {
             throw invalid("请选择源 PVC");
         }
-        var query = new PersistentVolumeClaimDTO();
+        PersistentVolumeClaimDTO query = new PersistentVolumeClaimDTO();
         query.setName(q.pvcName());
         query.setTenantId(scope.getTenantId());
         query.setClusterId(q.clusterId());
         query.setNamespace(q.namespace());
-        var pvc = k8s.get(query);
+        PersistentVolumeClaimDTO pvc = k8s.get(query);
         if (pvc==null || !has(pvc.getUid()) || !"Bound".equals(pvc.getPhase())) {
             throw invalid("需要一个已绑定的源 PVC");
         }
-        var plan = new SnapshotPlan();
+        SnapshotPlan plan = new SnapshotPlan();
         plan.setId(id());
         plan.setAllocationId(scope.getId());
         plan.setTenantId(scope.getTenantId());
@@ -106,8 +107,8 @@ public class SnapshotAutomationService {
 
     @Transactional
     public void pause(Request q) {
-        var scope = scope(q,"tenant:volumesnapshot:plan");
-        var plan = records.lockPlan(q.id());
+        PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:plan");
+        SnapshotPlan plan = records.lockPlan(q.id());
         if (plan==null || !scope.getId().equals(plan.getAllocationId())) {
             throw invalid("快照计划不存在");
         }
@@ -119,12 +120,12 @@ public class SnapshotAutomationService {
         }
         // 恢复前同时核对 PVC 名称和 UID，同名重建的 PVC 不能沿用旧计划。
         if (!q.paused()) {
-            var query = new PersistentVolumeClaimDTO();
+            PersistentVolumeClaimDTO query = new PersistentVolumeClaimDTO();
             query.setName(plan.getPvcName());
             query.setTenantId(scope.getTenantId());
             query.setClusterId(scope.getClusterId());
             query.setNamespace(scope.getNamespace());
-            var pvc = k8s.get(query);
+            PersistentVolumeClaimDTO pvc = k8s.get(query);
             if (pvc == null || !Objects.equals(plan.getPvcUid(), pvc.getUid()) || !"Bound".equals(pvc.getPhase())) {
                 throw invalid("源 PVC 已更换、删除或未绑定");
             }
@@ -142,7 +143,7 @@ public class SnapshotAutomationService {
 
     @Transactional
     public void verify(Request q) {
-        var scope = scope(q,"tenant:volumesnapshot:verify");
+        PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:verify");
         // 按空间分配记录加锁，串行处理该空间的恢复验证申请和快照保留清理。
         if (allocations.lock(scope.getId())==null) {
             throw invalid("空间分配已变更");
@@ -152,12 +153,12 @@ public class SnapshotAutomationService {
                 || !has(q.size()) || q.size().length()>64 || !q.size().matches("[0-9]+(\\.[0-9]+)?([KMGTPE]i?|k|m|[eE][+-]?[0-9]+)?")) {
             throw invalid("请选择快照、存储类、访问模式和有效容量");
         }
-        var snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
+        VolumeSnapshotDTO snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
         if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp())) {
             throw invalid("只有就绪且未删除的快照可以验证");
         }
         snapshots.requireVerification(q.clusterId(), q.storageClassName(), snapshot);
-        var run = new SnapshotRun();
+        SnapshotRun run = new SnapshotRun();
         run.setId(id());
         run.setKind("VERIFY");
         run.setState("PENDING");
@@ -185,7 +186,7 @@ public class SnapshotAutomationService {
         if (!rights.permissions(auth.current().getUsername(),hat).contains(permission)) {
             throw invalid("无当前身份所需的快照权限");
         }
-        var row = allocations.selectByTenantClusterNs(q.tenantId(),q.clusterId(),q.namespace());
+        PlatformTenantNamespace row = allocations.selectByTenantClusterNs(q.tenantId(),q.clusterId(),q.namespace());
         if (row==null) {
             throw invalid("命名空间未分配、已过期或已停止");
         }

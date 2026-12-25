@@ -15,6 +15,7 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 
 import java.util.List;
 import java.math.BigDecimal;
@@ -32,26 +33,28 @@ class NamespaceRequestServiceTest {
             null, namespaces, k8s, null, null);
 
     @Test void gpuRequestRetainsServerSnapshotAndUsesAbsoluteTargets() {
-        var view = new GpuRequestOptions("uid", 2, "EFFECTIVE", List.of(
+        GpuRequestOptions view = new GpuRequestOptions("uid", 2, "EFFECTIVE", List.of(
                 new GpuRequestOptions.Option("4090-24","RTX 4090",24L,"deviceclass.resource.kubernetes.io/4090-24","DRA",2L,1L,1L,4L),
                 new GpuRequestOptions.Option("a100-80","A100",80L,"deviceclass.resource.kubernetes.io/a100-80","DRA",null,null,null,2L)));
-        var input = List.of(new NamespaceRequest.GpuItem("4090-24",BigDecimal.valueOf(4),2L,null,null,null,null,null,null,0L),
+        List<NamespaceRequest.GpuItem> input = List.of(new NamespaceRequest.GpuItem("4090-24",BigDecimal.valueOf(4),2L,null,null,null,null,null,null,0L),
                 new NamespaceRequest.GpuItem("a100-80",BigDecimal.valueOf(2),null,null,null,null,null,null,null,0L));
-        var rows = NamespaceGpuRequests.snapshot(input,view);
+        List<NamespaceRequest.GpuItem> rows = NamespaceGpuRequests.snapshot(input,view);
         assertThat(rows).extracting(NamespaceRequest.GpuItem::nominalGb).containsExactly(24L,80L);
         assertThat(rows.getFirst().used()).isEqualTo(1L);
         assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(List.of(input.getFirst(),input.getFirst()),view)).hasMessageContaining("重复");
-        var fractional = new NamespaceRequest.GpuItem("4090-24",new BigDecimal("2.5"),2L,null,null,null,null,null,null,0L);
+        NamespaceRequest.GpuItem fractional =
+                new NamespaceRequest.GpuItem("4090-24",new BigDecimal("2.5"),2L,null,null,null,null,null,null,0L);
         assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(List.of(fractional),view)).hasMessageContaining("整数");
     }
 
     @Test void approvedFirstGpuRequestWritesNativeLimits() {
-        var client = mock(K8sComponentClient.class);
-        var gpu = new NamespaceGpuRequests(client);
-        var request = new NamespaceRequest(); request.setClusterId("c"); request.setNamespace("ns"); request.setKind("OPEN");
-        var spec = new GpuRequestOptions.Option("rtx","RTX 4090",24L,
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        NamespaceGpuRequests gpu = new NamespaceGpuRequests(client);
+        NamespaceRequest request =
+                new NamespaceRequest(); request.setClusterId("c"); request.setNamespace("ns"); request.setKind("OPEN");
+        GpuRequestOptions.Option spec = new GpuRequestOptions.Option("rtx","RTX 4090",24L,
                 "deviceclass.resource.kubernetes.io/rtx","DRA",null,null,null,2L);
-        var initial = new GpuRequestOptions(null,0,"NEW",List.of(spec));
+        GpuRequestOptions initial = new GpuRequestOptions(null,0,"NEW",List.of(spec));
         request.setGpuItems(NamespaceGpuRequests.snapshot(List.of(new NamespaceRequest.GpuItem("rtx",
                 BigDecimal.TWO,null,null,null,null,null,null,null,null)), initial));
         when(client.gpuOptions(any())).thenReturn(new GpuRequestOptions(
@@ -60,16 +63,16 @@ class NamespaceRequestServiceTest {
                 "new-uid",1,"EFFECTIVE",null,List.of(new GpuNamespaceQuota.Row(
                         "rtx","deviceclass.resource.kubernetes.io/rtx","DRA",2L,0L,2L))));
         gpu.apply(request,"new-uid");
-        var calls = inOrder(client);
+        InOrder calls = inOrder(client);
         calls.verify(client).applyGpuQuotas(argThat(change -> change.limits().get("rtx").equals(BigDecimal.TWO)));
     }
 
     @Test void newApprovalCopiesOnlyRequestedValuesForBothQuotaFormats() {
-        var multi = new NamespaceRequest();
+        NamespaceRequest multi = new NamespaceRequest();
         multi.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods", null, BigDecimal.TEN, BigDecimal.ONE)));
         NamespaceRequestService.approveQuotaItems(multi);
         assertThat(multi.getQuotaItems().getFirst().approvedValue()).isEqualTo(BigDecimal.TEN);
-        var legacy = new NamespaceRequest();
+        NamespaceRequest legacy = new NamespaceRequest();
         legacy.setQuotaKey("pods");
         legacy.setTargetValue(BigDecimal.TEN);
         legacy.setApprovedValue(BigDecimal.ONE);
@@ -78,13 +81,13 @@ class NamespaceRequestServiceTest {
     }
 
     @Test void appliesMultipleApprovedLimitsInOneQuotaUpdate() {
-        var request = new NamespaceRequest();
+        NamespaceRequest request = new NamespaceRequest();
         request.setClusterId("cluster");
         request.setNamespace("demo");
         request.setQuotaItems(List.of(
                 new NamespaceRequest.QuotaItem("pods", BigDecimal.TEN, BigDecimal.valueOf(30), BigDecimal.valueOf(20)),
                 new NamespaceRequest.QuotaItem("requestsCpu", BigDecimal.ONE, BigDecimal.valueOf(3), BigDecimal.valueOf(2))));
-        var live = new ResourceQuotaDTO();
+        ResourceQuotaDTO live = new ResourceQuotaDTO();
         live.setPods(10);
         live.setRequestsCpu(BigDecimal.ONE);
         live.setPersistentVolumeClaims(4);
@@ -98,27 +101,27 @@ class NamespaceRequestServiceTest {
     }
 
     @Test void mixedRequestWaitsForObservedCpuQuotaEvenIfDesiredObjectAlreadyMatches() {
-        var r = new NamespaceRequest();
+        NamespaceRequest r = new NamespaceRequest();
         r.setGpuItems(List.of(new NamespaceRequest.GpuItem("4090",BigDecimal.ONE,null,null,null,null,null,null,null,null)));
         r.setClusterId("cluster"); r.setNamespace("demo");
         r.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods",null,BigDecimal.TEN,BigDecimal.TEN)));
-        var q = new ResourceQuotaDTO(); q.setPods(10);
+        ResourceQuotaDTO q = new ResourceQuotaDTO(); q.setPods(10);
         when(namespaces.quotaGet("cluster","demo")).thenReturn(q);
         assertThatThrownBy(() -> service.applyQuota(r)).isInstanceOf(NamespaceGpuRequests.AwaitingConfirmation.class);
-        var observed = new ResourceQuotaUsedDTO();
+        ResourceQuotaUsedDTO observed = new ResourceQuotaUsedDTO();
         observed.setPods(10); q.setObservedHard(observed);
         service.applyQuota(r);
         verify(namespaces,never()).quotaUpsert(any());
     }
 
     @Test void staleLimitPreventsWritingAnyOfTheRequestedItems() {
-        var request = new NamespaceRequest();
+        NamespaceRequest request = new NamespaceRequest();
         request.setClusterId("cluster");
         request.setNamespace("demo");
         request.setQuotaItems(List.of(
                 new NamespaceRequest.QuotaItem("pods", BigDecimal.TEN, BigDecimal.valueOf(30), BigDecimal.valueOf(20)),
                 new NamespaceRequest.QuotaItem("requestsCpu", BigDecimal.ONE, BigDecimal.valueOf(4), BigDecimal.valueOf(3))));
-        var live = new ResourceQuotaDTO();
+        ResourceQuotaDTO live = new ResourceQuotaDTO();
         live.setPods(10);
         live.setRequestsCpu(BigDecimal.TWO);
         when(namespaces.quotaGet("cluster", "demo")).thenReturn(live);
@@ -128,14 +131,14 @@ class NamespaceRequestServiceTest {
     }
 
     @Test void legacySingleItemUsesTheSameQuotaUpdate() {
-        var request = new NamespaceRequest();
+        NamespaceRequest request = new NamespaceRequest();
         request.setClusterId("cluster");
         request.setNamespace("demo");
         request.setQuotaKey("persistentVolumeClaims");
         request.setBaseline(BigDecimal.valueOf(4));
         request.setTargetValue(BigDecimal.TEN);
         request.setApprovedValue(BigDecimal.valueOf(6));
-        var live = new ResourceQuotaDTO();
+        ResourceQuotaDTO live = new ResourceQuotaDTO();
         live.setPersistentVolumeClaims(4);
         when(namespaces.quotaGet("cluster", "demo")).thenReturn(live);
         service.applyQuota(request);
@@ -143,7 +146,7 @@ class NamespaceRequestServiceTest {
     }
 
     private void expiredSpace() {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setId("allocation");
         row.setClusterId("cluster");
         row.setNamespace("demo");
@@ -169,7 +172,8 @@ class NamespaceRequestServiceTest {
     @Test void missingUidCannotBeClaimedByStoppingOrDeleting() {
         expiredSpace();
         allocations.lock("allocation").setNamespaceUid(null);
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
         for (boolean delete : List.of(true,false)) {
             assertThatThrownBy(() -> service.reclaim(request,delete)).hasMessageContaining("缺少空间 UID");
         }
@@ -179,7 +183,8 @@ class NamespaceRequestServiceTest {
 
     @Test void crossNamespaceDependenciesBlockDeletionEvenAfterPreview() {
         expiredSpace();
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
         service.preview(request);
         when(allocations.impact(any())).thenReturn(List.of(new PlatformTenantNamespaceMapper.Impact("BLOCK","other/api")));
         assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("other/api");
@@ -188,9 +193,10 @@ class NamespaceRequestServiceTest {
 
     @Test void onlyStoppedUnexpiredAllocationsCanBeRestored() {
         expiredSpace();
-        var row = allocations.lock("allocation");
+        PlatformTenantNamespace row = allocations.lock("allocation");
         row.setLifecycle("STOPPED");
-        var request = new NamespaceRequestService.Recovery("allocation","original","","STOPPED",null);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","","STOPPED",null);
         assertThatThrownBy(() -> service.restore(request)).hasMessageContaining("有效期");
         row.setExpiresAt(null);
         assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("确认");
@@ -200,19 +206,21 @@ class NamespaceRequestServiceTest {
 
     @Test void protectedAndSharedNamespacesCannotEnterDeletionEvenWithCorrectName() {
         expiredSpace();
-        var row = allocations.lock("allocation");
+        PlatformTenantNamespace row = allocations.lock("allocation");
         row.setLifecycle("ACTIVE");
         row.setExpiresAt(null);
         for (String name : List.of("default", "platform-system")) {
             row.setNamespace(name);
-            var request = new NamespaceRequestService.Recovery("allocation", "original", name, "ACTIVE", null);
+            NamespaceRequestService.Recovery request =
+                    new NamespaceRequestService.Recovery("allocation", "original", name, "ACTIVE", null);
             assertThatThrownBy(() -> service.reclaim(request, true)).hasMessageContaining("受保护");
         }
         row.setNamespace("demo");
-        var other = new PlatformTenantNamespace();
+        PlatformTenantNamespace other = new PlatformTenantNamespace();
         other.setId("another-allocation");
         when(allocations.selectByClusterAndNs("cluster", "demo")).thenReturn(List.of(row, other));
-        var request = new NamespaceRequestService.Recovery("allocation", "original", "demo", "ACTIVE", null);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation", "original", "demo", "ACTIVE", null);
         assertThatThrownBy(() -> service.reclaim(request, true)).hasMessageContaining("其他分配");
         verify(k8s, never()).recoveryPreview(anyString(), anyString());
         verify(allocations, never()).transition(anyString(), anyString(), any());
@@ -220,7 +228,7 @@ class NamespaceRequestServiceTest {
 
     @Test void confirmedDeletionWorksWithoutExpiryOrPriorStop() {
         expiredSpace();
-        var row = allocations.lock("allocation");
+        PlatformTenantNamespace row = allocations.lock("allocation");
         row.setLifecycle("ACTIVE");
         row.setExpiresAt(null);
         service.reclaim(new NamespaceRequestService.Recovery("allocation","original","demo","ACTIVE",null), true);
@@ -230,11 +238,12 @@ class NamespaceRequestServiceTest {
 
     @Test void unexpiredSpaceRequiresFreshConfirmationFromPlatformView() {
         expiredSpace();
-        var row = allocations.lock("allocation");
+        PlatformTenantNamespace row = allocations.lock("allocation");
         long until = System.currentTimeMillis() + 86_400_000;
         row.setLifecycle("ACTIVE");
         row.setExpiresAt(until);
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo","ACTIVE",until);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","demo","ACTIVE",until);
         assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
                 "allocation","original","demo","EXPIRED",1L), true)).hasMessageContaining("有效期");
         assertThatThrownBy(() -> service.reclaim(new NamespaceRequestService.Recovery(
@@ -253,9 +262,10 @@ class NamespaceRequestServiceTest {
 
     @Test void stoppedUnexpiredSpaceCanBeDeletedButRecoveryInProgressCannot() {
         expiredSpace();
-        var row = allocations.lock("allocation");
+        PlatformTenantNamespace row = allocations.lock("allocation");
         row.setExpiresAt(null);
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo","STOPPED",null);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","demo","STOPPED",null);
         for (String state : List.of("RESTORING", "STOPPING", "DELETING")) {
             row.setLifecycle(state);
             assertThatThrownBy(() -> service.reclaim(request,true)).hasMessageContaining("正在处理");
@@ -267,7 +277,8 @@ class NamespaceRequestServiceTest {
 
     @Test void deletionRequiresBothThePlatformIdentityAndTheExactSpaceName() {
         expiredSpace();
-        var request = new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
+        NamespaceRequestService.Recovery request =
+                new NamespaceRequestService.Recovery("allocation","original","demo","EXPIRED",1L);
         when(auth.isPlatformSide()).thenReturn(false);
         assertThatThrownBy(() -> service.reclaim(request,true)).isInstanceOf(IllegalArgumentException.class);
         when(auth.isPlatformSide()).thenReturn(true);
@@ -279,18 +290,19 @@ class NamespaceRequestServiceTest {
     }
 
     @Test void validatesAbsoluteGpuTargetAtSubmissionApprovalAndExecution() {
-        var client = mock(K8sComponentClient.class);
-        var gpu = new NamespaceGpuRequests(client);
-        var item = new NamespaceRequest.GpuItem("rtx", BigDecimal.valueOf(3), 2L, null,null,null,null,null,null,0L);
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        NamespaceGpuRequests gpu = new NamespaceGpuRequests(client);
+        NamespaceRequest.GpuItem item =
+                new NamespaceRequest.GpuItem("rtx", BigDecimal.valueOf(3), 2L, null,null,null,null,null,null,0L);
         Function<Long,GpuRequestOptions> supply = total -> new GpuRequestOptions("uid",1,"EFFECTIVE",
                 List.of(new GpuRequestOptions.Option("rtx","RTX",24L,"deviceclass.resource.kubernetes.io/rtx",
                         "DRA",2L,2L,0L,total)));
-        var input = List.of(item);
+        List<NamespaceRequest.GpuItem> input = List.of(item);
         assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(input,supply.apply(2L))).hasMessageContaining("总量 2 张");
         assertThatThrownBy(() -> NamespaceGpuRequests.snapshot(input,supply.apply(null))).hasMessageContaining("无法确认");
-        var submitted = NamespaceGpuRequests.snapshot(input,supply.apply(3L));
+        List<NamespaceRequest.GpuItem> submitted = NamespaceGpuRequests.snapshot(input,supply.apply(3L));
         assertThatThrownBy(() -> NamespaceGpuRequests.confirm(submitted,supply.apply(1L))).hasMessageContaining("总量 1 张");
-        var request = new NamespaceRequest();
+        NamespaceRequest request = new NamespaceRequest();
         request.setClusterId("c");
         request.setNamespace("demo");
         request.setGpuItems(submitted);

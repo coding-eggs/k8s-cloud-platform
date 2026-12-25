@@ -22,7 +22,7 @@ public class PermissionClosureService implements JwtPermissionResolver {
 
     @Override
     public AuthorizationView view(String username, @Nullable String tenantId) {
-        var direct = directView(username, tenantId);
+        AuthorizationView direct = directView(username, tenantId);
         if (direct == null || !direct.requiresDelegation()) {
             return direct;
         }
@@ -52,7 +52,7 @@ public class PermissionClosureService implements JwtPermissionResolver {
             return new AuthorizationView(List.of(), AuthorizationView.tenantCodes(
                     codesOf(userTenantRoleMapper.selectRoleIdsByUserAndTenant(id, tenantId))));
         }
-        var roles = userRoleMapper.selectRoleCodesByUser(id);
+        List<String> roles = userRoleMapper.selectRoleCodesByUser(id);
         return new AuthorizationView(roles, roles.isEmpty() ? List.of() : codesOf(userRoleMapper.selectRoleIdsByUser(id)));
     }
 
@@ -62,7 +62,7 @@ public class PermissionClosureService implements JwtPermissionResolver {
     }
 
     public List<String> permissions(String username, @Nullable String tenantId) {
-        var current = view(username, tenantId);
+        AuthorizationView current = view(username, tenantId);
         return current == null ? List.of() : current.permissions();
     }
 

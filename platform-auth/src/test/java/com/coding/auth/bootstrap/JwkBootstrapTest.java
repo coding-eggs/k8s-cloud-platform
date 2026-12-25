@@ -10,6 +10,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -21,7 +22,8 @@ class JwkBootstrapTest {
 
     @BeforeEach
     void emptyKeyStore() {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
                 CREATE TABLE oauth2_jwk (
@@ -33,7 +35,7 @@ class JwkBootstrapTest {
     }
 
     private void startAuth() {
-        try (var context = new AnnotationConfigApplicationContext()) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.registerBean(JdbcTemplate.class, () -> db);
             context.scan("com.coding.auth.bootstrap");
             context.refresh();
@@ -42,18 +44,18 @@ class JwkBootstrapTest {
 
     @Test
     void concurrentStartsPublishOnePairAndRestartKeepsItsKeyMaterial() throws Exception {
-        var start = new CyclicBarrier(2);
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-JwkBootstrapTest-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var first = pool.submit(() -> { start.await(); startAuth(); return null; });
-            var second = pool.submit(() -> { start.await(); startAuth(); return null; });
+            Future<Object> first = pool.submit(() -> { start.await(); startAuth(); return null; });
+            Future<Object> second = pool.submit(() -> { start.await(); startAuth(); return null; });
             first.get(30, TimeUnit.SECONDS);
             second.get(30, TimeUnit.SECONDS);
         }
         assertThat(db.queryForObject("SELECT COUNT(*) FROM oauth2_jwk", Integer.class)).isEqualTo(2);
-        var signing = key("sig");
-        var encryption = key("enc");
+        RSAKey signing = key("sig");
+        RSAKey encryption = key("enc");
         assertThat(signing.getAlgorithm().getName()).isEqualTo("RS256");
         assertThat(encryption.getAlgorithm().getName()).isEqualTo("RSA-OAEP-256");
         assertThat(signing.isPrivate() && encryption.isPrivate()).isTrue();

@@ -5,6 +5,7 @@ import com.coding.common.models.k8s.dto.ClusterRoleDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.models.RbacTemplateVO;
 import com.coding.platformapi.models.TemplateCreateRequest;
 import com.coding.common.models.k8s.dto.PolicyRuleDTO;
 import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
@@ -69,41 +70,41 @@ class RbacTemplateServiceSyncAllTest {
 
     @Test
     void savedTemplateReportsOnlyClustersThatNeedAnotherSync() {
-        var req = new TemplateCreateRequest();
+        TemplateCreateRequest req = new TemplateCreateRequest();
         req.setName("reader");
-        var rule = new PolicyRuleDTO();
+        PolicyRuleDTO rule = new PolicyRuleDTO();
         rule.setApiGroups(List.of(""));
         rule.setResources(List.of("pods"));
         rule.setVerbs(List.of("get"));
         req.setRules(List.of(rule));
         when(provisioning.syncTemplateToAllEnabledClusters(any())).thenReturn(List.of("offline"));
 
-        var result = svc.create(req);
+        RbacTemplateVO result = svc.create(req);
         verify(templateMapper).insert(any());
         assertThat(result.getSyncFailedClusters()).containsExactly("offline");
     }
 
     @Test
     void failedClusterIsReportedAndDoesNotBlockOtherClustersOrTemplates() {
-        var offline = cluster("offline", 1);
-        var healthy = cluster("healthy", 1);
-        var disabled = cluster("disabled", 0);
-        var clusters = mock(K8sClusterMapper.class);
+        K8sCluster offline = cluster("offline", 1);
+        K8sCluster healthy = cluster("healthy", 1);
+        K8sCluster disabled = cluster("disabled", 0);
+        K8sClusterMapper clusters = mock(K8sClusterMapper.class);
         when(clusters.listAll()).thenReturn(List.of(offline, healthy, disabled));
-        var client = mock(K8sClient.class);
+        K8sClient client = mock(K8sClient.class);
         when(client.get(any(ClusterRoleDTO.class))).thenAnswer(call -> {
-            var dto = call.getArgument(0, ClusterRoleDTO.class);
+            ClusterRoleDTO dto = call.getArgument(0, ClusterRoleDTO.class);
             if ("offline".equals(dto.getClusterId())) {
                 throw new IllegalStateException("internal error details");
             }
             return null;
         });
-        var json = JsonMapper.builder().build();
-        var service = new RbacTemplateService(templateMapper, allocationMapper,
+        JsonMapper json = JsonMapper.builder().build();
+        RbacTemplateService service = new RbacTemplateService(templateMapper, allocationMapper,
                 new K8sProvisioningService(client, clusters, json), json);
-        var a = template("t-a", "tenant-namespace-admin");
-        var b = template("t-b", "only-read");
-        for (var t : List.of(a, b)) {
+        PlatformRbacTemplate a = template("t-a", "tenant-namespace-admin");
+        PlatformRbacTemplate b = template("t-b", "only-read");
+        for (PlatformRbacTemplate t : List.of(a, b)) {
             t.setRules("""
                     {"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get"]}]}
                     """);
@@ -118,7 +119,7 @@ class RbacTemplateServiceSyncAllTest {
     }
 
     private K8sCluster cluster(String id, int enabled) {
-        var c = new K8sCluster();
+        K8sCluster c = new K8sCluster();
         c.setClusterId(id);
         c.setClusterName(id);
         c.setEnabled(enabled);

@@ -50,7 +50,7 @@ final class CertificateRules {
         if (entries.size() > 100) {
             throw invalid("DNS 和 IP 地址各最多 100 个");
         }
-        var result = new LinkedHashSet<String>();
+        LinkedHashSet<String> result = new LinkedHashSet<String>();
         for (String entry : entries) {
             if (entry == null || entry.isBlank()) {
                 throw invalid("DNS 或 IP 地址不能为空");
@@ -75,8 +75,8 @@ final class CertificateRules {
 
     static Policy validate(Policy p) {
         issuer(p.issuerKind(), p.issuerName());
-        var dns = names(p.dnsPatterns(), false);
-        var ips = names(p.ipAddresses(), true);
+        List<String> dns = names(p.dnsPatterns(), false);
+        List<String> ips = names(p.ipAddresses(), true);
         if (dns.isEmpty() && ips.isEmpty()) {
             throw invalid("请至少授权一个 DNS 名称或 IP 地址");
         }
@@ -91,8 +91,8 @@ final class CertificateRules {
         name(in.name());
         name(in.secretName());
         issuer(in.issuerKind(), in.issuerName());
-        var dns = names(in.dnsNames(), false);
-        var ips = names(in.ipAddresses(), true);
+        List<String> dns = names(in.dnsNames(), false);
+        List<String> ips = names(in.ipAddresses(), true);
         if (dns.isEmpty() && ips.isEmpty()) {
             throw invalid("至少填写一个 DNS 名称或 IP 地址");
         }

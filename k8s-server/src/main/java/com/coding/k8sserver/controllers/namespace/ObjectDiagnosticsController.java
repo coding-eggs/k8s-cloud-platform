@@ -7,6 +7,7 @@ import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.services.ObjectDiagnosticsService;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -28,8 +29,10 @@ public class ObjectDiagnosticsController implements AccessBoundaryAware {
         if (query.namespace() == null || query.namespace().isBlank()) {
             throw new IllegalArgumentException("请选择命名空间");
         }
-        var ctx = access.resolveNamespacedAccess(query.tenantId(),query.clusterId(),query.namespace());
-        var client = ctx.adminMode() ? clients.getAdminClient(query.clusterId()) : clients.getTenantClient(query.clusterId(),ctx.tenantId());
+        ResourceAccessResolver.AccessContext ctx =
+                access.resolveNamespacedAccess(query.tenantId(),query.clusterId(),query.namespace());
+        KubernetesClient client =
+                ctx.adminMode() ? clients.getAdminClient(query.clusterId()) : clients.getTenantClient(query.clusterId(),ctx.tenantId());
         return new ResponseData<>(diagnostics.read(client,query));
     }
 }

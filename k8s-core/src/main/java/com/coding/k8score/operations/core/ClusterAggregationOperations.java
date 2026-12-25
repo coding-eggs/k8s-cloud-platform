@@ -12,19 +12,27 @@ import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.common.models.k8s.dto.UnhealthyWorkloadDTO;
 import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
+import io.fabric8.kubernetes.api.model.ContainerStateWaiting;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeCondition;
+import io.fabric8.kubernetes.api.model.NodeSystemInfo;
 import io.fabric8.kubernetes.api.model.PersistentVolume;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodStatus;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
+import io.fabric8.kubernetes.api.model.ResourceQuotaStatus;
+import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.VersionInfo;
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
@@ -130,7 +138,7 @@ public class ClusterAggregationOperations {
 
     private String serverVersion() {
         try {
-            var version = client.getKubernetesVersion();
+            VersionInfo version = client.getKubernetesVersion();
             return version == null ? null : version.getGitVersion();
         } catch (RuntimeException unavailable) {
             log.debug("未能读取 API Server 版本", unavailable);
@@ -139,9 +147,9 @@ public class ClusterAggregationOperations {
     }
 
     static String runtimeTypes(List<Node> nodes) {
-        var types = new TreeSet<String>();
+        TreeSet<String> types = new TreeSet<String>();
         for (Node node : orEmpty(nodes)) {
-            var info = node.getStatus() == null ? null : node.getStatus().getNodeInfo();
+            NodeSystemInfo info = node.getStatus() == null ? null : node.getStatus().getNodeInfo();
             String runtime = info == null ? null : info.getContainerRuntimeVersion();
             // 缺少节点信息时不能把混合集群误存为单一运行时。
             if (runtime == null || !runtime.matches("[a-zA-Z0-9._-]+://.+")) {
@@ -448,7 +456,7 @@ public class ClusterAggregationOperations {
             return;
         }
         for (Container c : pod.getSpec().getContainers()) {
-            var res = c.getResources();
+            ResourceRequirements res = c.getResources();
             if (res == null) {
                 continue;
             }
@@ -497,7 +505,7 @@ public class ClusterAggregationOperations {
      * 不查 init 就只能笼统归到「Pending」—— 而那正是最该被一眼看见的一种。
      */
     static String abnormalReason(Pod pod) {
-        var st = pod.getStatus();
+        PodStatus st = pod.getStatus();
         if (st == null) {
             return null;
         }
@@ -527,14 +535,14 @@ public class ClusterAggregationOperations {
         if (cs == null || cs.getState() == null) {
             return null;
         }
-        var waiting = cs.getState().getWaiting();
+        ContainerStateWaiting waiting = cs.getState().getWaiting();
         if (waiting != null) {
             String r = waiting.getReason();
             if ("CrashLoopBackOff".equals(r) || "ImagePullBackOff".equals(r) || "ErrImagePull".equals(r)) {
                 return r;
             }
         }
-        var terminated = cs.getState().getTerminated();
+        ContainerStateTerminated terminated = cs.getState().getTerminated();
         if (terminated != null) {
             String r = terminated.getReason();
             // "Completed"（正常退出）不在此列 —— 那是 Job/CronJob 的成功态
@@ -617,7 +625,7 @@ public class ClusterAggregationOperations {
 
     /** Σ 全部容器（含 init）重启次数。 */
     private static int restartsOf(Pod pod) {
-        var st = pod.getStatus();
+        PodStatus st = pod.getStatus();
         if (st == null) {
             return 0;
         }
@@ -659,7 +667,7 @@ public class ClusterAggregationOperations {
         List<String> pressures = new ArrayList<>();
         boolean ready = false;
         if (node.getStatus() != null) {
-            for (var c : orEmpty(node.getStatus().getConditions())) {
+            for (NodeCondition c : orEmpty(node.getStatus().getConditions())) {
                 if (READY.equals(c.getType())) {
                     ready = "True".equals(c.getStatus());
                 } else if (PRESSURE_TYPES.contains(c.getType()) && "True".equals(c.getStatus())) {
@@ -707,15 +715,15 @@ public class ClusterAggregationOperations {
      * 两边取同一份数据，概览表的配额列才不会和命名空间页对不上。
      */
     private static void applyQuota(NsAcc acc, ResourceQuota rq) {
-        var hard = rq.getSpec() == null ? null : rq.getSpec().getHard();
-        var used = rq.getStatus() == null ? null : rq.getStatus().getUsed();
+        Map<String, Quantity> hard = rq.getSpec() == null ? null : rq.getSpec().getHard();
+        Map<String, Quantity> used = rq.getStatus() == null ? null : rq.getStatus().getUsed();
         acc.quotaPodsHard = merge(acc.quotaPodsHard, base(hard, "pods"));
         acc.quotaPodsUsed = merge(acc.quotaPodsUsed, base(used, "pods"));
         acc.quotaPvcHard = merge(acc.quotaPvcHard, base(hard, "persistentvolumeclaims"));
         acc.quotaPvcUsed = merge(acc.quotaPvcUsed, base(used, "persistentvolumeclaims"));
         acc.quotaCpuHard = merge(acc.quotaCpuHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_CPU));
         acc.quotaMemHard = merge(acc.quotaMemHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_MEMORY));
-        var st = rq.getStatus();
+        ResourceQuotaStatus st = rq.getStatus();
         acc.quotaCpuUsed = merge(acc.quotaCpuUsed, st == null ? null : base(st.getUsed(), QUOTA_CPU));
         acc.quotaMemUsed = merge(acc.quotaMemUsed, st == null ? null : base(st.getUsed(), QUOTA_MEMORY));
         acc.quotaLimitCpuHard = merge(acc.quotaLimitCpuHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_LIMIT_CPU));

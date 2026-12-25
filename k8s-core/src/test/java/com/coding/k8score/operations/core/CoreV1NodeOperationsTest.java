@@ -29,25 +29,25 @@ class CoreV1NodeOperationsTest {
     @Test
     void effectiveGpuRequestsIncludeRestartableInitAndTerminatingBoundPods() {
         String key = "deviceclass.resource.kubernetes.io/rtx";
-        var one = new ContainerBuilder().withName("app").withNewResources()
+        Container one = new ContainerBuilder().withName("app").withNewResources()
                 .addToLimits(key, new Quantity("1")).endResources().build();
-        var sidecar = new ContainerBuilder(one).withName("logger").withRestartPolicy("Always").build();
-        var init = new ContainerBuilder(one).withName("init").withNewResources()
+        Container sidecar = new ContainerBuilder(one).withName("logger").withRestartPolicy("Always").build();
+        Container init = new ContainerBuilder(one).withName("init").withNewResources()
                 .addToRequests(key, new Quantity("2")).endResources().build();
-        var active = new PodBuilder().withNewMetadata().withDeletionTimestamp("2026-01-01T00:00:00Z")
+        Pod active = new PodBuilder().withNewMetadata().withDeletionTimestamp("2026-01-01T00:00:00Z")
                 .endMetadata().withNewSpec().withNodeName("g1").withContainers(one)
                 .withInitContainers(sidecar, init).endSpec().build();
-        var done = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
-        var failed = new PodBuilder(active).withNewStatus().withPhase("Failed").endStatus().build();
-        var unbound = new PodBuilder(active).editSpec().withNodeName(null).endSpec().build();
+        Pod done = new PodBuilder(active).withNewStatus().withPhase("Succeeded").endStatus().build();
+        Pod failed = new PodBuilder(active).withNewStatus().withPhase("Failed").endStatus().build();
+        Pod unbound = new PodBuilder(active).editSpec().withNodeName(null).endSpec().build();
         assertThat(ops.aggregate(List.of(active, done, failed, unbound)).getFirst().getDeviceRequests())
                 .containsEntry(key, 3L);
     }
 
     @Test
     void nfdRequiresCompletePciEvidenceToReportCpuOnly() {
-        var report = new GenericKubernetesResource();
-        var devices = new ArrayList<Map<String, ?>>();
+        GenericKubernetesResource report = new GenericKubernetesResource();
+        ArrayList<Map<String, ?>> devices = new ArrayList<Map<String, ?>>();
         report.setAdditionalProperty("spec", Map.of("features", Map.of("instances",
                 Map.of("pci.device", Map.of("elements", devices)))));
         assertThat(NfdGpuDiscovery.pciGpu(report)).isNull();

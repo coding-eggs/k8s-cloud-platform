@@ -23,7 +23,7 @@ class PipelineGitCommitTest {
         for (String prefix : new String[] {"", "x", "xx", "xxx"}) {
             String encoded = capture(HEADER + prefix + exact + "尾");
             assertThat(encoded).hasSize(2788);
-            var commit = PipelineGitCommit.fromResult(encoded);
+            PipelineGitCommit commit = PipelineGitCommit.fromResult(encoded);
             assertThat(commit.message()).endsWith("…").doesNotContain("\uFFFD");
             assertThat(commit.message().getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(2048);
         }

@@ -82,8 +82,8 @@ class PrometheusRuleServiceTest {
     void reservedAllocationSeriesCannotBeReplacedByBusinessRules() {
         for (String name : List.of("platform:namespace_allocation", "platform_alloc:mysql_up",
                 "platform_edge:istio_requests_total", "kube_namespace_labels", "container_cpu_usage_seconds_total")) {
-            var dto = sample("demo");
-            var rec = new PrometheusRuleDTO.Rule();
+            PrometheusRuleDTO dto = sample("demo");
+            PrometheusRuleDTO.Rule rec = new PrometheusRuleDTO.Rule();
             rec.setRecord(name);
             rec.setExpr("vector(1)");
             dto.getGroups().getFirst().setRules(List.of(rec));
@@ -266,14 +266,15 @@ class PrometheusRuleServiceTest {
 
     @Test
     void getRestoresAlertFieldsFromLabelsAndAnnotations() {
-        var stored = sample("my-app");
-        var rule = stored.getGroups().getFirst().getRules().getFirst();
+        PrometheusRuleDTO stored = sample("my-app");
+        PrometheusRuleDTO.Rule rule = stored.getGroups().getFirst().getRules().getFirst();
         rule.setLabels(Map.of("severity", "warning"));
         rule.setAnnotations(Map.of("summary", "实例挂了", "description", "详细说明",
                 "runbook_url", "https://runbooks/HighCPU"));
         when(k8s.get(any())).thenReturn(stored);
 
-        var detail = svc.get("app-rules", "t1", "c1", "my-app").getGroups().getFirst().getRules().getFirst();
+        PrometheusRuleDTO.Rule detail =
+                svc.get("app-rules", "t1", "c1", "my-app").getGroups().getFirst().getRules().getFirst();
         assertThat(detail.getSeverity()).isEqualTo("warning");
         assertThat(detail.getSummary()).isEqualTo("实例挂了");
         assertThat(detail.getDescription()).isEqualTo("详细说明");

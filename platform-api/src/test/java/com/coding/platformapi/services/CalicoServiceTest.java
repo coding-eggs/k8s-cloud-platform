@@ -50,7 +50,7 @@ class CalicoServiceTest {
 
     @Test
     void v3WithoutIpamBlockStillSupportsPoolsAndRejectsIpamBeforeReadingCachedData() {
-        var pool = new IpoolDTO();
+        IpoolDTO pool = new IpoolDTO();
         pool.setClusterId("c1");
         when(k8s.ipamSummary("c1", "pool")).thenReturn(summary(1));
         assertThat(svc.ipamSummary("c1", "pool")).isNotNull();
@@ -66,29 +66,29 @@ class CalicoServiceTest {
     @Test
     void legacyCalicoApiSupportsPolicyButCannotProvidePoolsOrIpamAlone() {
         when(capabilities.groups("c1")).thenReturn(Map.of("crd.projectcalico.org", List.of("v1")));
-        var pool = new IpoolDTO();
+        IpoolDTO pool = new IpoolDTO();
         pool.setClusterId("c1");
         assertThatThrownBy(() -> svc.createIppool(pool)).hasMessageContaining("projectcalico.org/v3");
         assertThatThrownBy(() -> svc.ipamSummary("c1", "pool")).hasMessageContaining("projectcalico.org/v3");
-        var policy = new CalicoPolicyResourceDTO();
+        CalicoPolicyResourceDTO policy = new CalicoPolicyResourceDTO();
         policy.setClusterId("c1");
-        var type = CalicoPolicyKind.GLOBAL_NETWORK_POLICY;
+        CalicoPolicyKind type = CalicoPolicyKind.GLOBAL_NETWORK_POLICY;
         svc.createPolicy(type, policy);
         verify(k8s).createPolicy(type, policy);
     }
 
     @Test
     void missingCalicoBlocksWritesAndCachedIpamButPermitsRelease() {
-        var components = mock(ClusterComponentService.class);
-        var guard = new ComponentFeatureGuard(components);
-        var guarded = new CalicoService(k8s, inMemoryCache(), guard, capabilities);
-        var pool = new IpoolDTO();
+        ClusterComponentService components = mock(ClusterComponentService.class);
+        ComponentFeatureGuard guard = new ComponentFeatureGuard(components);
+        CalicoService guarded = new CalicoService(k8s, inMemoryCache(), guard, capabilities);
+        IpoolDTO pool = new IpoolDTO();
         pool.setClusterId("c1");
         when(components.flags("c1")).thenReturn(Map.of("ipam", new ComponentFlagDTO(true, null, List.of())));
         when(k8s.ipamIsFree("c1", "10.0.0.8")).thenReturn(true);
         assertThat(guarded.ipamIsFree("c1", "10.0.0.8")).isTrue();
 
-        var missing = new ComponentFlagDTO(false, "缺少 Calico", List.of("Calico"));
+        ComponentFlagDTO missing = new ComponentFlagDTO(false, "缺少 Calico", List.of("Calico"));
         when(components.flags("c1")).thenReturn(Map.of("network", missing, "ipam", missing));
         assertThatThrownBy(() -> guarded.createIppool(pool)).hasMessageContaining("Calico");
         assertThatThrownBy(() -> guarded.updateIppool(pool)).hasMessageContaining("Calico");

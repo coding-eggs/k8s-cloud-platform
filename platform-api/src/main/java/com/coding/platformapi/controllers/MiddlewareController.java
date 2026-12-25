@@ -11,6 +11,7 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.platformapi.models.MiddlewareOperationListRequest;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
@@ -87,7 +88,7 @@ public class MiddlewareController {
     @PostMapping("/catalog")
     @Operation(summary = "商店清单（含本集群 Operator 状态与实例数）")
     public ResponseData<List<MiddlewareCatalogItemDTO>> catalog(@RequestBody MiddlewareQueryRequest request) {
-        var user = auth.current();
+        TokenUserInfo user = auth.current();
         boolean admin = user != null && user.getTenantInfo() == null && user.getPlatformRoles() != null
                 && user.getPlatformRoles().contains("admin");
         return new ResponseData<>(service.catalog(request.getClusterId(),
@@ -266,7 +267,7 @@ public class MiddlewareController {
     }
 
     private String operator() {
-        var me = auth.current();
+        TokenUserInfo me = auth.current();
         return me != null ? me.getUsername() : "unknown";
     }
 }

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -78,10 +79,10 @@ class ResourceAccessResolverTest {
     @Test
     void webhookWritesRequireTheAdminRoleInAdditionToPlatformScope() {
         try {
-            var context = SecurityContextHolder.getContext();
+            SecurityContext context = SecurityContextHolder.getContext();
             context.setAuthentication(tenantToken("t1"));
             assertThatThrownBy(() -> resolver.assertClusterAdmin("c1")).isInstanceOf(CloudPlatformException.class);
-            var platform = platformToken(null);
+            JwtAuthenticationToken platform = platformToken(null);
             context.setAuthentication(platform);
             assertThatThrownBy(() -> resolver.assertClusterAdmin("c1")).isInstanceOf(CloudPlatformException.class);
             context.setAuthentication(new JwtAuthenticationToken(platform.getToken(), List.of(
@@ -109,11 +110,11 @@ class ResourceAccessResolverTest {
 
     @Test
     void firstMemberPreflightIsScopedToTheSelectedTenantAndStillChecksSigningKeys() {
-        var checks = mock(CertificateAllocationGuard.class);
-        var controller = new NamespaceMembershipCheckController(resolver, checks);
+        CertificateAllocationGuard checks = mock(CertificateAllocationGuard.class);
+        NamespaceMembershipCheckController controller = new NamespaceMembershipCheckController(resolver, checks);
         assertThat(AccessBoundaryAware.boundaryOf(controller)).isEqualTo(AccessBoundary.TENANT);
         try {
-            var context = SecurityContextHolder.getContext();
+            SecurityContext context = SecurityContextHolder.getContext();
             context.setAuthentication(tenantToken("t1"));
             controller.checkCaMembership("t1");
             verify(checks).checkMembership("t1");
@@ -137,8 +138,8 @@ class ResourceAccessResolverTest {
     @Test
     void selectedTenantAlwaysUsesItsOwnAllocationAndServiceAccount() {
         when(tenants.hasNamespaceAccess("t1","c1","ns-a")).thenReturn(true);
-        var auth = platformToken("t1");
-        var ctx = resolver.resolveNamespacedAccess(auth, null, "c1", "ns-a");
+        JwtAuthenticationToken auth = platformToken("t1");
+        AccessContext ctx = resolver.resolveNamespacedAccess(auth, null, "c1", "ns-a");
         assertThat(ctx.adminMode()).isFalse();
         assertThat(ctx.tenantId()).isEqualTo("t1");
         assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth, "t2", "c1", "ns-a"))
@@ -154,16 +155,16 @@ class ResourceAccessResolverTest {
     }
 
     @Test void platformVerifiesDatabaseOwnershipAndLiveUid() {
-        var a = new PlatformTenantNamespace();
+        PlatformTenantNamespace a = new PlatformTenantNamespace();
         a.setTenantId("t1");
         a.setId("a");
         a.setNamespaceUid("uid");
         when(allocations.selectByClusterAndNs("c1","demo")).thenReturn(List.of(a));
-        var live = new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build();
+        Namespace live = new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build();
         Resource<Namespace> ns = mock();
         when(clients.getAdminClient("c1").namespaces().withName("demo")).thenReturn(ns);
         when(ns.get()).thenReturn(live);
-        var auth = platformToken(null);
+        JwtAuthenticationToken auth = platformToken(null);
         assertThat(resolver.resolveNamespacedAccess(auth,null,"c1","demo")).isEqualTo(new AccessContext("t1",true));
         assertThat(resolver.resolveNamespacedAccess(auth,"t1","c1","demo").tenantId()).isEqualTo("t1");
         assertThatThrownBy(() -> resolver.resolveNamespacedAccess(auth,"t2","c1","demo")).isInstanceOf(CloudPlatformException.class);

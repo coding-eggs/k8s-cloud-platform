@@ -14,6 +14,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.util.HashMap;
 import java.util.List;
@@ -33,7 +34,7 @@ class ExecutionIdentityTest {
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }
 
     @Test void normalRequestsOnlyCarryExecutionIdentity() {
-        var data = new HashMap<String, Object>();
+        HashMap<String, Object> data = new HashMap<String, Object>();
         data.put("username", "user");
         data.put("permissions", List.of("tenant:secret:reveal"));
         assertThat(identity.convert(jwt(data)).getAuthorities()).isEmpty();
@@ -56,18 +57,20 @@ class ExecutionIdentityTest {
     }
 
     @Test void terminalHandshakeRetainsDelegationAndRejectsRevocation() {
-        var auth = identity.convert(jwt(Map.of("username", "user", "tenantInfo", Map.of("tenantId", "movie"))));
+        JwtAuthenticationToken auth =
+                identity.convert(jwt(Map.of("username", "user", "tenantInfo", Map.of("tenantId", "movie"))));
         SecurityContextHolder.getContext().setAuthentication(auth);
-        var route = PodTerminalRoute.TENANT;
-        var handshake = new WebSocketConfig.SecurityContextHandshakeInterceptor(route, identity);
+        PodTerminalRoute route = PodTerminalRoute.TENANT;
+        WebSocketConfig.SecurityContextHandshakeInterceptor handshake =
+                new WebSocketConfig.SecurityContextHandshakeInterceptor(route, identity);
         ServerHttpResponse response = mock();
-        var attrs = new HashMap<String, Object>();
+        HashMap<String, Object> attrs = new HashMap<String, Object>();
         when(permissions.view("user", "movie"))
                 .thenReturn(new AuthorizationView(List.of(), List.of(route.permission()), true))
                 .thenReturn(new AuthorizationView(List.of(), List.of()))
                 .thenReturn(null);
         assertThat(handshake.beforeHandshake(null, response, null, attrs)).isTrue();
-        var current = (Authentication) attrs.get(PodExecWebSocketHandler.ATTR_AUTH);
+        Authentication current = (Authentication) attrs.get(PodExecWebSocketHandler.ATTR_AUTH);
         assertThat(current.getAuthorities()).extracting(GrantedAuthority::getAuthority)
                 .contains("DELEGATED_VIEW").doesNotContain("PLATFORM_SCOPE");
         attrs.clear();

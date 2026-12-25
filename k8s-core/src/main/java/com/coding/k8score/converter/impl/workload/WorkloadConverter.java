@@ -691,7 +691,7 @@ public class WorkloadConverter {
         }
         StrategyDTO d = new StrategyDTO();
         d.setType(s.getType());
-        var ru = s.getRollingUpdate();
+        RollingUpdateStatefulSetStrategy ru = s.getRollingUpdate();
         if (ru != null && (ru.getPartition() != null || ru.getMaxUnavailable() != null)) {
             RollingUpdateDTO r = new RollingUpdateDTO();
             r.setMaxUnavailable(ru.getMaxUnavailable() != null ? ru.getMaxUnavailable().getStrVal() : null);

@@ -10,7 +10,9 @@ import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.data.models.system.PlatformPipelineRunLog;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -63,7 +65,7 @@ class PipelineArchiveServiceTest {
 
     @Test
     void gitResultsOnlyEnrichMatchingSourcesAndPreserveReusedMetadata() {
-        var row = running();
+        PlatformPipelineRun row = running();
         String sha = "a".repeat(40);
         row.setCanvasJson("""
                 {"nodes":[{"id":"a","type":"git","config":{"repo":"a.git"}},
@@ -80,8 +82,8 @@ class PipelineArchiveServiceTest {
                  {"nodeId":"e","repo":"e.git","sha":"%1$s"},
                  {"nodeId":"f","repo":"other.git","sha":"%1$s"}]""".formatted(sha));
         when(runMapper.lockForArchive("r1")).thenReturn(row);
-        var a = new PipelineGitCommit(sha, "标题\n\n第二段");
-        var b = new PipelineGitCommit("b".repeat(40), "新的提交");
+        PipelineGitCommit a = new PipelineGitCommit(sha, "标题\n\n第二段");
+        PipelineGitCommit b = new PipelineGitCommit("b".repeat(40), "新的提交");
         svc.persist(snapshot("SUCCEEDED",
                 new PipelineRunSnapshotDTO.StepLog("a","SUCCEEDED","",false,0,null,a),
                 new PipelineRunSnapshotDTO.StepLog("b","SUCCEEDED","",false,0,null,b),
@@ -89,7 +91,7 @@ class PipelineArchiveServiceTest {
                 new PipelineRunSnapshotDTO.StepLog("e","SUCCEEDED","",false,0,null,b),
                 new PipelineRunSnapshotDTO.StepLog("f","SUCCEEDED","",false,0,null,a)));
 
-        var sources = JsonMapper.builder().build().readTree(row.getSourceJson());
+        JsonNode sources = JsonMapper.builder().build().readTree(row.getSourceJson());
         assertThat(sources.get(0).path("message").asString()).isEqualTo(a.message());
         assertThat(sources.get(0).path("subject").asString()).isEqualTo("标题");
         assertThat(sources.get(0).path("baseKind").asString()).isEqualTo("parent");
@@ -105,11 +107,11 @@ class PipelineArchiveServiceTest {
 
     @Test
     void malformedPreviewDataCannotPreventArchiving() {
-        var row = running();
+        PlatformPipelineRun row = running();
         row.setCanvasJson("{\"nodes\":[]}");
         row.setSourceJson("[ broken");
         when(runMapper.lockForArchive("r1")).thenReturn(row);
-        var commit = new PipelineGitCommit("c".repeat(40), "标题");
+        PipelineGitCommit commit = new PipelineGitCommit("c".repeat(40), "标题");
         svc.persist(snapshot("FAILED", new PipelineRunSnapshotDTO.StepLog("a","SUCCEEDED","",false,0,null,commit)));
         assertThat(row.getSourceJson()).isEqualTo("[ broken");
         assertThat(row.getStatus()).isEqualTo("FAILED");
@@ -119,13 +121,13 @@ class PipelineArchiveServiceTest {
     @Test
     void parallelImageResultsAreArchivedWithTheirOwnNodesAndDigests() {
         when(runMapper.lockForArchive("r1")).thenReturn(running());
-        var first = new PipelineImageArtifact("one","r/a:release","sha256:" + "a".repeat(64));
-        var second = new PipelineImageArtifact("two","r/b:release","sha256:" + "b".repeat(64));
+        PipelineImageArtifact first = new PipelineImageArtifact("one","r/a:release","sha256:" + "a".repeat(64));
+        PipelineImageArtifact second = new PipelineImageArtifact("two","r/b:release","sha256:" + "b".repeat(64));
         svc.persist(snapshot("SUCCEEDED",new PipelineRunSnapshotDTO.StepLog("one","SUCCEEDED","",false,0,first),
                 new PipelineRunSnapshotDTO.StepLog("two","SUCCEEDED","",false,0,second)));
-        var captor = ArgumentCaptor.forClass(PlatformPipelineRun.class);
+        ArgumentCaptor<PlatformPipelineRun> captor = ArgumentCaptor.forClass(PlatformPipelineRun.class);
         verify(runMapper).update(captor.capture());
-        var actual = JsonMapper.builder().build().readValue(captor.getValue().getArtifactsJson(),
+        PipelineImageArtifact[] actual = JsonMapper.builder().build().readValue(captor.getValue().getArtifactsJson(),
                 PipelineImageArtifact[].class);
         assertThat(actual).containsExactly(first, second);
     }
@@ -136,7 +138,7 @@ class PipelineArchiveServiceTest {
 
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5), step("build", "world", false, 5)));
 
-        var o = inOrder(logMapper, runMapper);
+        InOrder o = inOrder(logMapper, runMapper);
         o.verify(logMapper, Mockito.atLeastOnce()).insert(any());
         o.verify(runMapper).update(any());
 

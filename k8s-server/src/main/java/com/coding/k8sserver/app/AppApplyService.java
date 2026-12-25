@@ -67,7 +67,7 @@ public class AppApplyService {
         }
         List<String> unchanged = new ArrayList<>();
         List<String> changed = new ArrayList<>();
-        for (var doc : AppRenderService.split(manifest)) {
+        for (String doc : AppRenderService.split(manifest)) {
             if (retainedNodes.contains(AppRenderService.nodeKey(doc))) {
                 unchanged.add(doc);
             }
@@ -87,7 +87,7 @@ public class AppApplyService {
             return List.of();   // 过滤后没有对象：什么都不做
         }
         KubernetesClient client = targets.client(req.getContext(), req.getClusterId());
-        var retained = new ArrayList<AppObjectRefDTO>();
+        ArrayList<AppObjectRefDTO> retained = new ArrayList<AppObjectRefDTO>();
         manifest = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), retained);
         if (manifest.isBlank()) {
             return retained;

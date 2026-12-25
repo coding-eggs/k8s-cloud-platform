@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.namespace;
 
 import com.coding.common.models.pipeline.PipelineCanvasRequest;
+import java.lang.reflect.Method;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,14 +30,14 @@ class PipelineRunControllerTest {
      */
     @Test
     void nodeTypesIsExposedAtThePathPlatformApiCalls() throws Exception {
-        var m = PipelineRunController.class.getMethod("nodeTypes");
+        Method m = PipelineRunController.class.getMethod("nodeTypes");
         assertThat(m.getAnnotation(PostMapping.class).value())
                 .containsExactly("/node-types");
     }
 
     @Test
     void renderIsExposedAtThePathPlatformApiCalls() throws Exception {
-        var m = PipelineRunController.class.getMethod("render", PipelineCanvasRequest.class);
+        Method m = PipelineRunController.class.getMethod("render", PipelineCanvasRequest.class);
         assertThat(m.getAnnotation(PostMapping.class).value())
                 .containsExactly("/render");
     }

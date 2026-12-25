@@ -14,6 +14,7 @@ import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import io.fabric8.kubernetes.api.model.ServiceAccountBuilder;
 import io.fabric8.kubernetes.api.model.authentication.TokenRequest;
@@ -99,10 +100,10 @@ public class KubernetesClientFactory {
             return;
         }
         // 即使该副本只剩长连接、没有新请求，也在下一轮探活淘汰旧凭据。
-        var live = new HashMap<String, K8sCluster>();
+        HashMap<String, K8sCluster> live = new HashMap<String, K8sCluster>();
         clusters.forEach(cluster -> live.put(cluster.getClusterId(), cluster));
         observed.forEach((id, cached) -> {
-            var state = live.get(id);
+            K8sCluster state = live.get(id);
             if (state == null || state.getConnectionRevision() > cached.revision
                     || (state.getConnectionRevision() == cached.revision && !Integer.valueOf(1).equals(state.getEnabled()))) {
                 clientsByCluster.computeIfPresent(id, (key, current) -> {
@@ -169,7 +170,7 @@ public class KubernetesClientFactory {
      * @return client
      */
     public KubernetesClient getAdminClient(String clusterId) {
-        var client = currentClients(clusterId).admin;
+        KubernetesClient client = currentClients(clusterId).admin;
         AuditTrail.identity("ADMIN");
         return client;
     }
@@ -327,12 +328,13 @@ public class KubernetesClientFactory {
         for (PlatformTenantNamespace allocation : allocations) {
             String namespace = allocation.getNamespace();
             try {
-                var active = tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
+                PlatformTenantNamespace active =
+                        tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
                 if (!sameActiveAllocation(allocation, active, allocation.getNamespaceUid())) {
                     log.debug("空间分配已失效或身份信息不完整，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
                     continue;
                 }
-                var ns = adminClient.namespaces().withName(namespace).get();
+                Namespace ns = adminClient.namespaces().withName(namespace).get();
                 if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
                         || !sameActiveAllocation(allocation, active, ns.getMetadata().getUid())) {
                     log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);

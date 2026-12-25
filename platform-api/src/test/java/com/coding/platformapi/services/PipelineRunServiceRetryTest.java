@@ -77,10 +77,10 @@ class PipelineRunServiceRetryTest {
 
     @Test
     void retryAndItsPlanRejectUnavailableTektonWithoutTouchingWorkspaceOrRunRecords() {
-        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        PlatformPipelineRun row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
         parentIs(row);
         when(capability.tektonUnavailableReason("c1")).thenReturn("Tekton 未就绪");
-        var plan = svc.retryPlan(row.getRunName(), "t1");
+        PipelineRetryPlanDTO plan = svc.retryPlan(row.getRunName(), "t1");
         assertThat(plan.retryable()).isFalse();
         assertThat(plan.reason()).contains("Tekton 未就绪");
         assertThatThrownBy(() -> svc.retry(row.getRunName(), "b", "alice", ctx))
@@ -102,7 +102,7 @@ class PipelineRunServiceRetryTest {
 
     @Test
     void thePlanOnlyLetsYouStartAtBreakpoints() {
-        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        PlatformPipelineRun row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
         parentIs(row);
         when(k8s.retryWorkspace("c1", "t1", "ns1", row.getWorkspacePvc()))
                 .thenReturn(new PipelineRetryWorkspaceDTO(row.getWorkspacePvc(), row.getRunName(),
@@ -118,14 +118,14 @@ class PipelineRunServiceRetryTest {
 
     @Test
     void deletedOrTerminatingWorkspaceDisablesBreakpoints() {
-        var row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
+        PlatformPipelineRun row = parent("FAILED", "git=SUCCEEDED,a=SUCCEEDED,b=FAILED");
         row.setTenantId("t1");
         parentIs(row);
         assertThat(svc.retryPlan(row.getRunName(), "t1").reason()).contains("已释放");
         when(k8s.retryWorkspace("c1", "t1", "ns1", row.getWorkspacePvc()))
                 .thenReturn(new PipelineRetryWorkspaceDTO(row.getWorkspacePvc(), row.getRunName(),
                         null, null, 1024, true));
-        var plan = svc.retryPlan(row.getRunName(), "t1");
+        PipelineRetryPlanDTO plan = svc.retryPlan(row.getRunName(), "t1");
         assertThat(plan.retryable()).isFalse();
         assertThat(plan.reason()).contains("正在清理");
     }

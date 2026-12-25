@@ -36,7 +36,7 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
     }
 
     static void addFields(Map<String, Object> fields, String release) {
-        for (var v : VOLUMES) {
+        for (MonitoringStorage v : VOLUMES) {
             if (!v.release.equals(release)) {
                 continue;
             }
@@ -84,7 +84,7 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         if (edits == null) {
             return;
         }
-        for (var v : VOLUMES) {
+        for (MonitoringStorage v : VOLUMES) {
             for (String key : List.of(v.nodeKey(), v.storageClassKey())) {
                 if (!"".equals(edits.get(key))) {
                     continue;
@@ -116,16 +116,16 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         }
         List<NodeDTO> nodes = null;
         List<StorageClassDTO> classes = null;
-        for (var spec : releases) {
+        for (ReleaseSpec spec : releases) {
             for (String key : spec.editableValues().keySet()) {
-                var v = forField(key);
+                MonitoringStorage v = forField(key);
                 if (v == null || !edits.containsKey(key)) {
                     continue;
                 }
                 if (!(edits.get(key) instanceof String value) || !value.equals(value.trim())) {
                     throw error(v.label(key) + "格式错误");
                 }
-                var before = previous.get(spec.releaseName());
+                Map<String, Object> before = previous.get(spec.releaseName());
                 if (before != null) {
                     // 旧快照缺少该字段时，用发布规格中的可编辑值作为比较基准。值未变化时跳过后续校验。
                     Object old = saved(before, key);
@@ -140,7 +140,7 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
                     }
                 } else if (!value.isEmpty() && key.equals(v.storageClassKey())) {
                     if (classes == null) {
-                        var q = new StorageClassDTO();
+                        StorageClassDTO q = new StorageClassDTO();
                         q.setClusterId(clusterId);
                         classes = k8s.list(q);
                     }
@@ -149,11 +149,11 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
                     }
                 } else if (!value.isEmpty()) {
                     if (nodes == null) {
-                        var q = new NodeDTO();
+                        NodeDTO q = new NodeDTO();
                         q.setClusterId(clusterId);
                         nodes = k8s.list(q);
                     }
-                    var matches = nodes == null ? List.<NodeDTO>of() : nodes.stream()
+                    List<NodeDTO> matches = nodes == null ? List.<NodeDTO>of() : nodes.stream()
                             .filter(n -> n.getLabels() != null && value.equals(n.getLabels().get(HOSTNAME))).toList();
                     if (matches.size() != 1 || !available(matches.get(0))) {
                         throw error(v.name + " 无法唯一匹配可调度的 Linux 节点，请检查 hostname 标签、就绪状态和污点");

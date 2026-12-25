@@ -30,7 +30,7 @@ class SecretRevealTest {
     private final SecretController controller = new SecretController(factory, access, credentials, identity);
 
     private void login(String code) {
-        var jwt = Jwt.withTokenValue("test").header("alg", "RS256").subject("user")
+        Jwt jwt = Jwt.withTokenValue("test").header("alg", "RS256").subject("user")
                 .claim("data", Map.of("username", "user", "tenantInfo", Map.of("tenantId", "t"),
                         "permissions", List.of("tenant:secret:reveal"))).build();
         SecurityContextHolder.getContext().setAuthentication(identity.convert(jwt));

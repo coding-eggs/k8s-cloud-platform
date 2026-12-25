@@ -62,20 +62,21 @@ class AppPromotionPlanTest {
 
     @Test void incompleteDependencyReferenceIsNotPublishedAsALiteral() {
         Map<String,Object> invalid = Map.of("name", "DB", "kind", "REF", "value", "prod.host");
-        var result = plan(TAG, "old", List.of(invalid), List.of());
+        AppPromotionPlan result = plan(TAG, "old", List.of(invalid), List.of());
         assertThat(result.problems()).anyMatch(p -> p.contains("DB") && p.contains("引用"));
     }
 
     @Test void explicitNewBindingCanUseRegisteredDependencyWhileLiveAddressAndUnrelatedDraftArePreserved() {
-        var liveDb = dependency("db", "live");
-        var stagedDb = dependency("db", "staged");
-        var newCache = dependency("cache", "target-cache");
-        var unused = dependency("unused", "draft-only");
+        PlatformAppDependency liveDb = dependency("db", "live");
+        PlatformAppDependency stagedDb = dependency("db", "staged");
+        PlatformAppDependency newCache = dependency("cache", "target-cache");
+        PlatformAppDependency unused = dependency("unused", "draft-only");
         Map<String,Object> src = service(TAG, 1, List.of(Map.of("name", "URL", "kind", "REF", "value", "${dev.host}")));
         Map<String,Object> target = service("old", 1, List.of());
-        var live = new AppSnapshot(Map.of("api", target), List.of(liveDb));
-        var binding = Map.<String,Object>of("name", "URL", "kind", "REF", "value", "${db.host}-${cache.host}");
-        var plan = AppPromotionPlan.build(new AppSnapshot(Map.of("api", src), List.of()), live, List.of(row(target)),
+        AppSnapshot live = new AppSnapshot(Map.of("api", target), List.of(liveDb));
+        Map<String, Object> binding =
+                Map.<String,Object>of("name", "URL", "kind", "REF", "value", "${db.host}-${cache.host}");
+        AppPromotionPlan plan = AppPromotionPlan.build(new AppSnapshot(Map.of("api", src), List.of()), live, List.of(row(target)),
                 List.of("api"), Map.of("api", List.of(binding)), List.of(stagedDb, newCache, unused));
         assertThat(plan.problems()).isEmpty();
         assertThat(plan.services().getFirst().sourceReferences().get("URL")).containsExactly("dev.host");
@@ -84,7 +85,7 @@ class AppPromotionPlanTest {
     }
 
     private static PlatformAppDependency dependency(String key, String host) {
-        var dep = new PlatformAppDependency();
+        PlatformAppDependency dep = new PlatformAppDependency();
         dep.setDepKey(key);
         dep.setType("EXTERNAL");
         dep.setExternalJson(AppSnapshot.JSON.writeValueAsString(Map.of("host", host)));

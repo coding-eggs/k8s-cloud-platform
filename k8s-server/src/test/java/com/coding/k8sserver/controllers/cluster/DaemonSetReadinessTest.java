@@ -66,10 +66,11 @@ class DaemonSetReadinessTest {
 
     @Test
     void threeAvailableWithOnePreExistingOfflineNodePassesAndReportsItsName() {
-        var nodes = List.of(node("master", "True"), node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"));
-        var unrelated = pod("master", false);
+        List<Node> nodes =
+                List.of(node("master", "True"), node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"));
+        Pod unrelated = pod("master", false);
         unrelated.getMetadata().getOwnerReferences().getFirst().setUid("another-controller");
-        var pods = List.of(pod("master", true), pod("n1", true), pod("n2", true), pod("gpu", false), unrelated);
+        List<Pod> pods = List.of(pod("master", true), pod("n1", true), pod("n2", true), pod("gpu", false), unrelated);
         assertThat(offlineNodes(nodes)).isEqualTo(BEFORE);
         assertThat(check(daemonSet(4, 3), BEFORE, () -> nodes, () -> pods, null))
                 .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
@@ -77,10 +78,10 @@ class DaemonSetReadinessTest {
 
     @Test
     void offlineOnlyDaemonSetDoesNotBlockButRequiresExactPodAndNodeOwnership() {
-        var ds = daemonSet(1, 0);
+        DaemonSet ds = daemonSet(1, 0);
         ds.getStatus().setUpdatedNumberScheduled(0);
-        var nodes = List.of(node("gpu", "Unknown"), node("n1", "True"));
-        var old = pod("gpu", false);
+        List<Node> nodes = List.of(node("gpu", "Unknown"), node("n1", "True"));
+        Pod old = pod("gpu", false);
         old.getMetadata().setDeletionTimestamp("2026-01-01T00:00:00Z");
         assertThat(check(ds, BEFORE, () -> nodes, () -> List.of(old), null))
                 .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
@@ -91,9 +92,9 @@ class DaemonSetReadinessTest {
 
     @Test
     void unscheduledPodRequiresUnambiguousTargetOnExistingOfflineNode() {
-        var nodes = List.of(node("gpu", "Unknown"));
-        var ds = daemonSet(1, 0);
-        var pending = new PodBuilder(pod("gpu", false)).editSpec().withNodeName(null)
+        List<Node> nodes = List.of(node("gpu", "Unknown"));
+        DaemonSet ds = daemonSet(1, 0);
+        Pod pending = new PodBuilder(pod("gpu", false)).editSpec().withNodeName(null)
                 .withNewAffinity().withNewNodeAffinity().withNewRequiredDuringSchedulingIgnoredDuringExecution()
                 .addNewNodeSelectorTerm().addNewMatchField().withKey("metadata.name").withOperator("In")
                 .withValues("gpu").endMatchField().endNodeSelectorTerm()
@@ -107,11 +108,13 @@ class DaemonSetReadinessTest {
 
     @Test
     void onlyTheOfflinePodMayStillRunAPreviousRevision() {
-        var ds = daemonSet(4, 3);
+        DaemonSet ds = daemonSet(4, 3);
         ds.getStatus().setUpdatedNumberScheduled(3);
-        var nodes = List.of(node("master", "True"), node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"));
-        var history = List.of(revision("other", 99, "unrelated"), revision("ds", 5, "new"), revision("ds", 4, "old"));
-        var pods = List.of(pod("master", true, "new"), pod("n1", true, "new"), pod("n2", true, "new"),
+        List<Node> nodes =
+                List.of(node("master", "True"), node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"));
+        List<ControllerRevision> history =
+                List.of(revision("other", 99, "unrelated"), revision("ds", 5, "new"), revision("ds", 4, "old"));
+        List<Pod> pods = List.of(pod("master", true, "new"), pod("n1", true, "new"), pod("n2", true, "new"),
                 pod("gpu", false, "old"));
         assertThat(check(ds, BEFORE, () -> nodes, () -> pods, () -> history))
                 .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
@@ -128,12 +131,12 @@ class DaemonSetReadinessTest {
 
     @Test
     void recoveredReplacedNewlyOfflineAndNotReadyNodesCannotBeExempted() {
-        var replaced = node("gpu", "Unknown");
+        Node replaced = node("gpu", "Unknown");
         replaced.getMetadata().setUid("new-uid");
-        var recovered = new NodeBuilder(node("gpu", "True")).withNewSpec()
+        Node recovered = new NodeBuilder(node("gpu", "True")).withNewSpec()
                 .addNewTaint().withKey("node.kubernetes.io/unreachable").endTaint().endSpec().build();
         assertThat(offlineNodes(List.of(recovered, node("n", "False")))).isEmpty();
-        for (var other : List.of(replaced, recovered, node("gpu", "False"), node("new", "Unknown"))) {
+        for (Node other : List.of(replaced, recovered, node("gpu", "False"), node("new", "Unknown"))) {
             assertThat(check(daemonSet(2, 1), BEFORE, () -> List.of(node("n1", "True"), other),
                     () -> List.of(pod("n1", true), pod(other.getMetadata().getName(), false)), null).waiting()).isNotNull();
         }
@@ -141,10 +144,11 @@ class DaemonSetReadinessTest {
 
     @Test
     void offlineNodeCannotHideAnOnlineFailureOrMissingPod() {
-        var nodes = List.of(node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"), node("extra", "Unknown"));
-        var before = offlineNodes(nodes);
-        var ready = pod("n1", true);
-        var down = pod("gpu", false);
+        List<Node> nodes =
+                List.of(node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"), node("extra", "Unknown"));
+        Map<String, String> before = offlineNodes(nodes);
+        Pod ready = pod("n1", true);
+        Pod down = pod("gpu", false);
         assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down, pod("n2", false)), null)
                 .waiting()).contains("n2");
         assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down), null).waiting()).isNotNull();
@@ -155,14 +159,14 @@ class DaemonSetReadinessTest {
 
     @Test
     void noExemptionForStaleStatusOldOnlinePodsOrUnavailableReadyReplicas() {
-        var stale = daemonSet(2, 1);
+        DaemonSet stale = daemonSet(2, 1);
         stale.getStatus().setObservedGeneration(2L);
-        var old = daemonSet(2, 2);
+        DaemonSet old = daemonSet(2, 2);
         old.getStatus().setUpdatedNumberScheduled(1);
-        var notAvailable = daemonSet(2, 1);
+        DaemonSet notAvailable = daemonSet(2, 1);
         notAvailable.getStatus().setNumberReady(2);
-        for (var ds : List.of(stale, old, notAvailable)) {
-            var result = check(ds, BEFORE, null, null, null);
+        for (DaemonSet ds : List.of(stale, old, notAvailable)) {
+            DaemonSetReadiness.Result result = check(ds, BEFORE, null, null, null);
             assertThat(result.waiting()).isNotNull();
             assertThat(result.offline()).isEmpty();
         }

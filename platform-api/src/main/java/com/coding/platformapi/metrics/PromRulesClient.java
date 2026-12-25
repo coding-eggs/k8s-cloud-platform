@@ -222,7 +222,7 @@ public class PromRulesClient {
                 return false;
             }
             Map<String, String> identity = new HashMap<>();
-            for (var label : labels.properties()) {
+            for (Map.Entry<String, JsonNode> label : labels.properties()) {
                 if (label.getKey().isBlank() || !label.getValue().isString()) {
                     return false;
                 }

@@ -38,7 +38,8 @@ class AlertRecoveryMapperTest {
 
     @BeforeEach
     void setup() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
                 create table k8s_cluster(cluster_id varchar primary key, prometheus_url varchar,
@@ -53,7 +54,7 @@ class AlertRecoveryMapperTest {
                     labels varchar, annotations varchar, starts_at timestamp(3) not null, ends_at timestamp(3),
                     received_at timestamp(3) not null, unique(cluster_id, fingerprint, starts_at))
                 """);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformTenantNamespaceMapper.xml"),
                 new ClassPathResource("mapper/k8s/PlatformAlertEventMapper.xml"));
@@ -62,8 +63,8 @@ class AlertRecoveryMapperTest {
 
     @Test
     void lateFiringCannotReopenOrRewriteAResolvedEpisodeButANewStartCanFire() {
-        var first = fire("c", "HighCPU", "cpu", 101, 110);
-        var resolved = resolve(first, 120, 130);
+        PlatformAlertEvent first = fire("c", "HighCPU", "cpu", 101, 110);
+        PlatformAlertEvent resolved = resolve(first, 120, 130);
         assertThat(resolved.getId()).isEqualTo(first.getId());
         assertThat(resolved.getStatus()).isEqualTo("resolved");
         assertThat(resolved.getEndsAt()).isEqualTo(at(120));
@@ -78,7 +79,7 @@ class AlertRecoveryMapperTest {
         assertThat(firingIds()).isEmpty();
         assertThat(alerts.countFiringByNamespace("c", null, null)).isEmpty();
 
-        var next = fire("c", "HighCPU", "cpu", 151, 160);
+        PlatformAlertEvent next = fire("c", "HighCPU", "cpu", 151, 160);
         fire("c", "Watchdog", "heartbeat", 170, 180);
         assertThat(next.getId()).isNotEqualTo(first.getId());
         assertThat(read(first)).isEqualTo(resolved);
@@ -112,8 +113,8 @@ class AlertRecoveryMapperTest {
 
     @Test
     void pageUsesIdOrderAndFindsEarliestLaterStartEvenWhenAlreadyResolved() {
-        var last = fire("c", "HighCPU", "cpu", 500, 510);
-        var first = fire("c", "HighCPU", "cpu", 100, 110);
+        PlatformAlertEvent last = fire("c", "HighCPU", "cpu", 500, 510);
+        PlatformAlertEvent first = fire("c", "HighCPU", "cpu", 100, 110);
         fire("other", "HighCPU", "cpu", 101, 111);
         resolve(fire("c", "OtherName", "cpu", 102, 112), 120, 130);
         resolve(fire("c", "HighCPU", "other", 103, 113), 120, 130);
@@ -128,18 +129,18 @@ class AlertRecoveryMapperTest {
 
     @Test
     void confirmationPreservesReceiptAndARealRecoveryCanCorrectTheEndTime() {
-        var row = fire("c", "HighCPU", "cpu", 101, 111);
-        var episode = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
+        PlatformAlertEvent row = fire("c", "HighCPU", "cpu", 101, 111);
+        FiringEpisode episode = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
         assertThat(alerts.resolveIfUnchanged(TARGET, episode, at(950))).isOne();
         assertThat(alerts.resolveIfUnchanged(TARGET, episode, at(970))).isZero();
-        var confirmed = read(row);
+        PlatformAlertEvent confirmed = read(row);
         assertThat(confirmed.getStatus()).isEqualTo("resolved");
         assertThat(confirmed.getEndsAt()).isEqualTo(at(950));
         assertThat(confirmed.getReceivedAt()).isEqualTo(row.getReceivedAt());
         assertThat(firingIds()).isEmpty();
         assertThat(alerts.countFiringByNamespace("c", null, null)).isEmpty();
 
-        var corrected = resolve(row, 400, 980);
+        PlatformAlertEvent corrected = resolve(row, 400, 980);
         assertThat(corrected.getEndsAt()).isEqualTo(at(400));
         assertThat(corrected.getReceivedAt()).isEqualTo(at(980));
         corrected.setEndsAt(null);
@@ -150,13 +151,13 @@ class AlertRecoveryMapperTest {
 
     @Test
     void confirmationRejectsRepushAndClusterChangesDuringTheCheck() {
-        var row = fire("c", "HighCPU", "cpu", 101, 111);
-        var episode = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
-        var resent = fire("c", "HighCPU", "cpu", 101, 112);
+        PlatformAlertEvent row = fire("c", "HighCPU", "cpu", 101, 111);
+        FiringEpisode episode = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
+        PlatformAlertEvent resent = fire("c", "HighCPU", "cpu", 101, 112);
         assertThat(alerts.resolveIfUnchanged(TARGET, episode, at(950))).isZero();
         assertThat(read(row)).isEqualTo(resent);
 
-        var fresh = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
+        FiringEpisode fresh = alerts.firingPage("c", CUTOFF, 0, 1).getFirst();
         db.update("update k8s_cluster set enabled=0 where cluster_id='c'");
         assertThat(alerts.resolveIfUnchanged(TARGET, fresh, at(950))).isZero();
         db.update("update k8s_cluster set enabled=1, prometheus_url='http://changed' where cluster_id='c'");
@@ -177,13 +178,13 @@ class AlertRecoveryMapperTest {
                 "KubeDeploymentReplicasMismatch", 1, "KubePodNotReady", 1, "CPUThrottlingHigh", 1);
         Map<String, List<Map<String, String>>> instances = new HashMap<>();
         List<Long> liveIds = new ArrayList<>();
-        for (var entry : active.entrySet()) {
+        for (Map.Entry<String, Integer> entry : active.entrySet()) {
             String name = entry.getKey();
             String key = name.equals("KubeDeploymentReplicasMismatch") ? "deployment" : "pod";
             List<Map<String, String>> live = new ArrayList<>();
             for (int i = 0; i < entry.getValue() + old.getOrDefault(name, 0); i++) {
                 String value = "resource-" + i;
-                var event = fire("c", name, name + i, 100 + i, 200);
+                PlatformAlertEvent event = fire("c", name, name + i, 100 + i, 200);
                 event.setLabels("""
                         {"alertname":"%s","namespace":"demo","%s":"%s","prometheus":"monitor/main"}
                         """.formatted(name, key, value));
@@ -201,8 +202,8 @@ class AlertRecoveryMapperTest {
             instances.forEach((name, labels) -> result.put(name, new AlertRuleSnapshot(call.getArgument(1), labels)));
             return result;
         });
-        var service = new AlertRecoveryService(alerts, client);
-        var now = at(0).toInstant().plusSeconds(3600);
+        AlertRecoveryService service = new AlertRecoveryService(alerts, client);
+        Instant now = at(0).toInstant().plusSeconds(3600);
         service.reconcile(now);
         assertThat(firingIds()).hasSize(52);
         service.reconcile(now.plusSeconds(120));
@@ -214,7 +215,7 @@ class AlertRecoveryMapperTest {
     }
 
     private List<Long> firingIds() {
-        var query = new PlatformAlertEventQuery();
+        PlatformAlertEventQuery query = new PlatformAlertEventQuery();
         query.setClusterId("c");
         query.setStatus("firing");
         query.setExcludeWatchdog(true);
@@ -223,7 +224,7 @@ class AlertRecoveryMapperTest {
     }
 
     private PlatformAlertEvent fire(String cluster, String name, String fingerprint, int start, int received) {
-        var row = new PlatformAlertEvent();
+        PlatformAlertEvent row = new PlatformAlertEvent();
         row.setClusterId(cluster);
         row.setNamespace("demo");
         row.setAlertname(name);
@@ -239,7 +240,7 @@ class AlertRecoveryMapperTest {
     }
 
     private PlatformAlertEvent resolve(PlatformAlertEvent row, int end, int received) {
-        var event = read(row);
+        PlatformAlertEvent event = read(row);
         event.setStatus("resolved");
         event.setEndsAt(at(end));
         event.setReceivedAt(at(received));

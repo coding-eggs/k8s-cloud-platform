@@ -11,8 +11,8 @@ class GpuNativeQuotaTest {
     private static final String KEY = "requests.deviceclass.resource.kubernetes.io/rtx";
 
     @Test void overlaysOnlyOwnedKeysAndRequiresObservedHardAndUsed() {
-        var desired = Map.of(KEY,2L);
-        var rq = GpuNativeQuota.desired(null,NS,UID,desired);
+        Map<String, Long> desired = Map.of(KEY,2L);
+        ResourceQuota rq = GpuNativeQuota.desired(null,NS,UID,desired);
         rq.getSpec().getHard().put("requests.cpu",new Quantity("8"));
         assertThat(GpuNativeQuota.effective(rq,NS,UID,desired)).isFalse();
         rq.setStatus(new ResourceQuotaStatusBuilder().withHard(Map.of(KEY,new Quantity("2")))
@@ -20,7 +20,8 @@ class GpuNativeQuotaTest {
         assertThat(GpuNativeQuota.effective(rq,NS,UID,desired)).isTrue();
         assertThat(GpuNativeQuota.used(rq,"deviceclass.resource.kubernetes.io/rtx")).isEqualTo(1L);
         assertThat(GpuNativeQuota.used(rq,"deviceclass.resource.kubernetes.io/a100")).isNull();
-        var updated = GpuNativeQuota.desired(rq,NS,UID,Map.of("requests.deviceclass.resource.kubernetes.io/a100",0L));
+        ResourceQuota updated =
+                GpuNativeQuota.desired(rq,NS,UID,Map.of("requests.deviceclass.resource.kubernetes.io/a100",0L));
         assertThat(updated.getSpec().getHard()).containsEntry("requests.cpu",new Quantity("8"))
                 .containsEntry(KEY,new Quantity("2"));
         assertThat(GpuNativeQuota.effective(updated,NS,UID,Map.of("requests.deviceclass.resource.kubernetes.io/a100",0L))).isFalse();
@@ -28,10 +29,11 @@ class GpuNativeQuotaTest {
     }
 
     @Test void rejectsScopedQuotaAndNameCollision() {
-        var rq = GpuNativeQuota.desired(null,NS,UID,Map.of(KEY,1L));
+        ResourceQuota rq = GpuNativeQuota.desired(null,NS,UID,Map.of(KEY,1L));
         rq.getSpec().setScopes(List.of("BestEffort"));
         assertThatThrownBy(() -> GpuNativeQuota.desired(rq,NS,UID,Map.of(KEY,1L))).isInstanceOf(IllegalStateException.class);
-        var foreign = new ResourceQuotaBuilder().withNewMetadata().withName(GpuNativeQuota.NAME).endMetadata().build();
+        ResourceQuota foreign =
+                new ResourceQuotaBuilder().withNewMetadata().withName(GpuNativeQuota.NAME).endMetadata().build();
         assertThatThrownBy(() -> GpuNativeQuota.desired(foreign,NS,UID,Map.of(KEY,1L))).isInstanceOf(IllegalStateException.class);
     }
 }

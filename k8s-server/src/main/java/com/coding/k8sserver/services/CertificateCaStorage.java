@@ -5,7 +5,11 @@ import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenant;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -23,7 +27,7 @@ class CertificateCaStorage {
 
     void lockForCreation(String clusterId, String namespace) {
         clusters.lockLifecycle(clusterId);
-        var rows = allocations.selectByClusterAndNs(clusterId, namespace);
+        List<PlatformTenantNamespace> rows = allocations.selectByClusterAndNs(clusterId, namespace);
         if (rows.size() == 1) {
             members.lockTenant(rows.getFirst().getTenantId());
         }
@@ -34,7 +38,7 @@ class CertificateCaStorage {
         if (clusterId == null || clusterId.isBlank()) {
             throw invalid("请选择集群");
         }
-        var rows = allocations.selectByClusterAndNs(clusterId, namespace);
+        List<PlatformTenantNamespace> rows = allocations.selectByClusterAndNs(clusterId, namespace);
         if (rows.isEmpty()) {
             return new CaStorage(null, null, null);
         }
@@ -44,20 +48,20 @@ class CertificateCaStorage {
         if (rows.size() != 1) {
             return blocked("集群 CA 所在命名空间有多条分配记录，请先核对归属。");
         }
-        var row = rows.getFirst();
+        PlatformTenantNamespace row = rows.getFirst();
         if (!"ACTIVE".equals(row.getLifecycle()) || row.getId() == null || row.getId().isBlank()
                 || row.getTenantId() == null || row.getTenantId().isBlank()
                 || row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis()) {
             return blocked("集群 CA 所在命名空间的分配已失效，请先核对分配状态。");
         }
-        var tenant = tenants.selectByPrimaryKey(row.getTenantId());
+        PlatformTenant tenant = tenants.selectByPrimaryKey(row.getTenantId());
         if (tenant == null || !Byte.valueOf((byte) 1).equals(tenant.getStatus())) {
             return blocked("集群 CA 所在命名空间的租户不存在或已停用。");
         }
         if (members.hasNonAdminMember(row.getTenantId())) {
             return blocked("该租户含非平台管理员成员。请将 CA 密钥保存在仅由平台管理的空间。");
         }
-        var current = client.namespaces().withName(namespace).get();
+        Namespace current = client.namespaces().withName(namespace).get();
         if (current == null || current.getMetadata().getDeletionTimestamp() != null) {
             return blocked("集群 CA 所在命名空间不存在或正在删除。");
         }

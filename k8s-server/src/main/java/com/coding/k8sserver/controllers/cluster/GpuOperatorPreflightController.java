@@ -9,6 +9,7 @@ import com.coding.k8score.operations.core.GpuOperatorPreflight;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,8 +38,8 @@ public class GpuOperatorPreflightController implements AccessBoundaryAware {
     @Operation(summary = "读取 NVIDIA GPU Operator 安装条件和集群组件归属")
     public ResponseData<GpuOperatorPreflightDTO> preflight(@RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
-        var client = clientFactory.getAdminClient(clusterId);
-        var nodes = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
+        KubernetesClient client = clientFactory.getAdminClient(clusterId);
+        CoreV1NodeOperations nodes = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
         return new ResponseData<>(new GpuOperatorPreflight(client, nodes).inspect(clusterId));
     }
 }

@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 告警列表。
@@ -132,16 +133,17 @@ public class AlertService {
 
     @Transactional
     public List<PlatformAlertEventMapper.HandlingEntry> handling(long id, String action, String note) {
-        var actor = authContext.current();
+        TokenUserInfo actor = authContext.current();
         if (mapper.lockEvent(id, alertTenant(actor)) == null) {
             throw new IllegalArgumentException("没有可访问的告警记录");
         }
-        var entries = mapper.handling(id);
+        List<PlatformAlertEventMapper.HandlingEntry> entries = mapper.handling(id);
         if (action == null) {
             return entries;
         }
         if ("CLAIM".equals(action)) {
-            var owner = entries.stream().filter(e -> "CLAIM".equals(e.kind())).findFirst();
+            Optional<PlatformAlertEventMapper.HandlingEntry> owner =
+                    entries.stream().filter(e -> "CLAIM".equals(e.kind())).findFirst();
             if (owner.isPresent()) {
                 if (owner.get().actor().equals(actor.getUsername())) {
                     return entries;

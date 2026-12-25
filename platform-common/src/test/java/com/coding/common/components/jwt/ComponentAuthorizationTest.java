@@ -14,7 +14,7 @@ class ComponentAuthorizationTest {
     @Test void anExpiredBearerHasASafeCancellationReason() {
         JwtDecoder decoder = mock();
         PermissionClosureService live = mock();
-        var check = new ComponentAuthorization(decoder, live, "data");
+        ComponentAuthorization check = new ComponentAuthorization(decoder, live, "data");
         when(decoder.decode("expired")).thenThrow(new JwtException("decoder details"));
         assertThatThrownBy(() -> check.checkBearer("Bearer expired", false))
                 .isInstanceOf(ComponentAuthorization.Denied.class)
@@ -25,8 +25,8 @@ class ComponentAuthorizationTest {
     @Test void checksEachStageAndNeverTrustsStaleRoles() {
         JwtDecoder decoder = mock();
         PermissionClosureService live = mock();
-        var check = new ComponentAuthorization(decoder, live, "data");
-        var jwt = Jwt.withTokenValue("old").header("alg","test").expiresAt(Instant.now().plusSeconds(60))
+        ComponentAuthorization check = new ComponentAuthorization(decoder, live, "data");
+        Jwt jwt = Jwt.withTokenValue("old").header("alg","test").expiresAt(Instant.now().plusSeconds(60))
                 .claim("data", Map.of("username","alice","platformRoles",List.of("admin"))).build();
         when(decoder.decode("old")).thenReturn(jwt);
         when(live.view("alice",null)).thenReturn(

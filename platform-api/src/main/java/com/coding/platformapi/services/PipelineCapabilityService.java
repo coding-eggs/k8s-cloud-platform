@@ -63,9 +63,9 @@ public class PipelineCapabilityService {
      * @param namespace 构建缓存是**按命名空间**的（每 ns 一块长期卷）；留空 = 不回缓存那一段
      */
     public Capability available(String clusterId, String tenantId, String namespace) {
-        var ci = tektonFlag(clusterId);
+        ComponentFlagDTO ci = tektonFlag(clusterId);
         String reason = ComponentFeatureGuard.unavailableReason(ci);
-        var warnings = new ArrayList<String>();
+        ArrayList<String> warnings = new ArrayList<String>();
         if (reason == null) {
             warnings.add(ci.warning());
             reason = workspaceUnavailableReason(clusterId, warnings);
@@ -149,7 +149,7 @@ public class PipelineCapabilityService {
     /** 工作区默认使用集群默认类。旧版适配器未标注默认类时沿用动态供应能力检查。 */
     private String workspaceUnavailableReason(String clusterId, List<String> warnings) {
         try {
-            var classes = storageClasses.provisioners(clusterId);
+            List<StorageClassProvisionerDTO> classes = storageClasses.provisioners(clusterId);
             // 所有默认标记都缺失时才兼容旧数据。只要有显式标记，就只检查标为默认的存储类。
             boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
             boolean available = false;

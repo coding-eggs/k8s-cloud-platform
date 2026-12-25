@@ -5,10 +5,14 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import com.coding.k8sserver.kube.ManifestApplier;
 import com.coding.k8sserver.services.GpuQuotaManagement;
 import com.coding.k8sserver.services.GpuRollout;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
+import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.ResourceRequirements;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -36,29 +40,29 @@ public class AppGpuRelease {
 
     /** Validate declared steady-state demand. Kubernetes accounts for live Pods, including rolling updates. */
     void check(String cluster, String tenant, String manifest, View renderedQuota) {
-        var views = new HashMap<String,View>();
-        var needs = new HashMap<Scope,Long>();
-        var objects = ManifestApplier.parse(manifest);
-        var hpaMinimum = new HashMap<String,Integer>();
-        for (var obj : objects) {
+        HashMap<String, GpuNamespaceQuota.View> views = new HashMap<String,View>();
+        HashMap<Scope, Long> needs = new HashMap<Scope,Long>();
+        List<GenericKubernetesResource> objects = ManifestApplier.parse(manifest);
+        HashMap<String, Integer> hpaMinimum = new HashMap<String,Integer>();
+        for (GenericKubernetesResource obj : objects) {
             if (!"HorizontalPodAutoscaler".equals(obj.getKind())) {
                 continue;
             }
-            var spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
-            var ref = AppGpuPlacement.map(spec.get("scaleTargetRef"));
+            Map<String, Object> spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
+            Map<String, Object> ref = AppGpuPlacement.map(spec.get("scaleTargetRef"));
             if (spec.get("minReplicas") instanceof Number min) {
                 hpaMinimum.put(obj.getMetadata().getNamespace() + "/" + ref.get("name"), min.intValue());
             }
         }
-        for (var obj : objects) {
+        for (GenericKubernetesResource obj : objects) {
             if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) {
                 continue;
             }
-            var spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
+            Map<String, Object> spec = AppGpuPlacement.map(obj.getAdditionalProperties().get("spec"));
             if (spec.get("template") == null) {
                 continue;
             }
-            var template = K8S.convertValue(spec.get("template"), PodTemplateSpec.class);
+            PodTemplateSpec template = K8S.convertValue(spec.get("template"), PodTemplateSpec.class);
             if (template.getMetadata() == null) {
                 continue;
             }
@@ -68,8 +72,9 @@ public class AppGpuRelease {
             }
             String ns = obj.getMetadata().getNamespace();
             String name = obj.getMetadata().getName();
-            var view = views.computeIfAbsent(ns, n -> renderedQuota == null ? quota(cluster,n) : renderedQuota);
-            var row = approved(view, specId);
+            GpuNamespaceQuota.View view =
+                    views.computeIfAbsent(ns, n -> renderedQuota == null ? quota(cluster,n) : renderedQuota);
+            GpuNamespaceQuota.Row row = approved(view, specId);
             int cards = cards(template, row.resourceKey());
             int replicas = spec.get("replicas") instanceof Number n ? n.intValue()
                     : hpaMinimum.getOrDefault(ns + "/" + name, 1);
@@ -97,13 +102,14 @@ public class AppGpuRelease {
         if (!quotaShort && !supplyShort) {
             return;
         }
-        var live = clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
+        Deployment live =
+                clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
         if (live == null || live.getSpec() == null || live.getStatus() == null
                 || !Objects.equals(live.getSpec().getReplicas(), replicas)
                 || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) {
             return;
         }
-        var prior = live.getSpec().getTemplate();
+        PodTemplateSpec prior = live.getSpec().getTemplate();
         if (prior == null || prior.getMetadata() == null
                 || !row.specId().equals(prior.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL))) {
             return;
@@ -113,7 +119,8 @@ public class AppGpuRelease {
         if (oldApp == null || newApp == null) {
             return;
         }
-        var oldLimit = oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
+        Quantity oldLimit =
+                oldApp.getResources() == null ? null : oldApp.getResources().getLimits().get(row.resourceKey());
         if (oldLimit == null) {
             return;
         }
@@ -135,10 +142,10 @@ public class AppGpuRelease {
     }
 
     static int cards(PodTemplateSpec template, String key) {
-        var main = appContainer(template);
-        var res = main == null ? null : main.getResources();
-        var limit = res == null ? null : res.getLimits().get(key);
-        var request = res == null ? null : res.getRequests().get(key);
+        Container main = appContainer(template);
+        ResourceRequirements res = main == null ? null : main.getResources();
+        Quantity limit = res == null ? null : res.getLimits().get(key);
+        Quantity request = res == null ? null : res.getRequests().get(key);
         if (limit != null) {
             int count = limit.getNumericalAmount().intValueExact();
             if (count > 0 && (request == null || request.getNumericalAmount().compareTo(limit.getNumericalAmount()) == 0)) {

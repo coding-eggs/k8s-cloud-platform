@@ -10,11 +10,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 启动自检（网关 spec §8.5）：auth 的每个 {@code /internal/**} 端点都必须有 service=platform-auth 的权限行，
@@ -54,7 +56,7 @@ public class InternalEndpointCrossCheckRunner implements SmartInitializingSingle
                 .map(PermissionRegistry.Rule::from)
                 .filter(r -> PlatformServices.AUTH.equals(r.service()))
                 .toList());
-        var gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.AUTH, internal, registry);
+        List<Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.AUTH, internal, registry);
         if (!gaps.isEmpty()) {
             String msg = "[RBAC] 以下 auth 内部端点没有 service=platform-auth 的权限行（网关会一律拒绝），启动失败: " + gaps;
             log.error(msg);
@@ -65,7 +67,7 @@ public class InternalEndpointCrossCheckRunner implements SmartInitializingSingle
     private static List<Endpoint> endpoints(RequestMappingHandlerMapping handlerMapping) {
         List<Endpoint> eps = new ArrayList<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
-            var methods = info.getMethodsCondition().getMethods();
+            Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
             for (String p : info.getPatternValues()) {
                 // 映射未限定 HTTP 方法时，以通配方法参与权限覆盖检查。
                 if (methods.isEmpty()) {

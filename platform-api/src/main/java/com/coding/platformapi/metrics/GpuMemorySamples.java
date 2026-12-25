@@ -29,13 +29,13 @@ final class GpuMemorySamples {
 
     static List<DeviceMemory> latest(List<PromResult<Labels>> series, Set<String> bound) {
         Map<String, NavigableMap<Long, Sample>> samples = new TreeMap<>();
-        for (var row : series) {
-            var labels = row.getMetric();
+        for (PromResult<Labels> row : series) {
+            Labels labels = row.getMetric();
             if (labels == null || labels.uuid() == null || !labels.uuid().startsWith("GPU-")
                     || labels.partition() != null || row.getValues() == null) {
                 continue;
             }
-            for (var point : row.getValues()) {
+            for (List<String> point : row.getValues()) {
                 if (point.size() != 2) {
                     continue;
                 }
@@ -45,7 +45,7 @@ final class GpuMemorySamples {
                     if (value < 0 || value > Integer.MAX_VALUE) {
                         continue;
                     }
-                    var sample = samples.computeIfAbsent(labels.uuid(), unused -> new TreeMap<>())
+                    Sample sample = samples.computeIfAbsent(labels.uuid(), unused -> new TreeMap<>())
                             .computeIfAbsent(millis, unused -> new Sample());
                     sample.metrics.put(labels.metric(), value);
                     if (bound.contains(labels.workload())) {
@@ -59,8 +59,8 @@ final class GpuMemorySamples {
         List<DeviceMemory> result = new ArrayList<>();
         samples.forEach((uuid, values) -> {
             // 按 GPU 取最新采样时刻。该时刻缺失的显存指标保留为空，不从旧采样补值。
-            var last = values.lastEntry();
-            var v = last.getValue().metrics;
+            Map.Entry<Long, Sample> last = values.lastEntry();
+            Map<String, Long> v = last.getValue().metrics;
             result.add(new DeviceMemory(uuid, v.get("DCGM_FI_DEV_FB_TOTAL"), v.get("DCGM_FI_DEV_FB_USED"),
                     v.get("DCGM_FI_DEV_FB_FREE"), Instant.ofEpochMilli(last.getKey()).toString(), last.getValue().workloads));
         });

@@ -140,7 +140,7 @@ class PermissionServiceTest {
     @Test
     void update_row_of_other_service_rejected_and_zero_writes() {
         db.add(authRow());
-        var r = req("API", "/internal/clients/remove", "POST", "platform:oauth-client:manage");
+        PermissionPointRequest r = req("API", "/internal/clients/remove", "POST", "platform:oauth-client:manage");
         r.setId("pa");
         assertThatThrownBy(() -> svc.update(r))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(1004));
@@ -149,7 +149,7 @@ class PermissionServiceTest {
 
     @Test
     void update_moving_pattern_away_from_endpoint_rejected() {
-        var r = req("API", "/tenant/rename", "POST", "platform:tenant:provision"); // 覆盖从 /tenant/create 移走
+        PermissionPointRequest r = req("API", "/tenant/rename", "POST", "platform:tenant:provision"); // 覆盖从 /tenant/create 移走
         r.setId("p1");
         assertThatThrownBy(() -> svc.update(r))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10031));
@@ -191,7 +191,7 @@ class PermissionServiceTest {
 
     @Test
     void update_persists_merged_row_and_hot_swaps_wider_pattern() {
-        var r = req("API", "/role/**", "POST", "platform:role:read"); // 放宽 pattern（仍覆盖 /role/list）
+        PermissionPointRequest r = req("API", "/role/**", "POST", "platform:role:read"); // 放宽 pattern（仍覆盖 /role/list）
         r.setId("p2");
         svc.update(r);
         ArgumentCaptor<PlatformPermission> cap = ArgumentCaptor.forClass(PlatformPermission.class);
@@ -204,7 +204,7 @@ class PermissionServiceTest {
 
     @Test
     void update_unknown_id_rejected() {
-        var r = req("API", "/role/list", "POST", "platform:role:read");
+        PermissionPointRequest r = req("API", "/role/list", "POST", "platform:role:read");
         r.setId("nope");
         assertThatThrownBy(() -> svc.update(r))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> assertThat(e.getCode()).isEqualTo(10027));
@@ -252,7 +252,7 @@ class PermissionServiceTest {
     }
 
     private static PlatformPermission row(String id, String domain, String resource, String action, String code) {
-        var p = new PlatformPermission();
+        PlatformPermission p = new PlatformPermission();
         p.setId(id);
         p.setDomain(domain);
         p.setResource(resource);
@@ -262,7 +262,7 @@ class PermissionServiceTest {
     }
 
     private static PermissionPointRequest req(String domain, String resource, String action, String code) {
-        var r = new PermissionPointRequest();
+        PermissionPointRequest r = new PermissionPointRequest();
         r.setDomain(domain);
         r.setResource(resource);
         r.setAction(action);

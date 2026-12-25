@@ -25,7 +25,7 @@ public class TenantCertificateController extends AbstractCertificateController {
     @Operation(summary = "列出可挂载的证书")
     @PostMapping("/mount-options")
     public ResponseData<List<Mountable>> mountOptions(@RequestBody MountQuery request) {
-        var s = access.mounts(request);
+        CertificateAccess.Scope s = access.mounts(request);
         return new ResponseData<>(references.options(s, access.reader(s)));
     }
 }

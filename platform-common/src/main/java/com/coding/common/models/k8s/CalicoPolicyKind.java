@@ -16,7 +16,7 @@ public enum CalicoPolicyKind {
     CalicoPolicyKind(String segment) { this.segment = segment; }
 
     public static CalicoPolicyKind fromSegment(String segment) {
-        for (var kind : values()) {
+        for (CalicoPolicyKind kind : values()) {
             if (kind.segment.equals(segment)) {
                 return kind;
             }

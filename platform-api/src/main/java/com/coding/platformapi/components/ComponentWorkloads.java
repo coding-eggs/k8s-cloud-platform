@@ -27,7 +27,7 @@ public final class ComponentWorkloads {
         if ("gpu-operator".equals(code) && !"gpu-operator".equals(ns)) {
             return List.of();
         }
-        var probes = new Probes(code, row.getInstalledChartVersion() != null);
+        Probes probes = new Probes(code, row.getInstalledChartVersion() != null);
         probes.add(ns, row.getWorkloadKind(), true, primary);
         switch (code) {
             case "prometheus-operator" -> {
@@ -117,7 +117,7 @@ public final class ComponentWorkloads {
         // 仅对平台实际安装的固定工作负载报缺失，不要求外部安装具有相同的可选组件。
         void add(String ns, String kind, boolean required, String... names) {
             for (String name : names) {
-                var target = new Target(code, ns, kind, name, null, null);
+                Target target = new Target(code, ns, kind, name, null, null);
                 targets.putIfAbsent(target, new Probe(target, required));
             }
         }

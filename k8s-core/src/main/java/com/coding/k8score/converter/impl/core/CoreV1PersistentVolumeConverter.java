@@ -3,6 +3,7 @@ package com.coding.k8score.converter.impl.core;
 import com.coding.common.models.k8s.dto.PersistentVolumeDTO;
 import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.util.QuantityUtil;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.PersistentVolume;
 import io.fabric8.kubernetes.api.model.PersistentVolumeSpec;
@@ -20,7 +21,7 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
     @Override
     public PersistentVolume convert(PersistentVolumeDTO dto) {
         // 平台侧不暴露 PV 写操作；此方法仅为满足接口，按 DTO 字段最小重建。
-        var spec = new PersistentVolumeSpec();
+        PersistentVolumeSpec spec = new PersistentVolumeSpec();
         spec.setAccessModes(dto.getAccessModes());
         spec.setStorageClassName(dto.getStorageClassName());
         spec.setPersistentVolumeReclaimPolicy(dto.getReclaimPolicy());
@@ -41,7 +42,7 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
             return null;
         }
         PersistentVolumeDTO dto = new PersistentVolumeDTO();
-        var metadata = pv.getMetadata();
+        ObjectMeta metadata = pv.getMetadata();
         if (metadata != null) {
             dto.setName(metadata.getName());
             dto.setLabels(metadata.getLabels() != null ? Map.copyOf(metadata.getLabels()) : Map.of());
@@ -49,7 +50,7 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
                 dto.setCreationTime(metadata.getCreationTimestamp());
             }
         }
-        var spec = pv.getSpec();
+        PersistentVolumeSpec spec = pv.getSpec();
         if (spec != null) {
             if (spec.getCapacity() != null && spec.getCapacity().get("storage") != null) {
                 dto.setCapacity(QuantityUtil.toBase(spec.getCapacity().get("storage")));

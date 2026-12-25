@@ -7,9 +7,12 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.IssuerSetup;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.CaStorage;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
@@ -58,14 +61,14 @@ public class CertificateIssuers {
     public record Catalog(List<Issuer> issuers, CaStorage clusterCa, String localCaBlockedReason) {}
 
     public Catalog list(KubernetesClient client, String clusterId, String namespace) {
-        var local = storage.inspect(client, clusterId, namespace, false);
-        var cluster = storage.inspect(client, clusterId, clusterResourceNamespace, true);
-        var result = new ArrayList<Issuer>();
+        CaStorage local = storage.inspect(client, clusterId, namespace, false);
+        CaStorage cluster = storage.inspect(client, clusterId, clusterResourceNamespace, true);
+        ArrayList<Issuer> result = new ArrayList<Issuer>();
         try {
             for (String kind : List.of("Issuer", "ClusterIssuer")) {
-                var ca = "ClusterIssuer".equals(kind) ? cluster : local;
-                for (var resource : resources(client, namespace, kind).list().getItems()) {
-                    var issuer = describe(resource);
+                CaStorage ca = "ClusterIssuer".equals(kind) ? cluster : local;
+                for (GenericKubernetesResource resource : resources(client, namespace, kind).list().getItems()) {
+                    Issuer issuer = describe(resource);
                     String reason = "CA".equals(issuer.type()) ? unavailable(ca, resource) : null;
                     result.add(reason == null ? issuer : new Issuer(kind, issuer.name(), issuer.type(), false, reason));
                 }
@@ -82,13 +85,14 @@ public class CertificateIssuers {
     public Issuer requireReady(KubernetesClient client, String clusterId, String namespace, String kind, String name) {
         CertificateRules.namespace(namespace);
         CertificateRules.name(name);
-        var current = resources(client, namespace, kind).withName(name).get();
+        GenericKubernetesResource current = resources(client, namespace, kind).withName(name).get();
         if (current == null) {
             throw invalid("签发者不存在，请重新选择");
         }
-        var issuer = describe(current);
+        Issuer issuer = describe(current);
         if ("CA".equals(issuer.type())) {
-            var ca = storage.inspect(client, clusterId, secretNamespace(kind, namespace), "ClusterIssuer".equals(kind));
+            CaStorage ca =
+                    storage.inspect(client, clusterId, secretNamespace(kind, namespace), "ClusterIssuer".equals(kind));
             String reason = unavailable(ca, current);
             if (reason != null) {
                 throw invalid(reason);
@@ -105,7 +109,9 @@ public class CertificateIssuers {
     public Issuer create(KubernetesClient client, IssuerSetup setup) {
         CertificateRules.namespace(setup.namespace());
         CertificateRules.name(setup.name());
-        var issuers = resources(client, setup.namespace(), setup.kind());
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> issuers =
+                resources(client, setup.namespace(), setup.kind());
         String ns = secretNamespace(setup.kind(), setup.namespace());
         String targetNs = "Issuer".equals(setup.kind()) ? ns : null;
         String name = setup.name();
@@ -113,7 +119,7 @@ public class CertificateIssuers {
         String binding = null;
         if ("Bootstrap".equals(setup.type()) || "CA".equals(setup.type())) {
             storage.lockForCreation(setup.clusterId(), ns);
-            var ca = storage.inspect(client, setup.clusterId(), ns, targetNs == null);
+            CaStorage ca = storage.inspect(client, setup.clusterId(), ns, targetNs == null);
             if (ca.blockedReason() != null) {
                 throw invalid(ca.blockedReason());
             }
@@ -123,7 +129,7 @@ public class CertificateIssuers {
             binding = ca.binding();
         }
         Map<String, ?> spec;
-        var current = issuers.withName(name).get();
+        GenericKubernetesResource current = issuers.withName(name).get();
         if ("Bootstrap".equals(setup.type())) {
             if (name.length() > 50) {
                 throw invalid("初始化内部 CA 时名称不能超过 50 个字符");
@@ -152,16 +158,20 @@ public class CertificateIssuers {
                 throw invalid("请选择已有 CA、自签名或初始化内部 CA");
             }
         }
-        var resource = object(setup.kind(), targetNs, name, spec, bootstrap, binding);
+        GenericKubernetesResource resource = object(setup.kind(), targetNs, name, spec, bootstrap, binding);
         return describe(issuers.resource(resource).create());
     }
 
     // 始终使用本地 Issuer 引导根证书。三份资源可以连续提交，由 cert-manager 等待 Secret 就绪。
     // 发生部分失败时仅允许同一初始化流程继续，不对已有对象做 apply 或覆盖。
     private static void bootstrap(KubernetesClient client, String ns, String helper, String root, String owner, String binding) {
-        var helpers = client.genericKubernetesResources(ISSUER).inNamespace(ns);
-        var certificates = client.genericKubernetesResources(CERTIFICATE).inNamespace(ns);
-        var self = helpers.withName(helper).get();
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> helpers =
+                client.genericKubernetesResources(ISSUER).inNamespace(ns);
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> certificates =
+                client.genericKubernetesResources(CERTIFICATE).inNamespace(ns);
+        GenericKubernetesResource self = helpers.withName(helper).get();
         if (self != null) {
             requireOwned(self, owner, binding);
             if (self.get("spec", "selfSigned") == null) {
@@ -169,7 +179,7 @@ public class CertificateIssuers {
             }
         }
         boolean existingRoot = false;
-        for (var cert : certificates.list().getItems()) {
+        for (GenericKubernetesResource cert : certificates.list().getItems()) {
             if (root.equals(cert.getMetadata().getName())) {
                 requireOwned(cert, owner, binding);
                 if (!Boolean.TRUE.equals(cert.get("spec", "isCA")) || !root.equals(cert.get("spec", "secretName"))
@@ -182,7 +192,7 @@ public class CertificateIssuers {
                 throw conflict(root);
             }
         }
-        var secret = client.secrets().inNamespace(ns).withName(root).get();
+        Secret secret = client.secrets().inNamespace(ns).withName(root).get();
         if (secret != null && (!existingRoot || !owner.equals(secret.getMetadata().getLabels().get(BOOTSTRAP))
                 || !root.equals(secret.getMetadata().getAnnotations().get("cert-manager.io/certificate-name")))) {
             throw conflict(root);
@@ -192,7 +202,7 @@ public class CertificateIssuers {
         }
         if (!existingRoot) {
             // 根证书续期保持原密钥。更换信任根需要单独规划新旧 CA 并行的窗口。
-            var spec = Map.of("isCA", true, "commonName", root, "secretName", root,
+            Map<String, Object> spec = Map.of("isCA", true, "commonName", root, "secretName", root,
                     "issuerRef", Map.of("kind", "Issuer", "name", helper, "group", "cert-manager.io"),
                     "secretTemplate", Map.of("labels", Map.of(MANAGED_BY, "cert-manager", BOOTSTRAP, owner)),
                     "duration", "87600h", "renewBefore", "2160h",
@@ -202,7 +212,7 @@ public class CertificateIssuers {
     }
 
     private static void requireOwned(GenericKubernetesResource existing, String owner, String binding) {
-        var meta = existing.getMetadata();
+        ObjectMeta meta = existing.getMetadata();
         if (!Objects.equals(binding, meta.getAnnotations().get(CA_BINDING))) {
             throw invalid("初始化 CA 时的命名空间归属已变化，请核对已有资源并使用新名称。");
         }
@@ -228,7 +238,7 @@ public class CertificateIssuers {
 
     private static void checkCaSecret(KubernetesClient client, String ns, String name) {
         CertificateRules.name(name);
-        var secret = client.secrets().inNamespace(ns).withName(name).get();
+        Secret secret = client.secrets().inNamespace(ns).withName(name).get();
         if (secret == null || secret.getMetadata().getDeletionTimestamp() != null
                 || secret.getData() == null || secret.getData().getOrDefault("tls.key", "").isBlank()
                 || secret.getData().getOrDefault("tls.crt", "").isBlank()) {
@@ -236,10 +246,10 @@ public class CertificateIssuers {
         }
         try {
             byte[] data = Base64.getDecoder().decode(secret.getData().get("tls.crt"));
-            var cert = (X509Certificate) CertificateFactory.getInstance("X.509")
+            X509Certificate cert = (X509Certificate) CertificateFactory.getInstance("X.509")
                     .generateCertificate(new ByteArrayInputStream(data));
             cert.checkValidity();
-            var usage = cert.getKeyUsage();
+            boolean[] usage = cert.getKeyUsage();
             if (cert.getBasicConstraints() < 0 || (usage != null && !usage[5])) {
                 throw invalid("该 Secret 中的证书不能用于签发证书");
             }
@@ -249,7 +259,7 @@ public class CertificateIssuers {
     }
 
     private static Issuer describe(GenericKubernetesResource resource) {
-        var meta = resource.getMetadata();
+        ObjectMeta meta = resource.getMetadata();
         String type = "未知";
         if (resource.get("spec") instanceof Map<?, ?> spec) {
             if (spec.containsKey("ca")) {
@@ -273,7 +283,7 @@ public class CertificateIssuers {
         if (meta.getDeletionTimestamp() != null) {
             message = "签发者正在删除";
         } else if (resource.get("status", "conditions") instanceof List<?> conditions) {
-            for (var item : conditions) {
+            for (Object item : conditions) {
                 if (!(item instanceof Map<?, ?> c) || !"Ready".equals(c.get("type"))) {
                     continue;
                 }
@@ -290,14 +300,15 @@ public class CertificateIssuers {
     }
 
     private static GenericKubernetesResource object(String kind, String ns, String name, Map<String, ?> spec, String owner, String binding) {
-        var meta = new ObjectMetaBuilder().withName(name).withNamespace(ns).addToLabels(MANAGED_BY, "cert-manager");
+        ObjectMetaBuilder meta =
+                new ObjectMetaBuilder().withName(name).withNamespace(ns).addToLabels(MANAGED_BY, "cert-manager");
         if (owner != null) {
             meta.addToLabels(BOOTSTRAP, owner);
         }
         if (binding != null) {
             meta.addToAnnotations(CA_BINDING, binding);
         }
-        var resource = new GenericKubernetesResource();
+        GenericKubernetesResource resource = new GenericKubernetesResource();
         resource.setKind(kind);
         resource.setApiVersion("cert-manager.io/v1");
         resource.setMetadata(meta.build());
@@ -337,7 +348,7 @@ public class CertificateIssuers {
 
     public Set<String> signingKeys(KubernetesClient client, String ns) {
         CertificateRules.namespace(ns);
-        var names = new HashSet<String>();
+        HashSet<String> names = new HashSet<String>();
         collectSigningKeys(client, ns, ISSUER, names);
         if (clusterResourceNamespace.equals(ns)) {
             collectSigningKeys(client, null, CLUSTER, names);
@@ -353,14 +364,16 @@ public class CertificateIssuers {
     private boolean collectSigningKeys(KubernetesClient client, String ns, ResourceDefinitionContext type,
                                        Set<String> names) {
         try {
-            var resources = client.genericKubernetesResources(type);
-            var result = ns == null ? resources.list() : resources.inNamespace(ns).list();
+            MixedOperation<GenericKubernetesResource,
+                    GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources =
+                    client.genericKubernetesResources(type);
+            GenericKubernetesResourceList result = ns == null ? resources.list() : resources.inNamespace(ns).list();
             if (result == null || result.getItems() == null || (result.getMetadata() != null
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank())) {
                 throw invalid("无法完整核对 CA 签发资源，请稍后重试");
             }
             boolean found = false;
-            for (var item : result.getItems()) {
+            for (GenericKubernetesResource item : result.getItems()) {
                 String name = item.get("spec", "ca", "secretName");
                 if (name != null) {
                     names.add(name);

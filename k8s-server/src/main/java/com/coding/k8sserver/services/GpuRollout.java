@@ -3,6 +3,7 @@ package com.coding.k8sserver.services;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.apps.DeploymentStrategy;
+import io.fabric8.kubernetes.api.model.apps.RollingUpdateDeployment;
 
 /** 应用发布和工作负载共用。检查滚动更新能否启动首个新副本，不预留资源。 */
 public final class GpuRollout {
@@ -12,7 +13,7 @@ public final class GpuRollout {
         if (replicas <= 0 || (strategy != null && "Recreate".equals(strategy.getType()))) {
             return false;
         }
-        var rolling = strategy == null ? null : strategy.getRollingUpdate();
+        RollingUpdateDeployment rolling = strategy == null ? null : strategy.getRollingUpdate();
         // maxSurge 向上取整，maxUnavailable 向下取整。两者取整后都为零时允许停一个旧副本。
         return count(rolling == null ? null : rolling.getMaxSurge(), replicas, true) > 0
                 && count(rolling == null ? null : rolling.getMaxUnavailable(), replicas, false) == 0;

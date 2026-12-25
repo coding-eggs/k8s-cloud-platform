@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components;
 
+import io.fabric8.kubernetes.api.model.Secret;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -10,7 +11,7 @@ class HarborSecretObjectsTest {
 
     @Test
     void buildsBothKeysWithTheRequiredLengths() {
-        var secret = HarborSecretObjects.build("harbor", "platform-harbor-secrets");
+        Secret secret = HarborSecretObjects.build("harbor", "platform-harbor-secrets");
         Map<String, String> data = secret.getStringData();
         assertThat(data).containsKeys(HarborSecretObjects.ADMIN_PASSWORD_KEY,
                 HarborSecretObjects.SECRET_KEY);

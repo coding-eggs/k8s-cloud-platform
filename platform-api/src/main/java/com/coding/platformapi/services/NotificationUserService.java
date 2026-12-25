@@ -76,7 +76,7 @@ public class NotificationUserService {
         if (requested.isEmpty()) {
             return List.of();
         }
-        var allowed = new HashSet<String>();
+        HashSet<String> allowed = new HashSet<String>();
         if (StringUtils.hasText(tenantId)) {
             members.selectByTenantId(tenantId).forEach(member -> allowed.add(member.getUserId()));
         }

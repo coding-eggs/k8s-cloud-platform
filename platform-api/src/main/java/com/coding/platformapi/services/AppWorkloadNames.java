@@ -18,7 +18,7 @@ final class AppWorkloadNames {
     static void requireAvailable(PlatformAppServiceMapper services, String clusterId, String namespace,
                                  String appId, String slug, Collection<String> keys) {
         Set<String> requested = keys.stream().map(key -> AppObjectNames.objectName(slug, key)).collect(Collectors.toSet());
-        for (var claim : services.listWorkloadClaims(clusterId, namespace, appId, slug, requested)) {
+        for (PlatformAppServiceMapper.WorkloadClaim claim : services.listWorkloadClaims(clusterId, namespace, appId, slug, requested)) {
             if (claim.objectName() != null) {
                 check(requested, claim.objectName());
             }

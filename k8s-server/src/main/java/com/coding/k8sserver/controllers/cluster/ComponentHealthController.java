@@ -72,7 +72,7 @@ public class ComponentHealthController implements AccessBoundaryAware {
         if (query.targets() == null || query.targets().size() > 64 || !query.targets().stream().allMatch(this::allowed)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "组件诊断目标无效或超出允许探测的范围");
         }
-        var diagnostics = new ComponentDiagnostics(clients.getAdminClient(query.clusterId()));
+        ComponentDiagnostics diagnostics = new ComponentDiagnostics(clients.getAdminClient(query.clusterId()));
         return new ResponseData<>(query.targets().stream().map(diagnostics::inspect).toList());
     }
 }

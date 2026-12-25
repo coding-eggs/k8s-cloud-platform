@@ -12,21 +12,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CertificatePermissionTest {
     @Test void installAndUpgradeExposeTheSameScopedRoutes() throws IOException {
-        var db = Path.of("../platform-data/src/main/resources/db");
-        var sql = Files.readString(db.resolve("migration/V2026_12_15_1__managed_tls_certificates.sql"))
+        Path db = Path.of("../platform-data/src/main/resources/db");
+        String sql = Files.readString(db.resolve("migration/V2026_12_15_1__managed_tls_certificates.sql"))
                 .replace("\r", "").strip();
-        var install = Files.readString(db.resolve("install.sql")).replace("\r", "");
+        String install = Files.readString(db.resolve("install.sql")).replace("\r", "");
         assertThat(install).contains(sql, "'builtin_role_admin', 'perm_res_sec_list'")
                 .containsOnlyOnce("'/certificates/mount-options','POST'")
                 .doesNotContain("'/certificates/**'", "'/cluster/certificates/mount-options'");
         assertThat(sql).contains("'/certificates/mount-options','POST','tenant:secret:list'",
                 "rp.role_id,'perm_cert_mount_options'", "src.resource='/secrets/list' AND src.action='POST'");
         // 网关采用任一权限命中即放行的规则，确保不存在同时匹配的宽泛权限。
-        var routes = Pattern.compile("'API',\\s*'platform-api',\\s*'([^']+)',\\s*'POST',\\s*'([^']+)'")
+        List<PermissionRegistry.Rule> routes = Pattern.compile("'API',\\s*'platform-api',\\s*'([^']+)',\\s*'POST',\\s*'([^']+)'")
                 .matcher(install).results()
                 .map(row -> new PermissionRegistry.Rule("platform-api", "POST", row.group(1), row.group(2)))
                 .toList();
-        var registry = new PermissionRegistry(routes);
+        PermissionRegistry registry = new PermissionRegistry(routes);
         assertThat(registry.requiredCodes("platform-api", "POST", "/certificates/mount-options").orElseThrow())
                 .containsOnly("tenant:secret:list");
         assertThat(registry.requiredCodes("platform-api", "POST", "/certificates/usages").orElseThrow())
@@ -44,7 +44,7 @@ class CertificatePermissionTest {
                 assertThat(sql).contains("'/certificates" + path + "','POST','tenant:certificate:" + right + "'");
             }
         }
-        var readOnly = sql.substring(sql.lastIndexOf("INSERT IGNORE INTO platform_role_permission"));
+        String readOnly = sql.substring(sql.lastIndexOf("INSERT IGNORE INTO platform_role_permission"));
         assertThat(readOnly).contains("'tenant:secret:list'", "'perm_tenant_cert_list'", "'perm_tenant_cert_usages'")
                 .doesNotContain("perm_tenant_cert_issue", "perm_tenant_cert_update", "perm_tenant_cert_delete",
                         "perm_tenant_cert_renew");

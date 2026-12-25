@@ -4,12 +4,14 @@ import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -22,7 +24,7 @@ class GpuInstallationChecksTest {
     private static final String METRIC = "kubernetes_feature_enabled{name=\"DRAExtendedResource\",stage=\"\"} ";
 
     private static GpuOperatorPreflightDTO ready() {
-        var p = new GpuOperatorPreflightDTO();
+        GpuOperatorPreflightDTO p = new GpuOperatorPreflightDTO();
         p.setDraAvailable(true);
         p.setPrerequisitesAccess("ALLOWED");
         p.setNamespacePolicy("UNLABELED");
@@ -53,14 +55,14 @@ class GpuInstallationChecksTest {
             ", UNKNOWN"
     })
     void infersCdiOnlyFromRecognizedRuntimeVersions(String runtime, GpuOperatorPolicy.CdiSupport expected) {
-        var node = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO.NodeEvidence node = new GpuOperatorPreflightDTO.NodeEvidence();
         node.setRuntime(runtime);
         assertThat(node.getCdiSupport()).isEqualTo(expected);
     }
 
     @Test void onlyUnsupportedGpuTargetsBlockAndTheStatusSurvivesTheApiRoundTrip() {
-        var p = ready();
-        var node = new GpuOperatorPreflightDTO.NodeEvidence();
+        GpuOperatorPreflightDTO p = ready();
+        GpuOperatorPreflightDTO.NodeEvidence node = new GpuOperatorPreflightDTO.NodeEvidence();
         node.setName("gpu-node1");
         node.setOs("linux");
         node.setRuntime("containerd://1.6.39");
@@ -68,10 +70,11 @@ class GpuInstallationChecksTest {
         p.setNodes(List.of(node));
         assertThat(GpuOperatorPolicy.helmBlock(p)).isNull();
         node.setDiscovery("DISCOVERED");
-        var json = JsonMapper.builder().build();
-        var payload = json.writeValueAsString(p);
+        JsonMapper json = JsonMapper.builder().build();
+        String payload = json.writeValueAsString(p);
         assertThat(payload).contains("\"cdiSupport\":\"UNSUPPORTED\"");
-        var decoded = json.readValue(payload.replace("UNSUPPORTED", "ALWAYS_ENABLED"), GpuOperatorPreflightDTO.class);
+        GpuOperatorPreflightDTO decoded =
+                json.readValue(payload.replace("UNSUPPORTED", "ALWAYS_ENABLED"), GpuOperatorPreflightDTO.class);
         assertThat(GpuOperatorPolicy.helmBlock(decoded)).contains("gpu-node1", "1.6.39", "CDI");
         for (String runtime : List.of("containerd://1.7.20", "containerd://2.2.1", "containerd://2.4.3",
                 "containerd://unknown", "cri-o://1.36.0")) {
@@ -86,18 +89,18 @@ class GpuInstallationChecksTest {
         assertThat(GpuInstallationChecks.parseFeature(METRIC.replace("DRAExtendedResource", "DRAExtendedResourceOther") + "1")).isNull();
         assertThat(GpuInstallationChecks.parseFeature(METRIC + "0")).isFalse();
         assertThat(GpuInstallationChecks.parseFeature("kubernetes_feature_enabled{stage=\"Beta\",name=\"DRAExtendedResource\"} 1.0\n")).isTrue();
-        var p = ready();
+        GpuOperatorPreflightDTO p = ready();
         assertThat(GpuOperatorPolicy.helmBlock(p)).isNull();
         p.setApiServerDraExtendedResource(false);
         assertThat(GpuOperatorPolicy.helmBlock(p)).contains("API Server");
     }
 
     @Test void checksOnlyGpuTargetsAndNeverPersistsTheProbe() throws Exception {
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         List<String> requests = new CopyOnWriteArrayList<>();
-        var mode = new AtomicReference<>("allow");
+        AtomicReference<String> mode = new AtomicReference<>("allow");
         server.createContext("/", exchange -> {
-            var path = exchange.getRequestURI().getPath();
+            String path = exchange.getRequestURI().getPath();
             int status = 200;
             String response;
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
@@ -115,18 +118,18 @@ class GpuInstallationChecksTest {
                     response = "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"code\":403,\"reason\":\"Forbidden\",\"message\":\"violates PodSecurity restricted\"}";
                 }
             }
-            var bytes = response.getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length);
-            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+            try (OutputStream out = exchange.getResponseBody()) { out.write(bytes); }
         });
         server.start();
-        try (var client = new KubernetesClientBuilder().withConfig(new ConfigBuilder()
+        try (KubernetesClient client = new KubernetesClientBuilder().withConfig(new ConfigBuilder()
                 .withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build()).build()) {
-            var p = ready();
-            var cpu = new GpuOperatorPreflightDTO.NodeEvidence();
+            GpuOperatorPreflightDTO p = ready();
+            GpuOperatorPreflightDTO.NodeEvidence cpu = new GpuOperatorPreflightDTO.NodeEvidence();
             cpu.setName("cpu");
             cpu.setDiscovery("PENDING");
-            var gpu = new GpuOperatorPreflightDTO.NodeEvidence();
+            GpuOperatorPreflightDTO.NodeEvidence gpu = new GpuOperatorPreflightDTO.NodeEvidence();
             gpu.setName("gpu-node1");
             gpu.setWslGpuHint(true);
             gpu.setRuntime("containerd://2.2.1");

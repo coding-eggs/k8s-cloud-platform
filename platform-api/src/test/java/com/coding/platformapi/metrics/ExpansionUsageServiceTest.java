@@ -12,6 +12,7 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.services.NamespaceStatService;
 import java.util.List;
+import java.util.regex.Matcher;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.util.regex.Pattern;
@@ -29,12 +30,12 @@ class ExpansionUsageServiceTest {
     final ExpansionUsageService service = new ExpansionUsageService(allocations, requests, auth, clusters, stats, thanos);
 
     PlatformTenantNamespace allocation(String id, String tenant, String clusterId) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setId(id);
         row.setTenantId(tenant);
         row.setNamespace("shared");
         row.setClusterId(clusterId);
-        var cluster = new K8sCluster();
+        K8sCluster cluster = new K8sCluster();
         cluster.setClusterName(clusterId);
         when(clusters.selectByPrimaryKey(clusterId)).thenReturn(cluster);
         when(allocations.selectByPrimaryKey(id)).thenReturn(row);
@@ -48,12 +49,12 @@ class ExpansionUsageServiceTest {
         when(auth.hatTenantId()).thenReturn("tenant-a");
         assertEquals(10013, assertThrows(CloudPlatformException.class, () -> service.tenant("other", HISTORY)).getCode());
         verifyNoInteractions(thanos);
-        var empty = service.tenant("mine", HISTORY).history();
+        ExpansionUsage.History empty = service.tenant("mine", HISTORY).history();
         assertEquals(337, empty.expected());
         assertNull(empty.cpu().peak());
-        var query = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> query = ArgumentCaptor.forClass(String.class);
         verify(thanos).queryCompleteRange(query.capture(), anyLong(), anyLong(), eq(1800), eq(ExpansionUsage.Labels.class));
-        var selectors = Pattern.compile("\\{([^}]*)}").matcher(query.getValue());
+        Matcher selectors = Pattern.compile("\\{([^}]*)}").matcher(query.getValue());
         int count = 0;
         while (selectors.find()) {
             assertTrue(selectors.group(1).contains("cluster_name=\"cluster-a\",namespace=\"shared\""));
@@ -70,7 +71,7 @@ class ExpansionUsageServiceTest {
         when(auth.hatTenantId()).thenReturn("t");
         when(clusters.hasOverlappingMetricName(eq("cluster-a"), eq("cluster-a"), any())).thenReturn(true);
         assertThrows(CloudPlatformException.class, () -> service.tenant("mine", HISTORY));
-        var snapshot = new NamespaceSnapshotDTO();
+        NamespaceSnapshotDTO snapshot = new NamespaceSnapshotDTO();
         snapshot.setStat(new NamespaceStatDTO());
         when(stats.rowForAllocation("mine","t","cluster-a","shared")).thenReturn(snapshot);
         assertSame(snapshot.getStat(), service.tenant("mine", CURRENT).current());
@@ -87,8 +88,8 @@ class ExpansionUsageServiceTest {
     }
 
     @Test void reviewRequiresPlatformIdentityAndOriginalAllocationScope() {
-        var row = allocation("a","t","cluster-a");
-        var request = new NamespaceRequest();
+        PlatformTenantNamespace row = allocation("a","t","cluster-a");
+        NamespaceRequest request = new NamespaceRequest();
         request.setKind("EXPAND");
         request.setTenantId("t");
         request.setAllocationId("a");
@@ -108,10 +109,12 @@ class ExpansionUsageServiceTest {
     @Test void missingIdsReturnBusinessErrorsForCurrentAndHistory() {
         when(auth.hatTenantId()).thenReturn("tenant-a");
         when(auth.isPlatformSide()).thenReturn(true);
-        for (var part : ExpansionUsageService.Part.values()) {
-            var missingAllocation = assertThrows(CloudPlatformException.class, () -> service.tenant("gone", part));
+        for (ExpansionUsageService.Part part : ExpansionUsageService.Part.values()) {
+            CloudPlatformException missingAllocation =
+                    assertThrows(CloudPlatformException.class, () -> service.tenant("gone", part));
             assertEquals(10013, missingAllocation.getCode());
-            var missingRequest = assertThrows(CloudPlatformException.class, () -> service.review("gone", part));
+            CloudPlatformException missingRequest =
+                    assertThrows(CloudPlatformException.class, () -> service.review("gone", part));
             assertEquals(10002, missingRequest.getCode());
             assertEquals("扩容申请不存在", missingRequest.getMessage());
         }

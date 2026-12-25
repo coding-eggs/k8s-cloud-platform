@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.*;
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.services.CertificateAccess.Scope;
@@ -39,7 +40,7 @@ class CertificateManagementTest {
         api = new KubernetesApiFixture();
         admin = new Scope(api.client, "c", "platform", "uid", "alloc", null);
         tenant = new Scope(api.client, "c", "platform", "uid", "alloc", "t");
-        var issuer = new Issuer("ClusterIssuer","ca","CA",true,"OK");
+        ManagedTlsCertificate.Issuer issuer = new Issuer("ClusterIssuer","ca","CA",true,"OK");
         when(issuers.requireReady(api.client,"c","platform","ClusterIssuer","ca")).thenReturn(issuer);
         when(issuers.list(api.client, "c", "platform")).thenReturn(new CertificateIssuers.Catalog(
                 List.of(issuer, new Issuer("Issuer","other","CA",true,"")),
@@ -54,7 +55,7 @@ class CertificateManagementTest {
     }
 
     private GenericKubernetesResource live(Scope s) {
-        var cert = CertificateManagement.certificate(s, REQUEST);
+        GenericKubernetesResource cert = CertificateManagement.certificate(s, REQUEST);
         cert.getMetadata().setResourceVersion("12");
         cert.getMetadata().setGeneration(2L);
         return cert;
@@ -65,14 +66,15 @@ class CertificateManagementTest {
     }
 
     @Test void aBindingIsNotAuthorityToCreateAnIssuer() {
-        var setup = new IssuerSetup("c", "platform", "ClusterIssuer", "internal", "Bootstrap", null, "managed-ca-binding");
+        ManagedTlsCertificate.IssuerSetup setup =
+                new IssuerSetup("c", "platform", "ClusterIssuer", "internal", "Bootstrap", null, "managed-ca-binding");
         assertThatThrownBy(() -> service.createIssuer(tenant, setup)).hasMessageContaining("平台管理员");
         verify(issuers, never()).create(any(), any());
     }
 
     @Test void onlyCreatesLeafCertificateNeverPrivateKeyOrSecret() {
         api.post(CERTS, live(admin));
-        var result = service.issue(admin, REQUEST, false);
+        ManagedTlsCertificate.Status result = service.issue(admin, REQUEST, false);
         assertThat(result.ready()).isFalse();
         assertThat(result.editable()).isTrue();
         assertThat(result.durationDays()).isEqualTo(90);
@@ -85,7 +87,7 @@ class CertificateManagementTest {
     }
 
     @Test void noOverwriteEvenWhenAnotherCertificateIsStillPending() {
-        var other = live(admin);
+        GenericKubernetesResource other = live(admin);
         other.getMetadata().setName("another");
         list(other);
         assertThatThrownBy(() -> service.issue(admin,REQUEST,false)).hasMessageContaining("其他 Certificate");
@@ -96,16 +98,16 @@ class CertificateManagementTest {
     }
 
     @Test void requiresReadyAndCompleteManagedSecretWithoutReturningData() {
-        var cert = live(admin);
+        GenericKubernetesResource cert = live(admin);
         cert.setAdditionalProperty("status", Map.of("conditions", List.of(Map.of("type","Ready","status","True",
                 "observedGeneration",2)),"notAfter","2027-02-19T00:00:00Z","renewalTime","2027-01-20T00:00:00Z"));
         list(cert);
         api.get(SECRET, Map.of("kind","SecretList","apiVersion","v1","items",List.of()));
         assertThat(service.read(admin).certificates().getFirst().ready()).isFalse();
-        var secret = Map.of("apiVersion","v1","kind","Secret","metadata",Map.of("name","gpu-tls"),
+        Map<String, Object> secret = Map.of("apiVersion","v1","kind","Secret","metadata",Map.of("name","gpu-tls"),
                 "type","kubernetes.io/tls","data",Map.of("tls.key","PRIVATE", "tls.crt","cert", "ca.crt","ca"));
         api.get(SECRET, Map.of("kind","SecretList","apiVersion","v1","items",List.of(secret)));
-        var status = service.read(admin).certificates().getFirst();
+        ManagedTlsCertificate.Status status = service.read(admin).certificates().getFirst();
         assertThat(status.ready()).isTrue();
         assertThat(status.hasCa()).isTrue();
         assertThat(status.notAfter()).startsWith("2027-02");
@@ -117,7 +119,7 @@ class CertificateManagementTest {
     }
 
     @Test void preservesConditionsAndUpdatesOnlyStatusForRenewal() {
-        var cert = live(admin);
+        GenericKubernetesResource cert = live(admin);
         cert.setAdditionalProperty("status", Map.of("conditions", List.of(Map.of("type","Ready","status","True"))));
         api.get(CERTS + "/gpu", cert);
         api.write("PUT", CERTS + "/gpu/status", 200, cert);
@@ -127,10 +129,10 @@ class CertificateManagementTest {
     }
 
     @Test void updateKeepsOwnershipAndUsesCurrentResourceVersion() {
-        var cert = live(admin);
+        GenericKubernetesResource cert = live(admin);
         api.get(CERTS + "/gpu", cert);
         api.write("PUT", CERTS + "/gpu", 200, cert);
-        var edit = new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of("a.test"),
+        ManagedTlsCertificate.Issue edit = new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of("a.test"),
                 List.of("192.0.2.10"),75,20,false,"12");
         service.issue(admin,edit,true);
         assertThat(api.written("PUT", CERTS + "/gpu")).contains("1800h", "480h", "Never", "a.test",
@@ -138,7 +140,7 @@ class CertificateManagementTest {
     }
 
     @Test void rejectsForeignCaAndStaleMutations() {
-        var cert = live(admin);
+        GenericKubernetesResource cert = live(admin);
         api.get(CERTS + "/gpu", cert);
         assertThatThrownBy(() -> service.delete(tenant, ACTION)).hasMessageContaining("只读");
         assertThatThrownBy(() -> service.renew(admin, new Action("c","platform","gpu","stale"))).hasMessageContaining("刷新");
@@ -149,9 +151,9 @@ class CertificateManagementTest {
     }
 
     @Test void updateCannotRetargetSecretAndDeleteOnlyTouchesCertificate() {
-        var cert = live(admin);
+        GenericKubernetesResource cert = live(admin);
         api.get(CERTS + "/gpu", cert);
-        var update = new Issue("c","platform","gpu","new-secret","ClusterIssuer","ca",List.of("a.test"),
+        ManagedTlsCertificate.Issue update = new Issue("c","platform","gpu","new-secret","ClusterIssuer","ca",List.of("a.test"),
                 List.of(),90,30,true,"12");
         assertThatThrownBy(() -> service.issue(admin,update,true)).hasMessageContaining("更换");
         api.write("DELETE", CERTS + "/gpu", 200, cert);
@@ -161,7 +163,7 @@ class CertificateManagementTest {
     }
 
     private void grant() {
-        var echo = Map.of("kind","Status","apiVersion","v1","status","Success");
+        Map<String, String> echo = Map.of("kind","Status","apiVersion","v1","status","Success");
         api.post(POLICY,echo);
         api.post(BINDING,echo);
         service.savePolicy(admin,GRANT);
@@ -178,7 +180,7 @@ class CertificateManagementTest {
         grant();
         list(live(admin),live(tenant));
         api.get(SECRET,Map.of("kind","SecretList","apiVersion","v1","items",List.of()));
-        var result = service.read(tenant);
+        ManagedTlsCertificate.View result = service.read(tenant);
         assertThat(result.policy()).isEqualTo(GRANT);
         assertThat(result.clusterCa()).isNull();
         assertThat(result.localCaBlockedReason()).isNull();
@@ -186,7 +188,7 @@ class CertificateManagementTest {
         assertThat(service.read(admin).clusterCa().binding()).isEqualTo("managed-ca-binding");
         assertThat(result.issuers()).extracting(Issuer::name).containsExactly("ca");
         assertThat(result.certificates()).hasSize(1);
-        var other = new Scope(api.client,"c","platform","uid","different","t");
+        Scope other = new Scope(api.client,"c","platform","uid","different","t");
         assertThat(service.read(other).policy()).isNull();
         assertThat(service.read(other).certificates()).isEmpty();
         assertThatThrownBy(() -> service.delete(other,ACTION)).hasMessageContaining("只读");
@@ -203,7 +205,7 @@ class CertificateManagementTest {
                 "message","platform-certificates.uid Certificate writes require the platform certificate service"));
         api.post(CERTS,live(tenant));
         assertThat(service.issue(tenant,REQUEST,false).editable()).isTrue();
-        var binding = posted(BINDING);
+        GenericKubernetesResource binding = posted(BINDING);
         binding.setAdditionalProperty("spec",Map.of("validationActions", List.of("Warn")));
         api.get(BINDING + NAME, binding);
         assertThatThrownBy(() -> service.issue(tenant,REQUEST,false)).hasMessageContaining("不一致");
@@ -212,13 +214,16 @@ class CertificateManagementTest {
     @Test void noWildcardEscapesOrUnapprovedAddresses() {
         for (String dns : List.of("*.platform.svc", "evilplatform.svc", "a.b.platform.svc", "platform.svc",
                 "platform.svc.invalid", "bad_name", "a.*.platform.svc","https://example.org","192.0.2.10")) {
-            var input = new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of(dns),List.of(),90,30,true,null);
+            ManagedTlsCertificate.Issue input =
+                    new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of(dns),List.of(),90,30,true,null);
             assertThatThrownBy(() -> CertificateRules.authorize(GRANT,CertificateRules.validate(input)))
                     .isInstanceOf(CloudPlatformException.class);
         }
-        var ip = new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of(),List.of("192.0.2.11"),90,10,true,null);
+        ManagedTlsCertificate.Issue ip =
+                new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of(),List.of("192.0.2.11"),90,10,true,null);
         assertThatThrownBy(() -> CertificateRules.authorize(GRANT,ip)).hasMessageContaining("IP");
-        var tooLong = new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of("a.platform.svc"),List.of(),91,30,true,null);
+        ManagedTlsCertificate.Issue tooLong =
+                new Issue("c","platform","gpu","gpu-tls","ClusterIssuer","ca",List.of("a.platform.svc"),List.of(),91,30,true,null);
         assertThatThrownBy(() -> CertificateRules.authorize(GRANT,tooLong)).hasMessageContaining("上限");
     }
 }

@@ -37,14 +37,14 @@ public final class AuditTrail implements AutoCloseable {
     public static String executionId() { return CURRENT.get() == null ? null : CURRENT.get().execution; }
 
     public static void execution(Long id) {
-        var s = CURRENT.get();
+        AuditTrail s = CURRENT.get();
         if (s != null && id != null) {
             s.execution = id.toString();
         }
     }
 
     public static <T> T verifying(Supplier<T> check) {
-        var s = CURRENT.get();
+        AuditTrail s = CURRENT.get();
         if (s == null) {
             return check.get();
         }
@@ -53,7 +53,7 @@ public final class AuditTrail implements AutoCloseable {
     }
 
     public static void target(String tenant, String cluster, String ns) {
-        var s = CURRENT.get();
+        AuditTrail s = CURRENT.get();
         if (s == null || cluster == null || ns == null || s.cluster != null) {
             return;
         }
@@ -76,7 +76,7 @@ public final class AuditTrail implements AutoCloseable {
     }
 
     public static void identity(String value) {
-        var s = CURRENT.get();
+        AuditTrail s = CURRENT.get();
         if (s == null || value == null || !value.matches("ADMIN|MULTIPLE|SA:[a-z0-9.-]{1,63}")) {
             return;
         }
@@ -100,7 +100,7 @@ public final class AuditTrail implements AutoCloseable {
     }
 
     public static void apply(PlatformAuditLog row) {
-        var s = CURRENT.get();
+        AuditTrail s = CURRENT.get();
         if (s == null) {
             return;
         }

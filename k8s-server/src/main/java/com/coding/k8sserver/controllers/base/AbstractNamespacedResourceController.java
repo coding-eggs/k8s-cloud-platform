@@ -224,13 +224,14 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
 
     /**按 {@link #accessBoundary()} 选择解析入口：TENANT → 分配表边界；PLATFORM → 仅集群可达性 */
     private AccessContext resolveWrite(String tenantId, String clusterId, T body) {
-        var supplied = body.getTenantId();
+        String supplied = body.getTenantId();
         if ((StringUtils.hasText(supplied) && StringUtils.hasText(tenantId)
                 && !supplied.equals(tenantId)) || (StringUtils.hasText(body.getClusterId())
                 && !clusterId.equals(body.getClusterId()))) {
             throw NamespaceOwnership.mismatch();
         }
-        var ctx = resolve(StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
+        AccessContext ctx =
+                resolve(StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
         body.setTenantId(ctx.tenantId());
         body.setClusterId(clusterId);
         return ctx;

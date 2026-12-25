@@ -47,15 +47,15 @@ class SnapshotAutomationServiceTest {
         when(auth.current()).thenReturn(TokenUserInfo.builder().username("user").build());
         when(auth.hatTenantId()).thenReturn("tenant");
         when(rights.permissions("user","tenant")).thenReturn(List.of("tenant:volumesnapshot:plan"));
-        var allocation=new PlatformTenantNamespace(); allocation.setId("a"); allocation.setClusterId("cluster");
+        PlatformTenantNamespace allocation=new PlatformTenantNamespace(); allocation.setId("a"); allocation.setClusterId("cluster");
         when(allocations.selectByTenantClusterNs("tenant","cluster","ns")).thenReturn(allocation);
-        var plan=new SnapshotPlan(); plan.setId("plan"); plan.setPaused(true); plan.setZoneId("UTC"); plan.setLocalTime("12:00");
+        SnapshotPlan plan=new SnapshotPlan(); plan.setId("plan"); plan.setPaused(true); plan.setZoneId("UTC"); plan.setLocalTime("12:00");
         plan.setAllocationId("different-allocation");
         when(rows.lockPlan("plan")).thenReturn(plan);
         assertThatThrownBy(() -> service.pause(request)).hasMessageContaining("计划不存在");
         plan.setAllocationId("a");
         plan.setPvcUid("uid");
-        var pvc = new PersistentVolumeClaimDTO(); pvc.setUid("uid"); pvc.setPhase("Bound");
+        PersistentVolumeClaimDTO pvc = new PersistentVolumeClaimDTO(); pvc.setUid("uid"); pvc.setPhase("Bound");
         when(k8s.get(any(PersistentVolumeClaimDTO.class))).thenReturn(pvc);
         when(snapshots.resolveClassFor(pvc,null,"cluster")).thenThrow(new IllegalStateException("驱动未安装")).thenReturn("snap");
         assertThatThrownBy(() -> service.pause(request)).hasMessageContaining("驱动未安装");

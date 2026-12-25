@@ -38,6 +38,7 @@ import com.coding.platformapi.models.SecretRef;
 import com.coding.platformapi.models.SeaweedInstallRequest;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -107,9 +108,9 @@ public class ClusterComponentService {
 
     /** 仅管理员组件页需要的实时配置和归属信息，不能改动共享探测缓存。 */
     public List<ComponentStatusDTO> adminStatus(String clusterId) {
-        var rows = new ArrayList<ComponentStatusDTO>();
-        for (var cached : status(clusterId)) {
-            var row = new ComponentStatusDTO();
+        ArrayList<ComponentStatusDTO> rows = new ArrayList<ComponentStatusDTO>();
+        for (ComponentStatusDTO cached : status(clusterId)) {
+            ComponentStatusDTO row = new ComponentStatusDTO();
             BeanUtils.copyProperties(cached, row);
             rows.add(row);
             if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
@@ -135,7 +136,7 @@ public class ClusterComponentService {
 
     /** 实时健康只补充管理端。安装状态、版本、操作结果和租户功能开关各有自己的数据源。 */
     private void diagnoseWorkloads(String clusterId, List<ComponentStatusDTO> rows) {
-        var probes = rows.stream().filter(row -> HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))
+        List<ComponentWorkloads.Probe> probes = rows.stream().filter(row -> HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))
                 .flatMap(row -> ComponentWorkloads.forComponent(row).stream()).toList();
         if (probes.isEmpty()) {
             return;
@@ -149,12 +150,13 @@ public class ClusterComponentService {
         }
         Map<String, List<ComponentHealth.Workload>> byCode = new LinkedHashMap<>();
         for (int i = 0; i < probes.size(); i++) {
-            var probe = probes.get(i);
-            var target = probe.target();
-            var workloads = byCode.computeIfAbsent(target.code(), ignored -> new ArrayList<>());
-            var result = results != null && results.size() == probes.size() ? results.get(i) : null;
+            ComponentWorkloads.Probe probe = probes.get(i);
+            ComponentHealth.Target target = probe.target();
+            List<ComponentHealth.Workload> workloads =
+                    byCode.computeIfAbsent(target.code(), ignored -> new ArrayList<>());
+            ComponentHealth result = results != null && results.size() == probes.size() ? results.get(i) : null;
             if (result == null || !target.code().equals(result.code()) || result.workloads() == null) {
-                var issues = result != null && target.code().equals(result.code())
+                List<ComponentHealth.Issue> issues = result != null && target.code().equals(result.code())
                         && result.issues() != null && !result.issues().isEmpty() ? result.issues()
                         : List.of(new ComponentHealth.Issue("UNKNOWN", "暂时无法读取工作负载，请重新探测。"));
                 workloads.add(new ComponentHealth.Workload(target.name(), target.namespace(), target.kind(), null, null, issues));
@@ -165,8 +167,8 @@ public class ClusterComponentService {
                 workloads.addAll(result.workloads());
             }
         }
-        for (var row : rows) {
-            var workloads = byCode.get(row.getCode());
+        for (ComponentStatusDTO row : rows) {
+            List<ComponentHealth.Workload> workloads = byCode.get(row.getCode());
             if (workloads == null) {
                 continue;
             }
@@ -181,7 +183,7 @@ public class ClusterComponentService {
 
     private CalicoHostEndpointStatusDTO readCalicoHostEndpoint(String clusterId) {
         try {
-            var live = client.calicoHostEndpoint(clusterId);
+            CalicoHostEndpointStatusDTO live = client.calicoHostEndpoint(clusterId);
             if (live != null) {
                 return live;
             }
@@ -229,7 +231,7 @@ public class ClusterComponentService {
     }
 
     private ComponentFlagDTO registrySourceFlag(String clusterId) {
-        var gate = imageRegistry.getObject().platformGate(clusterId);
+        HarborInstallLocator.Gate gate = imageRegistry.getObject().platformGate(clusterId);
         if (gate.issue() == null) {
             return new ComponentFlagDTO(true, null, List.of(), gate.warning());
         }
@@ -250,7 +252,7 @@ public class ClusterComponentService {
                 if (row.getFeatureWarning() != null) {
                     warnings.add(row.getFeatureWarning());
                 }
-                var scoped = row.getFeatureWarnings();
+                Map<String, String> scoped = row.getFeatureWarnings();
                 if (scoped != null && scoped.containsKey(feature)) {
                     warnings.add(scoped.get(feature));
                 }
@@ -314,7 +316,7 @@ public class ClusterComponentService {
     public List<String> refresh(String clusterId) {
         long sampledAt = System.currentTimeMillis();
         long revision = clusterService.probeRevision(clusterId);
-        var statuses = probe(clusterId);
+        List<ComponentStatusDTO> statuses = probe(clusterId);
         cache.setMany(Map.of(KEY_PREFIX + clusterId, statuses), TTL);
         return clusterService.saveProbedVersions(clusterId, revision, sampledAt, statuses);
     }
@@ -450,7 +452,7 @@ public class ClusterComponentService {
                         ? results.get(i)
                         : incompleteResult(targets.get(i));
                 byCode.merge(codes.get(i), r, ClusterComponentService::prefer);
-                var target = targets.get(i);
+                WorkloadProbeTargetDTO target = targets.get(i);
                 if ("calico".equals(codes.get(i)) && "daemonset".equals(target.getKind())) {
                     calicoNodes.put(target.getNamespace(), r);
                 }
@@ -464,7 +466,7 @@ public class ClusterComponentService {
             for (int i = 0; i < FEATURE_PROBES.size(); i++) {
                 FeatureProbe probe = FEATURE_PROBES.get(i);
                 int index = codes.size() + i;
-                var result = index < results.size() ? results.get(index) : null;
+                WorkloadProbeResultDTO result = index < results.size() ? results.get(index) : null;
                 String problem = probeProblem(probe, result);
                 if (problem != null) {
                     problems.putIfAbsent(probe.feature(), problem);
@@ -474,8 +476,8 @@ public class ClusterComponentService {
                 }
             }
             for (int i = 0; i < COVERAGE_PROBES.size() && coverageIndex + i < results.size(); i++) {
-                var p = COVERAGE_PROBES.get(i);
-                var r = results.get(coverageIndex + i);
+                FeatureProbe p = COVERAGE_PROBES.get(i);
+                WorkloadProbeResultDTO r = results.get(coverageIndex + i);
                 if (r == null || !r.isFound() || r.getError() != null) {
                     continue;
                 }
@@ -497,7 +499,7 @@ public class ClusterComponentService {
                         || recipes.supportsProfile(s.getCode(), profile))
                 .toList();
         for (ComponentStatusDTO row : statuses) {
-            var blocked = new LinkedHashMap<String, String>();
+            LinkedHashMap<String, String> blocked = new LinkedHashMap<String, String>();
             if (canServe(row) && "calico".equals(row.getCode())) {
                 // 只检查本次命中的安装位置，不能混用新旧两套 Calico 的节点副本。
                 row.setFeatureWarning(calicoWarning(row.getNamespace(), calicoNodes.get(row.getNamespace()), operator));
@@ -515,8 +517,8 @@ public class ClusterComponentService {
                     row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
                 }
             }
-            var degraded = new LinkedHashMap<String, String>();
-            var features = new ArrayList<>(row.getFeatures());
+            LinkedHashMap<String, String> degraded = new LinkedHashMap<String, String>();
+            ArrayList<String> features = new ArrayList<>(row.getFeatures());
             // Harbor 的 route 安装模式固定引用平台对外网关。其余路由可选其他控制器。
             if ("istio".equals(row.getCode())) {
                 features.add(HARBOR_ROUTE);
@@ -1018,7 +1020,7 @@ public class ClusterComponentService {
         s.setEditableFields(editableFields(recipe));
         s.setPlatformAlerting(recipe != null && recipe.platformAlerting());
         if (s.isPlatformAlerting()) {
-            var endpoints = AlertGateway.endpoints(alertGatewayUrls);
+            List<String> endpoints = AlertGateway.endpoints(alertGatewayUrls);
             s.setAlertGatewayUrls(endpoints);
             if (endpoints.size() == 1) {
                 s.setDefaultAlertWebhookUrl(endpoints.getFirst());

@@ -56,7 +56,7 @@ class NotificationUserServiceTest {
         when(users.selectByIds(List.of("u1", "u2")))
                 .thenReturn(List.of(user("u1", "张三", "z@x.com"), user("u2", "李四", null)));
 
-        var out = svc.listByTenant("t1");
+        List<NotificationUserView> out = svc.listByTenant("t1");
 
         assertThat(out).extracting(NotificationUserView::id).containsExactly("u1", "u2");
         assertThat(out.get(0).email()).isEqualTo("z@x.com");
@@ -90,7 +90,7 @@ class NotificationUserServiceTest {
     void bound_recipients_must_still_belong_to_the_tenant_or_be_platform_admins() {
         when(members.selectByTenantId("t1")).thenReturn(List.of(member("active")));
         when(platformRoles.selectUserIdsByRoleCode("admin")).thenReturn(List.of("admin"));
-        var ids = List.of("active", "removed", "admin");
+        List<String> ids = List.of("active", "removed", "admin");
 
         assertThat(svc.boundRecipientIds("t1", ids)).containsExactly("active", "admin");
         assertThat(svc.boundRecipientIds(null, ids)).containsExactly("admin");
@@ -98,7 +98,7 @@ class NotificationUserServiceTest {
 
     @Test
     void disabled_users_do_not_receive_alerts() {
-        var disabled = user("u1", "停用", "x@x.com");
+        PlatformUser disabled = user("u1", "停用", "x@x.com");
         disabled.setStatus((byte) 0);
         when(users.selectByIds(List.of("u1"))).thenReturn(List.of(disabled));
         assertThat(svc.emailsOf(List.of("u1"))).isEmpty();

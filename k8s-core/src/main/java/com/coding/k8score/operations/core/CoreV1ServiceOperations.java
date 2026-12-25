@@ -8,13 +8,18 @@ import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.operations.NamespacedOperations;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServiceList;
+import io.fabric8.kubernetes.api.model.ServiceSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * corev1 Service 操作（模式同 CoreV1ConfigMapOperations）
@@ -91,7 +96,8 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
 
     @Override
     public ServiceDTO update(ServiceDTO service) {
-        var services = client.services().inNamespace(service.getNamespace());
+        NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> services =
+                client.services().inNamespace(service.getNamespace());
         Service live = services.withName(service.getName()).get();
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
@@ -104,8 +110,8 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
 
     /** 一次提交类型、外部 IP 和完整端口列表，避免预先删除旧端口后再因校验失败中断。 */
     static Service prepareUpdate(Service live, Service desired) {
-        var spec = desired.getSpec();
-        var old = live.getSpec();
+        ServiceSpec spec = desired.getSpec();
+        ServiceSpec old = live.getSpec();
         if (!"ExternalName".equals(spec.getType()) && !"ExternalName".equals(old.getType())) {
             if (!StringUtils.hasText(spec.getClusterIP())) {
                 spec.setClusterIP(old.getClusterIP());
@@ -123,7 +129,7 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         if ("LoadBalancer".equals(spec.getType()) && "LoadBalancer".equals(old.getType())) {
             spec.setLoadBalancerIP(old.getLoadBalancerIP());
         }
-        var labels = desired.getMetadata().getLabels();
+        Map<String, String> labels = desired.getMetadata().getLabels();
         desired.setMetadata(live.getMetadata());
         desired.getMetadata().setManagedFields(null);
         desired.getMetadata().setLabels(labels);

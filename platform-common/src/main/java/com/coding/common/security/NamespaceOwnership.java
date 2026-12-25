@@ -23,7 +23,7 @@ public final class NamespaceOwnership {
             }
             return null;
         }
-        var row = rows.getFirst();
+        PlatformTenantNamespace row = rows.getFirst();
         if (!StringUtils.hasText(row.getTenantId()) || !StringUtils.hasText(row.getId())
                 || (StringUtils.hasText(supplied) && !supplied.equals(row.getTenantId()))
                 || !StringUtils.hasText(row.getNamespaceUid()) || !row.getNamespaceUid().equals(liveUid.get())) {

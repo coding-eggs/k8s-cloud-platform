@@ -160,7 +160,7 @@ class AlertWebhookControllerTest {
 
     @Test
     void a_partial_failure_dispatches_successful_rows_before_requesting_retry() throws Exception {
-        var stored = oneStoredEvent();
+        List<PlatformAlertEvent> stored = oneStoredEvent();
         when(ingest.ingest(anyString(), any())).thenThrow(
                 new AlertIngestService.IngestFailure(stored, new RuntimeException("db unavailable")));
 

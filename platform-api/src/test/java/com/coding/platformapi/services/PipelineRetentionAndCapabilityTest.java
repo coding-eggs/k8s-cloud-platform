@@ -10,6 +10,7 @@ import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.time.Instant;
@@ -59,7 +60,7 @@ class PipelineRetentionAndCapabilityTest {
 
         retention.purge(Instant.parse("2026-10-15T00:00:00Z"));
 
-        var o = Mockito.inOrder(logMapper, runMapper);
+        InOrder o = Mockito.inOrder(logMapper, runMapper);
         o.verify(logMapper).deleteByRunIds(any());
         o.verify(runMapper).deleteByIds(any());
     }
@@ -106,20 +107,20 @@ class PipelineRetentionAndCapabilityTest {
     void partialTektonAndDefaultWorkspaceOnlyWarnUnlessARequiredServiceStops() {
         when(componentService.flags("c1")).thenReturn(Map.of("ci",
                 new ComponentFlagDTO(true, null, List.of(), "Tekton 部分就绪（1/2）")));
-        var workspace = sc("nfs.csi.k8s.io");
+        StorageClassProvisionerDTO workspace = sc("nfs.csi.k8s.io");
         workspace.setIsDefault(true);
         workspace.setWarning("NFS 节点部分就绪（3/4）");
-        var unrelated = sc("external.csi");
+        StorageClassProvisionerDTO unrelated = sc("external.csi");
         unrelated.setIsDefault(false);
         unrelated.setWarning("其他存储类");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(workspace, unrelated));
-        var result = capability.available("c1");
+        PipelineCapabilityService.Capability result = capability.available("c1");
         assertThat(result.available()).isTrue();
         assertThat(result.warning()).contains("1/2", "3/4").doesNotContain("其他");
         assertThat(result.reason()).isNull();
         capability.requireRun("c1");
         workspace.setUnavailableReason("卷供应控制器未就绪");
-        var blocked = capability.available("c1");
+        PipelineCapabilityService.Capability blocked = capability.available("c1");
         assertThat(blocked.available()).isFalse();
         assertThat(blocked.reason()).contains("未就绪");
         assertThat(blocked.warning()).isNull();
@@ -129,7 +130,7 @@ class PipelineRetentionAndCapabilityTest {
     void withoutTektonTheFeatureIsUnavailableWithAReason() {
         tekton(false);
 
-        var c = capability.available("c1");
+        PipelineCapabilityService.Capability c = capability.available("c1");
 
         assertThat(c.available()).isFalse();
         assertThat(c.reason()).contains("Tekton");
@@ -148,7 +149,7 @@ class PipelineRetentionAndCapabilityTest {
     @Test
     void aHealthyAlternativeCannotMaskTheBrokenDefaultWorkspaceDriver() {
         tekton(true);
-        var broken = sc("driver.longhorn.io");
+        StorageClassProvisionerDTO broken = sc("driver.longhorn.io");
         broken.setIsDefault(true);
         broken.setUnavailableReason("Longhorn 未安装");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(sc("local.path"), broken));
@@ -160,7 +161,7 @@ class PipelineRetentionAndCapabilityTest {
     @Test
     void aNonDefaultClassWontProvisionTheImplicitWorkspace() {
         tekton(true);
-        var other = sc("rancher.io/local-path");
+        StorageClassProvisionerDTO other = sc("rancher.io/local-path");
         other.setIsDefault(false);
         when(storageClasses.provisioners("c1")).thenReturn(List.of(other));
         assertThat(capability.available("c1").reason()).contains("默认 StorageClass");
@@ -174,7 +175,7 @@ class PipelineRetentionAndCapabilityTest {
         tekton(true);
         when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("kubernetes.io/no-provisioner")));
 
-        var c = capability.available("c1");
+        PipelineCapabilityService.Capability c = capability.available("c1");
 
         assertThat(c.available()).isFalse();
         assertThat(c.reason()).contains("StorageClass");
@@ -198,7 +199,7 @@ class PipelineRetentionAndCapabilityTest {
         when(k8s.cacheStatus("c1", "t1", "ns1")).thenReturn(new PipelineCacheStatusDTO(
                 true, true, "platform-pipeline-cache", "10Gi", null));
 
-        var c = capability.available("c1", "t1", "ns1");
+        PipelineCapabilityService.Capability c = capability.available("c1", "t1", "ns1");
 
         assertThat(c.available()).isTrue();
         assertThat(c.cache().ready()).isTrue();
@@ -217,7 +218,7 @@ class PipelineRetentionAndCapabilityTest {
         when(k8s.cacheStatus("c1", "t1", "ns1")).thenReturn(new PipelineCacheStatusDTO(
                 true, true, "platform-pipeline-cache", "10Gi", null));
 
-        var c = capability.available("c1", "t1", "ns1");
+        PipelineCapabilityService.Capability c = capability.available("c1", "t1", "ns1");
 
         assertThat(c.available()).as("CI 照样能跑").isTrue();
         assertThat(c.cache().ready()).as("缓存用不了").isFalse();
@@ -236,7 +237,7 @@ class PipelineRetentionAndCapabilityTest {
         when(k8s.cacheStatus(anyString(), any(), anyString()))
                 .thenThrow(new RuntimeException("cluster down"));
 
-        var c = capability.available("c1", "t1", "ns1");
+        PipelineCapabilityService.Capability c = capability.available("c1", "t1", "ns1");
 
         assertThat(c.available()).as("CI 仍然能跑").isTrue();
         assertThat(c.cache()).as("只是没有缓存那一段").isNull();
@@ -249,7 +250,7 @@ class PipelineRetentionAndCapabilityTest {
         tekton(true);
         when(storageClasses.provisioners(anyString())).thenReturn(List.of(sc("rancher.io/local-path")));
 
-        var c = capability.available("c1", "t1", null);
+        PipelineCapabilityService.Capability c = capability.available("c1", "t1", null);
 
         assertThat(c.available()).isTrue();
         assertThat(c.cache()).isNull();

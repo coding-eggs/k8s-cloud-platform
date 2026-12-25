@@ -6,10 +6,19 @@ import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Action;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Preview;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Request;
 import com.coding.k8score.operations.core.AdmissionWebhookOperations.Hook;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.LabelSelector;
+import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.NamespaceList;
+import io.fabric8.kubernetes.api.model.StatusDetails;
+import io.fabric8.kubernetes.api.model.admissionregistration.v1.ServiceReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.V1AdmissionRegistrationAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.fabric8.kubernetes.client.utils.Serialization;
@@ -40,7 +49,7 @@ final class WebhookMaintenance {
                 || r.uid() == null || r.uid().isBlank() || r.resourceVersion() == null || r.resourceVersion().isBlank()) {
             throw error("缺少有效的配置名称、UID 或资源版本，请刷新");
         }
-        var api = client.admissionRegistration().v1();
+        V1AdmissionRegistrationAPIGroupDSL api = client.admissionRegistration().v1();
         HasMetadata resource = switch (r.type()) {
             case "Validating" -> api.validatingWebhookConfigurations().withName(r.configuration()).get();
             case "Mutating" -> api.mutatingWebhookConfigurations().withName(r.configuration()).get();
@@ -51,7 +60,7 @@ final class WebhookMaintenance {
                 || !r.resourceVersion().equals(resource.getMetadata().getResourceVersion())) {
             throw error("Webhook 配置已变化或已删除，请刷新后重新确认");
         }
-        var hooks = AdmissionWebhookOperations.hooks(resource);
+        List<Hook> hooks = AdmissionWebhookOperations.hooks(resource);
         for (int i = 0; i < hooks.size(); i++) {
             if (hooks.get(i).name().equals(r.name())) {
                 return new Live(resource, hooks.get(i), i, hooks.size());
@@ -67,14 +76,14 @@ final class WebhookMaintenance {
         } catch (KubernetesClientException e) {
             throw error("读取 Webhook 配置失败（状态码 " + e.getCode() + "）");
         }
-        var hook = live.hook();
+        Hook hook = live.hook();
         boolean cluster = hook.rules().stream().anyMatch(rule -> !"Namespaced".equals(rule.getScope()));
         List<String> namespaces = List.of();
         if (hook.rules().stream().anyMatch(rule -> !"Cluster".equals(rule.getScope()))) {
             try {
-                var selector = hook.namespaceSelector();
-                var ns = client.namespaces();
-                var list = selector == null ? ns.list() : ns.withLabelSelector(selector).list();
+                LabelSelector selector = hook.namespaceSelector();
+                NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> ns = client.namespaces();
+                NamespaceList list = selector == null ? ns.list() : ns.withLabelSelector(selector).list();
                 namespaces = list.getItems().stream().map(n -> n.getMetadata().getName()).sorted().toList();
             } catch (KubernetesClientException ex) {
                 namespaces = null; // 未知与无匹配明确区分，不影响查看 YAML 或故障恢复。
@@ -84,9 +93,9 @@ final class WebhookMaintenance {
     }
 
     private static String yaml(Live live) {
-        var copy = Serialization.jsonMapper().valueToTree(live.resource());
-        var selected = (ObjectNode) copy.path("webhooks").get(live.index());
-        var config = selected.withObject("/clientConfig");
+        JsonNode copy = Serialization.jsonMapper().valueToTree(live.resource());
+        ObjectNode selected = (ObjectNode) copy.path("webhooks").get(live.index());
+        ObjectNode config = selected.withObject("/clientConfig");
         config.remove("caBundle");
         if (config.has("url")) {
             config.put("url", WebhookBackends.origin(config.path("url").asText()));
@@ -94,10 +103,10 @@ final class WebhookMaintenance {
         if (config.has("service")) {
             config.withObject("/service").remove("path");
         }
-        for (var condition : selected.path("matchConditions")) {
+        for (JsonNode condition : selected.path("matchConditions")) {
             ((ObjectNode) condition).put("expression", "******");
         }
-        var view = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("apiVersion", live.resource().getApiVersion());
         view.put("kind", live.resource().getKind());
         view.put("metadata", Map.of("name", live.hook().metadata().getName()));
@@ -110,25 +119,27 @@ final class WebhookMaintenance {
             throw error("请确认操作并输入完整的 Webhook 名称");
         }
         try {
-            var live = load(r);
-            var hook = live.hook();
+            Live live = load(r);
+            Hook hook = live.hook();
             if (r.action() == Action.CLEANUP) {
-                var svc = hook.config().getService();
+                ServiceReference svc = hook.config().getService();
                 if (svc == null || client.services().inNamespace(svc.getNamespace()).withName(svc.getName()).get() != null) {
                     throw error("仅可清理再次确认 Service 缺失的条目");
                 }
                 if (live.size() == 1) {
-                    var result = client.resource(live.resource()).lockResourceVersion(r.resourceVersion()).delete();
+                    List<StatusDetails> result =
+                            client.resource(live.resource()).lockResourceVersion(r.resourceVersion()).delete();
                     if (result.isEmpty()) {
                         throw error("配置已不存在，请刷新");
                     }
                     return "CLEANUP " + summary(hook) + " -> delete configuration";
                 }
             }
-            var patch = patch(hook, live.index(), r);
-            var saved = client.resource(live.resource()).patch(PatchContext.of(PatchType.JSON), Serialization.asJson(patch));
-            var updated = AdmissionWebhookOperations.hooks(saved);
-            var after = updated.stream().filter(h -> r.name().equals(h.name())).findFirst();
+            List<Map<String, Object>> patch = patch(hook, live.index(), r);
+            HasMetadata saved =
+                    client.resource(live.resource()).patch(PatchContext.of(PatchType.JSON), Serialization.asJson(patch));
+            List<Hook> updated = AdmissionWebhookOperations.hooks(saved);
+            Optional<Hook> after = updated.stream().filter(h -> r.name().equals(h.name())).findFirst();
             if (r.action() == Action.CLEANUP && after.isEmpty() && saved != null
                     && updated.size() == live.size() - 1) {
                 return "CLEANUP " + summary(hook) + " -> remove hook";
@@ -180,7 +191,7 @@ final class WebhookMaintenance {
                 if (hook.conditions().size() >= 64 || hook.conditions().stream().anyMatch(c -> PAUSE.equals(c.getName()))) {
                     throw error("停用条件已存在或匹配条件已达上限");
                 }
-                var marker = Map.of("name", PAUSE, "expression", "false");
+                Map<String, String> marker = Map.of("name", PAUSE, "expression", "false");
                 patch.add(hook.conditions().isEmpty()
                         ? operation("add", base + "/matchConditions", List.of(marker))
                         : operation("add", base + "/matchConditions/-", marker));

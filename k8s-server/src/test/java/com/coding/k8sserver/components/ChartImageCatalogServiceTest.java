@@ -46,7 +46,7 @@ class ChartImageCatalogServiceTest {
 
     @Test
     void gpuListUsesThePinnedImagesIncludingOsSpecificDriversAndTheBundledNfdVersion() {
-        var gpu = service.list("harbor.example:8443", "custom").stream()
+        List<ImageListItemDTO> gpu = service.list("harbor.example:8443", "custom").stream()
                 .filter(item -> item.getChart().contains("/gpu-operator/")).toList();
         assertThat(gpu).allSatisfy(item -> assertThat(item.getMirrored())
                 .isEqualTo("harbor.example:8443/custom/" + item.getUpstream()));
@@ -64,7 +64,7 @@ class ChartImageCatalogServiceTest {
 
     @Test
     void tektonListsOperatorAndPinnedRuntimeImagesWithoutDisabledPruner() {
-        var images = service.list("harbor.test", "team").stream()
+        List<ImageListItemDTO> images = service.list("harbor.test", "team").stream()
                 .filter(item -> item.getChart().contains("/tekton-operator/")).toList();
         assertThat(images).hasSize(26).allSatisfy(item -> assertThat(item.getMirrored())
                 .isEqualTo("harbor.test/team/" + item.getUpstream()));

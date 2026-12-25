@@ -22,7 +22,7 @@ class ApplicationCopyControllerTest {
 
     @Test
     void createGrantAloneDoesNotPermitReadingSourceSnapshot() {
-        var writer = UsernamePasswordAuthenticationToken.authenticated("alice", null,
+        UsernamePasswordAuthenticationToken writer = UsernamePasswordAuthenticationToken.authenticated("alice", null,
                 List.of(new SimpleGrantedAuthority("PERM:tenant:application:write")));
         assertThatThrownBy(() -> controller.create(request, writer))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("读取权限");
@@ -31,7 +31,7 @@ class ApplicationCopyControllerTest {
 
     @Test
     void tenantlessNonPlatformUserCannotChooseTenantInPayload() {
-        var user = UsernamePasswordAuthenticationToken.authenticated("alice", null,
+        UsernamePasswordAuthenticationToken user = UsernamePasswordAuthenticationToken.authenticated("alice", null,
                 List.of(new SimpleGrantedAuthority("PERM:tenant:application:read"),
                         new SimpleGrantedAuthority("PERM:tenant:application:write")));
         assertThatThrownBy(() -> controller.create(request, user))

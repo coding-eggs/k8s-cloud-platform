@@ -38,7 +38,8 @@ public class MiddlewareExposeService {
             case "NODEPORT" -> {
                 deleteRoute(client, MiddlewareExposeObjects.HTTP_ROUTE, r, name);
                 deleteRoute(client, MiddlewareExposeObjects.TCP_ROUTE, r, name);
-                var target = client.services().inNamespace(ns).withName(r.getServiceName()).get();
+                io.fabric8.kubernetes.api.model.Service target =
+                        client.services().inNamespace(ns).withName(r.getServiceName()).get();
                 client.services().inNamespace(ns).resource(MiddlewareExposeObjects.nodePortService(r, target))
                         .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
             }

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -41,7 +42,8 @@ class AppCopyTransactionIntegrationTest {
 
     @BeforeEach
     void setup() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
                 CREATE TABLE platform_application (
@@ -92,9 +94,9 @@ class AppCopyTransactionIntegrationTest {
                 VALUES ('test-app','api','{"imageRepo":"repo/api","imageTag":"draft-v2"}')
                 """);
         db.execute("INSERT INTO platform_tenant_namespace VALUES ('source','tenant','a','test','ACTIVE',NULL,'source-uid')");
-        var config = new Configuration();
+        Configuration config = new Configuration();
         config.setMapUnderscoreToCamelCase(true);
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setConfiguration(config);
         factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformAppCopyMapper.xml"),
@@ -102,31 +104,31 @@ class AppCopyTransactionIntegrationTest {
                 new ClassPathResource("mapper/system/PlatformApplicationMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppReleaseMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppServiceMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
-        var apps = session.getMapper(PlatformApplicationMapper.class);
-        var services = session.getMapper(PlatformAppServiceMapper.class);
-        var copies = session.getMapper(PlatformAppCopyMapper.class);
-        var bindings = new AppCopyBindings(copies, apps, services, mock(PlatformAppDependencyMapper.class),
+        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
+        PlatformApplicationMapper apps = session.getMapper(PlatformApplicationMapper.class);
+        PlatformAppServiceMapper services = session.getMapper(PlatformAppServiceMapper.class);
+        PlatformAppCopyMapper copies = session.getMapper(PlatformAppCopyMapper.class);
+        AppCopyBindings bindings = new AppCopyBindings(copies, apps, services, mock(PlatformAppDependencyMapper.class),
                 mock(PlatformMiddlewareInstanceMapper.class), mock(AppVolumeGuard.class));
-        var impl = new AppCopyService(apps, session.getMapper(PlatformAppReleaseMapper.class), services, copies, bindings,
+        AppCopyService impl = new AppCopyService(apps, session.getMapper(PlatformAppReleaseMapper.class), services, copies, bindings,
                 mock(AppControlPlaneGuard.class));
-        var transactions = new TransactionInterceptor();
+        TransactionInterceptor transactions = new TransactionInterceptor();
         transactions.setTransactionManager(new DataSourceTransactionManager(ds));
         transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
-        var proxy = new ProxyFactory(impl);
+        ProxyFactory proxy = new ProxyFactory(impl);
         proxy.addAdvice(transactions);
         service = (AppCopyService) proxy.getProxy();
     }
 
     @Test
     void concurrentConfirmationsAndRetryReturnTheSameUnpublishedSnapshot() throws Exception {
-        var start = new CyclicBarrier(2);
+        CyclicBarrier start = new CyclicBarrier(2);
         String target;
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-AppCopyTransactionIntegrationTest-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var first = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
-            var second = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
+            Future<String> first = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
+            Future<String> second = pool.submit(() -> { start.await(5, TimeUnit.SECONDS); return copy(); });
             target = first.get(15, TimeUnit.SECONDS);
             assertThat(second.get(15, TimeUnit.SECONDS)).isEqualTo(target);
         }
@@ -153,14 +155,16 @@ class AppCopyTransactionIntegrationTest {
         db.update("INSERT INTO platform_app_release(app_id,release_no,type,status,snapshot_json) VALUES ('second-source',1,'NORMAL','DEPLOYED',?)", """
                 {"services":{"prod-api":{"imageRepo":"repo/other","imageTag":"v1"}}}
                 """);
-        var first = new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "shop-prod", UUID.randomUUID().toString());
-        var second = new AppCopyRequest("second-source", "tenant", 1, "b", "prod", "shop", UUID.randomUUID().toString());
-        var start = new CyclicBarrier(2);
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        AppCopyRequest first =
+                new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "shop-prod", UUID.randomUUID().toString());
+        AppCopyRequest second =
+                new AppCopyRequest("second-source", "tenant", 1, "b", "prod", "shop", UUID.randomUUID().toString());
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-AppCopyTransactionIntegrationTest-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var a = pool.submit(() -> claimWorkload(first, start));
-            var b = pool.submit(() -> claimWorkload(second, start));
+            Future<Boolean> a = pool.submit(() -> claimWorkload(first, start));
+            Future<Boolean> b = pool.submit(() -> claimWorkload(second, start));
             assertThat(List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true, false);
         }
@@ -189,15 +193,17 @@ class AppCopyTransactionIntegrationTest {
         db.update("INSERT INTO platform_app_release(app_id,release_no,type,status,snapshot_json) VALUES ('production-app',2,'NORMAL','DEPLOYED',?)", """
                 {"services":{"prod-api":{"imageRepo":"repo/other","imageTag":"v2"}}}
                 """);
-        var conflict = new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "orders-prod", UUID.randomUUID().toString());
+        AppCopyRequest conflict =
+                new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "orders-prod", UUID.randomUUID().toString());
         assertThatThrownBy(() -> service.create(conflict, "tenant", "tester")).hasMessageContaining("orders-prod-api");
         assertThat(db.queryForObject("SELECT count(*) FROM platform_app_copy", Integer.class)).isZero();
     }
 
     @Test
     void differentRequestUsingTheSameWorkloadPrefixCannotOverwriteTheTarget() {
-        var target = copy();
-        var conflict = new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "ORDERS!", UUID.randomUUID().toString());
+        String target = copy();
+        AppCopyRequest conflict =
+                new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "ORDERS!", UUID.randomUUID().toString());
         assertThatThrownBy(() -> service.create(conflict, "tenant", "tester"))
                 .hasMessageContaining("前缀");
         assertThat(copy()).isEqualTo(target);

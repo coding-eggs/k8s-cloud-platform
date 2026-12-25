@@ -43,7 +43,7 @@ class TenantMemberServiceTest {
 
     @Test void add_member_without_tenant_row_rejected() {
         when(utm.exists("u1", "t1")).thenReturn(false);
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         assertThatThrownBy(() -> svc.grantRole("t1", "u1", "roleX"))
             .isInstanceOf(CloudPlatformException.class)
             .extracting(e -> ((CloudPlatformException) e).getCode())
@@ -53,7 +53,7 @@ class TenantMemberServiceTest {
     @Test void revoking_the_last_admin_is_allowed() {
         // 2026-10-31 撤销不变量 3：零管理员是合法状态（建租户时 owner 可选、平台可全权代管），
         // 只在移除侧拦会自相矛盾，而且只能"先加一个再删"。提醒改由前端弹确认。
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         assertThatCode(() -> svc.revokeRole("t1", "u1", "adminRole")).doesNotThrowAnyException();
         verify(utr).delete("u1", "t1", "adminRole");
     }
@@ -139,7 +139,7 @@ class TenantMemberServiceTest {
     }
 
     @Test void removing_the_last_admin_is_allowed() {
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         when(utr.selectByTenantAndUser("t1", "u1")).thenReturn(List.of(utrRow("u1", "adminRole")));
 
         assertThatCode(() -> svc.removeMember("t1", "u1")).doesNotThrowAnyException();
@@ -148,7 +148,7 @@ class TenantMemberServiceTest {
     }
 
     @Test void remove_member_cascades_roles() {
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         when(roleMapper.selectByCode("tenant-admin")).thenReturn(adminRole());
         when(utr.selectByTenantAndUser("t1", "u1")).thenReturn(List.of(utrRow("u1", "roleX")));
         svc.removeMember("t1", "u1");
@@ -157,7 +157,7 @@ class TenantMemberServiceTest {
     }
 
     @Test void list_members_flags_owner_and_roles() {
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         when(roleMapper.selectByCode("tenant-admin")).thenReturn(adminRole());
         PlatformUserTenant m1 = utRow("u1");
         PlatformUserTenant m2 = utRow("u2");
@@ -181,7 +181,7 @@ class TenantMemberServiceTest {
     }
 
     @Test void missing_builtin_admin_role_fails_fast() {
-        var svc = memberSvc();
+        TenantMemberService svc = memberSvc();
         when(roleMapper.selectByCode("tenant-admin")).thenReturn(null);
         // 现在只有 listMembers 还需要它（判 owner）；grant/revoke 已不依赖 admin 角色
         assertThatThrownBy(() -> svc.listMembers("t1"))
@@ -189,7 +189,7 @@ class TenantMemberServiceTest {
     }
 
     private PlatformRole adminRole() {
-        var r = new PlatformRole();
+        PlatformRole r = new PlatformRole();
         r.setId("adminRole");
         r.setCode("tenant-admin");
         r.setScope("TENANT");
@@ -198,7 +198,7 @@ class TenantMemberServiceTest {
     }
 
     private static PlatformRole memberRole() {
-        var r = new PlatformRole();
+        PlatformRole r = new PlatformRole();
         r.setId("memberRole");
         r.setCode("tenant-member");
         r.setScope("TENANT");
@@ -208,7 +208,7 @@ class TenantMemberServiceTest {
     }
 
     private static PlatformRole tenantRole(String id) {
-        var r = new PlatformRole();
+        PlatformRole r = new PlatformRole();
         r.setId(id);
         r.setCode("custom-" + id);
         r.setScope("TENANT");
@@ -217,14 +217,14 @@ class TenantMemberServiceTest {
     }
 
     private static PlatformUserTenant utRow(String userId) {
-        var r = new PlatformUserTenant();
+        PlatformUserTenant r = new PlatformUserTenant();
         r.setUserId(userId);
         r.setTenantId("t1");
         return r;
     }
 
     private static PlatformUserTenantRole utrRow(String userId, String roleId) {
-        var r = new PlatformUserTenantRole();
+        PlatformUserTenantRole r = new PlatformUserTenantRole();
         r.setUserId(userId);
         r.setTenantId("t1");
         r.setRoleId(roleId);
@@ -232,7 +232,7 @@ class TenantMemberServiceTest {
     }
 
     private static PlatformUser user(String id, String username) {
-        var u = new PlatformUser();
+        PlatformUser u = new PlatformUser();
         u.setId(id);
         u.setUsername(username);
         u.setDisplayName(username.toUpperCase());

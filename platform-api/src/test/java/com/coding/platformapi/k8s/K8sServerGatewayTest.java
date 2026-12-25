@@ -76,9 +76,9 @@ class K8sServerGatewayTest {
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
         });
-        try (var ignored = AuditTrail.open(null, null)) {
+        try (AuditTrail ignored = AuditTrail.open(null, null)) {
             gateway.streamGet("/download", null, OutputStream.nullOutputStream());
-            var row = new PlatformAuditLog();
+            PlatformAuditLog row = new PlatformAuditLog();
             AuditTrail.apply(row);
             assertThat(row.getExecutionIdentity()).isEqualTo("SA:tn-demo");
             assertThat(row.getTenantId()).isEqualTo("tenant");

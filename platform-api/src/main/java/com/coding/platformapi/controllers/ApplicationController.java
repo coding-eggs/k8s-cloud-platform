@@ -31,6 +31,7 @@ import com.coding.platformapi.models.ApplicationOptionsView;
 import com.coding.platformapi.models.ApplicationQueryRequest;
 import com.coding.platformapi.models.ApplicationView;
 import com.coding.common.security.AuthContext;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.services.ApplicationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -301,7 +302,7 @@ public class ApplicationController {
     }
 
     private String operator() {
-        var me = auth.current();
+        TokenUserInfo me = auth.current();
         return me != null ? me.getUsername() : "unknown";
     }
 }

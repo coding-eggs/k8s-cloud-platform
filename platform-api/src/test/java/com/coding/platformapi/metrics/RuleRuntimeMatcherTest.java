@@ -53,10 +53,11 @@ class RuleRuntimeMatcherTest {
      */
     @Test
     void a_namespace_and_cr_name_that_both_contain_dashes_still_match() {
-        var groups = List.of(group("app", file("my-app", "rules"),
+        List<PromRulesClient.RuleGroup> groups = List.of(group("app", file("my-app", "rules"),
                 alert("HighCPU", "ok", "firing", null, 3)));
 
-        var runtime = RuleRuntimeMatcher.match(groups, List.of(rule("my-app", "rules", "2026-10-17T00:00:00Z", "app", "HighCPU")), GRACE);
+        PrometheusRuleDTO.RuleRuntime runtime =
+                RuleRuntimeMatcher.match(groups, List.of(rule("my-app", "rules", "2026-10-17T00:00:00Z", "app", "HighCPU")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("loaded");
         assertThat(runtime.getRules()).hasSize(1);
@@ -71,9 +72,10 @@ class RuleRuntimeMatcherTest {
      */
     @Test
     void an_ambiguous_file_prefix_makes_both_rules_unknown_not_guessed() {
-        var groups = List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
+        List<PromRulesClient.RuleGroup> groups =
+                List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
 
-        var runtime = RuleRuntimeMatcher.match(groups, List.of(
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups, List.of(
                 rule("a", "b-c", "2026-10-17T00:00:00Z", "app", "X"),
                 rule("a-b", "c", "2026-10-17T00:00:00Z", "app", "X")), GRACE);
 
@@ -84,9 +86,10 @@ class RuleRuntimeMatcherTest {
     /** 只有一个 CR 时，同一个文件照常认领（歧义判定不该误伤正常情形）。 */
     @Test
     void a_single_candidate_with_that_prefix_is_claimed_normally() {
-        var groups = List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
+        List<PromRulesClient.RuleGroup> groups =
+                List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
 
-        var runtime = RuleRuntimeMatcher.match(groups,
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups,
                 List.of(rule("a", "b-c", "2026-10-17T00:00:00Z", "app", "X")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("loaded");
@@ -100,10 +103,11 @@ class RuleRuntimeMatcherTest {
      */
     @Test
     void a_shorter_prefix_does_not_steal_a_longer_ones_file() {
-        var groups = List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
+        List<PromRulesClient.RuleGroup> groups =
+                List.of(group("app", file("a", "b-c"), alert("X", "ok", "firing", null, 1)));
 
         // 输入顺序：b/c 在前、a/b-c 在后 —— 所以只认领成功的那一份（index 1）才有 state
-        var runtime = RuleRuntimeMatcher.match(groups, List.of(
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups, List.of(
                 rule("b", "c", "2026-10-17T00:00:00Z", "app", "X"),        // ← 前缀 b-c-，不该认领
                 rule("a", "b-c", "2026-10-17T00:00:00Z", "app", "X")), GRACE);   // ← 真正的主人
 
@@ -115,11 +119,11 @@ class RuleRuntimeMatcherTest {
     /** 一条 CR 里的多个组都要对齐上。 */
     @Test
     void multiple_groups_of_one_cr_all_match() {
-        var groups = List.of(
+        List<PromRulesClient.RuleGroup> groups = List.of(
                 group("app", file("ns1", "r1"), alert("A", "ok", "inactive", null, 0)),
                 group("infra", file("ns1", "r1"), alert("B", "ok", "pending", null, 1)));
 
-        var runtime = RuleRuntimeMatcher.match(groups,
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups,
                 List.of(rule("ns1", "r1", "2026-10-17T00:00:00Z", "app", "A"),
                         rule("ns1", "r1", "2026-10-17T00:00:00Z", "infra", "B")), GRACE);
 
@@ -133,7 +137,7 @@ class RuleRuntimeMatcherTest {
     /** recording 规则没有 state / activeAlerts —— 归一后必须是 null，不能是 "unknown" 或 0。 */
     @Test
     void recording_rules_carry_no_state() {
-        var groups = List.of(group("rec", file("ns1", "r1"),
+        List<PromRulesClient.RuleGroup> groups = List.of(group("rec", file("ns1", "r1"),
                 new PromRulesClient.RuleView("job:rate5m", "ok", null, null, null)));
 
         // 构造一条 record 规则（rule() 助手只造 alert，这里手工建）
@@ -148,7 +152,7 @@ class RuleRuntimeMatcherTest {
         g.setRules(List.of(rec));
         cr.setGroups(List.of(g));
 
-        var runtime = RuleRuntimeMatcher.match(groups, List.of(cr), GRACE);
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups, List.of(cr), GRACE);
 
         assertThat(runtime.getRules().get(0).getName()).isEqualTo("job:rate5m");
         assertThat(runtime.getRules().get(0).getHealth()).isEqualTo("ok");
@@ -159,9 +163,10 @@ class RuleRuntimeMatcherTest {
     /** CR 里有一条规则而 Prometheus 里没有 → 那一条是 unknown（不是整份 missing）。 */
     @Test
     void a_single_unmatched_rule_is_unknown_not_missing() {
-        var groups = List.of(group("app", file("ns1", "r1"), alert("A", "ok", "inactive", null, 0)));
+        List<PromRulesClient.RuleGroup> groups =
+                List.of(group("app", file("ns1", "r1"), alert("A", "ok", "inactive", null, 0)));
 
-        var runtime = RuleRuntimeMatcher.match(groups,
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups,
                 List.of(rule("ns1", "r1", "2026-10-17T00:00:00Z", "app", "A", "Ghost")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("loaded");
@@ -174,10 +179,10 @@ class RuleRuntimeMatcherTest {
     /** health=err 时把 lastError 原文带出来（这是"expr 写错了"唯一能看见的地方）。 */
     @Test
     void an_err_health_carries_the_last_error_verbatim() {
-        var groups = List.of(group("app", file("ns1", "r1"),
+        List<PromRulesClient.RuleGroup> groups = List.of(group("app", file("ns1", "r1"),
                 alert("Bad", "err", null, "parse error at char 5: unexpected end of input", null)));
 
-        var runtime = RuleRuntimeMatcher.match(groups,
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(groups,
                 List.of(rule("ns1", "r1", "2026-10-17T00:00:00Z", "app", "Bad")), GRACE);
 
         assertThat(runtime.getRules().get(0).getHealth()).isEqualTo("err");
@@ -187,7 +192,7 @@ class RuleRuntimeMatcherTest {
     /** 过了宽限期还找不到 → missing（这就是「规则没被拾取」的信号）。 */
     @Test
     void not_found_after_the_grace_period_is_missing() {
-        var runtime = RuleRuntimeMatcher.match(List.of(),
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(List.of(),
                 List.of(rule("ns1", "r1", Instant.now().minus(Duration.ofHours(1)).toString(), "app", "A")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("missing");
@@ -196,7 +201,7 @@ class RuleRuntimeMatcherTest {
     /** 宽限期内找不到 → 也是 loaded（"还没 reload"，不是 missing）。 */
     @Test
     void not_found_within_the_grace_period_is_not_missing() {
-        var runtime = RuleRuntimeMatcher.match(List.of(),
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(List.of(),
                 List.of(rule("ns1", "r1", Instant.now().minus(Duration.ofSeconds(30)).toString(), "app", "A")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("loaded");
@@ -206,7 +211,7 @@ class RuleRuntimeMatcherTest {
     /** creationTime 解析不了 → 按"老对象"处理（宁可报 missing 也别静默放过）。 */
     @Test
     void an_unparseable_creation_time_is_treated_as_old() {
-        var runtime = RuleRuntimeMatcher.match(List.of(),
+        PrometheusRuleDTO.RuleRuntime runtime = RuleRuntimeMatcher.match(List.of(),
                 List.of(rule("ns1", "r1", "not-a-timestamp", "app", "A")), GRACE);
 
         assertThat(runtime.getLoadState()).isEqualTo("missing");

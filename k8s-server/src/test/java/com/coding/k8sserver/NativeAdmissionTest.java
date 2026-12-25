@@ -1,6 +1,7 @@
 package com.coding.k8sserver;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO.*;
 import com.coding.k8score.operations.core.NativeAdmissionOperations;
 import org.junit.jupiter.api.AfterEach;
@@ -59,9 +60,9 @@ class NativeAdmissionTest {
         api.get(P, Map.of("kind", "ValidatingAdmissionPolicyList", "apiVersion", VERSION,
                 "items", List.of(item(ValidatingAdmissionPolicy, "2", true))));
         bindings(true);
-        var result = ops.list();
+        NativeAdmissionDTO result = ops.list();
         assertThat(result.bindings().getFirst().spec()).isEqualTo(BINDING);
-        var p = result.policies().getFirst();
+        NativeAdmissionDTO.Entry p = result.policies().getFirst();
         assertThat(p.managedBy()).isEqualTo("Helm");
         assertThat(p.warnings()).containsExactly("spec.validations[0] unknown field");
         assertThat(p.pending()).isTrue();
@@ -69,10 +70,10 @@ class NativeAdmissionTest {
 
     @Test void createDetectsOrphanBindingsAndRequiresMatchingPreview() {
         bindings(true);
-        var response = item(ValidatingAdmissionPolicy, "2", false);
+        Map<String, Object> response = item(ValidatingAdmissionPolicy, "2", false);
         api.write("DRY POST", P, 201, response);
         api.post(P, response);
-        var preview = ops.preview(request(ValidatingAdmissionPolicy, Action.CREATE, null, null));
+        NativeAdmissionDTO.Preview preview = ops.preview(request(ValidatingAdmissionPolicy, Action.CREATE, null, null));
         assertThat(preview.deny()).isTrue();
         assertThat(preview.yaml()).contains("validations").doesNotContain("original", "unknown field");
         assertThat(api.written("DRY POST", P)).contains("validations");
@@ -87,14 +88,15 @@ class NativeAdmissionTest {
 
     @Test void updatePreservesMetadataAndDetectsChangedBindings() {
         bindings(false);
-        var policy = item(ValidatingAdmissionPolicy, "2", false);
+        Map<String, Object> policy = item(ValidatingAdmissionPolicy, "2", false);
         api.get(P + "/demo", policy);
         api.write("DRY PUT", P + "/demo", 200, policy);
         api.write("PUT", P + "/demo", 200, policy);
-        var preview = ops.preview(request(ValidatingAdmissionPolicy, Action.UPDATE, null, null));
+        NativeAdmissionDTO.Preview preview = ops.preview(request(ValidatingAdmissionPolicy, Action.UPDATE, null, null));
         assertThat(api.written("PUT", P + "/demo")).isNull();
         bindings(true);
-        var write = request(ValidatingAdmissionPolicy, Action.UPDATE, "demo", preview.previewId());
+        NativeAdmissionDTO.Request write =
+                request(ValidatingAdmissionPolicy, Action.UPDATE, "demo", preview.previewId());
         assertThatThrownBy(() -> ops.change(write)).hasMessageContaining("重新预检");
         bindings(false);
         ops.change(write);
@@ -102,7 +104,7 @@ class NativeAdmissionTest {
     }
 
     @Test void blockStaleManagedAndBoundPolicyDeletes() {
-        var request = request(ValidatingAdmissionPolicy, Action.DELETE, null, null);
+        NativeAdmissionDTO.Request request = request(ValidatingAdmissionPolicy, Action.DELETE, null, null);
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "3", false));
         assertThatThrownBy(() -> ops.preview(request)).hasMessageContaining("变化");
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "2", true));
@@ -114,11 +116,11 @@ class NativeAdmissionTest {
     }
 
     @Test void bindingReferencesExistingPolicyAndChecksItsVersion() {
-        var request = request(ValidatingAdmissionPolicyBinding, Action.CREATE, null, null);
+        NativeAdmissionDTO.Request request = request(ValidatingAdmissionPolicyBinding, Action.CREATE, null, null);
         assertThatThrownBy(() -> ops.preview(request)).hasMessageContaining("不存在");
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "2", false));
         api.write("DRY POST", B, 201, item(ValidatingAdmissionPolicyBinding, "1", false));
-        var preview = ops.preview(request);
+        NativeAdmissionDTO.Preview preview = ops.preview(request);
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "3", false));
         assertThatThrownBy(() -> ops.change(request(ValidatingAdmissionPolicyBinding, Action.CREATE, "demo", preview.previewId())))
                 .hasMessageContaining("重新预检");
@@ -126,11 +128,12 @@ class NativeAdmissionTest {
     }
 
     @Test void orphanBindingCanBeDeletedWithVersionGuard() {
-        var binding = item(ValidatingAdmissionPolicyBinding, "2", false);
+        Map<String, Object> binding = item(ValidatingAdmissionPolicyBinding, "2", false);
         api.get(B + "/demo", binding);
         api.write("DRY DELETE", B + "/demo", 200, binding);
         api.write("DELETE", B + "/demo", 200, binding);
-        var preview = ops.preview(request(ValidatingAdmissionPolicyBinding, Action.DELETE, null, null));
+        NativeAdmissionDTO.Preview preview =
+                ops.preview(request(ValidatingAdmissionPolicyBinding, Action.DELETE, null, null));
         assertThat(api.written("DELETE", B + "/demo")).isNull();
         ops.change(request(ValidatingAdmissionPolicyBinding, Action.DELETE, "demo", preview.previewId()));
         assertThat(api.written("DELETE", B + "/demo")).contains("preconditions", "resourceVersion", "\"2\"");
@@ -139,8 +142,8 @@ class NativeAdmissionTest {
     @Test void changedPolicySpecRequiresAnotherPreviewEvenIfVersionsMatch() {
         bindings(false);
         api.write("DRY POST", P, 201, item(ValidatingAdmissionPolicy, "2", false));
-        var preview = ops.preview(request(ValidatingAdmissionPolicy, Action.CREATE, null, null));
-        var altered = new Request("cluster", ValidatingAdmissionPolicy, Action.CREATE, "demo", null, null,
+        NativeAdmissionDTO.Preview preview = ops.preview(request(ValidatingAdmissionPolicy, Action.CREATE, null, null));
+        NativeAdmissionDTO.Request altered = new Request("cluster", ValidatingAdmissionPolicy, Action.CREATE, "demo", null, null,
                 Map.of("validations", List.of(Map.of("expression", "false"))), "demo", preview.previewId());
         assertThatThrownBy(() -> ops.change(altered)).hasMessageContaining("重新预检");
         assertThat(api.posted(P)).isNull();
@@ -148,7 +151,7 @@ class NativeAdmissionTest {
 
     @Test void renamedBindingTargetFromAdmissionCannotBypassDependencyReview() {
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "2", false));
-        var mutated = new HashMap<>(item(ValidatingAdmissionPolicyBinding, "1", false));
+        HashMap<String, Object> mutated = new HashMap<>(item(ValidatingAdmissionPolicyBinding, "1", false));
         mutated.put("spec", Map.of("policyName", "other", "validationActions", List.of("Warn")));
         api.write("DRY POST", B, 201, mutated);
         assertThatThrownBy(() -> ops.preview(request(ValidatingAdmissionPolicyBinding, Action.CREATE, null, null)))

@@ -49,7 +49,7 @@ class NamespaceSnapshotsTest {
 
     @Test
     void snapshots_are_partitioned_by_namespace_with_exact_counts() {
-        var objects = objects(
+        ClusterObjects objects = objects(
                 List.of(crashing("team-a", "p1"), crashing("team-a", "p2"), crashing("team-b", "p3")),
                 List.of());
 
@@ -71,7 +71,7 @@ class NamespaceSnapshotsTest {
 
     @Test
     void aggregate_matches_the_sum_of_snapshots() {
-        var objects = objects(List.of(crashing("team-a", "p1"), crashing("team-b", "p2")), List.of());
+        ClusterObjects objects = objects(List.of(crashing("team-a", "p1"), crashing("team-b", "p2")), List.of());
 
         ClusterAggregateDTO agg = ClusterAggregationOperations.aggregate(objects, 1_700_000_000L);
 

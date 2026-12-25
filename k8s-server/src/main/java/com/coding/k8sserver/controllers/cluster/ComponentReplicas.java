@@ -2,8 +2,13 @@ package com.coding.k8sserver.controllers.cluster;
 
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
+import io.fabric8.kubernetes.api.model.apps.DaemonSetStatus;
+import io.fabric8.kubernetes.api.model.apps.DaemonSetUpdateStrategy;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStatus;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetStatus;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetUpdateStrategy;
 
 import java.util.Objects;
 
@@ -13,7 +18,7 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
         return switch (workload) {
             case Deployment d -> {
                 int desired = Objects.requireNonNullElse(d.getSpec().getReplicas(), 1);
-                var s = d.getStatus();
+                DeploymentStatus s = d.getStatus();
                 if (s == null) {
                     yield new ComponentReplicas(null, desired, null);
                 }
@@ -25,11 +30,11 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
             }
             case StatefulSet sts -> {
                 int desired = Objects.requireNonNullElse(sts.getSpec().getReplicas(), 1);
-                var s = sts.getStatus();
+                StatefulSetStatus s = sts.getStatus();
                 if (s == null) {
                     yield new ComponentReplicas(null, desired, null);
                 }
-                var strategy = sts.getSpec().getUpdateStrategy();
+                StatefulSetUpdateStrategy strategy = sts.getSpec().getUpdateStrategy();
                 int partition = strategy == null || strategy.getRollingUpdate() == null ? 0
                         : Objects.requireNonNullElse(strategy.getRollingUpdate().getPartition(), 0);
                 int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired - partition;
@@ -37,11 +42,11 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
                         updating(sts, s.getObservedGeneration(), s.getUpdatedReplicas(), target));
             }
             case DaemonSet ds -> {
-                var s = ds.getStatus();
+                DaemonSetStatus s = ds.getStatus();
                 if (s == null || s.getDesiredNumberScheduled() == null) {
                     yield new ComponentReplicas(null, null, null);
                 }
-                var strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
+                DaemonSetUpdateStrategy strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
                 int desired = s.getDesiredNumberScheduled();
                 int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired;
                 yield counts(s.getNumberReady(), desired, s.getNumberAvailable(),
@@ -60,7 +65,7 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
     }
 
     private static String updating(HasMetadata workload, Long observed, Integer updated, int target) {
-        var generation = workload.getMetadata().getGeneration();
+        Long generation = workload.getMetadata().getGeneration();
         if (generation != null && (observed == null || observed < generation)) {
             return "控制器尚未处理最新配置。";
         }

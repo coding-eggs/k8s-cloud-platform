@@ -21,21 +21,21 @@ class PlatformRouteResolverTest {
 
     @Test
     void authClientRoute() {
-        var r = resolver.resolve("/api/oauth-clients/list").orElseThrow();
+        PlatformRouteResolver.ResolvedRoute r = resolver.resolve("/api/oauth-clients/list").orElseThrow();
         assertThat(r.route()).isEqualTo(CLIENTS);
         assertThat(r.internalPath()).isEqualTo("/internal/clients/list");
     }
 
     @Test
     void authJwkRoute() {
-        var r = resolver.resolve("/api/jwks/generate").orElseThrow();
+        PlatformRouteResolver.ResolvedRoute r = resolver.resolve("/api/jwks/generate").orElseThrow();
         assertThat(r.route().service()).isEqualTo("platform-auth");
         assertThat(r.internalPath()).isEqualTo("/internal/jwk/generate");
     }
 
     @Test
     void everythingElseIsApi() {
-        var r = resolver.resolve("/api/pods/x/logs").orElseThrow();
+        PlatformRouteResolver.ResolvedRoute r = resolver.resolve("/api/pods/x/logs").orElseThrow();
         assertThat(r.route()).isEqualTo(API);
         assertThat(r.internalPath()).isEqualTo("/pods/x/logs");
     }

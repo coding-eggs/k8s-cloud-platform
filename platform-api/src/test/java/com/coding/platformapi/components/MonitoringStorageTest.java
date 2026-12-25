@@ -20,7 +20,8 @@ class MonitoringStorageTest {
 
     @Test
     void managementIncludesThreeIndependentThanosVolumes() {
-        var spec = releases.stream().filter(r -> "platform-thanos".equals(r.releaseName())).findFirst().orElseThrow();
+        ReleaseSpec spec =
+                releases.stream().filter(r -> "platform-thanos".equals(r.releaseName())).findFirst().orElseThrow();
         for (String name : List.of("compactor", "storegateway", "receive")) {
             assertThat(spec.editableValues()).containsEntry(name + ".persistence.size", "10Gi")
                     .containsEntry(name + ".persistence.storageClass", "").containsEntry(name + ".nodeSelector", "");
@@ -30,19 +31,19 @@ class MonitoringStorageTest {
 
     @Test
     void usesLiteralHostnameLabelAndChecksSelectedNode() {
-        var node = new NodeDTO();
+        NodeDTO node = new NodeDTO();
         node.setLabels(Map.of("kubernetes.io/hostname", "host-a", "kubernetes.io/os", "linux"));
         node.setName("other-name");
         node.setStatus("True");
         when(client.list(any(NodeDTO.class))).thenReturn(List.of(node));
-        var sc = new StorageClassDTO();
+        StorageClassDTO sc = new StorageClassDTO();
         sc.setName("local-client");
         when(client.list(any(StorageClassDTO.class))).thenReturn(List.of(sc));
-        var key = "receive.nodeSelector";
+        String key = "receive.nodeSelector";
         Map<String, Object> edits = Map.of(key, "host-a", "receive.persistence.storageClass", "local-client",
                 "receive.persistence.size", "15Gi");
         MonitoringStorage.check(releases, edits, Map.of(), "c1", client);
-        var value = MonitoringStorage.chartValue(key, "host-a");
+        Object value = MonitoringStorage.chartValue(key, "host-a");
         assertThat(value).isEqualTo(Map.of("kubernetes.io/hostname", "host-a"));
         assertThat(MonitoringStorage.displayValue(key, value)).isEqualTo("host-a");
         node.setUnschedulable(true);
@@ -52,8 +53,9 @@ class MonitoringStorageTest {
 
     @Test
     void retryCanRevertToAutomaticPlacementAndDefaultClass() {
-        var selector = new LinkedHashMap<>(Map.of("kubernetes.io/hostname", "old", "zone", "east"));
-        var storage = new LinkedHashMap<>(Map.of("storageClass", "local", "size", "20Gi"));
+        LinkedHashMap<String, String> selector =
+                new LinkedHashMap<>(Map.of("kubernetes.io/hostname", "old", "zone", "east"));
+        LinkedHashMap<String, String> storage = new LinkedHashMap<>(Map.of("storageClass", "local", "size", "20Gi"));
         Map<String, Map<String, Object>> retry = Map.of("platform-thanos", Map.of("receive",
                 Map.of("nodeSelector", selector, "persistence", storage)));
         MonitoringStorage.clearRetrySelections(retry, Map.of("receive.nodeSelector", "", "receive.persistence.storageClass", ""));

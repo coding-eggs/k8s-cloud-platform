@@ -11,7 +11,7 @@ class OtelObjectsTest {
 
     @Test
     void itBuildsInstrumentationCollectorsAndGatewayRbac() {
-        var objects = OtelObjects.build(true, 1, "plaintext");
+        List<Map<String, Object>> objects = OtelObjects.build(true, 1, "plaintext");
         assertThat(objects).hasSize(7);
         assertThat(objects.stream()
                 .map(o -> String.valueOf(((Map<?, ?>) o.get("metadata")).get("name")))

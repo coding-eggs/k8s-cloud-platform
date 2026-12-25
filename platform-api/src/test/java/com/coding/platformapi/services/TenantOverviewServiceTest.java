@@ -189,7 +189,7 @@ class TenantOverviewServiceTest {
         TenantOverviewDTO out = svc.overview("t1");
 
         assertThat(out.getUnavailableClusters()).isEmpty();
-        var cluster = out.getClusters().getFirst();
+        TenantClusterSummaryDTO cluster = out.getClusters().getFirst();
         assertThat(cluster.isAvailable()).isTrue();
         assertThat(cluster.getNamespaceCount()).isEqualTo(3);
         assertThat(cluster.getTotal().getNamespaceCount()).isEqualTo(2);

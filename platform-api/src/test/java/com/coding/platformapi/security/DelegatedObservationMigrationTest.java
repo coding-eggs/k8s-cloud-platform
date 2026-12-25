@@ -13,10 +13,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DelegatedObservationMigrationTest {
     @Test
     void grantsOnlyAdminPageCorrespondingReadsAndIsIdempotent() throws Exception {
-        var dir = Path.of("../platform-data/src/main/resources/db");
+        Path dir = Path.of("../platform-data/src/main/resources/db");
         String sql = Files.readString(dir.resolve("migration/V2026_12_22_3__delegated_observation_reads.sql")).strip();
         assertThat(Files.readString(dir.resolve("install.sql"))).contains(sql);
-        var db = new JdbcTemplate(new DriverManagerDataSource(
+        JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1"));
         db.execute("create table platform_permission(id varchar(64), domain varchar(20), code varchar(64))");
         db.execute("create table platform_role_permission(id varchar(64),role_id varchar(64),permission_id varchar(64), unique(role_id,permission_id))");

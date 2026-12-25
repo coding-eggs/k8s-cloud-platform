@@ -1,6 +1,7 @@
 package com.coding.common.components.jwt;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -31,7 +32,7 @@ public final class ComponentAuthorization {
     }
 
     public void checkCurrent(boolean adminOnly) {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)) {
             throw new Denied("缺少组件操作凭据");
         }
@@ -44,7 +45,7 @@ public final class ComponentAuthorization {
                 || !(data.get("username") instanceof String user)) {
             throw new Denied("组件操作凭据已过期或当前视图无效");
         }
-        var view = permissions.view(user, null);
+        AuthorizationView view = permissions.view(user, null);
         if (view == null || view.platformRoles().isEmpty() || adminOnly && !view.platformRoles().contains("admin")
                 || !view.permissions().contains("platform:cluster:manage")) {
             throw new Denied("当前账号已无权管理集群组件");

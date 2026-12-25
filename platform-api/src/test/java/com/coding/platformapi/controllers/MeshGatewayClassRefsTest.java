@@ -12,10 +12,10 @@ import static org.mockito.Mockito.*;
 class MeshGatewayClassRefsTest {
     @Test
     void requiresEitherPlatformViewOrAnActiveAllocationInRequestedCluster() {
-        var mesh = mock(MeshService.class);
-        var auth = mock(AuthContext.class);
-        var tenants = mock(PlatformTenantMapper.class);
-        var endpoint = new MeshController(mesh, auth, tenants, null);
+        MeshService mesh = mock(MeshService.class);
+        AuthContext auth = mock(AuthContext.class);
+        PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
+        MeshController endpoint = new MeshController(mesh, auth, tenants, null);
         assertThatThrownBy(() -> endpoint.gatewayClassRefs("c")).isInstanceOf(CloudPlatformException.class);
         when(auth.hatTenantId()).thenReturn("t");
         when(tenants.hasClusterAccess("t", "c")).thenReturn(true);

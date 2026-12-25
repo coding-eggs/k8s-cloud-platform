@@ -21,18 +21,18 @@ class GatewayClassRefsTest {
     @Test
     @SuppressWarnings("unchecked")
     void candidatesUseDedicatedRouteWithoutManagementFields() throws Exception {
-        var factory = mock(KubernetesOperationsFactory.class);
-        var resolver = mock(ResourceAccessResolver.class);
+        KubernetesOperationsFactory factory = mock(KubernetesOperationsFactory.class);
+        ResourceAccessResolver resolver = mock(ResourceAccessResolver.class);
         ClusterOperations<GatewayClassDTO> ops = mock(ClusterOperations.class);
         when(factory.<GatewayClassDTO>getClusterOperation(ResourceType.GATEWAY_CLASS, "c")).thenReturn(ops);
-        var source = new GatewayClassDTO();
+        GatewayClassDTO source = new GatewayClassDTO();
         source.setName("istio");
         source.setControllerName("controller");
         source.setLabels(Map.of("private", "data"));
         source.setParametersRef(new GatewayClassDTO.ParametersRef());
         when(ops.list(null, null)).thenReturn(List.of(source));
-        var refs = new GatewayClassRefsController(factory, resolver);
-        var admin = new GatewayClassController(factory, resolver);
+        GatewayClassRefsController refs = new GatewayClassRefsController(factory, resolver);
+        GatewayClassController admin = new GatewayClassController(factory, resolver);
         assertThat(admin.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThat(refs.accessBoundary()).isEqualTo(AccessBoundary.UPSTREAM);
         MockMvcBuilders.standaloneSetup(refs, admin).build()

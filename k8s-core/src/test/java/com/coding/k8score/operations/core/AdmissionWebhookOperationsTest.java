@@ -1,6 +1,9 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
+import com.coding.common.models.k8s.dto.ExtensionSourceDTO;
 import io.fabric8.kubernetes.api.model.LabelSelector;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceList;
@@ -9,8 +12,10 @@ import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import io.fabric8.kubernetes.api.model.ServiceListBuilder;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import io.fabric8.kubernetes.api.model.admissionregistration.v1.*;
+import io.fabric8.kubernetes.api.model.discovery.v1.EndpointSlice;
 import io.fabric8.kubernetes.api.model.discovery.v1.EndpointSliceBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.V1AdmissionRegistrationAPIGroupDSL;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
 
@@ -23,9 +28,9 @@ import static org.mockito.Mockito.*;
 class AdmissionWebhookOperationsTest {
     @Test
     void readsBothTypesWithoutCallingURLsOrDisclosingSecrets() {
-        var client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var api = client.admissionRegistration().v1();
-        var validating = Serialization.unmarshal("""
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        V1AdmissionRegistrationAPIGroupDSL api = client.admissionRegistration().v1();
+        ValidatingWebhookConfiguration validating = Serialization.unmarshal("""
                 metadata:
                   name: example-policy.ns-uid
                   ownerReferences:
@@ -46,7 +51,7 @@ class AdmissionWebhookOperationsTest {
                   - name: policy
                     expression: sensitive
                 """, ValidatingWebhookConfiguration.class);
-        var mutating = Serialization.unmarshal("""
+        MutatingWebhookConfiguration mutating = Serialization.unmarshal("""
                 metadata:
                   name: admission-two
                   annotations:
@@ -71,7 +76,7 @@ class AdmissionWebhookOperationsTest {
         NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> scoped = mock(NonNamespaceOperation.class);
         when(client.services().inNamespace("ci")).thenReturn(scoped);
         when(scoped.list()).thenReturn(new ServiceListBuilder().build());
-        var result = new AdmissionWebhookOperations(client).list();
+        List<AdmissionWebhookDTO> result = new AdmissionWebhookOperations(client).list();
         assertThat(result).hasSize(2);
         assertThat(result.getFirst().target()).isEqualTo("https://example.org:20030");
         assertThat(result.getFirst().status()).isEqualTo("URL");
@@ -82,7 +87,7 @@ class AdmissionWebhookOperationsTest {
         assertThat(result.getLast().controller()).isEqualTo("TektonConfig/config");
         assertThat(result.getLast().controllerGroup()).isEqualTo("operator.tekton.dev");
         assertThat(result.getLast().target()).isEqualTo("ci/gone:443");
-        var selector = Serialization.unmarshal(result.getLast().namespaceSelector(),
+        LabelSelector selector = Serialization.unmarshal(result.getLast().namespaceSelector(),
                 LabelSelector.class);
         assertThat(selector.getMatchLabels()).containsEntry("team", "foo");
         assertThat(result.getLast().failurePolicy()).isEqualTo("Ignore");
@@ -93,9 +98,9 @@ class AdmissionWebhookOperationsTest {
 
     @Test
     void tektonOperandLabelIsOnlyAManagementHint() {
-        var metadata = new ObjectMetaBuilder()
+        ObjectMeta metadata = new ObjectMetaBuilder()
                 .addToLabels("operator.tekton.dev/operand-name", "openshift-pipeline-as-code").build();
-        var source = WebhookBackends.source(metadata);
+        ExtensionSourceDTO source = WebhookBackends.source(metadata);
         assertThat(source.managedBy()).isEqualTo("Tekton Operator");
         assertThat(source.controller()).isNull();
         assertThat(source.releaseName()).isNull();
@@ -103,14 +108,14 @@ class AdmissionWebhookOperationsTest {
 
     @Test
     void serviceReleaseIsSeparateAndRestrictedToOwnershipMetadata() {
-        var service = new ServiceBuilder().withNewMetadata().withName("api").withNamespace("system")
+        Service service = new ServiceBuilder().withNewMetadata().withName("api").withNamespace("system")
                 .addToAnnotations("meta.helm.sh/release-name", "controller")
                 .addToAnnotations("meta.helm.sh/release-namespace", "ops")
                 .addToAnnotations("private", "sensitive")
                 .addToLabels("app.kubernetes.io/managed-by", "Helm")
                 .addNewOwnerReference().withKind("Namespace").withName("system").withApiVersion("v1").endOwnerReference()
                 .endMetadata().build();
-        var source = WebhookBackends.source(service.getMetadata());
+        ExtensionSourceDTO source = WebhookBackends.source(service.getMetadata());
         assertThat(source.releaseName()).isEqualTo("controller");
         assertThat(source.releaseNamespace()).isEqualTo("ops");
         assertThat(source.controller()).isNull();
@@ -119,15 +124,15 @@ class AdmissionWebhookOperationsTest {
 
     @Test
     void checksServiceAndOnlyTheReferencedTcpEndpointPort() {
-        var svc = new ServiceBuilder().withNewSpec()
+        Service svc = new ServiceBuilder().withNewSpec()
                 .addNewPort().withName("https").withPort(443).endPort()
                 .addNewPort().withName("http").withPort(80).endPort()
                 .endSpec().build();
-        var services = Map.of("hook", svc);
-        var slice = new EndpointSliceBuilder().addNewPort().withName("https").withPort(8443).endPort()
+        Map<String, Service> services = Map.of("hook", svc);
+        EndpointSlice slice = new EndpointSliceBuilder().addNewPort().withName("https").withPort(8443).endPort()
                 .addNewEndpoint().withAddresses("10.0.1.2").withNewConditions().withReady(false)
                 .endConditions().endEndpoint().build();
-        var backends = new WebhookBackends.Backends(services, Map.of("hook", List.of(slice)));
+        WebhookBackends.Backends backends = new WebhookBackends.Backends(services, Map.of("hook", List.of(slice)));
         assertThat(backends.status("hook", 443)).isEqualTo("NO_ENDPOINT");
         slice.getEndpoints().getFirst().getConditions().setReady(true);
         assertThat(backends.status("hook", 443)).isEqualTo("READY_ENDPOINT");

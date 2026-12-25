@@ -7,6 +7,7 @@ import org.redisson.config.BaseConfig;
 import org.redisson.config.Config;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties;
+import org.springframework.boot.ssl.SslBundle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -23,9 +24,9 @@ public class DistributedLockConfiguration {
 
     @Bean(destroyMethod = "shutdown")
     public RedissonClient redissonClient(DataRedisConnectionDetails redis, DataRedisProperties properties) {
-        var ssl = redis.getSslBundle();
+        SslBundle ssl = redis.getSslBundle();
         boolean tls = ssl != null || (properties.getUrl() != null && properties.getUrl().startsWith("rediss://"));
-        var config = new Config().setLazyInitialization(true).setCodec(StringCodec.INSTANCE);
+        Config config = new Config().setLazyInitialization(true).setCodec(StringCodec.INSTANCE);
         if (StringUtils.hasText(redis.getUsername())) {
             config.setUsername(redis.getUsername());
         }
@@ -41,7 +42,7 @@ public class DistributedLockConfiguration {
         String scheme = tls ? "rediss" : "redis";
         BaseConfig<?> server;
         if (redis.getSentinel() != null) {
-            var sentinel = redis.getSentinel();
+            DataRedisConnectionDetails.Sentinel sentinel = redis.getSentinel();
             server = config.useSentinelServers().setMasterName(sentinel.getMaster()).setDatabase(sentinel.getDatabase())
                     .setSentinelUsername(sentinel.getUsername()).setSentinelPassword(sentinel.getPassword())
                     .addSentinelAddress(addresses(scheme, sentinel.getNodes()));
@@ -51,7 +52,7 @@ public class DistributedLockConfiguration {
             server = config.useReplicatedServers().setDatabase(properties.getDatabase())
                     .addNodeAddress(addresses(scheme, redis.getMasterReplica().getNodes()));
         } else {
-            var endpoint = redis.getStandalone();
+            DataRedisConnectionDetails.Standalone endpoint = redis.getStandalone();
             server = config.useSingleServer().setAddress(address(scheme, endpoint.getHost(), endpoint.getPort()))
                     .setDatabase(endpoint.getDatabase())
                     .setConnectionMinimumIdleSize(1).setSubscriptionConnectionMinimumIdleSize(1);

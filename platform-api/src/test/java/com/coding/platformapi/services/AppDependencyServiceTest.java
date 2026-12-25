@@ -24,6 +24,7 @@ import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppDependencyRequest;
+import com.coding.platformapi.models.AppOverviewView;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -362,7 +363,7 @@ class AppDependencyServiceTest {
     void updateExternalRewritesOnlyExternalJson() {
         when(deps.selectByKey("app1", "ext")).thenReturn(externalRow());
 
-        var view = service.update(externalReq(goodExternal()), "t1");
+        AppOverviewView.DependencyRow view = service.update(externalReq(goodExternal()), "t1");
 
         ArgumentCaptor<PlatformAppDependency> cap = ArgumentCaptor.forClass(PlatformAppDependency.class);
         verify(deps).updateById(cap.capture());
@@ -496,7 +497,8 @@ class AppDependencyServiceTest {
         assertThatThrownBy(() -> service.ensureMirrorSecrets(app, Set.of("db"))).hasMessageContaining("db");
         verify(client, never()).syncDependencySecrets(any());
         service.ensureMirrorSecrets(app, Set.of());
-        var cap = ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
+        ArgumentCaptor<AppDependencySecretRequestDTO> cap =
+                ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
         verify(client).syncDependencySecrets(cap.capture());
         assertThat(cap.getValue().isSkipPrune()).isTrue();
     }
@@ -753,8 +755,8 @@ class AppDependencyServiceTest {
         assertThat(dto.getValue().getSecretName()).isEqualTo("mw-secret");
         assertThat(dto.getValue().getPasswordKey()).isEqualTo("password");
         assertThat(dto.getValue().getJobName()).hasSizeLessThanOrEqualTo(63);
-        var queued = ArgumentCaptor.forClass(String.class);
-        var running = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> queued = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> running = ArgumentCaptor.forClass(String.class);
         verify(deps).startInit(ArgumentMatchers.eq(5L), queued.capture());
         verify(deps).claimQueuedInit(ArgumentMatchers.eq(5L),
                 ArgumentMatchers.eq(queued.getValue()), running.capture());
@@ -1033,7 +1035,7 @@ class AppDependencyServiceTest {
                 }, Mockito.mock(AppExecutionAuthorization.class));
 
         assertThatThrownBy(() -> busy.init(initReq(null), "alice", "t1")).hasMessageContaining("过多");
-        var queued = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> queued = ArgumentCaptor.forClass(String.class);
         verify(deps).startInit(ArgumentMatchers.eq(5L), queued.capture());
         verify(deps).finishInit(ArgumentMatchers.eq(5L), ArgumentMatchers.eq(queued.getValue()),
                 ArgumentMatchers.eq("FAILED"), ArgumentMatchers.isNull(), anyString());

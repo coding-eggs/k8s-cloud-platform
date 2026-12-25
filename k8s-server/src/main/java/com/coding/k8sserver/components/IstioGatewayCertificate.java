@@ -3,18 +3,23 @@ package com.coding.k8sserver.components;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.springframework.boot.ssl.pem.PemContent;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -37,7 +42,7 @@ public final class IstioGatewayCertificate {
     /** 应用发布和组件复用时只验证公钥证书，不解码已有 Secret 的私钥。 */
     public static void verify(KubernetesClient client, AppGatewayHttps.Settings settings) {
         String name = settings.secretName();
-        var secret = read(client, name);
+        Secret secret = read(client, name);
         if (secret == null || secret.getMetadata() == null || secret.getMetadata().getDeletionTimestamp() != null
                 || !SECRET_NAMESPACE.equals(secret.getMetadata().getNamespace()) || !name.equals(secret.getMetadata().getName())
                 || !TLS_TYPE.equals(secret.getType()) || secret.getData() == null
@@ -69,8 +74,8 @@ public final class IstioGatewayCertificate {
         String crt = TlsSecretObjects.normalize(tlsCert);
         String key = TlsSecretObjects.normalize(tlsKey);
         checkKeyPair(serverCertificate(settings, crt), key);
-        var desired = TlsSecretObjects.build(SECRET_NAMESPACE, SECRET_NAME, crt, key);
-        var existing = read(client, SECRET_NAME);
+        Secret desired = TlsSecretObjects.build(SECRET_NAMESPACE, SECRET_NAME, crt, key);
+        Secret existing = read(client, SECRET_NAME);
         if (existing == null) {
             desired.getMetadata().getLabels().put(MANAGED, "true");
         } else {
@@ -79,7 +84,7 @@ public final class IstioGatewayCertificate {
             desired = new SecretBuilder(existing).withData(desired.getData()).build();
         }
         try {
-            var resource = client.secrets().inNamespace(SECRET_NAMESPACE).resource(desired);
+            Resource<Secret> resource = client.secrets().inNamespace(SECRET_NAMESPACE).resource(desired);
             if (existing == null) {
                 resource.create();
             } else {
@@ -103,7 +108,7 @@ public final class IstioGatewayCertificate {
     }
 
     private static void checkOwnership(Secret existing) {
-        var meta = existing.getMetadata();
+        ObjectMeta meta = existing.getMetadata();
         if (meta == null || !SECRET_NAMESPACE.equals(meta.getNamespace()) || !SECRET_NAME.equals(meta.getName())
                 || !TLS_TYPE.equals(existing.getType()) || meta.getDeletionTimestamp() != null
                 || Boolean.TRUE.equals(existing.getImmutable()) || blank(meta.getResourceVersion())
@@ -130,8 +135,8 @@ public final class IstioGatewayCertificate {
             if (leaf.getBasicConstraints() >= 0) {
                 throw invalid(name, "禁止使用 CA 签发密钥，请选择服务端叶子证书");
             }
-            var usages = leaf.getExtendedKeyUsage();
-            var keys = leaf.getKeyUsage();
+            List<String> usages = leaf.getExtendedKeyUsage();
+            boolean[] keys = leaf.getKeyUsage();
             // 已声明的 EKU 须接受 serverAuth 或 anyExtendedKeyUsage，密钥可签名、加密或协商。
             if ((usages != null && !usages.contains("1.3.6.1.5.5.7.3.1") && !usages.contains("2.5.29.37.0"))
                     || (keys != null && !keys[0] && !keys[2] && !keys[4])) {
@@ -147,12 +152,12 @@ public final class IstioGatewayCertificate {
     }
 
     private static boolean matchesHostname(X509Certificate cert, String hostname) throws CertificateException {
-        var names = cert.getSubjectAlternativeNames();
+        Collection<List<?>> names = cert.getSubjectAlternativeNames();
         if (names == null) {
             return false;
         }
         int dot = hostname.indexOf('.');
-        for (var entry : names) {
+        for (List<?> entry : names) {
             if (entry.size() < 2 || !Integer.valueOf(2).equals(entry.getFirst())
                     || !(entry.get(1) instanceof String dns)) {
                 continue;
@@ -172,8 +177,8 @@ public final class IstioGatewayCertificate {
         }
         try {
             // Spring Boot 解析 PKCS#1 RSA、SEC1 EC 和 PKCS#8。用签名验签确认同一密钥对。
-            var privateKey = PemContent.of(key).getPrivateKey();
-            var signature = Signature.getInstance(switch (leaf.getPublicKey().getAlgorithm()) {
+            PrivateKey privateKey = PemContent.of(key).getPrivateKey();
+            Signature signature = Signature.getInstance(switch (leaf.getPublicKey().getAlgorithm()) {
                 case "RSA" -> "SHA256withRSA";
                 case "EC" -> "SHA256withECDSA";
                 case "EdDSA", "Ed25519", "Ed448" -> leaf.getPublicKey().getAlgorithm();

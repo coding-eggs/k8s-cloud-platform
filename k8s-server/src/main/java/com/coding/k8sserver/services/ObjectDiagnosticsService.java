@@ -7,9 +7,13 @@ import com.coding.common.models.k8s.dto.ObjectDiagnostics;
 import com.coding.common.models.k8s.dto.ObjectDiagnostics.Query;
 import com.coding.k8sserver.app.AppEventsService;
 import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.EventList;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -44,7 +48,7 @@ public class ObjectDiagnosticsService {
         if (!pod) {
             addChildren(owners, readList(() -> client.pods().inNamespace(ns).list().getItems(), "Pod", notices));
         }
-        var scopedEvents = client.v1().events().inNamespace(ns);
+        NonNamespaceOperation<Event, EventList, Resource<Event>> scopedEvents = client.v1().events().inNamespace(ns);
         List<Event> events = readList(() -> (pod ? scopedEvents.withField("involvedObject.uid",query.uid()) : scopedEvents)
                 .list().getItems(), "Kubernetes 事件", notices);
         List<AppEventDTO> result = events.stream().filter(e -> e.getInvolvedObject() != null
@@ -57,7 +61,7 @@ public class ObjectDiagnosticsService {
     private static void addChildren(Set<String> owners, List<? extends HasMetadata> children) {
         Set<String> parents = Set.copyOf(owners);
         for (HasMetadata child : children) {
-            var meta = child.getMetadata();
+            ObjectMeta meta = child.getMetadata();
             if (meta == null || meta.getUid() == null || meta.getOwnerReferences() == null) {
                 continue;
             }

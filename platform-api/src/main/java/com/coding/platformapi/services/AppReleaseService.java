@@ -27,6 +27,7 @@ import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppObjectNames;
 import com.coding.platformapi.app.AppPending;
@@ -773,7 +774,7 @@ public class AppReleaseService {
         }
         Map<String, IngressListenerSetStatusDTO.Listener> byName = new HashMap<>();
         try {
-            var status = client.ingressListenerSetStatus(app.getClusterId(), app.getNamespace(),
+            IngressListenerSetStatusDTO status = client.ingressListenerSetStatus(app.getClusterId(), app.getNamespace(),
                     IngressListenerSync.LISTENER_SET);
             if (status != null && status.getListeners() != null) {
                 status.getListeners().forEach(l -> byName.put(l.getName(), l));
@@ -782,9 +783,10 @@ public class AppReleaseService {
             log.debug("读取应用 {} 的 ListenerSet 状态失败：{}", app.getId(), e.getMessage());
         }
         Map<String, AppOverviewView.Ingress> out = new HashMap<>();
-        for (var p : held) {
-            var l = byName.get(IngressListenerSync.sectionName(p.getPort(), p.getProtocol()));
-            var published = live.services().get(p.getServiceKey());
+        for (PlatformIngressPort p : held) {
+            IngressListenerSetStatusDTO.Listener l =
+                    byName.get(IngressListenerSync.sectionName(p.getPort(), p.getProtocol()));
+            Map<String, Object> published = live.services().get(p.getServiceKey());
             boolean https = "HTTPS".equals(p.getProtocol());
             if (IngressPortService.HTTPS_RESERVED.equals(p.getProtocol())
                     || (https && !"HTTPS".equals(AppServiceDesired.gatewayProtocol(published)))) {
@@ -885,12 +887,12 @@ public class AppReleaseService {
         if (artifacts.isEmpty()) {
             return Map.of();
         }
-        for (var artifact : artifacts) {
+        for (BuildArtifact artifact : artifacts) {
             if (artifact.serviceKey() == null || !selected.contains(artifact.serviceKey())) {
                 throw error("请勾选产物对应的目标服务");
             }
         }
-        var run = runs.get(artifacts.getFirst().runName());
+        PlatformPipelineRun run = runs.get(artifacts.getFirst().runName());
         if (!"SUCCEEDED".equals(run.getStatus()) || run.getArtifactsJson() == null
                 || !Objects.equals(app.getTenantId(), run.getTenantId())
                 || !Objects.equals(app.getClusterId(), run.getClusterId())
@@ -898,7 +900,7 @@ public class AppReleaseService {
             throw error("运行归属不匹配或没有可发布产物");
         }
         Map<String, PipelineImageArtifact> byNode = new HashMap<>();
-        for (var image : JSON.readValue(run.getArtifactsJson(), PipelineImageArtifact[].class)) {
+        for (PipelineImageArtifact image : JSON.readValue(run.getArtifactsJson(), PipelineImageArtifact[].class)) {
             if (image != null) {
                 byNode.putIfAbsent(image.nodeName(), image);
             }
@@ -907,10 +909,10 @@ public class AppReleaseService {
         source.put("runName", run.getRunName());
         source.put("pipelineId", run.getPipelineId());
         Map<String, Map<String, Object>> sources = new HashMap<>();
-        for (var artifact : artifacts) {
+        for (BuildArtifact artifact : artifacts) {
             String key = artifact.serviceKey();
             String prefix = automatic ? "服务 " + key + "：" : "";
-            var image = byNode.get(artifact.nodeName());
+            PipelineImageArtifact image = byNode.get(artifact.nodeName());
             if (image == null) {
                 throw error(prefix + "产物不存在");
             }
@@ -918,7 +920,7 @@ public class AppReleaseService {
                 throw error(prefix + "归档镜像引用或摘要无效");
             }
             int separator = image.image().lastIndexOf(':');
-            var target = stored.get(key);
+            PlatformAppService target = stored.get(key);
             if (target == null || Boolean.TRUE.equals(target.getPendingDelete())
                     || !image.image().substring(0, separator).equals(AppSnapshot.parseMap(target.getDesiredJson()).get("imageRepo"))) {
                 throw error(prefix + "目标服务的镜像仓库与构建产物不一致");
@@ -926,7 +928,7 @@ public class AppReleaseService {
             if (tags.putIfAbsent(key, image.image().substring(separator + 1) + "@" + image.digest()) != null) {
                 throw error("同一服务只能选择构建产物或手工镜像标签");
             }
-            var buildSource = new LinkedHashMap<>(source);
+            LinkedHashMap<String, Object> buildSource = new LinkedHashMap<>(source);
             buildSource.put("nodeName", artifact.nodeName());
             if (run.getSourceJson() != null) {
                 buildSource.put("commits", notes.include(run, artifact.nodeName()));
@@ -940,7 +942,7 @@ public class AppReleaseService {
                       List<BuildArtifact> artifacts, boolean automatic) {
         // Read copy requirements before desired rows: a concurrent edit can retire a requirement only
         // together with saving its new row. This order never pairs an old desired with a newer waiver.
-        var copyPending = copyBindings.pendingForRelease(app.getId());
+        AppCopyBindings.Pending copyPending = copyBindings.pendingForRelease(app.getId());
         AppSnapshot live = liveSnapshot(app);
         List<PlatformAppService> stored = services.selectByApp(app.getId());
         Map<String, PlatformAppService> storedByKey = new HashMap<>();
@@ -950,7 +952,8 @@ public class AppReleaseService {
                 : selectedKeys.stream().filter(k -> k != null && !k.isBlank()).distinct().toList();
         Map<String, String> tags = new HashMap<>(images == null ? Map.of() : images);
         ReleaseNotes notes = new ReleaseNotes();
-        var buildSources = applyArtifacts(app, artifacts, selected, storedByKey, tags, automatic, notes);
+        Map<String, Map<String, Object>> buildSources =
+                applyArtifacts(app, artifacts, selected, storedByKey, tags, automatic, notes);
         List<String> errors = new ArrayList<>();
 
         // 镜像 tag 覆盖先于「有没有改动」的判断：desired 与线上相同、只想换 tag 发布也成立
@@ -967,11 +970,12 @@ public class AppReleaseService {
             Map<String, Object> desired = new LinkedHashMap<>(current);
             desired.put("imageTag", tag.trim());
             // 自动部署也经过校验，但不把新版表单的其他默认值写回旧的线上服务。
-            var normalized = AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
+            Map<String, Object> normalized =
+                    AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
             if (!automatic) {
                 desired = normalized;
             }
-            var source = buildSources.get(row.getServiceKey());
+            Map<String, Object> source = buildSources.get(row.getServiceKey());
             if (source != null) {
                 desired.put("buildSource", source);
             }
@@ -1082,7 +1086,7 @@ public class AppReleaseService {
         // 应用设置影响所有服务。其余发布原样保留未勾选服务，服务端口变化时也更新引用它的服务。
         Set<String> retained = new LinkedHashSet<>();
         if (!selected.contains(AppSettings.KEY) && app.getLiveReleaseNo() != null && app.getLiveReleaseNo() > 0) {
-            var online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
+            PlatformAppRelease online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
             if (online != null && online.getManifest() != null && !online.getManifest().isBlank()) {
                 retained.addAll(next.keySet());
                 retained.removeAll(selected);
@@ -1101,15 +1105,15 @@ public class AppReleaseService {
                 continue;
             }
             String image = AppServiceDesired.image(next.get(key));
-            var before = live.services().get(key);
+            Map<String, Object> before = live.services().get(key);
             if (image.contains("@sha256:") && (before == null || !image.equals(AppServiceDesired.image(before)))) {
                 pinned.put(key, image);
             }
         }
         if (!pinned.isEmpty() && errors.isEmpty()) {
-            var matches = artifactLookup.find(app, pinned);
+            Map<String, ReleaseArtifactLookup.Match> matches = artifactLookup.find(app, pinned);
             for (String key : pinned.keySet()) {
-                var match = matches.get(key);
+                ReleaseArtifactLookup.Match match = matches.get(key);
                 if (match != null) {
                     notes.include(match.run(), match.nodeName());
                 }

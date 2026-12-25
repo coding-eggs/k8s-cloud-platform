@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -128,7 +129,7 @@ class HelmRunnerTest {
     }
 
     private HelmResult applyWithPlatformWait(HelmRunner.ComponentWait wait) throws Exception {
-        var helm = runner(tmp.resolve("argv.log"), 0, Map.of("FAKE_HELM_RELEASE_DIR", tmp.toString()),
+        HelmRunner helm = runner(tmp.resolve("argv.log"), 0, Map.of("FAKE_HELM_RELEASE_DIR", tmp.toString()),
                 Duration.ofMinutes(1));
         return helm.applyComponent("k", chart(), tmp.resolve("values.yaml"), "platform-kps", "monitor",
                 Map.of("platform.coding/component", "prometheus-operator"), wait);
@@ -151,13 +152,13 @@ class HelmRunnerTest {
         existingRelease("@description@");
         String manifest = "# " + "x".repeat(100_000) + "\n---\nkind: DaemonSet\n";
         Files.writeString(tmp.resolve("manifest-21.yaml"), manifest);
-        var result = applyWithPlatformWait((actual, limit) -> {
+        HelmResult result = applyWithPlatformWait((actual, limit) -> {
             assertThat(actual).isEqualTo(manifest);
             return new HelmResult(true, 0, "offline: gpu-node1");
         });
         assertThat(result.ok()).isTrue();
         assertThat(result.output()).contains("gpu-node1").doesNotContain("kind: DaemonSet");
-        var args = Files.readAllLines(tmp.resolve("argv.log"));
+        List<String> args = Files.readAllLines(tmp.resolve("argv.log"));
         assertThat(args).contains("--wait=hookOnly", "--description")
                 .containsSequence("--server-side=true", "--force-conflicts")
                 .containsSequence("get", "manifest", "platform-kps", "--namespace", "monitor", "--revision", "21")
@@ -171,7 +172,7 @@ class HelmRunnerTest {
         Files.writeString(tmp.resolve("manifest-21.yaml"), "new");
         Files.writeString(tmp.resolve("manifest-22.yaml"), "restored");
         List<String> checks = new ArrayList<>();
-        var result = applyWithPlatformWait((manifest, limit) -> {
+        HelmResult result = applyWithPlatformWait((manifest, limit) -> {
             checks.add(manifest);
             return manifest.equals("new") ? new HelmResult(false, 1, "node1 failed")
                     : new HelmResult(true, 0, "previous ready");
@@ -179,7 +180,7 @@ class HelmRunnerTest {
         assertThat(checks).containsExactly("new", "restored");
         assertThat(result.ok()).isFalse();
         assertThat(result.output()).contains("node1 failed", "18", "previous ready");
-        var args = Files.readAllLines(tmp.resolve("argv.log"));
+        List<String> args = Files.readAllLines(tmp.resolve("argv.log"));
         assertThat(args).containsSubsequence("upgrade", "--wait=hookOnly", "get", "manifest", "--revision", "21",
                         "history", "rollback", "platform-kps", "18", "--namespace", "monitor", "--wait=hookOnly",
                         "--server-side=true", "--force-conflicts", "get", "manifest", "--revision", "22")
@@ -190,7 +191,7 @@ class HelmRunnerTest {
     void matchingRevisionWithAnotherOperationDescriptionMustNotBeRolledBack() throws Exception {
         existingRelease("someone-else");
         Files.writeString(tmp.resolve("manifest-21.yaml"), "other");
-        var result = applyWithPlatformWait((manifest, limit) -> new HelmResult(false, 1, "not ready"));
+        HelmResult result = applyWithPlatformWait((manifest, limit) -> new HelmResult(false, 1, "not ready"));
         assertThat(result.ok()).isFalse();
         assertThat(result.output()).contains("not ready", "跳过回滚");
         assertThat(Files.readAllLines(tmp.resolve("argv.log"))).containsSubsequence("upgrade", "history")
@@ -200,7 +201,7 @@ class HelmRunnerTest {
     @Test
     void firstInstallCheckFailureLeavesResourcesAndDoesNotExposeManifest() throws Exception {
         Files.writeString(tmp.resolve("manifest-1.yaml"), "private-manifest-content");
-        var result = applyWithPlatformWait((manifest, limit) -> {
+        HelmResult result = applyWithPlatformWait((manifest, limit) -> {
             throw new IllegalArgumentException("parse failed " + manifest);
         });
         assertThat(result.ok()).isFalse();
@@ -215,7 +216,7 @@ class HelmRunnerTest {
         Path log = tmp.resolve("argv.log");
         Path history = tmp.resolve("failed.json");
         Files.writeString(history, "[{\"revision\":1,\"status\":\"failed\"}]");
-        var helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
+        HelmRunner helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
         assertThat(helm.hasSuccessfulRevision("k", "op", "ns")).isFalse();
         helm.apply("k", chart(), tmp.resolve("values.yaml"), "op", "ns", Map.of());
         assertThat(Files.readAllLines(log)).contains("--wait").doesNotContain("--rollback-on-failure");
@@ -229,8 +230,8 @@ class HelmRunnerTest {
                 [{"revision":17,"status":"pending-rollback"},{"revision":16,"status":"superseded"},
                  {"revision":15,"status":"deployed"}]
                 """);
-        var helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
-        var result = helm.apply("k", chart(), tmp.resolve("values.yaml"), "platform-kps", "monitor", Map.of());
+        HelmRunner helm = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", history.toString()), Duration.ofMinutes(1));
+        HelmResult result = helm.apply("k", chart(), tmp.resolve("values.yaml"), "platform-kps", "monitor", Map.of());
         assertThat(result.ok()).isTrue();
         assertThat(Files.readAllLines(log)).containsSequence("rollback", "platform-kps", "15",
                 "--namespace", "monitor", "--server-side=true", "--force-conflicts");
@@ -346,7 +347,7 @@ class HelmRunnerTest {
 
         runner(bad, 1).render("apiVersion: v1\n", chart(), values, "kube-system");
 
-        try (var stream = Files.list(tmp)) {
+        try (Stream<Path> stream = Files.list(tmp)) {
             assertThat(stream.filter(p -> p.getFileName().toString().startsWith("kubeconfig-")))
                     .as("临时 kubeconfig 必须清理").isEmpty();
         }

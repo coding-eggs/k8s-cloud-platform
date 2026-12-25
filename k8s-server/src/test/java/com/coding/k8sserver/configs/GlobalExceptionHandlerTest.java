@@ -2,6 +2,7 @@ package com.coding.k8sserver.configs;
 
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
+import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
@@ -49,8 +50,8 @@ class GlobalExceptionHandlerTest {
                 "admission webhook \"policy.example.com\" denied the request: untrusted image",
                 "ValidatingAdmissionPolicy 'check' with binding 'prod' denied request: missing label"
         }) {
-            var status = new StatusBuilder().withMessage(detail).build();
-            var response = handler.handleKubernetesClientException(
+            Status status = new StatusBuilder().withMessage(detail).build();
+            ResponseData<String> response = handler.handleKubernetesClientException(
                     new KubernetesClientException("Failure executing: POST", 403, status));
 
             assertThat(response.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
@@ -69,8 +70,8 @@ class GlobalExceptionHandlerTest {
      */
     @Test
     void otherClusterErrorsSurfaceTheApiserverMessage() {
-        var status = new StatusBuilder().withMessage("duplicate nodePort: {TCP 25358}").build();
-        var e = new KubernetesClientException(
+        Status status = new StatusBuilder().withMessage("duplicate nodePort: {TCP 25358}").build();
+        KubernetesClientException e = new KubernetesClientException(
                 "Failure executing: PATCH at: https://10.0.0.1:6443/api/v1/namespaces/platform-system/services/x",
                 500, status);
 

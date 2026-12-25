@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InitialAdminPasswordEncoderTest {
     @Test
     void firstLoginAcceptsOnlyTheInstallTokenAndUpgradesToBcrypt() throws Exception {
-        var encoder = new InitialAdminPasswordEncoder(new BCryptPasswordEncoder(4));
+        InitialAdminPasswordEncoder encoder = new InitialAdminPasswordEncoder(new BCryptPasswordEncoder(4));
         String token = "f0".repeat(32);
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
         String initial = "{install-token}" + HexFormat.of().formatHex(digest);

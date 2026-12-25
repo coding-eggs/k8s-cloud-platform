@@ -135,7 +135,8 @@ class ListenerSetServiceTest {
         inst.setName("orders");
         when(middleware.selectByPrimaryKey("mwi_1")).thenReturn(inst);
 
-        var o = svc.get(IngressListenerSync.LISTENER_SET, "t1", "c1", "shop").getOwners().get(0);
+        ListenerSetDTO.ListenerOwner o =
+                svc.get(IngressListenerSync.LISTENER_SET, "t1", "c1", "shop").getOwners().get(0);
 
         assertThat(o.getOwnerKind()).isEqualTo("MIDDLEWARE");
         assertThat(o.getAppName()).isEqualTo("orders");

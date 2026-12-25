@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
@@ -22,13 +23,13 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
                            Map<String, NodePodStatDTO> stats, boolean classesKnown) {
         Map<String, List<Binding>> bindings = new HashMap<>();
         if (stats != null) {
-            for (var stat : stats.values()) {
+            for (NodePodStatDTO stat : stats.values()) {
                 if (stat.getDeviceContainers() == null) {
                     continue;
                 }
                 stat.getDeviceContainers().forEach((key, refs) -> {
                     for (String ref : refs) {
-                        var parts = ref.split("/", 3);
+                        String[] parts = ref.split("/", 3);
                         if (parts.length == 3) {
                             bindings.computeIfAbsent(key, ignored -> new ArrayList<>())
                                     .add(new Binding(stat.getNodeName(), parts[0], parts[1], parts[2]));
@@ -40,11 +41,11 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
                     .thenComparing(Binding::pod).thenComparing(Binding::container)));
         }
         Map<String,List<NodeDTO>> groups = new TreeMap<>();
-        for (var n : nodes) {
+        for (NodeDTO n : nodes) {
             if (n.getGpu()==null || !GpuCapacity.supportedRuntime(n)) {
                 continue;
             }
-            for (var key : n.getGpu().getResources().keySet()) {
+            for (String key : n.getGpu().getResources().keySet()) {
                 if (key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
                     groups.computeIfAbsent(key,k -> new ArrayList<>()).add(n);
                 }
@@ -53,12 +54,12 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
         List<Spec> specs = new ArrayList<>();
         groups.forEach((key,group) -> {
             String id = key.substring(key.indexOf('/')+1);
-            var first = group.getFirst().getGpu().getResources().get(key);
-            var supply = new ArrayList<Supply>();
+            NodeGpuDTO.Resource first = group.getFirst().getGpu().getResources().get(key);
+            ArrayList<Supply> supply = new ArrayList<Supply>();
             long total = 0, free = 0;
             boolean known = true;
-            for (var node : group) {
-                var r = node.getGpu().getResources().get(key);
+            for (NodeDTO node : group) {
+                NodeGpuDTO.Resource r = node.getGpu().getResources().get(key);
                 supply.add(new Supply(node.getName(),key,r.getMemoryMiB()));
                 // 节点仍列在供给明细中。参与汇总的节点只要有一个缺少剩余量，整个规格的剩余量就标为未知。
                 if (!GpuCapacity.contributes(node)) {

@@ -6,9 +6,16 @@ import com.coding.common.models.k8s.dto.NodeTaintDTO;
 import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeAddress;
 import io.fabric8.kubernetes.api.model.NodeBuilder;
+import io.fabric8.kubernetes.api.model.NodeCondition;
+import io.fabric8.kubernetes.api.model.NodeSpec;
+import io.fabric8.kubernetes.api.model.NodeStatus;
+import io.fabric8.kubernetes.api.model.NodeSystemInfo;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.Taint;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +45,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             return null;
         }
         NodeDTO d = new NodeDTO();
-        var md = n.getMetadata();
+        ObjectMeta md = n.getMetadata();
         if (md != null) {
             d.setName(md.getName());
             d.setLabels(md.getLabels() != null ? new LinkedHashMap<>(md.getLabels()) : new LinkedHashMap<>());
@@ -50,13 +57,13 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
                 d.setOs(md.getLabels().get("kubernetes.io/os"));
             }
         }
-        var spec = n.getSpec();
+        NodeSpec spec = n.getSpec();
         if (spec != null) {
             d.setUnschedulable(spec.getUnschedulable());
             d.setPodCidr(String.join(",", spec.getPodCIDRs()));
             if (spec.getTaints() != null) {
                 List<NodeTaintDTO> ts = new ArrayList<>();
-                for (var t : spec.getTaints()) {
+                for (Taint t : spec.getTaints()) {
                     NodeTaintDTO td = new NodeTaintDTO();
                     td.setKey(t.getKey());
                     td.setValue(t.getValue());
@@ -66,9 +73,9 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
                 d.setTaints(ts);
             }
         }
-        var st = n.getStatus();
+        NodeStatus st = n.getStatus();
         if (st != null) {
-            var info = st.getNodeInfo();
+            NodeSystemInfo info = st.getNodeInfo();
             if (info != null) {
                 if (d.getOs() == null) {
                     d.setOs(info.getOperatingSystem());
@@ -80,7 +87,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
                 d.setOsImage(info.getOsImage());
             }
             if (st.getAddresses() != null) {
-                for (var a : st.getAddresses()) {
+                for (NodeAddress a : st.getAddresses()) {
                     if ("InternalIP".equals(a.getType())) {
                         d.setInternalIp(a.getAddress());
                     } else if ("ExternalIP".equals(a.getType())) {
@@ -90,7 +97,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             }
             Map<String, Quantity> cap = st.getCapacity() != null ? st.getCapacity() : Map.of();
             Map<String, Quantity> alloc = st.getAllocatable() != null ? st.getAllocatable() : Map.of();
-            var extended = new TreeSet<>(cap.keySet());
+            TreeSet<String> extended = new TreeSet<>(cap.keySet());
             extended.addAll(alloc.keySet());
             extended.removeIf(key -> !key.contains("/"));
             if (!extended.isEmpty()) {
@@ -105,7 +112,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             }
             if (st.getConditions() != null) {
                 List<NodeConditionDTO> conds = new ArrayList<>();
-                for (var c : st.getConditions()) {
+                for (NodeCondition c : st.getConditions()) {
                     NodeConditionDTO cd = new NodeConditionDTO();
                     cd.setType(c.getType());
                     cd.setStatus(c.getStatus());

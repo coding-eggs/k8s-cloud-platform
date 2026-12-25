@@ -27,7 +27,7 @@ public class PermissionTableConfig {
     // Subscribe asynchronously so Redis outages do not prevent startup or periodic reloads.
     @Bean(destroyMethod = "dispose")
     Disposable permissionRuleSubscription(ReactiveRedisConnectionFactory factory, PermissionRegistryReloader loader) {
-        var redis = new ReactiveStringRedisTemplate(factory);
+        ReactiveStringRedisTemplate redis = new ReactiveStringRedisTemplate(factory);
         return Flux.defer(() -> redis.listenToChannel(PermissionRegistry.RELOAD_CHANNEL))
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(2)).maxBackoff(Duration.ofMinutes(1))
                         .doBeforeRetry(signal -> log.error("权限规则订阅失败，保留定时刷新并重试", signal.failure())))

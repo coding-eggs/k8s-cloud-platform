@@ -68,7 +68,7 @@ class CertificateAccessTest {
     @AfterEach void tearDown() { SecurityContextHolder.clearContext(); }
 
     private void authenticate(String tenant, String... platformRoles) {
-        var data = new LinkedHashMap<String,Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<String,Object>();
         data.put("username", "alice");
         data.put("platformRoles", List.of(platformRoles));
         // 模拟带旧权限的历史 JWT，管理操作须重新计算当前有效权限。
@@ -76,9 +76,9 @@ class CertificateAccessTest {
         if (tenant != null) {
             data.put("tenantInfo", Map.of("tenantId", tenant));
         }
-        var jwt = Jwt.withTokenValue("test").subject("subject").header("alg", "none").claim("data", data).build();
+        Jwt jwt = Jwt.withTokenValue("test").subject("subject").header("alg", "none").claim("data", data).build();
         when(roles.selectRoleCodesByUser("uid")).thenReturn(List.of(platformRoles));
-        var resolver = mock(JwtPermissionResolver.class);
+        JwtPermissionResolver resolver = mock(JwtPermissionResolver.class);
         when(resolver.view("alice",tenant)).thenReturn(new AuthorizationView(
                 List.of(platformRoles), List.of()));
         SecurityContextHolder.getContext().setAuthentication(
@@ -124,19 +124,19 @@ class CertificateAccessTest {
     }
 
     @Test void mountsRequireSecretReadAndUseTheSignedTenantsServiceAccount() {
-        var request = new ManagedTlsCertificate.MountQuery("cluster","app","t1");
+        ManagedTlsCertificate.MountQuery request = new ManagedTlsCertificate.MountQuery("cluster","app","t1");
         tenant(READ);
         assertThatThrownBy(() -> access.mounts(request)).isInstanceOf(CloudPlatformException.class);
         tenant("tenant:secret:list");
         assertThatThrownBy(() -> access.mounts(new ManagedTlsCertificate.MountQuery(
                 "cluster","app","t2"))).isInstanceOf(CloudPlatformException.class);
-        var scoped = mock(KubernetesClient.class);
+        KubernetesClient scoped = mock(KubernetesClient.class);
         when(clients.getTenantClient("cluster","t1")).thenReturn(scoped);
         assertThat(access.reader(access.mounts(request))).isSameAs(scoped);
     }
 
     @Test void readingCertificateMetadataAloneDoesNotGrantWorkloadInventory() {
-        var query = new ManagedTlsCertificate.UsageQuery("cluster","app","cert");
+        ManagedTlsCertificate.UsageQuery query = new ManagedTlsCertificate.UsageQuery("cluster","app","cert");
         tenant(READ);
         assertThatThrownBy(() -> access.resolve(query, true, false)).isInstanceOf(CloudPlatformException.class);
         tenant(READ,"tenant:workload:list","tenant:pod:list");

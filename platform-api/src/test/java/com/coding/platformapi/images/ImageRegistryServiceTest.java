@@ -43,7 +43,7 @@ class ImageRegistryServiceTest {
     void unhealthyManagedRegistryRejectsExplicitSelectionAndDoesNotRewriteAutomaticSources() {
         when(harbor.harborHost("c1")).thenReturn("harbor.test");
         when(harbor.imageSourceIssue("harbor.test")).thenReturn("Harbor 运行异常");
-        var svc = service("", "platform", true);
+        ImageRegistryService svc = service("", "platform", true);
         assertThatThrownBy(() -> svc.requirePlatform("c1")).hasMessageContaining("Harbor 运行异常");
         assertThat(svc.resolve("c1")).isEqualTo(ImageRegistry.OFFICIAL);
     }
@@ -52,9 +52,9 @@ class ImageRegistryServiceTest {
     void degradedManagementHarborRemainsAvailableAndItsWarningFollowsTheSelectedHost() {
         when(cluster.managementClusterId()).thenReturn("mgmt");
         when(harbor.harborHost("mgmt")).thenReturn("harbor.test");
-        var degraded = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
+        HarborInstallLocator.Gate degraded = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
         when(harbor.imageSourceGate("harbor.test")).thenReturn(degraded);
-        var svc = service("", "platform", true);
+        ImageRegistryService svc = service("", "platform", true);
         assertThat(svc.platformSource("biz")).isEqualTo(
                 new ImageRegistryService.PlatformSource("管理集群 Harbor", degraded));
         verify(harbor).imageSourceGate("harbor.test");
@@ -70,7 +70,7 @@ class ImageRegistryServiceTest {
 
     @Test
     void adminSourceLabelTracksLocalAndDefaultFallbacks() {
-        var svc = service("default.test", "", true);
+        ImageRegistryService svc = service("default.test", "", true);
         when(harbor.imageSourceGate("default.test")).thenReturn(HarborInstallLocator.Gate.CLEAR);
         assertThat(svc.platformSource("c1").label()).isEqualTo("平台默认镜像仓库");
         when(harbor.harborHost("c1")).thenReturn("local.test");
@@ -80,9 +80,9 @@ class ImageRegistryServiceTest {
 
     @Test
     void failureReadingInstallRecordsOnlyBlocksThePlatformImageOption() {
-        var svc = service("default.test", "", true);
+        ImageRegistryService svc = service("default.test", "", true);
         when(harbor.harborHost("c1")).thenThrow(new IllegalStateException("sensitive.example"));
-        var failed = svc.platformSource("c1");
+        ImageRegistryService.PlatformSource failed = svc.platformSource("c1");
         assertThat(failed.label()).isNull();
         assertThat(failed.gate().issue()).contains("重新探测").doesNotContain("sensitive.example");
         assertThat(failed.gate().warning()).isNull();
@@ -92,7 +92,7 @@ class ImageRegistryServiceTest {
     @Test
     void invalidExplicitHostDoesNotSilentlySelectAnotherRegistry() {
         when(cluster.imageRegistryHost("c1")).thenReturn("https://");
-        var svc = service("default.test", "", true);
+        ImageRegistryService svc = service("default.test", "", true);
         assertThat(svc.platformGate("c1").issue()).contains("未配置");
         assertThat(svc.resolve("c1")).isEqualTo(ImageRegistry.OFFICIAL);
         verify(harbor, never()).harborHost("c1");
@@ -100,7 +100,7 @@ class ImageRegistryServiceTest {
 
     @Test
     void disabledImageSourceSkipsLookupAndOnlyReportsAnIssue() {
-        var svc = service("harbor.test", "", false);
+        ImageRegistryService svc = service("harbor.test", "", false);
         assertThat(svc.platformGate("c1").issue()).contains("未配置");
         assertThat(svc.platformGate("c1").warning()).isNull();
         verify(harbor, never()).imageSourceGate("harbor.test");

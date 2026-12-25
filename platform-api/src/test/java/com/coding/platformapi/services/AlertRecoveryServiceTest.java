@@ -66,7 +66,7 @@ class AlertRecoveryServiceTest {
         candidates(episode(1, "{\"alertname\":\"Down\",\"severity\":\"warning\",\"namespace\":\"demo\"}"),
                 episode(2, "{\"alertname\":\"Down\",\"pod\":\"api\",\"prometheus\":\"a\"}"),
                 episode(3, "{bad-json"), episode(4, "{}"));
-        var active = List.of(LIVE, Map.of("namespace", "other"));
+        List<Map<String, String>> active = List.of(LIVE, Map.of("namespace", "other"));
         sample(0, active);
         sample(120, active);
         verify(events, never()).resolveIfUnchanged(any(), any(), any());
@@ -80,7 +80,7 @@ class AlertRecoveryServiceTest {
         when(client.alertSnapshot("http://prom", NOW.plusSeconds(120)))
                 .thenReturn(Map.of("Down", new AlertRuleSnapshot(NOW, List.of())));
         job.reconcile(NOW.plusSeconds(120));
-        var resent = new FiringEpisode(OLD.id(), OLD.alertname(), OLD.labels(), OLD.startsAt(),
+        FiringEpisode resent = new FiringEpisode(OLD.id(), OLD.alertname(), OLD.labels(), OLD.startsAt(),
                 Date.from(NOW.minusSeconds(800)), null);
         candidates(resent);
         sample(240, List.of());
@@ -92,8 +92,10 @@ class AlertRecoveryServiceTest {
     @Test
     void onlySupersededEpisodeEndsWhenTheSameInstanceFiresAgain() {
         Date newStart = Date.from(NOW.minusSeconds(3600));
-        var older = new FiringEpisode(1, OLD.alertname(), OLD.labels(), OLD.startsAt(), OLD.receivedAt(), newStart);
-        var latest = new FiringEpisode(2, OLD.alertname(), OLD.labels(), newStart, Date.from(NOW.minusSeconds(1200)), null);
+        FiringEpisode older =
+                new FiringEpisode(1, OLD.alertname(), OLD.labels(), OLD.startsAt(), OLD.receivedAt(), newStart);
+        FiringEpisode latest =
+                new FiringEpisode(2, OLD.alertname(), OLD.labels(), newStart, Date.from(NOW.minusSeconds(1200)), null);
         candidates(older, latest);
         sample(0, List.of(Map.of("pod", "old")));
         sample(120, List.of(Map.of("pod", "old")));
@@ -104,7 +106,7 @@ class AlertRecoveryServiceTest {
     @Test
     void queryFailureIsIsolatedAndOldObservationsExpire() {
         candidates(OLD);
-        var bad = new RecoveryTarget("other", "http://other");
+        RecoveryTarget bad = new RecoveryTarget("other", "http://other");
         when(events.recoveryTargets(any())).thenReturn(List.of(bad, TARGET));
         when(client.alertSnapshot(eq(bad.prometheusUrl()), any())).thenThrow(new IllegalStateException());
         sample(0, List.of());

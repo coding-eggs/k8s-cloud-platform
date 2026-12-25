@@ -22,8 +22,8 @@ class LoginSuccessHandlerTest {
 
     @Test
     void loginUpdatesOnlyTheMatchingUserInTheConfiguredSchema() throws Exception {
-        try (var ds = new SingleConnectionDataSource("jdbc:h2:mem:login;MODE=MySQL", true)) {
-            var db = new JdbcTemplate(ds);
+        try (SingleConnectionDataSource ds = new SingleConnectionDataSource("jdbc:h2:mem:login;MODE=MySQL", true)) {
+            JdbcTemplate db = new JdbcTemplate(ds);
             // 两个库都有同名用户，误写默认库时 SQL 也会成功。
             for (String schema : List.of("k8s_cloud_platform", "custom_auth")) {
                 db.execute("create schema " + schema);
@@ -31,14 +31,14 @@ class LoginSuccessHandlerTest {
                 db.execute("insert into " + schema + ".platform_user (username) values ('alice'), ('bob')");
             }
             db.execute("set schema custom_auth");
-            var factory = new SqlSessionFactoryBean();
+            SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
             factory.setDataSource(ds);
             factory.setMapperLocations(new ClassPathResource("mapper/auth/PlatformUserMapper.xml"));
-            var mapper = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformUserMapper.class);
-            var handler = new LoginSuccessHandler();
+            PlatformUserMapper mapper = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformUserMapper.class);
+            LoginSuccessHandler handler = new LoginSuccessHandler();
             ReflectionTestUtils.setField(handler, "userMapper", mapper);
             ReflectionTestUtils.setField(handler, "jsonMapper", JsonMapper.builder().build());
-            var user = new SecurityUser("alice", "", true, true, true, true, List.of(),
+            SecurityUser user = new SecurityUser("alice", "", true, true, true, true, List.of(),
                     "user-1", "Alice", null, (byte) 1, "LOCAL", "LOCAL");
 
             handler.onAuthenticationSuccess(new MockHttpServletRequest(), new MockHttpServletResponse(),

@@ -4,10 +4,14 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 
 import java.util.List;
@@ -33,7 +37,7 @@ final class AppGatewayGrant {
     }
 
     static GenericKubernetesResource desired(String namespace, String uid, AppGatewayHttps.Settings settings) {
-        var grant = new GenericKubernetesResource();
+        GenericKubernetesResource grant = new GenericKubernetesResource();
         grant.setApiVersion(GROUP + "/v1");
         grant.setKind("ReferenceGrant");
         grant.setMetadata(new ObjectMetaBuilder()
@@ -49,7 +53,7 @@ final class AppGatewayGrant {
     }
 
     private static boolean owned(GenericKubernetesResource grant, String ns) {
-        var metadata = grant.getMetadata();
+        ObjectMeta metadata = grant.getMetadata();
         return metadata != null && metadata.getLabels() != null && ns.equals(metadata.getLabels().get(OWNER))
                 && metadata.getOwnerReferences() != null && metadata.getOwnerReferences().stream().anyMatch(owner ->
                 "v1".equals(owner.getApiVersion()) && "Namespace".equals(owner.getKind()) && ns.equals(owner.getName()));
@@ -78,14 +82,16 @@ final class AppGatewayGrant {
             throw new CloudPlatformException(EnumResponseType.ERROR, "命名空间已删除或无有效 UID，无法授权引用平台证书");
         }
         String uid = namespace.getMetadata().getUid();
-        var op = client.genericKubernetesResources(CRD).inNamespace(AppGatewayHttps.SECRET_NAMESPACE);
-        var existing = op.withName(grantName(ns)).get();
-        var grant = desired(ns, uid, settings);
+        NonNamespaceOperation<GenericKubernetesResource,
+                GenericKubernetesResourceList, Resource<GenericKubernetesResource>> op =
+                client.genericKubernetesResources(CRD).inNamespace(AppGatewayHttps.SECRET_NAMESPACE);
+        GenericKubernetesResource existing = op.withName(grantName(ns)).get();
+        GenericKubernetesResource grant = desired(ns, uid, settings);
         if (existing == null) {
             return new Change(op.resource(grant).create(), null);
         }
-        var previousSpec = existing.getAdditionalProperties().get("spec");
-        var nextSpec = grant.getAdditionalProperties().get("spec");
+        Object previousSpec = existing.getAdditionalProperties().get("spec");
+        Object nextSpec = grant.getAdditionalProperties().get("spec");
         if (!owned(existing, ns) || existing.getMetadata().getDeletionTimestamp() != null
                 || !grant.getMetadata().getOwnerReferences().equals(existing.getMetadata().getOwnerReferences())
                 || !sameScope(previousSpec, ns, uid, settings)) {
@@ -106,7 +112,7 @@ final class AppGatewayGrant {
                 || !(target.get("name") instanceof String name) || name.isBlank()) {
             return false;
         }
-        var expected = desired(ns, uid, new AppGatewayHttps.Settings(settings.hostname(), name));
+        GenericKubernetesResource expected = desired(ns, uid, new AppGatewayHttps.Settings(settings.hostname(), name));
         return previous.equals(expected.getAdditionalProperties().get("spec"));
     }
 
@@ -114,7 +120,7 @@ final class AppGatewayGrant {
         if (AppGatewayHttps.SECRET_NAMESPACE.equals(ns)) {
             return;
         }
-        var grant = client.genericKubernetesResources(CRD).inNamespace(AppGatewayHttps.SECRET_NAMESPACE)
+        GenericKubernetesResource grant = client.genericKubernetesResources(CRD).inNamespace(AppGatewayHttps.SECRET_NAMESPACE)
                 .withName(grantName(ns)).get();
         if (grant != null && owned(grant, ns)) {
             remove(client, grant);

@@ -3,6 +3,7 @@ package com.coding.k8sserver.app;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.IngressListenerDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
+import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
 import com.coding.k8sserver.components.IngressListenerSetObjects;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -25,6 +26,7 @@ import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
@@ -166,8 +168,8 @@ class AppIngressServiceTest {
     }
 
     private static IngressListenerSetRequestDTO https() {
-        var request = request();
-        var listener = request.getListeners().getFirst();
+        IngressListenerSetRequestDTO request = request();
+        IngressListenerDTO listener = request.getListeners().getFirst();
         listener.setName("p20001-https");
         listener.setProtocol("HTTPS");
         return request;
@@ -188,8 +190,8 @@ class AppIngressServiceTest {
 
     @Test
     void twoHttpsPortsReferenceOnePlatformCertificateWithOneScopedGrant() {
-        var request = https();
-        var second = https().getListeners().getFirst();
+        IngressListenerSetRequestDTO request = https();
+        IngressListenerDTO second = https().getListeners().getFirst();
         second.setPort(20002);
         second.setName("p20002-https");
         request.setListeners(List.of(request.getListeners().getFirst(), second));
@@ -197,15 +199,15 @@ class AppIngressServiceTest {
         assertThat(service.apply(request)).isTrue();
         verify(platformSecrets).withName("ackcp-cloud-tls");
         verify(target).get();
-        var captured = ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        ArgumentCaptor<GenericKubernetesResource> captured = ArgumentCaptor.forClass(GenericKubernetesResource.class);
         verify(grants).resource(captured.capture());
-        var actual = captured.getValue();
+        GenericKubernetesResource actual = captured.getValue();
         assertThat(actual.getMetadata().getNamespace()).isEqualTo("istio-system");
         assertThat(actual.getMetadata().getOwnerReferences().getFirst().getUid()).isEqualTo("demo-uid");
         assertThat(actual.getAdditionalProperties().get("spec")).isEqualTo(Map.of(
                 "from", List.of(Map.of("group", "gateway.networking.k8s.io", "kind", "ListenerSet", "namespace", "demo")),
                 "to", List.of(Map.of("group", "", "kind", "Secret", "name", "ackcp-cloud-tls"))));
-        var order = Mockito.inOrder(grant, applied);
+        InOrder order = Mockito.inOrder(grant, applied);
         order.verify(grant).create();
         order.verify(applied).serverSideApply();
     }
@@ -214,8 +216,8 @@ class AppIngressServiceTest {
     void keepsAnExistingGrantAndDoesNotReadKeysWhenOnlyAnotherServiceChanges() {
         when(existing.get()).thenReturn(IngressListenerSetObjects.build(https()));
         when(grant.get()).thenReturn(AppGatewayGrant.desired("demo", "demo-uid"));
-        var desired = https();
-        var http = request().getListeners().getFirst();
+        IngressListenerSetRequestDTO desired = https();
+        IngressListenerDTO http = request().getListeners().getFirst();
         http.setName("p20002");
         http.setPort(20002);
         desired.setListeners(List.of(desired.getListeners().getFirst(), http));
@@ -230,7 +232,7 @@ class AppIngressServiceTest {
     void removesOnlyTheManagedGrantAfterSwitchingTheLastPortToHttp() {
         when(grant.get()).thenReturn(AppGatewayGrant.desired("demo", "demo-uid"));
         assertThat(service.apply(request())).isTrue();
-        var order = Mockito.inOrder(grant, applied);
+        InOrder order = Mockito.inOrder(grant, applied);
         order.verify(applied).serverSideApply();
         order.verify(grant).lockResourceVersion();
         order.verify(grant).delete();
@@ -273,8 +275,8 @@ class AppIngressServiceTest {
     }
 
     private AppGatewayHttps.Settings configureCustomGateway() {
-        var settings = new AppGatewayHttps.Settings("api.demo.test", "demo-tls");
-        var parent = ExternalGatewayObjects.buildWithSpecs("istio-system", "external-gateway",
+        AppGatewayHttps.Settings settings = new AppGatewayHttps.Settings("api.demo.test", "demo-tls");
+        GenericKubernetesResource parent = ExternalGatewayObjects.buildWithSpecs("istio-system", "external-gateway",
                 "external-gateway", List.of());
         ExternalGatewayObjects.setApplicationHttps(parent, settings);
         when(gateway.get()).thenReturn(parent);
@@ -288,26 +290,27 @@ class AppIngressServiceTest {
 
     @Test
     void refreshesTheOwnedGrantAndReadsTheLiveGatewayForStatus() {
-        var settings = configureCustomGateway();
+        AppGatewayHttps.Settings settings = configureCustomGateway();
         assertThat(service.apply(https())).isTrue();
         verify(target).get();
         verify(grant).update();
         verify(grant, never()).create();
-        var capture = ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        ArgumentCaptor<GenericKubernetesResource> capture = ArgumentCaptor.forClass(GenericKubernetesResource.class);
         verify(grants).resource(capture.capture());
         assertThat(capture.getValue().getAdditionalProperties().get("spec")).isEqualTo(
                 AppGatewayGrant.desired("demo", "demo-uid", settings).getAdditionalProperties().get("spec"));
         assertThat(service.status("c1", "demo", "platform-ingress").getListeners().getFirst().getTlsSecret()).isNull();
         when(existing.get()).thenReturn(IngressListenerSetObjects.build(https(), settings));
-        var current = service.status("c1", "demo", "platform-ingress").getListeners().getFirst();
+        IngressListenerSetStatusDTO.Listener current =
+                service.status("c1", "demo", "platform-ingress").getListeners().getFirst();
         assertThat(current.getHostname()).isEqualTo("api.demo.test");
         assertThat(current.getTlsSecret()).isEqualTo("demo-tls");
     }
 
     @Test
     void restoresPreviousGrantOnFailedCertificateSwitch() {
-        var settings = configureCustomGateway();
-        var written = AppGatewayGrant.desired("demo", "demo-uid", settings);
+        AppGatewayHttps.Settings settings = configureCustomGateway();
+        GenericKubernetesResource written = AppGatewayGrant.desired("demo", "demo-uid", settings);
         written.getMetadata().setResourceVersion("7");
         when(grant.update()).thenReturn(written);
         when(applied.serverSideApply()).thenThrow(new IllegalStateException("apply failed"));

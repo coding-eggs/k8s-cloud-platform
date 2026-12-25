@@ -19,6 +19,7 @@ import com.coding.platformapi.app.AppPending;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.metrics.MetricsService;
+import com.coding.platformapi.models.AppCanaryMetricsView;
 import com.coding.platformapi.models.AppCanaryRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -174,7 +175,7 @@ class AppCanaryServiceTest {
     void canaryChecksItsOwnTolerationsBeforeLaunching() {
         live(Map.of("api", svc("1", "gateway-http")));
         row("api", svc("1", "gateway-http"));
-        var request = start("2");
+        AppCanaryRequest request = start("2");
         request.getDesired().put("tolerations", List.of(Map.of("key", "node-role.kubernetes.io/master",
                 "operator", "Exists", "effect", "NoSchedule")));
         assertThatThrownBy(() -> canary.start(request, "bob", "t1")).hasMessageContaining("api（灰度）");
@@ -183,18 +184,18 @@ class AppCanaryServiceTest {
 
     @Test
     void canaryCannotWidenThePublishedHttpsRoute() {
-        var stable = svc("1", "gateway-https");
+        Map<String, Object> stable = svc("1", "gateway-https");
         stable.put("gatewayPathPrefix", "/hooks");
         live(Map.of("api", stable));
         row("api", stable);
-        var request = start("2");
+        AppCanaryRequest request = start("2");
         request.getDesired().put("expose", "gateway-https");
         assertThatThrownBy(() -> canary.start(request, "bob", "t1")).hasMessageContaining("路径前缀");
     }
 
     @Test
     void canaryStartPreservesNodePortConflictFromTheReleaseSnapshot() {
-        var other = svc("1", "nodeport");
+        Map<String, Object> other = svc("1", "nodeport");
         other.put("nodePort", 32397);
         live(Map.of("api", svc("1", "gateway-http"), "other", other));
         row("api", svc("1", "gateway-http"));
@@ -414,7 +415,7 @@ class AppCanaryServiceTest {
         when(metrics.canaryCompare("c1", "demo", "shop-api", "shop-api-canary", "15m", false, "source"))
                 .thenReturn(Map.of("stable", Map.of(), "canary", Map.of()));
 
-        var view = canary.metrics("app1", "api", "7d", "t1");
+        AppCanaryMetricsView view = canary.metrics("app1", "api", "7d", "t1");
 
         verify(metrics).canaryCompare("c1", "demo", "shop-api", "shop-api-canary", "15m", false, "source");
         assertThat(view.window()).isEqualTo("15m");
@@ -521,7 +522,7 @@ class AppCanaryServiceTest {
         when(metrics.canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(Map.of("stable", Map.of("rps", 1.0), "canary", Map.of()));
 
-        var view = canary.metrics("app1", "api", "15m", "t1");
+        AppCanaryMetricsView view = canary.metrics("app1", "api", "15m", "t1");
 
         assertThat(view.internal()).isNotNull();
         assertThat(view.internal().stable()).containsEntry("rps", 1.0);
@@ -537,7 +538,7 @@ class AppCanaryServiceTest {
         when(metrics.canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(Map.of("stable", Map.of(), "canary", Map.of()));
 
-        var view = canary.metrics("app1", "api", "15m", "t1");
+        AppCanaryMetricsView view = canary.metrics("app1", "api", "15m", "t1");
 
         assertThat(view.internal()).isNull();
         assertThat(view.external()).isNotNull();

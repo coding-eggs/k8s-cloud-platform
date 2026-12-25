@@ -44,28 +44,28 @@ class GatewayFeatureGuardTest {
 
     @Test
     void missingControllerRejectsAllRouteAndGatewayWritesBeforeDispatch() {
-        var gateway = new GatewayService(k8s, guard);
-        var body = scoped(new GatewayDTO());
+        GatewayService gateway = new GatewayService(k8s, guard);
+        GatewayDTO body = scoped(new GatewayDTO());
         body.setGatewayClassName("istio");
         blocked(() -> gateway.create(body));
         blocked(() -> gateway.update(body));
-        var gatewayClass = scoped(new GatewayClassDTO());
+        GatewayClassDTO gatewayClass = scoped(new GatewayClassDTO());
         gatewayClass.setControllerName("istio.io/gateway-controller");
         blocked(() -> guard.requireClass(gatewayClass));
 
-        var http = new HttpRouteService(k8s, guard);
+        HttpRouteService http = new HttpRouteService(k8s, guard);
         blocked(() -> http.create(scoped(new HttpRouteDTO())));
         blocked(() -> http.update(scoped(new HttpRouteDTO())));
-        var grpc = new GrpcRouteService(k8s, guard);
+        GrpcRouteService grpc = new GrpcRouteService(k8s, guard);
         blocked(() -> grpc.create(scoped(new GrpcRouteDTO())));
         blocked(() -> grpc.update(scoped(new GrpcRouteDTO())));
-        var tcp = new TcpRouteService(k8s, guard);
+        TcpRouteService tcp = new TcpRouteService(k8s, guard);
         blocked(() -> tcp.create(scoped(new TcpRouteDTO())));
         blocked(() -> tcp.update(scoped(new TcpRouteDTO())));
-        var tls = new TlsRouteService(k8s, guard);
+        TlsRouteService tls = new TlsRouteService(k8s, guard);
         blocked(() -> tls.create(scoped(new TlsRouteDTO())));
         blocked(() -> tls.update(scoped(new TlsRouteDTO())));
-        var udp = new UdpRouteService(k8s, guard);
+        UdpRouteService udp = new UdpRouteService(k8s, guard);
         blocked(() -> udp.create(scoped(new UdpRouteDTO())));
         blocked(() -> udp.update(scoped(new UdpRouteDTO())));
         verifyNoInteractions(k8s);
@@ -76,7 +76,7 @@ class GatewayFeatureGuardTest {
 
     @Test
     void providerLookupFailurePreservesTheComponentReason() {
-        var gateway = scoped(new GatewayDTO());
+        GatewayDTO gateway = scoped(new GatewayDTO());
         gateway.setGatewayClassName("istio");
         when(mesh.gatewayClassRefs("c1")).thenThrow(new IllegalStateException("unreachable"));
         blocked(() -> guard.requireGateway(gateway));
@@ -85,7 +85,7 @@ class GatewayFeatureGuardTest {
 
     @Test
     void waypointAndTracingRequireAdditionalComponents() {
-        var gateway = scoped(new GatewayDTO());
+        GatewayDTO gateway = scoped(new GatewayDTO());
         gateway.setGatewayClassName("istio-waypoint");
         when(components.flags("c1")).thenReturn(Map.of("routes", ready, "ambient-mesh",
                 new ComponentFlagDTO(false, "缺少 ztunnel", List.of("Istio"))));
@@ -107,22 +107,22 @@ class GatewayFeatureGuardTest {
 
     @Test
     void onlyVerifiedExternalGatewayParentsAreIndependentOfIstio() {
-        var cls = scoped(new GatewayClassDTO());
+        GatewayClassDTO cls = scoped(new GatewayClassDTO());
         cls.setControllerName("acme.example/ingress");
         cls.setName("acme");
         guard.requireClass(cls);
         when(mesh.gatewayClassRefs("c1")).thenReturn(List.of(cls));
-        var gateway = scoped(new GatewayDTO());
+        GatewayDTO gateway = scoped(new GatewayDTO());
         gateway.setGatewayClassName("acme");
         gateway.setName("public");
         guard.requireGateway(gateway);
         when(k8s.list(any(GatewayDTO.class))).thenReturn(List.of(gateway));
-        var route = scoped(new HttpRouteDTO());
-        var parent = new ParentRefDTO();
+        HttpRouteDTO route = scoped(new HttpRouteDTO());
+        ParentRefDTO parent = new ParentRefDTO();
         parent.setName("public");
         guard.requireRoute(route, List.of(parent));
 
-        var other = new ParentRefDTO();
+        ParentRefDTO other = new ParentRefDTO();
         other.setName("istio");
         blocked(() -> guard.requireRoute(route, List.of(parent, other)));
         parent.setNamespace("other");

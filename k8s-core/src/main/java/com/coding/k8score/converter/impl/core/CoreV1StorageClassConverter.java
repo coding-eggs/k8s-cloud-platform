@@ -2,6 +2,7 @@ package com.coding.k8score.converter.impl.core;
 
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.k8score.converter.CommonConverter;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.storage.StorageClass;
 
@@ -34,7 +35,7 @@ public class CoreV1StorageClassConverter implements CommonConverter<StorageClass
             return null;
         }
         StorageClassDTO dto = new StorageClassDTO();
-        var metadata = sc.getMetadata();
+        ObjectMeta metadata = sc.getMetadata();
         if (metadata != null) {
             dto.setName(metadata.getName());
             dto.setLabels(metadata.getLabels() != null ? Map.copyOf(metadata.getLabels()) : Map.of());

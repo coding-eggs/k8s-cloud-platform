@@ -1,6 +1,7 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
+import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -23,12 +24,13 @@ class NacosInstanceReadTest {
 
     @Test
     void chartInstanceUsesTenantResourcesWithoutLookingUpAnOperatorOrAdminRelease() throws IOException {
-        try (var api = new KubernetesApiFixture()) {
-            var clients = mock(MiddlewareClients.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            MiddlewareClients clients = mock(MiddlewareClients.class);
             when(clients.namespaced("tenant", "c", "demo")).thenReturn(api.client);
-            var chart = mock(NacosChartInstaller.class);
-            var service = new MiddlewareInstanceService(clients, chart, List.of());
-            var workload = Map.of("metadata", Map.of("name", NAME), "spec", Map.of("replicas", 1));
+            NacosChartInstaller chart = mock(NacosChartInstaller.class);
+            MiddlewareInstanceService service = new MiddlewareInstanceService(clients, chart, List.of());
+            Map<String, Map<String, ?>> workload =
+                    Map.of("metadata", Map.of("name", NAME), "spec", Map.of("replicas", 1));
             api.get(APPS + "statefulsets/" + NAME, workload);
             api.get(APPS + "statefulsets", Map.of("items", List.of(workload)));
             api.get(APPS + "deployments", Map.of("items", List.of()));
@@ -41,20 +43,20 @@ class NacosInstanceReadTest {
             api.get(CORE + "secrets", Map.of("items", List.of()));
             api.get(CORE + "events", Map.of("items", List.of()));
 
-            var detail = new MiddlewareDetailRequestDTO();
+            MiddlewareDetailRequestDTO detail = new MiddlewareDetailRequestDTO();
             detail.setCode("nacos");
             detail.setClusterId("c");
             detail.setTenantId("tenant");
             detail.setNamespace("demo");
             detail.setName(NAME);
-            var live = service.detail(detail);
+            MiddlewareInstanceLiveDTO live = service.detail(detail);
             assertThat(live.getWarnings()).isEmpty();
             assertThat(live.getWorkloads()).extracting("name").containsExactly(NAME);
             assertThat(live.getPods()).extracting("name").containsExactly(NAME + "-0");
             assertThat(live.getPvcs()).extracting("name").containsExactly("data-" + NAME + "-0");
             assertThat(live.getServices()).extracting("name").containsExactly("nacos-cs");
 
-            var status = new MiddlewareStatusRequestDTO();
+            MiddlewareStatusRequestDTO status = new MiddlewareStatusRequestDTO();
             status.setCode("nacos");
             status.setClusterId("c");
             status.setTenantId("tenant");

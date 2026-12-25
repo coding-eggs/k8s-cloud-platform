@@ -6,7 +6,9 @@ import com.coding.common.models.middleware.MiddlewareUserView;
 import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.springframework.stereotype.Component;
 
@@ -91,8 +93,9 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
 
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
-        var user = client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace()).withName(username);
-        var live = user.get();
+        Resource<GenericKubernetesResource> user =
+                client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace()).withName(username);
+        GenericKubernetesResource live = user.get();
         if (live == null || live.getMetadata() == null || live.getMetadata().getLabels() == null
                 || !ref.instanceName().equals(live.getMetadata().getLabels().get(CLUSTER_LABEL))) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "当前 Kafka 实例中找不到账号 " + username);
@@ -183,7 +186,7 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
     /** 等 operator 生成凭据 Secret，返回里面的明文口令。 */
     private static String awaitSecret(KubernetesClient client, MiddlewareUserRef ref, String username) {
         for (int i = 0; i < SECRET_WAIT_SECONDS; i++) {
-            var secret = client.secrets().inNamespace(ref.namespace()).withName(username).get();
+            Secret secret = client.secrets().inNamespace(ref.namespace()).withName(username).get();
             if (secret != null && secret.getData() != null && secret.getData().get("password") != null) {
                 if (secret.getMetadata() == null || secret.getMetadata().getLabels() == null
                         || !ref.instanceName().equals(secret.getMetadata().getLabels().get(CLUSTER_LABEL))) {

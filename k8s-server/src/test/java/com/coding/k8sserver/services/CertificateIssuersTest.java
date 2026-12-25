@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Issuer;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.IssuerSetup;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
@@ -23,9 +24,11 @@ import javax.net.ssl.X509TrustManager;
 import java.io.IOException;
 import java.security.KeyStore;
 import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import javax.net.ssl.TrustManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,8 +55,9 @@ class CertificateIssuersTest {
     @AfterEach void close() { api.close(); }
 
     @Test void listsBothScopesAndOnlyAllowsCurrentReadyIssuers() {
-        var local = issuer("Issuer", "local", Map.of("selfSigned", Map.of()), "False", "等待初始化", 2);
-        var global = issuer("ClusterIssuer", "global", Map.of("ca", Map.of("secretName", "ca")), "True", "可用", 2);
+        Map<String, ?> local = issuer("Issuer", "local", Map.of("selfSigned", Map.of()), "False", "等待初始化", 2);
+        Map<String, ?> global =
+                issuer("ClusterIssuer", "global", Map.of("ca", Map.of("secretName", "ca")), "True", "可用", 2);
         api.get(LOCAL, list("Issuer", local));
         api.get(GLOBAL, list("ClusterIssuer", global));
         api.get(LOCAL + "/local", local);
@@ -77,11 +81,11 @@ class CertificateIssuersTest {
         api.post(GLOBAL, issuer("ClusterIssuer", "internal", Map.of("ca", Map.of("secretName", "internal-root")),
                 "False", "等待 CA Secret", 2));
         when(allocations.selectByClusterAndNs("c", "app")).thenReturn(List.of(allocation("app")));
-        var result = issuers.create(api.client, INIT);
+        Issuer result = issuers.create(api.client, INIT);
         assertThat(result.ready()).isFalse();
         assertThat(result.message()).isEqualTo("等待 CA Secret");
         assertThat((Object) posted(HELPERS).get("spec", "selfSigned")).isEqualTo(Map.of());
-        var root = posted(ROOTS);
+        GenericKubernetesResource root = posted(ROOTS);
         assertThat(root.getMetadata().getNamespace()).isEqualTo("pki");
         assertThat((Object) root.get("spec", "isCA")).isEqualTo(true);
         assertThat((Object) root.get("spec", "issuerRef", "kind")).isEqualTo("Issuer");
@@ -89,7 +93,7 @@ class CertificateIssuersTest {
         assertThat((Object) root.get("spec", "privateKey", "rotationPolicy")).isEqualTo("Never");
         assertThat((Object) root.get("spec", "secretTemplate", "labels", "platform.coding/managed-by"))
                 .isEqualTo("cert-manager");
-        var target = posted(GLOBAL);
+        GenericKubernetesResource target = posted(GLOBAL);
         assertThat(target.getMetadata().getNamespace()).isNull();
         assertThat((Object) target.get("spec", "ca", "secretName")).isEqualTo("internal-root");
         assertThat(api.posted(SECRETS.substring(0, SECRETS.length() - 1))).isNull();
@@ -123,7 +127,7 @@ class CertificateIssuersTest {
         when(allocations.selectByClusterAndNs("c", "app")).thenReturn(List.of(allocation("app")));
         String binding = currentBinding();
         for (String type : List.of("CA", "Bootstrap")) {
-            var local = new IssuerSetup("c", "app", "Issuer", "internal", type, "root", binding);
+            IssuerSetup local = new IssuerSetup("c", "app", "Issuer", "internal", type, "root", binding);
             assertThatThrownBy(() -> issuers.create(api.client, local)).hasMessageContaining("已分配租户");
         }
         api.get(LOCAL + "/internal", issuer("Issuer", "internal",
@@ -137,7 +141,7 @@ class CertificateIssuersTest {
     }
 
     @Test void bootstrapBindsAllThreeObjectsAndOnlyRetriesUnderTheSameAllocation() {
-        var row = assignPki();
+        PlatformTenantNamespace row = assignPki();
         String binding = currentBinding();
         api.get(ROOTS, list("Certificate"));
         api.post(HELPERS, issuer("Issuer", "internal-selfsigned", Map.of("selfSigned", Map.of()), "True", "就绪", 2));
@@ -151,7 +155,7 @@ class CertificateIssuersTest {
         assertThat(api.posted(ROOTS)).isNull();
         assertThat(api.posted(GLOBAL)).isNull();
 
-        var setup = bootstrap(binding);
+        IssuerSetup setup = bootstrap(binding);
         assertThat(issuers.create(api.client, setup).name()).isEqualTo("internal");
         for (String path : List.of(HELPERS, ROOTS, GLOBAL)) {
             assertThat(posted(path).getMetadata().getAnnotations()).containsEntry("platform.coding/ca-binding", binding);
@@ -179,17 +183,17 @@ class CertificateIssuersTest {
     }
 
     @Test void existingCaUsesLiveUidForLegacyAllocationAndRechecksMembersOnEveryUse() throws Exception {
-        var row = assignPki();
+        PlatformTenantNamespace row = assignPki();
         row.setNamespaceUid(null);
         String binding = currentBinding();
         api.get(SECRETS + "root", Map.of("kind", "Secret", "apiVersion", "v1", "metadata", Map.of("name", "root"),
                 "data", Map.of("tls.key", "dGVzdA==", "tls.crt", publicRootCertificate())));
         api.post(GLOBAL, issuer("ClusterIssuer", "internal", Map.of("ca", Map.of("secretName", "root")),
                 "True", "可用", 2));
-        var unconfirmed = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", null);
+        IssuerSetup unconfirmed = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", null);
         assertThatThrownBy(() -> issuers.create(api.client, unconfirmed)).isInstanceOf(CloudPlatformException.class);
         assertThat(api.posted(GLOBAL)).isNull();
-        var setup = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", binding);
+        IssuerSetup setup = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", binding);
         assertThat(issuers.create(api.client, setup).ready()).isTrue();
         assertThat(posted(GLOBAL).getMetadata().getAnnotations()).containsEntry("platform.coding/ca-binding", binding);
         assertThat(api.posted(GLOBAL)).doesNotContain("tls.key", "tls.crt", "dGVzdA==");
@@ -207,8 +211,8 @@ class CertificateIssuersTest {
     }
 
     @Test void invalidAssignmentsBlockBothTheCatalogAndPreviouslyConfirmedCreation() {
-        var row = assignPki();
-        var setup = bootstrap(currentBinding());
+        PlatformTenantNamespace row = assignPki();
+        IssuerSetup setup = bootstrap(currentBinding());
         when(allocations.selectByClusterAndNs("c", "pki")).thenReturn(List.of(row, allocation("pki")));
         assertBlocked(setup);
         when(allocations.selectByClusterAndNs("c", "pki")).thenReturn(List.of(row));
@@ -218,7 +222,7 @@ class CertificateIssuersTest {
         row.setExpiresAt(1L);
         assertBlocked(setup);
         row.setExpiresAt(null);
-        var tenant = tenants.selectByPrimaryKey("t");
+        PlatformTenant tenant = tenants.selectByPrimaryKey("t");
         tenant.setStatus((byte) 0);
         assertBlocked(setup);
         tenant.setStatus((byte) 1);
@@ -236,7 +240,7 @@ class CertificateIssuersTest {
     }
 
     @Test void existingCaRequiresValidCertificateAndDoesNotEchoSecretData() {
-        var setup = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", null);
+        IssuerSetup setup = new IssuerSetup("c", "app", "ClusterIssuer", "internal", "CA", "root", null);
         assertThatThrownBy(() -> issuers.create(api.client, setup)).hasMessageContaining("tls.key");
         api.get(SECRETS + "root", secret("root"));
         assertThatThrownBy(() -> issuers.create(api.client, setup)).hasMessageContaining("tls.crt 无效")
@@ -259,7 +263,7 @@ class CertificateIssuersTest {
     }
 
     private static PlatformTenantNamespace allocation(String ns) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setId("allocation");
         row.setClusterId("c");
         row.setNamespace(ns);
@@ -270,9 +274,9 @@ class CertificateIssuersTest {
     }
 
     private PlatformTenantNamespace assignPki() {
-        var row = allocation("pki");
+        PlatformTenantNamespace row = allocation("pki");
         when(allocations.selectByClusterAndNs("c", "pki")).thenReturn(List.of(row));
-        var tenant = new PlatformTenant();
+        PlatformTenant tenant = new PlatformTenant();
         tenant.setId("t");
         tenant.setName("default");
         tenant.setStatus((byte) 1);
@@ -288,7 +292,7 @@ class CertificateIssuersTest {
     }
 
     private String currentBinding() {
-        var ca = issuers.list(api.client, "c", "app").clusterCa();
+        ManagedTlsCertificate.CaStorage ca = issuers.list(api.client, "c", "app").clusterCa();
         assertThat(ca.blockedReason()).isNull();
         assertThat(ca.tenantName()).isEqualTo("default");
         assertThat(ca.binding()).isNotBlank();
@@ -296,14 +300,14 @@ class CertificateIssuersTest {
     }
 
     private void assertBlocked(IssuerSetup setup) {
-        var ca = issuers.list(api.client, "c", "app").clusterCa();
+        ManagedTlsCertificate.CaStorage ca = issuers.list(api.client, "c", "app").clusterCa();
         assertThat(ca.blockedReason()).isNotBlank();
         assertThat(ca.binding()).isNull();
         assertThatThrownBy(() -> issuers.create(api.client, setup)).hasMessageContaining(ca.blockedReason());
     }
 
     private void publishReadyIssuer() {
-        var target = posted(GLOBAL);
+        GenericKubernetesResource target = posted(GLOBAL);
         target.setAdditionalProperty("status", Map.of("conditions", List.of(Map.of("type", "Ready", "status", "True"))));
         api.get(GLOBAL + "/internal", target);
         api.get(GLOBAL, list("ClusterIssuer", target));
@@ -315,14 +319,14 @@ class CertificateIssuersTest {
 
     // 只从本机 JDK 信任库选一张当前有效的公开根证书。测试不需要持有任何真实私钥。
     private static String publicRootCertificate() throws Exception {
-        var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         factory.init((KeyStore) null);
-        for (var manager : factory.getTrustManagers()) {
+        for (TrustManager manager : factory.getTrustManagers()) {
             if (!(manager instanceof X509TrustManager x509)) {
                 continue;
             }
-            for (var cert : x509.getAcceptedIssuers()) {
-                var usage = cert.getKeyUsage();
+            for (X509Certificate cert : x509.getAcceptedIssuers()) {
+                boolean[] usage = cert.getKeyUsage();
                 if (cert.getBasicConstraints() < 0 || (usage != null && !usage[5])) {
                     continue;
                 }
@@ -360,7 +364,7 @@ class CertificateIssuersTest {
 
     @Test
     void protectLocalAndClusterSigningKeysWithoutReadingSecretData() {
-        var ca = Map.of("ca", Map.of("secretName", "key"));
+        Map<String, Map<String, String>> ca = Map.of("ca", Map.of("secretName", "key"));
         api.get(LOCAL, list("Issuer", issuer("Issuer", "local", ca, "False", "pending", 1)));
         assertThatThrownBy(() -> issuers.requireNoSigningKey(api.client, "app")).hasMessageContaining("迁移");
         api.get(HELPERS, list("Issuer"));
@@ -377,12 +381,12 @@ class CertificateIssuersTest {
 
     @Test
     void membershipChecksOnlyConfiguredCaSpaceAndRejectsUnverifiableResources() {
-        var clients = mock(KubernetesClientFactory.class);
-        var guard = new CertificateAllocationGuard(issuers, allocations, clients);
-        var user = new PlatformTenantNamespace();
+        KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
+        CertificateAllocationGuard guard = new CertificateAllocationGuard(issuers, allocations, clients);
+        PlatformTenantNamespace user = new PlatformTenantNamespace();
         user.setClusterId("other");
         user.setNamespace("app");
-        var pki = new PlatformTenantNamespace();
+        PlatformTenantNamespace pki = new PlatformTenantNamespace();
         pki.setClusterId("c");
         pki.setNamespace("pki");
         when(allocations.listByTenant("t")).thenReturn(List.of(user, pki));

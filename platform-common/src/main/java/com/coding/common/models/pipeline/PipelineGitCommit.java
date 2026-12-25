@@ -2,6 +2,7 @@ package com.coding.common.models.pipeline;
 
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
@@ -35,9 +36,9 @@ public record PipelineGitCommit(String sha, String message) {
         boolean truncated = data.length == CAPTURE_BYTES;
         // 省略号占 3 字节。截断时不声明输入结束，解码器会保留末尾半个字符，避免乱码。
         int size = truncated ? MESSAGE_BYTES - 3 : data.length - HEADER_BYTES;
-        var bytes = ByteBuffer.wrap(data, HEADER_BYTES, size);
-        var chars = CharBuffer.allocate(size);
-        var status = StandardCharsets.UTF_8.newDecoder().decode(bytes, chars, !truncated);
+        ByteBuffer bytes = ByteBuffer.wrap(data, HEADER_BYTES, size);
+        CharBuffer chars = CharBuffer.allocate(size);
+        CoderResult status = StandardCharsets.UTF_8.newDecoder().decode(bytes, chars, !truncated);
         if (status.isError()) {
             return null;
         }

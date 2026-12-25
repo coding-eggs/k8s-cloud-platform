@@ -15,6 +15,7 @@ import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.models.AppCopyBindRequest;
 import com.coding.platformapi.models.AppCopyStatus.Item;
+import com.coding.platformapi.models.AppServiceRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -41,7 +42,8 @@ class AppCopyBindingsTest {
     private final PlatformAppService web = new PlatformAppService();
 
     private Map<String, Object> install(Map<String, Object> desired, List<PlatformAppDependency> deps) {
-        var draft = bindings.prepare(new AppSnapshot(Map.of("web", desired), deps, Map.of("tracing", true)));
+        AppCopyBindings.Prepared draft =
+                bindings.prepare(new AppSnapshot(Map.of("web", desired), deps, Map.of("tracing", true)));
         copy.setTargetAppId("prod");
         copy.setSourceAppId("source");
         copy.setSourceReleaseNo(7);
@@ -70,7 +72,7 @@ class AppCopyBindingsTest {
     }
 
     private static PlatformAppDependency dep(String key, String type) {
-        var d = new PlatformAppDependency();
+        PlatformAppDependency d = new PlatformAppDependency();
         d.setDepKey(key);
         d.setType(type);
         return d;
@@ -78,7 +80,7 @@ class AppCopyBindingsTest {
 
     @Test
     void gatewayHttpsCopyOnlyNeedsTheTargetEntryPort() {
-        var draft = install(Map.of("imageRepo", "registry/web", "imageTag", "v1", "port", 80,
+        Map<String, Object> draft = install(Map.of("imageRepo", "registry/web", "imageTag", "v1", "port", 80,
                 "expose", "gateway-https", "gatewayPathPrefix", "/api"), List.of());
         assertThat(draft).containsEntry("gatewayPathPrefix", "/api").doesNotContainKey("gatewayTlsSecret");
         assertThat(items().stream().filter(Item::required).map(Item::kind)).containsExactly("ENTRY_PORT");
@@ -86,9 +88,9 @@ class AppCopyBindingsTest {
 
     @Test
     void snapshotKeepsReferenceExpressionsAndMountsWithoutExecutableSourceBindings() {
-        var d = dep("db", "EXTERNAL");
+        PlatformAppDependency d = dep("db", "EXTERNAL");
         d.setExternalJson("{\"host\":\"test.internal\"}");
-        var desired = AppSnapshot.parseMap("""
+        Map<String, Object> desired = AppSnapshot.parseMap("""
                 {"imageRepo":"registry/web","imageTag":"v1","port":80,"expose":"nodeport","nodePort":30001,
                  "env":[{"name":"HOST","kind":"REF","value":"${db.host}"},
                         {"name":"PASSWORD","kind":"SECRET","secretName":"test-password","secretKey":"password"}],
@@ -96,7 +98,7 @@ class AppCopyBindingsTest {
                  "volumeMounts":[{"name":"data","mountPath":"/data"}],"imagePullSecrets":["test-pull"],
                  "buildSource":{"runName":"test-run"}}
                 """);
-        var draft = install(desired, List.of(d));
+        Map<String, Object> draft = install(desired, List.of(d));
         assertThat(draft.toString()).contains("${db.host}", "password", "mountPath=/data")
                 .doesNotContain("test-password", "test-data", "test-pull", "30001", "test.internal", "test-run");
         assertThat(copy.getPendingJson()).contains("EXTERNAL", "db", "test-password", "test-pull", "test-data")
@@ -115,18 +117,19 @@ class AppCopyBindingsTest {
                    {"name":"cert","type":"csi","csi":{"driver":"driver","nodePublishSecretRef":{"name":"source-cert"}}},
                    {"name":"set","type":"projected","projected":{"sources":[{"secret":{"name":"source-projected"}}]}}]}
                 """), List.of());
-        var pending = items().stream().filter(Item::required).toList();
+        List<Item> pending = items().stream().filter(Item::required).toList();
         assertThat(pending).extracting(Item::logicalName).containsExactly("same-name", "source-cert", "source-projected");
-        var cfg = pending.getFirst();
-        var bind = new AppCopyBindRequest("prod", "tenant", "web", cfg.path(), cfg.slotId(), "same-name");
-        var save = bindings.bindRequest(bind, "tenant");
+        Item cfg = pending.getFirst();
+        AppCopyBindRequest bind =
+                new AppCopyBindRequest("prod", "tenant", "web", cfg.path(), cfg.slotId(), "same-name");
+        AppServiceRequest save = bindings.bindRequest(bind, "tenant");
         assertThat(save.getDesired().toString()).contains("name=same-name", "key=log").doesNotContain("source-cert");
         assertThat(save.getVersion()).isEqualTo(5);
         web.setDesiredJson(AppSnapshot.JSON.writeValueAsString(save.getDesired()));
         assertThat(items().stream().filter(Item::required)).hasSize(2);
         assertThatThrownBy(() -> bindings.bindRequest(bind,"tenant")).hasMessageContaining("已变化");
         assertThatThrownBy(() -> bindings.bindRequest(bind,"foreign")).hasMessageContaining("应用不存在");
-        var current = AppSnapshot.parseMap(web.getDesiredJson());
+        Map<String, Object> current = AppSnapshot.parseMap(web.getDesiredJson());
         current.remove("volumes");
         web.setDesiredJson(AppSnapshot.JSON.writeValueAsString(current));
         assertThat(items().stream().filter(Item::required)).isEmpty();
@@ -134,18 +137,18 @@ class AppCopyBindingsTest {
 
     @Test
     void multipleServicesResolveOneLogicalDependencyAndMissingSourceInstanceAllowsTargetChoice() {
-        var db = dep("db", "MIDDLEWARE");
+        PlatformAppDependency db = dep("db", "MIDDLEWARE");
         db.setInstanceId("source-instance");
-        var desired = AppSnapshot.parseMap("""
+        Map<String, Object> desired = AppSnapshot.parseMap("""
                 {"imageRepo":"repo","imageTag":"tag","env":[{"name":"DB","value":"${db.host}"}]}
                 """);
         install(desired, List.of(db));
-        var api = new PlatformAppService();
+        PlatformAppService api = new PlatformAppService();
         api.setServiceKey("api");
         api.setDesiredJson(AppSnapshot.JSON.writeValueAsString(Map.of("configFiles",
                 List.of(Map.of("path","/app.yml","content","host=${db.host}")))));
         when(services.selectByApp("prod")).thenReturn(List.of(web, api));
-        var slots = items().stream().filter(Item::required).toList();
+        List<Item> slots = items().stream().filter(Item::required).toList();
         assertThat(slots).extracting(Item::productType).containsOnlyNulls();
         assertThat(slots).extracting(Item::path).containsExactly("env[DB].value", "configFiles[/app.yml].content");
         bindings.checkDependency("prod", "db", "MIDDLEWARE", "redis");
@@ -157,11 +160,11 @@ class AppCopyBindingsTest {
         assertThat(bindings.reservedDependency("prod", "db")).isFalse();
         web.setPendingDelete(false);
         api.setPendingDelete(false);
-        var targetDb = dep("db", "MIDDLEWARE");
+        PlatformAppDependency targetDb = dep("db", "MIDDLEWARE");
         targetDb.setInstanceId("target-instance");
         when(dependencies.selectByApp("prod")).thenReturn(List.of(targetDb));
         assertThat(items().stream().filter(Item::required)).isEmpty();
-        var mysql = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance mysql = new PlatformMiddlewareInstance();
         mysql.setCode("mysql");
         when(instances.selectByPrimaryKey("source-instance")).thenReturn(mysql);
         install(desired, List.of(db));
@@ -173,12 +176,12 @@ class AppCopyBindingsTest {
 
     @Test
     void gatewayConfirmationAndHostPathApprovalSurviveReleasingThePort() {
-        var draft = install(AppSnapshot.parseMap("""
+        Map<String, Object> draft = install(AppSnapshot.parseMap("""
                 {"imageRepo":"repo","imageTag":"v1","port":80,"expose":"gateway-http",
                  "volumes":[{"name":"host","type":"hostPath","hostPath":{"path":"/var/log"}}]}
                 """), List.of());
         assertThat(bindings.pendingEntry("prod", "web", draft)).isTrue();
-        var next = new AppSnapshot(Map.of("web", draft), List.of());
+        AppSnapshot next = new AppSnapshot(Map.of("web", draft), List.of());
         bindings.releaseProblems(bindings.pendingForRelease("prod"), target, next, List.of("web"));
         verify(guard, Mockito.times(2)).assertAllowed(draft);
         bindings.savedService("prod", "web", true);
@@ -189,7 +192,7 @@ class AppCopyBindingsTest {
 
     @Test
     void storageClassIsOnlyRequiredForPersistentServices() {
-        var draft = install(AppSnapshot.parseMap("""
+        Map<String, Object> draft = install(AppSnapshot.parseMap("""
                 {"imageRepo":"repo","imageTag":"v1","port":8080,"persistenceEnabled":true,"storageClass":"dev-ssd"}
                 """), List.of());
         assertThat(items().stream().filter(Item::required)).extracting(Item::kind).containsExactly("STORAGE_CLASS");

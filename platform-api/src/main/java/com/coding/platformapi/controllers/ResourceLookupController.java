@@ -6,6 +6,7 @@ import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.models.system.PlatformApplication;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -46,11 +47,11 @@ public class ResourceLookupController {
         boolean partial = false;
         boolean truncated = false;
         if ("Application".equals(kind)) {
-            for (var app : apps.searchActive(tenant, q.clusterId(), q.namespace(), term)) {
+            for (PlatformApplication app : apps.searchActive(tenant, q.clusterId(), q.namespace(), term)) {
                 hits.add(new Hit(app.getName(), kind, app.getNamespace(), app.getId()));
             }
         } else {
-            var spaces = allocations.listByTenantAndCluster(tenant,q.clusterId()).stream()
+            List<String> spaces = allocations.listByTenantAndCluster(tenant,q.clusterId()).stream()
                     .map(a -> a.getNamespace()).filter(n -> q.namespace()==null || q.namespace().equals(n)).distinct().sorted().toList();
             // 每次查询前检查是否已查满 12 个空间或已用完 3 秒。到达上限时只停止发起后续查询。
             long deadline = System.nanoTime() + 3_000_000_000L;

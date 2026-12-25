@@ -14,7 +14,7 @@ class TenantMetricScopeTest {
     private final TenantMetricScope scope = new TenantMetricScope(auth, allocations);
 
     private PlatformTenantNamespace row(String cluster, String id) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setClusterName(cluster);
         row.setNamespace("movie");
         row.setId(id);
@@ -24,10 +24,10 @@ class TenantMetricScopeTest {
 
     @Test void usesOnlyCompleteTuplesBeforeRateAndEveryJoin() {
         when(auth.hatTenantId()).thenReturn("t");
-        var missing = row("c", "missing");
+        PlatformTenantNamespace missing = row("c", "missing");
         missing.setNamespaceUid(null);
         when(allocations.listActiveByTenant("t")).thenReturn(List.of(row("a", "new"), row("b", "other"), missing));
-        var query = scope.restrict(MetricQuery.WORKLOAD_CPU_USED.sql().formatted("a", "movie", "Deployment", "api"));
+        String query = scope.restrict(MetricQuery.WORKLOAD_CPU_USED.sql().formatted("a", "movie", "Deployment", "api"));
         assertThat(query).contains("rate(platform_alloc:container_cpu_usage_seconds_total{",
                 "platform_alloc:kube_pod_owner{", "cluster_name=\"a\",namespace=\"movie\"")
                 .containsSequence("a/movie/new|b/movie/other").doesNotContain("a/movie/other", "missing");

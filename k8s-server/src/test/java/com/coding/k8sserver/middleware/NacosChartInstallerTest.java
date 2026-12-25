@@ -44,7 +44,7 @@ class NacosChartInstallerTest {
 
     @Test
     void clusterModeRendersClusterAndEmbeddedStorage() {
-        var values = installer.valuesFor(req("CLUSTER", 3));
+        String values = installer.valuesFor(req("CLUSTER", 3));
 
         assertThat(values)
                 .contains("global:")
@@ -61,14 +61,14 @@ class NacosChartInstallerTest {
 
     @Test
     void registryAppliesToServerAndClusterPluginOnlyWhenSelected() {
-        var cluster = req("CLUSTER", 3);
+        MiddlewareCreateRequestDTO cluster = req("CLUSTER", 3);
         assertThat(installer.valuesFor(cluster)).contains("repository: nacos/nacos-server",
                 "repository: nacos/nacos-peer-finder-plugin");
         cluster.setImageRegistryHost("harbor.example");
         cluster.setImageRegistryProject("mirror");
         assertThat(installer.valuesFor(cluster)).contains("repository: harbor.example/mirror/docker.io/nacos/nacos-server",
                 "  plugin:\n    image:\n      repository: harbor.example/mirror/docker.io/nacos/nacos-peer-finder-plugin");
-        var single = req("STANDALONE", 1);
+        MiddlewareCreateRequestDTO single = req("STANDALONE", 1);
         single.setImageRegistryHost("harbor.example");
         assertThat(installer.valuesFor(single)).contains("repository: harbor.example/docker.io/nacos/nacos-server")
                 .doesNotContain("peer-finder");
@@ -81,7 +81,7 @@ class NacosChartInstallerTest {
 
     @Test
     void explicitStorageClassOverridesChartDefault() {
-        var r = req("CLUSTER", 3);
+        MiddlewareCreateRequestDTO r = req("CLUSTER", 3);
         r.setStorageClass("fast-ssd");
 
         assertThat(installer.valuesFor(r)).contains("storageClassName: \"fast-ssd\"");
@@ -93,7 +93,7 @@ class NacosChartInstallerTest {
         assertThat(installer.valuesFor(req("STANDALONE", 1)))
                 .doesNotContain("MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE");
 
-        var r = req("STANDALONE", 1);
+        MiddlewareCreateRequestDTO r = req("STANDALONE", 1);
         r.setMetricsEnabled(true);
         // chart 原生支持 nacos.extraEnv，不需要改模板
         assertThat(installer.valuesFor(r))

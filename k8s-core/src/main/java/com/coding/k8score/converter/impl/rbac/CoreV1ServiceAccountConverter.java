@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.ImagePullSecretRefDTO;
 import com.coding.common.models.k8s.dto.ServiceAccountDTO;
 import com.coding.k8score.converter.CommonConverter;
 import io.fabric8.kubernetes.api.model.LocalObjectReference;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.ServiceAccount;
 import io.fabric8.kubernetes.client.extension.ExtensionAdapter;
@@ -50,7 +51,7 @@ public class CoreV1ServiceAccountConverter implements CommonConverter<ServiceAcc
 
         ServiceAccountDTO dto = new ServiceAccountDTO();
 
-        var metadata = sa.getMetadata();
+        ObjectMeta metadata = sa.getMetadata();
         if (metadata != null) {
             dto.setName(metadata.getName());
             dto.setNamespace(metadata.getNamespace());

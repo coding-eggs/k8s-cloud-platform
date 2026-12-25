@@ -19,7 +19,7 @@ class TempoTraceClientSpringWiringTest {
 
     @Test
     void springInstantiatesTheBeanDespiteTheTestOnlyConstructor() {
-        try (var ctx = new AnnotationConfigApplicationContext()) {
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
             ctx.getEnvironment().getPropertySources().addFirst(
                     new MapPropertySource("test", Map.of("platform.tempo.query-url", "http://tempo:3200")));
             ctx.register(TempoTraceClient.class);

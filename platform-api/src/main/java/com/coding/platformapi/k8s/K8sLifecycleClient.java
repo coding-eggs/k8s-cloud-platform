@@ -36,7 +36,7 @@ public class K8sLifecycleClient {
     private final K8sServerGateway gateway;
 
     public ClusterEnvironment environment(String clusterId) {
-        var req = new AdminClusterKeyRequest();
+        AdminClusterKeyRequest req = new AdminClusterKeyRequest();
         req.setClusterId(clusterId);
         return gateway.exchange(HttpMethod.POST, "/cluster/environment", null, req,
                 gateway.responseType(ClusterEnvironment.class));
@@ -58,7 +58,7 @@ public class K8sLifecycleClient {
     }
 
     public NativeAdmissionDTO nativeAdmission(String clusterId) {
-        var req = new AdminClusterKeyRequest();
+        AdminClusterKeyRequest req = new AdminClusterKeyRequest();
         req.setClusterId(clusterId);
         return gateway.exchange(HttpMethod.POST, "/cluster/admission-policies", null, req,
                 gateway.responseType(NativeAdmissionDTO.class));
@@ -173,14 +173,14 @@ public class K8sLifecycleClient {
     }
 
     public boolean namespaceNameAvailable(String clusterId, String namespace) {
-        var req = new AdminNamespaceKeyRequest();
+        AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
         req.setNamespace(namespace);
         return Boolean.TRUE.equals(gateway.exchange(HttpMethod.POST, "/namespace-availability", null, req, gateway.responseType(Boolean.class)));
     }
 
     public void checkCaStorage(String clusterId, String namespace) {
-        var req = new AdminNamespaceKeyRequest();
+        AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
         req.setNamespace(namespace);
         gateway.exchange(HttpMethod.POST, "/namespace/check-ca-storage", null, req, gateway.responseType(Void.class));
@@ -209,7 +209,7 @@ public class K8sLifecycleClient {
     }
 
     public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
-        var req = new AdminNamespaceKeyRequest();
+        AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
         req.setNamespace(namespace);
         return gateway.exchange(HttpMethod.POST, "/namespace/recovery-preview", null, req,

@@ -74,7 +74,7 @@ public class CoreV1PodOperations implements NamespacedOperations<PodDTO> {
                 .inNamespace(namespace)
                 .withName(name)
                 .get();
-        var result = converter.revert(pod);
+        PodDTO result = converter.revert(pod);
         if (result != null) {
             result.setResourceClaims(DraPodClaims.read(client, pod));
         }

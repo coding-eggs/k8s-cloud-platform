@@ -28,7 +28,7 @@ class DraDetailsTest {
     private static final String DRIVER = "gpu.nvidia.com";
 
     private static Map<String, Object> slice(String node, int generation, int expected) {
-        var device = Map.of("name", "gpu-0", "attributes", Map.of("gpu.nvidia.com/uuid", Map.of("string", "GPU-A"),
+        Map<String, Object> device = Map.of("name", "gpu-0", "attributes", Map.of("gpu.nvidia.com/uuid", Map.of("string", "GPU-A"),
                 "type", Map.of("string", "gpu"), "productName", Map.of("string", "RTX")),
                 "capacity", Map.of("memory", Map.of("value", "32579Mi")));
         return Map.of("metadata", Map.of("name", node + "-" + generation),
@@ -37,9 +37,9 @@ class DraDetailsTest {
     }
 
     @Test void nodeDetailShowsOnlyCurrentPoolGenerationAndLocalDevices() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             api.get(SLICES, Map.of("items", List.of(slice("gpu", 2, 1), slice("gpu", 1, 1), slice("other", 1, 1))));
-            var node = new NodeDTO();
+            NodeDTO node = new NodeDTO();
             node.setName("gpu");
             DraInventory.populateDetail(api.client, node);
             assertThat(node.getResourceSlices().items()).containsExactly(new DraView.Slice(
@@ -50,8 +50,8 @@ class DraDetailsTest {
     }
 
     @Test void incompletePoolIsVisibleButDoesNotContributeCapacity() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var node = new NodeDTO();
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            NodeDTO node = new NodeDTO();
             node.setName("gpu");
             api.get(SLICES, Map.of("items", List.of(slice("gpu", 1, 1), slice("gpu", 2, 2))));
             DraInventory.populateDetail(api.client, node);
@@ -68,8 +68,9 @@ class DraDetailsTest {
     }
 
     private static CoreV1PodOperations pod(KubernetesApiFixture api, boolean gpu, boolean assigned) {
-        var container = Map.of("name", "cuda", "resources", Map.of("limits", Map.of(gpu ? KEY : "cpu", "1")));
-        var extended = Map.of("resourceClaimName", "auto-123", "requestMappings", List.of(
+        Map<String, Object> container =
+                Map.of("name", "cuda", "resources", Map.of("limits", Map.of(gpu ? KEY : "cpu", "1")));
+        Map<String, Object> extended = Map.of("resourceClaimName", "auto-123", "requestMappings", List.of(
                 Map.of("containerName", "cuda", "resourceName", KEY, "requestName", "req-0")));
         api.get(POD, Map.of("apiVersion", "v1", "kind", "Pod",
                 "metadata", Map.of("namespace", "movie", "name", "job", "uid", "current"),
@@ -80,7 +81,7 @@ class DraDetailsTest {
     }
 
     private static void claim(KubernetesApiFixture api, String owner, String consumer) {
-        var result = Map.of("driver", DRIVER, "pool", "gpu", "device", "gpu-0", "request", "req-0");
+        Map<String, String> result = Map.of("driver", DRIVER, "pool", "gpu", "device", "gpu-0", "request", "req-0");
         api.get(CLAIM, Map.of("apiVersion", "resource.k8s.io/v1", "kind", "ResourceClaim",
                 "metadata", Map.of("name", "auto-123", "namespace", "movie", "ownerReferences",
                         List.of(Map.of("apiVersion", "v1", "kind", "Pod", "uid", owner, "name", "job"))),
@@ -89,29 +90,29 @@ class DraDetailsTest {
     }
 
     @Test void generatedClaimUsesSchedulerMappingAndChecksBothOwnerAndReservation() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var ops = pod(api, true, true);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            CoreV1PodOperations ops = pod(api, true, true);
             claim(api, "current", "current");
-            var actual = ops.get("movie", "job").getResourceClaims().getFirst();
+            DraView.Claim actual = ops.get("movie", "job").getResourceClaims().getFirst();
             assertThat(actual.state()).isEqualTo("ALLOCATED");
             assertThat(actual.requests()).containsExactly(new DraView.Request("cuda", KEY, "req-0", "1"));
             assertThat(actual.devices()).containsExactly(new DraView.Allocation("req-0", DRIVER, "gpu", "gpu-0"));
             claim(api, "old", "current");
-            var stale = ops.get("movie", "job").getResourceClaims().getFirst();
+            DraView.Claim stale = ops.get("movie", "job").getResourceClaims().getFirst();
             assertThat(stale.state()).isEqualTo("UNVERIFIED");
             assertThat(stale.devices()).isEmpty();
             claim(api, "current", "old");
-            var released = ops.get("movie", "job").getResourceClaims().getFirst();
+            DraView.Claim released = ops.get("movie", "job").getResourceClaims().getFirst();
             assertThat(released.state()).isEqualTo("NOT_RESERVED");
             assertThat(released.devices()).isEmpty();
         }
     }
 
     @Test void podRemainsReadableWithoutClaimOrPermission() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             assertThat(pod(api, false, false).get("movie", "job").getResourceClaims()).isEmpty();
             assertThat(pod(api, true, false).get("movie", "job").getResourceClaims().getFirst().state()).isEqualTo("WAITING");
-            var ops = pod(api, true, true);
+            CoreV1PodOperations ops = pod(api, true, true);
             api.forbid(CLAIM);
             assertThat(ops.get("movie", "job").getResourceClaims().getFirst().state()).isEqualTo("FORBIDDEN");
             api.absent(CLAIM);
@@ -121,11 +122,12 @@ class DraDetailsTest {
 
     @Test @SuppressWarnings("unchecked")
     void nodePodEntryChecksNodeAndDoesNotListAllPods() {
-        var factory = mock(KubernetesOperationsFactory.class);
+        KubernetesOperationsFactory factory = mock(KubernetesOperationsFactory.class);
         NamespacedOperations<PodDTO> pods = mock(NamespacedOperations.class);
         when(factory.<PodDTO>getAdminNamespacedOperation(ResourceType.POD, "c")).thenReturn(pods);
-        var controller = new NodeController(factory, mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
-        var pod = new PodDTO();
+        NodeController controller =
+                new NodeController(factory, mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
+        PodDTO pod = new PodDTO();
         pod.setNodeName("gpu");
         when(pods.get("movie", "job")).thenReturn(pod);
         assertThat(controller.pods("other", "c", "movie", "job").getData()).isEmpty();
@@ -135,11 +137,11 @@ class DraDetailsTest {
     }
 
     @Test void explicitAndTemplateClaimsResolveWithinPodNamespace() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var ops = new CoreV1PodOperations(api.client, new CoreV1PodConverter());
-            var container = Map.of("name", "worker", "resources", Map.of("claims",
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            CoreV1PodOperations ops = new CoreV1PodOperations(api.client, new CoreV1PodConverter());
+            Map<String, Object> container = Map.of("name", "worker", "resources", Map.of("claims",
                     List.of(Map.of("name", "shared", "request", "req-0"), Map.of("name", "created"))));
-            var refs = List.of(Map.of("name", "shared", "resourceClaimName", "auto-123"),
+            List<Map<String, String>> refs = List.of(Map.of("name", "shared", "resourceClaimName", "auto-123"),
                     Map.of("name", "created", "resourceClaimTemplateName", "template"));
             api.get(POD, Map.of("apiVersion", "v1", "kind", "Pod",
                     "metadata", Map.of("namespace", "movie", "name", "job", "uid", "current"),
@@ -152,7 +154,7 @@ class DraDetailsTest {
                             "metadata", Map.of("name", "from-template", "namespace", "movie",
                                     "ownerReferences", List.of(Map.of("apiVersion", "v1", "kind", "Pod",
                                             "name", "job", "uid", "current")))));
-            var claims = ops.get("movie", "job").getResourceClaims();
+            List<DraView.Claim> claims = ops.get("movie", "job").getResourceClaims();
             assertThat(claims).extracting(DraView.Claim::state).containsExactly("ALLOCATED", "PENDING");
             assertThat(claims.getFirst().requests()).containsExactly(new DraView.Request("worker", "shared", "req-0", null));
             assertThat(claims.getLast().name()).isEqualTo("from-template");
@@ -160,8 +162,8 @@ class DraDetailsTest {
     }
 
     @Test void truncatedSliceListIsNeverTreatedAsComplete() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var node = new NodeDTO();
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            NodeDTO node = new NodeDTO();
             node.setName("gpu");
             api.get(SLICES, Map.of("metadata", Map.of("continue", "next"), "items", List.of(slice("gpu", 1, 1))));
             DraInventory.populateDetail(api.client, node);

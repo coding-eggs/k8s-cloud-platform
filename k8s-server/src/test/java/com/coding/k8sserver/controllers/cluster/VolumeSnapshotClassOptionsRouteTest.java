@@ -103,7 +103,7 @@ class VolumeSnapshotClassOptionsRouteTest {
     void discoveryHandlesBothFabric8FormsOfMissingApiGroup() throws Exception {
         when(client.getApiResources(API)).thenReturn(null)
                 .thenThrow(new KubernetesClientException("not found", 404, null));
-        var mvc = mvc();
+        MockMvc mvc = mvc();
         mvc.perform(post("/volumesnapshotclasses/discovery").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(jsonPath("$.data").isEmpty());
         mvc.perform(post("/volumesnapshotclasses/options").contentType(MediaType.APPLICATION_JSON).content(BODY))
@@ -115,9 +115,9 @@ class VolumeSnapshotClassOptionsRouteTest {
     @ParameterizedTest
     @ValueSource(ints = {403, 503})
     void discoveryFailuresPropagateWithoutLookingLikeMissingCrds(int status) {
-        var failure = new KubernetesClientException("probe failed", status, null);
+        KubernetesClientException failure = new KubernetesClientException("probe failed", status, null);
         when(client.getApiResources(API)).thenThrow(failure);
-        var mvc = mvc();
+        MockMvc mvc = mvc();
         for (String endpoint : List.of("options", "discovery")) {
             assertThatThrownBy(() -> mvc.perform(post("/volumesnapshotclasses/" + endpoint)
                     .contentType(MediaType.APPLICATION_JSON).content(BODY))).hasRootCause(failure);
@@ -127,9 +127,9 @@ class VolumeSnapshotClassOptionsRouteTest {
 
     @Test
     void accessChecksPrecedeBothAdminLookups() {
-        var denied = new IllegalStateException("access denied");
+        IllegalStateException denied = new IllegalStateException("access denied");
         doThrow(denied).when(resolver).assertClusterAccess("c1");
-        var mvc = mvc();
+        MockMvc mvc = mvc();
         for (String endpoint : List.of("options", "discovery")) {
             assertThatThrownBy(() -> mvc.perform(post("/volumesnapshotclasses/" + endpoint)
                     .contentType(MediaType.APPLICATION_JSON).content(BODY))).hasRootCause(denied);

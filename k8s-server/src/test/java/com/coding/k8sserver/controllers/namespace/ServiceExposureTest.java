@@ -19,7 +19,7 @@ class ServiceExposureTest {
     @Test void namespaceWriteDoesNotAuthorizeExternalAddressesOrLoadBalancers() {
         when(access.resolveNamespacedAccess("t", "c", "ns"))
                 .thenReturn(new ResourceAccessResolver.AccessContext("t", false));
-        var service = new ServiceDTO();
+        ServiceDTO service = new ServiceDTO();
         service.setName("svc");
         service.setNamespace("ns");
         service.setType("LoadBalancer");

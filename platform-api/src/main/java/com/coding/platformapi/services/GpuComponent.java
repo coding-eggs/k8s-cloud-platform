@@ -23,7 +23,7 @@ final class GpuComponent {
             return;
         }
         if (!p.getControllers().isEmpty()) {
-            var c = p.getControllers().getFirst();
+            GpuOperatorPreflightDTO.Controller c = p.getControllers().getFirst();
             row.setNamespace(c.getNamespace());
             row.setWorkloadKind("deployment");
             row.setWorkloadName(c.getName());
@@ -87,7 +87,7 @@ final class GpuComponent {
     static Map<String, Object> inputs(GpuOperatorPreflightDTO p, Map<String, Object> user) {
         Map<String, Object> values = new LinkedHashMap<>();
         if (user != null) {
-            for (var key : user.keySet()) {
+            for (String key : user.keySet()) {
                 if (!List.of("driver.enabled","nfd.enabled").contains(key)) {
                     reject("DRA 不接受安装选项 " + key);
                 }
@@ -105,7 +105,7 @@ final class GpuComponent {
     }
 
     static ReleaseSpec forHelm(GpuOperatorPreflightDTO p, ReleaseSpec release) {
-        var values = release.contractValues();
+        Map<String, Object> values = release.contractValues();
         reject(GpuOperatorPolicy.valuesBlock(p, values));
         return new ReleaseSpec(release.releaseName(), release.namespace(), release.chartCode(), release.chartVersion(),
                 values, release.editableValues(), release.preserveUnknownPlaceholders(), release.primary(),

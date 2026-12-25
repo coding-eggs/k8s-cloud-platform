@@ -1,5 +1,7 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
+import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.core.NamespaceStatOperations;
 import com.coding.k8sserver.components.ResourceAccessResolver;
@@ -24,8 +26,8 @@ class NamespaceStatControllerTest {
         when(factory.getNamespaceStatOperation("c1", "t1", false)).thenReturn(ops);
         when(ops.row("team-a")).thenReturn(NamespaceStatOperations.emptySnapshot("team-a", 1L));
 
-        var controller = new NamespaceStatController(factory, resolver);
-        var resp = controller.stat("team-a", null, "c1");
+        NamespaceStatController controller = new NamespaceStatController(factory, resolver);
+        ResponseData<NamespaceSnapshotDTO> resp = controller.stat("team-a", null, "c1");
 
         assertThat(resp.getData().getStat().getNamespace()).isEqualTo("team-a");
         verify(resolver).resolveNamespacedAccess(null, "c1", "team-a");

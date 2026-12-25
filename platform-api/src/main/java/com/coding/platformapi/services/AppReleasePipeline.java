@@ -279,7 +279,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         req.setRevision(releaseNo);
         req.setPreview(preview);
         if (!snapshot.retained().isEmpty()) {
-            var online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
+            PlatformAppRelease online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
             if (online == null || online.getManifest() == null || online.getManifest().isBlank()) {
                 throw error("无法读取线上版本清单，请刷新后重新发布");
             }
@@ -386,9 +386,9 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
 
     private void checkConstraints(PlatformApplication app, AppSnapshot snapshot) {
         controlPlane.assertAllowed(snapshot.publishing());
-        for (var desired : snapshot.publishing().values()) {
+        for (Map<String, Object> desired : snapshot.publishing().values()) {
             volumes.assertAllowed(desired);
-            var canary = AppCanary.of(desired);
+            AppCanary.Spec canary = AppCanary.of(desired);
             if (canary != null) {
                 volumes.assertAllowed(canary.desired());
             }
@@ -399,7 +399,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     /** 发布、回滚、晋级和灰度均复核最终快照。引用错误可一次返回多条。 */
     List<String> validate(PlatformApplication app, AppSnapshot snapshot) {
         checkConstraints(app, snapshot);
-        var clashes = nodePortClashes(snapshot);
+        List<String> clashes = nodePortClashes(snapshot);
         if (!clashes.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT, String.join("；", clashes));
         }
@@ -490,7 +490,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         Set<String> refs = new HashSet<>();
         snapshot.publishing().values().forEach(d -> {
             refs.addAll(AppServiceDesired.references(d));
-            var canary = AppCanary.of(d);
+            AppCanary.Spec canary = AppCanary.of(d);
             if (canary != null) {
                 refs.addAll(AppServiceDesired.references(canary.desired()));
             }

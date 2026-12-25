@@ -32,6 +32,7 @@ import io.fabric8.tekton.v1.PipelineSpec;
 import io.fabric8.tekton.v1.StepState;
 import io.fabric8.tekton.v1.SkippedTask;
 import io.fabric8.tekton.v1.TaskRun;
+import io.fabric8.tekton.v1.TaskRunResult;
 import io.fabric8.tekton.v1.PipelineRunStatus;
 import io.fabric8.tekton.v1.TaskRunStatus;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
@@ -1092,7 +1093,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         String digest = null;
         PipelineGitCommit gitCommit = null;
         if ("SUCCEEDED".equals(status) && st != null && st.getResults() != null) {
-            for (var result : st.getResults()) {
+            for (TaskRunResult result : st.getResults()) {
                 if (result == null || result.getValue() == null) {
                     continue;
                 }

@@ -26,6 +26,7 @@ import com.coding.k8sserver.app.AppStatusService;
 import com.coding.k8sserver.app.AppTargetGuard;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
@@ -74,8 +75,9 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/render")
     @Operation(summary = "逐节点渲染并合并成一份清单（不写集群）")
     public ResponseData<AppRenderResultDTO> render(@RequestBody AppRenderRequestDTO request) {
-        var client = targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
-        var result = render.render(request);
+        KubernetesClient client =
+                targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
+        AppRenderResultDTO result = render.render(request);
         if (request.isPreview() && result.getProblems().stream().noneMatch(p -> "ERROR".equals(p.getSeverity()))) {
             apply.preview(request, client, result.getManifest());
         }

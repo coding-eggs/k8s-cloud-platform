@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8sserver.services.GpuQuotaManagement;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -42,10 +44,10 @@ class AppGpuReleaseTest {
 
     @Test
     void releaseChecksDeclaredReplicasAndLetsKubernetesAccountForRunningPods() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var clients = mock(KubernetesClientFactory.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
             when(clients.getTenantClient("c", "t")).thenReturn(api.client);
-            var service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
+            AppGpuRelease service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
             String stable = workload("api",RTX,"deviceclass.resource.kubernetes.io/"+RTX);
             String canary = workload("canary",RTX,"deviceclass.resource.kubernetes.io/"+RTX);
             assertThatCode(() -> service.check("c","t",stable+"---\n"+canary,quota(0))).doesNotThrowAnyException();
@@ -58,36 +60,39 @@ class AppGpuReleaseTest {
 
     @Test
     void approvalMustBeEffectiveForThisSpecEvenIfAnotherHasCapacity() {
-        var view = quota(0);
+        GpuNamespaceQuota.View view = quota(0);
         assertThatThrownBy(() -> AppGpuRelease.approved(view,"unknown")).hasMessageContaining("未获批");
         assertThatThrownBy(() -> AppGpuRelease.approved(new View("uid", 4,"PENDING",null,view.rows()),A100))
                 .hasMessageContaining("尚未生效");
     }
 
     @Test void fullSingleCardRolloutRequiresExplicitOptInOnlyForReplacement() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
-            var clients = mock(KubernetesClientFactory.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
             when(clients.getTenantClient("c", "t")).thenReturn(api.client);
-            var service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
+            AppGpuRelease service = new AppGpuRelease(mock(GpuQuotaManagement.class), clients);
             String key = "deviceclass.resource.kubernetes.io/" + RTX;
             String path = "/apis/apps/v1/namespaces/demo/deployments/api";
-            var old = new DeploymentBuilder().withNewSpec().withReplicas(1).withNewTemplate()
+            Deployment old = new DeploymentBuilder().withNewSpec().withReplicas(1).withNewTemplate()
                     .withNewMetadata().addToLabels("platform.io/gpu-spec",RTX).endMetadata()
                     .withNewSpec().addNewContainer().withName("app").withImage("demo:v1")
                     .withNewResources().addToLimits(key,new Quantity("1")).endResources().endContainer().endSpec()
                     .endTemplate().endSpec().withNewStatus().withAvailableReplicas(1).endStatus().build();
-            var full = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",1L,1L,0L,1L)));
-            var initial = workload("api",RTX,key);
-            var update = initial.replace("demo:v1","demo:v2");
+            GpuNamespaceQuota.View full =
+                    new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",1L,1L,0L,1L)));
+            String initial = workload("api",RTX,key);
+            String update = initial.replace("demo:v1","demo:v2");
             api.absent(path);
             service.check("c","t",initial,full);
             api.get(path, old);
             service.check("c","t",initial,full);
             assertThatThrownBy(() -> service.check("c","t",update,full)).hasMessageContaining("剩余配额不足");
-            var spareQuota = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,1L)));
+            GpuNamespaceQuota.View spareQuota =
+                    new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,1L)));
             assertThatThrownBy(() -> service.check("c","t",update,spareQuota)).hasMessageContaining("整卡总量不足");
             service.check("c","t",update,quota(1));
-            var twoCards = new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,2L)));
+            GpuNamespaceQuota.View twoCards =
+                    new View("uid",1,"EFFECTIVE",null,List.of(new Row(RTX,key,"DRA",2L,1L,1L,2L)));
             assertThatThrownBy(() -> service.check("c","t",initial.replace(key + ": \"1\"", key + ": \"2\""),twoCards))
                     .hasMessageContaining("剩余配额不足");
             service.check("c","t",update.replace("replicas: 1","replicas: 1\n  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}"),full);

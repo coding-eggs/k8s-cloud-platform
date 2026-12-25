@@ -128,7 +128,7 @@ public class InternalSliceConfig {
 
     @Bean
     JwtPermissionResolver permissionResolver() {
-        var resolver = mock(JwtPermissionResolver.class);
+        JwtPermissionResolver resolver = mock(JwtPermissionResolver.class);
         when(resolver.view("alice", null)).thenReturn(new AuthorizationView(
                 List.of("admin"), List.of(VIEW, MANAGE, JWK)));
         when(resolver.view("alice", "tenant")).thenReturn(new AuthorizationView(
@@ -148,7 +148,7 @@ public class InternalSliceConfig {
 
     @Bean
     PlatformPermissionMapper permissionMapper() {
-        var mapper = mock(PlatformPermissionMapper.class);
+        PlatformPermissionMapper mapper = mock(PlatformPermissionMapper.class);
         when(mapper.selectActiveApiByService("platform-auth")).thenReturn(List.of(
                 rule("/internal/clients/list", VIEW),
                 rule("/internal/clients/create", MANAGE),

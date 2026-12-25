@@ -12,7 +12,10 @@ import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
+import com.coding.data.models.system.PlatformAppExecution;
+import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformPipelineRun;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -21,6 +24,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -28,6 +33,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -63,11 +69,11 @@ public class PipelineAutoDeployService {
             if (targets != null && (nodeId != null || serviceKey != null)) {
                 throw error("自动部署不能同时指定单服务和多服务参数");
             }
-            var items = targets != null ? targets : List.of(new Binding(nodeId, serviceKey));
+            List<Binding> items = targets != null ? targets : List.of(new Binding(nodeId, serviceKey));
             if (!StringUtils.hasText(appId) || items.isEmpty()) {
                 throw error("请选择自动部署的应用和至少一个服务");
             }
-            var seen = new HashSet<String>();
+            HashSet<String> seen = new HashSet<String>();
             for (Binding item : items) {
                 if (item == null || !StringUtils.hasText(item.nodeId()) || !StringUtils.hasText(item.serviceKey())) {
                     throw error("每个自动部署的服务都要指定镜像节点");
@@ -104,8 +110,8 @@ public class PipelineAutoDeployService {
             return;
         }
         authorize(run);
-        var bindings = target.bindings();
-        var app = AppGuard.require(apps, target.appId(), run.getTenantId());
+        List<Binding> bindings = target.bindings();
+        PlatformApplication app = AppGuard.require(apps, target.appId(), run.getTenantId());
         if (!Objects.equals(run.getTenantId(), app.getTenantId())
                 || !Objects.equals(run.getClusterId(), app.getClusterId())
                 || !Objects.equals(run.getNamespace(), app.getNamespace())) {
@@ -118,7 +124,7 @@ public class PipelineAutoDeployService {
         int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
 
         // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)
                 || jwt.getExpiresAt() == null) {
             throw error(EXPIRED);
@@ -128,7 +134,7 @@ public class PipelineAutoDeployService {
             throw error(EXPIRED);
         }
         try {
-            var origin = new PlatformAuditLog();
+            PlatformAuditLog origin = new PlatformAuditLog();
             origin.setTenantId(run.getTenantId());
             AuditTrail.mode(origin, authentication, auth.hatTenantId());
             redis.opsForValue().set(KEY + run.getRunName(), JSON.createObjectNode()
@@ -147,7 +153,7 @@ public class PipelineAutoDeployService {
     }
 
     private void authorize(PlatformPipelineRun run) {
-        var user = auth.current();
+        TokenUserInfo user = auth.current();
         String tenant = auth.hatTenantId();
         if (user == null || !Objects.equals(user.getUsername(), run.getTriggeredBy())
                 || (user.getTenantInfo() != null && (tenant == null || !tenant.equals(run.getTenantId())))
@@ -158,19 +164,19 @@ public class PipelineAutoDeployService {
 
     /** 同一仓库连接只查一次，同一个镜像节点可部署给多个使用该镜像的服务。 */
     private Map<String, String> repositories(PlatformPipelineRun run, List<Binding> bindings) {
-        var selected = new HashSet<String>();
+        HashSet<String> selected = new HashSet<String>();
         bindings.forEach(binding -> selected.add(binding.nodeId()));
         Map<String, PipelineConnectionRef> registries = new HashMap<>();
         Map<String, String> byNode = new HashMap<>();
-        for (var node : JSON.readTree(run.getCanvasJson()).path("nodes")) {
+        for (JsonNode node : JSON.readTree(run.getCanvasJson()).path("nodes")) {
             String id = node.path("id").asString("");
             if (!selected.contains(id) || !"image".equals(node.path("type").asString(""))) {
                 continue;
             }
-            var config = node.path("config");
+            JsonNode config = node.path("config");
             String repo = config.path("imageName").asString("").trim();
             String connection = config.path("registryConnectionId").asString("").trim();
-            var registry = registries.computeIfAbsent(connection,
+            PipelineConnectionRef registry = registries.computeIfAbsent(connection,
                     key -> credentials.endpointOnlyRef(key, null, auth.hatTenantId()));
             String project = registry.missingProjectFor(repo);
             byNode.put(id, registry.host() + "/" + (project == null ? repo : project + "/" + repo));
@@ -199,7 +205,7 @@ public class PipelineAutoDeployService {
         if (scanning.compareAndSet(false, true)) {
             Thread.startVirtualThread(() -> {
                 try {
-                    for (var run : runs.listPendingDeployments()) {
+                    for (PlatformPipelineRun run : runs.listPendingDeployments()) {
                         try {
                             advance(run);
                         } catch (RuntimeException e) {
@@ -230,7 +236,7 @@ public class PipelineAutoDeployService {
             forget(candidate.getRunName());
             return;
         }
-        var run = runs.selectById(candidate.getId());
+        PlatformPipelineRun run = runs.selectById(candidate.getId());
         if (run == null || !"WAITING".equals(run.getDeployStatus()) || !"SUCCEEDED".equals(run.getStatus())) {
             return;
         }
@@ -255,7 +261,7 @@ public class PipelineAutoDeployService {
         if (delegation == null) {
             throw error(EXPIRED);
         }
-        var data = JSON.readTree(delegation);
+        JsonNode data = JSON.readTree(delegation);
         Jwt jwt;
         try {
             jwt = decoder.decode(data.path("token").asString(""));
@@ -267,13 +273,13 @@ public class PipelineAutoDeployService {
         }
 
         // 后台执行前用保存的令牌重建身份，重新检查发起人的权限和应用当前所在的空间。
-        var previous = SecurityContextHolder.getContext();
-        var context = SecurityContextHolder.createEmptyContext();
+        SecurityContext previous = SecurityContextHolder.getContext();
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt));
         SecurityContextHolder.setContext(context);
         try {
             authorize(run);
-            var app = apps.selectAccessibleById(target.appId(), run.getTenantId());
+            PlatformApplication app = apps.selectAccessibleById(target.appId(), run.getTenantId());
             if (app == null || !Objects.equals(run.getTenantId(), app.getTenantId())
                     || !Objects.equals(run.getClusterId(), app.getClusterId())
                     || !Objects.equals(run.getNamespace(), app.getNamespace())
@@ -282,10 +288,10 @@ public class PipelineAutoDeployService {
                     || !data.path("namespaceUid").asString().equals(app.getNamespaceUid())) {
                 throw new DeployDenied("应用或原命名空间分配已变更，已跳过自动部署");
             }
-            var artifacts = target.bindings().stream()
+            List<BuildArtifact> artifacts = target.bindings().stream()
                     .map(item -> new BuildArtifact(run.getRunName(), item.nodeId(), item.serviceKey()))
                     .toList();
-            var automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), target.note(), executionId -> {
+            AppReleaseService.AutomaticRelease automatic = new AppReleaseService.AutomaticRelease(data.path("live").asInt(), target.note(), executionId -> {
                 // 与应用发布使用同一事务。多个实例即使都读到 WAITING，也只有一个可以提交。
                 if (executionId == null || runs.updateDeployment(run.getId(), "WAITING", "DEPLOYING",
                         "已提交应用发布", executionId) != 1) {
@@ -295,7 +301,7 @@ public class PipelineAutoDeployService {
             K8sServerGateway.runAs("Bearer " + jwt.getTokenValue(), () -> {
                 Long id = releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic);
                 // 自动发布不经过 HTTP 发布入口。事务成功后补写一条真实提交记录，供后台执行按 ID 关联。
-                var row = new PlatformAuditLog();
+                PlatformAuditLog row = new PlatformAuditLog();
                 row.setOccurredAt(new Date());
                 row.setAction(AuditAction.APPLICATION_AUTO_SUBMIT);
                 row.setResult("SUCCESS");
@@ -318,7 +324,7 @@ public class PipelineAutoDeployService {
 
     private void followExecution(PlatformPipelineRun run) {
         Long id = run.getDeployExecutionId();
-        var execution = id == null ? null : executions.selectById(id);
+        PlatformAppExecution execution = id == null ? null : executions.selectById(id);
         if (execution == null) {
             runs.updateDeployment(run.getId(), "DEPLOYING", "FAILED", "发布执行记录不存在", id);
         } else if ("SUCCESS".equals(execution.getStatus())) {

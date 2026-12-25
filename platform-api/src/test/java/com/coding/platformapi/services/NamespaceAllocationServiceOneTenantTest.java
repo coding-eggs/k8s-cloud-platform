@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
+import com.coding.common.models.system.ResponseData;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -18,6 +19,7 @@ import org.assertj.core.api.Assertions;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -138,12 +140,12 @@ class NamespaceAllocationServiceOneTenantTest {
     }
 
     @Test void protectedNamespaceDoesNotTrustAMutableDisplayName() {
-        var tenant = tenant("t1","default");
+        PlatformTenant tenant = tenant("t1","default");
         tenant.setServiceAccount("business");
         when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant);
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
         when(namespaceService.protectedNamespace("default")).thenReturn(true);
-        var request = req("t1","default");
+        AllocationCreateRequest request = req("t1","default");
         Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
         tenant.setServiceAccount("default");
         tenant.setName("renamed");
@@ -159,10 +161,10 @@ class NamespaceAllocationServiceOneTenantTest {
         when(adminClient.namespaceUid("c1","demo")).thenReturn("current");
         when(adminClient.recoveryPreview("c1","demo")).thenReturn(
                 new NamespaceRecoveryPreview("current",1,List.of(),List.of()));
-        var request = req("t1","demo");
+        AllocationCreateRequest request = req("t1","demo");
         assertThatThrownBy(() -> svc.create(request))
                 .isInstanceOfSatisfying(CloudPlatformException.class, ex -> {
-                    var response = new GlobalExceptionHandler().handleCloudPlatformException(ex);
+                    ResponseData<String> response = new GlobalExceptionHandler().handleCloudPlatformException(ex);
                     Assertions.assertThat(response.getCode())
                             .isEqualTo(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
                     Assertions.assertThat(response.getMsg()).contains("重新预览", "确认分配");
@@ -183,12 +185,12 @@ class NamespaceAllocationServiceOneTenantTest {
     }
 
     @Test void manualRetryGrantsOnlyAfterRecheckingTheOriginalAllocation() {
-        var tenant = tenant("t1","dev");
+        PlatformTenant tenant = tenant("t1","dev");
         tenant.setServiceAccount("dev");
         when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant);
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
         when(templateMapper.selectByPrimaryKey("tpl")).thenReturn(builtIn());
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setId("alloc");
         row.setTenantId("t1");
         row.setClusterId("c1");
@@ -209,7 +211,7 @@ class NamespaceAllocationServiceOneTenantTest {
         when(allocationMapper.finishAllocation(ArgumentMatchers.eq("alloc"),ArgumentMatchers.anyLong(),
                 ArgumentMatchers.eq("ACTIVE"),ArgumentMatchers.isNull())).thenReturn(1);
         Assertions.assertThat(svc.retry("alloc").getLifecycle()).isEqualTo("ACTIVE");
-        var order = Mockito.inOrder(allocationMapper,provisioning);
+        InOrder order = Mockito.inOrder(allocationMapper,provisioning);
         order.verify(allocationMapper).lock("alloc");
         order.verify(provisioning).ensureRoleBinding("c1","t1","demo","dev","ns-admin");
         order.verify(allocationMapper).finishAllocation("alloc",row.getLifecycleAttemptAt(),"ACTIVE",null);

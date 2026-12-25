@@ -2,9 +2,12 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.http.HttpClient;
+import io.fabric8.kubernetes.client.http.HttpRequest;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -27,7 +30,7 @@ final class GpuInstallationChecks {
         if (!result.isDraAvailable() || result.isAllocationConflict()) {
             return;
         }
-        var api = feature(client, "metrics");
+        CompletableFuture<Boolean> api = feature(client, "metrics");
         Map<String, CompletableFuture<Boolean>> kubelets = new LinkedHashMap<>();
         result.getNodes().stream().filter(GpuOperatorPolicy::isGpuTarget)
                 .map(GpuOperatorPreflightDTO.NodeEvidence::getName)
@@ -38,7 +41,7 @@ final class GpuInstallationChecks {
         result.setPrivilegedPodCheck(privilegedPod(client, result.getNamespacePolicy()));
         result.setApiServerDraExtendedResource(api.join());
         kubelets.forEach((name, future) -> {
-            var enabled = future.join();
+            Boolean enabled = future.join();
             if (enabled != null) {
                 result.getKubeletDraExtendedResource().put(name, enabled);
             }
@@ -46,9 +49,9 @@ final class GpuInstallationChecks {
     }
 
     private static CompletableFuture<Boolean> feature(KubernetesClient client, String path) {
-        var http = client.getHttpClient();
-        var base = client.getMasterUrl().toExternalForm();
-        var request = http.newHttpRequestBuilder().uri(base + (base.endsWith("/") ? "" : "/") + path)
+        HttpClient http = client.getHttpClient();
+        String base = client.getMasterUrl().toExternalForm();
+        HttpRequest request = http.newHttpRequestBuilder().uri(base + (base.endsWith("/") ? "" : "/") + path)
                 .header("Accept", "text/plain").timeout(2, TimeUnit.SECONDS).build();
         return http.sendAsync(request, String.class).orTimeout(2, TimeUnit.SECONDS)
                 .thenApply(response -> response.isSuccessful() ? parseFeature(response.body()) : null)
@@ -74,14 +77,14 @@ final class GpuInstallationChecks {
         if (!"PRIVILEGED".equals(policy) && !"UNLABELED".equals(policy)) {
             return "UNKNOWN";
         }
-        var pod = new PodBuilder().withNewMetadata().withNamespace(NS)
+        Pod pod = new PodBuilder().withNewMetadata().withNamespace(NS)
                 .withGenerateName("gpu-operator-preflight-").endMetadata()
                 .withNewSpec().withRestartPolicy("Never").withAutomountServiceAccountToken(false)
                 .addNewContainer().withName("check").withImage("registry.k8s.io/pause:3.10.1")
                 .withNewSecurityContext().withPrivileged(true).endSecurityContext()
                 .endContainer().endSpec().build();
         try {
-            var admitted = client.resource(pod).dryRun().create();
+            Pod admitted = client.resource(pod).dryRun().create();
             if (admitted == null || admitted.getSpec() == null) {
                 return "UNKNOWN";
             }

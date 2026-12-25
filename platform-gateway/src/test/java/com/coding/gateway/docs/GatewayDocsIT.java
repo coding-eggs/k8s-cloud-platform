@@ -12,6 +12,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,7 +54,7 @@ class GatewayDocsIT {
     void servesKnife4jAndOnlyTwoGroups() {
         String html = client.get().uri("/doc.html").exchange().expectStatus().isOk()
                 .expectBody(String.class).returnResult().getResponseBody();
-        var script = Pattern.compile("webjars/js/app[.\\w-]+\\.js").matcher(html);
+        Matcher script = Pattern.compile("webjars/js/app[.\\w-]+\\.js").matcher(html);
         assertThat(script.find()).isTrue();
         client.get().uri("/" + script.group()).exchange().expectStatus().isOk()
                 .returnResult(byte[].class).getResponseBody().then().block();
@@ -69,7 +70,7 @@ class GatewayDocsIT {
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.servers[0].url").isEqualTo("/")
                 .jsonPath("$.paths['/api/pods/{name}'].get.operationId").isEqualTo("pod");
-        var request = API.take();
+        UpstreamStub.Received request = API.take();
         assertThat(request.uri()).isEqualTo("/api/v3/api-docs");
         assertThat(request.authorization()).isNull();
         client.get().uri("/v3/api-docs/platform-auth").exchange().expectStatus().isOk()

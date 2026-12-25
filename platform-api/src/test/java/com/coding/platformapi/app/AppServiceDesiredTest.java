@@ -16,13 +16,13 @@ class AppServiceDesiredTest {
 
     @Test
     void gpuFieldsRoundTripOrClearTogetherWithoutTouchingCpuAndMemory() {
-        var desired = base();
+        Map<String, Object> desired = base();
         desired.put("cpuLimit", "800m");
         desired.put("memoryRequest", "768Mi");
-        var cpuOnly = AppServiceDesired.normalize(desired);
+        Map<String, Object> cpuOnly = AppServiceDesired.normalize(desired);
         desired.put("gpuSpecId", "geforce-rtx-4090-24gb");
         desired.put("gpuCards", 2);
-        var gpu = AppServiceDesired.normalize(desired);
+        Map<String, Object> gpu = AppServiceDesired.normalize(desired);
         assertThat(AppServiceDesired.normalize(gpu)).isEqualTo(gpu);
         assertThat(gpu).containsEntry("gpuCards", 2).containsEntry("gpuSpecId", "geforce-rtx-4090-24gb");
         gpu.put("gpuUpdateStrategy","ReleaseFirst");
@@ -101,14 +101,14 @@ class AppServiceDesiredTest {
 
     @Test
     void gatewayHttpsRequiresOnlyExposeAndKeepsHttpBehindTheGateway() {
-        var d = base();
+        Map<String, Object> d = base();
         d.put("expose", "gateway-https");
-        var spec = AppServiceDesired.normalize(d);
+        Map<String, Object> spec = AppServiceDesired.normalize(d);
         assertThat(spec).doesNotContainKeys("gatewayTlsSecret", "gatewayHostname", "gatewayPathPrefix");
         assertThat(AppServiceDesired.gatewayProtocol(spec)).isEqualTo("HTTPS");
         d.put("probeType", "tcp");
         d.put("gatewayPathPrefix", "/api/hooks/");
-        var limited = AppServiceDesired.normalize(d);
+        Map<String, Object> limited = AppServiceDesired.normalize(d);
         assertThat(limited).containsEntry("gatewayPathPrefix", "/api/hooks");
         assertThat(AppServiceDesired.normalize(limited)).isEqualTo(limited);
         assertThat(AppServiceDesired.serviceProtocol(limited)).isEqualTo("HTTP");
@@ -118,9 +118,9 @@ class AppServiceDesiredTest {
 
     @Test
     void gatewayHttpsRejectsOverridesAndInvalidRouteRestrictions() {
-        var d = base();
+        Map<String, Object> d = base();
         d.put("expose", "gateway-https");
-        for (var field : List.of("gatewayTlsSecret", "gatewayHostname", "gatewaySecretNamespace")) {
+        for (String field : List.of("gatewayTlsSecret", "gatewayHostname", "gatewaySecretNamespace")) {
             d.put(field, "other");
             assertThatThrownBy(() -> AppServiceDesired.normalize(d)).hasMessageContaining(field);
             d.remove(field);

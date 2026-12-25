@@ -11,6 +11,7 @@ import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -69,7 +70,7 @@ class PipelineServiceTest {
         when(capability.available("c1", null, null)).thenReturn(new PipelineCapabilityService.Capability(
                 false, "该集群未安装 Tekton（没有 tekton.dev 资源）", null));
 
-        var c = svc.capability("c1", null, null);
+        PipelineCapabilityService.Capability c = svc.capability("c1", null, null);
 
         assertThat(c.available()).isFalse();
         assertThat(c.reason()).contains("Tekton");
@@ -93,7 +94,7 @@ class PipelineServiceTest {
         // 顺序反了的话，越权请求也会先落到集群上（k8s-server 会拒，但那是第二道闸）
         svc.clearCache("c1", "t1", "ns1");
 
-        var o = Mockito.inOrder(access, k8s);
+        InOrder o = Mockito.inOrder(access, k8s);
         o.verify(access).assertAccessible("c1", "ns1");
         o.verify(k8s).clearCache("c1", "t1", "ns1");
     }
@@ -213,7 +214,7 @@ class PipelineServiceTest {
                 new ClusterService.ClusterOption("c1", "coding-cluster", 1, null),
                 new ClusterService.ClusterOption("c2", "work-cluster", 1, null)));
 
-        var out = svc.list(new PipelineDTO());
+        List<PipelineDTO> out = svc.list(new PipelineDTO());
 
         assertThat(out).extracting(PipelineDTO::getNamespace).containsExactly("movie", "web");
         assertThat(out).extracting(PipelineDTO::getClusterName)
@@ -249,7 +250,7 @@ class PipelineServiceTest {
     }
 
     private static PlatformTenantNamespace alloc(String clusterId, String namespace) {
-        var row = new PlatformTenantNamespace();
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
         row.setTenantId("t1");
         row.setClusterId(clusterId);
         row.setNamespace(namespace);

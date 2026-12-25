@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -76,11 +77,11 @@ class HarborRegistryConcurrencyIT {
 
     @BeforeAll
     static void startRedis() throws Exception {
-        var loopback = InetAddress.getByName("127.0.0.1");
-        try (var socket = new ServerSocket(0, 1, loopback)) {
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        try (ServerSocket socket = new ServerSocket(0, 1, loopback)) {
             port = socket.getLocalPort();
         }
-        var configPath = redisDir.resolve("redis.conf");
+        Path configPath = redisDir.resolve("redis.conf");
         Files.writeString(configPath, "bind 127.0.0.1\nport " + port + "\nrequirepass " + REDIS_PASSWORD
                 + "\nsave \"\"\nappendonly no\n");
         server = new ProcessBuilder(System.getProperty("redis.test.executable", "redis-server"), configPath.toString())
@@ -88,7 +89,7 @@ class HarborRegistryConcurrencyIT {
                 .redirectOutput(redisDir.resolve("redis.log").toFile()).start();
         long deadline = System.nanoTime() + SECONDS.toNanos(10);
         while (true) {
-            try (var ignored = new Socket(loopback, port)) {
+            try (Socket ignored = new Socket(loopback, port)) {
                 break;
             } catch (IOException e) {
                 if (!server.isAlive() || System.nanoTime() >= deadline) {
@@ -97,10 +98,10 @@ class HarborRegistryConcurrencyIT {
                 Thread.sleep(50);
             }
         }
-        var redis = mock(DataRedisConnectionDetails.class);
+        DataRedisConnectionDetails redis = mock(DataRedisConnectionDetails.class);
         when(redis.getStandalone()).thenReturn(DataRedisConnectionDetails.Standalone.of("127.0.0.1", port, 2));
         when(redis.getPassword()).thenReturn(REDIS_PASSWORD);
-        var config = new DistributedLockConfiguration();
+        DistributedLockConfiguration config = new DistributedLockConfiguration();
         firstClient = config.redissonClient(redis, new DataRedisProperties());
         secondClient = config.redissonClient(redis, new DataRedisProperties());
     }
@@ -117,7 +118,7 @@ class HarborRegistryConcurrencyIT {
         } finally {
             if (server != null && server.isAlive()) {
                 // Allow Redis to close its own server and background I/O resources on Windows.
-                try (var socket = new Socket("127.0.0.1", port)) {
+                try (Socket socket = new Socket("127.0.0.1", port)) {
                     socket.getOutputStream().write(("AUTH " + REDIS_PASSWORD + "\r\nSHUTDOWN NOSAVE\r\n")
                             .getBytes(StandardCharsets.US_ASCII));
                     assertThat(server.waitFor(10, SECONDS)).as("temporary Redis shut down").isTrue();
@@ -161,7 +162,7 @@ class HarborRegistryConcurrencyIT {
     }
 
     private PlatformTenant registerTenant(String name) {
-        var tenant = new PlatformTenant();
+        PlatformTenant tenant = new PlatformTenant();
         tenant.setId(name);
         tenant.setName(name);
         tenant.setServiceAccount(name);
@@ -172,8 +173,8 @@ class HarborRegistryConcurrencyIT {
 
     @Test
     void harborUsesItsExistingRedisKeyAndLeavesOtherFeaturesIndependent() {
-        var locks = new DistributedLockExecutor(secondClient);
-        var harborLock = new HarborProjectLock(new DistributedLockExecutor(firstClient));
+        DistributedLockExecutor locks = new DistributedLockExecutor(secondClient);
+        HarborProjectLock harborLock = new HarborProjectLock(new DistributedLockExecutor(firstClient));
         String oldKey = "platform:lock:harbor-project:" + CLUSTER + ":" + PROJECT;
         harborLock.withLock(CLUSTER, PROJECT, () -> {
             assertThat(secondClient.getLock(oldKey).tryLock()).as("原项目键在另一副本已被占用").isFalse();
@@ -188,7 +189,7 @@ class HarborRegistryConcurrencyIT {
     @Test
     void fullSyncWaitsForManualRebuildOfSameProjectAndReusesNewRobot() throws Exception {
         // Both replicas see the same committed project and credential, as they would with shared MySQL.
-        var saved = new AtomicReference<PlatformRegistryProject>();
+        AtomicReference<PlatformRegistryProject> saved = new AtomicReference<PlatformRegistryProject>();
         when(projects.selectByClusterAndTenant(CLUSTER, TENANT)).thenAnswer(call -> saved.get());
         when(projects.insert(any())).thenAnswer(call -> {
             PlatformRegistryProject row = call.getArgument(0);
@@ -197,7 +198,7 @@ class HarborRegistryConcurrencyIT {
             }
             return 1;
         });
-        var usable = new PlatformCredential();
+        PlatformCredential usable = new PlatformCredential();
         usable.setEnabled(1);
         usable.setSecretEncrypted("test-ciphertext");
         usable.setEndpoint("http://" + HOST);
@@ -206,20 +207,20 @@ class HarborRegistryConcurrencyIT {
         PlatformTenant tenant = tenants.selectByPrimaryKey(TENANT);
         when(tenants.listAll()).thenReturn(List.of(tenant));
 
-        var attempted = new CountDownLatch(1);
+        CountDownLatch attempted = new CountDownLatch(1);
         doAnswer(invocation -> {
             attempted.countDown();
             return invocation.callRealMethod();
         }).when(secondLock).withLock(eq(CLUSTER), eq(PROJECT), any());
-        var entered = new CountDownLatch(1);
-        var release = blockRobotCreation(entered);
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = blockRobotCreation(entered);
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var rebuild = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
+            Future<HarborRegistryService.SyncItem> rebuild = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
             try {
                 assertThat(entered.await(10, SECONDS)).isTrue();
-                var sync = pool.submit(() -> second.ensureAll(CLUSTER));
+                Future<HarborRegistryService.SyncResult> sync = pool.submit(() -> second.ensureAll(CLUSTER));
                 assertThat(attempted.await(10, SECONDS)).as("a full sync reached the same project lock").isTrue();
                 assertThatThrownBy(() -> sync.get(300, MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 release.countDown();
@@ -238,15 +239,16 @@ class HarborRegistryConcurrencyIT {
             throws Exception {
         when(installs.access("cluster-b")).thenReturn(new HarborInstallLocator.Access("harbor-b.example.test", false));
         registerTenant("beta");
-        var entered = new CountDownLatch(1);
-        var release = blockRobotCreation(entered);
-        try (var pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = blockRobotCreation(entered);
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(2), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var alpha = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
+            Future<HarborRegistryService.SyncItem> alpha = pool.submit(() -> first.rebuild(CLUSTER, TENANT));
             try {
                 assertThat(entered.await(10, SECONDS)).isTrue();
-                var independent = pool.submit(() -> second.rebuild(otherCluster, otherTenant));
+                Future<HarborRegistryService.SyncItem> independent =
+                        pool.submit(() -> second.rebuild(otherCluster, otherTenant));
                 assertThat(independent.get(5, SECONDS).status()).isEqualTo("READY");
             } finally {
                 release.countDown();
@@ -256,7 +258,7 @@ class HarborRegistryConcurrencyIT {
     }
 
     private CountDownLatch blockRobotCreation(CountDownLatch entered) {
-        var release = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         when(harbor.createRobot(eq("http://" + HOST), anyString(), anyString(), eq(PROJECT))).thenAnswer(call -> {
             entered.countDown();
             assertThat(release.await(15, SECONDS)).as("release first robot creation").isTrue();
@@ -272,10 +274,10 @@ class HarborRegistryConcurrencyIT {
                 .thenThrow(new IllegalStateException("mapper unavailable"))
                 .thenReturn(null);
         assertThatThrownBy(() -> first.rebuild(CLUSTER, TENANT)).isInstanceOf(IllegalStateException.class);
-        try (var pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        try (ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("test-HarborRegistryConcurrencyIT-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            var retry = pool.submit(() -> second.rebuild(CLUSTER, TENANT));
+            Future<HarborRegistryService.SyncItem> retry = pool.submit(() -> second.rebuild(CLUSTER, TENANT));
             assertThat(retry.get(5, SECONDS).status()).isEqualTo("READY");
         }
     }

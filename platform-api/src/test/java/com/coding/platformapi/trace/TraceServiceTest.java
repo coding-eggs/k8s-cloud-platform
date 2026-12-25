@@ -103,7 +103,7 @@ class TraceServiceTest {
                 List.of(span("s1", "coding-cluster", "movie-ns"), span("s2", "coding-cluster", "other-ns"),
                         span("s3", "coding-cluster", null))));
 
-        var out = svc.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "t1");
+        TraceDetailDTO out = svc.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "t1");
 
         assertThat(out.getSpans()).extracting(SpanDTO::getSpanId).containsExactly("s1");
     }
@@ -112,7 +112,7 @@ class TraceServiceTest {
     void aDetailWithNoVisibleSpanReadsAsNotFound() {
         allocation("t1", "c1", "movie-ns");
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
-        var old = span("old", "coding-cluster", "movie-ns");
+        SpanDTO old = span("old", "coding-cluster", "movie-ns");
         old.setAllocationId("previous-tenant");
         when(tempo.get("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")).thenReturn(new TraceDetailDTO(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -147,7 +147,7 @@ class TraceServiceTest {
                 "cccccccccccccccccccccccccccccccc",
                 List.of(span("s1", "coding-cluster", "movie-ns"), span("s2", "coding-cluster", "other-ns"))));
 
-        var out = svc.get("cccccccccccccccccccccccccccccccc", null);
+        TraceDetailDTO out = svc.get("cccccccccccccccccccccccccccccccc", null);
 
         assertThat(out.getSpans()).hasSize(2);
         verify(allocations, Mockito.never()).listActiveByTenant(any());
@@ -167,7 +167,7 @@ class TraceServiceTest {
 
     @Test
     void anIncompleteAllocationCannotBeUsedToLookUpTraceIds() {
-        var row = alloc("t1", "c1", "movie-ns");
+        PlatformTenantNamespace row = alloc("t1", "c1", "movie-ns");
         row.setNamespaceUid(null);
         when(allocations.listActiveByTenant("t1")).thenReturn(List.of(row));
 

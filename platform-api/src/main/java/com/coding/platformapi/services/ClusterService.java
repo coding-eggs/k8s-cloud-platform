@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.CrdDTO;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
+import com.coding.common.models.k8s.dto.ClusterEnvironment;
 import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
 import com.coding.common.models.k8s.dto.ClusterTotalDTO;
@@ -546,7 +547,7 @@ public class ClusterService {
             String id = patch.getClusterId();
             // 先加锁再读取当前角色和启用状态，后续校验与更新在同一事务中完成。
             clusterMapper.lockLifecycle(id);
-            var current = require(id);
+            K8sCluster current = require(id);
             String role = normalizeRole(current.getClusterRole());
             boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
             boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
@@ -624,7 +625,7 @@ public class ClusterService {
 
     /** 在请求集群之前捕获连接版本，禁止旧连接的结果写入新集群。 */
     long probeRevision(String clusterId) {
-        var state = clusterMapper.selectConnectionState(clusterId);
+        K8sCluster state = clusterMapper.selectConnectionState(clusterId);
         return state != null && Integer.valueOf(1).equals(state.getEnabled()) ? state.getConnectionRevision() : -1;
     }
 
@@ -634,7 +635,7 @@ public class ClusterService {
         }
         Map<String, Observation> patch = new LinkedHashMap<>();
         try {
-            var env = adminClient.environment(id);
+            ClusterEnvironment env = adminClient.environment(id);
             if (env != null) {
                 if (StringUtils.hasText(env.serverVersion())) {
                     patch.put("version", new Observation(env.serverVersion(), sampledAt));
@@ -646,7 +647,7 @@ public class ClusterService {
         } catch (RuntimeException unavailable) {
             log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, unavailable);
         }
-        for (var row : components) {
+        for (ComponentStatusDTO row : components) {
             if (!"istio".equals(row.getCode()) && !"calico".equals(row.getCode())) {
                 continue;
             }
@@ -665,12 +666,12 @@ public class ClusterService {
         }
         // 所有网络请求结束后再锁行。并发重探时逐项保留较新的结果。
         return tx.execute(ignored -> {
-            var current = clusterMapper.lockProbedVersions(id);
+            K8sCluster current = clusterMapper.lockProbedVersions(id);
             // 探测期间连接配置的版本号若已变化，整批结果都不写回。
             if (current == null || current.getConnectionRevision() != revision) {
                 return List.of();
             }
-            var merged = new HashMap<>(observations(current));
+            HashMap<String, Observation> merged = new HashMap<>(observations(current));
             patch.keySet().removeIf(key -> merged.get(key) != null && merged.get(key).sampledAt() > sampledAt);
             if (patch.isEmpty()) {
                 return List.of();

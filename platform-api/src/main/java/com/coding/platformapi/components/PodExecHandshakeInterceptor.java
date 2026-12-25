@@ -7,12 +7,17 @@ import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.common.components.jwt.AuthorizationView;
 import java.util.HashMap;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.k8s.K8sCluster;
+import com.coding.data.models.system.TokenUserInfo;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
@@ -51,7 +56,7 @@ public final class PodExecHandshakeInterceptor {
             return false;
         }
         // 同轮复查按用户名和租户复用权限视图，分配 ID 和空间 UID 仍逐个终端核对。
-        var current = round.computeIfAbsent(new Identity(target.user(), target.tenant()),
+        AuthorizationView current = round.computeIfAbsent(new Identity(target.user(), target.tenant()),
                 id -> permissions.view(id.user(), id.tenant()));
         if (current == null || !current.permissions().contains(target.route().permission())) {
             return false;
@@ -63,13 +68,14 @@ public final class PodExecHandshakeInterceptor {
                 || !StringUtils.hasText(target.allocationId())) {
             return false;
         }
-        var active = allocations.selectByTenantClusterNs(target.tenant(), target.cluster(), target.namespace());
+        PlatformTenantNamespace active =
+                allocations.selectByTenantClusterNs(target.tenant(), target.cluster(), target.namespace());
         return active != null && target.allocationId().equals(active.getId())
                 && target.namespaceUid().equals(active.getNamespaceUid());
     }
 
     private boolean enabled(String id) {
-        var cluster = clusters.selectConnectionState(id);
+        K8sCluster cluster = clusters.selectConnectionState(id);
         return cluster != null && Integer.valueOf(1).equals(cluster.getEnabled());
     }
 
@@ -78,16 +84,16 @@ public final class PodExecHandshakeInterceptor {
             @Override
             public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                            WebSocketHandler handler, Map<String,Object> attrs) {
-                var authentication = SecurityContextHolder.getContext().getAuthentication();
+                Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
                 if (request instanceof ServletServerHttpRequest servlet && authentication != null
                         && authentication.isAuthenticated() && authentication.getPrincipal() instanceof Jwt jwt) {
-                    var r = servlet.getServletRequest();
-                    var user = auth.current(authentication);
+                    HttpServletRequest r = servlet.getServletRequest();
+                    TokenUserInfo user = auth.current(authentication);
                     String tenant = route == PodTerminalRoute.TENANT ? auth.hatTenantId() : null;
                     try {
-                        var allocation = tenant == null ? null : allocations.selectByTenantClusterNs(tenant,
+                        PlatformTenantNamespace allocation = tenant == null ? null : allocations.selectByTenantClusterNs(tenant,
                                 r.getParameter("clusterId"), r.getParameter("namespace"));
-                        var target = new Target(route, user == null ? null : user.getUsername(), tenant,
+                        Target target = new Target(route, user == null ? null : user.getUsername(), tenant,
                                 r.getParameter("clusterId"), r.getParameter("namespace"), r.getParameter("name"),
                                 r.getParameter("container"), r.getParameter("download") == null ? "exec" : "download",
                                 jwt.getExpiresAt(), allocation == null ? null : allocation.getId(),

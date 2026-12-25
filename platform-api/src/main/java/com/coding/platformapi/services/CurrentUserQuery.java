@@ -32,7 +32,7 @@ public class CurrentUserQuery {
         t.setPermissions(permissionResolver.resolve(t.getUsername(), hatTenantId(t)));
         // 切回平台的资格单独按平台角色查询，当前权限列表仍按令牌中的租户上下文解析。
         if (t.getTenantInfo() != null) {
-            var user = userMapper.selectByUsername(t.getUsername());
+            PlatformUser user = userMapper.selectByUsername(t.getUsername());
             t.setCanSwitchToPlatform(user != null && !platformRoles.selectRoleCodesByUser(user.getId()).isEmpty());
         }
         return t;

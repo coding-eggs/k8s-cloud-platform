@@ -18,7 +18,7 @@ class PipelineRetryDtosTest {
 
     @Test
     void thePlanSerializesWithTheNamesTheFrontendReads() {
-        var plan = new PipelineRetryPlanDTO(true, null,
+        PipelineRetryPlanDTO plan = new PipelineRetryPlanDTO(true, null,
                 List.of("b"), List.of("b", "c"), List.of("a"), Map.of("c", "上游 b 没有成功"));
 
         String json = JSON.writeValueAsString(plan);
@@ -32,7 +32,7 @@ class PipelineRetryDtosTest {
 
     @Test
     void theWorkspaceListSerializesCountAndBytes() {
-        var out = new PipelineRetryWorkspacesDTO(1, 1073741824L,
+        PipelineRetryWorkspacesDTO out = new PipelineRetryWorkspacesDTO(1, 1073741824L,
                 List.of(new PipelineRetryWorkspaceDTO("ws-1", "run-1",
                         "2026-10-20T00:00:00Z", "2026-10-21T00:00:00Z", 1073741824L, false)), 2);
 

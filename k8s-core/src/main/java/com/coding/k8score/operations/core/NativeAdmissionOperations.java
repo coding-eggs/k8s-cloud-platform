@@ -2,16 +2,21 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ExtensionSourceDTO;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO;
 import com.coding.common.models.k8s.dto.NativeAdmissionDTO.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
+import io.fabric8.kubernetes.api.model.StatusDetails;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.FieldValidateable;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.WritableOperation;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import lombok.RequiredArgsConstructor;
@@ -49,7 +54,7 @@ public final class NativeAdmissionOperations {
             case 403 -> error("集群拒绝访问，请核对原生准入策略和绑定的 RBAC 权限及准入限制");
             case 409 -> error("资源已存在或版本发生变化，请刷新后重新预检");
             case 400, 422 -> {
-                var details = e.getStatus() == null ? null : e.getStatus().getDetails();
+                StatusDetails details = e.getStatus() == null ? null : e.getStatus().getDetails();
                 String field = details == null || details.getCauses() == null ? "" : details.getCauses().stream()
                         .map(c -> c.getField()).filter(Objects::nonNull)
                         .filter(f -> f.matches("[a-zA-Z0-9.\\[\\]_-]{1,160}")).findFirst().orElse("");
@@ -77,8 +82,8 @@ public final class NativeAdmissionOperations {
 
     @SuppressWarnings("unchecked")
     private static Entry entry(Kind kind, GenericKubernetesResource item) {
-        var meta = item.getMetadata();
-        var source = WebhookBackends.source(meta);
+        ObjectMeta meta = item.getMetadata();
+        ExtensionSourceDTO source = WebhookBackends.source(meta);
         String managed = meta.getLabels().getOrDefault("platform.coding/managed-by", source.managedBy());
         if (source.releaseName() != null || source.releaseNamespace() != null) {
             managed = "Helm";
@@ -92,14 +97,14 @@ public final class NativeAdmissionOperations {
         if (meta.getDeletionTimestamp() != null) {
             managed = "正在删除";
         }
-        var status = Serialization.jsonMapper().valueToTree(item.getAdditionalProperties().get("status"));
+        JsonNode status = Serialization.jsonMapper().valueToTree(item.getAdditionalProperties().get("status"));
         List<String> warnings = new ArrayList<>();
-        for (var warning : status.path("typeChecking").path("expressionWarnings")) {
+        for (JsonNode warning : status.path("typeChecking").path("expressionWarnings")) {
             warnings.add(warning.path("fieldRef").asText() + " " + warning.path("warning").asText());
         }
         boolean pending = kind == ValidatingAdmissionPolicy && meta.getGeneration() != null
                 && status.path("observedGeneration").asLong() < meta.getGeneration();
-        var spec = (Map<String, Object>) item.getAdditionalProperties().get("spec");
+        Map<String, Object> spec = (Map<String, Object>) item.getAdditionalProperties().get("spec");
         return new Entry(kind, meta.getName(), meta.getUid(), meta.getResourceVersion(), managed, spec, warnings, pending);
     }
 
@@ -119,7 +124,8 @@ public final class NativeAdmissionOperations {
             throw error("请准确输入目标资源名称");
         }
         try {
-            var resources = api(r.kind());
+            MixedOperation<GenericKubernetesResource,
+                    GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources = api(r.kind());
             GenericKubernetesResource item;
             if (r.action() == Action.CREATE) {
                 item = new GenericKubernetesResource();
@@ -142,11 +148,11 @@ public final class NativeAdmissionOperations {
                 }
                 item.setAdditionalProperty("spec", r.spec());
             }
-            var target = entry(r.kind(), item);
-            var related = dependencies(target, r.action());
-            var resource = resources.resource(item);
-            var dry = resource.dryRun();
-            var checked = switch (r.action()) {
+            NativeAdmissionDTO.Entry target = entry(r.kind(), item);
+            List<NativeAdmissionDTO.Entry> related = dependencies(target, r.action());
+            Resource<GenericKubernetesResource> resource = resources.resource(item);
+            WritableOperation<GenericKubernetesResource> dry = resource.dryRun();
+            GenericKubernetesResource checked = switch (r.action()) {
                 case CREATE -> dry.fieldValidation(FieldValidateable.Validation.STRICT).create();
                 case UPDATE -> dry.fieldValidation(FieldValidateable.Validation.STRICT).update();
                 case DELETE -> {
@@ -154,8 +160,8 @@ public final class NativeAdmissionOperations {
                     yield item;
                 }
             };
-            var effective = entry(r.kind(), checked);
-            var spec = effective.spec();
+            NativeAdmissionDTO.Entry effective = entry(r.kind(), checked);
+            Map<String, Object> spec = effective.spec();
             if (r.kind() == ValidatingAdmissionPolicyBinding && !Objects.equals(
                     target.spec().get("policyName"), spec.get("policyName"))) {
                 throw error("预检返回的关联策略发生变化，请核对集群准入配置");
@@ -172,8 +178,9 @@ public final class NativeAdmissionOperations {
                     case DELETE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).delete();
                 }
             }
-            var bindings = r.kind() == ValidatingAdmissionPolicy ? related : List.of(effective);
-            var view = new LinkedHashMap<String, Object>();
+            List<NativeAdmissionDTO.Entry> bindings =
+                    r.kind() == ValidatingAdmissionPolicy ? related : List.of(effective);
+            LinkedHashMap<String, Object> view = new LinkedHashMap<String, Object>();
             view.put("apiVersion", GROUP + "/v1");
             view.put("kind", r.kind().name());
             view.put("metadata", Map.of("name", r.name()));
@@ -189,7 +196,7 @@ public final class NativeAdmissionOperations {
     // 新建同名策略也可能激活遗留绑定，预检和提交均需核对。
     private List<Entry> dependencies(Entry target, Action action) {
         if (target.kind() == ValidatingAdmissionPolicy) {
-            var bindings = entries(ValidatingAdmissionPolicyBinding).stream()
+            List<NativeAdmissionDTO.Entry> bindings = entries(ValidatingAdmissionPolicyBinding).stream()
                     .filter(b -> target.name().equals(b.spec().get("policyName"))).toList();
             if (action == Action.DELETE && !bindings.isEmpty()) {
                 throw error("请先解除所有关联绑定，再删除策略");
@@ -202,7 +209,7 @@ public final class NativeAdmissionOperations {
         if (!(target.spec().get("policyName") instanceof String policy) || !validName(policy)) {
             throw error("请选择策略");
         }
-        var parent = api(ValidatingAdmissionPolicy).withName(policy).get();
+        GenericKubernetesResource parent = api(ValidatingAdmissionPolicy).withName(policy).get();
         if (parent == null || parent.getMetadata().getDeletionTimestamp() != null) {
             throw error("引用的策略不存在或正在删除");
         }

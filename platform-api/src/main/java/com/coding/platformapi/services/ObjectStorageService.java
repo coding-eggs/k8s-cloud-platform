@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditTargetResolver;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.objectstorage.ObjectBucketDTO;
 import com.coding.common.models.objectstorage.ObjectBucketStatDTO;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.common.models.objectstorage.ObjectListItemDTO;
@@ -414,7 +415,7 @@ public class ObjectStorageService {
     public List<String> reconcile(String clusterId) {
         requireCluster(clusterId);
         List<String> missing = new ArrayList<>();
-        for (var remote : s3.listBuckets(clusterId, endpoint(clusterId))) {
+        for (ObjectBucketDTO remote : s3.listBuckets(clusterId, endpoint(clusterId))) {
             if (buckets.selectActiveByBucket(clusterId, remote.getName()) == null) {
                 missing.add(remote.getName());
             }

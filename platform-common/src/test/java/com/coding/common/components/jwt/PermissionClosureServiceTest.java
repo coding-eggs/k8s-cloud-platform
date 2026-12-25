@@ -129,7 +129,7 @@ class PermissionClosureServiceTest {
         when(permissionMapper.selectPermissionCodesByRoleIds(List.of("r")))
                 .thenReturn(List.of("tenant:application:write", "platform:cluster:manage"));
         assertThat(svc.view("alice","disabled")).isNull();
-        var delegated = svc.view("alice","movie");
+        AuthorizationView delegated = svc.view("alice","movie");
         assertThat(delegated.platformRoles()).isEmpty();
         assertThat(delegated.permissions()).containsExactly("tenant:application:write");
         assertThat(svc.view("alice","movie")).isNull();

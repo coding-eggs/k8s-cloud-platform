@@ -37,7 +37,8 @@ class ReleaseArtifactLookup {
             if (at < 0) {
                 continue;
             }
-            var parsed = PipelineImageArtifact.from("", image.substring(0, at), image.substring(at + 1));
+            PipelineImageArtifact parsed =
+                    PipelineImageArtifact.from("", image.substring(0, at), image.substring(at + 1));
             if (parsed != null && image.equals(parsed.image() + "@" + parsed.digest())) {
                 pinned.put(image, parsed.digest());
             }
@@ -48,15 +49,15 @@ class ReleaseArtifactLookup {
 
         List<String> digests = pinned.values().stream().distinct().toList();
         Map<String, Candidate> candidates = new HashMap<>();
-        for (var run : runs.listArtifactSources(app.getTenantId(), app.getClusterId(), app.getNamespace(), digests)) {
+        for (PlatformPipelineRun run : runs.listArtifactSources(app.getTenantId(), app.getClusterId(), app.getNamespace(), digests)) {
             // MySQL 的默认排序规则可能忽略大小写；归属与完整镜像在此精确比对。
             if (!"SUCCEEDED".equals(run.getStatus()) || !Objects.equals(app.getTenantId(), run.getTenantId())
                     || !Objects.equals(app.getClusterId(), run.getClusterId())
                     || !Objects.equals(app.getNamespace(), run.getNamespace())) {
                 continue;
             }
-            var sources = entries(run.getSourceJson());
-            for (var artifact : entries(run.getArtifactsJson())) {
+            JsonNode sources = entries(run.getSourceJson());
+            for (JsonNode artifact : entries(run.getArtifactsJson())) {
                 String image = artifact.path("image").asString("") + "@" + artifact.path("digest").asString("");
                 if (!pinned.containsKey(image)) {
                     continue;
@@ -101,7 +102,7 @@ class ReleaseArtifactLookup {
         Set<Commit> commits = new HashSet<>();
         int described = 0;
         int messages = 0;
-        for (var source : sources) {
+        for (JsonNode source : sources) {
             if (!upstream.contains(source.path("nodeId").asString(""))) {
                 continue;
             }

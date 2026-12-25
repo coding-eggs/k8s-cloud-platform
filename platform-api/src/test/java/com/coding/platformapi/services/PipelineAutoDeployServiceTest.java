@@ -90,7 +90,7 @@ class PipelineAutoDeployServiceTest {
         when(credentials.endpointOnlyRef("harbor", null, "tenant"))
                 .thenReturn(new PipelineConnectionRef("harbor", "https://registry:8443/", null, null, "proj"));
         when(releases.checkAutomaticTargets(app, Map.of("api", "registry:8443/proj/api"))).thenReturn(3);
-        var jwt = new Jwt("opaque", Instant.now(), Instant.now().plusSeconds(300), Map.of("alg","none"),
+        Jwt jwt = new Jwt("opaque", Instant.now(), Instant.now().plusSeconds(300), Map.of("alg","none"),
                 Map.of("data", Map.of("username", "alice","tenantInfo", Map.of("tenantId", "tenant"))));
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
         when(decoder.decode("opaque")).thenReturn(jwt);
@@ -114,12 +114,13 @@ class PipelineAutoDeployServiceTest {
 
     @Test
     void fiveImagesFromOnePipelineAreBoundToOneApplicationRelease() {
-        var json = JsonMapper.builder().build();
-        var keys = List.of("platform-api", "platform-auth", "platform-gateway", "platform-web", "k8s-server");
-        var images = keys.stream().map(key -> Map.of("type", "image", "id", "push-" + key,
+        JsonMapper json = JsonMapper.builder().build();
+        List<String> keys = List.of("platform-api", "platform-auth", "platform-gateway", "platform-web", "k8s-server");
+        List<Map<String, Object>> images = keys.stream().map(key -> Map.of("type", "image", "id", "push-" + key,
                 "config", Map.of("registryConnectionId", "harbor", "imageName", key))).toList();
-        var bindings = keys.stream().map(key -> Map.of("nodeId", "push-" + key, "serviceKey", key)).toList();
-        var params = json.convertValue(Map.of("autoDeploy", Map.of("appId", "app", "targets", bindings, "note", "验证服务探针")),
+        List<Map<String, String>> bindings =
+                keys.stream().map(key -> Map.of("nodeId", "push-" + key, "serviceKey", key)).toList();
+        PipelineRunParameters params = json.convertValue(Map.of("autoDeploy", Map.of("appId", "app", "targets", bindings, "note", "验证服务探针")),
                 PipelineRunParameters.class);
         run.setCanvasJson(params.apply(json.writeValueAsString(Map.of("nodes", images)), Set.of(), false));
         run.setParametersJson(json.writeValueAsString(params));
@@ -135,7 +136,8 @@ class PipelineAutoDeployServiceTest {
         SecurityContextHolder.clearContext();
         run.setStatus("SUCCEEDED");
         service.advance(run);
-        var expected = keys.stream().map(key -> new BuildArtifact("build", "push-" + key, key)).toList();
+        List<BuildArtifact> expected =
+                keys.stream().map(key -> new BuildArtifact("build", "push-" + key, key)).toList();
         verify(releases).createAutomatic(eq("app"), eq("alice"), eq("tenant"), eq(expected),
                 argThat(release -> release.liveReleaseNo() == 3 && "验证服务探针".equals(release.note())));
         verifyNoMoreInteractions(releases);
@@ -144,8 +146,8 @@ class PipelineAutoDeployServiceTest {
 
     @Test
     void aSingleImageMayBackMultipleServicesButNotTheSameServiceTwice() {
-        var json = JsonMapper.builder().build();
-        var params = json.readValue("""
+        JsonMapper json = JsonMapper.builder().build();
+        PipelineRunParameters params = json.readValue("""
                 {"autoDeploy":{"appId":"app","targets":[
                   {"nodeId":"push","serviceKey":"api"},{"nodeId":"push","serviceKey":"worker"}]}}
                 """, PipelineRunParameters.class);
@@ -157,9 +159,9 @@ class PipelineAutoDeployServiceTest {
 
     @Test
     void malformedAmbiguousOrMaskedTargetsCannotStartPartialReleases() {
-        var json = JsonMapper.builder().build();
-        var item = new PipelineAutoDeployService.Binding("push", "api");
-        for (var invalid : List.of(
+        JsonMapper json = JsonMapper.builder().build();
+        PipelineAutoDeployService.Binding item = new PipelineAutoDeployService.Binding("push", "api");
+        for (PipelineAutoDeployService.Target invalid : List.of(
                 new PipelineAutoDeployService.Target("app", List.of(), null, null, null),
                 new PipelineAutoDeployService.Target("app", List.of(item), "push", "api", null),
                 new PipelineAutoDeployService.Target("app", List.of(item, item), null, null, null),
@@ -168,7 +170,7 @@ class PipelineAutoDeployServiceTest {
                         new PipelineAutoDeployService.Binding("second", "")), null, null, null))) {
             assertThatThrownBy(() -> service.prepare(run, invalid)).isInstanceOf(CloudPlatformException.class);
         }
-        var params = json.readValue("""
+        PipelineRunParameters params = json.readValue("""
                 {"autoDeploy":{"appId":"app","targets":[
                   {"nodeId":"push","serviceKey":"api"},{"nodeId":"second","serviceKey":"worker"}]}}
                 """, PipelineRunParameters.class);
@@ -244,8 +246,9 @@ class PipelineAutoDeployServiceTest {
 
     @Test
     void manuallyResumedExecutionRejoinsTrackingWithoutLaunchingAnotherRelease() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        var db = new JdbcTemplate(ds);
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        JdbcTemplate db = new JdbcTemplate(ds);
         db.execute("""
                 create table platform_pipeline_run (namespace_retired boolean default false,id varchar primary key, run_name varchar, status varchar,
                   deploy_status varchar, deploy_execution_id bigint, deploy_message varchar, created_at timestamp)
@@ -260,13 +263,13 @@ class PipelineAutoDeployServiceTest {
                 values ('r','build','SUCCEEDED','DEPLOYING',42), ('no-id','other','SUCCEEDED','FAILED',null)
                 """);
         db.update("insert into platform_app_execution (id,release_no,status) values (42,7,'INTERRUPTED')");
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformPipelineRunMapper.xml"),
                 new ClassPathResource("mapper/system/PlatformAppExecutionMapper.xml"));
-        var sql = new SqlSessionTemplate(factory.getObject());
-        var records = sql.getMapper(PlatformPipelineRunMapper.class);
-        var worker = new PipelineAutoDeployService(records, apps, sql.getMapper(PlatformAppExecutionMapper.class),
+        SqlSessionTemplate sql = new SqlSessionTemplate(factory.getObject());
+        PlatformPipelineRunMapper records = sql.getMapper(PlatformPipelineRunMapper.class);
+        PipelineAutoDeployService worker = new PipelineAutoDeployService(records, apps, sql.getMapper(PlatformAppExecutionMapper.class),
                 releases, credentials, permissions, auth, decoder, redis, audit);
         String status = "select deploy_status from platform_pipeline_run where id = 'r'";
         records.listPendingDeployments().forEach(worker::advance);
@@ -314,14 +317,14 @@ class PipelineAutoDeployServiceTest {
                 && row.getHttpMethod() == null && "NONE".equals(row.getExecutionIdentity())));
         verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("DEPLOYING"), anyString(), eq(42L));
         verify(redis).delete(KEY);
-        var stale = new PlatformPipelineRun();
+        PlatformPipelineRun stale = new PlatformPipelineRun();
         stale.setId("r");
         stale.setStatus("SUCCEEDED");
         stale.setDeployStatus("WAITING");
         run.setDeployStatus("DEPLOYING");
         run.setDeployExecutionId(42L);
         service.advance(stale);
-        var execution = new PlatformAppExecution();
+        PlatformAppExecution execution = new PlatformAppExecution();
         execution.setStatus("SUCCESS");
         execution.setReleaseNo(4);
         when(executions.selectById(42L)).thenReturn(execution);

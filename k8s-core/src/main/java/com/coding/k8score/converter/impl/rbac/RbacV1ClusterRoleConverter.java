@@ -3,6 +3,7 @@ package com.coding.k8score.converter.impl.rbac;
 import com.coding.common.models.k8s.dto.ClusterRoleDTO;
 import com.coding.common.models.k8s.dto.PolicyRuleDTO;
 import com.coding.k8score.converter.CommonConverter;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.rbac.ClusterRole;
 import io.fabric8.kubernetes.api.model.rbac.PolicyRule;
@@ -50,7 +51,7 @@ public class RbacV1ClusterRoleConverter implements CommonConverter<ClusterRole, 
 
         ClusterRoleDTO dto = new ClusterRoleDTO();
 
-        var metadata = clusterRole.getMetadata();
+        ObjectMeta metadata = clusterRole.getMetadata();
         if (metadata != null) {
             dto.setName(metadata.getName());
             dto.setLabels(metadata.getLabels() != null ? Map.copyOf(metadata.getLabels()) : Map.of());

@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditTrail;
 import com.coding.common.security.AuthContext;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import java.util.Objects;
@@ -18,7 +19,7 @@ public class MiddlewareOwnership {
     private final AuthContext auth;
 
     String owner(String cluster, String namespace) {
-        var row = NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster,namespace), null,
+        PlatformTenantNamespace row = NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster,namespace), null,
                 () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster,namespace)));
         if (row != null && allocations.selectByTenantClusterNs(row.getTenantId(),cluster,namespace) == null) {
             throw NamespaceOwnership.mismatch();
@@ -29,8 +30,8 @@ public class MiddlewareOwnership {
 
     void check(PlatformMiddlewareInstance m) {
         String cluster = m.getClusterId(), ns = m.getNamespace();
-        var tenant = auth.hatTenantId();
-        var row = tenant == null
+        String tenant = auth.hatTenantId();
+        PlatformTenantNamespace row = tenant == null
                 ? NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster, ns), m.getTenantId(),
                     () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster, ns)))
                 : allocations.selectByTenantClusterNs(tenant, cluster, ns);

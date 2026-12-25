@@ -114,7 +114,7 @@ class NamespaceStatServiceTest {
 
     @Test
     void timeoutSkipsFurtherRequestsButKeepsFreshCacheHits() {
-        var rows = List.of("a", "b", "c").stream().map(ns -> {
+        List<PlatformTenantNamespace> rows = List.of("a", "b", "c").stream().map(ns -> {
             PlatformTenantNamespace row = new PlatformTenantNamespace();
             row.setNamespace(ns);
             row.setId(ns);
@@ -122,7 +122,7 @@ class NamespaceStatServiceTest {
         }).toList();
         when(valueOps.multiGet(any())).thenReturn(Arrays.asList(null, null, json(snap("c", 10L))));
         when(client.row("t1", "c1", "a")).thenThrow(new RuntimeException("Read timed out"));
-        var batch = svc.rowsForAllocations("t1", "c1", rows);
+        NamespaceStatService.Batch batch = svc.rowsForAllocations("t1", "c1", rows);
 
         assertThat(batch.rows()).extracting(s -> s.getStat().getNamespace()).containsExactly("c");
         assertThat(batch.errors()).containsOnlyKeys("a", "b");

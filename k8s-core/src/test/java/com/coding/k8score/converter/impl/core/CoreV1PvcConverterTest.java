@@ -66,10 +66,10 @@ class CoreV1PvcConverterTest {
 
     @Test
     void aBoundWorkspaceCanAlreadyBeDeleting() {
-        var claim = new PersistentVolumeClaimBuilder()
+        PersistentVolumeClaim claim = new PersistentVolumeClaimBuilder()
                 .withNewMetadata().withDeletionTimestamp("2026-12-21T15:41:41Z").endMetadata()
                 .withNewStatus().withPhase("Bound").endStatus().build();
-        var dto = converter.revert(claim);
+        PersistentVolumeClaimDTO dto = converter.revert(claim);
         assertThat(dto.getPhase()).isEqualTo("Bound");
         assertThat(dto.getDeletionTimestamp()).isEqualTo("2026-12-21T15:41:41Z");
     }

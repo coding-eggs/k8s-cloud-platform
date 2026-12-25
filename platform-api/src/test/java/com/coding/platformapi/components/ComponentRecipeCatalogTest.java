@@ -238,7 +238,7 @@ class ComponentRecipeCatalogTest {
                 if (recipe == null) {
                     continue;   // 画像专属组件（Harbor 只在管理集群），另一个画像下没有 recipe
                 }
-                var primaryNames = recipe.releases().stream()
+                List<String> primaryNames = recipe.releases().stream()
                         .filter(ReleaseSpec::primary)
                         .map(ReleaseSpec::releaseName)
                         .distinct()
@@ -251,8 +251,8 @@ class ComponentRecipeCatalogTest {
     @Test
     void thanosRetentionIsEditableWithTheChartDefaults() {
         // compactor 的保留期做成表单（默认值与 chart 一致）；改小会立即删历史，所以默认必须显式
-        var management = catalog.recipeOf("prometheus-operator", "MANAGEMENT");
-        var thanos = management.releases().stream()
+        ComponentRecipe management = catalog.recipeOf("prometheus-operator", "MANAGEMENT");
+        ReleaseSpec thanos = management.releases().stream()
                 .filter(r -> r.releaseName().equals("platform-thanos")).findFirst().orElseThrow();
 
         assertThat(thanos.editableValues())
@@ -399,7 +399,7 @@ class ComponentRecipeCatalogTest {
     @Test
     void tektonContractCarriesTheTektonConfig() {
         // 同一个 release 两遍：第一遍 CRD+operator，第二遍再下发 TektonConfig（见 recipe 注释）
-        var releases = catalog.recipeOf("tekton", "BUSINESS").releases();
+        List<ReleaseSpec> releases = catalog.recipeOf("tekton", "BUSINESS").releases();
         assertThat(releases).hasSize(2)
                 .allSatisfy(r -> assertThat(r.contractValues())
                         .containsEntry("installCRDs", true)
@@ -455,7 +455,7 @@ class ComponentRecipeCatalogTest {
 
     @Test
     void theManagementPrometheusRecipeAlsoInstallsThanos() {
-        var management = catalog.recipeOf("prometheus-operator", "MANAGEMENT");
+        ComponentRecipe management = catalog.recipeOf("prometheus-operator", "MANAGEMENT");
         assertThat(management.releases()).extracting(ReleaseSpec::releaseName)
                 .containsExactly("platform-kps", "platform-thanos");
         assertThat(management.thanosInstall()).isTrue();
@@ -483,7 +483,7 @@ class ComponentRecipeCatalogTest {
         assertThat((Map<String, Object>) thanosGlobal.get("serviceMonitor"))
                 .containsEntry("enabled", true);
 
-        var business = catalog.recipeOf("prometheus-operator", "BUSINESS");
+        ComponentRecipe business = catalog.recipeOf("prometheus-operator", "BUSINESS");
         assertThat(business.releases()).hasSize(1);
         assertThat(business.thanosRemoteWrite()).isTrue();
         assertThat(business.thanosInstall()).isFalse();
@@ -513,7 +513,7 @@ class ComponentRecipeCatalogTest {
         // Installation 在 manifest Build 阶段就会报
         // "no matches for kind Installation in version operator.tigera.io/v1 ... ensure CRDs are installed first"
         // （2026-10-22 实锤）。
-        var releases = catalog.recipeOf("calico", "BUSINESS").releases();
+        List<ReleaseSpec> releases = catalog.recipeOf("calico", "BUSINESS").releases();
         assertThat(releases).extracting(ReleaseSpec::releaseName)
                 .containsExactly("platform-calico-crds", "platform-tigera-operator");
         ReleaseSpec crds = releases.get(0);
@@ -530,7 +530,7 @@ class ComponentRecipeCatalogTest {
         // （2026-10-22 实测 "Secret sh.helm.release.v1.platform-calico-crds.v1 ... Too long:
         // may not be more than 1048576 bytes"）。官方 docs 也是 helm template | kubectl apply --server-side。
         // 所以这条 release 走 server-side apply、不建 Helm release；operator 仍是正常 Helm release。
-        var releases = catalog.recipeOf("calico", "BUSINESS").releases();
+        List<ReleaseSpec> releases = catalog.recipeOf("calico", "BUSINESS").releases();
         assertThat(releases.get(0).applyMode()).isEqualTo(ReleaseSpec.APPLY_SERVER_SIDE);
         assertThat(releases.get(1).applyMode()).isNull();
     }
@@ -538,7 +538,7 @@ class ComponentRecipeCatalogTest {
     @Test
     void calicoIsInstalledAsAUnitAndDisablesUnneededSubComponents() {
         // operator + Installation 一个 release：不需要的 APIServer / Goldmane / Whisker 默认关闭
-        var recipe = catalog.recipeOf("calico", "BUSINESS");
+        ComponentRecipe recipe = catalog.recipeOf("calico", "BUSINESS");
         assertThat(recipe.calicoNetwork()).as("安装表单要填 CIDR/封装").isTrue();
         Map<String, Object> values = calicoOperatorValues();
         assertThat((Map<String, Object>) values.get("installation")).containsEntry("enabled", true);
@@ -562,7 +562,7 @@ class ComponentRecipeCatalogTest {
     @Test
     void theOtelRecipeHasThreeReleasesOnManagementAndTwoOnBusiness() {
         // 两遍同名 operator release 之间夹一个 Tempo：先有 CRD，再有后端，最后下发 CR
-        var mgmt = catalog.recipeOf("otel-operator", "MANAGEMENT");
+        ComponentRecipe mgmt = catalog.recipeOf("otel-operator", "MANAGEMENT");
         assertThat(mgmt.releases()).extracting(ReleaseSpec::releaseName)
                 .containsExactly("platform-otel-operator", "platform-tempo", "platform-otel-operator");
         assertThat(mgmt.releases().get(1).chartCode()).isEqualTo("tempo");
@@ -572,7 +572,7 @@ class ComponentRecipeCatalogTest {
         assertThat(mgmt.otel().tempoInstall()).isTrue();
         assertThat(mgmt.otel().tempoEndpointDefault()).isEqualTo("platform-tempo.monitor.svc:4317");
 
-        var biz = catalog.recipeOf("otel-operator", "BUSINESS");
+        ComponentRecipe biz = catalog.recipeOf("otel-operator", "BUSINESS");
         assertThat(biz.releases()).extracting(ReleaseSpec::releaseName)
                 .containsExactly("platform-otel-operator", "platform-otel-operator");
         assertThat(biz.otel().tempoInstall()).isFalse();
@@ -595,7 +595,7 @@ class ComponentRecipeCatalogTest {
     @Test
     void istioDeclaresTheOtelTracingProvider() {
         // 网格侧只声明 provider；具体哪些 Gateway 用它由 Telemetry CR 决定（批次二）
-        var istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
+        ReleaseSpec istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
                 .filter(r -> r.releaseName().equals("istiod")).findFirst().orElseThrow();
         @SuppressWarnings("unchecked")
         Map<String, Object> mesh = (Map<String, Object>) istiod.contractValues().get("meshConfig");
@@ -610,7 +610,7 @@ class ComponentRecipeCatalogTest {
     void istioIstiodCarriesTheAmbientProfileValues() {        // 只装 ztunnel/cni、不给 istiod 开 ambient 的后果：ztunnel 连 15012 直接被拒，
         // 日志刷 "ztunnel requires PILOT_ENABLE_AMBIENT=true"（2026-10-20 实锤）。
         // ISTIO_META_ENABLE_HBONE 来自官方 profile-ambient.yaml，waypoint（Envoy）靠它走 HBONE
-        var istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
+        ReleaseSpec istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
                 .filter(r -> r.releaseName().equals("istiod")).findFirst().orElseThrow();
         @SuppressWarnings("unchecked")
         Map<String, Object> pilot = (Map<String, Object>) istiod.contractValues().get("pilot");
@@ -629,9 +629,10 @@ class ComponentRecipeCatalogTest {
     void istioHboneWindowsAreEditableAndDefaultsPassTheirOwnRules() {
         // 2026-11-12：HBONE 窗口从契约值改成可编辑（用户要求）；默认值本身必须满足 HboneWindows 的约束，
         // 而且必须是字符串（chart 把 env 写成 value: "{{ $val }}"，数字会被渲染成科学计数法）
-        var releases = catalog.recipeOf("istio", "BUSINESS").releases();
-        var istiod = releases.stream().filter(r -> r.releaseName().equals("istiod")).findFirst().orElseThrow();
-        var ztunnel = releases.stream().filter(r -> r.releaseName().equals("ztunnel")).findFirst().orElseThrow();
+        List<ReleaseSpec> releases = catalog.recipeOf("istio", "BUSINESS").releases();
+        ReleaseSpec istiod = releases.stream().filter(r -> r.releaseName().equals("istiod")).findFirst().orElseThrow();
+        ReleaseSpec ztunnel =
+                releases.stream().filter(r -> r.releaseName().equals("ztunnel")).findFirst().orElseThrow();
 
         assertThat(istiod.editableValues())
                 .containsEntry(HboneWindows.ISTIOD_STREAM_KEY, String.valueOf(HboneWindows.MIB))
@@ -673,7 +674,7 @@ class ComponentRecipeCatalogTest {
         // TCPRoute / TLSRoute / UDPRoute 在 Istio 里属于 alpha：不开这个开关，Gateway 里的 TCP listener
         // 会被 istiod 判 UnsupportedProtocol（Accepted=False），Envoy 根本不监听那个端口，
         // 节点侧看到的就是 nodePort 连接被拒（2026-10-26 真集群实锤：milvus 19530）。
-        var istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
+        ReleaseSpec istiod = catalog.recipeOf("istio", "BUSINESS").releases().stream()
                 .filter(r -> r.releaseName().equals("istiod")).findFirst().orElseThrow();
         @SuppressWarnings("unchecked")
         Map<String, Object> pilot = (Map<String, Object>) istiod.contractValues().get("pilot");
@@ -685,7 +686,7 @@ class ComponentRecipeCatalogTest {
     void externalGatewayExposesServiceTypeAndPortsAsEditableValues() {
         // 对外入口的 Service 必须可配：默认 LoadBalancer + 80/443/15021；
         // 端口列表写进 recipe 默认值意味着每次重放都显式声明整组端口（Helm 的 list 是整体替换）
-        var gateway = catalog.recipeOf("istio", "BUSINESS").releases().stream()
+        ReleaseSpec gateway = catalog.recipeOf("istio", "BUSINESS").releases().stream()
                 .filter(r -> r.releaseName().equals("external-gateway")).findFirst().orElseThrow();
 
         assertThat(gateway.editableValues()).containsEntry("service.type", "LoadBalancer");

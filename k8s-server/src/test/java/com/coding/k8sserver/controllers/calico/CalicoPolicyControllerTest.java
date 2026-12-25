@@ -47,16 +47,16 @@ class CalicoPolicyControllerTest {
     }
 
     private CalicoPolicyResourceDTO body(String name, Map<String, Object> spec) {
-        var body = new CalicoPolicyResourceDTO();
+        CalicoPolicyResourceDTO body = new CalicoPolicyResourceDTO();
         body.setName(name);
         body.setSpec(spec);
         return body;
     }
 
     @Test void clusterBoundaryAndResourcePathsAreNotUserControlled() {
-        var resolver = mock(ResourceAccessResolver.class);
-        var factory = mock(KubernetesOperationsFactory.class);
-        var controller = new CalicoPolicyController(factory, resolver);
+        ResourceAccessResolver resolver = mock(ResourceAccessResolver.class);
+        KubernetesOperationsFactory factory = mock(KubernetesOperationsFactory.class);
+        CalicoPolicyController controller = new CalicoPolicyController(factory, resolver);
         assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
         assertThatThrownBy(() -> controller.get("secrets", "key", "c")).isInstanceOf(CloudPlatformException.class);
         verify(resolver).assertClusterAccess("c");
@@ -67,12 +67,12 @@ class CalicoPolicyControllerTest {
     @ParameterizedTest
     @EnumSource(CalicoPolicyApi.class)
     void createsDefaultTierNamesUsingTheDiscoveredVersion(CalicoPolicyApi version) throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, version);
             String name = version.legacy() ? "default.test" : "test";
             String collection = "/apis/" + version.apiVersion() + "/globalnetworkpolicies";
             api.post(collection, live(version, "GlobalNetworkPolicy", name, Map.of(), POLICY));
-            var ops = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
+            CalicoPolicyOperations ops = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
             assertThat(ops.create(body("test", POLICY)).getName()).isEqualTo(name);
             assertThat(api.posted(collection)).contains("\"name\":\"" + name + "\"", "\"tier\":\"default\"",
                     "\"projectcalico.org/tier\":\"default\"", "\"types\":[\"Ingress\"]", "\"ports\":[8001]");
@@ -81,7 +81,7 @@ class CalicoPolicyControllerTest {
     }
 
     @Test void forbiddenDiscoveryDoesNotBypassAuthorizationThroughTheLegacyApi() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.LEGACY);
             api.forbid(V3);
             assertThatThrownBy(() -> CalicoPolicyApi.resolve(api.client)).isInstanceOf(KubernetesClientException.class);
@@ -89,22 +89,22 @@ class CalicoPolicyControllerTest {
     }
 
     @Test void listAndYamlExposeRealMetadataAndPreserveControllerOwnedHostEndpoints() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.V3);
-            var item = live(CalicoPolicyApi.V3, "HostEndpoint", "worker-auto-hep",
+            Object item = live(CalicoPolicyApi.V3, "HostEndpoint", "worker-auto-hep",
                     Map.of("projectcalico.org/created-by", "calico-kube-controllers"), ENDPOINT);
-            var path = ENDPOINTS + "/worker-auto-hep";
+            String path = ENDPOINTS + "/worker-auto-hep";
             api.get(ENDPOINTS, Map.of("kind", "HostEndpointList", "apiVersion", "projectcalico.org/v3",
                     "items", List.of(item)));
             api.get(path, item);
-            var ops = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
+            CalicoPolicyOperations ops = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
             assertThat(ops.list(null)).singleElement().satisfies(dto -> {
                 assertThat(dto.getClusterId()).isEqualTo("c");
                 assertThat(dto.getResourceVersion()).isEqualTo("31");
                 assertThat(dto.isManaged()).isTrue();
             });
             assertThat(ops.yaml("worker-auto-hep")).contains("expectedIPs", "projectcalico.org/created-by");
-            var dto = ops.get("worker-auto-hep");
+            CalicoPolicyResourceDTO dto = ops.get("worker-auto-hep");
             dto.setLabels(Map.of());
             dto.setManaged(false);
             assertThatThrownBy(() -> ops.update(dto.getName(), dto)).hasMessageContaining("自动管理");
@@ -116,12 +116,12 @@ class CalicoPolicyControllerTest {
 
     @Test void controllerOwnedPolicyIsReadOnly() throws Exception {
         String name = "test-policy";
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.V3);
-            var labels = Map.of("platform.coding/managed-by", "fleet");
+            Map<String, String> labels = Map.of("platform.coding/managed-by", "fleet");
             api.get(POLICIES + "/" + name, live(CalicoPolicyApi.V3, "GlobalNetworkPolicy", name, labels, POLICY));
-            var ops = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
-            var dto = ops.get(name);
+            CalicoPolicyOperations ops = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
+            CalicoPolicyResourceDTO dto = ops.get(name);
             assertThat(dto.isManaged()).isTrue();
             assertThatThrownBy(() -> ops.create(dto)).hasMessageContaining("仅供查看");
             dto.setLabels(Map.of());
@@ -131,15 +131,15 @@ class CalicoPolicyControllerTest {
     }
 
     @Test void updateAndDeleteUseTheReadResourceVersionEvenWhenTheClientOmitsMetadata() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.V3);
             String path = ENDPOINTS + "/manual";
-            var original = live(CalicoPolicyApi.V3, "HostEndpoint", "manual", Map.of("edge", "true"), ENDPOINT);
+            Object original = live(CalicoPolicyApi.V3, "HostEndpoint", "manual", Map.of("edge", "true"), ENDPOINT);
             api.get(path, original);
             api.write("PUT", path, 200, original);
             api.write("DELETE", path, 200, Map.of("kind", "Status", "apiVersion", "v1", "status", "Success"));
-            var ops = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
-            var dto = body("manual", ENDPOINT);
+            CalicoPolicyOperations ops = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
+            CalicoPolicyResourceDTO dto = body("manual", ENDPOINT);
             assertThatThrownBy(() -> ops.update("manual", dto)).hasMessageContaining("版本");
             assertThatThrownBy(() -> ops.delete("manual", "22")).hasMessageContaining("版本");
             dto.setResourceVersion("31");
@@ -151,10 +151,10 @@ class CalicoPolicyControllerTest {
     }
 
     @Test void invalidRulesAndHostBindingsDoNotReachTheServer() throws Exception {
-        try (var api = new KubernetesApiFixture()) {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             serve(api, CalicoPolicyApi.V3);
-            var p = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
-            var h = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
+            CalicoPolicyOperations p = new CalicoPolicyOperations(api.client, "c", GLOBAL_NETWORK_POLICY);
+            CalicoPolicyOperations h = new CalicoPolicyOperations(api.client, "c", HOST_ENDPOINT);
             assertThatThrownBy(() -> p.create(body("p", Map.of("selector", "all()", "preDNAT", true))))
                     .hasMessageContaining("applyOnForward");
             assertThatThrownBy(() -> p.create(body("p", Map.of("selector", "all()", "preDNAT", true,

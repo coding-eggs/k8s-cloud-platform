@@ -41,7 +41,8 @@ class PipelineActivityTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        DriverManagerDataSource ds =
+                new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         db = new JdbcTemplate(ds);
         db.execute("""
                 create table platform_pipeline (
@@ -79,7 +80,7 @@ class PipelineActivityTest {
                 ('deleted', 'c1', 'dev', 'orphan', 'RUNNING', null, 1)
                 """);
         db.update("update platform_pipeline_run set id = run_name");
-        var factory = new SqlSessionFactoryBean();
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(ds);
         factory.setMapperLocations(new ClassPathResource("mapper/system/PlatformPipelineMapper.xml"));
         pipelines = new SqlSessionTemplate(factory.getObject()).getMapper(PlatformPipelineMapper.class);
@@ -87,7 +88,7 @@ class PipelineActivityTest {
     }
 
     private static PlatformTenantNamespace pair(String cluster, String namespace) {
-        var pair = new PlatformTenantNamespace();
+        PlatformTenantNamespace pair = new PlatformTenantNamespace();
         pair.setClusterId(cluster);
         pair.setNamespace(namespace);
         return pair;
@@ -107,10 +108,10 @@ class PipelineActivityTest {
         db.update("update platform_pipeline_run set created_at = 4, id = 'zz', source_json = ? where run_name = 'failed'", """
                 [{"nodeId":"repo","revision":"","kind":"pinned"}]
                 """);
-        var query = new PipelineDTO();
+        PipelineDTO query = new PipelineDTO();
         query.setClusterId("c1");
         query.setNamespace("dev");
-        var rows = service.list(query);
+        List<PipelineDTO> rows = service.list(query);
         assertThat(rows.getFirst().getLastBuildRefs()).containsExactly(new PipelineDTO.BuildRef("repo", "feature/login", "pinned"));
         assertThat(JSON.writeValueAsString(rows)).doesNotContain("不返回提交正文", "old-or-wrong-location");
         assertThat(rows.get(1).getLastBuildRefs()).containsExactly(
@@ -132,10 +133,10 @@ class PipelineActivityTest {
                           {"id":"push","type":"image"}]}
                 """, "[\"b\"]");
         db.update("update platform_pipeline_run set source_json = 'invalid', canvas_json = 'bad' where run_name = 'deploy'");
-        var query = new PipelineDTO();
+        PipelineDTO query = new PipelineDTO();
         query.setClusterId("c1");
         query.setNamespace("dev");
-        var rows = service.list(query);
+        List<PipelineDTO> rows = service.list(query);
         assertThat(rows.get(0).getLastBuildRefs()).containsExactly(new PipelineDTO.BuildRef("a", "dev", ""));
         assertThat(rows.get(1).getLastBuildRefs()).isNullOrEmpty();
         assertThat(rows.get(2).getLastBuildRefs()).isNullOrEmpty();
@@ -143,10 +144,10 @@ class PipelineActivityTest {
 
     @Test
     void fullListCountsAllConcurrentWorkOnceAndIncludesZeroesForIdleRows() {
-        var query = new PipelineDTO();
+        PipelineDTO query = new PipelineDTO();
         query.setClusterId("c1");
         query.setNamespace("dev");
-        var rows = service.list(query);
+        List<PipelineDTO> rows = service.list(query);
         verify(access).assertAccessible("c1", "dev");
         assertThat(rows).extracting(PipelineDTO::getId, PipelineDTO::getRunningCount,
                 PipelineDTO::getWaitingDeployCount, PipelineDTO::getDeployingCount, PipelineDTO::getActiveRunName)
@@ -158,7 +159,7 @@ class PipelineActivityTest {
 
     @Test
     void tenantPollingUsesExactlyTheVisiblePairsAndSkipsDefinitionsAndClusterMetadata() {
-        var query = JSON.readValue("""
+        PipelineDTO query = JSON.readValue("""
                 {"tenantId":"requested","activityOnly":true}
                 """, PipelineDTO.class);
         when(auth.effectiveTenantId("requested")).thenReturn("tenant");
@@ -166,9 +167,9 @@ class PipelineActivityTest {
                 pair("c1", "dev"), pair("c1", "dev"), pair("c2", "prod")));
         // 即便没有画布列，轮询仍应能独立完成。
         db.execute("alter table platform_pipeline drop column canvas_json");
-        var rows = service.list(query);
+        List<PipelineDTO> rows = service.list(query);
         assertThat(rows).extracting(PipelineDTO::getId).containsExactlyInAnyOrder("a", "b", "d");
-        var one = rows.stream().filter(row -> "a".equals(row.getId())).findFirst().orElseThrow();
+        PipelineDTO one = rows.stream().filter(row -> "a".equals(row.getId())).findFirst().orElseThrow();
         assertThat(JSON.readTree(JSON.writeValueAsString(one))).isEqualTo(JSON.readTree("""
                 {"id":"a","runningCount":1,"waitingDeployCount":0,"deployingCount":0,"activeRunName":"old-running"}
                 """));
@@ -185,7 +186,7 @@ class PipelineActivityTest {
 
     @Test
     void fullListAndPollingRespectTheSameScopeAndAnExplicitNamespaceStillRequiresAccess() {
-        var query = new PipelineDTO();
+        PipelineDTO query = new PipelineDTO();
         when(auth.effectiveTenantId(null)).thenReturn("tenant");
         when(allocations.listActiveByTenant("tenant")).thenReturn(List.of(pair("c2", "dev")));
         assertThat(service.list(query)).extracting(PipelineDTO::getId).containsExactly("c");

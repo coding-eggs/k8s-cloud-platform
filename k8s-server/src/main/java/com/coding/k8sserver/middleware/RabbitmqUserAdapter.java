@@ -235,7 +235,7 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
     /** 改内置账号口令后写回 operator 的 Secret（保留其它键与元数据）。 */
     private static void writeSecret(KubernetesClient client, MiddlewareUserRef ref,
                                     String secretName, String key, String value) {
-        var current = client.secrets().inNamespace(ref.namespace()).withName(secretName).get();
+        Secret current = client.secrets().inNamespace(ref.namespace()).withName(secretName).get();
         if (current == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "找不到凭据 Secret：" + secretName);
         }

@@ -21,20 +21,20 @@ import static org.mockito.Mockito.mock;
 class CoreV1ResourceQuotaOperationsTest {
 
     @Test void scalarUpdatePreservesExistingGpuResourceKeysAndVersion() {
-        var kube = mock(KubernetesClient.class,Mockito.RETURNS_DEEP_STUBS);
+        KubernetesClient kube = mock(KubernetesClient.class,Mockito.RETURNS_DEEP_STUBS);
         NonNamespaceOperation<ResourceQuota,
                 ResourceQuotaList,Resource<ResourceQuota>> ns = mock();
         Resource<ResourceQuota> handle =
                 mock(Mockito.RETURNS_DEEP_STUBS);
         Mockito.when(kube.resourceQuotas().inNamespace("ns")).thenReturn(ns);
         Mockito.when(ns.withName("default")).thenReturn(handle);
-        var live = new ResourceQuotaBuilder().withNewMetadata().withName("default")
+        ResourceQuota live = new ResourceQuotaBuilder().withNewMetadata().withName("default")
                 .withNamespace("ns").withResourceVersion("7").endMetadata().withNewSpec()
                 .addToHard("requests.deviceclass.resource.kubernetes.io/rtx-4090-24gb",new Quantity("4")).endSpec().build();
         Mockito.when(handle.get()).thenReturn(live);
-        var dto = new ResourceQuotaDTO();
+        ResourceQuotaDTO dto = new ResourceQuotaDTO();
         dto.setNamespace("ns"); dto.setName("default"); dto.setResourceVersion("7"); dto.setRequestsCpu(BigDecimal.ONE);
-        var captor = ArgumentCaptor.forClass(ResourceQuota.class);
+        ArgumentCaptor<ResourceQuota> captor = ArgumentCaptor.forClass(ResourceQuota.class);
         Mockito.when(ns.resource(captor.capture())).thenReturn(handle);
         Mockito.when(handle.fieldManager(ServerSideApply.FIELD_MANAGER)
                 .forceConflicts().serverSideApply()).thenReturn(live);

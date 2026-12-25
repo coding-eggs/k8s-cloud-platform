@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Issue;
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.services.CertificateAccess.Scope;
@@ -32,7 +33,7 @@ class CertificateReferencesTest {
     }
 
     private GenericKubernetesResource certificate(String name, String expiry) {
-        var cert = CertificateManagement.certificate(scope, new Issue("c", "demo", name, name + "-tls",
+        GenericKubernetesResource cert = CertificateManagement.certificate(scope, new Issue("c", "demo", name, name + "-tls",
                 "ClusterIssuer", "ca", List.of("demo.test"), List.of(), 90, 30, true, null));
         cert.setAdditionalProperty("status", Map.of("conditions", List.of(Map.of("type","Ready","status","True")),
                 "notAfter",expiry,"renewalTime","2099-03-02T00:00:00Z"));
@@ -47,16 +48,16 @@ class CertificateReferencesTest {
 
     @Test void returnsOnlySameNamespaceLeafMetadataAndRequiresUsableSecret() {
         String later = "2099-04-01T00:00:00Z";
-        var root = certificate("root", later);
+        GenericKubernetesResource root = certificate("root", later);
         root.setAdditionalProperty("spec",Map.of("secretName","root-tls","isCA",true));
-        var previous = certificate("old", later);
+        GenericKubernetesResource previous = certificate("old", later);
         previous.getMetadata().getAnnotations().put(CertificatePolicy.ALLOCATION,"previous");
         admin.get(CERTS, Map.of("apiVersion","cert-manager.io/v1","kind","CertificateList","items",List.of(
                 root, previous, certificate("server",later), certificate("wrong",later),
                 certificate("pending",later), certificate("expired","2021-01-01T00:00:00Z"))));
         tenant.get(SECRETS, Map.of("apiVersion","v1","kind","SecretList","items",List.of(secret("root","root"),
                 secret("old","old"),secret("server","server"),secret("wrong","another"),secret("expired","expired"))));
-        var options = refs.options(scope, tenant.client);
+        List<ManagedTlsCertificate.Mountable> options = refs.options(scope, tenant.client);
         assertThat(options).extracting(x -> x.name()).containsExactly("server","expired","pending","wrong");
         assertThat(options.getFirst().ready()).isTrue();
         assertThat(options.getFirst().hasCa()).isTrue();
@@ -66,7 +67,7 @@ class CertificateReferencesTest {
     }
 
     @Test void resolvesTheStoredSecretNameAndRejectsAnotherAllocationBeforeLookingAtWorkloads() {
-        var cert = certificate("server","2099-04-01T00:00:00Z");
+        GenericKubernetesResource cert = certificate("server","2099-04-01T00:00:00Z");
         admin.get(CERTS + "/server",cert);
         refs.usages(scope,tenant.client,"server");
         verify(usage).find(tenant.client,"demo",Set.of("server-tls"));

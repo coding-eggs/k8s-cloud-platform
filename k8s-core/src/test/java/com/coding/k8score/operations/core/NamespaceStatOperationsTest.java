@@ -127,7 +127,7 @@ class NamespaceStatOperationsTest {
     @Test
     void missingQuotaPermissionStopsBeforeFetchingPodAndWorkloadLists() {
         KubernetesClient client = clientServing(List.of(), List.of());
-        var denied = new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN);
+        CloudPlatformException denied = new CloudPlatformException(EnumResponseType.K8S_RBAC_FORBIDDEN);
         when(client.resourceQuotas().inNamespace(NS).list()).thenThrow(denied);
 
         assertThat(catchThrowable(() -> new NamespaceStatOperations(client).row(NS))).isSameAs(denied);

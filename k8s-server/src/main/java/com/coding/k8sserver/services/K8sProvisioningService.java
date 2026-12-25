@@ -24,11 +24,23 @@ import io.fabric8.kubernetes.api.model.APIGroup;
 import io.fabric8.kubernetes.api.model.GroupVersionForDiscovery;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PersistentVolume;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
+import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.api.model.ServicePort;
+import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
+import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.fabric8.kubernetes.client.dsl.AppsAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -149,20 +161,21 @@ public class K8sProvisioningService {
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("申请标识不能为空");
         }
-        var namespaces = clientFactory.getAdminClient(clusterId).namespaces();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces =
+                clientFactory.getAdminClient(clusterId).namespaces();
         String ownerKey = "platform.coding/namespace-request";
-        var existing = namespaces.withName(namespace).get();
+        Namespace existing = namespaces.withName(namespace).get();
         if (existing == null) {
             if (expectedUid != null) {
                 throw new IllegalStateException("原命名空间已不存在");
             }
             // Kubernetes 原子创建。并发同名创建返回冲突，不能进入后续授权。
-            var created = namespaces.resource(new NamespaceBuilder().withNewMetadata().withName(namespace)
+            Namespace created = namespaces.resource(new NamespaceBuilder().withNewMetadata().withName(namespace)
                     .addToLabels(KubernetesClientFactory.MANAGED_BY_LABEL, KubernetesClientFactory.MANAGED_BY_VALUE)
                     .addToAnnotations(ownerKey, requestId).endMetadata().build()).create();
             return created.getMetadata().getUid();
         }
-        var meta = existing.getMetadata();
+        ObjectMeta meta = existing.getMetadata();
         if (meta.getDeletionTimestamp() != null || meta.getUid() == null
                 || (expectedUid != null && !expectedUid.equals(meta.getUid()))
                 || meta.getAnnotations() == null || !requestId.equals(meta.getAnnotations().get(ownerKey))) {
@@ -172,17 +185,17 @@ public class K8sProvisioningService {
     }
 
     public String namespaceUid(String clusterId, String namespace) {
-        var ns = clientFactory.getAdminClient(clusterId).namespaces().withName(namespace).get();
+        Namespace ns = clientFactory.getAdminClient(clusterId).namespaces().withName(namespace).get();
         return ns == null ? null : ns.getMetadata().getUid();
     }
 
     public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
-        var client = clientFactory.getAdminClient(clusterId);
-        var live = client.namespaces().withName(namespace).get();
+        KubernetesClient client = clientFactory.getAdminClient(clusterId);
+        Namespace live = client.namespaces().withName(namespace).get();
         if (live == null || live.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("命名空间不存在或正在删除");
         }
-        var meta = live.getMetadata();
+        ObjectMeta meta = live.getMetadata();
         String uid = meta.getUid();
         if (uid == null || uid.isBlank()) {
             throw new IllegalStateException("无法核对空间 UID");
@@ -192,7 +205,7 @@ public class K8sProvisioningService {
                 || meta.getLabels().containsKey("platform.ackcp.cloud/allocation-id")) {
             ownership.add("空间带有原申请或原分配标识");
         }
-        for (var binding : client.rbac().roleBindings().inNamespace(namespace).list().getItems()) {
+        for (RoleBinding binding : client.rbac().roleBindings().inNamespace(namespace).list().getItems()) {
             if (binding.getMetadata().getName().startsWith("tn-") || binding.getSubjects().stream().anyMatch(s ->
                     "ServiceAccount".equals(s.getKind()) && SystemConstant.SYSTEM_NAMESPACE.equals(s.getNamespace())
                     && s.getName().startsWith("tn-"))) {
@@ -200,11 +213,11 @@ public class K8sProvisioningService {
             }
         }
         List<String> endpoints = new ArrayList<>();
-        for (var svc : client.services().inNamespace(namespace).list().getItems()) {
+        for (io.fabric8.kubernetes.api.model.Service svc : client.services().inNamespace(namespace).list().getItems()) {
             if (svc.getSpec() == null) {
                 continue;
             }
-            for (var port : svc.getSpec().getPorts()) {
+            for (ServicePort port : svc.getSpec().getPorts()) {
                 if (port.getNodePort() != null) {
                     endpoints.add(svc.getMetadata().getName() + " · NodePort " + port.getNodePort());
                 }
@@ -213,20 +226,20 @@ public class K8sProvisioningService {
                 endpoints.add(svc.getMetadata().getName() + " · LoadBalancer");
             }
         }
-        for (var ingress : client.network().v1().ingresses().inNamespace(namespace).list().getItems()) {
+        for (Ingress ingress : client.network().v1().ingresses().inNamespace(namespace).list().getItems()) {
             endpoints.add("Ingress/" + ingress.getMetadata().getName());
         }
         List<String> volumes = new ArrayList<>();
-        for (var claim : client.persistentVolumeClaims().inNamespace(namespace).list().getItems()) {
-            var name = claim.getSpec().getVolumeName();
-            var pv = name == null ? null : client.persistentVolumes().withName(name).get();
+        for (PersistentVolumeClaim claim : client.persistentVolumeClaims().inNamespace(namespace).list().getItems()) {
+            String name = claim.getSpec().getVolumeName();
+            PersistentVolume pv = name == null ? null : client.persistentVolumes().withName(name).get();
             volumes.add(claim.getMetadata().getName() + " · " + (pv == null ? "未绑定或策略未知" : pv.getSpec().getPersistentVolumeReclaimPolicy()));
         }
-        var pods = client.pods().inNamespace(namespace).list().getItems();
+        List<Pod> pods = client.pods().inNamespace(namespace).list().getItems();
         // 停止业务后没有 Pod，仍需展示保留的控制器和零副本工作负载。
-        var workloads = new TreeSet<String>();
-        var apps = client.apps();
-        var batch = client.batch().v1();
+        TreeSet<String> workloads = new TreeSet<String>();
+        AppsAPIGroupDSL apps = client.apps();
+        V1BatchAPIGroupDSL batch = client.batch().v1();
         apps.deployments().inNamespace(namespace).list().getItems().forEach(
                 obj -> workloads.add("Deployment/" + obj.getMetadata().getName()));
         apps.statefulSets().inNamespace(namespace).list().getItems().forEach(

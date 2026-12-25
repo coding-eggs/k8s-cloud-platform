@@ -42,7 +42,7 @@ enum VolumeSnapshotApi {
 
     /** 旧版快照类探测只返回 crdInstalled，滚动升级期间沿用原有判断。 */
     static String writeIssue(VolumeSnapshotClassOptionsDTO options) {
-        var resources = options.getServedResources();
+        List<String> resources = options.getServedResources();
         if (resources == null) {
             return options.isCrdInstalled() ? null : NO_API;
         }

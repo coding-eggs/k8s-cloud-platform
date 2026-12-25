@@ -208,7 +208,7 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
         KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
         store.load(null, null);
         int i = 0;
-        try (var in = new ByteArrayInputStream(pem)) {
+        try (ByteArrayInputStream in = new ByteArrayInputStream(pem)) {
             for (Certificate cert : factory.generateCertificates(in)) {
                 store.setCertificateEntry("ca-" + i++, cert);
             }

@@ -3,6 +3,7 @@ package com.coding.k8sserver.controllers.namespace;
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.Authentication;
 import com.coding.k8sserver.components.ExecutionIdentity;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -43,7 +44,8 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
 
     @Override
     protected CoreV1SecretOperations ops(AccessContext ctx, String clusterId) {
-        var scope = credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId());
+        BusinessCredentials.Scope scope =
+                credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId());
         return ((CoreV1SecretOperations) super.ops(ctx, clusterId)).withPolicy(scope::purpose);
     }
 
@@ -51,8 +53,8 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
     @PostMapping("/{name}/reveal")
     public ResponseData<SecretDTO> reveal(@PathVariable String name, @RequestParam(required = false) String tenantId,
                                           @RequestParam String clusterId, @RequestParam String namespace) {
-        var ctx = resolve(tenantId, clusterId, namespace);
-        var auth = SecurityContextHolder.getContext().getAuthentication();
+        AccessContext ctx = resolve(tenantId, clusterId, namespace);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (identity.recheck(auth, "tenant:secret:reveal") == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "没有查看 Secret 原值的权限");
         }

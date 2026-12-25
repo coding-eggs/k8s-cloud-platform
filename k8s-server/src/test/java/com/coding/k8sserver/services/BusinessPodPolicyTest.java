@@ -50,7 +50,8 @@ class BusinessPodPolicyTest {
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
     private Secret secret(String name, String type) {
-        var secret = new SecretBuilder().withType(type).withNewMetadata().withNamespace("ns").withName(name).endMetadata().build();
+        Secret secret =
+                new SecretBuilder().withType(type).withNewMetadata().withNamespace("ns").withName(name).endMetadata().build();
         Resource<Secret> resource = mock();
         when(namespace.withName(name)).thenReturn(resource);
         when(resource.get()).thenReturn(secret);
@@ -58,14 +59,15 @@ class BusinessPodPolicyTest {
     }
 
     private PodSpec submit(String yaml) {
-        var spec = Serialization.unmarshal(yaml, PodSpec.class);
+        PodSpec spec = Serialization.unmarshal(yaml, PodSpec.class);
         BusinessPodPolicy.enforce(spec, "ns", client, policy.scope("cluster", null));
         return spec;
     }
 
     @Test void defaultKeepsPullSecretsWithoutToken() {
         secret("platform-registry-pull", "kubernetes.io/dockerconfigjson");
-        var spec = submit("serviceAccountName: default\nautomountServiceAccountToken: true\nimagePullSecrets: [{name: platform-registry-pull}]");
+        PodSpec spec =
+                submit("serviceAccountName: default\nautomountServiceAccountToken: true\nimagePullSecrets: [{name: platform-registry-pull}]");
         assertThat(spec.getAutomountServiceAccountToken()).isFalse();
         assertThat(spec.getImagePullSecrets().getFirst().getName()).isEqualTo("platform-registry-pull");
     }
@@ -128,7 +130,7 @@ class BusinessPodPolicyTest {
     }
 
     @Test void dependencyNeedsCurrentRegistrationAndExactOwner() {
-        var row = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance row = new PlatformMiddlewareInstance();
         row.setId("id");
         row.setName("cache");
         row.setTenantId("t");
@@ -137,7 +139,7 @@ class BusinessPodPolicyTest {
         bind("store", "source");
         row.setCode("redis");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
-        var dep = new PlatformAppDependency();
+        PlatformAppDependency dep = new PlatformAppDependency();
         dep.setDepKey("redis");
         dep.setType("MIDDLEWARE");
         dep.setInstanceId("id");
@@ -157,7 +159,7 @@ class BusinessPodPolicyTest {
         verifyNoMoreInteractions(empty);
         assertThatThrownBy(() -> policy.scope("cluster", app).require(client,"ns",target,BusinessCredentials.Use.ENV,"env","password"))
                 .hasMessageContaining("不存在");
-        var copy = secret(target, "Opaque");
+        Secret copy = secret(target, "Opaque");
         copy.getMetadata().getLabels().put("platform.coding/managed-by", "app-dependency-secret");
         copy.getMetadata().getLabels().put("platform.coding/app-id", "app");
         copy.getMetadata().getAnnotations().put("platform.coding/dependency-source", "store/cache-credentials");
@@ -168,7 +170,7 @@ class BusinessPodPolicyTest {
     }
 
     @Test void previewChecksExactlyTheConnectionKeysThatReleaseWillMirror() {
-        var row = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance row = new PlatformMiddlewareInstance();
         row.setId("id");
         row.setName("pg");
         row.setTenantId("t");
@@ -177,7 +179,7 @@ class BusinessPodPolicyTest {
         row.setCode("postgresql");
         bind("store", "source");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
-        var dep = new PlatformAppDependency();
+        PlatformAppDependency dep = new PlatformAppDependency();
         dep.setDepKey("db");
         dep.setType("MIDDLEWARE");
         dep.setInstanceId("id");
@@ -187,7 +189,7 @@ class BusinessPodPolicyTest {
         Resource<Secret> source = mock();
         when(client.secrets().inNamespace("store")).thenReturn(store);
         when(store.withName("pg-app")).thenReturn(source);
-        var credential = new SecretBuilder().withNewMetadata().withName("pg-app").withNamespace("store")
+        Secret credential = new SecretBuilder().withNewMetadata().withName("pg-app").withNamespace("store")
                 .endMetadata().withType("Opaque").addToData("password", "eA==").build();
         when(source.get()).thenReturn(credential);
         when(namespace.withName(target)).thenReturn(mock(Resource.class));
@@ -197,7 +199,7 @@ class BusinessPodPolicyTest {
 
         credential.getData().put("username", "eA==");
         credential.getData().put("operator-only", "eA==");
-        var preview = policy.scope("cluster", app).preview();
+        BusinessCredentials.Scope preview = policy.scope("cluster", app).preview();
         preview.require(client, "ns", target, BusinessCredentials.Use.ENV, "envFrom");
         assertThatThrownBy(() -> preview.require(client, "ns", target, BusinessCredentials.Use.ENV, "env", "operator-only"))
                 .isInstanceOf(CloudPlatformException.class);
@@ -208,7 +210,7 @@ class BusinessPodPolicyTest {
     }
 
     private void bind(String ns, String id) {
-        var binding = new PlatformTenantNamespace();
+        PlatformTenantNamespace binding = new PlatformTenantNamespace();
         binding.setId(id);
         binding.setNamespaceUid("uid");
         when(allocations.selectByTenantClusterNs("t", "cluster", ns)).thenReturn(binding);
@@ -222,27 +224,27 @@ class BusinessPodPolicyTest {
     }
 
     @Test void applicationAndInitCanUseTheBoundInstancesConnectionKeys() {
-        var row = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance row = new PlatformMiddlewareInstance();
         row.setId("instance");
         row.setTenantId("t");
         row.setNamespace("ns");
         row.setAllocationId("alloc");
         row.setName("mw-example");
-        var dep = new PlatformAppDependency();
+        PlatformAppDependency dep = new PlatformAppDependency();
         dep.setType("MIDDLEWARE");
         dep.setInstanceId("instance");
         dep.setDepKey("db");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
         when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
-        for (var entry : Map.of("mysql","root", "elasticsearch","elastic", "rabbitmq","password",
+        for (Map.Entry<String, String> entry : Map.of("mysql","root", "elasticsearch","elastic", "rabbitmq","password",
                 "redis","password", "postgresql","username", "milvus","password").entrySet()) {
             row.setCode(entry.getKey());
             row.setSpecJson("{\"authEnabled\":true}");
-            var name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), true);
-            var live = secret(name, "Opaque");
+            String name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), true);
+            Secret live = secret(name, "Opaque");
             live.setData(Map.of(entry.getValue(), "dGVzdA==", "operator","eA=="));
-            var scope = policy.scope("cluster", app);
-            var spec = Serialization.unmarshal("containers: [{name: api, env: [{name: DB, valueFrom: {secretKeyRef: {name: "
+            BusinessCredentials.Scope scope = policy.scope("cluster", app);
+            PodSpec spec = Serialization.unmarshal("containers: [{name: api, env: [{name: DB, valueFrom: {secretKeyRef: {name: "
                     + name + ", key: " + entry.getValue() + "}}}]}]", PodSpec.class);
             BusinessPodPolicy.enforce(spec, "ns", client, scope);
             assertThatThrownBy(() -> scope.require(client,"ns",name,BusinessCredentials.Use.ENV,"env","operator"))
@@ -261,7 +263,7 @@ class BusinessPodPolicyTest {
     }
 
     @Test void workloadMayUseItsOwnConnectionAndOrdinaryMwNamesAreNotReserved() {
-        var row = new PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance row = new PlatformMiddlewareInstance();
         row.setName("mw-es");
         row.setNamespace("ns");
         row.setTenantId("t");
@@ -269,16 +271,16 @@ class BusinessPodPolicyTest {
         row.setAllocationId("alloc");
         bind("ns", "alloc");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
-        var scope = policy.namespaceScope("cluster", "t");
+        BusinessCredentials.Scope scope = policy.namespaceScope("cluster", "t");
         assertThat(scope.purpose(secret("mw-config", "Opaque"))).isEqualTo("GENERAL");
-        var live = secret("mw-es-es-elastic-user", "Opaque");
+        Secret live = secret("mw-es-es-elastic-user", "Opaque");
         live.setData(Map.of("elastic", "eA=="));
         scope.require(client, "ns", "mw-es-es-elastic-user", BusinessCredentials.Use.ENV, "env", "elastic");
         assertThat(policy.namespaceScope("cluster", "other").purpose(live)).isEqualTo("BLOCKED");
     }
 
     @Test void restrictsDirectVolumesIncludingReplayedTemplatesButNotPvc() {
-        for (var type : List.of("hostPath", "csi", "nfs")) {
+        for (String type : List.of("hostPath", "csi", "nfs")) {
             String volume = "volumes: [{name: data, " + type + ": {}}]";
             assertThatThrownBy(() -> submit(volume)).hasMessageContaining("volumes[data]." + type);
             String manifest = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: demo, namespace: ns}\n"
@@ -297,7 +299,7 @@ class BusinessPodPolicyTest {
         when(client.services()).thenReturn(services);
         when(services.inNamespace("ns")).thenReturn(space);
         when(space.withName("demo")).thenReturn(service);
-        var live = new ServiceBuilder().withNewMetadata().withName("demo").withNamespace("ns")
+        Service live = new ServiceBuilder().withNewMetadata().withName("demo").withNamespace("ns")
                 .addToLabels("platform.coding/app", "app").endMetadata()
                 .withNewSpec().withType("NodePort").addNewPort().withPort(80).withNodePort(20000)
                 .endPort().endSpec().build();
@@ -314,7 +316,7 @@ class BusinessPodPolicyTest {
     }
 
     @Test void rejectsExternalServiceInApplicationHistory() {
-        for (var field : List.of("type: LoadBalancer", "externalIPs: [192.0.2.1]")) {
+        for (String field : List.of("type: LoadBalancer", "externalIPs: [192.0.2.1]")) {
             String yaml = "apiVersion: v1\nkind: Service\nmetadata: {name: demo, namespace: ns}\nspec: {" + field + "}";
             assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).isInstanceOf(CloudPlatformException.class);
         }

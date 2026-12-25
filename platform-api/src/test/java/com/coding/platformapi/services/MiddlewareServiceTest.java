@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareFormOptionsDTO;
 import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
@@ -10,6 +11,7 @@ import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
+import com.coding.common.models.middleware.MiddlewareCatalogItemDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
@@ -29,6 +31,7 @@ import com.coding.platformapi.middleware.MiddlewareCatalog;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import com.coding.platformapi.models.MiddlewareDeleteRequest;
+import com.coding.platformapi.models.MiddlewareInstanceDetail;
 import com.coding.platformapi.models.MiddlewareMetricsRequest;
 import com.coding.platformapi.models.MiddlewarePasswordChangeRequest;
 import com.coding.platformapi.models.MiddlewareScaleRequest;
@@ -45,6 +48,7 @@ import org.mockito.Mockito;
 import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -143,13 +147,13 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
                 new ComponentFlagDTO(false, "Prometheus Operator 未安装", List.of())));
-        var request = createRequest();
+        MiddlewareCreateRequest request = createRequest();
         request.setMetricsEnabled(true);
         assertThatThrownBy(() -> service.create(request, "admin", "t1"))
                 .hasMessageContaining("Prometheus Operator 未安装");
-        var instance = instance("redis", "STANDALONE");
+        PlatformMiddlewareInstance instance = instance("redis", "STANDALONE");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance);
-        var edit = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest edit = new MiddlewareScaleRequest();
         edit.setInstanceId("mwi_1");
         edit.setMetricsEnabled(true);
         assertThatThrownBy(() -> service.scale(edit, "admin", null)).hasMessageContaining("Prometheus Operator");
@@ -170,12 +174,12 @@ class MiddlewareServiceTest {
         when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
                 new ComponentFlagDTO(false, "SeaweedFS 未就绪", List.of("SeaweedFS"))));
         when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未就绪");
-        var broken = new StorageClassProvisionerDTO();
+        StorageClassProvisionerDTO broken = new StorageClassProvisionerDTO();
         broken.setName("default");
         broken.setIsDefault(true);
         broken.setUnavailableReason("Longhorn 未安装");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(broken));
-        var options = service.formOptions("c1", "t1");
+        MiddlewareFormOptionsDTO options = service.formOptions("c1", "t1");
         assertThat(options.getStorageClassIssues()).containsEntry("default", "Longhorn 未安装").containsKey("");
         assertThat(options.getObjectStorageIssue()).contains("SeaweedFS 未就绪");
         assertThat(options.isObjectStorageAvailable()).isFalse();
@@ -195,7 +199,7 @@ class MiddlewareServiceTest {
 
     @Test
     void partialOperatorRemainsAvailableForCreationButNotMarkedReadyInCatalog() {
-        var redis = status("redis", true, false);
+        MiddlewareOperatorStatusDTO redis = status("redis", true, false);
         redis.setAvailable(true);
         redis.setMessage("Operator 部分就绪（1/2），仍可创建实例。");
         when(client.operatorStatus(any())).thenReturn(List.of(redis));
@@ -233,21 +237,21 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(client.create(anyString(), any())).thenReturn(true);
         when(imageRegistry.resolve("c1")).thenReturn(new ImageRegistry("harbor.example", ""));
-        var create = createRequest();
+        MiddlewareCreateRequest create = createRequest();
         create.setImageSource("OFFICIAL");
         service.create(create, "admin", null);
-        var saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        ArgumentCaptor<PlatformMiddlewareInstance> saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
         verify(instances).insert(saved.capture());
         assertThat(saved.getValue().getSpecJson()).contains("\"imageSource\":\"OFFICIAL\"");
 
-        var current = instance("redis", "STANDALONE");
+        PlatformMiddlewareInstance current = instance("redis", "STANDALONE");
         current.setSpecJson(saved.getValue().getSpecJson());
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(current);
-        var edit = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest edit = new MiddlewareScaleRequest();
         edit.setInstanceId("mwi_1");
         edit.setMetricsEnabled(true);
         service.scale(edit, "admin", null);
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getImageRegistryHost()).isNullOrEmpty();
     }
@@ -270,7 +274,7 @@ class MiddlewareServiceTest {
 
     @Test
     void onlyAdminCatalogIncludesOperatorReferences() {
-        var redis = status("redis", true, true);
+        MiddlewareOperatorStatusDTO redis = status("redis", true, true);
         redis.setOperatorResources(new MiddlewareOperatorResources("ops", "redis-op", List.of("redis.example.com"),
                 MiddlewareOperatorResources.ReleaseState.PRESENT));
         when(client.operatorStatus(any())).thenReturn(List.of(redis));
@@ -285,7 +289,7 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(instances.selectByCluster("c1", null)).thenReturn(List.of());
 
-        var items = service.catalog("c1", null);
+        List<MiddlewareCatalogItemDTO> items = service.catalog("c1", null);
 
         assertThat(items).anyMatch(i -> i.getCode().equals("redis")
                 && i.isOperatorReady() && "0.27.0".equals(i.getChartVersion()));
@@ -304,7 +308,7 @@ class MiddlewareServiceTest {
     void staleOperationSweepIsScheduled() throws Exception {
         // create 请求被中断时 finish 不会执行，running_lock 会让实例永远"已有进行中的操作"；
         // 只有启动时回收不够，运行期必须也周期性扫
-        var method = MiddlewareService.class.getMethod("reapStaleOperations");
+        Method method = MiddlewareService.class.getMethod("reapStaleOperations");
         assertThat(method.getAnnotation(Scheduled.class))
                 .isNotNull();
     }
@@ -314,7 +318,7 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of());
         when(instances.selectByCluster("c1", null)).thenReturn(List.of());
 
-        var items = service.catalog("c1", null);
+        List<MiddlewareCatalogItemDTO> items = service.catalog("c1", null);
 
         assertThat(items).anyMatch(i -> i.getCode().equals("elasticsearch")
                 && i.getVersions().contains("9.5.0"));
@@ -326,7 +330,7 @@ class MiddlewareServiceTest {
 
     @Test
     void createRejectsAVersionThatIsNotOnTheSupportedList() {
-        var r = createRequest();
+        MiddlewareCreateRequest r = createRequest();
         r.setCode("elasticsearch");
         r.setMode("CLUSTER");
         r.setVersion("8.0.0");
@@ -339,7 +343,7 @@ class MiddlewareServiceTest {
 
     @Test
     void createDefaultsToTheFirstSupportedVersion() {
-        var r = createRequest();
+        MiddlewareCreateRequest r = createRequest();
         r.setCode("elasticsearch");
         r.setMode("CLUSTER");
         when(client.operatorStatus(any())).thenReturn(List.of(status("elasticsearch", true, true)));
@@ -355,7 +359,7 @@ class MiddlewareServiceTest {
     void createRecordsIkInTheSpecSoTheDetailPageCanEchoItBack() {
         // 创建时勾了 IK 就必须落进 spec_json：详情/编辑弹窗靠它回显「已安装」
         //（漏了这一步，创建时装的 IK 在编辑弹窗里永远显示「未安装」）
-        var r = createRequest();
+        MiddlewareCreateRequest r = createRequest();
         r.setCode("elasticsearch");
         r.setMode("CLUSTER");
         r.setIk(true);
@@ -384,7 +388,7 @@ class MiddlewareServiceTest {
         local.setName("local-client");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(nfs, local));
 
-        var options = service.formOptions("c1", "t1");
+        MiddlewareFormOptionsDTO options = service.formOptions("c1", "t1");
 
         assertThat(options.getNamespaces()).containsExactly("demo");
         assertThat(options.getStorageClasses()).containsExactly("local-client", "nfs-csi");
@@ -415,12 +419,12 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "SENTINEL");
         i.setSpecJson("{\"replicas\":2,\"cpuRequest\":\"100m\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new MiddlewareInstanceLiveDTO();
+        MiddlewareInstanceLiveDTO live = new MiddlewareInstanceLiveDTO();
         live.setKind("RedisReplication");
         live.setName(i.getName());
         when(client.detail(ArgumentMatchers.eq("redis"), any())).thenReturn(live);
 
-        var detail = service.detail("mwi_1", null);
+        MiddlewareInstanceDetail detail = service.detail("mwi_1", null);
 
         assertThat(detail.getInstance().getName()).isEqualTo(i.getName());
         assertThat(detail.getSpec()).containsEntry("replicas", 2);
@@ -438,13 +442,13 @@ class MiddlewareServiceTest {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
         when(client.detail(ArgumentMatchers.eq("redis"), any()))
                 .thenReturn(new MiddlewareInstanceLiveDTO());
-        var live = new MiddlewareStatusResultDTO();
+        MiddlewareStatusResultDTO live = new MiddlewareStatusResultDTO();
         live.setName(i.getName());
         live.setStatus("READY");
         live.setMessage("运行中");
         when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
 
-        var detail = service.detail("mwi_1", null);
+        MiddlewareInstanceDetail detail = service.detail("mwi_1", null);
 
         assertThat(detail.getInstance().getStatus()).isEqualTo("READY");
         assertThat(detail.getInstance().getMessage()).isEqualTo("运行中");
@@ -455,7 +459,7 @@ class MiddlewareServiceTest {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
         when(client.detail(anyString(), any())).thenThrow(new RuntimeException("cluster down"));
 
-        var detail = service.detail("mwi_1", null);
+        MiddlewareInstanceDetail detail = service.detail("mwi_1", null);
 
         assertThat(detail.getLive()).isNull();
         assertThat(detail.getLiveError()).contains("cluster down");
@@ -466,20 +470,20 @@ class MiddlewareServiceTest {
     void metricsAggregateAllInstancePodsIntoOneRegex() {
         PlatformMiddlewareInstance i = instance("elasticsearch", "CLUSTER");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new MiddlewareInstanceLiveDTO();
+        MiddlewareInstanceLiveDTO live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-es-default-0"), pod("mw-es-default-1")));
         when(client.detail(ArgumentMatchers.eq("elasticsearch"), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
                 ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
                 .thenReturn(MiddlewareMetricsResponse.empty());
 
-        var req = new MiddlewareMetricsRequest();
+        MiddlewareMetricsRequest req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
         req.setStart(1000L);
         req.setEnd(2000L);
         service.metrics(req);
 
-        var regex = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> regex = ArgumentCaptor.forClass(String.class);
         verify(metricsService).middlewareInstance(ArgumentMatchers.eq("c1"),
                 ArgumentMatchers.eq("demo"), regex.capture(),
                 ArgumentMatchers.eq(1000L), ArgumentMatchers.eq(2000L));
@@ -492,7 +496,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("rabbitmq", "SINGLE");
         i.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new MiddlewareInstanceLiveDTO();
+        MiddlewareInstanceLiveDTO live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-rabbitmq-abc12345-server-0")));
         when(client.detail(ArgumentMatchers.eq("rabbitmq"), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
@@ -502,9 +506,9 @@ class MiddlewareServiceTest {
                 ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
                 .thenReturn(new MetricSeriesResponse("条", List.of()));
 
-        var req = new MiddlewareMetricsRequest();
+        MiddlewareMetricsRequest req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
-        var out = service.metrics(req);
+        MiddlewareMetricsResponse out = service.metrics(req);
 
         // 断言与目录声明同源：以后增删指标不用改测试
         assertThat(out.business()).extracting(
@@ -520,16 +524,16 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("rabbitmq", "SINGLE");
         i.setSpecJson("{\"metricsEnabled\":false}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new MiddlewareInstanceLiveDTO();
+        MiddlewareInstanceLiveDTO live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-rabbitmq-abc12345-server-0")));
         when(client.detail(anyString(), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
                 ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
                 .thenReturn(MiddlewareMetricsResponse.empty());
 
-        var req = new MiddlewareMetricsRequest();
+        MiddlewareMetricsRequest req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
-        var out = service.metrics(req);
+        MiddlewareMetricsResponse out = service.metrics(req);
 
         assertThat(out.business()).isEmpty();
         Mockito.verify(metricsService, Mockito.never())
@@ -544,9 +548,9 @@ class MiddlewareServiceTest {
         when(client.detail(anyString(), any())).thenReturn(
                 new MiddlewareInstanceLiveDTO());
 
-        var req = new MiddlewareMetricsRequest();
+        MiddlewareMetricsRequest req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
-        var out = service.metrics(req);
+        MiddlewareMetricsResponse out = service.metrics(req);
 
         assertThat(out.cpu().getSeries()).isEmpty();
         Mockito.verify(metricsService, Mockito.never())
@@ -555,7 +559,7 @@ class MiddlewareServiceTest {
     }
 
     private static MiddlewareInstanceLiveDTO.PodView pod(String name) {
-        var p = new MiddlewareInstanceLiveDTO.PodView();
+        MiddlewareInstanceLiveDTO.PodView p = new MiddlewareInstanceLiveDTO.PodView();
         p.setName(name);
         return p;
     }
@@ -575,7 +579,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var updated = service.rename("mwi_1", "  缓存主库  ", null);
+        PlatformMiddlewareInstance updated = service.rename("mwi_1", "  缓存主库  ", null);
 
         assertThat(updated.getDisplayName()).isEqualTo("缓存主库");
         verify(instances).updateById(i);
@@ -586,7 +590,7 @@ class MiddlewareServiceTest {
     void connectionForRedisSentinelListsMasterReplicaAndSentinel() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("redis", "SENTINEL"));
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints()).extracting(MiddlewareConnectionDTO.Line::label)
                 .containsExactly("主库（读写）", "从库（只读）", "哨兵");
@@ -602,12 +606,12 @@ class MiddlewareServiceTest {
     void connectionForKafkaHasNoCredentials() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("kafka", "CLUSTER"));
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints().get(0).value())
                 .isEqualTo("mw-kafka-abcdefgh-kafka-bootstrap.demo.svc.cluster.local:9092");
         assertThat(c.getCredentials()).isEmpty();
-        var info = c.getInfo();
+        MiddlewareConnectionDTO.ConnInfo info = c.getInfo();
         assertThat(info.getProtocol()).isEqualTo("kafka");
         assertThat(info.getHost()).isEqualTo("mw-kafka-abcdefgh-kafka-bootstrap.demo.svc.cluster.local");
         assertThat(info.getPort()).isEqualTo(9092);
@@ -619,7 +623,7 @@ class MiddlewareServiceTest {
     void connectionForElasticsearchShowsHttpsAndElasticUser() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("elasticsearch", "CLUSTER"));
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints().get(0).value())
                 .startsWith("https://mw-elasticsearch-abcdefgh-es-http.demo.svc.cluster.local:9200");
@@ -633,7 +637,7 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"tls\":false}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints().get(0).value()).startsWith("http://");
         assertThat(c.getEndpoints().get(1).value()).startsWith("http://");
@@ -652,7 +656,7 @@ class MiddlewareServiceTest {
     void connectionForPostgresShowsReadWriteAndReadOnly() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("postgresql", "HA"));
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints()).extracting(MiddlewareConnectionDTO.Line::value)
                 .containsExactly(
@@ -698,7 +702,7 @@ class MiddlewareServiceTest {
         other.setTenantId("t2");
         when(instances.selectByTenant("t1", null)).thenReturn(List.of(mine, other));
 
-        var items = service.catalog("c1", "t1");
+        List<MiddlewareCatalogItemDTO> items = service.catalog("c1", "t1");
 
         assertThat(items).anyMatch(i -> i.getCode().equals("redis") && i.getInstanceCount() == 1);
     }
@@ -708,7 +712,7 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of());
         when(instances.selectByCluster("c1", null)).thenReturn(List.of());
 
-        var items = service.catalog("c1", null);
+        List<MiddlewareCatalogItemDTO> items = service.catalog("c1", null);
 
         assertThat(items).anyMatch(i -> i.getCode().equals("mysql") && i.getModes().size() == 2);
         assertThat(items).anyMatch(i -> i.getCode().equals("kafka") && i.getModes().size() == 1);
@@ -723,7 +727,7 @@ class MiddlewareServiceTest {
 
     @Test
     void nacosCreateDoesNotRequireAnOperator() {
-        var r = createRequest();
+        MiddlewareCreateRequest r = createRequest();
         r.setCode("nacos");
         r.setMode("STANDALONE");
         r.setReplicas(1);
@@ -739,12 +743,12 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         i.setStatus("READY");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(i));
-        var live = new MiddlewareStatusResultDTO();
+        MiddlewareStatusResultDTO live = new MiddlewareStatusResultDTO();
         live.setName(i.getName());
         live.setStatus("DEGRADED");
         when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
 
-        var out = service.liveStatuses("c1");
+        List<MiddlewareService.LiveStatus> out = service.liveStatuses("c1");
 
         assertThat(out).singleElement().satisfies(s -> {
             assertThat(s.status()).isEqualTo("DEGRADED");
@@ -852,19 +856,19 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"metricsEnabled\":false,\"storageSize\":\"10Gi\",\"cpuRequest\":\"100m\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getMetricsEnabled()).isTrue();
         assertThat(dto.getValue().getInstanceId()).isEqualTo("mwi_1");
         assertThat(dto.getValue().getStorageSize()).isNull();
         assertThat(dto.getValue().getCpuRequest()).isNull();
 
-        var saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        ArgumentCaptor<PlatformMiddlewareInstance> saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
         verify(instances).updateById(saved.capture());
         assertThat(saved.getValue().getSpecJson()).contains("\"metricsEnabled\":true");
     }
@@ -876,12 +880,12 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getMetricsEnabled()).isFalse();
         Mockito.verify(instances, Mockito.never())
@@ -897,12 +901,12 @@ class MiddlewareServiceTest {
                 + "\"memoryRequest\":\"512Mi\",\"storageSize\":\"5Gi\",\"storageClass\":\"nfs-client\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("nacos"), dto.capture());
         assertThat(dto.getValue().getImageRegistryHost()).isEqualTo("harbor.example");
         assertThat(dto.getValue().getStorageSize()).isEqualTo("5Gi");
@@ -916,7 +920,7 @@ class MiddlewareServiceTest {
         when(client.operatorStatus(any())).thenReturn(List.of());
         when(instances.selectByCluster("c1", null)).thenReturn(List.of());
 
-        var item = service.catalog("c1", null).stream()
+        MiddlewareCatalogItemDTO item = service.catalog("c1", null).stream()
                 .filter(i -> "milvus".equals(i.getCode())).findFirst().orElseThrow();
 
         assertThat(item.isChartBacked()).isFalse();
@@ -929,7 +933,7 @@ class MiddlewareServiceTest {
     void milvusConnectionPointsAtServicePortsAndStorageSecret() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("milvus", "CLUSTER"));
 
-        var conn = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO conn = service.connection("mwi_1", null);
 
         assertThat(conn.getEndpoints()).extracting(MiddlewareConnectionDTO.Line::value)
                 .contains("mw-milvus-abcdefgh-milvus.demo.svc.cluster.local:19530",
@@ -945,7 +949,7 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"objectStorageBucket\":\"b\",\"authEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var conn = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO conn = service.connection("mwi_1", null);
 
         assertThat(conn.getCredentials()).extracting(MiddlewareConnectionDTO.Line::value)
                 .anyMatch(v -> v.contains("mw-milvus-abcdefgh-milvus-auth"))
@@ -1074,7 +1078,7 @@ class MiddlewareServiceTest {
         when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
         when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
                 new ComponentFlagDTO(true, null, List.of(), "SeaweedFS 部分就绪")));
-        var sc = new StorageClassProvisionerDTO();
+        StorageClassProvisionerDTO sc = new StorageClassProvisionerDTO();
         sc.setName("nfs");
         sc.setIsDefault(true);
         sc.setWarning("NFS CSI 部分就绪");
@@ -1082,7 +1086,7 @@ class MiddlewareServiceTest {
         when(storageClasses.provisioners("c1")).thenReturn(List.of(sc));
         when(imageRegistry.platformGate("c1")).thenReturn(
                 new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
-        var options = service.formOptions("c1", null);
+        MiddlewareFormOptionsDTO options = service.formOptions("c1", null);
         assertThat(options.isObjectStorageAvailable()).isTrue();
         assertThat(options.getObjectStorageIssue()).isNull();
         assertThat(options.getObjectStorageWarning()).isEqualTo("SeaweedFS 部分就绪");
@@ -1098,8 +1102,8 @@ class MiddlewareServiceTest {
     void everyMetricTemplateFormatsWithThreeArguments() {
         // MetricsService.businessMetric 只传 cluster/namespace/pod 三个参数；
         // 模板里出现第 4 个 %s 会让 String.format 抛异常，整块业务指标 + 资源图一起 500。
-        for (var item : catalog.items()) {
-            for (var def : item.metrics()) {
+        for (MiddlewareCatalog.Item item : catalog.items()) {
+            for (MiddlewareCatalog.MetricDef def : item.metrics()) {
                 assertThatCode(() -> String.format(def.query(), "c1", "demo", "pod-.*"))
                         .as(item.code() + "." + def.key())
                         .doesNotThrowAnyException();
@@ -1200,7 +1204,7 @@ class MiddlewareServiceTest {
     @Test
     void createRejectsCustomStorageWithoutCredentials() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
-        var r = milvusRequest("CUSTOM");
+        MiddlewareCreateRequest r = milvusRequest("CUSTOM");
         r.setObjectStorageSecretKey("");
 
         assertThatThrownBy(() -> service.create(r, "admin", "t1"))
@@ -1227,7 +1231,7 @@ class MiddlewareServiceTest {
         when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.delete(anyString(), any())).thenReturn(true);
 
-        var req = new MiddlewareDeleteRequest();
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
         req.setInstanceId("mwi_1");
         req.setKeepPvc(false);
         service.delete(req, "admin", "t1");
@@ -1246,7 +1250,7 @@ class MiddlewareServiceTest {
         when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(referenceGuard.appNames(any())).thenReturn(Map.of("app1", "商城"));
 
-        var req = new MiddlewareDeleteRequest();
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
         req.setInstanceId("mwi_1");
         assertThatThrownBy(() -> service.delete(req, "admin", "t1"))
                 .hasMessageContaining("商城").hasMessageContaining("依赖");
@@ -1264,7 +1268,7 @@ class MiddlewareServiceTest {
         when(referenceGuard.appNames(any())).thenReturn(Map.of());
         when(client.delete(anyString(), any())).thenReturn(true);
 
-        var req = new MiddlewareDeleteRequest();
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
         req.setInstanceId("mwi_1");
         service.delete(req, "admin", "t1");
 
@@ -1324,7 +1328,7 @@ class MiddlewareServiceTest {
         when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
         when(client.delete(anyString(), any())).thenReturn(true);
 
-        var req = new MiddlewareDeleteRequest();
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
         req.setInstanceId("mwi_1");
         req.setKeepPvc(true);
         service.delete(req, "admin", "t1");
@@ -1336,7 +1340,7 @@ class MiddlewareServiceTest {
     void createRejectsEtcdReplicasOutOfRangeBeforeCreatingBucket() {
         // 校验要在建桶之前：否则越界值会先建出一个空桶、再被 k8s-server 拒
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
-        var r = milvusRequest("PLATFORM");
+        MiddlewareCreateRequest r = milvusRequest("PLATFORM");
         r.setEtcdReplicas(4);
 
         assertThatThrownBy(() -> service.create(r, "admin", "t1"))
@@ -1375,7 +1379,7 @@ class MiddlewareServiceTest {
                 + "\"objectStorageBucket\":\"t-1234abcd-milvus-mw-milvus-abc12345\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var conn = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO conn = service.connection("mwi_1", null);
 
         assertThat(conn.getCredentials()).extracting(MiddlewareConnectionDTO.Line::value)
                 .anyMatch(v -> v.contains("t-1234abcd-milvus-mw-milvus-abc12345"));
@@ -1388,7 +1392,7 @@ class MiddlewareServiceTest {
                 + "\"objectStorageEndpoint\":\"s3.example.com:9000\",\"objectStorageBucket\":\"my-bucket\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var conn = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO conn = service.connection("mwi_1", null);
 
         assertThat(conn.getCredentials()).extracting(MiddlewareConnectionDTO.Line::value)
                 .anyMatch(v -> v.contains("s3.example.com:9000") && v.contains("my-bucket"));
@@ -1402,17 +1406,17 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"kibana\":true,\"tls\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setKibana(false);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("elasticsearch"), dto.capture());
         // 三态必须原样透传：false 是「确保不存在」，不能被折成 null（那样就成了不处理）
         assertThat(dto.getValue().getKibana()).isFalse();
 
-        var saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        ArgumentCaptor<PlatformMiddlewareInstance> saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
         verify(instances).updateById(saved.capture());
         assertThat(saved.getValue().getSpecJson()).contains("\"kibana\":false");
     }
@@ -1423,12 +1427,12 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"kibana\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new MiddlewareScaleRequest();
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setCpuRequest("1");
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        ArgumentCaptor<MiddlewareScaleRequestDTO> dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
         verify(client).scale(ArgumentMatchers.eq("elasticsearch"), dto.capture());
         assertThat(dto.getValue().getKibana()).isNull();
         verify(instances, never()).updateById(any());   // 没动 Kibana 就不回写台账
@@ -1440,7 +1444,7 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"kibana\":false}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints()).extracting(MiddlewareConnectionDTO.Line::label)
                 .containsExactly("HTTPS 接口");
@@ -1453,7 +1457,7 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"mode\":\"CLUSTER\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var c = service.connection("mwi_1", null);
+        MiddlewareConnectionDTO c = service.connection("mwi_1", null);
 
         assertThat(c.getEndpoints()).extracting(MiddlewareConnectionDTO.Line::label)
                 .containsExactly("HTTPS 接口", "Kibana");
@@ -1467,7 +1471,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance redis = instance("redis", "STANDALONE");
         redis.setVersion("");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(redis));
-        var live = new MiddlewareStatusResultDTO();
+        MiddlewareStatusResultDTO live = new MiddlewareStatusResultDTO();
         live.setName(redis.getName());
         live.setStatus("READY");
         live.setVersion("7.2.5");
@@ -1483,7 +1487,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance es = instance("elasticsearch", "CLUSTER");
         es.setVersion("9.5.0");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(es));
-        var live = new MiddlewareStatusResultDTO();
+        MiddlewareStatusResultDTO live = new MiddlewareStatusResultDTO();
         live.setName(es.getName());
         live.setStatus("READY");
         live.setVersion("9.5.1");
@@ -1499,7 +1503,7 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance mysql = instance("mysql", "SINGLE");
         mysql.setVersion("8.0.36");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(mysql));
-        var live = new MiddlewareStatusResultDTO();
+        MiddlewareStatusResultDTO live = new MiddlewareStatusResultDTO();
         live.setName(mysql.getName());
         live.setStatus("CREATING");
         when(client.status(ArgumentMatchers.eq("mysql"), any())).thenReturn(List.of(live));

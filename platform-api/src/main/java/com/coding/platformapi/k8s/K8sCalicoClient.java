@@ -317,7 +317,7 @@ public class K8sCalicoClient {
     }
 
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
-        var params = queryOf(clusterId);
+        Map<String, String> params = queryOf(clusterId);
         params.put("resourceVersion", resourceVersion);
         gateway.exchange(HttpMethod.DELETE, type.path(name), params, null, gateway.responseType(Void.class));
     }
