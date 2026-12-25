@@ -3,9 +3,11 @@ package com.coding.gateway.security;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.retry.Retry;
 import java.time.Duration;
+import lombok.extern.slf4j.Slf4j;
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.gateway.route.PlatformRouteProperties;
@@ -18,7 +20,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 @MapperScan({"com.coding.data.mapper.auth", "com.coding.data.mapper.system"})
 public class PermissionTableConfig {
 
@@ -26,7 +28,7 @@ public class PermissionTableConfig {
     @Bean(destroyMethod = "dispose")
     Disposable permissionRuleSubscription(ReactiveRedisConnectionFactory factory, PermissionRegistryReloader loader) {
         var redis = new ReactiveStringRedisTemplate(factory);
-        return reactor.core.publisher.Flux.defer(() -> redis.listenToChannel(PermissionRegistry.RELOAD_CHANNEL))
+        return Flux.defer(() -> redis.listenToChannel(PermissionRegistry.RELOAD_CHANNEL))
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(2)).maxBackoff(Duration.ofMinutes(1))
                         .doBeforeRetry(signal -> log.error("权限规则订阅失败，保留定时刷新并重试", signal.failure())))
                 .repeatWhen(done -> done.delayElements(Duration.ofSeconds(2)))

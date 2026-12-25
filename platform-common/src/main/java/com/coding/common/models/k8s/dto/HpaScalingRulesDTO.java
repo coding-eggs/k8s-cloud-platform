@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import java.util.List;
 import lombok.Data;
 
 /**
@@ -15,6 +16,6 @@ public class HpaScalingRulesDTO {
     private String selectPolicy;
 
     /** 速率策略列表 */
-    private java.util.List<HpaScalingPolicyDTO> policies;
+    private List<HpaScalingPolicyDTO> policies;
 
 }

@@ -6,6 +6,7 @@ import java.util.Map;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
+import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.models.auth.*;
@@ -285,7 +286,7 @@ class NamespaceApprovalFlowTest {
         expand.setAllocationId("existing");
         expand.setPurpose("扩容");
         expand.setQuotaItems(List.of(new NamespaceRequest.QuotaItem("pods",BigDecimal.TEN,BigDecimal.valueOf(20),null)));
-        var quota = new com.coding.common.models.k8s.dto.ResourceQuotaDTO();
+        var quota = new ResourceQuotaDTO();
         quota.setPods(10);
         when(namespaces.quotaGet("c","demo")).thenReturn(quota);
         tx.executeWithoutResult(status -> service.submit(expand));

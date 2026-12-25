@@ -9,6 +9,8 @@ import com.coding.k8score.operations.NamespacedOperations;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.util.function.Function;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 import io.fabric8.kubernetes.api.model.ListOptions;
@@ -26,7 +28,7 @@ import java.util.List;
  * 一旦支持 list-all，就变成"读全集群每个命名空间的 Secret"，含 kube-system 里 SA token 那类。那不是能力补齐，
  * 是敏感面扩张，须单独评估后再放开（届时同时要配 {@code platform:secret:list-all} 权限行的显式角色绑定）。
  */
-@lombok.AllArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
 
     public final static String apiVersion = "v1";

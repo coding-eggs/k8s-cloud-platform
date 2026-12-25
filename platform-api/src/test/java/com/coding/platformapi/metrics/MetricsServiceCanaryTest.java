@@ -8,6 +8,7 @@ import com.coding.platformapi.metrics.model.PromResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,7 +50,7 @@ class MetricsServiceCanaryTest {
     }
 
     private void answer(String sqlPart, List<PromResult<DestinationWorkloadLabels>> rows) {
-        when(client.query(org.mockito.ArgumentMatchers.contains(sqlPart), isNull(), eq(DestinationWorkloadLabels.class)))
+        when(client.query(ArgumentMatchers.contains(sqlPart), isNull(), eq(DestinationWorkloadLabels.class)))
                 .thenReturn(rows);
     }
 

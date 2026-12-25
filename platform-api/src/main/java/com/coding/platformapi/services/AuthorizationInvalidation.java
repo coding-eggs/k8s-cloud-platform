@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +24,7 @@ public class AuthorizationInvalidation {
 
     /** 账号变更同时清除平台视图和调用方列出的租户视图缓存。 */
     void account(String username, List<String> tenants) {
-        var keys = new java.util.ArrayList<String>();
+        var keys = new ArrayList<String>();
         keys.add(CachedPermissionClosureResolver.key(username, null));
         tenants.forEach(id -> keys.add(CachedPermissionClosureResolver.key(username, id)));
         schedule(keys);
@@ -37,7 +38,7 @@ public class AuthorizationInvalidation {
     }
 
     void tenant(String id) {
-        var keys = new java.util.ArrayList<>(keysOf(targets.members(id)));
+        var keys = new ArrayList<>(keysOf(targets.members(id)));
         keys.add(CachedPermissionClosureResolver.tenantKey(id));
         schedule(keys);
     }

@@ -1,6 +1,7 @@
 package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppEventsRequestDTO;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder;
@@ -35,7 +36,7 @@ class AppEventsServiceTest {
         var normal = new EventBuilder(event).withType("Normal").withLastTimestamp("2026-11-17T10:00:00Z").build();
         api.get(core+"events",new EventListBuilder().withItems(normal,old,event).build());
         var req = new AppEventsRequestDTO();
-        req.setContext(new com.coding.common.models.app.AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
+        req.setContext(new AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
         req.setClusterId("c"); req.setNamespace("ns"); req.setAppId("a"); req.setLimit(1); req.setWarningsOnly(true);
         assertThat(new AppEventsService(factory).events(req)).singleElement().satisfies(e -> {
             assertThat(e.getStage()).isEqualTo("CREATE");

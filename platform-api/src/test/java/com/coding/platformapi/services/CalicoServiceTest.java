@@ -10,6 +10,7 @@ import com.coding.platformapi.k8s.K8sCalicoClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.json.JsonMapper;
@@ -170,7 +171,7 @@ class CalicoServiceTest {
         when(k8s.ipamSummary(anyString(), anyString())).thenReturn(summary(3));
         assertThat(svc.ipamSummary("c1", "p").getAllocated()).isEqualTo(3L);
         assertThat(svc.ipamSummary("c1", "p").getAllocated()).isEqualTo(3L);
-        verify(k8s, org.mockito.Mockito.times(1)).ipamSummary(anyString(), anyString());
+        verify(k8s, Mockito.times(1)).ipamSummary(anyString(), anyString());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.coding.k8sserver.kube;
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -156,7 +157,7 @@ class ManifestApplierTest {
                 metadata: {name: x, namespace: ns}
                 """).get(0);
         // fabric8 的原文（2026-11-06 真集群实测）
-        RuntimeException raw = new io.fabric8.kubernetes.client.KubernetesClientException(
+        RuntimeException raw = new KubernetesClientException(
                 "Could not find a registered handler for item: [GenericKubernetesResource(apiVersion=example.com/v1, ...)].");
 
         assertThat(ManifestApplier.message(raw, obj))

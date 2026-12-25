@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.platformapi.credential.CredentialSecret;
@@ -148,11 +149,11 @@ class RegistryPullSecretServiceTest {
         when(credentials.selectById("harbor")).thenReturn(credential("harbor", "harbor.example.com"));
         resolveReturns("harbor", "robot", "s1");
         when(credentials.listEnabledRegistryByTenant("t1")).thenReturn(List.of());
-        com.coding.data.models.auth.PlatformTenantNamespace a =
-                new com.coding.data.models.auth.PlatformTenantNamespace();
+        PlatformTenantNamespace a =
+                new PlatformTenantNamespace();
         a.setNamespace("ns-a");
-        com.coding.data.models.auth.PlatformTenantNamespace b =
-                new com.coding.data.models.auth.PlatformTenantNamespace();
+        PlatformTenantNamespace b =
+                new PlatformTenantNamespace();
         b.setNamespace("ns-b");
         when(allocations.listByTenantAndCluster("t1", "c1")).thenReturn(List.of(a, b));
 

@@ -10,7 +10,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,7 +45,7 @@ class NotificationChannelServiceTest {
         r.setTenantId(null);
         r.setEnabled(true);
         r.setIsDefault(false);
-        r.setConfig(new java.util.LinkedHashMap<>(java.util.Map.of(
+        r.setConfig(new LinkedHashMap<>(Map.of(
                 "host", "smtp.example.com", "port", "465", "from", "a@example.com",
                 "username", "a@example.com", "password", "secret")));
         return r;

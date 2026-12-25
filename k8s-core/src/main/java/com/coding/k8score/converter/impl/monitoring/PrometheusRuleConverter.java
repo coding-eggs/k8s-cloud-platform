@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * PrometheusRuleDTO ⇄ GenericKubernetesResource（monitoring.coreos.com/v1 CRD）。
@@ -251,7 +252,7 @@ public class PrometheusRuleConverter {
 
     /** 把线上的一串 Map 按某个键索引起来（键为空则跳过该元素）。 */
     private static Map<String, Map<String, Object>> indexByName(
-            List<Map<String, Object>> items, java.util.function.Function<Map<String, Object>, String> keyFn) {
+            List<Map<String, Object>> items, Function<Map<String, Object>, String> keyFn) {
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
         for (Map<String, Object> m : items) {
             String k = keyFn.apply(m);

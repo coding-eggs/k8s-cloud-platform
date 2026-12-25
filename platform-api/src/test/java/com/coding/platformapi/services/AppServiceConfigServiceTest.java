@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
@@ -12,10 +13,18 @@ import com.coding.data.models.system.PlatformAppDependency;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.platformapi.app.AppCanary;
+import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.models.AppServiceRequest;
+import com.coding.platformapi.models.AppSettingsRequest;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.springframework.dao.DuplicateKeyException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -45,7 +54,7 @@ class AppServiceConfigServiceTest {
     private AppServiceConfigService service;
     private AppFeatureGate gate;
     private PlatformApplication app;
-    private com.coding.platformapi.registry.HarborInstallLocator harbor;
+    private HarborInstallLocator harbor;
     private IngressPortService ports;
     private IngressListenerSync listeners;
     private NodePortAllocator nodePorts;
@@ -61,7 +70,7 @@ class AppServiceConfigServiceTest {
         deps = mock(PlatformAppDependencyMapper.class);
         releases = mock(PlatformAppReleaseMapper.class);
         executions = mock(PlatformAppExecutionMapper.class);
-        harbor = mock(com.coding.platformapi.registry.HarborInstallLocator.class);
+        harbor = mock(HarborInstallLocator.class);
         gate = mock(AppFeatureGate.class);
         ports = mock(IngressPortService.class);
         listeners = mock(IngressListenerSync.class);
@@ -114,14 +123,14 @@ class AppServiceConfigServiceTest {
 
     @Test
     void editingReplicasPreservesCopySlotsWithoutAllocatingAnEntryPort() {
-        var source = com.coding.platformapi.app.AppSnapshot.parseMap("""
+        var source = AppSnapshot.parseMap("""
                 {"imageRepo":"harbor.local/web","imageTag":"v1","port":80,"expose":"nodeport","nodePort":30001,
                  "imagePullSecrets":["platform-registry-pull"],"volumes":[
                    {"name":"cfg","type":"configMap","configMap":{"name":"source-config"}},
                    {"name":"data","type":"persistentVolumeClaim","persistentVolumeClaim":{"claimName":"source-data"}}]}
                 """);
         var preparer = new AppCopyBindings(null, null, null, null, null, null);
-        var copied = preparer.prepare(new com.coding.platformapi.app.AppSnapshot(Map.of("api", source), List.of()));
+        var copied = preparer.prepare(new AppSnapshot(Map.of("api", source), List.of()));
         var draft = copied.services().get("api");
         when(bindings.pendingEntry(eq("app1"), eq("api"), any())).thenReturn(true);
         when(services.selectByKey("app1", "api")).thenReturn(row("api", draft, 3));
@@ -227,7 +236,7 @@ class AppServiceConfigServiceTest {
         Map<String, Object> d = web("1.0");
         d.put("expose", "nodeport");
         when(nodePorts.assign(any(), eq("api"), any())).thenAnswer(inv -> {
-            Map<String, Object> out = new java.util.LinkedHashMap<>(inv.getArgument(2));
+            Map<String, Object> out = new LinkedHashMap<>(inv.getArgument(2));
             out.put("nodePort", 31555);
             return out;
         });
@@ -272,7 +281,7 @@ class AppServiceConfigServiceTest {
             d.put("env", List.of(Map.of("name", kv[0], "kind", "LITERAL", "value", kv[1])));
             service.create(req("api" + (i++), d), "t1");
         }
-        verify(services, org.mockito.Mockito.times(4)).insert(any());
+        verify(services, Mockito.times(4)).insert(any());
     }
 
     @Test
@@ -347,11 +356,11 @@ class AppServiceConfigServiceTest {
 
         ArgumentCaptor<Map<String, Object>> before = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<Map<String, Object>> after = ArgumentCaptor.forClass(Map.class);
-        verify(gate).assertCanEnable(org.mockito.ArgumentMatchers.eq("c1"), before.capture(), after.capture());
+        verify(gate).assertCanEnable(ArgumentMatchers.eq("c1"), before.capture(), after.capture());
         assertThat(before.getValue()).containsEntry("imageTag", "1").doesNotContainKey("autoscalingEnabled");
         assertThat(after.getValue()).containsEntry("autoscalingEnabled", true);
         // waypoint 没变：不查（被删的 waypoint 不该挡住只改镜像的保存）
-        verify(gate, org.mockito.Mockito.never()).assertWaypoint(any(), any(), any(), org.mockito.ArgumentMatchers.<String>any());
+        verify(gate, Mockito.never()).assertWaypoint(any(), any(), any(), ArgumentMatchers.<String>any());
     }
 
     @Test
@@ -366,7 +375,7 @@ class AppServiceConfigServiceTest {
         r.setVersion(3);
         service.update(r, "t1");
         ArgumentCaptor<Map<String, Object>> after = ArgumentCaptor.forClass(Map.class);
-        verify(gate).assertCanEnable(org.mockito.ArgumentMatchers.eq("c1"), any(), after.capture());
+        verify(gate).assertCanEnable(ArgumentMatchers.eq("c1"), any(), after.capture());
         // 应用开着追踪 + 本服务选了语言 = 本服务开始被追踪，门禁看到的是合并后的生效配置
         assertThat((Map<String, Object>) after.getValue().get("otel"))
                 .containsEntry("tracing", true).containsEntry("sampling", 20);
@@ -377,7 +386,7 @@ class AppServiceConfigServiceTest {
         app.setSettingsVersion(4);
         app.setSettingsJson("{\"tracing\":true}");
         when(apps.updateSettings(any(), any(), any(), any())).thenReturn(1);
-        com.coding.platformapi.models.AppSettingsRequest r = new com.coding.platformapi.models.AppSettingsRequest();
+        AppSettingsRequest r = new AppSettingsRequest();
         r.setAppId("app1");
         r.setVersion(3);
         r.setSettings(Map.of("mesh", Map.of("mode", "l4")));
@@ -385,12 +394,12 @@ class AppServiceConfigServiceTest {
         r.setVersion(4);
         var view = service.updateSettings(r, "t1");
         assertThat(view.version()).isEqualTo(5);
-        verify(gate).assertSettings(org.mockito.ArgumentMatchers.eq(app),
-                org.mockito.ArgumentMatchers.eq(Map.of("tracing", true)),
-                org.mockito.ArgumentMatchers.eq(Map.of("mesh", Map.of("mode", "l4"))));
-        verify(apps).updateSettings(org.mockito.ArgumentMatchers.eq("app1"),
-                org.mockito.ArgumentMatchers.eq("{\"mesh\":{\"mode\":\"l4\"}}"),
-                org.mockito.ArgumentMatchers.eq(4), any());
+        verify(gate).assertSettings(ArgumentMatchers.eq(app),
+                ArgumentMatchers.eq(Map.of("tracing", true)),
+                ArgumentMatchers.eq(Map.of("mesh", Map.of("mode", "l4"))));
+        verify(apps).updateSettings(ArgumentMatchers.eq("app1"),
+                ArgumentMatchers.eq("{\"mesh\":{\"mode\":\"l4\"}}"),
+                ArgumentMatchers.eq(4), any());
     }
 
     @Test
@@ -398,31 +407,31 @@ class AppServiceConfigServiceTest {
         app.setSettingsVersion(1);
         app.setSettingsJson("{\"tracing\":true}");
         when(apps.updateSettings(any(), any(), any(), any())).thenReturn(1);
-        com.coding.platformapi.models.AppSettingsRequest r = new com.coding.platformapi.models.AppSettingsRequest();
+        AppSettingsRequest r = new AppSettingsRequest();
         r.setAppId("app1");
         r.setVersion(1);
         r.setSettings(Map.of("tracing", false, "mesh", Map.of()));
         service.updateSettings(r, "t1");
-        verify(apps).updateSettings(org.mockito.ArgumentMatchers.eq("app1"), org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.eq(1), any());
+        verify(apps).updateSettings(ArgumentMatchers.eq("app1"), ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq(1), any());
     }
 
     @Test
     void gateRejectionStopsTheSave() {
         when(services.selectByKey("app1", "api")).thenReturn(row("api", web("1"), 3));
-        org.mockito.Mockito.doThrow(new com.coding.common.exception.CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.OPERATION_NOT_SUPPORTED, "无法开启自动扩缩容"))
+        Mockito.doThrow(new CloudPlatformException(
+                EnumResponseType.OPERATION_NOT_SUPPORTED, "无法开启自动扩缩容"))
                 .when(gate).assertCanEnable(any(), any(), any());
         AppServiceRequest r = req("api", web("2"));
         r.setVersion(3);
         assertThatThrownBy(() -> service.update(r, "t1")).hasMessageContaining("自动扩缩容");
-        verify(services, org.mockito.Mockito.never()).updateWithVersion(any());
+        verify(services, Mockito.never()).updateWithVersion(any());
     }
 
     @Test
     void createCallsGateWithNullBefore() {
         service.create(req("web", web("1")), "t1");
-        verify(gate).assertCanEnable(org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.isNull(), any());
+        verify(gate).assertCanEnable(ArgumentMatchers.eq("c1"), ArgumentMatchers.isNull(), any());
     }
 
     @Test
@@ -511,9 +520,9 @@ class AppServiceConfigServiceTest {
     }
 
     private Map<String, Object> savedDesired() {
-        org.mockito.ArgumentCaptor<PlatformAppService> cap = org.mockito.ArgumentCaptor.forClass(PlatformAppService.class);
+        ArgumentCaptor<PlatformAppService> cap = ArgumentCaptor.forClass(PlatformAppService.class);
         verify(services).insert(cap.capture());
-        return JSON.readValue(cap.getValue().getDesiredJson(), new tools.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        return JSON.readValue(cap.getValue().getDesiredJson(), new TypeReference<Map<String, Object>>() { });
     }
 
     @Test
@@ -546,7 +555,7 @@ class AppServiceConfigServiceTest {
     private Map<String, Object> updatedDesired() {
         ArgumentCaptor<PlatformAppService> cap = ArgumentCaptor.forClass(PlatformAppService.class);
         verify(services).updateWithVersion(cap.capture());
-        return JSON.readValue(cap.getValue().getDesiredJson(), new tools.jackson.core.type.TypeReference<Map<String, Object>>() { });
+        return JSON.readValue(cap.getValue().getDesiredJson(), new TypeReference<Map<String, Object>>() { });
     }
 
     @Test
@@ -640,8 +649,8 @@ class AppServiceConfigServiceTest {
         when(services.selectByKey("app1", "api")).thenReturn(row("api", before, 3));
         when(services.updateWithVersion(any())).thenReturn(1);
         app.setLiveReleaseNo(1);
-        com.coding.data.models.system.PlatformAppRelease live = new com.coding.data.models.system.PlatformAppRelease();
-        live.setSnapshotJson(new com.coding.platformapi.app.AppSnapshot(Map.of("api", before), List.of()).toJson());
+        PlatformAppRelease live = new PlatformAppRelease();
+        live.setSnapshotJson(new AppSnapshot(Map.of("api", before), List.of()).toJson());
         when(releases.selectByNo("app1", 1)).thenReturn(live);
         AppServiceRequest r = req("api", web("1"));
         r.setVersion(3);
@@ -659,7 +668,7 @@ class AppServiceConfigServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", before, 3)));
         AppServiceRequest r = req("api", null);
         r.setVersion(3);
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             inv.<Runnable>getArgument(3).run();
             return null;
         }).when(listeners).syncReleasing(any(), any(), any(), any());
@@ -708,7 +717,7 @@ class AppServiceConfigServiceTest {
         // 两个请求同时建同名服务：输家的 lock 拿到的是赢家的端口（created=false），不能把它放掉
         when(ports.currentPool("c1")).thenReturn(POOL);
         when(ports.lock(any(), any(), any(), any(), any(), any())).thenReturn(false);
-        when(services.insert(any())).thenThrow(new org.springframework.dao.DuplicateKeyException("uk"));
+        when(services.insert(any())).thenThrow(new DuplicateKeyException("uk"));
         Map<String, Object> d = web("1");
         d.put("expose", "gateway-http");
 
@@ -721,8 +730,8 @@ class AppServiceConfigServiceTest {
         app.setLiveReleaseNo(2);
         Map<String, Object> stable = web("1");
         stable.put("expose", "gateway-http");
-        Map<String, Object> inCanary = com.coding.platformapi.app.AppCanary.with(stable,
-                new com.coding.platformapi.app.AppCanary.Spec(web("2"), 1, 10, null));
+        Map<String, Object> inCanary = AppCanary.with(stable,
+                new AppCanary.Spec(web("2"), 1, 10, null));
         PlatformAppRelease live = new PlatformAppRelease();
         live.setSnapshotJson("{\"services\":{\"api\":" + JSON.writeValueAsString(inCanary)
                 + "},\"dependencies\":[]}");
@@ -747,15 +756,15 @@ class AppServiceConfigServiceTest {
     private void liveCanaryAt(int no) {
         Map<String, Object> stable = web("1");
         stable.put("expose", "gateway-http");
-        Map<String, Object> inCanary = com.coding.platformapi.app.AppCanary.with(stable,
-                new com.coding.platformapi.app.AppCanary.Spec(web("2"), 1, 10, null));
+        Map<String, Object> inCanary = AppCanary.with(stable,
+                new AppCanary.Spec(web("2"), 1, 10, null));
         PlatformAppRelease r = new PlatformAppRelease();
         r.setSnapshotJson("{\"services\":{\"api\":" + JSON.writeValueAsString(inCanary) + "},\"dependencies\":[]}");
         when(releases.selectByNo("app1", no)).thenReturn(r);
     }
 
-    private com.coding.platformapi.models.AppSettingsRequest settings(Map<String, Object> s) {
-        com.coding.platformapi.models.AppSettingsRequest r = new com.coding.platformapi.models.AppSettingsRequest();
+    private AppSettingsRequest settings(Map<String, Object> s) {
+        AppSettingsRequest r = new AppSettingsRequest();
         r.setAppId("app1");
         r.setVersion(1);
         r.setSettings(s);
@@ -798,7 +807,7 @@ class AppServiceConfigServiceTest {
         service.updateSettings(settings(Map.of("mesh", Map.of("mode", "l4"))), "t1");
         app.setSettingsJson(JSON.writeValueAsString(L7_WP));
         service.updateSettings(settings(Map.of("tracing", true, "mesh", Map.of("mode", "l7", "waypoint", "wp"))), "t1");
-        verify(apps, org.mockito.Mockito.times(2)).updateSettings(any(), any(), any(), any());
+        verify(apps, Mockito.times(2)).updateSettings(any(), any(), any(), any());
     }
 
     @Test

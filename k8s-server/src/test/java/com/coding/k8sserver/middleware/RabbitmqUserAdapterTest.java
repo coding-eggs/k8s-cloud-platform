@@ -1,5 +1,7 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,15 +50,15 @@ class RabbitmqUserAdapterTest {
 
     @Test
     void builtinUserCannotBeCreatedOrDropped() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> RabbitmqUserAdapter.requireNotBuiltin("user"))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("内置账号");
     }
 
     @Test
     void unknownRoleIsRejected() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> RabbitmqUserAdapter.userBody("pw-123456", "admin"))
                 .hasMessageContaining("不支持的角色");
     }

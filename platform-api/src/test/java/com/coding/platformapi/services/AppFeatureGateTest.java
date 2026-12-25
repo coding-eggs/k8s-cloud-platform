@@ -7,10 +7,12 @@ import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,7 +66,7 @@ class AppFeatureGateTest {
     @Test
     void newPersistenceIsRecheckedAtReleaseButOldClaimsMayBeKeptOrRemoved() {
         var after = d("persistenceEnabled", true, "storageClass", "custom");
-        org.mockito.Mockito.doThrow(new CloudPlatformException(500,"Longhorn 不可用"))
+        Mockito.doThrow(new CloudPlatformException(500,"Longhorn 不可用"))
                 .when(storage).requireAvailable("c1","custom","开启持久化");
         assertThatThrownBy(() -> gate.assertCanEnable("c1", d(), after)).hasMessageContaining("Longhorn");
         var live = snap(Map.of("web", d()));
@@ -151,7 +153,7 @@ class AppFeatureGateTest {
         Map<String, Object> java = d("otel", Map.of("language", "java", "logs", false));
         Map<String, Object> tracing = Map.of("tracing", true);
         AppFeatureGate.Report r = gate.release(app, snap(Map.of("a", java, "b", java, "c", d())),
-                new AppSnapshot(new java.util.TreeMap<>(Map.of("a", java, "b", java, "c", d())), List.of(),
+                new AppSnapshot(new TreeMap<>(Map.of("a", java, "b", java, "c", d())), List.of(),
                         new LinkedHashMap<>(tracing)),
                 List.of("@app"));
         // c 没选语言：不追踪，不需要组件；a、b 合并成一条

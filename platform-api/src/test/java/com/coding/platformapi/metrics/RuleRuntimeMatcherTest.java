@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +25,7 @@ class RuleRuntimeMatcherTest {
         dto.setCreationTime(createdAt);
         PrometheusRuleDTO.Group g = new PrometheusRuleDTO.Group();
         g.setName(group);
-        g.setRules(java.util.Arrays.stream(alertNames).map(n -> {
+        g.setRules(Arrays.stream(alertNames).map(n -> {
             PrometheusRuleDTO.Rule r = new PrometheusRuleDTO.Rule();
             r.setAlert(n);
             return r;

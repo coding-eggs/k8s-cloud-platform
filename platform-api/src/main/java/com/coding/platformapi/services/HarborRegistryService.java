@@ -11,6 +11,7 @@ import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.platformapi.credential.CredentialSecret;
+import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.RegistryProjectView;
 import com.coding.platformapi.registry.HarborAdminClient;
 import com.coding.platformapi.registry.HarborInstallLocator;
@@ -47,7 +48,7 @@ public class HarborRegistryService {
     private final PlatformRegistryProjectMapper projects;
     private final PlatformCredentialMapper credentials;
     private final CredentialService credentialService;
-    private final com.coding.platformapi.k8s.K8sComponentClient components;
+    private final K8sComponentClient components;
     private final K8sProvisioningService provisioning;
     /** 「Harbor 装在哪、地址是什么」的唯一真相源 */
     private final HarborInstallLocator harborInstalls;

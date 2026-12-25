@@ -289,7 +289,7 @@ public class AuthorizationServerConfig {
 
             String tenantId = extractTenantId(context);
             // 即使用户凭平台角色进入租户，租户令牌中的 platformRoles 也置为空列表。
-            tokenUserInfo.setPlatformRoles(tenantId == null ? extras.platformRoleCodes(platformUser.getId()) : java.util.List.of());
+            tokenUserInfo.setPlatformRoles(tenantId == null ? extras.platformRoleCodes(platformUser.getId()) : List.of());
             if (tenantId != null) {
                 UserTenantInfo userTenantInfo = extras.resolveTenant(username, tenantId);
                 if (userTenantInfo == null) {

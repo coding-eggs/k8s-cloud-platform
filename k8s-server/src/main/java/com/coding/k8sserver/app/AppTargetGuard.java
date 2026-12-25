@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppExecutionContext;
@@ -19,9 +20,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BinaryOperator;
 
 @Component
 @RequiredArgsConstructor
@@ -60,12 +63,12 @@ public class AppTargetGuard {
             throw deny("应用原命名空间分配已失效或变更");
         }
         // Namespace UID is a cluster-scoped read. Ordinary resource operations always use the tenant SA.
-        var ns = com.coding.common.audit.AuditTrail.verifying(() -> clients.getAdminClient(cluster).namespaces().withName(namespace).get());
+        var ns = AuditTrail.verifying(() -> clients.getAdminClient(cluster).namespaces().withName(namespace).get());
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
                 || !ctx.namespaceUid().equals(ns.getMetadata().getUid())) {
             throw deny("目标命名空间已删除或重建");
         }
-        com.coding.common.audit.AuditTrail.target(ctx.tenantId(), cluster, namespace);
+        AuditTrail.target(ctx.tenantId(), cluster, namespace);
         log.info("应用执行身份 app={} cluster={} namespace={} tenant={} identity=tenant-sa", appId, cluster, namespace, ctx.tenantId());
         return clients.getTenantClient(cluster, ctx.tenantId());
     }
@@ -94,7 +97,7 @@ public class AppTargetGuard {
 
     // 新版本先登记再下发，不能让尚无 UID 的记录遮住历史版本已确认的对象身份。
     private Map<ObjectKey, PlatformApplicationResource> ledger(AppExecutionContext ctx) {
-        var index = new java.util.HashMap<ObjectKey, PlatformApplicationResource>();
+        var index = new HashMap<ObjectKey, PlatformApplicationResource>();
         var order = Comparator.comparing((PlatformApplicationResource r) -> StringUtils.hasText(r.getObjectUid()))
                 .thenComparing(PlatformApplicationResource::getRevision);
         for (var row : resources.selectByApp(ctx.appId())) {
@@ -102,7 +105,7 @@ public class AppTargetGuard {
                 continue;
             }
             var key = new ObjectKey(row.getApiVersion(), row.getKind(), row.getName());
-            index.merge(key, row, java.util.function.BinaryOperator.maxBy(order));
+            index.merge(key, row, BinaryOperator.maxBy(order));
         }
         return index;
     }

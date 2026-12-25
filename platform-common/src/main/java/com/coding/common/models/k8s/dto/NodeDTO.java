@@ -6,6 +6,7 @@ import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 节点 DTO（集群级，无命名空间）。labels 继承自 {@link BaseResources}（供标签编辑整体回写）。
@@ -21,7 +22,7 @@ public class NodeDTO extends BaseResources {
     /** 仅在单节点详情中返回当前代次的设备切片。 */
     private DraView.Slices resourceSlices;
     /** Resource names alone allow cluster-wide verification of dedicated quota keys. */
-    private java.util.Set<String> extendedResourceKeys;
+    private Set<String> extendedResourceKeys;
     /** spec.unschedulable（cordon 状态） */
     private Boolean unschedulable;
     /** node-role.kubernetes.io/* 的 key 后缀（control-plane/worker/...） */

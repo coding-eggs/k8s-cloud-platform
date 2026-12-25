@@ -3,6 +3,14 @@ package com.coding.k8score.operations.pipelinerun;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
 import com.coding.k8score.pipeline.PipelineNodeRegistry;
+import com.coding.k8score.pipeline.PipelineRenderer;
+import com.coding.k8score.pipeline.nodes.AllNodes;
+import io.fabric8.knative.pkg.apis.Condition;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.tekton.v1.ChildStatusReference;
 import io.fabric8.tekton.v1.ParamValue;
 import io.fabric8.tekton.v1.TaskRunResult;
@@ -10,11 +18,19 @@ import io.fabric8.tekton.v1.StepState;
 import io.fabric8.tekton.v1.TaskRun;
 import io.fabric8.tekton.v1.TaskRunStatus;
 import io.fabric8.tekton.v1.PipelineRun;
+import io.fabric8.tekton.v1.PipelineWorkspaceDeclaration;
+import io.fabric8.tekton.v1.SkippedTask;
 import io.fabric8.tekton.v1.WorkspaceBinding;
 import com.coding.k8score.converter.impl.pipeline.PipelineRunConverter;
+import com.coding.k8score.pipeline.PipelineCanvasOperations;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -86,7 +102,7 @@ class PipelineRunOperationsTest {
         st.setContainer(container);
         tr.getStatus().setSteps(podName == null ? List.of() : List.of(st));
         if (condStatus != null) {
-            io.fabric8.knative.pkg.apis.Condition c = new io.fabric8.knative.pkg.apis.Condition();
+            Condition c = new Condition();
             c.setType("Succeeded");
             c.setStatus(condStatus);
             c.setReason(reason);
@@ -102,14 +118,14 @@ class PipelineRunOperationsTest {
         String body = "标题\n\n多行 '正文'\n$(echo test)";
         var result = new TaskRunResult();
         result.setName("git-commit");
-        result.setValue(new ParamValue(java.util.Base64.getEncoder().encodeToString(
-                (sha + "\n" + body + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        result.setValue(new ParamValue(Base64.getEncoder().encodeToString(
+                (sha + "\n" + body + "\n").getBytes(StandardCharsets.UTF_8))));
         var task = taskRun("git-pod", "step-clone", "True", "Succeeded");
         task.getStatus().setResults(List.of(result));
         var step = PipelineRunOperations.toStepRef("git", task);
         assertThat(step.gitCommit().sha()).isEqualTo(sha);
         assertThat(step.gitCommit().message()).isEqualTo(body);
-        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var json = JsonMapper.builder().build();
         String response = json.writeValueAsString(step);
         assertThat(response).doesNotContain("gitCommit", sha);
         assertThat(json.readValue(response, PipelineStepRefDTO.class).nodeName()).isEqualTo("git");
@@ -280,8 +296,8 @@ class PipelineRunOperationsTest {
         return ref;
     }
 
-    private static io.fabric8.tekton.v1.SkippedTask skippedTask(String name, String reason) {
-        io.fabric8.tekton.v1.SkippedTask sk = new io.fabric8.tekton.v1.SkippedTask();
+    private static SkippedTask skippedTask(String name, String reason) {
+        SkippedTask sk = new SkippedTask();
         sk.setName(name);
         sk.setReason(reason);
         return sk;
@@ -332,7 +348,7 @@ class PipelineRunOperationsTest {
         PipelineRun pr = opsForBuild().buildRun(runOf(canvas), PipelineRunOperations.CACHE_PVC);
 
         assertThat(pr.getSpec().getPipelineSpec().getWorkspaces())
-                .extracting(io.fabric8.tekton.v1.PipelineWorkspaceDeclaration::getName)
+                .extracting(PipelineWorkspaceDeclaration::getName)
                 .containsExactly("ws");
     }
 
@@ -347,10 +363,10 @@ class PipelineRunOperationsTest {
     // ---- 创建出来的 PipelineRun 的形状 ----
 
     private static PipelineRunOperations opsForBuild() {
-        PipelineNodeRegistry registry = com.coding.k8score.pipeline.nodes.AllNodes.registry();
+        PipelineNodeRegistry registry = AllNodes.registry();
         return new PipelineRunOperations(null, new PipelineRunConverter(),
-                new com.coding.k8score.pipeline.PipelineCanvasOperations(
-                        registry, new com.coding.k8score.pipeline.PipelineRenderer(registry)));
+                new PipelineCanvasOperations(
+                        registry, new PipelineRenderer(registry)));
     }
 
     private static PipelineRunDTO runOf(String canvasJson) {
@@ -408,22 +424,22 @@ class PipelineRunOperationsTest {
 
     @Test
     void onlyPvcsCarryingTheWorkspaceRoleAreOursToDelete() {
-        io.fabric8.kubernetes.api.model.PersistentVolumeClaim ours =
-                new io.fabric8.kubernetes.api.model.PersistentVolumeClaim();
-        ours.setMetadata(new io.fabric8.kubernetes.api.model.ObjectMeta());
+        PersistentVolumeClaim ours =
+                new PersistentVolumeClaim();
+        ours.setMetadata(new ObjectMeta());
         ours.getMetadata().setLabels(Map.of(PipelineRunOperations.WORKSPACE_ROLE_LABEL,
                 PipelineRunOperations.WORKSPACE_ROLE_VALUE));
         assertThat(PipelineRunOperations.isWorkspacePvc(ours)).isTrue();
 
-        io.fabric8.kubernetes.api.model.PersistentVolumeClaim foreign =
-                new io.fabric8.kubernetes.api.model.PersistentVolumeClaim();
-        foreign.setMetadata(new io.fabric8.kubernetes.api.model.ObjectMeta());
+        PersistentVolumeClaim foreign =
+                new PersistentVolumeClaim();
+        foreign.setMetadata(new ObjectMeta());
         foreign.getMetadata().setLabels(Map.of("app", "someone-else"));
         assertThat(PipelineRunOperations.isWorkspacePvc(foreign)).isFalse();
 
-        io.fabric8.kubernetes.api.model.PersistentVolumeClaim noLabels =
-                new io.fabric8.kubernetes.api.model.PersistentVolumeClaim();
-        noLabels.setMetadata(new io.fabric8.kubernetes.api.model.ObjectMeta());
+        PersistentVolumeClaim noLabels =
+                new PersistentVolumeClaim();
+        noLabels.setMetadata(new ObjectMeta());
         assertThat(PipelineRunOperations.isWorkspacePvc(noLabels)).isFalse();
         assertThat(PipelineRunOperations.isWorkspacePvc(null)).isFalse();
     }
@@ -439,7 +455,7 @@ class PipelineRunOperationsTest {
 
         // 首跑缺卷是正常的（本次要新建）；沿用且卷在：放行
         PipelineRunOperations.assertWorkspaceUsable(null, false, "ws-x");
-        var pvc = new io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder()
+        var pvc = new PersistentVolumeClaimBuilder()
                 .withNewMetadata().withName("ws-x").addToLabels("platform.pipeline/role", "workspace")
                 .endMetadata().build();
         PipelineRunOperations.assertWorkspaceUsable(pvc, true, "ws-x");
@@ -453,14 +469,14 @@ class PipelineRunOperationsTest {
         // ⭐ 凭据 Secret 里是可解的 git token / registry 认证。创建失败时它已经建好了，
         //    不回收就会每失败一次攒一份 —— spec §6.3 说「跑完没有任何留着的理由」，
         //    而这里连「跑」都没发生。
-        PipelineRunOperations ops = org.mockito.Mockito.spy(
+        PipelineRunOperations ops = Mockito.spy(
                 new PipelineRunOperations(null, new PipelineRunConverter(), null));
-        org.mockito.Mockito.doNothing().when(ops).deleteCredsSecret(
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        Mockito.doNothing().when(ops).deleteCredsSecret(
+                ArgumentMatchers.anyString(), ArgumentMatchers.anyString());
 
         ops.cleanupFailedCreate(runOf("{}"), false);
 
-        org.mockito.Mockito.verify(ops)
+        Mockito.verify(ops)
                 .deleteCredsSecret("ns1", "my-app-20261015-abcd");
     }
 
@@ -482,9 +498,9 @@ class PipelineRunOperationsTest {
     void theApiServersOwnWordsAreUsedWhenTheClusterRejectsTheCreate() {
         // 2026-10-15：以前这条失败会塌成 k8s-server 兜底的那句「服务端异常」，
         // 用户在页面上看不到任何线索（真环境撞到过）。现在把 K8s 的原话带出来
-        io.fabric8.kubernetes.client.KubernetesClientException e =
-                new io.fabric8.kubernetes.client.KubernetesClientException("boom", 403,
-                        new io.fabric8.kubernetes.api.model.StatusBuilder()
+        KubernetesClientException e =
+                new KubernetesClientException("boom", 403,
+                        new StatusBuilder()
                                 .withMessage("pipelineruns.tekton.dev \"x\" is forbidden: "
                                         + "User \"system:serviceaccount:demo:sa\" cannot create resource")
                                 .build());
@@ -497,7 +513,7 @@ class PipelineRunOperationsTest {
     @Test
     void aClientExceptionWithoutStatusFallsBackToItsOwnMessage() {
         assertThat(PipelineRunOperations.apiMessage(
-                new io.fabric8.kubernetes.client.KubernetesClientException("socket closed")))
+                new KubernetesClientException("socket closed")))
                 .isEqualTo("socket closed");
     }
 }

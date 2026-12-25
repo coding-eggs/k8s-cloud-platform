@@ -3,15 +3,24 @@ package com.coding.platformapi.services;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.notify.AlertNotifyContextService;
 import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.alert.AlertDeliveryMapper;
+import com.coding.data.mapper.alert.NotificationChannelMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
@@ -45,10 +54,10 @@ class AlertSelfTestTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         svc = new AlertService(mapper, allocs, mock(AuthContext.class),
-                new RuleSourceResolver(mock(com.coding.platformapi.k8s.K8sClient.class)),
-                mock(com.coding.data.mapper.alert.NotificationChannelMapper.class),
-                mock(com.coding.data.mapper.alert.AlertDeliveryMapper.class),
-                mock(com.coding.platformapi.notify.AlertNotifyContextService.class), builder, token, "http://127.0.0.1:8081/api");
+                new RuleSourceResolver(mock(K8sClient.class)),
+                mock(NotificationChannelMapper.class),
+                mock(AlertDeliveryMapper.class),
+                mock(AlertNotifyContextService.class), builder, token, "http://127.0.0.1:8081/api");
     }
 
     @Test
@@ -125,11 +134,11 @@ class AlertSelfTestTest {
                 .andExpect(jsonPath("$.alerts[0].status", is("resolved")))
                 .andExpect(jsonPath("$.alerts[1].status", is("firing")))
                 .andExpect(request -> {
-                    String body = ((java.io.ByteArrayOutputStream)
-                            ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBody())
-                            .toString(java.nio.charset.StandardCharsets.UTF_8);
-                    var m = java.util.regex.Pattern.compile("\"startsAt\":\"([^\"]+)\"").matcher(body);
-                    java.util.List<String> ts = new java.util.ArrayList<>();
+                    String body = ((ByteArrayOutputStream)
+                            ((MockClientHttpRequest) request).getBody())
+                            .toString(StandardCharsets.UTF_8);
+                    var m = Pattern.compile("\"startsAt\":\"([^\"]+)\"").matcher(body);
+                    List<String> ts = new ArrayList<>();
                     while (m.find()) {
                         ts.add(m.group(1));
                     }

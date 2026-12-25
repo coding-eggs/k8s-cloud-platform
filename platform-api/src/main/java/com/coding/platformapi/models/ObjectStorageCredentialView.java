@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import java.util.Date;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -15,5 +16,5 @@ public class ObjectStorageCredentialView {
     private String accessKey;
     private String status;
     private String createdBy;
-    private java.util.Date createdAt;
+    private Date createdAt;
 }

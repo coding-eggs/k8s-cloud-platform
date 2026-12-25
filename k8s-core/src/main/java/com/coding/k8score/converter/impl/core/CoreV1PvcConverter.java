@@ -7,10 +7,14 @@ import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaimCondition;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaimSpecBuilder;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.TypedObjectReference;
+import io.fabric8.kubernetes.api.model.TypedObjectReferenceBuilder;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 
 /**
  * PersistentVolumeClaim ⇄ PVC DTO（基础表单字段）。
@@ -21,14 +25,14 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
     @Override
     public PersistentVolumeClaim convert(PersistentVolumeClaimDTO in) {
         BigDecimal storageBytes = in.getStorage() != null ? in.getStorage() : new BigDecimal("1073741824"); // 缺省 1Gi
-        var specBuilder = new io.fabric8.kubernetes.api.model.PersistentVolumeClaimSpecBuilder()
+        var specBuilder = new PersistentVolumeClaimSpecBuilder()
                 .withStorageClassName(in.getStorageClassName())
                 .withAccessModes(in.getAccessModes())
                 .withNewResources()
                     .addToRequests("storage", QuantityUtil.fromBase(storageBytes))
                 .endResources();
         if (in.getDataSourceRef() != null) {
-            specBuilder.withDataSourceRef(new io.fabric8.kubernetes.api.model.TypedObjectReferenceBuilder()
+            specBuilder.withDataSourceRef(new TypedObjectReferenceBuilder()
                     .withApiGroup(in.getDataSourceRef().getApiGroup())
                     .withKind(in.getDataSourceRef().getKind())
                     .withName(in.getDataSourceRef().getName())
@@ -61,7 +65,7 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
             // ⚠️ 注解必须带出来：工作区回收器只认 PVC 上的 `platform.pipeline/retain-until`，
             //    不映射的话它拿到的永远是 null → 一块过期卷都删不掉（2026-10-20 复审发现）。
             if (pvc.getMetadata().getAnnotations() != null) {
-                dto.setAnnotations(new java.util.HashMap<>(pvc.getMetadata().getAnnotations()));
+                dto.setAnnotations(new HashMap<>(pvc.getMetadata().getAnnotations()));
             }
             if (pvc.getMetadata().getCreationTimestamp() != null) {
                 dto.setCreationTime(pvc.getMetadata().getCreationTimestamp());
@@ -77,7 +81,7 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
                     dto.setStorage(QuantityUtil.toBase(storage));
                 }
             }
-            io.fabric8.kubernetes.api.model.TypedObjectReference ref = pvc.getSpec().getDataSourceRef();
+            TypedObjectReference ref = pvc.getSpec().getDataSourceRef();
             if (ref != null) {
                 PersistentVolumeClaimDTO.DataSourceRef dsr = new PersistentVolumeClaimDTO.DataSourceRef();
                 dsr.setApiGroup(ref.getApiGroup());

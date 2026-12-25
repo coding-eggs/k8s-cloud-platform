@@ -11,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -73,7 +74,7 @@ public class HarborAdminClient {
         }
         try {
             putSchedule(url, auth, plan);
-        } catch (org.springframework.web.client.RestClientException e) {
+        } catch (RestClientException e) {
             // Harbor 2.15 的 PUT 先删除再创建。仅在确认计划已丢失时补写一次。
             if (gcSchedule(url, auth) != null) {
                 throw e;

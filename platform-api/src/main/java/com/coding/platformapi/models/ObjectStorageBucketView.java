@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import java.util.Date;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -16,7 +17,7 @@ public class ObjectStorageBucketView {
     private String displayName;
     private String status;
     private String createdBy;
-    private java.util.Date createdAt;
+    private Date createdAt;
     /** 当前有效凭据数 */
     private int credentialCount;
     /** 桶容量上限（字节）；null = 不限 */

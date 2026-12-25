@@ -1,6 +1,7 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
 
@@ -161,7 +162,7 @@ class KafkaMiddlewareAdapterTest {
     @SuppressWarnings("unchecked")
     void ensureMetricsAddsReporterIdempotently() {
         var live = byKind(adapter.buildCreate(req(3)), "Kafka");
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-kafka-abc12345");
 
         assertThat(adapter.ensureMetrics(live, KafkaMiddlewareAdapter.KAFKA, scaleReq)).isTrue();

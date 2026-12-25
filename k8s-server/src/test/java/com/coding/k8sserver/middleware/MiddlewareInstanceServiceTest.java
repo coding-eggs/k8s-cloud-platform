@@ -8,6 +8,7 @@ import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -81,14 +82,14 @@ class MiddlewareInstanceServiceTest {
     void workloadIsOwnedWhenHelmInstanceLabelMatches() {
         // chart 安装的中间件（Nacos）工作负载名不一定带实例名，但 Helm 会打 app.kubernetes.io/instance
         var meta = meta("nacos-server");
-        meta.setLabels(java.util.Map.of("app.kubernetes.io/instance", "mw-nacos-abc12345"));
+        meta.setLabels(Map.of("app.kubernetes.io/instance", "mw-nacos-abc12345"));
         assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-nacos-abc12345", "mwi_1")).isTrue();
     }
 
     @Test
     void workloadIsOwnedWhenPlatformLabelMatches() {
         var meta = meta("something-else");
-        meta.setLabels(java.util.Map.of("platform.coding/middleware-instance", "mwi_1"));
+        meta.setLabels(Map.of("platform.coding/middleware-instance", "mwi_1"));
         assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-redis-abc12345", "mwi_1")).isTrue();
     }
 
@@ -107,10 +108,10 @@ class MiddlewareInstanceServiceTest {
     @Test
     void conditionsAreParsedFromCrStatus() {
         var cr = new GenericKubernetesResource();
-        cr.setAdditionalProperties(java.util.Map.of("status", java.util.Map.of("conditions", List.of(
-                java.util.Map.of("type", "Ready", "status", "True", "reason", "Running",
+        cr.setAdditionalProperties(Map.of("status", Map.of("conditions", List.of(
+                Map.of("type", "Ready", "status", "True", "reason", "Running",
                         "message", "all good", "lastTransitionTime", "2026-10-23T10:00:00Z"),
-                java.util.Map.of("type", "Initializing", "status", "False")))));
+                Map.of("type", "Initializing", "status", "False")))));
 
         var out = MiddlewareInstanceService.conditionsOf(cr);
 

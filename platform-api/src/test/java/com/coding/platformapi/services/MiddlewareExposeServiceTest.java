@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
 import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
@@ -12,6 +13,7 @@ import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -53,7 +55,7 @@ class MiddlewareExposeServiceTest {
         client = mock(K8sMiddlewareClient.class);
         appClient = mock(K8sAppClient.class);
         guard = mock(ComponentFeatureGuard.class);
-        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient, guard, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
+        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient, guard, Mockito.mock(MiddlewareOwnership.class));
         mysql = new PlatformMiddlewareInstance();
         mysql.setId("mwi_1");
         mysql.setTenantId("t1");
@@ -107,7 +109,7 @@ class MiddlewareExposeServiceTest {
 
     @Test
     void gatewayRequiresTheRoutesFeatureAndAPool() {
-        doThrow(new CloudPlatformException(com.coding.common.exception.EnumResponseType.ERROR, "未装"))
+        doThrow(new CloudPlatformException(EnumResponseType.ERROR, "未装"))
                 .when(guard).require(eq("c1"), any(), any());
         assertThatThrownBy(() -> service.update("mwi_1", "rw", "GATEWAY", "t1")).isInstanceOf(CloudPlatformException.class);
         verify(ports, never()).lock(any(), any(), any(), any(), any(), any(), any());
@@ -141,7 +143,7 @@ class MiddlewareExposeServiceTest {
         // 再次保存 NodePort：沿用已分配的端口，不重新挑
         when(rows.selectByInstance("mwi_1")).thenReturn(List.of(row("rw", "NODEPORT", 31234)));
         service.update("mwi_1", "rw", "NODEPORT", "t1");
-        verify(nodePorts, org.mockito.Mockito.times(1)).allocate(any(), any(), any(), any(), any());
+        verify(nodePorts, Mockito.times(1)).allocate(any(), any(), any(), any(), any());
     }
 
     @Test

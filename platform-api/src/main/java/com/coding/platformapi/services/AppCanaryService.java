@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -201,7 +202,7 @@ public class AppCanaryService {
         String protocol = AppServiceDesired.serviceProtocol(liveService);
         String stableWl = AppObjectNames.objectName(app.getSlug(), serviceKey);
         String canaryWl = AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(serviceKey));
-        java.util.function.Function<String, AppCanaryMetricsView.Group> group = reporter -> {
+        Function<String, AppCanaryMetricsView.Group> group = reporter -> {
             Map<String, Map<String, Double>> m = metrics.canaryCompare(app.getClusterId(), app.getNamespace(),
                     stableWl, canaryWl, w, "TCP".equals(protocol), reporter);
             return new AppCanaryMetricsView.Group(m.getOrDefault("stable", Map.of()), m.getOrDefault("canary", Map.of()));

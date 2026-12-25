@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import java.util.*;
 
@@ -44,7 +45,7 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
                 continue;
             }
             for (var key : n.getGpu().getResources().keySet()) {
-                if (key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) {
+                if (key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
                     groups.computeIfAbsent(key,k -> new ArrayList<>()).add(n);
                 }
             }
@@ -79,7 +80,7 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
         });
         // 仅管理端目录保留历史对象，不将其加入可申请的规格或计入容量。
         new TreeMap<>(classes).forEach((id, summary) -> {
-            String key = com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX + id;
+            String key = GpuNamespaceQuota.RESOURCE_PREFIX + id;
             if (groups.containsKey(key) || !Set.of("NO_DEVICES", "SUPPLY_UNKNOWN", "CLASS_CONFLICT").contains(summary.state())) {
                 return;
             }

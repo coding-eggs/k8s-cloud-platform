@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -233,7 +234,7 @@ public class IngressPortService {
                 .filter(r -> PlatformIngressPort.RELEASED.equals(r.getStatus()))
                 .filter(r -> appId.equals(r.getAppId()) && serviceKey.equals(r.getServiceKey()))
                 .filter(r -> pool.contains(r.getPort()) && declared.contains(r.getPort()))
-                .max(java.util.Comparator.comparing(r -> r.getReleasedAt() == null ? new Date(0) : r.getReleasedAt()))
+                .max(Comparator.comparing(r -> r.getReleasedAt() == null ? new Date(0) : r.getReleasedAt()))
                 .orElse(null);
         if (last == null) {
             return null;

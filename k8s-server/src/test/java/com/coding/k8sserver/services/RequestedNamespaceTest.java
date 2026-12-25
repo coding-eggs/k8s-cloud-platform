@@ -3,7 +3,20 @@ package com.coding.k8sserver.services;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaimList;
+import io.fabric8.kubernetes.api.model.PodList;
+import io.fabric8.kubernetes.api.model.ServiceList;
+import io.fabric8.kubernetes.api.model.apps.DaemonSetList;
+import io.fabric8.kubernetes.api.model.apps.DeploymentListBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSetList;
+import io.fabric8.kubernetes.api.model.batch.v1.CronJobList;
+import io.fabric8.kubernetes.api.model.batch.v1.JobList;
+import io.fabric8.kubernetes.api.model.networking.v1.IngressList;
+import io.fabric8.kubernetes.api.model.rbac.RoleBindingList;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.*;
@@ -11,7 +24,7 @@ import static org.mockito.Mockito.*;
 
 class RequestedNamespaceTest {
     @SuppressWarnings("unchecked")
-    private final io.fabric8.kubernetes.client.dsl.Resource<Namespace> named = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+    private final Resource<Namespace> named = mock(Resource.class);
     private final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     private final KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
     private final K8sProvisioningService service = new K8sProvisioningService(factory, null, null, null, null);
@@ -53,17 +66,17 @@ class RequestedNamespaceTest {
         when(named.get()).thenReturn(owned("uid"));
         var apps = client.apps();
         var batch = client.batch().v1();
-        stubList(client.persistentVolumeClaims(), new io.fabric8.kubernetes.api.model.PersistentVolumeClaimList());
-        stubList(client.pods(), new io.fabric8.kubernetes.api.model.PodList());
-        stubList(apps.deployments(), new io.fabric8.kubernetes.api.model.apps.DeploymentListBuilder()
+        stubList(client.persistentVolumeClaims(), new PersistentVolumeClaimList());
+        stubList(client.pods(), new PodList());
+        stubList(apps.deployments(), new DeploymentListBuilder()
                 .addNewItem().withNewMetadata().withName("web").endMetadata().endItem().build());
-        stubList(apps.statefulSets(), new io.fabric8.kubernetes.api.model.apps.StatefulSetList());
-        stubList(apps.daemonSets(), new io.fabric8.kubernetes.api.model.apps.DaemonSetList());
-        stubList(batch.cronjobs(), new io.fabric8.kubernetes.api.model.batch.v1.CronJobList());
-        stubList(batch.jobs(), new io.fabric8.kubernetes.api.model.batch.v1.JobList());
-        stubList(client.services(), new io.fabric8.kubernetes.api.model.ServiceList());
-        stubList(client.rbac().roleBindings(), new io.fabric8.kubernetes.api.model.rbac.RoleBindingList());
-        stubList(client.network().v1().ingresses(), new io.fabric8.kubernetes.api.model.networking.v1.IngressList());
+        stubList(apps.statefulSets(), new StatefulSetList());
+        stubList(apps.daemonSets(), new DaemonSetList());
+        stubList(batch.cronjobs(), new CronJobList());
+        stubList(batch.jobs(), new JobList());
+        stubList(client.services(), new ServiceList());
+        stubList(client.rbac().roleBindings(), new RoleBindingList());
+        stubList(client.network().v1().ingresses(), new IngressList());
         var impact = service.recoveryPreview("c", "demo");
         assertThat(impact.pods()).isZero();
         assertThat(impact.workloads()).containsExactly("Deployment/web");
@@ -72,8 +85,8 @@ class RequestedNamespaceTest {
     }
 
     @SuppressWarnings({"rawtypes","unchecked"})
-    private void stubList(io.fabric8.kubernetes.client.dsl.MixedOperation op, Object list) {
-        var scoped = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+    private void stubList(MixedOperation op, Object list) {
+        var scoped = mock(NonNamespaceOperation.class);
         doReturn(scoped).when(op).inNamespace("demo");
         doReturn(list).when(scoped).list();
     }

@@ -5,6 +5,7 @@ import com.coding.platformapi.models.RegistryConnectionView;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,7 +23,7 @@ class RegistryControllerTest {
     @Test
     void noneOfTheEntriesIsAudited() {
         var methods = RegistryController.class.getDeclaredMethods();
-        assertThat(methods).extracting(java.lang.reflect.Method::getName)
+        assertThat(methods).extracting(Method::getName)
                 .contains("suggest", "browse", "connections");
         assertThat(methods).noneMatch(m -> m.isAnnotationPresent(Auditable.class));
     }

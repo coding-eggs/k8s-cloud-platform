@@ -5,7 +5,9 @@ import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.system.ResponseData;
+import com.coding.data.mapper.auth.NamespaceRequestMapper;
 import com.coding.data.models.auth.NamespaceRequest;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.services.NamespaceRequestService;
 import com.coding.platformapi.metrics.ExpansionUsageService;
 import com.coding.platformapi.services.NamespaceRequestService.Recovery;
@@ -60,13 +62,13 @@ public class NamespaceRequestController {
 
     @Operation(summary = "查询即将到期的命名空间")
     @PostMapping("/reminders")
-    public ResponseData<List<com.coding.data.models.auth.PlatformTenantNamespace>> reminders() {
+    public ResponseData<List<PlatformTenantNamespace>> reminders() {
         return new ResponseData<>(requests.reminders());
     }
 
     @Operation(summary = "列出可申请命名空间的集群")
     @PostMapping("/clusters")
-    public ResponseData<List<com.coding.data.mapper.auth.NamespaceRequestMapper.ClusterChoice>> clusters() {
+    public ResponseData<List<NamespaceRequestMapper.ClusterChoice>> clusters() {
         return new ResponseData<>(requests.clusterChoices());
     }
 
@@ -103,7 +105,7 @@ public class NamespaceRequestController {
 
     @Operation(summary = "查询命名空间回收队列")
     @PostMapping("/recovery-list")
-    public ResponseData<List<com.coding.data.mapper.auth.NamespaceRequestMapper.RecoveryRow>> recoveryList() {
+    public ResponseData<List<NamespaceRequestMapper.RecoveryRow>> recoveryList() {
         return new ResponseData<>(requests.recoveryQueue());
     }
 

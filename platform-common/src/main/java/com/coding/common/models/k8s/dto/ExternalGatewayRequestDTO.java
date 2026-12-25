@@ -4,6 +4,7 @@ import com.coding.common.models.app.AppGatewayHttps;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 对外入口 Gateway CR 的下发参数（platform-api → k8s-server）。
@@ -37,5 +38,5 @@ public class ExternalGatewayRequestDTO {
      * 主 Gateway 的 {@code spec.allowedListeners} 放行哪些命名空间（matchLabels）。
      * 空 = 不写 allowedListeners（不接受任何 ListenerSet）；应用端口池启用时由 platform-api 传入。
      */
-    private java.util.Map<String, String> allowedListenerLabels;
+    private Map<String, String> allowedListenerLabels;
 }

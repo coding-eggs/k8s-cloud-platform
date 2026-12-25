@@ -12,6 +12,7 @@ import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -25,6 +26,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 中间件 Operator 的安装与状态判定。
@@ -263,12 +265,12 @@ public class MiddlewareOperatorInstaller {
         if (helmChartLabel == null) {
             return null;
         }
-        var m = java.util.regex.Pattern.compile("(\\d+\\.\\d+\\.\\d+)$").matcher(helmChartLabel.trim());
+        var m = Pattern.compile("(\\d+\\.\\d+\\.\\d+)$").matcher(helmChartLabel.trim());
         return m.find() ? m.group(1) : null;
     }
 
     /** 读一个 CRD（包级：单测覆写它来跳过 fabric8 客户端链）。 */
-    io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
+    CustomResourceDefinition crdOrNull(
             KubernetesClient client, String name) {
         return client.apiextensions().v1().customResourceDefinitions().withName(name).get();
     }

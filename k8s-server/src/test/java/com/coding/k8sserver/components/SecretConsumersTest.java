@@ -13,6 +13,7 @@ import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeProjectionBuilder;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -115,7 +116,7 @@ class SecretConsumersTest {
     @Test
     void keyValueHashIgnoresMapOrder() {
         String a = SecretConsumers.hashOf(Map.of("access-key", "AK", "secret-key", "SK"));
-        String b = SecretConsumers.hashOf(new java.util.LinkedHashMap<>(
+        String b = SecretConsumers.hashOf(new LinkedHashMap<>(
                 Map.of("secret-key", "SK", "access-key", "AK")));
 
         assertThat(a).isEqualTo(b);

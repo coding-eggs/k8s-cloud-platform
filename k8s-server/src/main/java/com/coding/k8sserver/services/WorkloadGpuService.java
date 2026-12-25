@@ -12,6 +12,7 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import lombok.RequiredArgsConstructor;
 import java.util.*;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
@@ -60,7 +61,7 @@ public class WorkloadGpuService {
         var rows = new ArrayList<GpuWorkloadOptions.Row>();
         for (var row : approved) {
             var eligibleNodes = observation.nodes().stream().filter(n -> observation.rules().supplies(row.specId(),n))
-                    .map(NodeDTO::getName).collect(java.util.stream.Collectors.toSet());
+                    .map(NodeDTO::getName).collect(Collectors.toSet());
             var groups = evidence.stream().filter(g -> row.specId().equals(g.getSpecId()) && g.getNodes() != null
                     && g.getNodes().stream().anyMatch(eligibleNodes::contains)).toList();
             var statuses = groups.stream().map(GpuValidationView::getStatus).filter(Objects::nonNull).distinct().sorted().toList();

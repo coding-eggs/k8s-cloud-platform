@@ -12,10 +12,12 @@ import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.services.IngressPortService.PortRange;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.LinkedHashMap;
@@ -45,7 +47,7 @@ class AppReleasePipelineTest {
     private final IngressPortService ports = mock(IngressPortService.class);
     private final IngressListenerSync sync = mock(IngressListenerSync.class);
     private final AppReleasePipeline pipeline =
-            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class), new AppVolumeGuard(), org.mockito.Mockito.mock(NodePortAllocator.class));
+            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class), new AppVolumeGuard(), Mockito.mock(NodePortAllocator.class));
     private PlatformApplication app;
 
     @BeforeEach
@@ -323,9 +325,9 @@ class AppReleasePipelineTest {
         canaryDesired.put("gpuSpecId", "geforce-rtx-4090-24gb");
         canaryDesired.put("gpuCards", 1);
         canaryDesired.put("imageTag", "2");
-        Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(stable,
-                new com.coding.platformapi.app.AppCanary.Spec(canaryDesired, 1, 20,
-                        new com.coding.platformapi.app.AppCanary.Header("x-canary", "true")));
+        Map<String, Object> api = AppCanary.with(stable,
+                new AppCanary.Spec(canaryDesired, 1, 20,
+                        new AppCanary.Header("x-canary", "true")));
 
         AppRenderRequestDTO req = pipeline.buildRequest(app, 3, new AppSnapshot(Map.of("api", api), List.of()));
 
@@ -355,8 +357,8 @@ class AppReleasePipelineTest {
         stable.put("volumeMounts", List.of(Map.of("name", "cache", "mountPath", "/cache", "readOnly", true)));
         Map<String, Object> canaryDesired = new LinkedHashMap<>(stable);
         canaryDesired.put("imageTag", "2");
-        Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(stable,
-                new com.coding.platformapi.app.AppCanary.Spec(canaryDesired, 1, 20, null));
+        Map<String, Object> api = AppCanary.with(stable,
+                new AppCanary.Spec(canaryDesired, 1, 20, null));
 
         AppRenderRequestDTO req = pipeline.buildRequest(app, 3, new AppSnapshot(Map.of("api", api), List.of()));
 
@@ -390,8 +392,8 @@ class AppReleasePipelineTest {
     @Test
     void ingressReconcileIgnoresCanaryNodes() {
         Map<String, Object> stable = svc("gateway-http");
-        Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(stable,
-                new com.coding.platformapi.app.AppCanary.Spec(new LinkedHashMap<>(stable), 1, 10, null));
+        Map<String, Object> api = AppCanary.with(stable,
+                new AppCanary.Spec(new LinkedHashMap<>(stable), 1, 10, null));
         PlatformAppExecution e = execution(Map.of("api", api));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", stable)));
         when(ports.portOf("app1", "api")).thenReturn(null);
@@ -409,8 +411,8 @@ class AppReleasePipelineTest {
     private static Map<String, Object> inCanary(Map<String, Object> stable, boolean external) {
         Map<String, Object> canaryDesired = new LinkedHashMap<>(stable);
         canaryDesired.put("imageTag", "2");
-        return com.coding.platformapi.app.AppCanary.with(stable, new com.coding.platformapi.app.AppCanary.Spec(
-                canaryDesired, 1, 20, new com.coding.platformapi.app.AppCanary.Header("x-canary", "true"), external));
+        return AppCanary.with(stable, new AppCanary.Spec(
+                canaryDesired, 1, 20, new AppCanary.Header("x-canary", "true"), external));
     }
 
     @Test

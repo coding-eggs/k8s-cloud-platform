@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Date;
 import java.util.List;
 
 @Repository
@@ -106,7 +107,7 @@ public interface K8sClusterMapper {
      * @return 是否存在同名集群
      */
     boolean hasOverlappingMetricName(@Param("clusterId") String clusterId, @Param("clusterName") String clusterName,
-                                     @Param("windowStart") java.util.Date windowStart);
+                                     @Param("windowStart") Date windowStart);
 
     /** 集群生命周期变更的行锁，仅限事务内使用。 */
     String lockLifecycle(@Param("id") String id);

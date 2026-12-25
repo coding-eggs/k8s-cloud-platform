@@ -65,6 +65,7 @@ import io.fabric8.kubernetes.api.model.LimitRange;
 import io.fabric8.kubernetes.api.model.LimitRangeBuilder;
 import io.fabric8.kubernetes.api.model.LimitRangeList;
 import io.fabric8.kubernetes.api.model.LimitRangeListBuilder;
+import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder;
@@ -147,7 +148,7 @@ class NamespacedListAllTest {
             MixedOperation<T, L, ?> op, L list) {
         AnyNamespaceOperation any = mock(AnyNamespaceOperation.class);
         when(((MixedOperation) op).inAnyNamespace()).thenReturn(any);
-        when(any.list(any(io.fabric8.kubernetes.api.model.ListOptions.class))).thenReturn(list);
+        when(any.list(any(ListOptions.class))).thenReturn(list);
         clearInvocations(op);
         return op;
     }

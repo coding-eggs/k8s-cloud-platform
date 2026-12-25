@@ -3,6 +3,7 @@ package com.coding.common.components.permission;
 import com.coding.common.components.jwt.PermissionAuthorityNames;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -26,7 +27,7 @@ class PermissionDeciderTest {
     private final PermissionDecider decider = new PermissionDecider(registry);
 
     private static List<String> holding(String... codes) {
-        return java.util.Arrays.stream(codes).map(PermissionAuthorityNames::perm).toList();
+        return Arrays.stream(codes).map(PermissionAuthorityNames::perm).toList();
     }
 
     @Test

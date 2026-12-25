@@ -1,5 +1,6 @@
 package com.coding.data.models.system;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.util.Date;
@@ -9,7 +10,7 @@ import java.util.Date;
 public class PlatformMiddlewareInstance {
 
     private String id;
-    @com.fasterxml.jackson.annotation.JsonIgnore
+    @JsonIgnore
     private String allocationId;
 
     private String clusterId;

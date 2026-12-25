@@ -9,6 +9,7 @@ import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -122,9 +123,9 @@ class TempoTraceClientTest {
     @Test
     void searchAddsErrorAndDurationFiltersToTraceQl() {
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query).contains("status = error").contains("duration >= 1000ms");
                 })
                 .andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));
@@ -202,9 +203,9 @@ class TempoTraceClientTest {
     @Test
     void tenantScopesMatchExactAllocationTuples() {
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query)
                             .contains("(resource.cluster.name = \"coding-cluster\""
                                     + " && resource.k8s.namespace.name = \"movie-ns\""
@@ -217,7 +218,7 @@ class TempoTraceClientTest {
         TraceSearchRequest req = new TraceSearchRequest();
         req.setStart(1000L);
         req.setEnd(2000L);
-        client.search(req, java.util.List.of(
+        client.search(req, List.of(
                 new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"),
                 new TraceScope("coding-cluster", "shared", "alloc-shared"),
                 new TraceScope("other-cluster", "solo", "alloc-solo")));
@@ -357,7 +358,7 @@ class TempoTraceClientTest {
                         """, MediaType.APPLICATION_JSON));
 
         var rows = client.search(new TraceSearchRequest(),
-                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+                List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(rows).singleElement().satisfies(row -> {
             assertThat(row.getRootService()).isEqualTo("movie");
@@ -385,7 +386,7 @@ class TempoTraceClientTest {
                         """, MediaType.APPLICATION_JSON));
 
         var rows = client.search(new TraceSearchRequest(),
-                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+                List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(rows).extracting(TraceSummaryDTO::getRootService).containsExactly("worker", null);
         assertThat(rows).extracting(TraceSummaryDTO::getRootName).containsExactly("process", null);
@@ -396,14 +397,14 @@ class TempoTraceClientTest {
     void aLargeTenantScopeIsSplitIntoSeveralTempoQueriesAndMerged() {
         // 12 个长命名空间 → 单条 query 超预算 → 切批。两批结果按 traceID 去重、按开始时间倒序
         String suffix = "x".repeat(24);
-        java.util.List<TraceScope> scopes = java.util.stream.IntStream.range(0, 12)
+        List<TraceScope> scopes = IntStream.range(0, 12)
                 .mapToObj(i -> new TraceScope("coding-cluster", String.format("ns-%02d-%s", i, suffix), "a" + i))
                 .toList();
 
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query).contains("ns-00-").doesNotContain("ns-11-");
                 })
                 .andRespond(withSuccess("""
@@ -411,9 +412,9 @@ class TempoTraceClientTest {
                         {"traceID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rootServiceName":"hidden","spanSet":{"spans":[{"startTimeUnixNano":"200"}]}}]}
                         """, MediaType.APPLICATION_JSON));
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query).contains("ns-11-");
                 })
                 .andRespond(withSuccess("""
@@ -437,9 +438,9 @@ class TempoTraceClientTest {
     @Test
     void serviceOptionsAreAlsoScopedToTheTenantNamespaces() {
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query).contains("resource.k8s.namespace.name = \"movie-ns\"");
                 })
                 .andRespond(withSuccess("""
@@ -447,7 +448,7 @@ class TempoTraceClientTest {
                         """, MediaType.APPLICATION_JSON));
 
         var services = client.serviceNames("coding-cluster", 1000L, 2000L,
-                java.util.List.of(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns")));
+                List.of(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns")));
 
         assertThat(services).containsExactly("movie");
         server.verify();
@@ -481,7 +482,7 @@ class TempoTraceClientTest {
                         """, MediaType.APPLICATION_JSON));
 
         var services = client.serviceNames("business", "shared", 1000L, 2000L,
-                java.util.List.of(new TraceScope("business", "shared", "alloc-movie")));
+                List.of(new TraceScope("business", "shared", "alloc-movie")));
 
         assertThat(services).containsExactly("movie", "worker");
         server.verify();
@@ -507,9 +508,9 @@ class TempoTraceClientTest {
     @Test
     void theNamespaceFilterBecomesAResourceCondition() {
         server.expect(request -> {
-                    String query = java.net.URLDecoder.decode(
+                    String query = URLDecoder.decode(
                             String.valueOf(request.getURI().getRawQuery()),
-                            java.nio.charset.StandardCharsets.UTF_8);
+                            StandardCharsets.UTF_8);
                     assertThat(query).contains("resource.k8s.namespace.name = \"movie-ns\"");
                 })
                 .andRespond(withSuccess("{\"traces\":[]}", MediaType.APPLICATION_JSON));

@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -90,7 +91,7 @@ final class GpuInstallationChecks {
             return privileged ? "PASSED" : "DENIED";
         } catch (KubernetesClientException error) {
             // A missing create permission or a blocked probe image does not establish the Pod security policy.
-            String message = String.valueOf(error.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            String message = String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
             return (error.getCode() == 403 || error.getCode() == 400 || error.getCode() == 422)
                     && (message.contains("violates podsecurity") || message.contains("privileged"))
                     ? "DENIED" : "UNKNOWN";

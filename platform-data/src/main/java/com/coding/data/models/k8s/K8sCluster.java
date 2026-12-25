@@ -1,6 +1,8 @@
 package com.coding.data.models.k8s;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.sql.Date;
+import java.util.Map;
 
 import lombok.Data;
 
@@ -48,9 +50,9 @@ public class K8sCluster {
     private String containerRuntime;
 
     /** 手工登记与实测独立存储。仅向管理员返回解析后的快照。 */
-    @com.fasterxml.jackson.annotation.JsonIgnore
+    @JsonIgnore
     private String probedVersionsJson;
-    private java.util.Map<String, Observation> probedVersions;
+    private Map<String, Observation> probedVersions;
     public record Observation(String value, long sampledAt) {}
 
     /**

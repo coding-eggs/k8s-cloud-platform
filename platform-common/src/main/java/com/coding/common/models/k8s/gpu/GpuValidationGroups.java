@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.gpu;
 
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence;
 import com.coding.common.models.k8s.dto.NodeDTO;
@@ -48,7 +49,7 @@ public final class GpuValidationGroups {
                 continue;
             }
             for (var key : gpu.getResources().keySet()) {
-                if (!key.startsWith(com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX)) {
+                if (!key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
                     continue;
                 }
                 var candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);

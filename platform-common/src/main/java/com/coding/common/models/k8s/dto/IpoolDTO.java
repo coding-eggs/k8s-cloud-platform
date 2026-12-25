@@ -1,6 +1,7 @@
 package com.coding.common.models.k8s.dto;
 
 import com.coding.common.models.k8s.BaseResources;
+import java.util.List;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -20,7 +21,7 @@ public class IpoolDTO extends BaseResources {
     private Integer blockSize;
 
     /** spec.nodeSelector（表达式列表，如 {@code projectcalico.org/node==worker}） */
-    private java.util.List<String> nodeSelector;
+    private List<String> nodeSelector;
 
     /** spec.natOutgoing（是否 NAT 出网） */
     private Boolean natOutgoing;
@@ -32,10 +33,10 @@ public class IpoolDTO extends BaseResources {
     private Boolean ipv4hierarchicalPortAllocation;
 
     /** spec.blocks（可选，指定使用的块 CIDR 列表） */
-    private java.util.List<String> blocks;
+    private List<String> blocks;
 
     /** status.conditions（只读） */
-    private java.util.List<ConditionDTO> conditions;
+    private List<ConditionDTO> conditions;
 
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
     private String creationTime;

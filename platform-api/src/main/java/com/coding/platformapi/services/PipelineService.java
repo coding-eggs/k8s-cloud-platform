@@ -4,7 +4,9 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.k8s.dto.PipelineDTO.BuildRef;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.utils.ULIDGenerator;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.mapper.system.PlatformPipelineMapper;
 import com.coding.data.mapper.system.PlatformPipelineMapper.Activity;
@@ -61,7 +63,7 @@ public class PipelineService {
     private final CredentialService credentials;
     private final PipelineCapabilityService capability;
     /** 租户级列表：按分配表的「集群 + 命名空间」对收窄（本表没有 tenant_id） */
-    private final com.coding.data.mapper.auth.PlatformTenantNamespaceMapper allocations;
+    private final PlatformTenantNamespaceMapper allocations;
     /** 列表要带集群名（集群数量很小，一次查全表） */
     private final ClusterService clusters;
 
@@ -322,9 +324,9 @@ public class PipelineService {
      * <p>两个副作用都是想要的：①镜像节点渲染得出来；②**未授权的连接在保存时就被拒**，
      * 不用等用户点了运行才发现（运行那条路仍然会自己再校一次，那是另一道闸门）。
      */
-    private List<com.coding.common.models.pipeline.PipelineConnectionRef> previewConnections(
+    private List<PipelineConnectionRef> previewConnections(
             String canvasJson) {
-        List<com.coding.common.models.pipeline.PipelineConnectionRef> out = new ArrayList<>();
+        List<PipelineConnectionRef> out = new ArrayList<>();
         for (PipelineCanvasRefs.Ref ref : PipelineCanvasRefs.scan(canvasJson)) {
             out.add(credentials.endpointOnlyRef(ref.id(), ref.expectedType(), auth.hatTenantId()));
         }

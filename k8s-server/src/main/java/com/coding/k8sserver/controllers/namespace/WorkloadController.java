@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 命名空间域 - 工作负载统一管理（Deployment/StatefulSet/DaemonSet，kind 在 DTO 内区分）。
@@ -130,7 +131,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                     if (live.getOwnerReferences() != null && !live.getOwnerReferences().isEmpty()) {
                         throw new CloudPlatformException(EnumResponseType.ERROR, "请通过所属控制器调整副本数");
                     }
-                    if (body.getReplicas() != null && body.getReplicas() > java.util.Objects.requireNonNullElse(live.getReplicas(), 1)) {
+                    if (body.getReplicas() != null && body.getReplicas() > Objects.requireNonNullElse(live.getReplicas(), 1)) {
                         live.setReplicas(body.getReplicas());
                         checkGpu(() -> gpu.validate(live, clusterId));
                     }

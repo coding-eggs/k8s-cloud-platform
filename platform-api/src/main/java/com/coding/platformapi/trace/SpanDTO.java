@@ -1,5 +1,6 @@
 package com.coding.platformapi.trace;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -19,7 +20,7 @@ public class SpanDTO {
     /** resource.cluster.name（gateway 统一 upsert） */
     private String clusterName;
     private String namespace;
-    @com.fasterxml.jackson.annotation.JsonIgnore
+    @JsonIgnore
     private String allocationId;
     private String startTimeUnixNano;
     private String endTimeUnixNano;

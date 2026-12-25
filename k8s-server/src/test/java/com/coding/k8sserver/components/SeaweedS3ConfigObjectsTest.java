@@ -61,7 +61,7 @@ class SeaweedS3ConfigObjectsTest {
 
     @Test
     void blankConfigStartsFromEmptyIdentityList() {
-        assertThat(SeaweedS3ConfigObjects.parse(null).get("identities")).isInstanceOf(java.util.List.class);
+        assertThat(SeaweedS3ConfigObjects.parse(null).get("identities")).isInstanceOf(List.class);
         assertThat(SeaweedS3ConfigObjects.findCredentials("", "nobody")).isNull();
     }
 

@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
@@ -28,19 +29,25 @@ import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppDependencyRequest;
 import com.coding.platformapi.models.AppOverviewView;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -50,6 +57,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
@@ -110,7 +118,7 @@ public class AppDependencyService {
 
     /** 全局并发上限 4、排队 16，再多直接拒绝：每个初始化最长占一个线程 10 分钟。 */
     private static ThreadPoolExecutor newInitPool() {
-        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicInteger n = new AtomicInteger();
         return new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(16), r -> {
             Thread t = new Thread(r, "app-dependency-init-" + n.incrementAndGet());
             t.setDaemon(true);
@@ -118,7 +126,7 @@ public class AppDependencyService {
         });
     }
 
-    @jakarta.annotation.PreDestroy
+    @PreDestroy
     void shutdown() {
         if (ownedPool != null) {
             // 中断后遗留的尝试由任一实例的超时清扫回收。
@@ -329,7 +337,7 @@ public class AppDependencyService {
     private void syncMirrorSecrets(PlatformApplication app, List<AppDependencySecretRequestDTO.Copy> copies, boolean incomplete) {
         AppDependencySecretRequestDTO req = new AppDependencySecretRequestDTO();
         req.setClusterId(app.getClusterId());
-        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        req.setContext(AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setCopies(copies);
@@ -795,9 +803,9 @@ public class AppDependencyService {
             var current = AppGuard.require(apps, app.getId(), app.getTenantId());
             var dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
             if (dependency == null || !id.equals(dependency.getId())
-                    || !java.util.Objects.equals(original.getInstanceId(), dependency.getInstanceId())
-                    || !java.util.Objects.equals(current.getClusterId(), app.getClusterId())
-                    || !java.util.Objects.equals(current.getNamespace(), app.getNamespace())) {
+                    || !Objects.equals(original.getInstanceId(), dependency.getInstanceId())
+                    || !Objects.equals(current.getClusterId(), app.getClusterId())
+                    || !Objects.equals(current.getNamespace(), app.getNamespace())) {
                 throw error("应用或依赖已变更，请重新确认初始化目标");
             }
             AppInitResultDTO result = client.init(dto);
@@ -822,7 +830,7 @@ public class AppDependencyService {
                                                String payload, ConnInfo info, String indexPath) {
         AppInitRequestDTO dto = new AppInitRequestDTO();
         dto.setClusterId(app.getClusterId());
-        dto.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        dto.setContext(AppExecutionContext.from(app));
         dto.setNamespace(app.getNamespace());
         dto.setJobName(jobName(app.getSlug(), row.getDepKey()));
         dto.setCode(code);
@@ -867,9 +875,9 @@ public class AppDependencyService {
     }
 
     /** 副本启动与定时清扫只回收过期尝试，集群脚本可能已执行，需先核实结果。 */
-    @org.springframework.context.event.EventListener(
-            org.springframework.boot.context.event.ApplicationReadyEvent.class)
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${platform.app.init.sweep-interval:5m}")
+    @EventListener(
+            ApplicationReadyEvent.class)
+    @Scheduled(fixedDelayString = "${platform.app.init.sweep-interval:5m}")
     public void sweepStaleInit() {
         dependencies.failStaleInit("初始化超时未取得结果，请核实实例状态后决定是否重新执行");
     }
@@ -914,7 +922,7 @@ public class AppDependencyService {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }

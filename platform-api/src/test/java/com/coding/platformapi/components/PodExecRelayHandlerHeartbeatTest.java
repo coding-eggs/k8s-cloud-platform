@@ -3,6 +3,7 @@ package com.coding.platformapi.components;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -21,7 +22,7 @@ import static org.mockito.Mockito.when;
  */
 class PodExecRelayHandlerHeartbeatTest {
 
-    private final PodExecRelayHandler handler = new PodExecRelayHandler(JsonMapper.builder().build(), org.mockito.Mockito.mock(PodExecHandshakeInterceptor.class));
+    private final PodExecRelayHandler handler = new PodExecRelayHandler(JsonMapper.builder().build(), Mockito.mock(PodExecHandshakeInterceptor.class));
     private final WebSocketSession browser = mock(WebSocketSession.class);
     private final WebSocketSession upstream = mock(WebSocketSession.class);
 

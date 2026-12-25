@@ -3,9 +3,12 @@ package com.coding.platformapi.services;
 import com.coding.common.components.jwt.PermissionAuthorityNames;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.system.PlatformApplication;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
@@ -22,8 +25,8 @@ class AppExecutionAuthorization {
     private final PermissionClosureService permissions;
     private final PlatformTenantNamespaceMapper allocations;
 
-    static final class Denied extends com.coding.common.exception.CloudPlatformException {
-        Denied(String message) { super(com.coding.common.exception.EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message); }
+    static final class Denied extends CloudPlatformException {
+        Denied(String message) { super(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message); }
     }
 
     @Value("${jwt.data-key:data}")
@@ -50,7 +53,7 @@ class AppExecutionAuthorization {
                 throw new Denied("发布凭据无效，请重新授权");
             }
             var jwt = decoder.decode(bearer.substring(7).trim());
-            if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(java.time.Instant.now())) {
+            if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())) {
                 throw new Denied("发布凭据已过期，请重新授权");
             }
             var identity = new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt);

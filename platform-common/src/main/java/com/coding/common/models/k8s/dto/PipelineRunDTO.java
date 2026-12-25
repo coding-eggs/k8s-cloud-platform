@@ -1,7 +1,10 @@
 package com.coding.common.models.k8s.dto;
 
 import com.coding.common.models.k8s.BaseResources;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
+import java.util.Map;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -31,7 +34,7 @@ public class PipelineRunDTO extends BaseResources {
      * **绝不进渲染结果** —— 预览页会把渲染结果原样给用户看。
      */
     @Schema(description = "画布里引用到的连接（含凭据）。仅 create 时传")
-    private java.util.List<com.coding.common.models.pipeline.PipelineConnectionRef> connections;
+    private List<PipelineConnectionRef> connections;
 
     /**
      * 本次运行**钉住**的 git 提交：画布节点 id → 完整 commit sha。只有 create 那条路径会带。
@@ -43,7 +46,7 @@ public class PipelineRunDTO extends BaseResources {
      * <p>⚠️ 只对<b>本次真要跑的</b> git 节点生效：被屏蔽的节点不在裁剪后的画布里，渲染器根本看不到它。
      */
     @Schema(description = "钉住的 git 提交（画布节点 id → 完整 sha）。仅 create 时传")
-    private java.util.Map<String, String> sourcePins;
+    private Map<String, String> sourcePins;
 
     /**
      * 本次运行绑定的工作区 PVC 名。**创建时必填**：

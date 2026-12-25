@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -142,7 +143,7 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
     static List<String> parseNames(String responseJson) {
         List<String> out = new ArrayList<>();
         try {
-            JsonNode data = new com.fasterxml.jackson.databind.ObjectMapper()
+            JsonNode data = new ObjectMapper()
                     .readTree(responseJson).path("data");
             if (data.isArray()) {
                 data.forEach(n -> out.add(n.asText()));

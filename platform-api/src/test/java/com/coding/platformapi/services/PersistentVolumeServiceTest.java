@@ -10,6 +10,7 @@ import com.coding.platformapi.k8s.K8sClient;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,7 +99,7 @@ class PersistentVolumeServiceTest {
     }
 
     private void allocationsOf(String tenantId, String... clusterNamespacePairs) {
-        List<PlatformTenantNamespace> rows = new java.util.ArrayList<>();
+        List<PlatformTenantNamespace> rows = new ArrayList<>();
         for (int i = 0; i < clusterNamespacePairs.length; i += 2) {
             PlatformTenantNamespace a = new PlatformTenantNamespace();
             a.setTenantId(tenantId);

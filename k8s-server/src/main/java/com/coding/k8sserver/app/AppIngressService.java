@@ -3,6 +3,7 @@ package com.coding.k8sserver.app;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
@@ -16,6 +17,7 @@ import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServicePort;
 import io.fabric8.kubernetes.client.KubernetesClient;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -143,8 +145,8 @@ public class AppIngressService {
     }
 
     /** 集群里所有 Service 已占用的 nodePort（全部命名空间、每个端口一条）；给平台挑 NodePort 时避让用 */
-    public List<com.coding.common.models.app.NodePortUseDTO> usedNodePorts(String clusterId) {
-        List<com.coding.common.models.app.NodePortUseDTO> out = new java.util.ArrayList<>();
+    public List<NodePortUseDTO> usedNodePorts(String clusterId) {
+        List<NodePortUseDTO> out = new ArrayList<>();
         for (Service svc : clients.getAdminClient(clusterId).services().inAnyNamespace().list().getItems()) {
             if (svc.getSpec() == null) {
                 continue;
@@ -159,11 +161,11 @@ public class AppIngressService {
         return out;
     }
 
-    private static void recordPort(List<com.coding.common.models.app.NodePortUseDTO> out, Service svc, Integer port) {
+    private static void recordPort(List<NodePortUseDTO> out, Service svc, Integer port) {
         if (port == null || port <= 0) {
             return;
         }
-        var row = new com.coding.common.models.app.NodePortUseDTO();
+        var row = new NodePortUseDTO();
         row.setNamespace(svc.getMetadata().getNamespace());
         row.setName(svc.getMetadata().getName());
         row.setNodePort(port);

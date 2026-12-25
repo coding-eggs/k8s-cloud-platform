@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,9 +26,9 @@ class OverviewBucketsTest {
 
         assertThat(b.total()).isEqualTo(4);
         assertThat(b.byStatus()).containsExactly(
-                java.util.Map.entry("RUNNING", 3L), java.util.Map.entry("DEPLOYING", 0L),
-                java.util.Map.entry("UNRELEASED", 1L), java.util.Map.entry("FAILED", 0L),
-                java.util.Map.entry("OFFLINE", 0L));
+                Map.entry("RUNNING", 3L), Map.entry("DEPLOYING", 0L),
+                Map.entry("UNRELEASED", 1L), Map.entry("FAILED", 0L),
+                Map.entry("OFFLINE", 0L));
     }
 
     @Test
@@ -59,7 +60,7 @@ class OverviewBucketsTest {
 
     @Test
     void sumOfOnlyUnavailablePartsIsNull() {
-        assertThat(OverviewBuckets.sum(java.util.Arrays.asList(null, null))).isNull();
+        assertThat(OverviewBuckets.sum(Arrays.asList(null, null))).isNull();
         assertThat(OverviewBuckets.sum(List.of()).total()).isZero();
     }
 

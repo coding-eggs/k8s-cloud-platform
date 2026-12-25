@@ -6,6 +6,7 @@ import com.coding.data.models.auth.PlatformPermission;
 import com.coding.data.models.system.PlatformAuditLogQuery;
 import com.coding.common.audit.AuditAction;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.stream.IntStream;
@@ -109,7 +110,7 @@ class AuditServiceTest {
     }
 
     private PlatformAuditLogQuery capturedQuery() {
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformAuditLogQuery.class);
+        var captor = ArgumentCaptor.forClass(PlatformAuditLogQuery.class);
         verify(mapper).query(captor.capture());
         return captor.getValue();
     }

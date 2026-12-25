@@ -5,6 +5,7 @@ import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
 import com.coding.data.models.system.PlatformCredential;
+import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.platformapi.credential.CredentialCipher;
 import com.coding.platformapi.credential.CredentialProbeClient;
 import com.coding.platformapi.credential.CredentialSecret;
@@ -78,7 +79,7 @@ class CredentialServiceTest {
         c.setUsableByPipelines(1);
         c.setSource("HARBOR");
         when(mapper.selectById("cred-1")).thenReturn(c);
-        var project = new com.coding.data.models.system.PlatformRegistryProject();
+        var project = new PlatformRegistryProject();
         project.setCredentialId("cred-1");
         project.setProjectName("platform");
         when(projectMapper.selectAll()).thenReturn(List.of(project));
@@ -167,7 +168,7 @@ class CredentialServiceTest {
 
         svc.create(req);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformCredential.class);
+        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).insert(captor.capture());
         PlatformCredential written = captor.getValue();
         assertThat(written.getSecretEncrypted()).startsWith("v1:").doesNotContain("glpat-xxxxxxxxxxxx");
@@ -250,7 +251,7 @@ class CredentialServiceTest {
         req.setId("c1");
         svc.test(req);
 
-        var url = org.mockito.ArgumentCaptor.forClass(String.class);
+        var url = ArgumentCaptor.forClass(String.class);
         verify(probeClient).probeRegistry(url.capture(), any(), any(), any(), any());
         assertThat(url.getValue()).isEqualTo("https://harbor.example.com/v2/");
     }
@@ -326,7 +327,7 @@ class CredentialServiceTest {
         assertThat(v.getHasSecret()).isFalse();
         assertThat(v.getFingerprint()).isNull();
 
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformCredential.class);
+        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).insert(captor.capture());
         // 不写密文，而不是写一份 username/secret 都是 null 的密文 ——
         // hasSecret 由「secret_encrypted 是否为空」直接得出，不用解密就能判断
@@ -364,7 +365,7 @@ class CredentialServiceTest {
         CredentialView v = svc.update(req);
 
         assertThat(v.getHasSecret()).isFalse();
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformCredential.class);
+        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretEncrypted()).isNull();
     }
@@ -408,7 +409,7 @@ class CredentialServiceTest {
 
         svc.update(req);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformCredential.class);
+        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretEncrypted()).isEqualTo(oldCipher);
         assertThat(captor.getValue().getDescription()).isEqualTo("改了描述");
@@ -432,7 +433,7 @@ class CredentialServiceTest {
 
         svc.update(req);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(PlatformCredential.class);
+        var captor = ArgumentCaptor.forClass(PlatformCredential.class);
         verify(mapper).update(captor.capture());
         assertThat(captor.getValue().getSecretFingerprint()).isNotEqualTo(oldFingerprint);
         assertThat(cipher.decrypt(captor.getValue().getSecretEncrypted())).contains("new-secret");
@@ -595,7 +596,7 @@ class CredentialServiceTest {
         when(mapper.selectAll()).thenReturn(List.of(
                 storedWithPipelineFlag("c1", "git-a", "GIT", "https://a.example.com", true)));
         CredentialService.ConnectionView v = svc.pipelineUsableConnections("GIT").get(0);
-        assertThat(v.getClass().getDeclaredFields()).extracting(java.lang.reflect.Field::getName)
+        assertThat(v.getClass().getDeclaredFields()).extracting(Field::getName)
                 .containsExactlyInAnyOrder("id", "name", "endpoint", "project", "componentIssue", "componentWarning");
         assertThat(v.project()).isNull();
         assertThat(v.componentIssue()).isNull();

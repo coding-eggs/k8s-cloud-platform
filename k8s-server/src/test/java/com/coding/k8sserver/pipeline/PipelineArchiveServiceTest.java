@@ -2,6 +2,7 @@ package com.coding.k8sserver.pipeline;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.pipeline.PipelineGitCommit;
+import com.coding.common.models.pipeline.PipelineImageArtifact;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
@@ -9,6 +10,8 @@ import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.data.models.system.PlatformPipelineRunLog;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
@@ -86,7 +89,7 @@ class PipelineArchiveServiceTest {
                 new PipelineRunSnapshotDTO.StepLog("e","SUCCEEDED","",false,0,null,b),
                 new PipelineRunSnapshotDTO.StepLog("f","SUCCEEDED","",false,0,null,a)));
 
-        var sources = tools.jackson.databind.json.JsonMapper.builder().build().readTree(row.getSourceJson());
+        var sources = JsonMapper.builder().build().readTree(row.getSourceJson());
         assertThat(sources.get(0).path("message").asString()).isEqualTo(a.message());
         assertThat(sources.get(0).path("subject").asString()).isEqualTo("标题");
         assertThat(sources.get(0).path("baseKind").asString()).isEqualTo("parent");
@@ -116,14 +119,14 @@ class PipelineArchiveServiceTest {
     @Test
     void parallelImageResultsAreArchivedWithTheirOwnNodesAndDigests() {
         when(runMapper.lockForArchive("r1")).thenReturn(running());
-        var first = new com.coding.common.models.pipeline.PipelineImageArtifact("one","r/a:release","sha256:" + "a".repeat(64));
-        var second = new com.coding.common.models.pipeline.PipelineImageArtifact("two","r/b:release","sha256:" + "b".repeat(64));
+        var first = new PipelineImageArtifact("one","r/a:release","sha256:" + "a".repeat(64));
+        var second = new PipelineImageArtifact("two","r/b:release","sha256:" + "b".repeat(64));
         svc.persist(snapshot("SUCCEEDED",new PipelineRunSnapshotDTO.StepLog("one","SUCCEEDED","",false,0,first),
                 new PipelineRunSnapshotDTO.StepLog("two","SUCCEEDED","",false,0,second)));
         var captor = ArgumentCaptor.forClass(PlatformPipelineRun.class);
         verify(runMapper).update(captor.capture());
-        var actual = tools.jackson.databind.json.JsonMapper.builder().build().readValue(captor.getValue().getArtifactsJson(),
-                com.coding.common.models.pipeline.PipelineImageArtifact[].class);
+        var actual = JsonMapper.builder().build().readValue(captor.getValue().getArtifactsJson(),
+                PipelineImageArtifact[].class);
         assertThat(actual).containsExactly(first, second);
     }
 
@@ -134,7 +137,7 @@ class PipelineArchiveServiceTest {
         svc.persist(snapshot("SUCCEEDED", step("clone", "hello", false, 5), step("build", "world", false, 5)));
 
         var o = inOrder(logMapper, runMapper);
-        o.verify(logMapper, org.mockito.Mockito.atLeastOnce()).insert(any());
+        o.verify(logMapper, Mockito.atLeastOnce()).insert(any());
         o.verify(runMapper).update(any());
 
         ArgumentCaptor<PlatformPipelineRun> cap = ArgumentCaptor.forClass(PlatformPipelineRun.class);

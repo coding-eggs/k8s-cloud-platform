@@ -6,9 +6,11 @@ import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sAppClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,7 +27,7 @@ class IngressListenerSyncTest {
 
     private final IngressPortService ports = mock(IngressPortService.class);
     private final K8sAppClient client = mock(K8sAppClient.class);
-    private final java.util.List<String> locked = new java.util.ArrayList<>();
+    private final List<String> locked = new ArrayList<>();
     private final IngressNamespaceLock lock = (cluster, ns, body) -> {
         locked.add(cluster + "/" + ns);
         body.run();
@@ -216,7 +218,7 @@ class IngressListenerSyncTest {
         sync.syncReleasing("c1", "demo", p -> "app1".equals(p.getAppId()), release);
 
         ArgumentCaptor<IngressListenerSetRequestDTO> req = ArgumentCaptor.forClass(IngressListenerSetRequestDTO.class);
-        var order = org.mockito.Mockito.inOrder(client, release);
+        var order = Mockito.inOrder(client, release);
         order.verify(client).applyIngressListenerSet(req.capture());
         order.verify(release).run();
         assertThat(req.getValue().getListeners()).extracting(IngressListenerDTO::getName).containsExactly("p20002");
@@ -232,6 +234,6 @@ class IngressListenerSyncTest {
 
         assertThatThrownBy(() -> sync.syncReleasing("c1", "demo", p -> "app1".equals(p.getAppId()), release))
                 .hasMessageContaining("ListenerSet");
-        org.mockito.Mockito.verifyNoInteractions(release);
+        Mockito.verifyNoInteractions(release);
     }
 }

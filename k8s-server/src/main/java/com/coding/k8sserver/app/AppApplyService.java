@@ -1,6 +1,7 @@
 package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppRenderRequestDTO;
+import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8sserver.services.BusinessPodPolicy;
 import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.common.exception.CloudPlatformException;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** 只做事实与落盘：apply 一次合并后的 manifest；prune 按平台给的清单删。 */
 @Service
@@ -95,7 +97,7 @@ public class AppApplyService {
         // 渲染阶段已强制每个对象声明目标命名空间（AppRenderService），这里不需要默认命名空间
         // 恢复发布可能使用策略变更前渲染的清单，交接副本所有权和写入前必须重新检查。
         scheduling.validateManifest(req.getClusterId(), manifest);
-        if (manifest.contains(com.coding.k8score.operations.core.GpuQuotaRules.SPEC_LABEL)) {
+        if (manifest.contains(GpuQuotaRules.SPEC_LABEL)) {
             try {
                 gpu.check(req.getClusterId(), req.getContext().tenantId(), manifest, null);
             } catch (IllegalArgumentException e) {
@@ -139,8 +141,8 @@ public class AppApplyService {
         return kept.isEmpty() ? "" : String.join("\n---\n", kept) + "\n";
     }
 
-    private static final java.util.regex.Pattern DOC_SEPARATOR =
-            java.util.regex.Pattern.compile("(?m)^---[ \\t]*(#.*)?\\r?$");
+    private static final Pattern DOC_SEPARATOR =
+            Pattern.compile("(?m)^---[ \\t]*(#.*)?\\r?$");
 
     /** 清单里不写 replicas 的 Deployment / StatefulSet：线上存在则先按线上副本交接所有权（见 {@link #REPLICAS_HANDOVER_MANAGER}） */
     void handOverReplicas(KubernetesClient client, String manifest) {

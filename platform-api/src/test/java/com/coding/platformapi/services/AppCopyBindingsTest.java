@@ -16,6 +16,7 @@ import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.models.AppCopyBindRequest;
 import com.coding.platformapi.models.AppCopyStatus.Item;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Map;
@@ -179,11 +180,11 @@ class AppCopyBindingsTest {
         assertThat(bindings.pendingEntry("prod", "web", draft)).isTrue();
         var next = new AppSnapshot(Map.of("web", draft), List.of());
         bindings.releaseProblems(bindings.pendingForRelease("prod"), target, next, List.of("web"));
-        verify(guard, org.mockito.Mockito.times(2)).assertAllowed(draft);
+        verify(guard, Mockito.times(2)).assertAllowed(draft);
         bindings.savedService("prod", "web", true);
         assertThat(bindings.pendingEntry("prod","web",draft)).isFalse();
         assertThat(bindings.releaseProblems(bindings.pendingForRelease("prod"), target, next, List.of("web"))).isEmpty();
-        verify(guard, org.mockito.Mockito.times(2)).assertAllowed(draft);
+        verify(guard, Mockito.times(2)).assertAllowed(draft);
     }
 
     @Test

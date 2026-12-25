@@ -5,6 +5,7 @@ import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sMeshClient;
 import com.coding.platformapi.models.WaypointTracingRequest;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,7 +41,7 @@ class MeshServiceTracingTest {
     @Test
     void disablingTracingDoesNotDependOnComponentOrInstallationSnapshot() {
         svc.setWaypointTracing(req("waypoint", false));
-        org.mockito.Mockito.verifyNoInteractions(guard, installService);
+        Mockito.verifyNoInteractions(guard, installService);
         verify(componentClient).applyOtelTelemetry("c1", "team-a", "platform-tracing-waypoint", "waypoint", 0, false);
     }
 

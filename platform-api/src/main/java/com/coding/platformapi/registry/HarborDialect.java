@@ -1,18 +1,24 @@
 package com.coding.platformapi.registry;
 
 import com.coding.platformapi.registry.BrowseFormat.TagInfo;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Harbor 方言。设计见 docs/development/image-registry.md §9.2。
@@ -157,18 +163,18 @@ public class HarborDialect implements RegistryDialect {
      * 一个 artifact 的全部 tag 与推送时间（只给新版本判断用；{@link #parseArtifacts} 只取 tags[0]，
      * 在「同一个 artifact 挂着 latest 和 1.1.0」时会丢信息）。
      */
-    public record Pushed(List<String> tags, java.time.Instant pushedAt, String digest) {
+    public record Pushed(List<String> tags, Instant pushedAt, String digest) {
     }
 
     @Override
-    public java.util.Optional<String> newerTag(CredentialRef cred, String repository, String liveTag) {
+    public Optional<String> newerTag(CredentialRef cred, String repository, String liveTag) {
         int slash = repository == null ? -1 : repository.indexOf('/');
         if (slash <= 0 || slash == repository.length() - 1 || liveTag == null || liveTag.isBlank()) {
-            return java.util.Optional.empty();   // 不是 project/repo 形态：不是 Harbor 路径
+            return Optional.empty();   // 不是 project/repo 形态：不是 Harbor 路径
         }
         String json = http.get(cred, artifactsNewestUrl(cred, repository.substring(0, slash),
                 repository.substring(slash + 1)));
-        return java.util.Optional.ofNullable(newerTagOf(parsePushed(json), liveTag, pageIsFull(json)));
+        return Optional.ofNullable(newerTagOf(parsePushed(json), liveTag, pageIsFull(json)));
     }
 
     /** 这一页是不是满的（满 = 可能还有更旧的 artifact 没取回来，线上 tag 找不到不代表它不存在）。 */
@@ -194,10 +200,10 @@ public class HarborDialect implements RegistryDialect {
                 if (a.tags == null || a.tags.length == 0 || a.push_time == null) {
                     continue;
                 }
-                java.time.Instant at;
+                Instant at;
                 try {
-                    at = java.time.Instant.parse(a.push_time);
-                } catch (java.time.format.DateTimeParseException e) {
+                    at = Instant.parse(a.push_time);
+                } catch (DateTimeParseException e) {
                     continue;
                 }
                 List<String> names = Arrays.stream(a.tags).map(t -> t.name)
@@ -237,22 +243,22 @@ public class HarborDialect implements RegistryDialect {
     public static String newerTagOf(List<Pushed> artifacts, String liveTag, boolean pageFull) {
         // 引用中带 @ 时按摘要定位线上制品，避免同名标签被重新推送后误判线上版本。
         int at = liveTag.indexOf('@');
-        java.time.Instant live = artifacts.stream()
+        Instant live = artifacts.stream()
                 .filter(a -> at < 0 ? a.tags().contains(liveTag) : liveTag.substring(at + 1).equals(a.digest()))
-                .map(Pushed::pushedAt).max(java.util.Comparator.naturalOrder()).orElse(null);
+                .map(Pushed::pushedAt).max(Comparator.naturalOrder()).orElse(null);
         if (live == null && !pageFull) {
             return null;
         }
         Pushed latest = artifacts.stream()
-                .max(java.util.Comparator.comparing(Pushed::pushedAt)).orElse(null);
+                .max(Comparator.comparing(Pushed::pushedAt)).orElse(null);
         if (latest == null || (live != null && !latest.pushedAt().isAfter(live))) {
             return null;
         }
         return BrowseFormat.tagReference(pickTag(latest.tags()), latest.digest());
     }
 
-    private static final java.util.regex.Pattern SEMVER_LIKE =
-            java.util.regex.Pattern.compile("^v?[0-9]+(\\.[0-9]+)+.*");
+    private static final Pattern SEMVER_LIKE =
+            Pattern.compile("^v?[0-9]+(\\.[0-9]+)+.*");
 
     /**
      * 同一 artifact 挂多个 tag 时确定性地选一个：非 latest 优先；其中类 semver 的优先，
@@ -260,11 +266,11 @@ public class HarborDialect implements RegistryDialect {
      */
     static String pickTag(List<String> tags) {
         return tags.stream()
-                .sorted(java.util.Comparator
+                .sorted(Comparator
                         .comparing((String t) -> "latest".equalsIgnoreCase(t))
                         .thenComparing(t -> !SEMVER_LIKE.matcher(t).matches())
-                        .thenComparing(java.util.Comparator.comparingInt(String::length).reversed())
-                        .thenComparing(java.util.Comparator.naturalOrder()))
+                        .thenComparing(Comparator.comparingInt(String::length).reversed())
+                        .thenComparing(Comparator.naturalOrder()))
                 .findFirst().orElse(tags.get(0));
     }
 
@@ -335,14 +341,14 @@ public class HarborDialect implements RegistryDialect {
     }
 
     /** Harbor {@code /api/v2.0/projects} 的一行（只取用得到的字段） */
-    @lombok.Data static class HarborProject { private String name; }
+    @Data static class HarborProject { private String name; }
 
     /** Harbor {@code .../repositories} 的一行；{@code name} 是 {@code project/repo} 全名 */
-    @lombok.Data static class HarborRepo { private String name; }
+    @Data static class HarborRepo { private String name; }
 
-    @lombok.Data static class HarborSearch {
+    @Data static class HarborSearch {
         private List<SearchRepo> repository;
-        @lombok.Data static class SearchRepo { private String repository_name; }
+        @Data static class SearchRepo { private String repository_name; }
     }
 
     /**
@@ -351,14 +357,14 @@ public class HarborDialect implements RegistryDialect {
      * <p>⚠️ {@code name} 是 **digest**（{@code sha256:…}），人类可读的 tag 在 {@code tags[0].name} ——
      * 见 {@link #tagNameOf}。
      */
-    @lombok.Data static class HarborArtifact {
+    @Data static class HarborArtifact {
         private String name;
         /** artifact 的摘要（Harbor 的真实字段名）；`name` 在带 tag 时通常同值 */
         private String digest;
         private Tag[] tags;
         private String push_time;
         private long size;
-        @lombok.Data static class Tag { private String name; }
+        @Data static class Tag { private String name; }
     }
 
     // ==================== 输入切分（纯） ====================

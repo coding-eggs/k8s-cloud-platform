@@ -6,14 +6,17 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.IssuerSetup;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -42,7 +45,7 @@ class CertificateIssuersTest {
     private final PlatformTenantMapper tenants = mock();
     private final PlatformUserTenantMapper members = mock();
     private final CertificateIssuers issuers = new CertificateIssuers(
-            new CertificateCaStorage(allocations, tenants, members, mock(com.coding.data.mapper.k8s.K8sClusterMapper.class)), "pki");
+            new CertificateCaStorage(allocations, tenants, members, mock(K8sClusterMapper.class)), "pki");
     private KubernetesApiFixture api;
 
     @BeforeEach void setUp() throws IOException { api = new KubernetesApiFixture(); }
@@ -374,7 +377,7 @@ class CertificateIssuersTest {
 
     @Test
     void membershipChecksOnlyConfiguredCaSpaceAndRejectsUnverifiableResources() {
-        var clients = mock(com.coding.k8score.factory.KubernetesClientFactory.class);
+        var clients = mock(KubernetesClientFactory.class);
         var guard = new CertificateAllocationGuard(issuers, allocations, clients);
         var user = new PlatformTenantNamespace();
         user.setClusterId("other");
@@ -386,7 +389,7 @@ class CertificateIssuersTest {
         when(clients.getAdminClient("c")).thenReturn(api.client);
         api.forbid(GLOBAL);
         assertThatThrownBy(() -> guard.checkMembership("t")).hasMessageContaining("无法核对");
-        org.mockito.Mockito.verify(clients, org.mockito.Mockito.never()).getAdminClient("other");
+        Mockito.verify(clients, Mockito.never()).getAdminClient("other");
         api.absent(GLOBAL);
         guard.checkMembership("t");
     }

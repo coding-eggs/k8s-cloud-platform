@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.api.model.PersistentVolumeClaimCondition;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,8 +83,8 @@ class CoreV1PvcConverterTest {
                 .withNewMetadata()
                     .withName("platform-pipeline-ws-r1")
                     .withNamespace("ns1")
-                    .withLabels(java.util.Map.of("platform.pipeline/role", "workspace"))
-                    .withAnnotations(java.util.Map.of(
+                    .withLabels(Map.of("platform.pipeline/role", "workspace"))
+                    .withAnnotations(Map.of(
                             "platform.pipeline/retain-until", "2026-10-21T00:00:00Z"))
                 .endMetadata()
                 .build();

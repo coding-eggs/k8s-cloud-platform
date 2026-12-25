@@ -28,7 +28,9 @@ import com.coding.platformapi.models.ClusterUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,8 +39,10 @@ import java.sql.Date;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 集群管理：kubeconfig 加密入库 + 连通性测试 + K8s 侧开通
@@ -56,7 +60,7 @@ public class ClusterService {
     private final ClusterCapabilityService capabilityService;
     /** ns 切片（{@code ns:<clusterId>:<namespace>}）的唯一读写入口 —— 集群这次聚合的切片经它落地，明细/合计经它读回。 */
     private final NamespaceStatService statService;
-    private final org.springframework.transaction.support.TransactionTemplate tx;
+    private final TransactionTemplate tx;
 
     /** 集群资源聚合快照的 TTL：概览首屏 / 资源明细 / Top-N 共享同一次聚合，短缓存吸收刷新与切 tab 的连带调用。
      *  45s 同 B7 CalicoService（那里的注释也写着「同 B4」）。<b>刻意不挂手工失效点</b>：
@@ -115,7 +119,7 @@ public class ClusterService {
         cluster.setUpdatedAt(now);
         try {
             clusterMapper.insert(cluster);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
+        } catch (DuplicateKeyException e) {
             // 生成列 management_lock 的唯一键兜住了并发创建
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
                     "已经存在管理集群，全局只允许一个 MANAGEMENT");
@@ -465,7 +469,7 @@ public class ClusterService {
         if (slices == null || slices.isEmpty()) {
             return List.of();
         }
-        return slices.stream().filter(java.util.Objects::nonNull).toList();
+        return slices.stream().filter(Objects::nonNull).toList();
     }
 
     private static NodeSummaryDTO nodeSummary(List<NodeHealthDTO> nodes) {
@@ -628,7 +632,7 @@ public class ClusterService {
         if (revision < 0) {
             return List.of();
         }
-        Map<String, Observation> patch = new java.util.LinkedHashMap<>();
+        Map<String, Observation> patch = new LinkedHashMap<>();
         try {
             var env = adminClient.environment(id);
             if (env != null) {

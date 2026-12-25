@@ -1,5 +1,7 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.audit.AuditRecorder;
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
@@ -15,6 +17,7 @@ import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.core.io.ClassPathResource;
@@ -52,7 +55,7 @@ class PipelineAutoDeployServiceTest {
     private final JwtDecoder decoder = mock();
     private final StringRedisTemplate redis = mock();
     private final ValueOperations<String, String> values = mock();
-    private final com.coding.common.audit.AuditRecorder audit = mock(com.coding.common.audit.AuditRecorder.class);
+    private final AuditRecorder audit = mock(AuditRecorder.class);
     private final PipelineAutoDeployService service = new PipelineAutoDeployService(
             runs, apps, executions, releases, credentials, permissions, auth, decoder, redis, audit);
     private final PipelineAutoDeployService.Target target = new PipelineAutoDeployService.Target("push", "app", "api");
@@ -92,7 +95,7 @@ class PipelineAutoDeployServiceTest {
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
         when(decoder.decode("opaque")).thenReturn(jwt);
         when(permissions.permissions("alice", "tenant")).thenReturn(List.of("tenant:application:write"));
-        when(permissions.view("alice", "tenant")).thenReturn(new com.coding.common.components.jwt.AuthorizationView(
+        when(permissions.view("alice", "tenant")).thenReturn(new AuthorizationView(
                 List.of(), List.of("tenant:application:write")));
         when(redis.opsForValue()).thenReturn(values);
         doAnswer(call -> {
@@ -303,7 +306,7 @@ class PipelineAutoDeployServiceTest {
         service.advance(run);
         assertThat(auth.current()).isNull();
         assertThat(K8sServerGateway.delegatedAuthorization()).isNull();
-        verify(audit).record(org.mockito.ArgumentMatchers.argThat(row ->
+        verify(audit).record(ArgumentMatchers.argThat(row ->
                 "42".equals(row.getExecutionId()) && "alice".equals(row.getActorUsername())
                 && "TENANT_MEMBER".equals(row.getAccessMode()) && "TENANT".equals(row.getViewType())
                 && "tenant".equals(row.getTenantId()) && "ns".equals(row.getNamespace())

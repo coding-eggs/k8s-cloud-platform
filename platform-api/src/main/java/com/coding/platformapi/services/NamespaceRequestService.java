@@ -21,11 +21,17 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 import java.util.Objects;
 import java.util.Set;
@@ -33,7 +39,7 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class NamespaceRequestService {
-    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> QUOTAS = Set.of("requestsCpu","limitsCpu","requestsMemory","limitsMemory","pods","persistentVolumeClaims");
     private final AuthContext auth;
     private final NamespaceRequestMapper requests;
@@ -101,8 +107,8 @@ public class NamespaceRequestService {
         }
         r.setTenantId(tenant);
         r.setApplicant(auth.current().getUsername());
-        r.setId(java.util.UUID.nameUUIDFromBytes((tenant + "|" + r.getApplicant() + "|" + r.getId())
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+        r.setId(UUID.nameUUIDFromBytes((tenant + "|" + r.getApplicant() + "|" + r.getId())
+                .getBytes(StandardCharsets.UTF_8)).toString());
         if (requests.submitted(r.getId()) != null) {
             return;
         }
@@ -316,7 +322,7 @@ public class NamespaceRequestService {
                 approveQuotaItems(r);
             }
             r.setExecutionAttempt(decision.approve() ? 1 : 0);
-            r.setReviewedAt(new java.util.Date());
+            r.setReviewedAt(new Date());
             r.setReviewer(actor);
             r.setReason(decision.reason());
             r.setStatus(decision.approve() ? "PROVISIONING" : "REJECTED");
@@ -608,9 +614,9 @@ public class NamespaceRequestService {
         if (!row.getNamespaceUid().equals(preview.uid())) {
             throw new IllegalArgumentException("空间 UID 已改变");
         }
-        var resources = allocations.impact(row).stream().collect(java.util.stream.Collectors.groupingBy(
-                PlatformTenantNamespaceMapper.Impact::category, java.util.LinkedHashMap::new,
-                java.util.stream.Collectors.mapping(PlatformTenantNamespaceMapper.Impact::detail, java.util.stream.Collectors.toList())));
+        var resources = allocations.impact(row).stream().collect(Collectors.groupingBy(
+                PlatformTenantNamespaceMapper.Impact::category, LinkedHashMap::new,
+                Collectors.mapping(PlatformTenantNamespaceMapper.Impact::detail, Collectors.toList())));
         return new NamespaceRecoveryPreview(preview.uid(), preview.pods(), preview.volumes(), preview.workloads(),
                 preview.endpoints(), preview.ownershipWarnings(), resources);
     }

@@ -16,6 +16,7 @@ import com.coding.platformapi.services.PermissionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,7 +30,7 @@ import java.util.List;
  * 本层只做 HTTP 绑定；读/写/热加载全在 {@link PermissionService}（分层约定见 docs/development/backend-layering.md）。
  */
 @Tag(name = "权限点管理", description = "权限点目录 + CRUD（写前裸端点校验）+ 运行时规则热加载")
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 @RestController
 @RequestMapping("/permission")
 @RequiredArgsConstructor

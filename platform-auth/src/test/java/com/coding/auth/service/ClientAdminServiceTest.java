@@ -21,6 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -347,7 +348,7 @@ class ClientAdminServiceTest {
     void resetClientSecretClearsLegacyExpiry() {
         RegisteredClient legacy = RegisteredClient.withId("exp-id").clientId("expired-client")
                 .clientSecret(encoder.encode("old"))
-                .clientSecretExpiresAt(java.time.Instant.now().minusSeconds(86400))
+                .clientSecretExpiresAt(Instant.now().minusSeconds(86400))
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
                 .build();

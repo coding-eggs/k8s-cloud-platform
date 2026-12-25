@@ -15,6 +15,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -48,7 +51,7 @@ class AlertIngestServiceTest {
     private static AlertWebhookRequest.Alert alert(String state, String ns, String startsAt) {
         AlertWebhookRequest.Alert a = new AlertWebhookRequest.Alert();
         a.setStatus(state);   // 字符串，不是对象（见 AlertWebhookRequest 的类注释）
-        a.setLabels(new java.util.LinkedHashMap<>(Map.of(
+        a.setLabels(new LinkedHashMap<>(Map.of(
                 "alertname", "HighCPU", "severity", "warning", "namespace", ns == null ? "" : ns)));
         if (ns == null) {
             a.getLabels().remove("namespace");
@@ -96,7 +99,7 @@ class AlertIngestServiceTest {
 
         PlatformAlertEvent row = captured();
         assertThat(row.getStatus()).isEqualTo("resolved");
-        assertThat(row.getEndsAt()).isEqualTo(java.util.Date.from(Instant.parse("2026-10-17T10:30:00Z")));
+        assertThat(row.getEndsAt()).isEqualTo(Date.from(Instant.parse("2026-10-17T10:30:00Z")));
     }
 
     /**
@@ -148,7 +151,7 @@ class AlertIngestServiceTest {
 
         svc.ingest("c1", List.of(alert("firing", "ns", "2026-10-17T10:00:00.123456Z")));
 
-        assertThat(captured().getStartsAt()).isEqualTo(java.util.Date.from(Instant.parse("2026-10-17T10:00:00.123Z")));
+        assertThat(captured().getStartsAt()).isEqualTo(Date.from(Instant.parse("2026-10-17T10:00:00.123Z")));
     }
 
     /**
@@ -224,7 +227,7 @@ class AlertIngestServiceTest {
         var noKey = alert("firing", null, start);
         noKey.setFingerprint(" ");
         var valid = alert("firing", "valid", start);
-        var stored = svc.ingest("c1", java.util.Arrays.asList(null, noKey, alert("bogus", null, start),
+        var stored = svc.ingest("c1", Arrays.asList(null, noKey, alert("bogus", null, start),
                 alert("firing", "a".repeat(254), start), valid));
         assertThat(stored).hasSize(1);
         assertThat(captured().getNamespace()).isEqualTo("valid");

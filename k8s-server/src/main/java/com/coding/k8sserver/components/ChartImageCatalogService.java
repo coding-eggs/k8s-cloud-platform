@@ -5,6 +5,7 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.image.ImageCatalog;
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.k8sserver.helm.ChartBundle;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
@@ -67,7 +68,7 @@ public class ChartImageCatalogService {
         Map<String, Object> values = YAML.readValue(content, new TypeReference<Map<String, Object>>() { });
         Set<String> images = new LinkedHashSet<>(ImageCatalog.collect(values));
         if (chart.startsWith("components/longhorn/")) {
-            images.add(com.coding.common.models.k8s.dto.LonghornPlan.PROBE_IMAGE);
+            images.add(LonghornPlan.PROBE_IMAGE);
         }
         images.addAll(ChartImagePins.images(file.getParent()));
         return images;

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +33,7 @@ class UsersSecretTest {
 
     @Test
     void mergeKeepsOtherUsersAndOverwritesTheSameName() {
-        var current = java.util.Map.of("alice", b64("old"), "bob", b64("pw-bob"));
+        var current = Map.of("alice", b64("old"), "bob", b64("pw-bob"));
 
         var merged = UsersSecret.merge(current, "alice", "new");
 
@@ -41,7 +42,7 @@ class UsersSecretTest {
 
     @Test
     void removeDropsOnlyThatKey() {
-        var current = java.util.Map.of("alice", b64("a"), "bob", b64("b"));
+        var current = Map.of("alice", b64("a"), "bob", b64("b"));
 
         assertThat(UsersSecret.without(current, "alice")).containsOnlyKeys("bob");
     }
@@ -60,7 +61,7 @@ class UsersSecretTest {
 
     @Test
     void mergeWritesPasswordAndRoleTogetherAndRemoveDropsBoth() {
-        var merged = UsersSecret.merge(java.util.Map.of(), "alice", "pw-123456", "读写");
+        var merged = UsersSecret.merge(Map.of(), "alice", "pw-123456", "读写");
         assertThat(merged).containsKeys("alice", "role.alice");
 
         assertThat(UsersSecret.without(merged, "alice")).isEmpty();

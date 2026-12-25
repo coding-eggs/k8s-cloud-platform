@@ -1,11 +1,13 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
+import com.coding.k8sserver.services.BusinessCredentials;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -33,7 +36,7 @@ class AppInitServiceTest {
     private final ManifestApplier manifests = mock();
     private final KubernetesClientFactory clients = mock();
     private final AppInitService service = new AppInitService(manifests, clients,
-            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
     private final AppInitRequestDTO req = new AppInitRequestDTO();
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;
@@ -46,7 +49,7 @@ class AppInitServiceTest {
     private volatile ConfigMap config;
 
     @BeforeEach void setup() throws IOException {
-        req.setNamespace("demo"); req.setContext(new com.coding.common.models.app.AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
+        req.setNamespace("demo"); req.setContext(new AppExecutionContext("a", "t", "c", "ns", "id", "uid"));
         req.setClusterId("test"); req.setCode("redis");
         req.setJobName("demo-init"); req.setPayload("PING");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

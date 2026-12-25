@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 
 /**
  * 中间件 CR 里镜像地址的改写入口。
@@ -15,7 +16,7 @@ final class Images {
     }
 
     /** 扩缩容路径同款（重写 Pod 模板时镜像不能丢回上游） */
-    static String resolve(String image, com.coding.common.models.middleware.MiddlewareScaleRequestDTO req) {
+    static String resolve(String image, MiddlewareScaleRequestDTO req) {
         if (req == null || image == null || image.isBlank()) {
             return image;
         }

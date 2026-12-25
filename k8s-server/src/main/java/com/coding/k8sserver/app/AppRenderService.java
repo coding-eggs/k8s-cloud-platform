@@ -2,6 +2,7 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppGpuRequest;
+import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.View;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppProblemDTO;
@@ -73,9 +74,9 @@ public class AppRenderService {
                     problems.add(AppProblemDTO.error(node.getKey(), "不支持的节点类型：" + node.getKind()));
                     continue;
                 }
-                java.util.List<com.coding.common.models.app.AppInjectDTO> inject =
-                        req.getInjectByNode() == null ? java.util.List.of()
-                                : req.getInjectByNode().getOrDefault(node.getKey(), java.util.List.of());
+                List<AppInjectDTO> inject =
+                        req.getInjectByNode() == null ? List.of()
+                                : req.getInjectByNode().getOrDefault(node.getKey(), List.of());
                 var selection = AppGpuRequest.from(node.getParams() == null ? Map.of() : node.getParams());
                 if (selection != null && quota == null) {
                     quota = gpu.quota(req.getClusterId(), req.getNamespace());

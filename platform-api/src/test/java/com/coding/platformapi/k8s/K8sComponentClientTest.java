@@ -9,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpMethod;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -53,7 +54,7 @@ class K8sComponentClientTest {
         var gateway = mock(K8sServerGateway.class);
         new K8sComponentClient(gateway).calicoHostEndpoint("c1");
         verify(gateway).exchange(eq(HttpMethod.GET), eq("/components/calico-host-endpoint"),
-                eq(java.util.Map.of("clusterId", "c1")), isNull(), any());
+                eq(Map.of("clusterId", "c1")), isNull(), any());
     }
 
     @Test

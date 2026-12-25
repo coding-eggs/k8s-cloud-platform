@@ -1,5 +1,6 @@
 package com.coding.gateway.audit;
 
+import com.coding.common.audit.AuditTrail;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.gateway.security.GatewayAuthorizationManager;
@@ -16,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.util.Date;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 被拒（403）审计（spec §5）：只有网关知道请求被拒了，故 DENIED 由网关写；SUCCESS/FAILED 仍由业务服务写。
@@ -62,8 +64,8 @@ public class GatewayDeniedAuditor {
         // 与 api 原 AuditDenied.mark 同格式（存量审计行一致）：逗号拼接、无方括号（审计页按 action = 权限码 精确筛选）；没命中权限行 → null
         Set<String> codes = exchange.getAttribute(GatewayAuthorizationManager.DENIED_CODES_ATTR);
         r.setAction(codes == null || codes.isEmpty() ? null : String.join(",", codes));
-        com.coding.common.audit.AuditTrail.mode(r,auth,r.getTenantId());
-        r.setRequestId(java.util.UUID.randomUUID().toString());
+        AuditTrail.mode(r,auth,r.getTenantId());
+        r.setRequestId(UUID.randomUUID().toString());
         r.setExecutionIdentity("NONE");
         r.setResult("DENIED");
         r.setHttpMethod(req.getMethod().name());

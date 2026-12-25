@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -59,12 +60,12 @@ class AppExecutionWorkerTest {
     }
 
     private static boolean saved(PlatformAppExecutionMapper mapper) {
-        return org.mockito.Mockito.mockingDetails(mapper).getInvocations().stream()
+        return Mockito.mockingDetails(mapper).getInvocations().stream()
                 .anyMatch(i -> i.getMethod().getName().equals("updateProgress"));
     }
 
     private static long claimCount(PlatformAppExecutionMapper mapper) {
-        return org.mockito.Mockito.mockingDetails(mapper).getInvocations().stream()
+        return Mockito.mockingDetails(mapper).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("claim")).count();
     }
 
@@ -288,7 +289,7 @@ class AppExecutionWorkerTest {
                 new AppExecutionLease("restarted"),
                 mock(ObjectProvider.class), mock(ObjectProvider.class),
                 new AppExecutionJournal(mock(PlatformAppExecutionLogMapper.class)),
-                mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
+                mock(PlatformTransactionManager.class), 30, Mockito.mock(AppExecutionAudit.class));
         AppExecutionWorker restarted = new AppExecutionWorker(real, executions, new AppExecutionLease("restarted"), 4);
         try {
             PlatformAppExecution orphan = stored(1, "RUNNING");

@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.ContainerDTO;
 import com.coding.common.models.k8s.dto.EnvDTO;
 import com.coding.common.models.k8s.dto.PodSpecDTO;
 import com.coding.common.models.k8s.dto.PodTemplateDTO;
+import com.coding.common.models.k8s.dto.VolumeDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sWorkloadClient;
@@ -188,7 +189,7 @@ class WorkloadServiceObservabilityTest {
     @Test
     void aNonEmptyDirVolumeWithTheSameNameIsRejected() {
         WorkloadDTO existing = workload();
-        var volume = new com.coding.common.models.k8s.dto.VolumeDTO();
+        var volume = new VolumeDTO();
         volume.setName("platform-otel-logs");
         volume.setType("configMap");
         existing.getPodTemplate().getSpec().setVolumes(new ArrayList<>(List.of(volume)));

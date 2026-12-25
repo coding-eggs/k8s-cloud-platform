@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -53,7 +54,7 @@ class EmailSenderTest {
         e.setNamespace("monitor");
         e.setSeverity("critical");
         e.setStatus(status);
-        e.setStartsAt(new java.util.Date());
+        e.setStartsAt(new Date());
         e.setLabels("{\"alertname\":\"" + alertname + "\",\"namespace\":\"monitor\",\"pod\":\"p-0\"}");
         e.setAnnotations("{\"platform_rule\":\"test-rule\","
                 + "\"summary\":\"All Alertmanager instances failed to send notifications.\","

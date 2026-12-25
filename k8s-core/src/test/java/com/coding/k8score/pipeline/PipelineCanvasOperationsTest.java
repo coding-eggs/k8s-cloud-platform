@@ -5,6 +5,7 @@ import com.coding.k8score.pipeline.nodes.GitCloneNode;
 import com.coding.k8score.pipeline.nodes.ImagePushNode;
 import com.coding.k8score.pipeline.nodes.ShellNode;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
+import com.coding.k8score.pipeline.nodes.AllNodes;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
@@ -18,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PipelineCanvasOperationsTest {
 
     private final PipelineNodeRegistry registry =
-            com.coding.k8score.pipeline.nodes.AllNodes.registry();
+            AllNodes.registry();
     private final PipelineCanvasOperations ops =
             new PipelineCanvasOperations(registry, new PipelineRenderer(registry));
 

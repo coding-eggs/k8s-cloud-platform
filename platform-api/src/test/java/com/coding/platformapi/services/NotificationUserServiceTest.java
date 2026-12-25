@@ -9,6 +9,7 @@ import com.coding.data.models.auth.PlatformUserTenant;
 import com.coding.platformapi.models.NotificationUserView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -118,6 +119,6 @@ class NotificationUserServiceTest {
     @Test
     void emailsOf_with_no_ids_does_not_query() {
         assertThat(svc.emailsOf(List.of())).isEmpty();
-        org.mockito.Mockito.verifyNoInteractions(users);
+        Mockito.verifyNoInteractions(users);
     }
 }

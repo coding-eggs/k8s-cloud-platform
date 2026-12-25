@@ -22,11 +22,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 平台用户管理：本地建用户（BCrypt 存密）/ 改资料与启停 / 软删除 + 平台域角色授予/回收
@@ -193,14 +195,14 @@ public class UserService {
         }
         String names = tenants.stream().map(PlatformTenant::getName)
                 .filter(StringUtils::hasText)
-                .collect(java.util.stream.Collectors.joining("、"));
+                .collect(Collectors.joining("、"));
         if (!StringUtils.hasText(names)) {
             return List.of();
         }
         return List.of("该用户同时是「" + names + "」的成员。切入这些租户后只使用对应的租户角色权限。");
     }
 
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revokePlatformRole(String userId, String roleId) {
         var role = roleMapper.selectByPrimaryKey(roleId);
         boolean admin = role != null && ADMIN_ROLE_CODE.equals(role.getCode());

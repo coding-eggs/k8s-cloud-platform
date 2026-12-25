@@ -5,6 +5,7 @@ import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,7 +19,7 @@ class MiddlewareAdapterVersionTest {
     private final MiddlewareAdapter adapter = new RedisMiddlewareAdapter();
 
     private static Pod pod(String... images) {
-        var containers = java.util.Arrays.stream(images)
+        var containers = Arrays.stream(images)
                 .map(img -> new ContainerBuilder().withName("c" + img.hashCode()).withImage(img).build())
                 .toList();
         return new PodBuilder().withNewMetadata().withName("p").endMetadata()

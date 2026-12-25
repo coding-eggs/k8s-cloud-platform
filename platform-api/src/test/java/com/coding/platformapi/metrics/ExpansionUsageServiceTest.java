@@ -11,6 +11,7 @@ import com.coding.data.models.auth.NamespaceRequest;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.services.NamespaceStatService;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.util.regex.Pattern;
@@ -59,7 +60,7 @@ class ExpansionUsageServiceTest {
             count++;
         }
         assertEquals(9, count);
-        for (String metric : java.util.List.of("container_cpu_usage_seconds_total", "container_memory_working_set_bytes")) {
+        for (String metric : List.of("container_cpu_usage_seconds_total", "container_memory_working_set_bytes")) {
             assertTrue(query.getValue().contains(metric + "{cluster_name=\"cluster-a\",namespace=\"shared\",container=\"\",pod!=\"\"}"));
         }
     }

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
@@ -23,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
@@ -42,7 +44,7 @@ public class AppMonitoringService {
     public record Definition(String key, String label, String unit, String kind, boolean goodWhenNonZero) {}
     public record Dependency(String key, String status, String instanceId, List<Definition> metrics) {}
     public record View(long start, long end, int step, List<Workload> workloads, List<Marker> releases,
-                       List<com.coding.common.models.app.AppObjectRefDTO> objects,
+                       List<AppObjectRefDTO> objects,
                        List<Dependency> dependencies, Map<String, Map<String, List<Point>>> data, List<String> issues) {}
     private final PlatformApplicationMapper apps;
     private final PlatformAppReleaseMapper releases;
@@ -89,7 +91,7 @@ public class AppMonitoringService {
                 }
             });
         }
-        var objects = live == null ? List.<com.coding.common.models.app.AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
+        var objects = live == null ? List.<AppObjectRefDTO>of() : AppReleaseService.parseObjects(live.getObjectsJson());
         View view = new View(start, end, hours * 30, workloads, markers, objects, new ArrayList<>(), new LinkedHashMap<>(), new ArrayList<>());
         String clusterName = cluster.getClusterName();
         // Thanos 使用集群名称作为外部标签。同名集群的时序无法按平台 cluster_id 拆分。
@@ -128,7 +130,7 @@ public class AppMonitoringService {
         var queries = new ArrayList<String>();
         var known = new LinkedHashMap<String, Dependency>();
         // 同一应用的依赖共享 20 秒的发现时限。超时后仍可复用已查过的实例结果。
-        long discoveryDeadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+        long discoveryDeadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         for (var dep : dependencies.selectByApp(app.getId())) {
             String id = dep.getInstanceId();
             Dependency row;

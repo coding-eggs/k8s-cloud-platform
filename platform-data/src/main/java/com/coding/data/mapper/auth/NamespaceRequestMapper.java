@@ -1,6 +1,7 @@
 package com.coding.data.mapper.auth;
 
 import com.coding.data.models.auth.NamespaceRequest;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
@@ -30,7 +31,7 @@ public interface NamespaceRequestMapper {
      * @param tenant 租户 ID，未指定时查询所有租户
      * @return 符合条件的记录列表
      */
-    List<com.coding.data.models.auth.PlatformTenantNamespace> soon(@Param("tenant") String tenant);
+    List<PlatformTenantNamespace> soon(@Param("tenant") String tenant);
 
     /**
      * 登记到期提醒，重复记录不再插入。

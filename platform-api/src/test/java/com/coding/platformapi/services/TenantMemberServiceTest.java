@@ -4,14 +4,17 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformRoleMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
+import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantRoleMapper;
 import com.coding.data.models.auth.PlatformRole;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.auth.PlatformUserTenant;
 import com.coding.data.models.auth.PlatformUserTenantRole;
+import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.TenantMemberView;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -35,8 +38,8 @@ class TenantMemberServiceTest {
     PlatformRoleMapper roleMapper = mock(PlatformRoleMapper.class);
     PlatformUserMapper userMapper = mock(PlatformUserMapper.class);
     /** 平台角色查询：默认返回 null（= 非平台用户），需要时按用例打桩 */
-    com.coding.data.mapper.auth.PlatformUserRoleMapper userRoleMapper =
-            mock(com.coding.data.mapper.auth.PlatformUserRoleMapper.class);
+    PlatformUserRoleMapper userRoleMapper =
+            mock(PlatformUserRoleMapper.class);
 
     @Test void add_member_without_tenant_row_rejected() {
         when(utm.exists("u1", "t1")).thenReturn(false);
@@ -185,8 +188,8 @@ class TenantMemberServiceTest {
             .isInstanceOf(IllegalStateException.class);
     }
 
-    private com.coding.data.models.auth.PlatformRole adminRole() {
-        var r = new com.coding.data.models.auth.PlatformRole();
+    private PlatformRole adminRole() {
+        var r = new PlatformRole();
         r.setId("adminRole");
         r.setCode("tenant-admin");
         r.setScope("TENANT");
@@ -236,11 +239,11 @@ class TenantMemberServiceTest {
         return u;
     }
 
-    private final com.coding.platformapi.k8s.K8sLifecycleClient adminClient =
-            mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
+    private final K8sLifecycleClient adminClient =
+            mock(K8sLifecycleClient.class);
 
     private TenantMemberService memberSvc() {
-        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper, adminClient, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
+        return new TenantMemberService(utm, utr, roleMapper, userMapper, userRoleMapper, adminClient, Mockito.mock(AuthorizationInvalidation.class));
     }
 
     // ---------- 平台侧身份不走租户授权（spec 2026-10-31 §3.2） ----------
@@ -278,7 +281,7 @@ class TenantMemberServiceTest {
 
     @Test void firstOrdinaryMemberMustPassCaCheckBeforeInsert() {
         when(utm.hasAllocations("t")).thenReturn(true);
-        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
+        Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
         assertThatThrownBy(() -> memberSvc().addMember("t", "u")).hasMessage("CA");
         verify(utm, never()).insert(any());
     }

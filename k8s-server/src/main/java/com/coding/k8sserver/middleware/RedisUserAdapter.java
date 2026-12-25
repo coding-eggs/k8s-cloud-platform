@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -88,7 +89,7 @@ public class RedisUserAdapter implements MiddlewareUserAdapter {
      * 让进程重新读 Secret：先按平台标签找，再兜底按名字前缀找（老实例可能没打标签）。
      */
     private static void restartWorkloads(KubernetesClient client, MiddlewareUserRef ref) {
-        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        LinkedHashSet<String> names = new LinkedHashSet<>();
         if (ref.instanceId() != null && !ref.instanceId().isBlank()) {
             client.apps().statefulSets().inNamespace(ref.namespace())
                     .withLabel(INSTANCE_LABEL, ref.instanceId()).list().getItems()

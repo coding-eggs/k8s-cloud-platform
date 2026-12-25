@@ -11,10 +11,13 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.platformapi.models.MiddlewareOperationListRequest;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
+import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import com.coding.platformapi.models.MiddlewareDeleteRequest;
+import com.coding.platformapi.models.MiddlewareExposeRequest;
+import com.coding.platformapi.models.MiddlewareExposeView;
 import com.coding.platformapi.models.MiddlewareIndexRequest;
 import com.coding.platformapi.models.MiddlewareOperatorInstallRequest;
 import com.coding.platformapi.models.MiddlewareInstanceDetail;
@@ -31,6 +34,7 @@ import com.coding.platformapi.services.MiddlewareUserService;
 import com.coding.platformapi.models.MiddlewareRenameRequest;
 import com.coding.platformapi.models.MiddlewareQueryRequest;
 import com.coding.platformapi.models.MiddlewareScaleRequest;
+import com.coding.platformapi.services.MiddlewareExposeService;
 import com.coding.common.security.AuthContext;
 import com.coding.platformapi.services.MiddlewareService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,13 +55,13 @@ public class MiddlewareController {
 
     private final MiddlewareService service;
     private final MiddlewareUserService users;
-    private final com.coding.platformapi.services.MiddlewareExposeService expose;
+    private final MiddlewareExposeService expose;
 
     @Autowired
     private AuthContext auth;
 
     public MiddlewareController(MiddlewareService service, MiddlewareUserService users,
-                                com.coding.platformapi.services.MiddlewareExposeService expose) {
+                                MiddlewareExposeService expose) {
         this.service = service;
         this.users = users;
         this.expose = expose;
@@ -65,7 +69,7 @@ public class MiddlewareController {
 
     @PostMapping("/instance/expose/list")
     @Operation(summary = "实例的对外访问方式（每个可暴露端点一行）")
-    public ResponseData<com.coding.platformapi.models.MiddlewareExposeView> exposeList(
+    public ResponseData<MiddlewareExposeView> exposeList(
             @RequestBody MiddlewareQueryRequest request) {
         return new ResponseData<>(expose.list(request.getInstanceId(), auth.effectiveTenantId(request.getTenantId())));
     }
@@ -74,8 +78,8 @@ public class MiddlewareController {
     @Auditable(action = AuditAction.MIDDLEWARE_EXPOSE,
             target = "#request.instanceId + '/' + #request.endpointKey + '=' + #request.mode")
     @Operation(summary = "修改端点的对外访问方式（不暴露 / 网关 / NodePort），立即生效")
-    public ResponseData<com.coding.platformapi.models.MiddlewareExposeView> exposeUpdate(
-            @RequestBody com.coding.platformapi.models.MiddlewareExposeRequest request) {
+    public ResponseData<MiddlewareExposeView> exposeUpdate(
+            @RequestBody MiddlewareExposeRequest request) {
         return new ResponseData<>(expose.update(request.getInstanceId(), request.getEndpointKey(), request.getMode(),
                 auth.effectiveTenantId(request.getTenantId())));
     }
@@ -224,7 +228,7 @@ public class MiddlewareController {
 
     @PostMapping("/instance/metrics")
     @Operation(summary = "实例监控曲线（CPU/内存/网络/磁盘，跨该实例全部 Pod 聚合）")
-    public ResponseData<com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse> metrics(
+    public ResponseData<MiddlewareMetricsResponse> metrics(
             @RequestBody MiddlewareMetricsRequest request) {
         request.setTenantId(auth.effectiveTenantId(request.getTenantId()));
         return new ResponseData<>(service.metrics(request));

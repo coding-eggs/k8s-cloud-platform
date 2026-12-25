@@ -4,13 +4,16 @@ import com.coding.common.components.permission.PermissionCrossCheck;
 import com.coding.common.components.permission.PermissionCrossCheck.Endpoint;
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.common.components.permission.PlatformServices;
+import com.coding.common.components.permission.PodTerminalRoute;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 启动期交叉校验：枚举真实 RequestMappingHandlerMapping 的全部端点，
@@ -39,12 +42,12 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
-        List<Endpoint> eps = new java.util.ArrayList<>(MvcEndpoints.live(requestMappingHandlerMapping));
+        List<Endpoint> eps = new ArrayList<>(MvcEndpoints.live(requestMappingHandlerMapping));
         // WebSocket handlers do not appear in RequestMappingHandlerMapping.
-        for (var entry : com.coding.common.components.permission.PodTerminalRoute.values()) {
+        for (var entry : PodTerminalRoute.values()) {
             eps.add(new Endpoint("GET", entry.path()));
             if (!registry.requiredCodes(PlatformServices.API, "GET", entry.path())
-                    .orElse(java.util.Set.of()).equals(java.util.Set.of(entry.permission()))) {
+                    .orElse(Set.of()).equals(Set.of(entry.permission()))) {
                 throw new IllegalStateException("终端权限配置错误，请核对权限迁移脚本 " + entry.path());
             }
         }

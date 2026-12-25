@@ -4,6 +4,7 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 
 import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Map;
 
 /**
@@ -51,13 +52,13 @@ public final class HarborSecretObjects {
     static String randomPassword() {
         byte[] bytes = new byte[24];
         RANDOM.nextBytes(bytes);
-        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /** Harbor 硬要求 16 字符：12 字节随机 → 16 个 base64 字符 */
     public static String randomSecretKey() {
         byte[] bytes = new byte[12];
         RANDOM.nextBytes(bytes);
-        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

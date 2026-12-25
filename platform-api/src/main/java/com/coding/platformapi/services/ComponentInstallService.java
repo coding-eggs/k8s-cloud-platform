@@ -5,8 +5,10 @@ import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.image.ImageMirroring;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
@@ -14,6 +16,7 @@ import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
@@ -25,6 +28,7 @@ import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.components.ThanosRetention;
 import com.coding.platformapi.components.ValueTemplate;
+import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
@@ -45,9 +49,11 @@ import com.coding.platformapi.models.ObjectStorageCreateBucket;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
 import com.coding.platformapi.images.ImageRegistryService;
+import com.coding.platformapi.images.ImageSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.util.StringUtils;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
@@ -61,9 +67,13 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -118,8 +128,8 @@ public class ComponentInstallService {
     private static final int DEFAULT_OTEL_SAMPLING = 10;
     private static final int DEFAULT_OTEL_REPLICAS = 1;
     /** K8s quantity 的轻量校验（CPU：200m / 1；内存：256Mi / 1Gi） */
-    private static final java.util.regex.Pattern QUANTITY =
-            java.util.regex.Pattern.compile("\\d+(\\.\\d+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?");
+    private static final Pattern QUANTITY =
+            Pattern.compile("\\d+(\\.\\d+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?");
     private static final String DEFAULT_ES_ENDPOINT = "https://es-es-http.default.svc:9200";
     /** Tempo 用独立桶，不与 Thanos 共用（Thanos 的桶是 thanos） */
     private static final String DEFAULT_MINIO_BUCKET = "tempo";
@@ -146,7 +156,7 @@ public class ComponentInstallService {
     private final ObjectStorageService objectStorage;
     private final TenantService tenantService;
     /** 镜像来源：解析该集群的镜像仓库，并把 values 里的镜像改写到平台 Harbor */
-    private final com.coding.platformapi.images.ImageRegistryService imageRegistry;
+    private final ImageRegistryService imageRegistry;
     private final K8sClient k8s;
     /** 应用端口池：缩小池子前查「新范围之外还在用的端口」 */
     private final IngressPortService ingressPorts;
@@ -264,7 +274,7 @@ public class ComponentInstallService {
                     || !seaweed.getMasterSize().equals(old.getMasterSize())
                     || !seaweed.getVolumeSize().equals(old.getVolumeSize())
                     || !seaweed.getFilerSize().equals(old.getFilerSize())) {
-                storageClasses.requireProvisioning(req.getClusterId(), java.util.Set.of(seaweed.getStorageClass()), "配置 SeaweedFS 存储");
+                storageClasses.requireProvisioning(req.getClusterId(), Set.of(seaweed.getStorageClass()), "配置 SeaweedFS 存储");
             }
         }
         // Harbor：暴露方式 + 访问地址；route 模式额外要求 istio（HTTPRoute 挂在 external-gateway 上）
@@ -374,7 +384,7 @@ public class ComponentInstallService {
                 }
                 for (String key : release.editableValues().keySet()) {
                     if (key.endsWith(".storageClassName") || key.endsWith(".storageClass")) {
-                        names.add(java.util.Objects.toString(readPath(release.contractValues(), key), ""));
+                        names.add(Objects.toString(readPath(release.contractValues(), key), ""));
                     }
                 }
             }
@@ -392,24 +402,24 @@ public class ComponentInstallService {
                 tektonProfile, otel);
         // 镜像来源：只把「仓库地址」传给 k8s-server，由它在写 values 之前把 **chart 默认 values** 里的
         // 镜像改写掉（chart 文件在 k8s-server 里，platform-api 看不到）。harbor 组件例外 —— 永远走官方。
-        com.coding.platformapi.images.ImageSource imageSource =
+        ImageSource imageSource =
                 (gpu || longhorn) && baseline != null && (req.getImageSource() == null || req.getImageSource().isBlank())
-                        ? com.coding.platformapi.images.ImageSource.saved(previousPlatform)
-                        : com.coding.platformapi.images.ImageSource.of(req.getImageSource());
+                        ? ImageSource.saved(previousPlatform)
+                        : ImageSource.of(req.getImageSource());
         // 自举类组件（calico）：chart 在 k8s-server 里整份跳过改写，这里也不必解析仓库地址。
         // 名单来源与改写侧一致 —— ImageMirroring（表单里也不会给出「平台 Harbor」这个选项）
         boolean officialOnlyChart = effective.stream()
-                .anyMatch(r -> com.coding.common.models.image.ImageMirroring
+                .anyMatch(r -> ImageMirroring
                         .officialOnlyChart(r.chartCode()));
         if (!uninstall && !officialOnlyChart && !"harbor".equals(req.getComponentCode())
                 && "PLATFORM".equalsIgnoreCase(req.getImageSource())) {
             imageRegistry.requirePlatform(req.getClusterId());
         }
-        com.coding.platformapi.images.ImageRegistry imageRegistryOfThisInstall =
+        ImageRegistry imageRegistryOfThisInstall =
                 "harbor".equals(req.getComponentCode())
                         || uninstall || officialOnlyChart
-                        || imageSource != com.coding.platformapi.images.ImageSource.PLATFORM
-                        ? com.coding.platformapi.images.ImageRegistry.OFFICIAL
+                        || imageSource != ImageSource.PLATFORM
+                        ? ImageRegistry.OFFICIAL
                         : imageRegistry.resolve(req.getClusterId());
         final List<ReleaseSpec> releases = effective;
         // 保留原始可编辑值用于重试，发给 Helm 的副本按本次预检转换。
@@ -448,7 +458,7 @@ public class ComponentInstallService {
         op.setStartedAt(new Date());
         try {
             mapper.insert(op);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
+        } catch (DuplicateKeyException e) {
             // 生成列 running_lock 的唯一键兜住了并发：两个请求都过了 countRunning 检查
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "该组件正在执行安装/升级，请等待当前操作结束");
@@ -488,8 +498,8 @@ public class ComponentInstallService {
      *
      * <p>数据来自 k8s-server（chart 文件在那边），这里只负责把该集群的镜像仓库传下去。
      */
-    public List<com.coding.common.models.k8s.dto.ImageListItemDTO> imageList(String clusterId) {
-        com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
+    public List<ImageListItemDTO> imageList(String clusterId) {
+        ImageRegistry registry = imageRegistry.resolve(clusterId);
         return client.listImages(clusterId, registry.host(), registry.project());
     }
 
@@ -510,9 +520,9 @@ public class ComponentInstallService {
         if ("PLATFORM".equalsIgnoreCase(query.imageSource())) {
             imageRegistry.requirePlatform(query.clusterId());
         }
-        var registry = com.coding.platformapi.images.ImageSource.of(query.imageSource())
-                == com.coding.platformapi.images.ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
-                : com.coding.platformapi.images.ImageRegistry.OFFICIAL;
+        var registry = ImageSource.of(query.imageSource())
+                == ImageSource.PLATFORM ? imageRegistry.resolve(query.clusterId())
+                : ImageRegistry.OFFICIAL;
         return client.longhornPreflight(new LonghornPlan.Probe(query.clusterId(), query.plan(), registry.host(), registry.project()));
     }
 
@@ -897,7 +907,7 @@ public class ComponentInstallService {
                                                                   SeaweedInstallRequest seaweed,
                                                                   HarborInstallRequest harbor,
                                                                   AppGatewayHttps.Settings istioHttps,
-                                                                  com.coding.platformapi.images.ImageSource imageSource) {
+                                                                  ImageSource imageSource) {
         Map<String, Object> snapshot = snapshotOf(releases);
         Map<String, Object> platform = new LinkedHashMap<>();
         if (recipe.platformAlerting() && alertWebhookUrl != null) {
@@ -1231,7 +1241,7 @@ public class ComponentInstallService {
         String wanted = isBlank(tenantId) ? null : ObjectStorageService.bucketName(tenantId, name);
         // 必须精确匹配 t-<8 位租户短码>-<名字>：只按后缀匹配会把别的租户的 `xxx-tempo` 认成自己的桶，
         // Tempo 就会往别人的桶里写数据
-        String pattern = "^t-[0-9a-f]{8}-" + java.util.regex.Pattern.quote(name) + "$";
+        String pattern = "^t-[0-9a-f]{8}-" + Pattern.quote(name) + "$";
         ObjectStorageBucketView bucket = objectStorage.listBuckets(clusterId, tenantId).stream()
                 .filter(b -> wanted != null
                         ? wanted.equals(b.getBucket())
@@ -1509,8 +1519,8 @@ public class ComponentInstallService {
 
     // ==================== Harbor（镜像仓库） ====================
 
-    private static final java.util.Set<String> HARBOR_MODES =
-            java.util.Set.of("route", "loadBalancer", "nodePort");
+    private static final Set<String> HARBOR_MODES =
+            Set.of("route", "loadBalancer", "nodePort");
     private static final int DEFAULT_HARBOR_NODE_PORT = 30002;
     private static final int DEFAULT_HARBOR_PORT = 80;
     private static final int DEFAULT_HARBOR_DB_PORT = 5432;
@@ -1532,18 +1542,18 @@ public class ComponentInstallService {
     @Value("${platform.harbor.tls-key-file:}")
     String harborTlsKeyFile = "";
 
-    private static final java.util.Set<String> HARBOR_DB_SSL_MODES =
-            java.util.Set.of("disable", "require", "verify-ca", "verify-full");
+    private static final Set<String> HARBOR_DB_SSL_MODES =
+            Set.of("disable", "require", "verify-ca", "verify-full");
     /** 外部 Redis 单实例地址 host:port（sentinel 列表暂不支持） */
-    private static final java.util.regex.Pattern HARBOR_REDIS_ADDR =
-            java.util.regex.Pattern.compile("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}$");
+    private static final Pattern HARBOR_REDIS_ADDR =
+            Pattern.compile("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}$");
 
     /** 访问地址：不带 scheme/path/端口（端口在各自的独立字段里），全小写 */
-    private static final java.util.regex.Pattern HARBOR_HOST =
-            java.util.regex.Pattern.compile("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$");
+    private static final Pattern HARBOR_HOST =
+            Pattern.compile("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$");
 
-    private static final java.util.regex.Pattern IPV4 =
-            java.util.regex.Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
+    private static final Pattern IPV4 =
+            Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
 
     /** 表单 > 上次成功 > 默认（nodePort / 30002 / 80） */
     @SuppressWarnings("unchecked")
@@ -2066,7 +2076,7 @@ public class ComponentInstallService {
             Map<String, String> out = new LinkedHashMap<>();
             for (PersistentVolumeClaimDTO pvc : list == null ? List.<PersistentVolumeClaimDTO>of() : list) {
                 if (pvc.getName() != null) {
-                    out.put(pvc.getName(), java.util.Objects.toString(pvc.getStorageClassName(), ""));
+                    out.put(pvc.getName(), Objects.toString(pvc.getStorageClassName(), ""));
                 }
             }
             return out;
@@ -2091,8 +2101,8 @@ public class ComponentInstallService {
     // ==================== 对象存储（SeaweedFS） ====================
 
     /** 容量格式：10Gi / 200Mi / 1Ti（不接受裸数字，避免 30 被当成 30 字节） */
-    private static final java.util.regex.Pattern SEAWEED_SIZE =
-            java.util.regex.Pattern.compile("^[1-9]\\d*(Mi|Gi|Ti)$");
+    private static final Pattern SEAWEED_SIZE =
+            Pattern.compile("^[1-9]\\d*(Mi|Gi|Ti)$");
 
     /** 表单 > 上次成功 > 默认；StorageClass 没有默认（没选就由 {@link #requireSeaweed} 拒） */
     @SuppressWarnings("unchecked")
@@ -2269,8 +2279,8 @@ public class ComponentInstallService {
                      ThanosInstallRequest thanos, CalicoInstallRequest calico, OtelInstallRequest otel,
                      SeaweedInstallRequest seaweed, HarborInstallRequest harbor, IstioHttps istioHttps,
                      TempoPlatformStorage tempoPlatform,
-                     com.coding.platformapi.images.ImageRegistry registry) {
-        com.coding.platformapi.images.ImageRegistry registryForRun = registry;
+                     ImageRegistry registry) {
+        ImageRegistry registryForRun = registry;
         PlatformComponentOperation running = new PlatformComponentOperation();
         running.setId(id);
         running.setStatus(RUNNING);
@@ -2601,7 +2611,7 @@ public class ComponentInstallService {
     }
 
     private static List<ReleaseInstallSpecDTO> toDtos(
-            List<ReleaseSpec> releases, com.coding.platformapi.images.ImageRegistry registry, CalicoInstallRequest calico) {
+            List<ReleaseSpec> releases, ImageRegistry registry, CalicoInstallRequest calico) {
         List<ReleaseInstallSpecDTO> out = new ArrayList<>();
         for (ReleaseSpec r : releases) {
             ReleaseInstallSpecDTO dto = new ReleaseInstallSpecDTO();
@@ -2655,7 +2665,7 @@ public class ComponentInstallService {
                 continue;
             }
             Object listener = row.get("listener");
-            String protocol = listener == null ? "" : listener.toString().trim().toUpperCase(java.util.Locale.ROOT);
+            String protocol = listener == null ? "" : listener.toString().trim().toUpperCase(Locale.ROOT);
             if (protocol.isEmpty()) {
                 continue;
             }
@@ -2714,11 +2724,11 @@ public class ComponentInstallService {
             }
         }
         IngressPortPool.assertNoOverlap(pool, rows);
-        List<com.coding.data.models.system.PlatformIngressPort> stranded = ingressPorts.activeOutside(clusterId, pool);
+        List<PlatformIngressPort> stranded = ingressPorts.activeOutside(clusterId, pool);
         if (stranded != null && !stranded.isEmpty()) {
             String detail = stranded.stream()
                     .map(p -> p.getAppId() + " / " + p.getServiceKey() + " / " + p.getPort())
-                    .collect(java.util.stream.Collectors.joining("；"));
+                    .collect(Collectors.joining("；"));
             throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT,
                     (pool == null ? "不能停用应用端口池：" : "新的应用端口池范围之外")
                             + "还有应用在用的端口（应用 / 服务 / 端口）：" + detail

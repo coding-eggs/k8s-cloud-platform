@@ -13,8 +13,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -54,7 +56,7 @@ public class SecurityBeans {
 
     /** 权限闭包解析（TTL 缓存）。网关注册同一个类、同一份 Redis，键形状是两边的契约。 */
     @Bean
-    @org.springframework.context.annotation.Primary
+    @Primary
     public JwtPermissionResolver permissionClosureResolver(PermissionClosureService closureService,
                                                            RedisJsonCache cache,
                                                            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttlSeconds) {
@@ -62,8 +64,8 @@ public class SecurityBeans {
     }
 
     @Bean
-    ComponentAuthorization componentAuthorization(org.springframework.security.oauth2.jwt.JwtDecoder decoder,
-            com.coding.common.components.jwt.PermissionClosureService permissions,
+    ComponentAuthorization componentAuthorization(JwtDecoder decoder,
+            PermissionClosureService permissions,
             @Value("${jwt.data-key:data}") String dataKey) {
         return new ComponentAuthorization(decoder, permissions, dataKey);
     }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import java.util.Date;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -13,5 +14,5 @@ public class ObjectStorageQuotaView {
     private int used;
     private int maxBuckets;
     private String updatedBy;
-    private java.util.Date updatedAt;
+    private Date updatedAt;
 }

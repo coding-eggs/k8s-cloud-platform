@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
@@ -129,7 +130,7 @@ public class AlertService {
         throw new IllegalArgumentException("请先选择有权访问的租户或平台视图");
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public List<PlatformAlertEventMapper.HandlingEntry> handling(long id, String action, String note) {
         var actor = authContext.current();
         if (mapper.lockEvent(id, alertTenant(actor)) == null) {

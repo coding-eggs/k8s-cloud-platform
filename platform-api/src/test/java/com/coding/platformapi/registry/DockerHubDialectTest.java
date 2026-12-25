@@ -6,6 +6,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.URI;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,7 +108,7 @@ class DockerHubDialectTest {
         // 现象是「打中文/带空格的搜索没候选」，看不出任何线索
         String url = DockerHubDialect.searchUrl("my team");
         assertThat(url).doesNotContain(" ");
-        assertThat(java.net.URI.create(url).getRawQuery()).contains("my%20team");
+        assertThat(URI.create(url).getRawQuery()).contains("my%20team");
     }
 
     @Test

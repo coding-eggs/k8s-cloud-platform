@@ -5,12 +5,18 @@ import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.middleware.MiddlewareOperatorInstaller.WorkloadStatus;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.Answers;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,8 +36,8 @@ class MiddlewareOperatorInstallerTest {
     private final MiddlewareOperatorInstaller installer =
             new MiddlewareOperatorInstaller(helm, charts, clients, new MiddlewareOperatorCatalog()) {
                 @Override
-                io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
-                        io.fabric8.kubernetes.client.KubernetesClient client, String name) {
+                CustomResourceDefinition crdOrNull(
+                        KubernetesClient client, String name) {
                     return null;   // 预检：CRD 都不存在
                 }
             };
@@ -46,8 +52,8 @@ class MiddlewareOperatorInstallerTest {
                 eq("platform-middleware-system"), any(HelmRunner.InstallOptions.class)))
                 .thenReturn(new HelmResult(true, 0, "deployed"));
 
-        var kube = mock(io.fabric8.kubernetes.client.KubernetesClient.class,
-                org.mockito.Answers.RETURNS_DEEP_STUBS);
+        var kube = mock(KubernetesClient.class,
+                Answers.RETURNS_DEEP_STUBS);
         when(clients.getAdminClient("c1")).thenReturn(kube);
 
         installer.installHelm("c1", "redis");
@@ -61,13 +67,13 @@ class MiddlewareOperatorInstallerTest {
         var installer = new MiddlewareOperatorInstaller(helm, charts, clients,
                 new MiddlewareOperatorCatalog()) {
             @Override
-            io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
-                    io.fabric8.kubernetes.client.KubernetesClient client, String name) {
-                return mock(io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition.class);
+            CustomResourceDefinition crdOrNull(
+                    KubernetesClient client, String name) {
+                return mock(CustomResourceDefinition.class);
             }
 
             @Override
-            WorkloadStatus workloadStatus(io.fabric8.kubernetes.client.KubernetesClient client, String kind, String name) {
+            WorkloadStatus workloadStatus(KubernetesClient client, String kind, String name) {
                 return "strimzi-cluster-operator".equals(name) ? new WorkloadStatus(1, 1, false) : WorkloadStatus.UNKNOWN;
             }
         };
@@ -107,13 +113,13 @@ class MiddlewareOperatorInstallerTest {
             WorkloadStatus second = statefulSet;
 
             @Override
-            io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
-                    io.fabric8.kubernetes.client.KubernetesClient client, String name) {
-                return mock(io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition.class);
+            CustomResourceDefinition crdOrNull(
+                    KubernetesClient client, String name) {
+                return mock(CustomResourceDefinition.class);
             }
 
             @Override
-            WorkloadStatus workloadStatus(io.fabric8.kubernetes.client.KubernetesClient client, String kind, String name) {
+            WorkloadStatus workloadStatus(KubernetesClient client, String kind, String name) {
                 return "Deployment".equals(kind) ? deployment : second;
             }
         };
@@ -180,9 +186,9 @@ class MiddlewareOperatorInstallerTest {
         var installer = new MiddlewareOperatorInstaller(helm, charts, clients,
                 new MiddlewareOperatorCatalog()) {
             @Override
-            io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
-                    io.fabric8.kubernetes.client.KubernetesClient client, String name) {
-                return mock(io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition.class);
+            CustomResourceDefinition crdOrNull(
+                    KubernetesClient client, String name) {
+                return mock(CustomResourceDefinition.class);
             }
         };
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
@@ -200,7 +206,7 @@ class MiddlewareOperatorInstallerTest {
     void unannotatedCrdsAreRejectedForChartsThatShipCrdsInTemplates() {
         var installer = installerWithCrd(Map.of(), Map.of());
         when(clients.getAdminClient("c1")).thenReturn(
-                mock(io.fabric8.kubernetes.client.KubernetesClient.class));
+                mock(KubernetesClient.class));
 
         assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
                 new MiddlewareOperatorCatalog().require("postgresql")))
@@ -213,9 +219,9 @@ class MiddlewareOperatorInstallerTest {
         // 若一律当"外部 CRD"拒掉，平台就再也装不回来了（真集群踩过：首次安装失败后重装被挡）
         var installer = installerWithCrd(Map.of(), Map.of());
         when(clients.getAdminClient("c1")).thenReturn(
-                mock(io.fabric8.kubernetes.client.KubernetesClient.class));
+                mock(KubernetesClient.class));
 
-        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+        for (String code : List.of("rabbitmq", "mysql", "redis", "kafka")) {
             var entry = new MiddlewareOperatorCatalog().require(code);
             assertThat(Path.of("src/main/resources/charts/middleware", code, entry.chartVersion(), "chart/crds"))
                     .isDirectory();
@@ -227,9 +233,9 @@ class MiddlewareOperatorInstallerTest {
     void crdsOwnedByAnotherReleaseAreAlwaysRejected() {
         var installer = installerWithCrd(Map.of(), Map.of("meta.helm.sh/release-name", "someone-else"));
         when(clients.getAdminClient("c1")).thenReturn(
-                mock(io.fabric8.kubernetes.client.KubernetesClient.class));
+                mock(KubernetesClient.class));
 
-        for (String code : java.util.List.of("rabbitmq", "mysql", "redis", "kafka")) {
+        for (String code : List.of("rabbitmq", "mysql", "redis", "kafka")) {
             assertThatThrownBy(() -> installer.assertCrdsNotForeign("c1",
                     new MiddlewareOperatorCatalog().require(code)))
                     .hasMessageContaining("另一个 Helm release");
@@ -239,10 +245,10 @@ class MiddlewareOperatorInstallerTest {
     private MiddlewareOperatorInstaller installerWithCrd(Map<String, String> labels, Map<String, String> annotations) {
         return new MiddlewareOperatorInstaller(helm, charts, clients, new MiddlewareOperatorCatalog()) {
             @Override
-            io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition crdOrNull(
-                    io.fabric8.kubernetes.client.KubernetesClient client, String name) {
-                var crd = mock(io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition.class);
-                var meta = new io.fabric8.kubernetes.api.model.ObjectMeta();
+            CustomResourceDefinition crdOrNull(
+                    KubernetesClient client, String name) {
+                var crd = mock(CustomResourceDefinition.class);
+                var meta = new ObjectMeta();
                 meta.setLabels(labels);
                 meta.setAnnotations(annotations);
                 when(crd.getMetadata()).thenReturn(meta);
@@ -288,7 +294,7 @@ class MiddlewareOperatorInstallerTest {
         assertThat(chart.resolve("crds/crd.yaml")).isRegularFile();
 
         var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
-        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        var yaml = YAMLMapper.builder().build().readTree(values);
         assertThat(yaml.at("/image/repository").asString())
                 .isEqualTo("harbor.ackcp.cloud/docker.io/percona/percona-server-mysql-operator");
         assertThat(yaml.path("watchAllNamespaces").asBoolean()).isTrue();
@@ -299,7 +305,7 @@ class MiddlewareOperatorInstallerTest {
         var entry = new MiddlewareOperatorCatalog().require("milvus");
         Path chart = Path.of("src/main/resources/charts/middleware/milvus", entry.chartVersion(), "chart");
         var values = installer.operatorValues(chart, entry, "harbor.ackcp.cloud", "");
-        var yaml = tools.jackson.dataformat.yaml.YAMLMapper.builder().build().readTree(values);
+        var yaml = YAMLMapper.builder().build().readTree(values);
         assertThat(yaml.at("/image/repository").asString()).isEqualTo("harbor.ackcp.cloud/docker.io/milvusdb/milvus-operator");
         assertThat(yaml.at("/image/tag").asString()).isEqualTo("v" + entry.chartVersion());
         assertThat(yaml.path("enableWebhook").asBoolean(true)).isFalse();

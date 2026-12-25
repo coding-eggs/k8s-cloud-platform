@@ -1,7 +1,9 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.models.system.PlatformApplication;
 
@@ -25,8 +27,8 @@ final class AppGuard {
 
     static void checkOwnership(PlatformApplicationMapper apps, PlatformApplication row, String tenantId) {
         if (tenantId == null && apps.ownershipConflict(row)) {
-            throw com.coding.common.security.NamespaceOwnership.mismatch();
+            throw NamespaceOwnership.mismatch();
         }
-        com.coding.common.audit.AuditTrail.target(row.getTenantId(),row.getClusterId(),row.getNamespace());
+        AuditTrail.target(row.getTenantId(),row.getClusterId(),row.getNamespace());
     }
 }

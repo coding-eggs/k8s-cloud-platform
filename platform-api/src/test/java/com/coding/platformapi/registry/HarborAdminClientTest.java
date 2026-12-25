@@ -3,6 +3,8 @@ package com.coding.platformapi.registry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -46,7 +48,7 @@ class HarborAdminClientTest {
                 .andExpect(content().json("""
                         {"schedule":{"type":"Custom","cron":"0 7 4,16 * * *"},
                          "parameters":{"delete_tag":false,"delete_untagged":true,"dry_run":false}}
-                        """, org.springframework.test.json.JsonCompareMode.STRICT))
+                        """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess());
         readPlan(PLAN.replace("\"id\":4", "\"id\":6"));
         assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isTrue();
@@ -65,7 +67,7 @@ class HarborAdminClientTest {
                 .andExpect(content().json("""
                         {"schedule":{"type":"Weekly","cron":"0 0 1 * * 0"},
                          "parameters":{"workers":3,"delete_tag":true,"delete_untagged":false,"dry_run":true}}
-                        """, org.springframework.test.json.JsonCompareMode.STRICT))
+                        """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess());
         readPlan(plan);
         assertThat(client.refreshGcSchedule(BASE, "admin", "pw")).isTrue();
@@ -93,7 +95,7 @@ class HarborAdminClientTest {
     void onlyRecoverFailedPutIfTheOldScheduleHasDisappeared() {
         readPlan(PLAN);
         server.expect(requestTo(GC)).andExpect(method(PUT))
-                .andRespond(withStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR));
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
         readPlan("");
         server.expect(requestTo(GC)).andExpect(method(PUT)).andRespond(withSuccess());
         readPlan(PLAN);
@@ -128,7 +130,7 @@ class HarborAdminClientTest {
         server.expect(requestTo(BASE + "/api/v2.0/projects"))
                 .andExpect(method(POST))
                 .andExpect(content().json("{\"project_name\":\"t-acme\",\"public\":false}"))
-                .andRespond(withStatus(org.springframework.http.HttpStatus.CREATED));
+                .andRespond(withStatus(HttpStatus.CREATED));
         server.expect(requestTo(BASE + "/api/v2.0/projects/" + PROJECT))
                 .andExpect(method(GET))
                 .andRespond(withSuccess("{\"project_id\":9,\"name\":\"t-acme\"}", APPLICATION_JSON));
@@ -163,7 +165,7 @@ class HarborAdminClientTest {
                 .andRespond(withStatus(NOT_FOUND));
         server.expect(requestTo(BASE + "/api/v2.0/projects"))
                 .andExpect(method(POST))
-                .andRespond(withStatus(org.springframework.http.HttpStatus.CONFLICT));
+                .andRespond(withStatus(HttpStatus.CONFLICT));
         server.expect(requestTo(BASE + "/api/v2.0/projects/" + PROJECT))
                 .andExpect(method(GET))
                 .andRespond(withSuccess("{\"project_id\":11,\"name\":\"t-acme\"}", APPLICATION_JSON));
@@ -196,7 +198,7 @@ class HarborAdminClientTest {
     void non2xxCarriesTheStatusButNotTheBody() {
         server.expect(requestTo(BASE + "/api/v2.0/robots"))
                 .andExpect(method(POST))
-                .andRespond(withStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR)
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
                         .body("{\"secret\":\"leaked\"}"));
 
         assertThatThrownBy(() -> client.createRobot(BASE, "admin", "pw", PROJECT))

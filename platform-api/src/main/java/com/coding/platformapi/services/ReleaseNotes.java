@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.models.AppReleasePreviewView.CommitMessage;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,7 +28,7 @@ final class ReleaseNotes {
         JsonNode sources = byRun.computeIfAbsent(run.getRunName(), ignored -> {
             try {
                 return JSON.readTree(run.getSourceJson());
-            } catch (tools.jackson.core.JacksonException e) {
+            } catch (JacksonException e) {
                 // 旧归档缺少源码信息时，仍然可以按摘要发布。
                 return JSON.createArrayNode();
             }

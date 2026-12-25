@@ -7,6 +7,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.*;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.math.BigDecimal;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -60,7 +61,7 @@ public class GpuQuotaManagement {
         }
         var rules = GpuQuotaRules.observe(t.client);
         var hard = limits(live);
-        var requested = change.limits() == null ? Map.<String,java.math.BigDecimal>of() : change.limits();
+        var requested = change.limits() == null ? Map.<String,BigDecimal>of() : change.limits();
         if (change.revoke() != null) {
             for (String id : change.revoke()) {
                 if (!hard.containsKey(KEY + id) || requested.containsKey(id)) {
@@ -73,7 +74,7 @@ public class GpuQuotaManagement {
             String id = entry.getKey();
             var value = entry.getValue();
             if (!rules.ids().contains(id) || value == null || value.signum()<0 || value.stripTrailingZeros().scale()>0
-                    || value.compareTo(java.math.BigDecimal.valueOf(Integer.MAX_VALUE))>0) {
+                    || value.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE))>0) {
                 throw invalid("需选择已发现的 DRA 规格并填写非负整数张数");
             }
             long target = value.longValueExact();

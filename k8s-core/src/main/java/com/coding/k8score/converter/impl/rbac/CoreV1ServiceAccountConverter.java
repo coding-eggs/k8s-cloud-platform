@@ -16,7 +16,7 @@ import java.util.Map;
 public class CoreV1ServiceAccountConverter implements CommonConverter<ServiceAccount, ServiceAccountDTO> {
 
     @Override
-    public io.fabric8.kubernetes.api.model.ServiceAccount convert(ServiceAccountDTO dto) {
+    public ServiceAccount convert(ServiceAccountDTO dto) {
         ServiceAccount sa = new ServiceAccount();
 
         String ns = dto.getNamespace() != null ? dto.getNamespace() : "";

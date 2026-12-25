@@ -5,16 +5,21 @@ import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppSpecDTO;
 import com.coding.k8sserver.chart.Violation;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,15 +70,15 @@ class AppRenderServiceTest {
     }
 
     /** ChartBundle 会校验目录里有 Chart.yaml；测试里造一个最小 chart 目录即可。 */
-    private static AppRenderService service(Path tempDir) throws java.io.IOException {
+    private static AppRenderService service(Path tempDir) throws IOException {
         Path chart = tempDir.resolve("app/workload/1.0.0/chart");
-        java.nio.file.Files.createDirectories(chart);
-        java.nio.file.Files.writeString(chart.resolve("Chart.yaml"), """
+        Files.createDirectories(chart);
+        Files.writeString(chart.resolve("Chart.yaml"), """
                 apiVersion: v2
                 name: app-workload
                 version: 1.0.0
                 """);
-        var guard = org.mockito.Mockito.mock(com.coding.k8sserver.components.TenantSchedulingGuard.class);
+        var guard = Mockito.mock(TenantSchedulingGuard.class);
         return new AppRenderService(fakeHelm(tempDir), new ChartBundle(tempDir.toString()), null, null, guard);
     }
 
@@ -89,13 +94,13 @@ class AppRenderServiceTest {
                 kind: ConfigMap
                 metadata: {name: demo-api-env, namespace: demo, labels: {platform.coding/app-node: api}}
                 """);
-        request.setRetainedNodes(java.util.Set.of("api"));
+        request.setRetainedNodes(Set.of("api"));
         var renderer = service(tempDir);
         var result = renderer.render(request);
         assertThat(result.getProblems()).isEmpty();
         assertThat(result.getObjects()).filteredOn(o -> "api".equals(o.getRetainedNode())).hasSize(2);
         assertThat(result.getManifest()).contains("demo-api-env", "demo-web");
-        request.setRetainedNodes(java.util.Set.of("missing"));
+        request.setRetainedNodes(Set.of("missing"));
         assertThat(renderer.render(request).getProblems()).anyMatch(p -> p.getMessage().contains("missing"));
     }
 

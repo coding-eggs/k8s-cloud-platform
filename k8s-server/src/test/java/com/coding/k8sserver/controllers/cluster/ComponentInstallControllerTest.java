@@ -4,29 +4,55 @@ import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
 import io.fabric8.kubernetes.client.V1ApiextensionAPIGroupDSL;
+import io.fabric8.kubernetes.client.VersionInfo;
 import io.fabric8.kubernetes.client.dsl.ApiextensionsAPIGroupDSL;
+import io.fabric8.kubernetes.client.dsl.MixedOperation;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
+import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import org.assertj.core.api.Assertions;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8sserver.components.AccessBoundary;
+import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.APIResourceBuilder;
+import io.fabric8.kubernetes.api.model.APIResourceListBuilder;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,20 +63,20 @@ import static org.mockito.Mockito.when;
 
 class ComponentInstallControllerTest {
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"istio,istio-gateway,external-gateway", "prometheus-operator,prometheus-operator,platform-kps"})
+    @ParameterizedTest
+    @CsvSource({"istio,istio-gateway,external-gateway", "prometheus-operator,prometheus-operator,platform-kps"})
     void bothInstallOrdersCheckTheGatewayMonitor(String component, String chart, String release) {
         var helm = mock(HelmRunner.class);
         var ok = new HelmResult(true, 0, "ok");
-        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean())).thenReturn(ok);
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
         when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
-        var kube = mock(io.fabric8.kubernetes.client.KubernetesClient.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
-        var ns = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var kube = mock(KubernetesClient.class, Mockito.RETURNS_DEEP_STUBS);
+        var ns = mock(NonNamespaceOperation.class);
         var deployments = kube.apps().deployments();
-        org.mockito.Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
-        var deployment = mock(io.fabric8.kubernetes.client.dsl.RollableScalableResource.class);
-        org.mockito.Mockito.doReturn(deployment).when(ns).withName("external-gateway");
+        Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
+        var deployment = mock(RollableScalableResource.class);
+        Mockito.doReturn(deployment).when(ns).withName("external-gateway");
         when(deployment.get()).thenReturn(null);
         var req = request(null, release);
         req.setComponentCode(component);
@@ -58,7 +84,7 @@ class ComponentInstallControllerTest {
         req.getReleases().get(0).setNamespace("istio".equals(component) ? "istio-system" : "monitor");
 
         var result = controller(helm, kube).apply(req).getData();
-        org.mockito.Mockito.verify(deployment).get();
+        Mockito.verify(deployment).get();
         assertThat(result.isSuccess()).isEqualTo(!"istio".equals(component));
     }
 
@@ -70,7 +96,7 @@ class ComponentInstallControllerTest {
     @Test
     void itRendersThenAppliesAndReportsSuccess() {
         HelmRunner helm = mock(HelmRunner.class);
-        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(true, 0, "rendered"));
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
                 .thenReturn(new HelmResult(true, 0, "dry-ok"));
@@ -92,7 +118,7 @@ class ComponentInstallControllerTest {
                     "status", Map.of("conditions", List.of(Map.of("type", "Ready", "status", "Unknown",
                             "reason", "NodeStatusUnknown")))))));
             var helm = mock(HelmRunner.class);
-            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean()))
                     .thenReturn(new HelmResult(true, 0, "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: exporter}\n"));
             when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
                     .thenReturn(new HelmResult(true, 0, ""));
@@ -109,11 +135,11 @@ class ComponentInstallControllerTest {
     void revocationBetweenReleasesKeepsCompletedResultsAndSkipsAllPendingOnes() {
         var helm = mock(HelmRunner.class);
         var ok = new HelmResult(true, 0, "ok");
-        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean())).thenReturn(ok);
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
         when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
         var auth = mock(ComponentAuthorization.class);
-        org.mockito.Mockito.doNothing().doThrow(new ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
+        Mockito.doNothing().doThrow(new ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
                 .when(auth).checkCurrent(false);
         var req = request(null, "one");
         req.setReleases(List.of(req.getReleases().getFirst(), request(null, "two").getReleases().getFirst(),
@@ -123,32 +149,32 @@ class ComponentInstallControllerTest {
         assertThat(result.getMessage()).contains("two 未执行", "已无权");
         assertThat(result.getReleases()).extracting(r -> r.getReleaseName()).containsExactly("one", "two", "three");
         assertThat(result.getReleases()).extracting(r -> r.getStatus()).containsExactly("SUCCESS", "SKIPPED", "SKIPPED");
-        org.mockito.Mockito.verify(helm).renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
-        org.mockito.Mockito.verify(helm).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+        Mockito.verify(helm).renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean());
+        Mockito.verify(helm).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
     }
 
     @Test
     void aFailedAuthorizationLookupCannotRunHelmOrExposeInternalErrors() {
         var helm = mock(HelmRunner.class);
         var auth = mock(ComponentAuthorization.class);
-        org.mockito.Mockito.doThrow(new IllegalStateException("query diagnostic")).when(auth).checkCurrent(false);
+        Mockito.doThrow(new IllegalStateException("query diagnostic")).when(auth).checkCurrent(false);
         var r = controller(helm, mock(ManifestApplier.class), kubeClient("1", "35"), auth).apply(request()).getData();
         assertThat(r.getReleases().getFirst().getStatus()).isEqualTo("SKIPPED");
         assertThat(r.getMessage()).contains("无法核实").doesNotContain("query diagnostic", "已无权");
-        org.mockito.Mockito.verifyNoInteractions(helm);
+        Mockito.verifyNoInteractions(helm);
     }
 
     @Test
     void aRenderFailureStopsBeforeTouchingTheCluster() {
         HelmRunner helm = mock(HelmRunner.class);
-        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(false, 1, "values path not found"));
 
         ComponentInstallResultDTO r = controller(helm).apply(request()).getData();
 
         assertThat(r.isSuccess()).isFalse();
         assertThat(r.getMessage()).contains("预检");
-        org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
+        Mockito.verify(helm, Mockito.never())
                 .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
     }
 
@@ -178,7 +204,7 @@ class ComponentInstallControllerTest {
     private static HelmRunner calicoHelm(Runnable onApply, boolean success) {
         var helm = mock(HelmRunner.class);
         var ok = new HelmResult(true, 0, "ok");
-        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean())).thenReturn(ok);
         when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
         when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
             onApply.run();
@@ -206,8 +232,8 @@ class ComponentInstallControllerTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void calicoEditReadsLiveModeAndPatchesOnlyTheExplicitSwitch(boolean enable) throws Exception {
         try (var api = new KubernetesApiFixture()) {
             platformCalico(api);
@@ -225,15 +251,15 @@ class ComponentInstallControllerTest {
             spec.setCalicoHostEndpointResourceVersion(live.resourceVersion());
             var result = controller.apply(request).getData();
             assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
-            var patch = tools.jackson.databind.json.JsonMapper.builder().build()
+            var patch = JsonMapper.builder().build()
                     .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
             assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of("autoCreate", desired))))));
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"stale", "missing-version", "external", "legacy",
+    @ParameterizedTest
+    @ValueSource(strings = {"stale", "missing-version", "external", "legacy",
             "missing-config", "custom-template", "no-default"})
     void calicoRejectsUnsafeEditsBeforeApplyingTheOperator(String scenario) throws Exception {
         try (var api = new KubernetesApiFixture()) {
@@ -274,7 +300,7 @@ class ComponentInstallControllerTest {
             assertThat(result.isSuccess()).isFalse();
             assertThat(result.getMessage()).contains(live.editable() ? "刷新" : live.reason());
             assertThat(api.written("PATCH", CALICO_CONFIG)).isNull();
-            org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
+            Mockito.verify(helm, Mockito.never())
                     .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
         }
     }
@@ -283,7 +309,7 @@ class ComponentInstallControllerTest {
     void aMissingHostEndpointSectionDefaultsToOffOnAnExistingNodeController() throws Exception {
         try (var api = new KubernetesApiFixture()) {
             platformCalico(api);
-            var config = new java.util.HashMap<>(calicoConfig("Enabled"));
+            var config = new HashMap<>(calicoConfig("Enabled"));
             config.put("spec", Map.of("controllers", Map.of("node", Map.of("syncLabels", "Enabled"))));
             api.get(CALICO_CONFIG, config);
             var live = controller(mock(HelmRunner.class), api.client).calicoHostEndpoint("c1").getData();
@@ -299,7 +325,7 @@ class ComponentInstallControllerTest {
             api.write("PATCH", CALICO_CONFIG, 200, calicoConfig("Enabled"));
             var result = controller(helm, api.client).apply(calicoRequest("INSTALL")).getData();
             assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
-            var patch = tools.jackson.databind.json.JsonMapper.builder().build()
+            var patch = JsonMapper.builder().build()
                     .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
             assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of(
@@ -308,8 +334,8 @@ class ComponentInstallControllerTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {
+    @ParameterizedTest
+    @ValueSource(strings = {
             "upgrade", "existing-config", "existing-installation", "already-enabled", "helm-failure"})
     void calicoDoesNotOverrideExistingSettingsOrWriteAfterHelmFailure(String scenario) throws Exception {
         try (var api = new KubernetesApiFixture()) {
@@ -346,18 +372,18 @@ class ComponentInstallControllerTest {
     @SuppressWarnings({"unchecked", "rawtypes"})
     void calicoTimesOutWithoutSeedingAnIncompleteControllersConfiguration() {
         var kube = mock(KubernetesClient.class);
-        var resources = mock(io.fabric8.kubernetes.client.dsl.MixedOperation.class);
+        var resources = mock(MixedOperation.class);
         var config = mock(Resource.class);
-        when(kube.genericKubernetesResources(any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)))
+        when(kube.genericKubernetesResources(any(CustomResourceDefinitionContext.class)))
                 .thenReturn(resources);
         when(resources.withName("default")).thenReturn(config);
-        when(config.waitUntilCondition(any(), org.mockito.ArgumentMatchers.eq(3L),
-                org.mockito.ArgumentMatchers.eq(java.util.concurrent.TimeUnit.MINUTES)))
-                .thenThrow(mock(io.fabric8.kubernetes.client.KubernetesClientTimeoutException.class));
+        when(config.waitUntilCondition(any(), ArgumentMatchers.eq(3L),
+                ArgumentMatchers.eq(TimeUnit.MINUTES)))
+                .thenThrow(mock(KubernetesClientTimeoutException.class));
         var result = controller(calicoHelm(() -> {}, true), kube).apply(calicoRequest("INSTALL")).getData();
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getMessage()).contains("Calico 已安装", "HostEndpoint 初始化超时", "calico-kube-controllers");
-        org.mockito.Mockito.verify(config, org.mockito.Mockito.never()).create();
+        Mockito.verify(config, Mockito.never()).create();
     }
 
     @Test
@@ -379,16 +405,16 @@ class ComponentInstallControllerTest {
 
         assertThat(r.isSuccess()).isTrue();
         assertThat(r.getReleases().get(0).getStatus()).isEqualTo("SUCCESS");
-        org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
+        Mockito.verify(helm, Mockito.never())
                 .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
         @SuppressWarnings("unchecked")
-        org.mockito.ArgumentCaptor<java.util.List<String>> crds =
-                org.mockito.ArgumentCaptor.forClass(java.util.List.class);
-        org.mockito.Mockito.verify(manifests).waitCrdsEstablished(anyString(), crds.capture());
+        ArgumentCaptor<List<String>> crds =
+                ArgumentCaptor.forClass(List.class);
+        Mockito.verify(manifests).waitCrdsEstablished(anyString(), crds.capture());
         assertThat(crds.getValue()).containsExactly("installations.operator.tigera.io");
         // 清单里缺 namespace 的命名空间级对象落到 release 的命名空间，而不是静默进 default
-        org.mockito.Mockito.verify(manifests).applyServerSide(anyString(), anyString(),
-                org.mockito.ArgumentMatchers.eq(request("SERVER_SIDE_APPLY", "platform-calico-crds")
+        Mockito.verify(manifests).applyServerSide(anyString(), anyString(),
+                ArgumentMatchers.eq(request("SERVER_SIDE_APPLY", "platform-calico-crds")
                         .getReleases().get(0).getNamespace()));
     }
 
@@ -407,10 +433,10 @@ class ComponentInstallControllerTest {
         controller(helm, manifests, kubeClient("1", "37+"))
                 .apply(request("SERVER_SIDE_APPLY", "platform-calico-crds"));
 
-        org.mockito.Mockito.verify(helm).renderFull(
+        Mockito.verify(helm).renderFull(
                 anyString(), any(), any(), anyString(),
-                org.mockito.ArgumentMatchers.eq("1.37"),
-                org.mockito.ArgumentMatchers.eq(
+                ArgumentMatchers.eq("1.37"),
+                ArgumentMatchers.eq(
                         List.of("admissionregistration.k8s.io/v1/MutatingAdmissionPolicy")));
     }
 
@@ -436,7 +462,7 @@ class ComponentInstallControllerTest {
 
         assertThat(r.isSuccess()).isFalse();
         assertThat(r.getReleases()).hasSize(1);
-        org.mockito.Mockito.verify(helm, org.mockito.Mockito.never())
+        Mockito.verify(helm, Mockito.never())
                 .apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
     }
 
@@ -457,9 +483,9 @@ class ComponentInstallControllerTest {
         // Harbor 的组件命名空间（harbor）不在租户分配表里：走通用 GET /secrets（命名空间域，
         // 要求显式 tenantId + 分配关系）会被边界拒成「管理员代操作需显式指定 tenantId」。
         // 平台侧读自己组件的口令，只能走这扇 PLATFORM 小门，而且只回口令这一个键。
-        String encoded = java.util.Base64.getEncoder().encodeToString(
-                "s3cret".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        var secret = new io.fabric8.kubernetes.api.model.SecretBuilder()
+        String encoded = Base64.getEncoder().encodeToString(
+                "s3cret".getBytes(StandardCharsets.UTF_8));
+        var secret = new SecretBuilder()
                 .addToData("HARBOR_ADMIN_PASSWORD", encoded)
                 .addToData("secretKey", encoded)
                 .build();
@@ -475,15 +501,15 @@ class ComponentInstallControllerTest {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static io.fabric8.kubernetes.client.KubernetesClient kubeWithHarborSecret(
-            io.fabric8.kubernetes.api.model.Secret secret) {
-        io.fabric8.kubernetes.client.KubernetesClient client = kubeClient("1", "35");
-        io.fabric8.kubernetes.client.dsl.MixedOperation secrets =
-                mock(io.fabric8.kubernetes.client.dsl.MixedOperation.class);
-        io.fabric8.kubernetes.client.dsl.NonNamespaceOperation namespaceOp =
-                mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
-        io.fabric8.kubernetes.client.dsl.Resource named =
-                mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+    private static KubernetesClient kubeWithHarborSecret(
+            Secret secret) {
+        KubernetesClient client = kubeClient("1", "35");
+        MixedOperation secrets =
+                mock(MixedOperation.class);
+        NonNamespaceOperation namespaceOp =
+                mock(NonNamespaceOperation.class);
+        Resource named =
+                mock(Resource.class);
         when(client.secrets()).thenReturn(secrets);
         when(secrets.inNamespace("harbor")).thenReturn(namespaceOp);
         when(namespaceOp.withName("platform-harbor-secrets")).thenReturn(named);
@@ -491,9 +517,9 @@ class ComponentInstallControllerTest {
         return client;
     }
 
-    private static com.coding.common.models.k8s.dto.HarborSecretsRequestDTO harborSecrets() {
-        com.coding.common.models.k8s.dto.HarborSecretsRequestDTO req =
-                new com.coding.common.models.k8s.dto.HarborSecretsRequestDTO();
+    private static HarborSecretsRequestDTO harborSecrets() {
+        HarborSecretsRequestDTO req =
+                new HarborSecretsRequestDTO();
         req.setClusterId("c1");
         req.setNamespace("harbor");
         req.setSecretName("platform-harbor-secrets");
@@ -501,23 +527,23 @@ class ComponentInstallControllerTest {
     }
 
     /** 模拟集群发现：k8s 1.3x 只提供 MutatingAdmissionPolicy 的 v1 */
-    private static io.fabric8.kubernetes.client.KubernetesClient kubeClient(String major, String minor) {
-        io.fabric8.kubernetes.client.KubernetesClient client =
-                mock(io.fabric8.kubernetes.client.KubernetesClient.class);
-        io.fabric8.kubernetes.client.VersionInfo version =
-                mock(io.fabric8.kubernetes.client.VersionInfo.class);
+    private static KubernetesClient kubeClient(String major, String minor) {
+        KubernetesClient client =
+                mock(KubernetesClient.class);
+        VersionInfo version =
+                mock(VersionInfo.class);
         when(version.getMajor()).thenReturn(major);
         when(version.getMinor()).thenReturn(minor);
         when(client.getKubernetesVersion()).thenReturn(version);
         when(client.getApiResources("admissionregistration.k8s.io/v1")).thenReturn(
-                new io.fabric8.kubernetes.api.model.APIResourceListBuilder()
-                        .withResources(List.of(new io.fabric8.kubernetes.api.model.APIResourceBuilder()
+                new APIResourceListBuilder()
+                        .withResources(List.of(new APIResourceBuilder()
                                 .withName("mutatingadmissionpolicies").build()))
                         .build());
         when(client.getApiResources("admissionregistration.k8s.io/v1beta1")).thenReturn(
-                new io.fabric8.kubernetes.api.model.APIResourceListBuilder().build());
+                new APIResourceListBuilder().build());
         when(client.getApiResources("admissionregistration.k8s.io/v1alpha1")).thenReturn(
-                new io.fabric8.kubernetes.api.model.APIResourceListBuilder().build());
+                new APIResourceListBuilder().build());
         return client;
     }
 
@@ -526,12 +552,12 @@ class ComponentInstallControllerTest {
     }
 
     private static ComponentInstallController controller(
-            HelmRunner helm, io.fabric8.kubernetes.client.KubernetesClient kube) {
+            HelmRunner helm, KubernetesClient kube) {
         return controller(helm, mock(ManifestApplier.class), kube);
     }
 
     private static ComponentInstallController controller(
-            HelmRunner helm, ManifestApplier manifests, io.fabric8.kubernetes.client.KubernetesClient kube) {
+            HelmRunner helm, ManifestApplier manifests, KubernetesClient kube) {
         return controller(helm, manifests, kube, mock(ComponentAuthorization.class));
     }
 
@@ -545,7 +571,7 @@ class ComponentInstallControllerTest {
         when(bundle.chartDir("tigera-operator", "v3.33.0"))
                 .thenReturn(Path.of("src/main/resources/charts/components/tigera-operator/v3.33.0/chart"));
         return new ComponentInstallController(helm, manifests, bundle, factory,
-                mock(ResourceAccessResolver.class), mock(com.coding.k8sserver.components.ChartImageCatalogService.class), auth);
+                mock(ResourceAccessResolver.class), mock(ChartImageCatalogService.class), auth);
     }
 
     @Test
@@ -554,18 +580,18 @@ class ComponentInstallControllerTest {
         var kube = mock(KubernetesClient.class);
         var ext = mock(ApiextensionsAPIGroupDSL.class);
         var v1 = mock(V1ApiextensionAPIGroupDSL.class);
-        var crds = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var crds = mock(NonNamespaceOperation.class);
         var crd = mock(Resource.class);
         when(kube.apiextensions()).thenReturn(ext);
         when(ext.v1()).thenReturn(v1);
         when(v1.customResourceDefinitions()).thenReturn(crds);
         when(crds.withName(ExternalGatewayObjects.CRD_NAME)).thenReturn(crd);
         when(crd.get()).thenReturn(new CustomResourceDefinition());
-        var ns = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
-        var gateways = mock(io.fabric8.kubernetes.client.dsl.MixedOperation.class);
+        var ns = mock(NonNamespaceOperation.class);
+        var gateways = mock(MixedOperation.class);
         when(kube.genericKubernetesResources(ExternalGatewayObjects.CRD)).thenReturn(gateways);
         when(gateways.inNamespace("istio-system")).thenReturn(ns);
-        var resource = mock(io.fabric8.kubernetes.client.dsl.Resource.class, org.mockito.Mockito.RETURNS_SELF);
+        var resource = mock(Resource.class, Mockito.RETURNS_SELF);
         when(ns.withName("external-gateway")).thenReturn(resource);
         when(ns.resource(any(GenericKubernetesResource.class))).thenReturn(resource);
         var controller = controller(mock(HelmRunner.class), kube);
@@ -594,8 +620,8 @@ class ComponentInstallControllerTest {
         request.setListeners(List.of(harbor));
         request.setMerge(true);
         assertThat(controller.externalGateway(request).getData()).isTrue();
-        var captor = org.mockito.ArgumentCaptor.forClass(GenericKubernetesResource.class);
-        org.mockito.Mockito.verify(ns).resource(captor.capture());
+        var captor = ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        Mockito.verify(ns).resource(captor.capture());
         var merged = captor.getValue();
         assertThat(ExternalGatewayObjects.configuredHttps(merged)).isEqualTo(settings);
         assertThat(ExternalGatewayObjects.allowedListenerLabelsOf(merged)).isEqualTo(labels);
@@ -603,14 +629,14 @@ class ComponentInstallControllerTest {
 
         when(resource.get()).thenReturn(merged);
         request.setIstioHttps(new AppGatewayHttps.Settings("new.example.org", "new-tls"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.externalGateway(request))
+        Assertions.assertThatThrownBy(() -> controller.externalGateway(request))
                 .hasMessageContaining("只有 Istio 组件");
         request.setMerge(false);
         request.setAllowedListenerLabels(labels);
         http.setName("replacement");
         request.setListeners(List.of(http));
         assertThat(controller.externalGateway(request).getData()).isTrue();
-        org.mockito.Mockito.verify(ns, org.mockito.Mockito.times(2)).resource(captor.capture());
+        Mockito.verify(ns, Mockito.times(2)).resource(captor.capture());
         var reapplied = captor.getValue();
         assertThat(ExternalGatewayObjects.configuredHttps(reapplied)).isEqualTo(request.getIstioHttps());
         var spec = (Map<?, ?>) reapplied.getAdditionalProperties().get("spec");
@@ -635,11 +661,11 @@ class ComponentInstallControllerTest {
             var ok = new HelmResult(true, 0, "");
             boolean installed = !"INSTALL".equals(action);
             when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
-            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean())).thenReturn(ok);
             when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
-            var withConfig = new java.util.ArrayList<Boolean>();
+            var withConfig = new ArrayList<Boolean>();
             when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
-                withConfig.add(java.nio.file.Files.readString(call.getArgument(2)).contains("TektonConfig"));
+                withConfig.add(Files.readString(call.getArgument(2)).contains("TektonConfig"));
                 return ok;
             });
             assertThat(controller(helm).apply(req).getData().isSuccess()).isTrue();
@@ -668,9 +694,9 @@ class ComponentInstallControllerTest {
             tempo.setChartCode("tempo");
             req.setReleases(List.of(bootstrap, tempo, complete));
             when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(installed);
-            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(ok);
+            when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean())).thenReturn(ok);
             when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
-            var applied = new java.util.ArrayList<String>();
+            var applied = new ArrayList<String>();
             when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
                 String name = call.getArgument(3);
                 applied.add(name);

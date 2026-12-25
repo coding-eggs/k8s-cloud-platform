@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,8 +52,8 @@ class MonitoringStorageTest {
 
     @Test
     void retryCanRevertToAutomaticPlacementAndDefaultClass() {
-        var selector = new java.util.LinkedHashMap<>(Map.of("kubernetes.io/hostname", "old", "zone", "east"));
-        var storage = new java.util.LinkedHashMap<>(Map.of("storageClass", "local", "size", "20Gi"));
+        var selector = new LinkedHashMap<>(Map.of("kubernetes.io/hostname", "old", "zone", "east"));
+        var storage = new LinkedHashMap<>(Map.of("storageClass", "local", "size", "20Gi"));
         Map<String, Map<String, Object>> retry = Map.of("platform-thanos", Map.of("receive",
                 Map.of("nodeSelector", selector, "persistence", storage)));
         MonitoringStorage.clearRetrySelections(retry, Map.of("receive.nodeSelector", "", "receive.persistence.storageClass", ""));

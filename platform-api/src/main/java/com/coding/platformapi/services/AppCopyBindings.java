@@ -20,6 +20,7 @@ import com.coding.platformapi.models.AppCopyStatus.Item;
 import com.coding.platformapi.models.AppServiceRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -143,7 +144,7 @@ public class AppCopyBindings {
         retire(appId, pending -> pending.hostPathChecks().removeAll(selected));
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void forgetDependency(String appId, String key) {
         retire(appId, pending -> pending.dependencies().remove(key) != null);
     }

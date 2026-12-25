@@ -8,6 +8,8 @@ import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformApplicationReferenceMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
@@ -16,11 +18,14 @@ import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppPending;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.models.AppCanaryRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -51,7 +56,7 @@ class AppCanaryServiceTest {
     private final NodePortAllocator nodePorts = mock(NodePortAllocator.class);
     private AppCanaryService canary;
     private PlatformApplication app;
-    private com.coding.platformapi.metrics.MetricsService metrics;
+    private MetricsService metrics;
 
     @BeforeEach
     void setUp() {
@@ -62,9 +67,9 @@ class AppCanaryServiceTest {
         executions = mock(PlatformAppExecutionMapper.class);
         K8sAppClient client = mock(K8sAppClient.class);
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
-                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
-                mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class),
-                mock(MiddlewareService.class), client, mock(AppCopyBindings.class), Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
+                mock(PlatformMiddlewareInstanceMapper.class),
+                mock(PlatformApplicationReferenceMapper.class),
+                mock(MiddlewareService.class), client, mock(AppCopyBindings.class), Runnable::run, Mockito.mock(AppExecutionAuthorization.class));
         ClusterComponentService componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
@@ -77,7 +82,7 @@ class AppCanaryServiceTest {
                 new AppFeatureGate(new ComponentFeatureGuard(componentFlags), componentFlags,
                         mock(GatewayService.class), mock(StorageClassService.class)),
                 mock(IngressPortService.class), mock(AppCopyBindings.class), mock(ReleaseArtifactLookup.class));
-        metrics = mock(com.coding.platformapi.metrics.MetricsService.class);
+        metrics = mock(MetricsService.class);
         canary = new AppCanaryService(apps, services, releaseService, pipeline, metrics,
                 mock(AppVolumeGuard.class));
 
@@ -193,8 +198,8 @@ class AppCanaryServiceTest {
         other.put("nodePort", 32397);
         live(Map.of("api", svc("1", "gateway-http"), "other", other));
         row("api", svc("1", "gateway-http"));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
-                .when(nodePorts).checkRelease(org.mockito.ArgumentMatchers.eq(app), any());
+        Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+                .when(nodePorts).checkRelease(ArgumentMatchers.eq(app), any());
 
         assertThatThrownBy(() -> canary.start(start("2"), "bob", "t1"))
                 .isInstanceOfSatisfying(CloudPlatformException.class, ex -> assertThat(ex.getCode()).isEqualTo(10054));
@@ -479,7 +484,7 @@ class AppCanaryServiceTest {
         u.setWeight(50);
         canary.update(u, "bob", "t1");
         ArgumentCaptor<PlatformAppRelease> cap = ArgumentCaptor.forClass(PlatformAppRelease.class);
-        verify(releases, org.mockito.Mockito.times(2)).insert(cap.capture());
+        verify(releases, Mockito.times(2)).insert(cap.capture());
         AppCanary.Spec s = AppCanary.of(AppSnapshot.parse(cap.getAllValues().get(1).getSnapshotJson()).services().get("api"));
         assertThat(s.external()).isFalse();
         assertThat(s.weight()).isEqualTo(50);
@@ -513,7 +518,7 @@ class AppCanaryServiceTest {
     @Test
     void metricsReturnsInternalOnlyForUnexposedL7Service() {
         liveWithApp(Map.of("api", inCanary(svc("1", null), svc("2", null))), L7);
-        when(metrics.canaryCompare(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any()))
+        when(metrics.canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(Map.of("stable", Map.of("rps", 1.0), "canary", Map.of()));
 
         var view = canary.metrics("app1", "api", "15m", "t1");
@@ -522,14 +527,14 @@ class AppCanaryServiceTest {
         assertThat(view.internal().stable()).containsEntry("rps", 1.0);
         assertThat(view.external()).isNull();
         verify(metrics).canaryCompare("c1", "demo", "shop-api", "shop-api-canary", "15m", false, "waypoint");
-        verify(metrics, org.mockito.Mockito.times(1))
-                .canaryCompare(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        verify(metrics, Mockito.times(1))
+                .canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any());
     }
 
     @Test
     void metricsReturnsExternalOnlyWithoutL7() {
         live(Map.of("api", inCanary(svc("1", "gateway-http"), svc("2", "gateway-http"))));
-        when(metrics.canaryCompare(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any()))
+        when(metrics.canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(Map.of("stable", Map.of(), "canary", Map.of()));
 
         var view = canary.metrics("app1", "api", "15m", "t1");
@@ -537,8 +542,8 @@ class AppCanaryServiceTest {
         assertThat(view.internal()).isNull();
         assertThat(view.external()).isNotNull();
         verify(metrics).canaryCompare("c1", "demo", "shop-api", "shop-api-canary", "15m", false, "source");
-        verify(metrics, org.mockito.Mockito.times(1))
-                .canaryCompare(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        verify(metrics, Mockito.times(1))
+                .canaryCompare(any(), any(), any(), any(), any(), ArgumentMatchers.anyBoolean(), any());
     }
 
 

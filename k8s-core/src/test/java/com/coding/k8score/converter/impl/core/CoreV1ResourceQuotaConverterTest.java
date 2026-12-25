@@ -2,9 +2,11 @@ package com.coding.k8score.converter.impl.core;
 
 import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
 import com.coding.common.models.k8s.dto.ResourceQuotaUsedDTO;
+import com.coding.k8score.operations.core.GpuNativeQuota;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuota;
 import io.fabric8.kubernetes.api.model.ResourceQuotaBuilder;
+import io.fabric8.kubernetes.api.model.ResourceQuotaStatusBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -26,7 +28,7 @@ class CoreV1ResourceQuotaConverterTest {
     }
 
     @Test void onlyOwnedGpuObjectsWithoutOtherHardKeysAreIndependentOfTheScalarQuota() {
-        var gpu = com.coding.k8score.operations.core.GpuNativeQuota.NAME;
+        var gpu = GpuNativeQuota.NAME;
         var key = "requests.deviceclass.resource.kubernetes.io/rtx";
         var quota = new ResourceQuotaBuilder(withHard(Map.of(key,new Quantity("2"))))
                 .editMetadata().withName(gpu).addToAnnotations("platform.coding.com/gpu-quota-namespace-uid","uid")
@@ -62,7 +64,7 @@ class CoreV1ResourceQuotaConverterTest {
         hard.put("requests.cpu", Quantity.parse("1"));
         hard.put("count/deployments.apps", Quantity.parse("3"));   // 未建模：revert 丢弃
         ResourceQuota rq = withHard(hard);
-        rq.setStatus(new io.fabric8.kubernetes.api.model.ResourceQuotaStatusBuilder()
+        rq.setStatus(new ResourceQuotaStatusBuilder()
                 .addToUsed("requests.cpu", Quantity.parse("700m")).build());
         ResourceQuotaDTO d = c.revert(rq);
         assertThat(d.getUsed()).isNotNull();
@@ -138,7 +140,7 @@ class CoreV1ResourceQuotaConverterTest {
     @Test
     void convert_for_update_never_emits_status() {
         ResourceQuota live = withHard(Map.of("pods", Quantity.parse("1")));
-        live.setStatus(new io.fabric8.kubernetes.api.model.ResourceQuotaStatusBuilder()
+        live.setStatus(new ResourceQuotaStatusBuilder()
                 .addToUsed("pods", Quantity.parse("1")).build());
         ResourceQuotaDTO d = new ResourceQuotaDTO();
         d.setName("default");

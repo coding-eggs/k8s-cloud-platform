@@ -6,12 +6,20 @@ import com.coding.data.models.alert.AlertDelivery;
 import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.alert.RuleNotify;
 import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.platformapi.notify.AlertNotifyContextService;
 import com.coding.platformapi.notify.NotificationSender;
+import com.coding.platformapi.notify.NotifyContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,8 +45,8 @@ class AlertDispatchServiceTest {
     private RuleSourceResolver resolver;
     private AlertDeliveryMapper deliveries;
     private NotificationUserService users;
-    private com.coding.platformapi.notify.AlertNotifyContextService notifyContext;
-    private final java.util.Map<String, String> nsToTenant = new java.util.HashMap<>();
+    private AlertNotifyContextService notifyContext;
+    private final Map<String, String> nsToTenant = new HashMap<>();
     private NotificationSender sender;
     private AlertDispatchService svc;
 
@@ -51,12 +59,12 @@ class AlertDispatchServiceTest {
         users = mock(NotificationUserService.class);
         when(users.boundRecipientIds(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
         nsToTenant.clear();
-        notifyContext = mock(com.coding.platformapi.notify.AlertNotifyContextService.class);
+        notifyContext = mock(AlertNotifyContextService.class);
         // 租户口径由 nsToTenant 决定，与真实现（分配表）同形
         when(notifyContext.build(any(), any())).thenAnswer(inv -> {
             List<PlatformAlertEvent> events = inv.getArgument(1);
-            java.util.Map<Long, String> ids = new java.util.HashMap<>();
-            java.util.Map<Long, String> names = new java.util.HashMap<>();
+            Map<Long, String> ids = new HashMap<>();
+            Map<Long, String> names = new HashMap<>();
             for (PlatformAlertEvent e : events) {
                 String tid = nsToTenant.get(e.getNamespace());
                 if (tid != null) {
@@ -64,7 +72,7 @@ class AlertDispatchServiceTest {
                     names.put(e.getId(), "租户-" + tid);
                 }
             }
-            return new com.coding.platformapi.notify.NotifyContext("test-cluster", ids, names, java.util.Map.of());
+            return new NotifyContext("test-cluster", ids, names, Map.of());
         });
         sender = mock(NotificationSender.class);
         when(sender.type()).thenReturn("EMAIL");
@@ -106,7 +114,7 @@ class AlertDispatchServiceTest {
         RuleNotify r = new RuleNotify();
         r.setChannelCode("ops-mail");
         r.setUserIds(userIds.stream().map(u -> "\"" + u + "\"")
-                .collect(java.util.stream.Collectors.joining(",", "[", "]")));
+                .collect(Collectors.joining(",", "[", "]")));
         when(bindings.selectByRule(eq("c1"), any(), eq(ruleName))).thenReturn(r);
         when(users.emailsOf(any())).thenReturn(List.of("ops@x.com"));
     }
@@ -122,7 +130,7 @@ class AlertDispatchServiceTest {
 
         svc.dispatch("c1", List.of(event(1, "ns", "{\"platform_notify\":\"ops-mail\"}", "firing")));
 
-        verify(channels, org.mockito.Mockito.atLeastOnce()).resolveEnabled("ops-mail");
+        verify(channels, Mockito.atLeastOnce()).resolveEnabled("ops-mail");
         verify(sender).send(any(), eq(List.of("ops@x.com")), any(), any());
     }
 
@@ -199,7 +207,7 @@ class AlertDispatchServiceTest {
 
         svc.dispatch("c1", List.of(event(1, "ns", "{\"platform_notify\":\"ops-mail\"}", "firing")));
 
-        verify(users).emailsOf(org.mockito.ArgumentMatchers.argThat(
+        verify(users).emailsOf(ArgumentMatchers.argThat(
                 ids -> ids.contains("u1") && ids.contains("u2")));
         verify(users, never()).tenantAdminUserIds(anyString());
     }
@@ -251,7 +259,7 @@ class AlertDispatchServiceTest {
         when(users.tenantAdminUserIds("t1")).thenReturn(List.of("admin1"));   // 没填邮箱
         when(users.platformAdminUserIds()).thenReturn(List.of("pa1"));
         when(users.emailsOf(any())).thenAnswer(inv -> {
-            java.util.Collection<String> ids = inv.getArgument(0);
+            Collection<String> ids = inv.getArgument(0);
             return ids.contains("pa1") ? List.of("platform@x.com") : List.of();
         });
 
@@ -270,7 +278,7 @@ class AlertDispatchServiceTest {
         when(resolver.crNameOf(eq("c1"), any(), any())).thenReturn(null);
         when(users.platformAdminUserIds()).thenReturn(List.of("pa1"));
         when(users.emailsOf(any())).thenAnswer(inv -> {
-            java.util.Collection<String> ids = inv.getArgument(0);
+            Collection<String> ids = inv.getArgument(0);
             return ids.contains("pa1") ? List.of("platform@x.com") : List.of();
         });
 
@@ -367,7 +375,7 @@ class AlertDispatchServiceTest {
         when(users.tenantAdminUserIds("t1")).thenReturn(List.of("u1"));
         when(users.tenantAdminUserIds("t2")).thenReturn(List.of("u2"));
         when(users.platformAdminUserIds()).thenReturn(List.of("platform"));
-        when(users.emailsOf(any())).thenAnswer(inv -> inv.<java.util.Collection<String>>getArgument(0)
+        when(users.emailsOf(any())).thenAnswer(inv -> inv.<Collection<String>>getArgument(0)
                 .stream().map(uid -> uid + "@x.com").toList());
         var first = event(1, "first", "{\"platform_notify\":\"global\"}", "firing");
         var second = event(2, "second", first.getLabels(), "firing");

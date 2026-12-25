@@ -1,6 +1,7 @@
 package com.coding.k8score.converter.impl.core;
 
 import com.coding.common.models.k8s.dto.NamespaceDTO;
+import com.coding.common.security.NamespaceOwnership;
 import com.coding.k8score.converter.CommonConverter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.fabric8.kubernetes.api.model.Namespace;
@@ -46,7 +47,7 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
 
     /** 平台保留 label：由专用字段（{@link NamespaceDTO#getDataplaneMode()} 等）独占管理，通用 labels 地图不得覆盖 */
     private static final List<String> RESERVED_LABELS = List.of(LABEL_DATAPLANE_MODE, LABEL_USE_WAYPOINT,
-            com.coding.common.security.NamespaceOwnership.LABEL);
+            NamespaceOwnership.LABEL);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

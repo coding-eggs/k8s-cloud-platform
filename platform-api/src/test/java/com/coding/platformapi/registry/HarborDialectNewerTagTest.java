@@ -1,6 +1,7 @@
 package com.coding.platformapi.registry;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Optional;
@@ -112,7 +113,7 @@ class HarborDialectNewerTagTest {
                 art("2026-02-01T00:00:00.000Z", "1.1.0")));
 
         assertThat(d.newerTag(CRED, "proj/team/app", "1.0.0")).isEqualTo(Optional.of("1.1.0"));
-        org.mockito.Mockito.verify(http).get(CRED,
+        Mockito.verify(http).get(CRED,
                 "https://harbor.x/api/v2.0/projects/proj/repositories/team%2Fapp/artifacts"
                         + "?page_size=100&sort=-push_time");
     }

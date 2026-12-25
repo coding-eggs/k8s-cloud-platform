@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.LinkedHashMap;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -76,7 +77,7 @@ public class NamespaceAllocationLabels {
         if (old != null || meta.getResourceVersion() == null) {
             throw NamespaceOwnership.mismatch();
         }
-        var updated = new java.util.LinkedHashMap<String, String>();
+        var updated = new LinkedHashMap<String, String>();
         if (meta.getLabels() != null) {
             updated.putAll(meta.getLabels());
         }

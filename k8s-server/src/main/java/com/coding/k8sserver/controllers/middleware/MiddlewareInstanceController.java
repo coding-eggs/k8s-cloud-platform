@@ -7,6 +7,7 @@ import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
 import com.coding.common.models.middleware.MiddlewareIndexRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
+import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
 import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
@@ -20,6 +21,7 @@ import com.coding.common.models.middleware.MiddlewareUserView;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
+import com.coding.k8sserver.middleware.MiddlewareExposeService;
 import com.coding.k8sserver.middleware.MiddlewareInstanceService;
 import com.coding.k8sserver.middleware.MiddlewareUserService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -43,10 +45,10 @@ public class MiddlewareInstanceController implements AccessBoundaryAware {
 
     private final MiddlewareInstanceService service;
     private final MiddlewareUserService users;
-    private final com.coding.k8sserver.middleware.MiddlewareExposeService expose;
+    private final MiddlewareExposeService expose;
 
     public MiddlewareInstanceController(MiddlewareInstanceService service, MiddlewareUserService users,
-                                        com.coding.k8sserver.middleware.MiddlewareExposeService expose) {
+                                        MiddlewareExposeService expose) {
         this.service = service;
         this.users = users;
         this.expose = expose;
@@ -55,7 +57,7 @@ public class MiddlewareInstanceController implements AccessBoundaryAware {
     @PostMapping("/expose/apply")
     @Operation(summary = "下发中间件端点的对外暴露对象（网关路由 / NodePort Service / 全删）")
     public ResponseData<Boolean> exposeApply(
-            @RequestBody com.coding.common.models.middleware.MiddlewareExposeRequestDTO request) {
+            @RequestBody MiddlewareExposeRequestDTO request) {
         expose.apply(request);
         return new ResponseData<>(true);
     }
@@ -63,7 +65,7 @@ public class MiddlewareInstanceController implements AccessBoundaryAware {
     @PostMapping("/expose/delete-all")
     @Operation(summary = "删除某实例的全部对外暴露对象（按标签）")
     public ResponseData<Boolean> exposeDeleteAll(
-            @RequestBody com.coding.common.models.middleware.MiddlewareExposeRequestDTO request) {
+            @RequestBody MiddlewareExposeRequestDTO request) {
         expose.deleteAll(request);
         return new ResponseData<>(true);
     }

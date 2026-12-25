@@ -6,7 +6,9 @@ import com.coding.common.models.pipeline.TektonSchedulingDTO;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.NamespacedOperations;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +42,7 @@ class TektonSchedulingProbeTest {
 
     private static ConfigMapDTO featureFlags(String coschedule) {
         ConfigMapDTO cm = new ConfigMapDTO();
-        cm.setData(coschedule == null ? new java.util.LinkedHashMap<>() : Map.of("coschedule", coschedule));
+        cm.setData(coschedule == null ? new LinkedHashMap<>() : Map.of("coschedule", coschedule));
         return cm;
     }
 
@@ -93,6 +95,6 @@ class TektonSchedulingProbeTest {
         probe.of("c1");
         probe.of("c1");
 
-        verify(ops, org.mockito.Mockito.times(1)).get(anyString(), anyString());
+        verify(ops, Mockito.times(1)).get(anyString(), anyString());
     }
 }

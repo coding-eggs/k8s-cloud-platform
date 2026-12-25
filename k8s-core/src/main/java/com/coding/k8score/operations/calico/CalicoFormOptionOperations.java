@@ -8,6 +8,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -55,7 +56,7 @@ public class CalicoFormOptionOperations {
                     o.setKeys(data == null ? List.of() : data.keySet().stream().sorted().toList());
                     return o;
                 })
-                .sorted(java.util.Comparator.comparing(SecretRefOptionDTO::getName))
+                .sorted(Comparator.comparing(SecretRefOptionDTO::getName))
                 .toList();
     }
 

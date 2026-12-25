@@ -3,18 +3,28 @@ package com.coding.platformapi.services;
 import com.coding.data.models.system.UserTenantInfo;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
+import com.coding.data.models.alert.AlertDelivery;
+import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.k8s.PlatformAlertEventQuery;
+import com.coding.data.models.system.TokenUserInfo;
 import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import com.coding.data.models.k8s.AlertSource;
 import com.coding.data.models.k8s.PlatformAlertEvent;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.models.AlertQueryRequest;
+import com.coding.platformapi.notify.AlertNotifyContextService;
+import com.coding.platformapi.notify.NotifyContext;
 import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.alert.AlertDeliveryMapper;
+import com.coding.data.mapper.alert.NotificationChannelMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import org.springframework.web.client.RestClient;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,9 +47,9 @@ class AlertServiceTest {
     private PlatformTenantNamespaceMapper allocs;
     private AuthContext auth;
     private K8sClient k8s;
-    private com.coding.data.mapper.alert.NotificationChannelMapper channels;
-    private com.coding.data.mapper.alert.AlertDeliveryMapper deliveries;
-    private com.coding.platformapi.notify.AlertNotifyContextService notifyContext;
+    private NotificationChannelMapper channels;
+    private AlertDeliveryMapper deliveries;
+    private AlertNotifyContextService notifyContext;
     private AlertService svc;
 
     @BeforeEach
@@ -48,13 +58,13 @@ class AlertServiceTest {
         allocs = mock(PlatformTenantNamespaceMapper.class);
         auth = mock(AuthContext.class);
         k8s = mock(K8sClient.class);
-        channels = mock(com.coding.data.mapper.alert.NotificationChannelMapper.class);
-        deliveries = mock(com.coding.data.mapper.alert.AlertDeliveryMapper.class);
-        notifyContext = mock(com.coding.platformapi.notify.AlertNotifyContextService.class);
+        channels = mock(NotificationChannelMapper.class);
+        deliveries = mock(AlertDeliveryMapper.class);
+        notifyContext = mock(AlertNotifyContextService.class);
         when(notifyContext.ownership(any(), any()))
-                .thenReturn(com.coding.platformapi.notify.NotifyContext.EMPTY);
+                .thenReturn(NotifyContext.EMPTY);
         svc = new AlertService(mapper, allocs, auth, new RuleSourceResolver(k8s), channels, deliveries,
-                notifyContext, org.springframework.web.client.RestClient.builder(), "t", "http://127.0.0.1:8081/api");
+                notifyContext, RestClient.builder(), "t", "http://127.0.0.1:8081/api");
     }
 
     private static AlertQueryRequest req() {
@@ -65,7 +75,7 @@ class AlertServiceTest {
 
     /** 让 authContext.current() 返回一个带 tenantInfo 的身份。 */
     private void asTenant(String tenantId) {
-        var info = mock(com.coding.data.models.system.TokenUserInfo.class);
+        var info = mock(TokenUserInfo.class);
         UserTenantInfo ti = new UserTenantInfo();
         ti.setTenantId(tenantId);
         when(info.getTenantInfo()).thenReturn(ti);
@@ -74,7 +84,7 @@ class AlertServiceTest {
 
     /** 让 authContext.current() 返回一个**不带** tenantInfo 的平台身份。 */
     private void asPlatformAdmin() {
-        var info = mock(com.coding.data.models.system.TokenUserInfo.class);
+        var info = mock(TokenUserInfo.class);
         when(info.getTenantInfo()).thenReturn(null);
         when(auth.current()).thenReturn(info);
         when(auth.isPlatformSide()).thenReturn(true);
@@ -108,7 +118,7 @@ class AlertServiceTest {
 
     @Test
     void an_unselected_account_cannot_query_platform_alerts() {
-        when(auth.current()).thenReturn(mock(com.coding.data.models.system.TokenUserInfo.class));
+        when(auth.current()).thenReturn(mock(TokenUserInfo.class));
         assertThatThrownBy(() -> svc.list(req())).isInstanceOf(IllegalArgumentException.class);
         verify(mapper, never()).query(any());
     }
@@ -230,8 +240,8 @@ class AlertServiceTest {
         PlatformAlertEvent e = event("mon-app", "HighCPU");
         e.setLabels("{\"platform_notify\":\"ops-mail\"}");
         when(mapper.query(any())).thenReturn(List.of(e));
-        com.coding.data.models.alert.NotificationChannel c =
-                new com.coding.data.models.alert.NotificationChannel();
+        NotificationChannel c =
+                new NotificationChannel();
         c.setCode("ops-mail");
         c.setName("运维邮件");
         when(channels.selectByCode("ops-mail")).thenReturn(c);
@@ -278,7 +288,7 @@ class AlertServiceTest {
         PlatformAlertEvent e = event("mon-app", "HighCPU");
         e.setId(7L);
         when(mapper.query(any())).thenReturn(List.of(e));
-        com.coding.data.models.alert.AlertDelivery d = new com.coding.data.models.alert.AlertDelivery();
+        AlertDelivery d = new AlertDelivery();
         d.setEventId(7L);
         d.setStatus("FAILED");
         d.setLastError("smtp down");
@@ -311,10 +321,10 @@ class AlertServiceTest {
         e.setId(9L);
         when(mapper.query(any())).thenReturn(List.of(e));
         when(notifyContext.ownership(any(), any())).thenReturn(
-                new com.coding.platformapi.notify.NotifyContext("coding-cluster",
-                        java.util.Map.of(9L, "t1"),
-                        java.util.Map.of(9L, "平台默认租户"),
-                        java.util.Map.of()));
+                new NotifyContext("coding-cluster",
+                        Map.of(9L, "t1"),
+                        Map.of(9L, "平台默认租户"),
+                        Map.of()));
 
         svc.list(req());
 
@@ -331,7 +341,7 @@ class AlertServiceTest {
     /** 第 n 次（1 起）调用传给 mapper 的条件 —— 一个用例里连续调多次时用。 */
     private PlatformAlertEventQuery capturedQuery(int n) {
         ArgumentCaptor<PlatformAlertEventQuery> c = ArgumentCaptor.forClass(PlatformAlertEventQuery.class);
-        verify(mapper, org.mockito.Mockito.times(n)).query(c.capture());
+        verify(mapper, Mockito.times(n)).query(c.capture());
         return c.getAllValues().get(n - 1);
     }
 }

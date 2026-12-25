@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import java.util.Map;
+import java.util.function.Function;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.common.models.k8s.dto.ResourceQuotaUsedDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
@@ -13,6 +14,7 @@ import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import java.util.List;
 import java.math.BigDecimal;
@@ -171,7 +173,7 @@ class NamespaceRequestServiceTest {
         for (boolean delete : List.of(true,false)) {
             assertThatThrownBy(() -> service.reclaim(request,delete)).hasMessageContaining("缺少空间 UID");
         }
-        verify(allocations,never()).bindUid(anyString(),anyString(),org.mockito.ArgumentMatchers.anyLong());
+        verify(allocations,never()).bindUid(anyString(),anyString(),ArgumentMatchers.anyLong());
         verify(allocations,never()).transition(anyString(),anyString(),any());
     }
 
@@ -280,7 +282,7 @@ class NamespaceRequestServiceTest {
         var client = mock(K8sComponentClient.class);
         var gpu = new NamespaceGpuRequests(client);
         var item = new NamespaceRequest.GpuItem("rtx", BigDecimal.valueOf(3), 2L, null,null,null,null,null,null,0L);
-        java.util.function.Function<Long,GpuRequestOptions> supply = total -> new GpuRequestOptions("uid",1,"EFFECTIVE",
+        Function<Long,GpuRequestOptions> supply = total -> new GpuRequestOptions("uid",1,"EFFECTIVE",
                 List.of(new GpuRequestOptions.Option("rtx","RTX",24L,"deviceclass.resource.kubernetes.io/rtx",
                         "DRA",2L,2L,0L,total)));
         var input = List.of(item);

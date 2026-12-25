@@ -2,6 +2,8 @@ package com.coding.k8sserver.components;
 
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Harbor 外部 PostgreSQL / Redis 的口令 Secret。
@@ -47,7 +49,7 @@ public final class HarborExternalSecretObjects {
         if (secret == null) {
             return false;
         }
-        java.util.Map<String, String> data = new java.util.HashMap<>();
+        Map<String, String> data = new HashMap<>();
         if (secret.getData() != null) {
             data.putAll(secret.getData());
         }

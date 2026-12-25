@@ -3,6 +3,7 @@ package com.coding.platformapi.metrics;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.DeploymentDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.ReplicaSetDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -12,6 +13,7 @@ import com.coding.platformapi.metrics.dto.ClusterMetricsRequest;
 import com.coding.platformapi.metrics.dto.MetricPoint;
 import com.coding.platformapi.metrics.dto.MetricSeries;
 import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
+import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.platformapi.metrics.dto.MeshTopologyResponse;
 import com.coding.platformapi.metrics.dto.NodeCurrentMetric;
 import com.coding.platformapi.metrics.dto.NodeMetricsRequest;
@@ -28,10 +30,13 @@ import com.coding.platformapi.metrics.labels.WaypointPodLabels;
 import com.coding.platformapi.metrics.model.PromResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.concurrent.DelegatingSecurityContextExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,6 +45,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ForkJoinPool;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -127,10 +136,10 @@ public class MetricsService {
     // ===== 中间件实例维度（%s = clusterName, namespace, pod 名正则）=====
     // 一个实例可能由多个工作负载组成（ES+Kibana、Redis 哨兵两个 CR、Kafka 的 StrimziPodSet），
     // 按 owner 归并覆盖不全，改由调用方给「该实例全部 Pod 名」拼成的正则。
-    public com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse middlewareInstance(
+    public MiddlewareMetricsResponse middlewareInstance(
             String clusterId, String namespace, String podRegex, long start, long end) {
         String c = clusterName(clusterId);
-        return new com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse(
+        return new MiddlewareMetricsResponse(
                 new MetricSeriesResponse("核", List.of(toSeries("用量", queryAt(
                         String.format(MetricQuery.INSTANCE_CPU_USED.sql(), c, namespace, podRegex), start, end)))),
                 new MetricSeriesResponse("字节", List.of(toSeries("用量", queryAt(
@@ -205,14 +214,14 @@ public class MetricsService {
     }
 
     /** 只取最近两分钟、能关联物理设备 UUID 的原始样本，保留实际采样时间。 */
-    public void readGpuMemory(String clusterId, String node, com.coding.common.models.k8s.dto.NodeGpuDTO gpu) {
+    public void readGpuMemory(String clusterId, String node, NodeGpuDTO gpu) {
         String cluster = clusterName(clusterId);
         try {
             var labels = "__name__=~\"DCGM_FI_DEV_FB_(TOTAL|USED|FREE)\",cluster_name=" + promString(cluster);
             // Use bounded monitor queries for the two exporter label formats.
             // A subquery would replace the original scrape timestamp, so use raw range vectors.
-            var devices = new ArrayList<com.coding.common.models.k8s.dto.NodeGpuDTO.DeviceMemory>();
-            long now = java.time.Instant.now().getEpochSecond();
+            var devices = new ArrayList<NodeGpuDTO.DeviceMemory>();
+            long now = Instant.now().getEpochSecond();
             for (String hostLabel : List.of("Hostname", "hostname")) {
                 String sql = "{" + labels + "," + hostLabel + "=" + promString(node) + "}[2m]";
                 var rows = client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
@@ -411,8 +420,8 @@ public class MetricsService {
                 ? ",source_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\",destination_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\""
                 : "";
         String span = window + "s";
-        var scopedExecutor = new org.springframework.security.concurrent.DelegatingSecurityContextExecutor(
-                java.util.concurrent.ForkJoinPool.commonPool());
+        var scopedExecutor = new DelegatingSecurityContextExecutor(
+                ForkJoinPool.commonPool());
 
         CompletableFuture<List<PromResult<MeshEdgeLabels>>> edgesF = CompletableFuture.supplyAsync(() ->
                 client.query(String.format(MetricQuery.MESH_TOPOLOGY_EDGES.sql(), cluster, filters, span),
@@ -541,8 +550,8 @@ public class MetricsService {
     }
 
     /** Deployment 管的 Pod 名 = {@code <工作负载>-<pod-template-hash>-<5 位随机>}；waypoint 都是 Deployment。 */
-    private static final java.util.regex.Pattern DEPLOYMENT_POD_SUFFIX =
-            java.util.regex.Pattern.compile("-[a-z0-9]{1,10}-[a-z0-9]{5}$");
+    private static final Pattern DEPLOYMENT_POD_SUFFIX =
+            Pattern.compile("-[a-z0-9]{1,10}-[a-z0-9]{5}$");
 
     /** waypoint Pod → `命名空间/工作负载` id（与边两端同口径）。名字不像 Deployment Pod 的丢弃，不猜。 */
     private Set<String> waypointIds(List<PromResult<WaypointPodLabels>> rows) {
@@ -552,7 +561,7 @@ public class MetricsService {
             if (l == null || !StringUtils.hasText(l.getNamespace()) || !StringUtils.hasText(l.getPod())) {
                 continue;
             }
-            java.util.regex.Matcher m = DEPLOYMENT_POD_SUFFIX.matcher(l.getPod());
+            Matcher m = DEPLOYMENT_POD_SUFFIX.matcher(l.getPod());
             if (m.find()) {
                 ids.add(l.getNamespace() + "/" + l.getPod().substring(0, m.start()));
             }
@@ -784,7 +793,7 @@ public class MetricsService {
                                                           String reporter) {
         String cluster = clusterName(clusterId);
         String names = stableSvc + "|" + canarySvc;   // 对象名是 DNS 标签，没有正则元字符
-        java.util.function.Function<MetricQuery, Map<String, Double>> run = q -> byService(client.query(
+        Function<MetricQuery, Map<String, Double>> run = q -> byService(client.query(
                 String.format(q.sql(), cluster, namespace, names, window, reporter), null,
                 DestinationWorkloadLabels.class));
         Map<String, Map<String, Double>> out = new LinkedHashMap<>();
@@ -818,7 +827,7 @@ public class MetricsService {
     }
 
     private Map<String, Double> byService(List<PromResult<DestinationWorkloadLabels>> rows) {
-        Map<String, Double> out = new java.util.HashMap<>();
+        Map<String, Double> out = new HashMap<>();
         for (PromResult<DestinationWorkloadLabels> r
                 : rows == null ? List.<PromResult<DestinationWorkloadLabels>>of() : rows) {
             Double v = instantValue(r);

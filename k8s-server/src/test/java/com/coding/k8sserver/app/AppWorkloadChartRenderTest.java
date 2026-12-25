@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -342,7 +343,7 @@ class AppWorkloadChartRenderTest {
     private static final Path BASELINE = Path.of("src/test/resources/app-workload-baseline");
 
     private static Map<String, Map<String, Object>> baselineShapes() {
-        Map<String, Map<String, Object>> m = new java.util.LinkedHashMap<>();
+        Map<String, Map<String, Object>> m = new LinkedHashMap<>();
         m.put("service", Map.of("image", "nginx", "port", 80, "env", List.of(Map.of("name", "A", "value", "1")),
                 "configFiles", List.of(FILE), "autoscalingEnabled", true, "metricsEnabled", true));
         m.put("worker", Map.of("image", "busybox", "command", List.of("sleep", "1d")));
@@ -371,7 +372,7 @@ class AppWorkloadChartRenderTest {
     @SuppressWarnings("unchecked")
     void injectionRendered() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        Map<String, Object> params = new LinkedHashMap<>();
         params.put("image", "nginx");
         params.put("port", 80);
         params.put("env", List.of(Map.of("name", "A", "value", "1")));
@@ -494,7 +495,7 @@ class AppWorkloadChartRenderTest {
     @SuppressWarnings("unchecked")
     void httpsListenerRoutesPlainHttpAndLimitsBothCanaryAndStableRules() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        var params = new java.util.LinkedHashMap<>(canaryRoute("http"));
+        var params = new LinkedHashMap<>(canaryRoute("http"));
         params.put("sectionName", "p20000-https");
         params.put("pathPrefix", "/hooks");
         var docs = render(Map.of("image", "nginx", "port", 8080, "route", params));
@@ -517,7 +518,7 @@ class AppWorkloadChartRenderTest {
     }
 
     private static Map<String, Object> canaryRoute(String kind) {
-        Map<String, Object> canary = new java.util.LinkedHashMap<>();
+        Map<String, Object> canary = new LinkedHashMap<>();
         canary.put("service", "shop-api-canary");
         canary.put("weight", 20);
         canary.put("header", Map.of("name", "x-canary", "value", "true"));
@@ -570,7 +571,7 @@ class AppWorkloadChartRenderTest {
     // ---------- 内部灰度（2026-11-09）：网格路由、TCP 端口名 ----------
 
     private static Map<String, Object> meshRouteParam(String kind) {
-        Map<String, Object> canary = new java.util.LinkedHashMap<>();
+        Map<String, Object> canary = new LinkedHashMap<>();
         canary.put("service", "shop-api-canary");
         canary.put("weight", 20);
         canary.put("header", Map.of("name", "x-canary", "value", "true"));
@@ -639,7 +640,7 @@ class AppWorkloadChartRenderTest {
     // ---------- 调度与挂载（2026-11-09） ----------
 
     private static Map<String, Object> schedulingParams() {
-        Map<String, Object> p = new java.util.LinkedHashMap<>();
+        Map<String, Object> p = new LinkedHashMap<>();
         p.put("image", "nginx");
         p.put("port", 80);
         p.put("nodeSelector", Map.of("disktype", "ssd"));
@@ -689,7 +690,7 @@ class AppWorkloadChartRenderTest {
     @SuppressWarnings("unchecked")
     void statefulSetKeepsDataVolumeAndAddsExtraOnes() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
-        Map<String, Object> params = new java.util.LinkedHashMap<>(schedulingParams());
+        Map<String, Object> params = new LinkedHashMap<>(schedulingParams());
         params.put("persistenceEnabled", true);
         Map<String, Object> podSpec = at(find(render(params), "StatefulSet", "shop-api"),
                 "spec", "template", "spec");

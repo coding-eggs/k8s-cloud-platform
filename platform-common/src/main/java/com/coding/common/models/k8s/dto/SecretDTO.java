@@ -3,8 +3,10 @@ package com.coding.common.models.k8s.dto;
 import com.coding.common.models.k8s.BaseResources;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -19,10 +21,10 @@ public class SecretDTO extends BaseResources {
     private String type = "Opaque";
 
     /** 写入只提交新增、替换的键。仅独立查看接口返回原值。 */
-    @lombok.ToString.Exclude
+    @ToString.Exclude
     private Map<String, String> data = new LinkedHashMap<>();
-    private java.util.List<String> removedKeys;
-    private java.util.List<String> keys;
+    private List<String> removedKeys;
+    private List<String> keys;
     private Integer keyCount;
     private String resourceVersion;
     private String purpose;

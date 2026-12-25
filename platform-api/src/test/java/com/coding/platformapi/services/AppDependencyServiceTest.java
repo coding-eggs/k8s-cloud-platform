@@ -1,7 +1,10 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
+import com.coding.common.models.app.AppInitRequestDTO;
+import com.coding.common.models.app.AppInitResultDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
@@ -12,21 +15,36 @@ import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformApplicationReferenceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformAppExecution;
+import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationReference;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppDependencyRequest;
+import com.coding.platformapi.models.MiddlewareCreateRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
+import org.mockito.Mockito;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,7 +84,7 @@ class AppDependencyServiceTest {
         middleware = mock(MiddlewareService.class);
         client = mock(K8sAppClient.class);
         service = new AppDependencyService(apps, services, deps, releases, executions, instances, refs,
-                middleware, client, mock(AppCopyBindings.class), Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
+                middleware, client, mock(AppCopyBindings.class), Runnable::run, Mockito.mock(AppExecutionAuthorization.class));
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");
@@ -119,8 +137,8 @@ class AppDependencyServiceTest {
         order.verify(deps).insert(any(PlatformAppDependency.class));
         order.verify(middleware).create(any(), anyString(), anyString());
         order.verify(refs).insert(any(PlatformApplicationReference.class));
-        ArgumentCaptor<com.coding.platformapi.models.MiddlewareCreateRequest> cap =
-                ArgumentCaptor.forClass(com.coding.platformapi.models.MiddlewareCreateRequest.class);
+        ArgumentCaptor<MiddlewareCreateRequest> cap =
+                ArgumentCaptor.forClass(MiddlewareCreateRequest.class);
         verify(middleware).create(cap.capture(), anyString(), anyString());
         assertThat(cap.getValue().getAppId()).isEqualTo("app1");
         assertThat(cap.getValue().getAppNodeId()).isEqualTo("db");
@@ -145,7 +163,7 @@ class AppDependencyServiceTest {
         assertThatThrownBy(() -> service.add(createReq("db"), "alice", "t1"))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("db");
 
-        verify(middleware, org.mockito.Mockito.times(1)).create(any(), anyString(), anyString());
+        verify(middleware, Mockito.times(1)).create(any(), anyString(), anyString());
     }
 
     @Test
@@ -156,7 +174,7 @@ class AppDependencyServiceTest {
             return 1;
         });
         when(middleware.create(any(), anyString(), anyString()))
-                .thenThrow(new CloudPlatformException(com.coding.common.exception.EnumResponseType.ERROR, "配额不足"));
+                .thenThrow(new CloudPlatformException(EnumResponseType.ERROR, "配额不足"));
 
         assertThatThrownBy(() -> service.add(createReq("db"), "alice", "t1"))
                 .hasMessageContaining("配额不足");
@@ -224,7 +242,7 @@ class AppDependencyServiceTest {
         PlatformMiddlewareInstance otherCluster = instance("c", "t1", "demo", null);
         otherCluster.setClusterId("c2");
         PlatformMiddlewareInstance deleted = instance("d", "t1", "demo", null);
-        deleted.setDeletedAt(new java.util.Date());
+        deleted.setDeletedAt(new Date());
         for (PlatformMiddlewareInstance i : List.of(otherTenant, otherCluster, deleted)) {
             when(instances.selectAccessibleById(i.getId(), "t1")).thenReturn(i);
             assertThatThrownBy(() -> service.add(bindReq("db", i.getId()), "alice", "t1"))
@@ -475,9 +493,9 @@ class AppDependencyServiceTest {
     void incompleteLookupNeverPrunesOtherMirrorsAndRequiredDependencyFails() {
         when(deps.selectByApp("app1")).thenReturn(List.of(depRow("db", "BOUND", "mwi_1")));
         when(middleware.connection("mwi_1", "t1")).thenThrow(new IllegalStateException());
-        assertThatThrownBy(() -> service.ensureMirrorSecrets(app, java.util.Set.of("db"))).hasMessageContaining("db");
+        assertThatThrownBy(() -> service.ensureMirrorSecrets(app, Set.of("db"))).hasMessageContaining("db");
         verify(client, never()).syncDependencySecrets(any());
-        service.ensureMirrorSecrets(app, java.util.Set.of());
+        service.ensureMirrorSecrets(app, Set.of());
         var cap = ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
         verify(client).syncDependencySecrets(cap.capture());
         assertThat(cap.getValue().isSkipPrune()).isTrue();
@@ -493,7 +511,7 @@ class AppDependencyServiceTest {
         when(middleware.connection("mwi_2", "t1")).thenReturn(conn("middleware", "cache-credentials"));
         when(middleware.connection("mwi_3", "t1")).thenReturn(conn("middleware", null));
 
-        service.ensureMirrorSecrets(app, java.util.Set.of("cache"));
+        service.ensureMirrorSecrets(app, Set.of("cache"));
 
         ArgumentCaptor<AppDependencySecretRequestDTO> cap =
                 ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
@@ -513,7 +531,7 @@ class AppDependencyServiceTest {
         when(deps.selectByApp("app1")).thenReturn(List.of(depRow("cache", "BOUND", "mwi_2")));
         when(middleware.connection("mwi_2", "t1")).thenReturn(conn("middleware", "cache-credentials"));
 
-        service.ensureMirrorSecrets(app, java.util.Set.of());
+        service.ensureMirrorSecrets(app, Set.of());
 
         ArgumentCaptor<AppDependencySecretRequestDTO> cap =
                 ArgumentCaptor.forClass(AppDependencySecretRequestDTO.class);
@@ -566,7 +584,7 @@ class AppDependencyServiceTest {
 
     private void liveSnapshot(int no, String json) {
         app.setLiveReleaseNo(no);
-        com.coding.data.models.system.PlatformAppRelease r = new com.coding.data.models.system.PlatformAppRelease();
+        PlatformAppRelease r = new PlatformAppRelease();
         r.setReleaseNo(no);
         r.setSnapshotJson(json);
         when(releases.selectByNo("app1", no)).thenReturn(r);
@@ -588,10 +606,10 @@ class AppDependencyServiceTest {
     @Test
     void removeRejectedWhileActiveExecutionSnapshotReferencesIt() {
         when(deps.selectByKey("app1", "db")).thenReturn(depRow("db", "BOUND", "mwi_1"));
-        com.coding.data.models.system.PlatformAppExecution active = new com.coding.data.models.system.PlatformAppExecution();
+        PlatformAppExecution active = new PlatformAppExecution();
         active.setReleaseNo(4);
         when(executions.selectActiveByApp("app1")).thenReturn(active);
-        com.coding.data.models.system.PlatformAppRelease r = new com.coding.data.models.system.PlatformAppRelease();
+        PlatformAppRelease r = new PlatformAppRelease();
         r.setReleaseNo(4);
         r.setSnapshotJson(SNAP_WITH_REF);
         when(releases.selectByNo("app1", 4)).thenReturn(r);
@@ -630,7 +648,7 @@ class AppDependencyServiceTest {
         when(deps.selectByKey("app1", "db")).thenReturn(depRow("db", "CREATED", "mwi_1"));
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("mwi_1", "t1", "demo", "app1"));
         when(middleware.deleteForApp(anyString(), anyString(), anyString(), anyString()))
-                .thenThrow(new CloudPlatformException(com.coding.common.exception.EnumResponseType.ERROR, "k8s 失败"));
+                .thenThrow(new CloudPlatformException(EnumResponseType.ERROR, "k8s 失败"));
 
         assertThatThrownBy(() -> service.remove(removeReq("db", true), "alice", "t1"))
                 .hasMessageContaining("k8s 失败");
@@ -685,15 +703,15 @@ class AppDependencyServiceTest {
         when(middleware.connection("mwi_1", "t1")).thenReturn(dto);
         when(deps.startInit(anyLong(), any())).thenReturn(1);
         when(deps.claimQueuedInit(anyLong(), anyString(), anyString())).thenReturn(1);
-        org.springframework.mock.web.MockHttpServletRequest http = new org.springframework.mock.web.MockHttpServletRequest();
+        MockHttpServletRequest http = new MockHttpServletRequest();
         http.addHeader("Authorization", "Bearer tok");
-        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
-                new org.springframework.web.context.request.ServletRequestAttributes(http));
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(http));
     }
 
-    @org.junit.jupiter.api.AfterEach
+    @AfterEach
     void clearRequest() {
-        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        RequestContextHolder.resetRequestAttributes();
     }
 
     AppDependencyRequest initReq(Boolean confirm) {
@@ -718,8 +736,8 @@ class AppDependencyServiceTest {
         readyMysqlDependency(null, null);
         String[] seen = new String[1];
         when(client.init(any())).thenAnswer(inv -> {
-            seen[0] = com.coding.platformapi.k8s.K8sServerGateway.delegatedAuthorization();
-            com.coding.common.models.app.AppInitResultDTO r = new com.coding.common.models.app.AppInitResultDTO();
+            seen[0] = K8sServerGateway.delegatedAuthorization();
+            AppInitResultDTO r = new AppInitResultDTO();
             r.setOk(true);
             r.setMessage("初始化完成");
             r.setLogTail("done");
@@ -729,20 +747,20 @@ class AppDependencyServiceTest {
         service.init(initReq(null), "alice", "t1");
 
         assertThat(seen[0]).isEqualTo("Bearer tok");
-        ArgumentCaptor<com.coding.common.models.app.AppInitRequestDTO> dto =
-                ArgumentCaptor.forClass(com.coding.common.models.app.AppInitRequestDTO.class);
+        ArgumentCaptor<AppInitRequestDTO> dto =
+                ArgumentCaptor.forClass(AppInitRequestDTO.class);
         verify(client).init(dto.capture());
         assertThat(dto.getValue().getSecretName()).isEqualTo("mw-secret");
         assertThat(dto.getValue().getPasswordKey()).isEqualTo("password");
         assertThat(dto.getValue().getJobName()).hasSizeLessThanOrEqualTo(63);
         var queued = ArgumentCaptor.forClass(String.class);
         var running = ArgumentCaptor.forClass(String.class);
-        verify(deps).startInit(org.mockito.ArgumentMatchers.eq(5L), queued.capture());
-        verify(deps).claimQueuedInit(org.mockito.ArgumentMatchers.eq(5L),
-                org.mockito.ArgumentMatchers.eq(queued.getValue()), running.capture());
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq(running.getValue()),
-                org.mockito.ArgumentMatchers.eq("SUCCESS"), org.mockito.ArgumentMatchers.matches("[0-9a-f]{64}"),
-                org.mockito.ArgumentMatchers.contains("done"));
+        verify(deps).startInit(ArgumentMatchers.eq(5L), queued.capture());
+        verify(deps).claimQueuedInit(ArgumentMatchers.eq(5L),
+                ArgumentMatchers.eq(queued.getValue()), running.capture());
+        verify(deps).finishInit(ArgumentMatchers.eq(5L), ArgumentMatchers.eq(running.getValue()),
+                ArgumentMatchers.eq("SUCCESS"), ArgumentMatchers.matches("[0-9a-f]{64}"),
+                ArgumentMatchers.contains("done"));
     }
 
     @Test
@@ -752,7 +770,7 @@ class AppDependencyServiceTest {
         assertThatThrownBy(() -> service.init(initReq(null), "alice", "t1")).hasMessageContaining("确认");
         verify(client, never()).init(any());
 
-        when(client.init(any())).thenReturn(new com.coding.common.models.app.AppInitResultDTO());
+        when(client.init(any())).thenReturn(new AppInitResultDTO());
         service.init(initReq(true), "alice", "t1");
         verify(client).init(any());
     }
@@ -773,14 +791,14 @@ class AppDependencyServiceTest {
 
         service.init(initReq(null), "alice", "t1");
 
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), anyString(), org.mockito.ArgumentMatchers.eq("FAILED"),
-                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.contains("Job 超时"));
+        verify(deps).finishInit(ArgumentMatchers.eq(5L), anyString(), ArgumentMatchers.eq("FAILED"),
+                ArgumentMatchers.isNull(), ArgumentMatchers.contains("Job 超时"));
     }
 
     @Test
     void initWithoutLoginTokenOrOnExternalIsRejected() {
         readyMysqlDependency(null, null);
-        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        RequestContextHolder.resetRequestAttributes();
         assertThatThrownBy(() -> service.init(initReq(null), "alice", "t1"))
                 .isInstanceOf(CloudPlatformException.class);
 
@@ -828,7 +846,7 @@ class AppDependencyServiceTest {
 
     PlatformAppDependency unlinkedCreated(long ageMillis) {
         PlatformAppDependency d = depRow("db", "CREATED", null);
-        d.setCreatedAt(new java.util.Date(System.currentTimeMillis() - ageMillis));
+        d.setCreatedAt(new Date(System.currentTimeMillis() - ageMillis));
         when(deps.selectByKey("app1", "db")).thenReturn(d);
         return d;
     }
@@ -874,7 +892,7 @@ class AppDependencyServiceTest {
     void removeTreatsAnAlreadyDeletedInstanceAsSuccess() {
         when(deps.selectByKey("app1", "db")).thenReturn(depRow("db", "CREATED", "mwi_1"));
         PlatformMiddlewareInstance gone = instance("mwi_1", "t1", "demo", "app1");
-        gone.setDeletedAt(new java.util.Date());
+        gone.setDeletedAt(new Date());
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(gone);
 
         service.remove(removeReq("db", true), "alice", "t1");
@@ -934,7 +952,7 @@ class AppDependencyServiceTest {
 
         assertThat(service.add(bindReq("db", "mwi_9"), "alice", "t1").code()).isEqualTo("redis");
 
-        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        Map<String, Object> m = new LinkedHashMap<>();
         m.put("protocol", "mysql");
         m.put("host", "db.example.com");
         assertThat(service.add(externalReq(m), "alice", "t1").code()).isNull();
@@ -956,7 +974,7 @@ class AppDependencyServiceTest {
         MiddlewareConnectionDTO dto = new MiddlewareConnectionDTO();
         dto.setInfo(info);
         when(middleware.connection("mwi_1", "t1")).thenReturn(dto);
-        when(client.init(any())).thenReturn(new com.coding.common.models.app.AppInitResultDTO());
+        when(client.init(any())).thenReturn(new AppInitResultDTO());
     }
 
     Map<String, String> esEnv(String scheme) {
@@ -964,8 +982,8 @@ class AppDependencyServiceTest {
         AppDependencyRequest r = initReq(null);
         r.setInitPath("/orders");
         service.init(r, "alice", "t1");
-        ArgumentCaptor<com.coding.common.models.app.AppInitRequestDTO> dto =
-                ArgumentCaptor.forClass(com.coding.common.models.app.AppInitRequestDTO.class);
+        ArgumentCaptor<AppInitRequestDTO> dto =
+                ArgumentCaptor.forClass(AppInitRequestDTO.class);
         verify(client).init(dto.capture());
         return dto.getValue().getEnv();
     }
@@ -996,10 +1014,10 @@ class AppDependencyServiceTest {
     @Test
     void nonElasticsearchEnvHasNoUrlOrIndexPath() {
         readyMysqlDependency(null, null);
-        when(client.init(any())).thenReturn(new com.coding.common.models.app.AppInitResultDTO());
+        when(client.init(any())).thenReturn(new AppInitResultDTO());
         service.init(initReq(null), "alice", "t1");
-        ArgumentCaptor<com.coding.common.models.app.AppInitRequestDTO> dto =
-                ArgumentCaptor.forClass(com.coding.common.models.app.AppInitRequestDTO.class);
+        ArgumentCaptor<AppInitRequestDTO> dto =
+                ArgumentCaptor.forClass(AppInitRequestDTO.class);
         verify(client).init(dto.capture());
         assertThat(dto.getValue().getEnv()).containsOnlyKeys("HOST", "PORT");
     }
@@ -1011,21 +1029,21 @@ class AppDependencyServiceTest {
         readyMysqlDependency(null, null);
         AppDependencyService busy = new AppDependencyService(apps, services, deps, releases, executions, instances,
                 refs, middleware, client, mock(AppCopyBindings.class), r -> {
-                    throw new java.util.concurrent.RejectedExecutionException("full");
-                }, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
+                    throw new RejectedExecutionException("full");
+                }, Mockito.mock(AppExecutionAuthorization.class));
 
         assertThatThrownBy(() -> busy.init(initReq(null), "alice", "t1")).hasMessageContaining("过多");
         var queued = ArgumentCaptor.forClass(String.class);
-        verify(deps).startInit(org.mockito.ArgumentMatchers.eq(5L), queued.capture());
-        verify(deps).finishInit(org.mockito.ArgumentMatchers.eq(5L), org.mockito.ArgumentMatchers.eq(queued.getValue()),
-                org.mockito.ArgumentMatchers.eq("FAILED"), org.mockito.ArgumentMatchers.isNull(), anyString());
+        verify(deps).startInit(ArgumentMatchers.eq(5L), queued.capture());
+        verify(deps).finishInit(ArgumentMatchers.eq(5L), ArgumentMatchers.eq(queued.getValue()),
+                ArgumentMatchers.eq("FAILED"), ArgumentMatchers.isNull(), anyString());
     }
 
     @Test
     void ownedPoolIsShutDownOnClose() {
-        java.util.concurrent.ExecutorService pool = mock(java.util.concurrent.ExecutorService.class);
+        ExecutorService pool = mock(ExecutorService.class);
         new AppDependencyService(apps, services, deps, releases, executions, instances, refs, middleware, client, mock(AppCopyBindings.class),
-                pool, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class)).shutdown();
+                pool, Mockito.mock(AppExecutionAuthorization.class)).shutdown();
         verify(pool).shutdownNow();
     }
 }

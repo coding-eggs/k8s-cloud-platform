@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.k8sserver.helm.ChartBundle;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,7 @@ class ChartImageCatalogServiceTest {
 
     @Test
     void listsImagesWithTheirMirroredAddress() {
-        List<com.coding.common.models.k8s.dto.ImageListItemDTO> items =
+        List<ImageListItemDTO> items =
                 service.list("harbor.ackcp.cloud", "");
 
         assertThat(items).as("内置 chart 至少有一批镜像").hasSizeGreaterThan(20);
@@ -27,7 +28,7 @@ class ChartImageCatalogServiceTest {
             assertThat(item.getChart()).doesNotContain("/harbor/");   // harbor 自己永远官方
             assertThat(item.getMirrored()).startsWith("harbor.ackcp.cloud/");
         });
-        assertThat(items.stream().map(com.coding.common.models.k8s.dto.ImageListItemDTO::getUpstream))
+        assertThat(items.stream().map(ImageListItemDTO::getUpstream))
                 .anyMatch(u -> u.contains("registry.k8s.io/metrics-server"));
     }
 
@@ -36,7 +37,7 @@ class ChartImageCatalogServiceTest {
         // repository 写成 /sig-storage/x、主机在 image.baseRepo：不拼回去，清单就没法拿来同步 Harbor
         List<String> upstream = service.list("harbor.ackcp.cloud", "").stream()
                 .filter(item -> item.getChart().contains("csi-driver-nfs"))
-                .map(com.coding.common.models.k8s.dto.ImageListItemDTO::getUpstream)
+                .map(ImageListItemDTO::getUpstream)
                 .toList();
 
         assertThat(upstream).hasSize(7).allMatch(u -> u.startsWith("registry.k8s.io/sig-storage/") && u.contains(":"));
@@ -75,7 +76,7 @@ class ChartImageCatalogServiceTest {
 
     @Test
     void withoutARegistryMirroredEqualsUpstream() {
-        List<com.coding.common.models.k8s.dto.ImageListItemDTO> items = service.list(null, null);
+        List<ImageListItemDTO> items = service.list(null, null);
 
         assertThat(items).isNotEmpty().allSatisfy(item ->
                 assertThat(item.getMirrored()).isEqualTo(item.getUpstream()));

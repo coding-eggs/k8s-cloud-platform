@@ -7,6 +7,7 @@ import com.coding.k8score.converter.impl.snapshot.VolumeSnapshotClassConverter;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -56,7 +57,7 @@ class VolumeSnapshotClassOperationsTest {
         assertNotSupported(() -> ops.delete("x"));
     }
 
-    private static void assertNotSupported(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+    private static void assertNotSupported(ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call)
                 .isInstanceOf(CloudPlatformException.class)
                 .satisfies(e -> assertThat(((CloudPlatformException) e).getCode())

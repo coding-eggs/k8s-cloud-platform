@@ -1,5 +1,6 @@
 package com.coding.k8score.factory;
 
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.constants.SystemConstant;
@@ -20,9 +21,11 @@ import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.client.Config;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Objects;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -96,7 +99,7 @@ public class KubernetesClientFactory {
             return;
         }
         // 即使该副本只剩长连接、没有新请求，也在下一轮探活淘汰旧凭据。
-        var live = new java.util.HashMap<String, K8sCluster>();
+        var live = new HashMap<String, K8sCluster>();
         clusters.forEach(cluster -> live.put(cluster.getClusterId(), cluster));
         observed.forEach((id, cached) -> {
             var state = live.get(id);
@@ -167,7 +170,7 @@ public class KubernetesClientFactory {
      */
     public KubernetesClient getAdminClient(String clusterId) {
         var client = currentClients(clusterId).admin;
-        com.coding.common.audit.AuditTrail.identity("ADMIN");
+        AuditTrail.identity("ADMIN");
         return client;
     }
 
@@ -229,7 +232,7 @@ public class KubernetesClientFactory {
             }
             KubernetesClient cached = clients.tenants.get(tenantId);
             if (cached != null && Instant.now().plusSeconds(30).isBefore(clients.tokenExpiry.getOrDefault(tenantId, Instant.MIN))) {
-                com.coding.common.audit.AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
+                AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
                 return cached;
             }
             KubernetesClient fresh = createTenantClient(clients.admin, clusterId, tenant, clients.tokenExpiry);
@@ -237,7 +240,7 @@ public class KubernetesClientFactory {
             if (cached != null) {
                 closeClient(cached);
             }
-            com.coding.common.audit.AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
+            AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
             return fresh;
         }
     }
@@ -451,7 +454,7 @@ public class KubernetesClientFactory {
     /**
      * 清理所有缓存（应用关闭或重启时使用）
      */
-    @jakarta.annotation.PreDestroy
+    @PreDestroy
     public void clearAllCache() {
         clientsByCluster.keySet().forEach(this::evictAdminClient);
     }

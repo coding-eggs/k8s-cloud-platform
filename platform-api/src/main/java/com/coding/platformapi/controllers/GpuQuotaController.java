@@ -1,5 +1,7 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.system.ResponseData;
 import com.coding.platformapi.configs.NamespaceProtectionProperties;
@@ -32,8 +34,8 @@ public class GpuQuotaController {
 
     private void checkWritable(Change change) {
         if (protection.isProtected(change.namespace())) {
-            throw new com.coding.common.exception.CloudPlatformException(
-                    com.coding.common.exception.EnumResponseType.ERROR,"受保护的系统命名空间不可配置 GPU 配额");
+            throw new CloudPlatformException(
+                    EnumResponseType.ERROR,"受保护的系统命名空间不可配置 GPU 配额");
         }
     }
 }

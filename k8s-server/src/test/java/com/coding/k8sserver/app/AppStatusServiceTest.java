@@ -1,5 +1,7 @@
 package com.coding.k8sserver.app;
 
+import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,10 +66,10 @@ class AppStatusServiceTest {
 
     @Test
     void nodePortIsReadOnlyFromNodePortServices() {
-        io.fabric8.kubernetes.api.model.Service np = new io.fabric8.kubernetes.api.model.ServiceBuilder()
+        Service np = new ServiceBuilder()
                 .withNewSpec().withType("NodePort").addNewPort().withPort(80).withNodePort(31234).endPort().endSpec()
                 .build();
-        io.fabric8.kubernetes.api.model.Service cip = new io.fabric8.kubernetes.api.model.ServiceBuilder()
+        Service cip = new ServiceBuilder()
                 .withNewSpec().withType("ClusterIP").addNewPort().withPort(80).endPort().endSpec()
                 .build();
         assertThat(AppStatusService.nodePortOf(np)).isEqualTo(31234);

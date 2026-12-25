@@ -11,6 +11,7 @@ import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppSettings;
 import com.coding.platformapi.app.AppSnapshot;
@@ -18,6 +19,7 @@ import com.coding.platformapi.models.AppServiceRequest;
 import com.coding.platformapi.models.AppServiceView;
 import com.coding.platformapi.models.AppSettingsRequest;
 import com.coding.platformapi.models.AppSettingsView;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -26,10 +28,16 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.RegistryTargetResolver;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.regex.Pattern;
 
 /**
@@ -39,14 +47,14 @@ import java.util.regex.Pattern;
  * 与依赖共用一个命名空间。不能以 -env / -secret / -headless / -files / -canary 结尾：台账按这些后缀把对象归并回服务，
  * 允许的话 {@code api-env} 会和 api 的 ConfigMap 混成同一个服务。
  */
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 @Service
 public class AppServiceConfigService {
 
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Pattern KEY = Pattern.compile("^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$");
     private static final List<String> RESERVED_SUFFIXES = List.of("-env", "-secret", "-headless", "-files",
-            com.coding.platformapi.app.AppCanary.SUFFIX);
+            AppCanary.SUFFIX);
 
     private final PlatformApplicationMapper apps;
     private final PlatformAppServiceMapper services;
@@ -100,11 +108,11 @@ public class AppServiceConfigService {
         if (host.isEmpty() || !harbor.isPlatformHost(host)) {
             return desired;
         }
-        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        LinkedHashSet<String> names = new LinkedHashSet<>();
         user.forEach(o -> names.add(String.valueOf(o)));
         names.add(RegistryPullSecretService.SECRET_NAME);
-        List<String> merged = new java.util.ArrayList<>(names);
-        Map<String, Object> out = new java.util.LinkedHashMap<>(desired);
+        List<String> merged = new ArrayList<>(names);
+        Map<String, Object> out = new LinkedHashMap<>(desired);
         out.put("imagePullSecrets", merged);
         return out;
     }
@@ -154,7 +162,7 @@ public class AppServiceConfigService {
         return view(app.getId(), key, desired, false, 0);
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public AppServiceView update(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         PlatformAppService row = require(app, req.getServiceKey());
@@ -222,7 +230,7 @@ public class AppServiceConfigService {
         }
         Map<String, Object> before = AppSnapshot.parseMap(app.getSettingsJson());
         Map<String, Object> after = AppSettings.normalize(req.getSettings());
-        if (!java.util.Objects.equals(AppSettings.l7Waypoint(before), AppSettings.l7Waypoint(after))) {
+        if (!Objects.equals(AppSettings.l7Waypoint(before), AppSettings.l7Waypoint(after))) {
             // 内部灰度设计 §5.2：切入 / 切出 L7 或换 waypoint 会让灰度的内部分流静默变化
             List<String> canaries = activeCanaryKeys(app);
             if (!canaries.isEmpty()) {
@@ -238,7 +246,7 @@ public class AppServiceConfigService {
     }
 
     /** 线上或进行中的发布仍包含该服务时只标记待删除。两者都不包含时直接删除记录并尝试释放端口。 */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void remove(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         PlatformAppService row = require(app, req.getServiceKey());
@@ -328,7 +336,7 @@ public class AppServiceConfigService {
     /** 灰度中（线上或进行中的那次发布带 canary 块）的服务锁住：只能全量或回退，否则 stable 会在灰度期间被改走 */
     private void requireNotInCanary(PlatformApplication app, String key) {
         for (AppSnapshot s : liveAndActiveSnapshots(app)) {
-            if (com.coding.platformapi.app.AppCanary.of(s.services().get(key)) != null) {
+            if (AppCanary.of(s.services().get(key)) != null) {
                 throw error("服务 " + key + " 灰度中，先全量或回退");
             }
         }
@@ -336,15 +344,15 @@ public class AppServiceConfigService {
 
     /** 线上或进行中的那次发布里正在灰度的服务（去重、按字母序） */
     private List<String> activeCanaryKeys(PlatformApplication app) {
-        java.util.TreeSet<String> out = new java.util.TreeSet<>();
-        liveAndActiveSnapshots(app).forEach(s -> out.addAll(com.coding.platformapi.app.AppCanary.activeKeys(s)));
-        return new java.util.ArrayList<>(out);
+        TreeSet<String> out = new TreeSet<>();
+        liveAndActiveSnapshots(app).forEach(s -> out.addAll(AppCanary.activeKeys(s)));
+        return new ArrayList<>(out);
     }
 
     private List<AppSnapshot> liveAndActiveSnapshots(PlatformApplication app) {
         PlatformAppExecution active = executions.selectActiveByApp(app.getId());
-        List<AppSnapshot> out = new java.util.ArrayList<>();
-        for (Integer no : java.util.Arrays.asList(app.getLiveReleaseNo(), active == null ? null : active.getReleaseNo())) {
+        List<AppSnapshot> out = new ArrayList<>();
+        for (Integer no : Arrays.asList(app.getLiveReleaseNo(), active == null ? null : active.getReleaseNo())) {
             if (no == null || no <= 0) {
                 continue;
             }

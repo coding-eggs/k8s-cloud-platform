@@ -1,5 +1,7 @@
 package com.coding.k8score.operations.core;
 
+import io.fabric8.kubernetes.api.model.LabelSelector;
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceList;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
@@ -81,7 +83,7 @@ class AdmissionWebhookOperationsTest {
         assertThat(result.getLast().controllerGroup()).isEqualTo("operator.tekton.dev");
         assertThat(result.getLast().target()).isEqualTo("ci/gone:443");
         var selector = Serialization.unmarshal(result.getLast().namespaceSelector(),
-                io.fabric8.kubernetes.api.model.LabelSelector.class);
+                LabelSelector.class);
         assertThat(selector.getMatchLabels()).containsEntry("team", "foo");
         assertThat(result.getLast().failurePolicy()).isEqualTo("Ignore");
         assertThat(result.getLast().status()).isEqualTo("MISSING_SERVICE");
@@ -91,7 +93,7 @@ class AdmissionWebhookOperationsTest {
 
     @Test
     void tektonOperandLabelIsOnlyAManagementHint() {
-        var metadata = new io.fabric8.kubernetes.api.model.ObjectMetaBuilder()
+        var metadata = new ObjectMetaBuilder()
                 .addToLabels("operator.tekton.dev/operand-name", "openshift-pipeline-as-code").build();
         var source = WebhookBackends.source(metadata);
         assertThat(source.managedBy()).isEqualTo("Tekton Operator");

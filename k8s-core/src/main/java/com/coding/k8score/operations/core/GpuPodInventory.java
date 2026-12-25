@@ -8,9 +8,11 @@ import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.List;
 import java.util.Map;
 
@@ -53,19 +55,19 @@ final class GpuPodInventory {
         });
     }
 
-    static void bindings(Pod pod, Map<String, java.util.Set<String>> byKey) {
+    static void bindings(Pod pod, Map<String, Set<String>> byKey) {
         if (pod.getMetadata() == null || pod.getMetadata().getNamespace() == null || pod.getMetadata().getName() == null) {
             return;
         }
         String prefix = pod.getMetadata().getNamespace() + "/" + pod.getMetadata().getName() + "/";
-        var containers = new java.util.ArrayList<>(pod.getSpec().getContainers());
+        var containers = new ArrayList<>(pod.getSpec().getContainers());
         containers.addAll(pod.getSpec().getInitContainers());
         for (var container : containers) {
             var requests = new HashMap<String, Long>();
             add(requests, container);
             requests.forEach((key, count) -> {
                 if (count > 0) {
-                    byKey.computeIfAbsent(key, unused -> new java.util.TreeSet<>()).add(prefix + container.getName());
+                    byKey.computeIfAbsent(key, unused -> new TreeSet<>()).add(prefix + container.getName());
                 }
             });
         }

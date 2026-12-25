@@ -2,6 +2,7 @@ package com.coding.platformapi.metrics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /** All selectors use server-resolved cluster, namespace and released workload names. */
 public final class AppMonitorQueries {
@@ -14,7 +15,7 @@ public final class AppMonitorQueries {
     /** Prometheus regex is RE2. Escape regex metacharacters before escaping the quoted label value. */
     public static String names(List<String> values) {
         return literal(values.stream().map(v -> v.replaceAll("([\\\\.^$*+?()\\[\\]{}|])", "\\\\$1"))
-                .collect(java.util.stream.Collectors.joining("|")));
+                .collect(Collectors.joining("|")));
     }
 
     public static String tagged(String expression, String label, String value) {

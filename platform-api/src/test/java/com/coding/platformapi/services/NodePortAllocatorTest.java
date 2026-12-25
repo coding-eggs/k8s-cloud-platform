@@ -6,13 +6,17 @@ import com.coding.common.models.k8s.dto.ServicePortDTO;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformMiddlewareExpose;
 import com.coding.platformapi.k8s.K8sAppClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +36,8 @@ class NodePortAllocatorTest {
 
     private final K8sAppClient client = mock(K8sAppClient.class);
     private final PlatformAppServiceMapper services = mock(PlatformAppServiceMapper.class);
-    private final com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware =
-            mock(com.coding.data.mapper.system.PlatformMiddlewareExposeMapper.class);
+    private final PlatformMiddlewareExposeMapper middleware =
+            mock(PlatformMiddlewareExposeMapper.class);
     private final NodePortAllocator allocator = new NodePortAllocator(client, services, middleware, new Random(7));
     private PlatformApplication app;
 
@@ -153,7 +157,7 @@ class NodePortAllocatorTest {
 
     @Test
     void middlewareAllocatedPortsAreAvoidedButTheEndpointsOwnIsNot() {
-        com.coding.data.models.system.PlatformMiddlewareExpose other = new com.coding.data.models.system.PlatformMiddlewareExpose();
+        PlatformMiddlewareExpose other = new PlatformMiddlewareExpose();
         other.setInstanceId("mwi_other");
         other.setEndpointKey("rw");
         other.setNodePort(31000);
@@ -165,7 +169,7 @@ class NodePortAllocatorTest {
                 .isInstanceOf(CloudPlatformException.class);
         // 同一个端点再分配：自己的行不算占用（集群里没有别人占 31000 时可以拿到它）
         when(client.usedNodePorts("c1")).thenReturn(List.of());
-        java.util.Set<Integer> got = new java.util.HashSet<>();
+        Set<Integer> got = new HashSet<>();
         for (int i = 0; i < 50; i++) {
             got.add(allocator.allocate("c1", "shop", "orders-expose-rw", "mwi_other", "rw"));
         }
@@ -178,7 +182,7 @@ class NodePortAllocatorTest {
         s.setName("web");
         s.setNamespace("team");
         s.setClusterId("c1");
-        var rows = new java.util.ArrayList<ServicePortDTO>();
+        var rows = new ArrayList<ServicePortDTO>();
         for (Integer number : numbers) {
             var row = new ServicePortDTO();
             row.setPort(80 + rows.size());

@@ -1,5 +1,6 @@
 package com.coding.gateway.route;
 
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
@@ -21,6 +22,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.socket.WebSocketMessage;
+import org.springframework.web.reactive.socket.WebSocketSession;
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -100,7 +102,7 @@ class GatewayLongConnectionIT {
     void rows() {
         when(permissionMapper.selectAllActive()).thenReturn(List.of(
                 row("platform-api", "/ws/pod/exec"), row("platform-api", "/download"), row("platform-auth", "/internal/clients/list")));
-        when(permissionResolver.view(anyString(), any())).thenReturn(new com.coding.common.components.jwt.AuthorizationView(List.of(), List.of("t:view")));
+        when(permissionResolver.view(anyString(), any())).thenReturn(new AuthorizationView(List.of(), List.of("t:view")));
         reloader.reload();
     }
 
@@ -124,7 +126,7 @@ class GatewayLongConnectionIT {
     }
 
     /** 收齐 expectedLength 个字符为止（大消息可能被拆成多帧） */
-    private static Mono<String> receiveText(org.springframework.web.reactive.socket.WebSocketSession s, int expectedLength) {
+    private static Mono<String> receiveText(WebSocketSession s, int expectedLength) {
         return s.receive().map(WebSocketMessage::getPayloadAsText)
                 .scan("", String::concat)
                 .filter(t -> t.length() >= expectedLength)

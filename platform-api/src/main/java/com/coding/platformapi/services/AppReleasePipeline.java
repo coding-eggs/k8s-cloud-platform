@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppProblemDTO;
@@ -26,11 +27,15 @@ import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppServiceInjection;
 import com.coding.platformapi.app.AppSettings;
 import com.coding.platformapi.app.AppSnapshot;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -41,7 +46,7 @@ import java.util.stream.Collectors;
  * <p>引用在这里（RENDER 时）才解析：快照里存的是 {@code ${依赖.字段}} 原文，
  * 连接信息每次都从中间件现取，不会把地址或凭据位置固化进发布记录。
  */
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 @Component
 public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRenderer {
 
@@ -139,7 +144,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
             return;
         }
         AppSnapshot snapshot = AppSnapshot.parse(release.getSnapshotJson());
-        Set<String> keep = new java.util.HashSet<>();
+        Set<String> keep = new HashSet<>();
         snapshot.services().forEach((key, desired) -> {
             if (AppServiceDesired.gatewayProtocol(desired) != null) {
                 keep.add(key);
@@ -152,7 +157,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 keep.add(row.getServiceKey());
             }
         }
-        Set<String> leaving = new java.util.LinkedHashSet<>();
+        Set<String> leaving = new LinkedHashSet<>();
         List<PlatformIngressPort> held = ports.activeOfApp(app.getId());
         for (PlatformIngressPort p : held == null ? List.<PlatformIngressPort>of() : held) {
             if (!keep.contains(p.getServiceKey())) {
@@ -238,7 +243,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 // 内部灰度：挂在 stable Service 上的网格路由，经 waypoint 的集群内调用按同一权重分流（设计 §4.2）。
                 // 只在灰度中 + 线上应用设置为 L7 时给：没灰度的服务清单不变
                 Map<String, Object> mesh = new LinkedHashMap<>();
-                mesh.put("kind", AppServiceDesired.serviceProtocol(desired).toLowerCase(java.util.Locale.ROOT));
+                mesh.put("kind", AppServiceDesired.serviceProtocol(desired).toLowerCase(Locale.ROOT));
                 mesh.put("canary", canaryBackend(app, key, canary));
                 stable.getParams().put("meshRoute", mesh);
             }
@@ -267,7 +272,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
 
         AppRenderRequestDTO req = new AppRenderRequestDTO();
         req.setClusterId(app.getClusterId());
-        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        req.setContext(AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setAppSlug(app.getSlug());
@@ -482,7 +487,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
 
     /** 快照内服务的环境变量与配置文件引用到的依赖（就绪检查与连接信息都只针对它们）。 */
     static List<PlatformAppDependency> referencedDependencies(AppSnapshot snapshot) {
-        Set<String> refs = new java.util.HashSet<>();
+        Set<String> refs = new HashSet<>();
         snapshot.publishing().values().forEach(d -> {
             refs.addAll(AppServiceDesired.references(d));
             var canary = AppCanary.of(d);

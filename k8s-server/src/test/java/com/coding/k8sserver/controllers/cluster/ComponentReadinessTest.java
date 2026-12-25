@@ -4,8 +4,10 @@ import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -102,11 +105,11 @@ class ComponentReadinessTest {
     }
 
     @Test
-    void checksBundledPrometheusChartWithOfflineExporter(@org.junit.jupiter.api.io.TempDir Path tmp) throws Exception {
+    void checksBundledPrometheusChartWithOfflineExporter(@TempDir Path tmp) throws Exception {
         try {
             new ProcessBuilder("helm", "version", "--short").start().waitFor();
         } catch (IOException missingHelm) {
-            org.junit.jupiter.api.Assumptions.abort("本机未安装 Helm");
+            Assumptions.abort("本机未安装 Helm");
         }
         var rendered = new HelmRunner("helm", Duration.ofSeconds(30)).renderComponent(
                 "apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\n",
@@ -118,7 +121,7 @@ class ComponentReadinessTest {
         String alertmanager = null;
         for (var r : ManifestApplier.parse(rendered.output())) {
             var name = r.getMetadata().getName();
-            var ns = java.util.Objects.requireNonNullElse(r.getMetadata().getNamespace(), "monitor");
+            var ns = Objects.requireNonNullElse(r.getMetadata().getNamespace(), "monitor");
             var meta = Map.of("name", name, "generation", 1);
             switch (r.getKind()) {
                 case "DaemonSet" -> api.get("/apis/apps/v1/namespaces/" + ns + "/daemonsets/" + name, exporter(name));

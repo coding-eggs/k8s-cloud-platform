@@ -8,7 +8,11 @@ import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import com.coding.common.models.app.AppNodeDTO;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -235,10 +239,10 @@ public final class AppWorkloadValues {
             append(sb, "files", files);   // 没有配置文件时哈希与之前一致，不让既有服务因升级而滚动
         }
         try {
-            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return java.util.HexFormat.of().formatHex(d).substring(0, 32);
-        } catch (java.security.NoSuchAlgorithmException e) {
+            byte[] d = MessageDigest.getInstance("SHA-256")
+                    .digest(sb.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(d).substring(0, 32);
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -321,7 +325,7 @@ public final class AppWorkloadValues {
     }
 
     private static List<Map<String, Object>> nameValues(Object raw) {
-        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
         if (raw instanceof List<?> list) {
             for (Object o : list) {
                 if (o instanceof Map<?, ?> m && m.get("name") != null) {

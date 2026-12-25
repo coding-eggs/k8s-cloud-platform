@@ -1,15 +1,22 @@
 package com.coding.platformapi.metrics;
 
 import com.coding.platformapi.metrics.model.PromResult;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExpansionUsageTest {
     private PromResult<ExpansionUsage.Labels> row(String metric, String pod, String kind, String name, String... points) {
         var row = new PromResult<ExpansionUsage.Labels>();
         row.setMetric(new ExpansionUsage.Labels(metric, pod, null, null, kind, name));
-        var samples = new java.util.ArrayList<List<String>>();
+        var samples = new ArrayList<List<String>>();
         for (int i = 0; i < points.length; i += 2) {
             samples.add(List.of(points[i], points[i + 1]));
         }
@@ -50,7 +57,7 @@ class ExpansionUsageTest {
     }
 
     @Test void groupsHistoricalReplicaSetsAndJobsAndRanksOnlyFiveByAbsoluteGap() {
-        var rows = new java.util.ArrayList<PromResult<ExpansionUsage.Labels>>();
+        var rows = new ArrayList<PromResult<ExpansionUsage.Labels>>();
         for (int i = 1; i <= 8; i++) {
             String pod = "pod-" + i;
             rows.add(row("memory", pod, null, null, "1", "0"));
@@ -75,24 +82,24 @@ class ExpansionUsageTest {
     }
 
     @Test void rangeClientRequiresCompleteStoreResultsAndDecodesControllerLabels() throws Exception {
-        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-        var form = new java.util.concurrent.atomic.AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var form = new AtomicReference<String>();
         server.createContext("/api/v1/query_range", exchange -> {
             try (exchange) {
-                form.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                form.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 byte[] payload = """
                     {"status":"success","data":{"resultType":"matrix","result":[
                     {"metric":{"metric":"podOwner","pod":"a","owner_kind":"Job","owner_name":"j"},"values":[[1,"1"]]}
                     ]}}
-                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    """.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, payload.length);
                 exchange.getResponseBody().write(payload);
             }
         });
         server.start();
         try {
-            var scope = org.mockito.Mockito.mock(TenantMetricScope.class);
-            org.mockito.Mockito.when(scope.restrict(org.mockito.ArgumentMatchers.anyString())).thenAnswer(i -> i.getArgument(0));
+            var scope = Mockito.mock(TenantMetricScope.class);
+            Mockito.when(scope.restrict(ArgumentMatchers.anyString())).thenAnswer(i -> i.getArgument(0));
             var client = new ThanosQueryClient("http://127.0.0.1:" + server.getAddress().getPort(), scope);
             var rows = client.queryCompleteRange("up", 1, 2, 1, ExpansionUsage.Labels.class);
             assertTrue(form.get().contains("partial_response=false"));

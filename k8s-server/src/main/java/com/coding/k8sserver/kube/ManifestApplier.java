@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.nodes.Tag;
 import org.yaml.snakeyaml.representer.Representer;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.resolver.Resolver;
@@ -308,8 +309,8 @@ public class ManifestApplier {
     /** 去掉时间戳隐式解析的 Resolver（其余 YAML 1.1 规则不变）。 */
     static final class NoTimestampResolver extends Resolver {
         @Override
-        public void addImplicitResolver(org.yaml.snakeyaml.nodes.Tag tag, Pattern regexp, String first, int limit) {
-            if (org.yaml.snakeyaml.nodes.Tag.TIMESTAMP.equals(tag)) {
+        public void addImplicitResolver(Tag tag, Pattern regexp, String first, int limit) {
+            if (Tag.TIMESTAMP.equals(tag)) {
                 return;
             }
             super.addImplicitResolver(tag, regexp, first, limit);

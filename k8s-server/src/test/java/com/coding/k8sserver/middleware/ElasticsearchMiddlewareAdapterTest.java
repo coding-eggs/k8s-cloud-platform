@@ -377,7 +377,7 @@ class ElasticsearchMiddlewareAdapterTest {
     @SuppressWarnings("unchecked")
     void ensureMetricsAddsExporterSidecarIdempotently() {
         var live = adapter.buildCreate(req(1)).get(0).resource();   // 创建时没开指标
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-es-abc12345");
 
         assertThat(adapter.ensureMetrics(live, ElasticsearchMiddlewareAdapter.CRD, scaleReq)).isTrue();

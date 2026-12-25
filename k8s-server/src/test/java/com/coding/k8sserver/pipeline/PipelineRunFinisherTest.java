@@ -12,6 +12,7 @@ import com.coding.k8score.operations.pipelinerun.PipelineRunOperations;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -54,7 +55,7 @@ class PipelineRunFinisherTest {
 
     /** `getAdminNamespacedOperation` 是 `<T> NamespacedOperations<T>`，泛型推断在 when() 里过不去 —— 用 doReturn。 */
     private void opsAre(PipelineRunOperations runOps) {
-        org.mockito.Mockito.doReturn(runOps)
+        Mockito.doReturn(runOps)
                 .when(factory).getAdminNamespacedOperation(any(ResourceType.class), anyString());
     }
 

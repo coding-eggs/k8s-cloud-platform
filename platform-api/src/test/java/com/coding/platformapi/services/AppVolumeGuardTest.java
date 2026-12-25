@@ -1,12 +1,14 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.security.BusinessResourcePolicy;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import com.coding.common.exception.CloudPlatformException;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -18,7 +20,7 @@ class AppVolumeGuardTest {
     private static final Map<String, Object> HOST_PATH = Map.of("volumes", List.of(
             Map.of("name", "h", "type", "hostPath", "source", "/var/log", "mountPath", "/hostlog")));
 
-    @org.junit.jupiter.api.AfterEach
+    @AfterEach
     void clear() {
         SecurityContextHolder.clearContext();
     }
@@ -26,7 +28,7 @@ class AppVolumeGuardTest {
     private static AppVolumeGuard guard(List<String> platformRoles) {
         SecurityContextHolder.clearContext();
         if (platformRoles != null) {
-            var roles = new java.util.ArrayList<SimpleGrantedAuthority>();
+            var roles = new ArrayList<SimpleGrantedAuthority>();
             roles.add(new SimpleGrantedAuthority("PLATFORM_SCOPE"));
             platformRoles.forEach(role -> roles.add(new SimpleGrantedAuthority("PLATFORM:" + role)));
             SecurityContextHolder.getContext().setAuthentication(

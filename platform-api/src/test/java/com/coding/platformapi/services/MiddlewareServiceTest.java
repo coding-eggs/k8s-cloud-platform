@@ -1,10 +1,14 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
+import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -14,23 +18,36 @@ import com.coding.data.mapper.system.PlatformMiddlewareOperatorMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
+import com.coding.platformapi.images.ImageRegistry;
+import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.metrics.MetricsService;
+import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
+import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
+import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import com.coding.platformapi.models.MiddlewareDeleteRequest;
+import com.coding.platformapi.models.MiddlewareMetricsRequest;
 import com.coding.platformapi.models.MiddlewarePasswordChangeRequest;
+import com.coding.platformapi.models.MiddlewareScaleRequest;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -52,15 +69,15 @@ class MiddlewareServiceTest {
     private final StorageClassService storageClasses = mock(StorageClassService.class);
     private final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     private final RedisJsonCache cache = mock(RedisJsonCache.class);
-    private final com.coding.platformapi.metrics.MetricsService metricsService =
-            mock(com.coding.platformapi.metrics.MetricsService.class);
+    private final MetricsService metricsService =
+            mock(MetricsService.class);
     private final ObjectStorageService objectStorage = mock(ObjectStorageService.class);
     private final ClusterComponentService components = mock(ClusterComponentService.class);
 
     private final MiddlewareCatalog catalog = new MiddlewareCatalog();
 
-    private final com.coding.platformapi.images.ImageRegistryService imageRegistry =
-            mock(com.coding.platformapi.images.ImageRegistryService.class);
+    private final ImageRegistryService imageRegistry =
+            mock(ImageRegistryService.class);
 
     private final ApplicationReferenceGuard referenceGuard = mock(ApplicationReferenceGuard.class);
 
@@ -70,26 +87,26 @@ class MiddlewareServiceTest {
             instances, operations, operators, client, catalog,
             JsonMapper.builder().build(), storageClasses, allocations, cache, metricsService,
             objectStorage, components, referenceGuard, imageRegistry,
-            org.mockito.Mockito.mock(MiddlewareExposeService.class), clusterService, org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class),
+            Mockito.mock(MiddlewareExposeService.class), clusterService, Mockito.mock(MiddlewareOwnership.class),
             new ComponentFeatureGuard(components));
 
     @BeforeEach
     void noImageRegistryByDefault() {
         when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of())));
+                new ComponentFlagDTO(true, null, List.of())));
         when(clusterService.options()).thenReturn(List.of());
-        when(imageRegistry.platformGate(org.mockito.ArgumentMatchers.anyString()))
-                .thenReturn(com.coding.platformapi.registry.HarborInstallLocator.Gate.CLEAR);
-        when(imageRegistry.resolve(org.mockito.ArgumentMatchers.anyString()))
-                .thenReturn(com.coding.platformapi.images.ImageRegistry.OFFICIAL);
+        when(imageRegistry.platformGate(ArgumentMatchers.anyString()))
+                .thenReturn(HarborInstallLocator.Gate.CLEAR);
+        when(imageRegistry.resolve(ArgumentMatchers.anyString()))
+                .thenReturn(ImageRegistry.OFFICIAL);
     }
 
     @BeforeEach
     void opsGetIds() {
         when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(new PlatformTenantNamespace());
         // 缓存打桩成直通：测试里不关心 Redis
-        org.mockito.Mockito.when(cache.get(anyString(), any(), any(), any()))
-                .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(3)).get());
+        Mockito.when(cache.get(anyString(), any(), any(), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
         doAnswer(inv -> {
             inv.getArgument(0, PlatformMiddlewareOperation.class).setId(1L);
             return 1;
@@ -125,14 +142,14 @@ class MiddlewareServiceTest {
     void unavailableMonitoringBlocksOnlyNewCollectionBeforeAnyWrites() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(components.flags("c1")).thenReturn(Map.of("servicemonitor",
-                new com.coding.platformapi.models.ComponentFlagDTO(false, "Prometheus Operator 未安装", List.of())));
+                new ComponentFlagDTO(false, "Prometheus Operator 未安装", List.of())));
         var request = createRequest();
         request.setMetricsEnabled(true);
         assertThatThrownBy(() -> service.create(request, "admin", "t1"))
                 .hasMessageContaining("Prometheus Operator 未安装");
         var instance = instance("redis", "STANDALONE");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance);
-        var edit = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var edit = new MiddlewareScaleRequest();
         edit.setInstanceId("mwi_1");
         edit.setMetricsEnabled(true);
         assertThatThrownBy(() -> service.scale(edit, "admin", null)).hasMessageContaining("Prometheus Operator");
@@ -151,7 +168,7 @@ class MiddlewareServiceTest {
     void milvusReportsStorageIssuesBeforeItCreatesBuckets() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
         when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
-                new com.coding.platformapi.models.ComponentFlagDTO(false, "SeaweedFS 未就绪", List.of("SeaweedFS"))));
+                new ComponentFlagDTO(false, "SeaweedFS 未就绪", List.of("SeaweedFS"))));
         when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未就绪");
         var broken = new StorageClassProvisionerDTO();
         broken.setName("default");
@@ -215,7 +232,7 @@ class MiddlewareServiceTest {
     void officialSourceSurvivesCreateAndLaterEditsEvenWithHarborEnabled() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(client.create(anyString(), any())).thenReturn(true);
-        when(imageRegistry.resolve("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistry("harbor.example", ""));
+        when(imageRegistry.resolve("c1")).thenReturn(new ImageRegistry("harbor.example", ""));
         var create = createRequest();
         create.setImageSource("OFFICIAL");
         service.create(create, "admin", null);
@@ -226,12 +243,12 @@ class MiddlewareServiceTest {
         var current = instance("redis", "STANDALONE");
         current.setSpecJson(saved.getValue().getSpecJson());
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(current);
-        var edit = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var edit = new MiddlewareScaleRequest();
         edit.setInstanceId("mwi_1");
         edit.setMetricsEnabled(true);
         service.scale(edit, "admin", null);
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("redis"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getImageRegistryHost()).isNullOrEmpty();
     }
 
@@ -239,7 +256,7 @@ class MiddlewareServiceTest {
     void createMarksInstanceFailedWhenK8sRejects() {
         when(client.operatorStatus(any())).thenReturn(List.of(status("redis", true, true)));
         when(client.create(anyString(), any())).thenThrow(new CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.ERROR, "命名空间配额不足"));
+                EnumResponseType.ERROR, "命名空间配额不足"));
 
         assertThatThrownBy(() -> service.create(createRequest(), "admin", null))
                 .hasMessageContaining("配额");
@@ -288,7 +305,7 @@ class MiddlewareServiceTest {
         // create 请求被中断时 finish 不会执行，running_lock 会让实例永远"已有进行中的操作"；
         // 只有启动时回收不够，运行期必须也周期性扫
         var method = MiddlewareService.class.getMethod("reapStaleOperations");
-        assertThat(method.getAnnotation(org.springframework.scheduling.annotation.Scheduled.class))
+        assertThat(method.getAnnotation(Scheduled.class))
                 .isNotNull();
     }
 
@@ -330,7 +347,7 @@ class MiddlewareServiceTest {
 
         service.create(r, "coding", null);
 
-        verify(client).create(org.mockito.ArgumentMatchers.eq("elasticsearch"), sent.capture());
+        verify(client).create(ArgumentMatchers.eq("elasticsearch"), sent.capture());
         assertThat(sent.getValue().getVersion()).isEqualTo("9.5.0");
     }
 
@@ -398,10 +415,10 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "SENTINEL");
         i.setSpecJson("{\"replicas\":2,\"cpuRequest\":\"100m\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO();
+        var live = new MiddlewareInstanceLiveDTO();
         live.setKind("RedisReplication");
         live.setName(i.getName());
-        when(client.detail(org.mockito.ArgumentMatchers.eq("redis"), any())).thenReturn(live);
+        when(client.detail(ArgumentMatchers.eq("redis"), any())).thenReturn(live);
 
         var detail = service.detail("mwi_1", null);
 
@@ -419,13 +436,13 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         i.setStatus("CREATING");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        when(client.detail(org.mockito.ArgumentMatchers.eq("redis"), any()))
-                .thenReturn(new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO());
-        var live = new com.coding.common.models.middleware.MiddlewareStatusResultDTO();
+        when(client.detail(ArgumentMatchers.eq("redis"), any()))
+                .thenReturn(new MiddlewareInstanceLiveDTO());
+        var live = new MiddlewareStatusResultDTO();
         live.setName(i.getName());
         live.setStatus("READY");
         live.setMessage("运行中");
-        when(client.status(org.mockito.ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
+        when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
 
         var detail = service.detail("mwi_1", null);
 
@@ -449,23 +466,23 @@ class MiddlewareServiceTest {
     void metricsAggregateAllInstancePodsIntoOneRegex() {
         PlatformMiddlewareInstance i = instance("elasticsearch", "CLUSTER");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO();
+        var live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-es-default-0"), pod("mw-es-default-1")));
-        when(client.detail(org.mockito.ArgumentMatchers.eq("elasticsearch"), any())).thenReturn(live);
+        when(client.detail(ArgumentMatchers.eq("elasticsearch"), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.empty());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(MiddlewareMetricsResponse.empty());
 
-        var req = new com.coding.platformapi.models.MiddlewareMetricsRequest();
+        var req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
         req.setStart(1000L);
         req.setEnd(2000L);
         service.metrics(req);
 
         var regex = ArgumentCaptor.forClass(String.class);
-        verify(metricsService).middlewareInstance(org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("demo"), regex.capture(),
-                org.mockito.ArgumentMatchers.eq(1000L), org.mockito.ArgumentMatchers.eq(2000L));
+        verify(metricsService).middlewareInstance(ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("demo"), regex.capture(),
+                ArgumentMatchers.eq(1000L), ArgumentMatchers.eq(2000L));
         assertThat(regex.getValue()).isEqualTo("^(?:mw-es-default-0|mw-es-default-1)$");
     }
 
@@ -475,23 +492,23 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("rabbitmq", "SINGLE");
         i.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO();
+        var live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-rabbitmq-abc12345-server-0")));
-        when(client.detail(org.mockito.ArgumentMatchers.eq("rabbitmq"), any())).thenReturn(live);
+        when(client.detail(ArgumentMatchers.eq("rabbitmq"), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.empty());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(MiddlewareMetricsResponse.empty());
         when(metricsService.businessMetric(anyString(), anyString(), anyString(), anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(new com.coding.platformapi.metrics.dto.MetricSeriesResponse("条", List.of()));
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(new MetricSeriesResponse("条", List.of()));
 
-        var req = new com.coding.platformapi.models.MiddlewareMetricsRequest();
+        var req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
         var out = service.metrics(req);
 
         // 断言与目录声明同源：以后增删指标不用改测试
         assertThat(out.business()).extracting(
-                        com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.BusinessMetric::key)
+                        MiddlewareMetricsResponse.BusinessMetric::key)
                 .containsExactlyElementsOf(catalog.require("rabbitmq").metrics().stream()
                         .map(MiddlewareCatalog.MetricDef::key).toList());
         assertThat(out.business()).hasSizeGreaterThan(4);
@@ -503,21 +520,21 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("rabbitmq", "SINGLE");
         i.setSpecJson("{\"metricsEnabled\":false}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
-        var live = new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO();
+        var live = new MiddlewareInstanceLiveDTO();
         live.setPods(List.of(pod("mw-rabbitmq-abc12345-server-0")));
         when(client.detail(anyString(), any())).thenReturn(live);
         when(metricsService.middlewareInstance(anyString(), anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.empty());
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong()))
+                .thenReturn(MiddlewareMetricsResponse.empty());
 
-        var req = new com.coding.platformapi.models.MiddlewareMetricsRequest();
+        var req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
         var out = service.metrics(req);
 
         assertThat(out.business()).isEmpty();
-        org.mockito.Mockito.verify(metricsService, org.mockito.Mockito.never())
+        Mockito.verify(metricsService, Mockito.never())
                 .businessMetric(anyString(), anyString(), anyString(), anyString(), anyString(),
-                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+                        ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong());
     }
 
     @Test
@@ -525,20 +542,20 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("elasticsearch", "CLUSTER");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
         when(client.detail(anyString(), any())).thenReturn(
-                new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO());
+                new MiddlewareInstanceLiveDTO());
 
-        var req = new com.coding.platformapi.models.MiddlewareMetricsRequest();
+        var req = new MiddlewareMetricsRequest();
         req.setInstanceId("mwi_1");
         var out = service.metrics(req);
 
         assertThat(out.cpu().getSeries()).isEmpty();
-        org.mockito.Mockito.verify(metricsService, org.mockito.Mockito.never())
+        Mockito.verify(metricsService, Mockito.never())
                 .middlewareInstance(anyString(), anyString(), anyString(),
-                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+                        ArgumentMatchers.anyLong(), ArgumentMatchers.anyLong());
     }
 
-    private static com.coding.common.models.middleware.MiddlewareInstanceLiveDTO.PodView pod(String name) {
-        var p = new com.coding.common.models.middleware.MiddlewareInstanceLiveDTO.PodView();
+    private static MiddlewareInstanceLiveDTO.PodView pod(String name) {
+        var p = new MiddlewareInstanceLiveDTO.PodView();
         p.setName(name);
         return p;
     }
@@ -562,7 +579,7 @@ class MiddlewareServiceTest {
 
         assertThat(updated.getDisplayName()).isEqualTo("缓存主库");
         verify(instances).updateById(i);
-        verify(client, org.mockito.Mockito.never()).scale(anyString(), any());
+        verify(client, Mockito.never()).scale(anyString(), any());
     }
 
     @Test
@@ -714,7 +731,7 @@ class MiddlewareServiceTest {
 
         service.create(r, "admin", null);
 
-        verify(client, org.mockito.Mockito.never()).operatorStatus(any());
+        verify(client, Mockito.never()).operatorStatus(any());
     }
 
     @Test
@@ -722,10 +739,10 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance i = instance("redis", "STANDALONE");
         i.setStatus("READY");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(i));
-        var live = new com.coding.common.models.middleware.MiddlewareStatusResultDTO();
+        var live = new MiddlewareStatusResultDTO();
         live.setName(i.getName());
         live.setStatus("DEGRADED");
-        when(client.status(org.mockito.ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
+        when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
 
         var out = service.liveStatuses("c1");
 
@@ -835,13 +852,13 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"metricsEnabled\":false,\"storageSize\":\"10Gi\",\"cpuRequest\":\"100m\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("redis"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getMetricsEnabled()).isTrue();
         assertThat(dto.getValue().getInstanceId()).isEqualTo("mwi_1");
         assertThat(dto.getValue().getStorageSize()).isNull();
@@ -859,34 +876,34 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"metricsEnabled\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("redis"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("redis"), dto.capture());
         assertThat(dto.getValue().getMetricsEnabled()).isFalse();
-        org.mockito.Mockito.verify(instances, org.mockito.Mockito.never())
-                .updateById(org.mockito.ArgumentMatchers.any());
+        Mockito.verify(instances, Mockito.never())
+                .updateById(ArgumentMatchers.any());
     }
 
     @Test
     void scaleEnableMetricsOnChartInstanceCarriesSpecForUpgrade() {
-        when(imageRegistry.resolve("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistry("harbor.example", ""));
+        when(imageRegistry.resolve("c1")).thenReturn(new ImageRegistry("harbor.example", ""));
         // Nacos 走 helm upgrade：必须带上台账里的完整规格，否则 values 会被冲回默认
         PlatformMiddlewareInstance i = instance("nacos", "STANDALONE");
         i.setSpecJson("{\"metricsEnabled\":false,\"replicas\":1,\"cpuRequest\":\"200m\","
                 + "\"memoryRequest\":\"512Mi\",\"storageSize\":\"5Gi\",\"storageClass\":\"nfs-client\"}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setMetricsEnabled(true);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("nacos"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("nacos"), dto.capture());
         assertThat(dto.getValue().getImageRegistryHost()).isEqualTo("harbor.example");
         assertThat(dto.getValue().getStorageSize()).isEqualTo("5Gi");
         assertThat(dto.getValue().getStorageClass()).isEqualTo("nfs-client");
@@ -1056,7 +1073,7 @@ class MiddlewareServiceTest {
     void formOptionsReportsObjectStorageAvailability() {
         when(allocations.listActiveByCluster("c1")).thenReturn(List.of());
         when(components.flags("c1")).thenReturn(Map.of(ComponentFeatureGuard.OBJECT_STORAGE,
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "SeaweedFS 部分就绪")));
+                new ComponentFlagDTO(true, null, List.of(), "SeaweedFS 部分就绪")));
         var sc = new StorageClassProvisionerDTO();
         sc.setName("nfs");
         sc.setIsDefault(true);
@@ -1064,7 +1081,7 @@ class MiddlewareServiceTest {
         sc.setSnapshotWarning("快照控制器部分就绪");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(sc));
         when(imageRegistry.platformGate("c1")).thenReturn(
-                new com.coding.platformapi.registry.HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
+                new HarborInstallLocator.Gate(null, "Harbor 部分就绪"));
         var options = service.formOptions("c1", null);
         assertThat(options.isObjectStorageAvailable()).isTrue();
         assertThat(options.getObjectStorageIssue()).isNull();
@@ -1163,7 +1180,7 @@ class MiddlewareServiceTest {
         // 这时删桶 = 删掉实例唯一的数据。宁可留一个空桶让运维核对，也不能误删。
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
         when(client.create(anyString(), any())).thenThrow(new CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.ERROR, "调用 k8s-server 失败: timeout"));
+                EnumResponseType.ERROR, "调用 k8s-server 失败: timeout"));
         when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1"))
                 .thenReturn("http://platform-seaweedfs-s3.platform-storage:8333");
@@ -1227,7 +1244,7 @@ class MiddlewareServiceTest {
         i.setAppId("app1");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
         when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
-        when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of("app1", "商城"));
+        when(referenceGuard.appNames(any())).thenReturn(Map.of("app1", "商城"));
 
         var req = new MiddlewareDeleteRequest();
         req.setInstanceId("mwi_1");
@@ -1244,7 +1261,7 @@ class MiddlewareServiceTest {
         i.setAppId("app_deleted");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
         when(instances.selectAccessibleById("mwi_1", "t1")).thenReturn(i);
-        when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of());
+        when(referenceGuard.appNames(any())).thenReturn(Map.of());
         when(client.delete(anyString(), any())).thenReturn(true);
 
         var req = new MiddlewareDeleteRequest();
@@ -1292,7 +1309,7 @@ class MiddlewareServiceTest {
         fromApp.setClusterId("c1");
         fromApp.setAppId("app1");
         when(instances.selectByTenant("t1", null)).thenReturn(List.of(fromApp));
-        when(referenceGuard.appNames(any())).thenReturn(java.util.Map.of("app1", "商城"));
+        when(referenceGuard.appNames(any())).thenReturn(Map.of("app1", "商城"));
 
         assertThat(service.list("c1", null, "t1", null)).singleElement()
                 .extracting(PlatformMiddlewareInstance::getAppName).isEqualTo("商城");
@@ -1385,13 +1402,13 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"kibana\":true,\"tls\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setKibana(false);
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("elasticsearch"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("elasticsearch"), dto.capture());
         // 三态必须原样透传：false 是「确保不存在」，不能被折成 null（那样就成了不处理）
         assertThat(dto.getValue().getKibana()).isFalse();
 
@@ -1406,13 +1423,13 @@ class MiddlewareServiceTest {
         i.setSpecJson("{\"kibana\":true}");
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(i);
 
-        var req = new com.coding.platformapi.models.MiddlewareScaleRequest();
+        var req = new MiddlewareScaleRequest();
         req.setInstanceId("mwi_1");
         req.setCpuRequest("1");
         service.scale(req, "admin", null);
 
-        var dto = ArgumentCaptor.forClass(com.coding.common.models.middleware.MiddlewareScaleRequestDTO.class);
-        verify(client).scale(org.mockito.ArgumentMatchers.eq("elasticsearch"), dto.capture());
+        var dto = ArgumentCaptor.forClass(MiddlewareScaleRequestDTO.class);
+        verify(client).scale(ArgumentMatchers.eq("elasticsearch"), dto.capture());
         assertThat(dto.getValue().getKibana()).isNull();
         verify(instances, never()).updateById(any());   // 没动 Kibana 就不回写台账
     }
@@ -1450,11 +1467,11 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance redis = instance("redis", "STANDALONE");
         redis.setVersion("");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(redis));
-        var live = new com.coding.common.models.middleware.MiddlewareStatusResultDTO();
+        var live = new MiddlewareStatusResultDTO();
         live.setName(redis.getName());
         live.setStatus("READY");
         live.setVersion("7.2.5");
-        when(client.status(org.mockito.ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
+        when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(live));
 
         assertThat(service.list("c1", null, null, null))
                 .extracting(PlatformMiddlewareInstance::getVersion).containsExactly("7.2.5");
@@ -1466,11 +1483,11 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance es = instance("elasticsearch", "CLUSTER");
         es.setVersion("9.5.0");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(es));
-        var live = new com.coding.common.models.middleware.MiddlewareStatusResultDTO();
+        var live = new MiddlewareStatusResultDTO();
         live.setName(es.getName());
         live.setStatus("READY");
         live.setVersion("9.5.1");
-        when(client.status(org.mockito.ArgumentMatchers.eq("elasticsearch"), any())).thenReturn(List.of(live));
+        when(client.status(ArgumentMatchers.eq("elasticsearch"), any())).thenReturn(List.of(live));
 
         assertThat(service.list("c1", null, null, null))
                 .extracting(PlatformMiddlewareInstance::getVersion).containsExactly("9.5.0");
@@ -1482,10 +1499,10 @@ class MiddlewareServiceTest {
         PlatformMiddlewareInstance mysql = instance("mysql", "SINGLE");
         mysql.setVersion("8.0.36");
         when(instances.selectByCluster("c1", null)).thenReturn(List.of(mysql));
-        var live = new com.coding.common.models.middleware.MiddlewareStatusResultDTO();
+        var live = new MiddlewareStatusResultDTO();
         live.setName(mysql.getName());
         live.setStatus("CREATING");
-        when(client.status(org.mockito.ArgumentMatchers.eq("mysql"), any())).thenReturn(List.of(live));
+        when(client.status(ArgumentMatchers.eq("mysql"), any())).thenReturn(List.of(live));
 
         assertThat(service.list("c1", null, null, null))
                 .extracting(PlatformMiddlewareInstance::getVersion).containsExactly("8.0.36");

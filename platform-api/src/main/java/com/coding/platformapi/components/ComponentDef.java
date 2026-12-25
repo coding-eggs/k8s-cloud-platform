@@ -1,5 +1,6 @@
 package com.coding.platformapi.components;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -13,7 +14,7 @@ public record ComponentDef(String code, String name, String apiGroup,
                            List<ComponentProbe> probes, List<String> features) {
     /** 组件可能涉及多个 API 组。组名只作关联线索，不能据此认定安装或资源托管关系。 */
     public List<String> extensionGroups() {
-        var groups = new java.util.ArrayList<String>();
+        var groups = new ArrayList<String>();
         if (apiGroup != null) {
             groups.add(apiGroup);
         }

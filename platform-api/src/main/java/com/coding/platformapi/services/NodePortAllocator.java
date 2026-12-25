@@ -7,6 +7,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.platformapi.app.AppObjectNames;
 import com.coding.platformapi.app.AppServiceDesired;
@@ -22,8 +23,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * NodePort 暴露的端口由平台定，不交给 K8s 随机分配（spec §5.3）：本集群 nodePort 范围放开到了 1-65535，
@@ -47,17 +50,17 @@ public class NodePortAllocator {
 
     private final K8sAppClient client;
     private final PlatformAppServiceMapper services;
-    private final com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware;
+    private final PlatformMiddlewareExposeMapper middleware;
     private final Random random;
 
     @Autowired
     public NodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
-                                com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware) {
+                                PlatformMiddlewareExposeMapper middleware) {
         this(client, services, middleware, new SecureRandom());
     }
 
     NodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
-                         com.coding.data.mapper.system.PlatformMiddlewareExposeMapper middleware, Random random) {
+                         PlatformMiddlewareExposeMapper middleware, Random random) {
         this.client = client;
         this.services = services;
         this.middleware = middleware;
@@ -150,7 +153,7 @@ public class NodePortAllocator {
         }
 
         String ports = conflicts.stream().limit(5).map(String::valueOf)
-                .collect(java.util.stream.Collectors.joining("、"));
+                .collect(Collectors.joining("、"));
         if (conflicts.size() > 5) {
             ports += " 等 " + conflicts.size() + " 个端口";
         }
@@ -202,8 +205,8 @@ public class NodePortAllocator {
 
     private record Reservation(int port, String namespace, String service, String owner, String key) {
         boolean matches(String ns, String name, String id, String endpoint) {
-            return (name != null && name.equals(service) && java.util.Objects.equals(ns, namespace))
-                    || (id != null && id.equals(owner) && java.util.Objects.equals(endpoint, key));
+            return (name != null && name.equals(service) && Objects.equals(ns, namespace))
+                    || (id != null && id.equals(owner) && Objects.equals(endpoint, key));
         }
     }
 

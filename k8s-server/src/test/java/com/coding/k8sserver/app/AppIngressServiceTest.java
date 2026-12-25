@@ -24,6 +24,8 @@ import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -195,7 +197,7 @@ class AppIngressServiceTest {
         assertThat(service.apply(request)).isTrue();
         verify(platformSecrets).withName("ackcp-cloud-tls");
         verify(target).get();
-        var captured = org.mockito.ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        var captured = ArgumentCaptor.forClass(GenericKubernetesResource.class);
         verify(grants).resource(captured.capture());
         var actual = captured.getValue();
         assertThat(actual.getMetadata().getNamespace()).isEqualTo("istio-system");
@@ -203,7 +205,7 @@ class AppIngressServiceTest {
         assertThat(actual.getAdditionalProperties().get("spec")).isEqualTo(Map.of(
                 "from", List.of(Map.of("group", "gateway.networking.k8s.io", "kind", "ListenerSet", "namespace", "demo")),
                 "to", List.of(Map.of("group", "", "kind", "Secret", "name", "ackcp-cloud-tls"))));
-        var order = org.mockito.Mockito.inOrder(grant, applied);
+        var order = Mockito.inOrder(grant, applied);
         order.verify(grant).create();
         order.verify(applied).serverSideApply();
     }
@@ -228,7 +230,7 @@ class AppIngressServiceTest {
     void removesOnlyTheManagedGrantAfterSwitchingTheLastPortToHttp() {
         when(grant.get()).thenReturn(AppGatewayGrant.desired("demo", "demo-uid"));
         assertThat(service.apply(request())).isTrue();
-        var order = org.mockito.Mockito.inOrder(grant, applied);
+        var order = Mockito.inOrder(grant, applied);
         order.verify(applied).serverSideApply();
         order.verify(grant).lockResourceVersion();
         order.verify(grant).delete();
@@ -291,7 +293,7 @@ class AppIngressServiceTest {
         verify(target).get();
         verify(grant).update();
         verify(grant, never()).create();
-        var capture = org.mockito.ArgumentCaptor.forClass(GenericKubernetesResource.class);
+        var capture = ArgumentCaptor.forClass(GenericKubernetesResource.class);
         verify(grants).resource(capture.capture());
         assertThat(capture.getValue().getAdditionalProperties().get("spec")).isEqualTo(
                 AppGatewayGrant.desired("demo", "demo-uid", settings).getAdditionalProperties().get("spec"));
@@ -310,8 +312,8 @@ class AppIngressServiceTest {
         when(grant.update()).thenReturn(written);
         when(applied.serverSideApply()).thenThrow(new IllegalStateException("apply failed"));
         assertThatThrownBy(() -> service.apply(https())).hasMessageContaining("apply failed");
-        verify(grant, org.mockito.Mockito.times(2)).lockResourceVersion();
-        verify(grant, org.mockito.Mockito.times(2)).update();
+        verify(grant, Mockito.times(2)).lockResourceVersion();
+        verify(grant, Mockito.times(2)).update();
         verify(grant, never()).delete();
         assertThat(written.getAdditionalProperties().get("spec")).isEqualTo(
                 AppGatewayGrant.desired("demo", "demo-uid").getAdditionalProperties().get("spec"));

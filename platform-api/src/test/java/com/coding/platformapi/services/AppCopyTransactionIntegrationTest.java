@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
@@ -21,6 +22,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CyclicBarrier;
@@ -159,7 +161,7 @@ class AppCopyTransactionIntegrationTest {
                 new ThreadPoolExecutor.AbortPolicy())) {
             var a = pool.submit(() -> claimWorkload(first, start));
             var b = pool.submit(() -> claimWorkload(second, start));
-            assertThat(java.util.List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)))
+            assertThat(List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true, false);
         }
         assertThat(db.queryForObject("SELECT count(*) FROM platform_app_copy", Integer.class)).isOne();
@@ -171,7 +173,7 @@ class AppCopyTransactionIntegrationTest {
         try {
             service.create(attempt, "tenant", "tester");
             return true;
-        } catch (com.coding.common.exception.CloudPlatformException conflict) {
+        } catch (CloudPlatformException conflict) {
             assertThat(conflict.getMessage()).contains("shop-prod-api");
             return false;
         }

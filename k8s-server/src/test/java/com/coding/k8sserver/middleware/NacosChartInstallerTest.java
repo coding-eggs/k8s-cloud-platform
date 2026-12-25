@@ -7,6 +7,7 @@ import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -103,7 +104,7 @@ class NacosChartInstallerTest {
 
     @Test
     void createInstallsHelmWithInstanceNameAsRelease() throws Exception {
-        Path chart = java.nio.file.Files.createTempDirectory("nacos-chart");
+        Path chart = Files.createTempDirectory("nacos-chart");
         when(charts.chartDir("middleware", "nacos", NacosChartInstaller.CHART_VERSION)).thenReturn(chart);
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.apply(eq("kc"), eq(chart), any(), eq("mw-nacos-abc12345"), eq("demo"),

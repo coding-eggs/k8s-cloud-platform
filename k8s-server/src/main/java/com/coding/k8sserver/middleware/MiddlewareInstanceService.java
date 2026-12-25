@@ -14,8 +14,11 @@ import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.k8score.operations.ServerSideApply;
+import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.api.model.Quantity;
@@ -29,11 +32,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -198,7 +205,7 @@ public class MiddlewareInstanceService {
      * </ul>
      * 只按前缀匹配会把 {@code mw-redis-abc12345x} 也算进来，所以要求跟着 {@code -}。
      */
-    static boolean belongsToInstance(io.fabric8.kubernetes.api.model.ObjectMeta meta, String name, String instanceId) {
+    static boolean belongsToInstance(ObjectMeta meta, String name, String instanceId) {
         if (meta == null || name == null) {
             return false;
         }
@@ -272,7 +279,7 @@ public class MiddlewareInstanceService {
     }
 
     /** 事件的排序/展示时间：core v1 的 lastTimestamp 可能为空，退到 metadata.creationTimestamp。 */
-    private static String stampOf(io.fabric8.kubernetes.api.model.Event e) {
+    private static String stampOf(Event e) {
         if (e.getLastTimestamp() != null) {
             return e.getLastTimestamp();
         }
@@ -283,8 +290,8 @@ public class MiddlewareInstanceService {
     }
 
     private static MiddlewareInstanceLiveDTO.WorkloadView workloadView(
-            String kind, io.fabric8.kubernetes.api.model.ObjectMeta meta,
-            Integer desired, Integer ready, io.fabric8.kubernetes.api.model.PodSpec podSpec) {
+            String kind, ObjectMeta meta,
+            Integer desired, Integer ready, PodSpec podSpec) {
         MiddlewareInstanceLiveDTO.WorkloadView v = new MiddlewareInstanceLiveDTO.WorkloadView();
         v.setKind(kind);
         v.setName(meta == null ? null : meta.getName());
@@ -373,7 +380,7 @@ public class MiddlewareInstanceService {
             v.setClusterIp(svc.getSpec().getClusterIP());
             v.setPorts(svc.getSpec().getPorts() == null ? "" : svc.getSpec().getPorts().stream()
                     .map(p -> p.getPort() + "/" + p.getProtocol()).toList().stream()
-                    .collect(java.util.stream.Collectors.joining(",")));
+                    .collect(Collectors.joining(",")));
         }
         return v;
     }
@@ -628,7 +635,7 @@ public class MiddlewareInstanceService {
         MilvusPasswordClient.update(endpoint, notBlank(username) ? username : "root",
                 oldPassword, req.getNewPassword());
         // Milvus 已经改成功：Secret 必须跟着变，否则连接信息给出的还是旧口令
-        Map<String, String> data = new java.util.LinkedHashMap<>();
+        Map<String, String> data = new LinkedHashMap<>();
         data.put("username", notBlank(username) ? username : "root");
         data.put("password", req.getNewPassword());
         writeDataSecret(client, req.getNamespace(), authSecret, data, req.getInstanceId());
@@ -643,7 +650,7 @@ public class MiddlewareInstanceService {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return new String(java.util.Base64.getDecoder().decode(value), java.nio.charset.StandardCharsets.UTF_8);
+        return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
     }
 
     public List<MiddlewareStatusResultDTO> status(MiddlewareStatusRequestDTO req) {
@@ -824,7 +831,7 @@ public class MiddlewareInstanceService {
 
     /** Chart 卷名固定为 data-<StatefulSet 名>-<序号>，不能把同前缀的其他卷一起展示或删除。 */
     private static List<PersistentVolumeClaim> nacosPvcs(KubernetesClient client, String namespace, String name) {
-        var volumeName = java.util.regex.Pattern.compile("data-" + java.util.regex.Pattern.quote(name) + "-[0-9]+");
+        var volumeName = Pattern.compile("data-" + Pattern.quote(name) + "-[0-9]+");
         return client.persistentVolumeClaims().inNamespace(namespace).list().getItems().stream()
                 .filter(p -> p.getMetadata() != null && p.getMetadata().getName() != null
                         && volumeName.matcher(p.getMetadata().getName()).matches())

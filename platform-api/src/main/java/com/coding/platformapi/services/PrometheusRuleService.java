@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.metrics.AllocationMetrics;
 import com.coding.platformapi.metrics.PromRulesClient;
 import com.coding.platformapi.metrics.RuleRuntimeMatcher;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -130,7 +132,7 @@ public class PrometheusRuleService {
             List<PromRulesClient.RuleGroup> groups = promRules.groups(base);
             // ⚠️ 歧义必须**先在整个列表上算一次**：下面逐条 match（宽限期要看各自的 creationTime），
             //    单条调用时 match 内部的守卫看不全候选集 —— 那种情况下两份同前缀的 CR 会各自认领同一个文件。
-            java.util.Set<String> ambiguous = RuleRuntimeMatcher.ambiguousPrefixes(rules);
+            Set<String> ambiguous = RuleRuntimeMatcher.ambiguousPrefixes(rules);
             for (PrometheusRuleDTO r : rules) {
                 boolean isAmbiguous = r.getNamespace() != null && r.getName() != null
                         && ambiguous.contains(RuleRuntimeMatcher.filePrefix(r));
@@ -167,7 +169,7 @@ public class PrometheusRuleService {
             for (PrometheusRuleDTO.Rule r : g.getRules()) {
                 boolean hasAlert = StringUtils.hasText(r.getAlert());
                 boolean hasRecord = StringUtils.hasText(r.getRecord());
-                if (hasRecord && com.coding.platformapi.metrics.AllocationMetrics.reserved(r.getRecord().trim())) {
+                if (hasRecord && AllocationMetrics.reserved(r.getRecord().trim())) {
                     throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
                             "该指标名称已用于平台监控，请为记录规则指定其他名称");
                 }

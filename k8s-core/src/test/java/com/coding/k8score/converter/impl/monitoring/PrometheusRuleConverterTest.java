@@ -2,6 +2,7 @@ package com.coding.k8score.converter.impl.monitoring;
 
 import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -107,7 +108,7 @@ class PrometheusRuleConverterTest {
     @Test
     void revert_tolerates_a_missing_spec() {
         GenericKubernetesResource res = new GenericKubernetesResource();
-        res.setMetadata(new io.fabric8.kubernetes.api.model.ObjectMetaBuilder()
+        res.setMetadata(new ObjectMetaBuilder()
                 .withName("empty").withNamespace("ns").build());
 
         PrometheusRuleDTO dto = c.revert(res);

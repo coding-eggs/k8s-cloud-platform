@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import java.time.Instant;
 import java.util.Map;
 
@@ -24,7 +25,7 @@ public final class ComponentAuthorization {
         }
         try {
             check(decoder.decode(bearer.substring(7).trim()), adminOnly);
-        } catch (org.springframework.security.oauth2.jwt.JwtException e) {
+        } catch (JwtException e) {
             throw new Denied("组件操作凭据已过期或无法验证");
         }
     }

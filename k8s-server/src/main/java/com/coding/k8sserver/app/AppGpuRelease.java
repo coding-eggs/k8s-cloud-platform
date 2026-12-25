@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -27,7 +28,7 @@ public class AppGpuRelease {
             throw new IllegalArgumentException("目标命名空间 GPU 额度尚未生效：" + specId);
         }
         return view.rows().stream().filter(r -> specId.equals(r.specId()) && r.hard() != null && r.hard() > 0
-                && r.remaining() != null && "DRA".equals(r.mode()) && (com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX + specId).equals(r.resourceKey())).findFirst()
+                && r.remaining() != null && "DRA".equals(r.mode()) && (GpuNamespaceQuota.RESOURCE_PREFIX + specId).equals(r.resourceKey())).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("GPU 规格未获批或DRA 设备不可用：" + specId));
     }
 

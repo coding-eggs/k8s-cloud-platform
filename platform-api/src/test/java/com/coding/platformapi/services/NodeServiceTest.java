@@ -1,12 +1,17 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sNodeClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,13 +56,13 @@ class NodeServiceTest {
         node.setStatus("True");
         node.setOs("linux");
         node.setContainerRuntimeVersion("containerd://1.7.20");
-        node.setLabels(java.util.Map.of("nvidia.com/gpu.product", product, "nvidia.com/gpu.sharing-strategy", "none"));
-        var gpu = new com.coding.common.models.k8s.dto.NodeGpuDTO();
+        node.setLabels(Map.of("nvidia.com/gpu.product", product, "nvidia.com/gpu.sharing-strategy", "none"));
+        var gpu = new NodeGpuDTO();
         gpu.setMode("WHOLE");
         gpu.setProduct(product);
         gpu.setSpecId(product + "-" + gb);
         gpu.setNominalGb(gb);
-        var r = new com.coding.common.models.k8s.dto.NodeGpuDTO.Resource();
+        var r = new NodeGpuDTO.Resource();
         r.setProduct(product);
         r.setNominalGb(gb);
         r.setAllocatable(2L);
@@ -74,7 +79,7 @@ class NodeServiceTest {
         var forty = gpuNode("a1", "A100-40GB", 40, "deviceclass.resource.kubernetes.io/a100-40gb");
         var eighty = gpuNode("a2", "A100-80GB", 80, "deviceclass.resource.kubernetes.io/a100-80gb");
         var active = stat("g1", 1, 0, 0);
-        active.setDeviceRequests(java.util.Map.of(key, 1L));
+        active.setDeviceRequests(Map.of(key, 1L));
         when(k8s.list(any(NodeDTO.class))).thenReturn(List.of(a, b, forty, eighty));
         when(nodeClient.podStats("c1")).thenReturn(List.of(active));
         var inventory = GpuCatalog.from(svc.list(query()));
@@ -91,7 +96,7 @@ class NodeServiceTest {
     void unavailablePodStatsDoNotTurnIntoFreeCards() {
         var node = gpuNode("g1", "RTX-4090", 24, "deviceclass.resource.kubernetes.io/rtx-4090-24gb");
         when(k8s.list(any(NodeDTO.class))).thenReturn(List.of(node));
-        when(nodeClient.podStats("c1")).thenThrow(new com.coding.common.exception.CloudPlatformException(403, "Forbidden"));
+        when(nodeClient.podStats("c1")).thenThrow(new CloudPlatformException(403, "Forbidden"));
         var inventory = GpuCatalog.from(svc.list(query()));
         assertThat(inventory.specs().getFirst().remaining()).isNull();
         assertThat(node.getGpu().getReasons()).isNotEmpty();
@@ -165,12 +170,12 @@ class NodeServiceTest {
         var key = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
         var node = gpuNode("g1", "RTX-4090", 24, key);
         var stats = stat("g1",2,0,0);
-        stats.setDeviceRequests(java.util.Map.of(key,1L));
-        stats.setDeviceContainers(java.util.Map.of(key, java.util.Set.of("movie/train-1/main"),
-                "deviceclass.resource.kubernetes.io/another",java.util.Set.of("other/job-2/app")));
-        var summary = new com.coding.common.models.k8s.dto.GpuDeviceClass.Summary("READY",true,List.of());
-        when(nodeClient.gpuInventory("c1")).thenReturn(new com.coding.common.models.k8s.dto.GpuDeviceClass.Inventory(
-                List.of(node), java.util.Map.of("rtx-4090-24gb",summary)));
+        stats.setDeviceRequests(Map.of(key,1L));
+        stats.setDeviceContainers(Map.of(key, Set.of("movie/train-1/main"),
+                "deviceclass.resource.kubernetes.io/another",Set.of("other/job-2/app")));
+        var summary = new GpuDeviceClass.Summary("READY",true,List.of());
+        when(nodeClient.gpuInventory("c1")).thenReturn(new GpuDeviceClass.Inventory(
+                List.of(node), Map.of("rtx-4090-24gb",summary)));
         when(nodeClient.podStats("c1")).thenReturn(List.of(stats));
         var spec = svc.gpuInventory("c1",true).specs().getFirst();
         assertThat(spec.deviceClass()).isEqualTo(summary);
@@ -182,10 +187,10 @@ class NodeServiceTest {
     }
 
     @Test void historicalClassSurvivesWithNoGpuNodesAndDoesNotCreateSupply() {
-        var summary = new com.coding.common.models.k8s.dto.GpuDeviceClass.Summary(
+        var summary = new GpuDeviceClass.Summary(
                 "NO_DEVICES", true, List.of(), "RTX 4090", 24L);
-        when(nodeClient.gpuInventory("c1")).thenReturn(new com.coding.common.models.k8s.dto.GpuDeviceClass.Inventory(
-                List.of(), java.util.Map.of("rtx-4090-24gb",summary)));
+        when(nodeClient.gpuInventory("c1")).thenReturn(new GpuDeviceClass.Inventory(
+                List.of(), Map.of("rtx-4090-24gb",summary)));
         when(nodeClient.podStats("c1")).thenReturn(List.of());
         var spec = svc.gpuInventory("c1",true).specs().getFirst();
         assertThat(spec.product()).isEqualTo("RTX 4090");

@@ -3,6 +3,7 @@ package com.coding.platformapi.app;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -114,7 +115,7 @@ public final class OtelInjection {
 
     /** 20 → "0.2"、1 → "0.01"、100 → "1"（BigDecimal 免得出现 0.30000000000000004） */
     static String samplingRatio(int percent) {
-        return java.math.BigDecimal.valueOf(percent).movePointLeft(2).stripTrailingZeros().toPlainString();
+        return BigDecimal.valueOf(percent).movePointLeft(2).stripTrailingZeros().toPlainString();
     }
 
     private static CloudPlatformException bad(String message) {

@@ -5,6 +5,7 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
@@ -34,8 +35,8 @@ public final class FakeHelm {
         // 断言「先后顺序」需要看到全部调用
         try (PrintWriter writer = new PrintWriter(Files.newBufferedWriter(Path.of(logPath),
                 StandardCharsets.UTF_8,
-                java.nio.file.StandardOpenOption.CREATE,
-                java.nio.file.StandardOpenOption.APPEND))) {
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND))) {
             for (String arg : args) {
                 writer.println(arg);
             }

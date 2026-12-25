@@ -1,11 +1,20 @@
 package com.coding.k8sserver.components;
 
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.OwnerReference;
+import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
+import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -21,8 +30,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class IstioMonitorsTest {
-    private static final io.fabric8.kubernetes.api.model.OwnerReference GATEWAY_OWNER =
-            new io.fabric8.kubernetes.api.model.OwnerReferenceBuilder().withApiVersion("apps/v1")
+    private static final OwnerReference GATEWAY_OWNER =
+            new OwnerReferenceBuilder().withApiVersion("apps/v1")
                     .withKind("Deployment").withName("external-gateway").withUid("uid").build();
 
     @Test
@@ -52,8 +61,8 @@ class IstioMonitorsTest {
             } else if (path.matches(".*/namespaces/istio-system/(pod|service)monitors") && exchange.getRequestMethod().equals("POST")) {
                 json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 writes.incrementAndGet();
-                var resource = io.fabric8.kubernetes.client.utils.Serialization.unmarshal(json,
-                        io.fabric8.kubernetes.api.model.GenericKubernetesResource.class);
+                var resource = Serialization.unmarshal(json,
+                        GenericKubernetesResource.class);
                 stored.put(path + "/" + resource.getMetadata().getName(), json);
             } else if (exchange.getRequestMethod().equals("GET")) {
                 json = stored.get(path);
@@ -92,9 +101,9 @@ class IstioMonitorsTest {
 
     private static void assertRule(Map<String, String> stored, String resource, String ownerUid, String label,
                                    String value, String port, String path, boolean allNamespaces) {
-        var obj = io.fabric8.kubernetes.client.utils.Serialization.unmarshal(
+        var obj = Serialization.unmarshal(
                 stored.get("/apis/monitoring.coreos.com/v1/namespaces/istio-system/" + resource),
-                io.fabric8.kubernetes.api.model.GenericKubernetesResource.class);
+                GenericKubernetesResource.class);
         assertThat(obj.getMetadata().getOwnerReferences()).singleElement().satisfies(ref -> assertThat(ref.getUid()).isEqualTo(ownerUid));
         boolean service = resource.startsWith("servicemonitors/");
         assertThat(obj.getKind()).isEqualTo(service ? "ServiceMonitor" : "PodMonitor");
@@ -144,17 +153,17 @@ class IstioMonitorsTest {
     @Test
     void missingCrdDefersTheMonitorUntilPrometheusIsInstalled() {
         var kube = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
-        var ns = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var ns = mock(NonNamespaceOperation.class);
         var deployments = kube.apps().deployments();
-        org.mockito.Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
-        var named = mock(io.fabric8.kubernetes.client.dsl.RollableScalableResource.class);
-        org.mockito.Mockito.doReturn(named).when(ns).withName("external-gateway");
+        Mockito.doReturn(ns).when(deployments).inNamespace("istio-system");
+        var named = mock(RollableScalableResource.class);
+        Mockito.doReturn(named).when(ns).withName("external-gateway");
         when(named.get())
                 .thenReturn(new DeploymentBuilder().withNewMetadata().withUid("uid")
                         .addToAnnotations("meta.helm.sh/release-name", "external-gateway").endMetadata().build());
         var crds = kube.apiextensions().v1().customResourceDefinitions();
-        org.mockito.Mockito.doReturn(mock(io.fabric8.kubernetes.client.dsl.Resource.class))
-                .when(crds).withName(org.mockito.ArgumentMatchers.anyString());
+        Mockito.doReturn(mock(Resource.class))
+                .when(crds).withName(ArgumentMatchers.anyString());
         assertThat(IstioMonitors.reconcile(kube, true)).contains("补建");
         assertThatThrownBy(() -> IstioMonitors.reconcile(kube, false)).hasMessageContaining("缺少 PodMonitor 和 ServiceMonitor CRD");
     }

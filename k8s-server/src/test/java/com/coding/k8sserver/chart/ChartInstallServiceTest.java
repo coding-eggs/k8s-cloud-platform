@@ -4,10 +4,12 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ChartApplyRequestDTO;
 import com.coding.common.models.k8s.dto.ChartPreviewRequestDTO;
 import com.coding.common.models.k8s.dto.ChartRefDTO;
+import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentMatchers;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,8 +31,8 @@ class ChartInstallServiceTest {
     private final HelmRunner helm = mock(HelmRunner.class);
     private final ChartFetcher fetcher = mock(ChartFetcher.class);
     private final ClusterScopeIndex scopes = mock(ClusterScopeIndex.class);
-    private final com.coding.k8score.factory.KubernetesClientFactory clients =
-            mock(com.coding.k8score.factory.KubernetesClientFactory.class);
+    private final KubernetesClientFactory clients =
+            mock(KubernetesClientFactory.class);
 
     private final ChartInstallService service = new ChartInstallService(helm, fetcher, scopes, clients);
 
@@ -51,7 +53,7 @@ class ChartInstallServiceTest {
         when(helm.render(anyString(), any(), any(), anyString()))
                 .thenReturn(new HelmResult(true, 0, manifest));
         // apply 走带 upgrade 标志的重载（复审 I4）
-        when(helm.render(anyString(), any(), any(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+        when(helm.render(anyString(), any(), any(), anyString(), ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(true, 0, manifest));
     }
 

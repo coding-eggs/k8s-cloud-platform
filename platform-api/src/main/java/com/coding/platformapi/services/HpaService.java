@@ -114,7 +114,7 @@ public class HpaService {
         if (ref == null || !StringUtils.hasText(ref.getName()) || !StringUtils.hasText(ref.getKind())) {
             return;
         }
-        if (!java.util.Set.of("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet").contains(ref.getKind())) {
+        if (!Set.of("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet").contains(ref.getKind())) {
             return;
         }
         WorkloadDTO q = new WorkloadDTO();

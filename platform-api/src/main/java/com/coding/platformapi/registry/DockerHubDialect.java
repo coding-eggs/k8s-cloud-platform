@@ -3,6 +3,7 @@ package com.coding.platformapi.registry;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.platformapi.registry.BrowseFormat.TagInfo;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
@@ -218,12 +219,12 @@ public class DockerHubDialect implements RegistryDialect {
                 .toList();
     }
 
-    @lombok.Data static class Root {
+    @Data static class Root {
         private List<Row> results;
     }
 
     /** 三个接口的行字段并集 —— 各投影取自己那几个。 */
-    @lombok.Data static class Row {
+    @Data static class Row {
         private String name;
         private String repo_name;
         private String last_updated;
@@ -436,7 +437,7 @@ public class DockerHubDialect implements RegistryDialect {
                 "Docker Hub 连接的地址只能是 " + String.join(" / ", HOST_ALIASES) + "，收到：" + endpoint);
     }
 
-    @lombok.Data static class LoginRoot {
+    @Data static class LoginRoot {
         private String token;
     }
 

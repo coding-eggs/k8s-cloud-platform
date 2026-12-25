@@ -11,6 +11,7 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,11 +40,11 @@ class ClusterControlPlaneSchedulingMapperTest {
             sql.execute("INSERT INTO k8s_cluster (cluster_id) VALUES ('old')");
             try (var migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_16_1__tenant_control_plane_scheduling.sql")) {
-                sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }
             try (var migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_20_2__cluster_probed_versions.sql")) {
-                sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }
             var mapper = session.getMapper(K8sClusterMapper.class);
             var cluster = new K8sCluster();
@@ -53,7 +54,7 @@ class ClusterControlPlaneSchedulingMapperTest {
             assertThat(mapper.selectByPrimaryKey("new").getClusterRole()).isEqualTo("BUSINESS");
             try (var migration = Resources.getResourceAsStream(
                     "db/migration/V2026_12_23_1__remove_tenant_control_plane_switch.sql")) {
-                sql.execute(new String(migration.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                sql.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
             }
             assertThat(mapper.selectByPrimaryKey("old")).isNotNull();
             cluster.setDescription("updated");

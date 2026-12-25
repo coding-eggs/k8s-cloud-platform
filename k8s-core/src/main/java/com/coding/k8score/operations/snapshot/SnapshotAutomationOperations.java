@@ -11,6 +11,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
+import java.util.List;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import java.util.function.Predicate;
 
@@ -244,7 +245,7 @@ public class SnapshotAutomationOperations {
         var storage=spec.getResources().getRequests().get("storage");
         return "VolumeSnapshot".equals(spec.getDataSource().getKind()) && GROUP.equals(spec.getDataSource().getApiGroup())
                 && run.getSnapshotName().equals(spec.getDataSource().getName()) && run.getStorageClassName().equals(spec.getStorageClassName())
-                && spec.getAccessModes().equals(java.util.List.of(run.getAccessMode())) && "Filesystem".equals(spec.getVolumeMode())
+                && spec.getAccessModes().equals(List.of(run.getAccessMode())) && "Filesystem".equals(spec.getVolumeMode())
                 && storage!=null && storage.getNumericalAmount().compareTo(new Quantity(run.getSize()).getNumericalAmount())==0;
     }
 
@@ -256,7 +257,7 @@ public class SnapshotAutomationOperations {
         return spec.getVolumes().stream().anyMatch(v -> "restored".equals(v.getName()) && v.getPersistentVolumeClaim()!=null
                     && verificationName(run).equals(v.getPersistentVolumeClaim().getClaimName()) && Boolean.TRUE.equals(v.getPersistentVolumeClaim().getReadOnly()))
                 && spec.getContainers().stream().anyMatch(c -> "reader".equals(c.getName())
-                    && java.util.List.of("sh","-ec","ls -A /restore >/dev/null").equals(c.getCommand())
+                    && List.of("sh","-ec","ls -A /restore >/dev/null").equals(c.getCommand())
                     && c.getVolumeMounts().stream().anyMatch(m -> "restored".equals(m.getName())
                         && "/restore".equals(m.getMountPath()) && Boolean.TRUE.equals(m.getReadOnly())));
     }

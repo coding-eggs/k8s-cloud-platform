@@ -1,6 +1,8 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
+import com.coding.k8sserver.components.ManagedResourceGuard;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
@@ -49,16 +51,16 @@ class MiddlewareExposeObjectsTest {
 
     @Test
     void exposeObjectsAreMarkedManagedSoResourcePagesCannotEditOrDeleteThem() {
-        com.coding.k8sserver.components.ManagedResourceGuard guard =
-                new com.coding.k8sserver.components.ManagedResourceGuard("platform-system");
+        ManagedResourceGuard guard =
+                new ManagedResourceGuard("platform-system");
         var route = MiddlewareExposeObjects.route(req("GATEWAY", "TCP"));
         assertThat(guard.managedBy(route.getMetadata().getLabels(), null, null))
-                .isEqualTo(com.coding.k8sserver.components.ManagedResourceGuard.MIDDLEWARE);
+                .isEqualTo(ManagedResourceGuard.MIDDLEWARE);
         Service target = new ServiceBuilder().withNewSpec().withSelector(Map.of("a", "b"))
                 .addNewPort().withPort(3306).endPort().endSpec().build();
         Service np = MiddlewareExposeObjects.nodePortService(req("NODEPORT", null), target);
         assertThatThrownBy(() -> guard.assertMutable(np.getMetadata().getLabels(), null, null))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class);
+                .isInstanceOf(CloudPlatformException.class);
     }
 
     @Test

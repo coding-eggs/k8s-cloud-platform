@@ -206,8 +206,8 @@ public class ResourceServerConfig {
     }
 
     @Bean
-    ComponentAuthorization componentAuthorization(org.springframework.security.oauth2.jwt.JwtDecoder decoder,
-            com.coding.common.components.jwt.PermissionClosureService permissions,
+    ComponentAuthorization componentAuthorization(JwtDecoder decoder,
+            PermissionClosureService permissions,
             @Value("${jwt.data-key:data}") String dataKey) {
         return new ComponentAuthorization(decoder, permissions, dataKey);
     }

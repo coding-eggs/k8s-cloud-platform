@@ -8,7 +8,10 @@ import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationReference;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -51,8 +54,8 @@ public class ApplicationReferenceGuard {
     }
 
     /** 应用 id → 应用名（实例视图标注来源用）；查不到的 id 不出现在结果里。 */
-    public java.util.Map<String, String> appNames(java.util.Collection<String> appIds) {
-        java.util.Map<String, String> out = new java.util.HashMap<>();
+    public Map<String, String> appNames(Collection<String> appIds) {
+        Map<String, String> out = new HashMap<>();
         for (String id : appIds) {
             PlatformApplication a = id == null ? null : applications.selectById(id);
             if (a != null && a.getDeletedAt() == null) {

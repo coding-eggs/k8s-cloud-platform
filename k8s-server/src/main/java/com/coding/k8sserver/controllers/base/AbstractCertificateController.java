@@ -8,6 +8,7 @@ import com.coding.k8sserver.services.CertificateAccess;
 import com.coding.k8sserver.services.CertificateManagement;
 import com.coding.k8sserver.services.CertificateReferences;
 import io.swagger.v3.oas.annotations.Operation;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -32,7 +33,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
 
     @Operation(summary = "查询证书的使用情况")
     @PostMapping("/usages")
-    public ResponseData<java.util.List<Usage>> usages(@RequestBody UsageQuery query) {
+    public ResponseData<List<Usage>> usages(@RequestBody UsageQuery query) {
         var s = scope(query, false);
         return new ResponseData<>(references.usages(s, access.reader(s), query.name()));
     }

@@ -23,6 +23,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 租户管理：创建时按全量矩阵在各启用集群创建 SA（tn-<service_account>）
@@ -146,7 +147,7 @@ public class TenantService {
             var spaces = allocationMapper.listByTenant(current.getId());
             if (!spaces.isEmpty()) {
                 String names = spaces.stream().map(r -> r.getClusterId() + "/" + r.getNamespace())
-                        .collect(java.util.stream.Collectors.joining("、"));
+                        .collect(Collectors.joining("、"));
                 throw new CloudPlatformException(EnumResponseType.TENANT_HAS_NAMESPACE_ALLOCATIONS,
                         "请先完成命名空间回收：" + names);
             }

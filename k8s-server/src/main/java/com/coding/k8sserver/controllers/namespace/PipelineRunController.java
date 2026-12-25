@@ -19,8 +19,10 @@ import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import com.coding.k8sserver.controllers.base.AbstractNamespacedResourceController;
 import com.coding.k8sserver.pipeline.PipelineRunFinisher;
 import com.coding.k8sserver.pipeline.PipelineRunWatchManager;
+import com.coding.k8sserver.pipeline.TektonSchedulingProbe;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -56,9 +59,9 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
     private final PipelineRunFinisher finisher;
 
     /** 构建缓存的前提（Tekton 的 coschedule）——**只能用 admin 凭据读**，所以在这个入口问。 */
-    private final com.coding.k8sserver.pipeline.TektonSchedulingProbe scheduling;
+    private final TektonSchedulingProbe scheduling;
 
-    @org.springframework.beans.factory.annotation.Value("${platform.pipeline.log.max-bytes:1048576}")
+    @Value("${platform.pipeline.log.max-bytes:1048576}")
     private int maxLogBytes;
 
     public PipelineRunController(KubernetesOperationsFactory operationsFactory,
@@ -66,7 +69,7 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
                                  PipelineCanvasOperations canvasOps,
                                  PipelineRunWatchManager watch,
                                  PipelineRunFinisher finisher,
-                                 com.coding.k8sserver.pipeline.TektonSchedulingProbe scheduling) {
+                                 TektonSchedulingProbe scheduling) {
         super(operationsFactory, accessResolver);
         this.canvasOps = canvasOps;
         this.watch = watch;
@@ -100,7 +103,7 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
         if (item == null || item.getName() == null) {
             return;
         }
-        watch.watch(clusterId, item.getNamespace(), item.getName(), java.time.Instant.now());
+        watch.watch(clusterId, item.getNamespace(), item.getName(), Instant.now());
     }
 
     @Override

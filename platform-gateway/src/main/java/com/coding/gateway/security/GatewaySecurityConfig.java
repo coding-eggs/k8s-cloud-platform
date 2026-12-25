@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -78,7 +79,7 @@ public class GatewaySecurityConfig {
     }
 
     @Bean
-    @org.springframework.context.annotation.Primary
+    @Primary
     public JwtPermissionResolver permissionClosureResolver(PermissionClosureService closureService,
                                                            RedisJsonCache cache,
                                                            @Value("${platform.permissions.cache-ttl-seconds:30}") long ttlSeconds) {

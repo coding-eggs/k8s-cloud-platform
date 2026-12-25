@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.ComponentHealth;
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import static com.coding.common.models.k8s.ReplicaAvailability.partialWarning;
 import static com.coding.common.models.k8s.ReplicaAvailability.serving;
 import com.coding.common.models.k8s.dto.LonghornPlan;
@@ -25,6 +26,7 @@ import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.images.ImageRegistryService;
+import com.coding.platformapi.images.ImageSource;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentReleaseDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -38,7 +40,9 @@ import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.ObjectFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -68,7 +72,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ClusterComponentService {
-    @org.springframework.beans.factory.annotation.Value("${platform.alert.webhook.gateway-urls:}")
+    @Value("${platform.alert.webhook.gateway-urls:}")
     private String alertGatewayUrls;
 
     public static final String HEALTHY = "INSTALLED_HEALTHY";
@@ -106,13 +110,13 @@ public class ClusterComponentService {
         var rows = new ArrayList<ComponentStatusDTO>();
         for (var cached : status(clusterId)) {
             var row = new ComponentStatusDTO();
-            org.springframework.beans.BeanUtils.copyProperties(cached, row);
+            BeanUtils.copyProperties(cached, row);
             rows.add(row);
             if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
                 row.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
                 continue;
             }
-            if (!com.coding.common.models.k8s.dto.GpuOperatorPolicy.CODE.equals(row.getCode())) {
+            if (!GpuOperatorPolicy.CODE.equals(row.getCode())) {
                 continue;
             }
             try {
@@ -581,10 +585,10 @@ public class ClusterComponentService {
         if ("longhorn".equals(s.getCode()) && snapshot.get(LonghornPlan.RELEASE) instanceof Map<?, ?> values
                 && values.get("platformLonghorn") != null) {
             s.setLonghorn(JSON.convertValue(values.get("platformLonghorn"), LonghornPlan.class));
-            s.setImageSourceCurrent(com.coding.platformapi.images.ImageSource.saved(platform).name());
+            s.setImageSourceCurrent(ImageSource.saved(platform).name());
         }
         if ("gpu-operator".equals(s.getCode())) {
-            s.setImageSourceCurrent(com.coding.platformapi.images.ImageSource.saved(platform).name());
+            s.setImageSourceCurrent(ImageSource.saved(platform).name());
         }
         if (s.isPlatformAlerting() && platform.get("alertWebhookUrl") instanceof String url) {
             s.setAlertWebhookUrl(url);

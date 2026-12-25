@@ -1,9 +1,11 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -101,7 +103,7 @@ class PostgresqlMiddlewareAdapterTest {
     @Test
     void scalingSingleToMoreInstancesIsRejected() {
         var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("SINGLE");
         scale.setReplicas(3);
 
@@ -112,7 +114,7 @@ class PostgresqlMiddlewareAdapterTest {
     @Test
     void scalingHaUpdatesInstancesAndResources() {
         var live = adapter.buildCreate(req("HA", 3)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("HA");
         scale.setReplicas(5);
         scale.setCpuRequest("1");
@@ -155,6 +157,6 @@ class PostgresqlMiddlewareAdapterTest {
         // 库名与属主写死成 app：下面那条 ALTER ROLE 的对象必须与 operator 生成的应用账号一致
         assertThat(initdb).containsEntry("database", "app").containsEntry("owner", "app");
         assertThat(initdb.get("postInitSQL"))
-                .isEqualTo(java.util.List.of("ALTER ROLE app SUPERUSER;"));
+                .isEqualTo(List.of("ALTER ROLE app SUPERUSER;"));
     }
 }

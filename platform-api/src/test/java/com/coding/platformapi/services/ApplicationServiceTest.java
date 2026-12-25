@@ -1,12 +1,16 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformApplicationResourceMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationResource;
@@ -17,7 +21,10 @@ import com.coding.platformapi.models.ApplicationView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
+import java.util.Date;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,7 +45,7 @@ class ApplicationServiceTest {
     private NamespaceAccessGuard namespaceGuard;
     private K8sAppClient client;
     private AppDependencyService appDependencies;
-    private com.coding.data.mapper.system.PlatformAppExecutionMapper appExecutions;
+    private PlatformAppExecutionMapper appExecutions;
     private ApplicationService service;
     private ClusterService clusterService;
 
@@ -51,7 +58,7 @@ class ApplicationServiceTest {
         namespaceGuard = mock(NamespaceAccessGuard.class);
         client = mock(K8sAppClient.class);
         appDependencies = mock(AppDependencyService.class);
-        appExecutions = mock(com.coding.data.mapper.system.PlatformAppExecutionMapper.class);
+        appExecutions = mock(PlatformAppExecutionMapper.class);
         ports = mock(IngressPortService.class);
         listeners = mock(IngressListenerSync.class);
         clusterService = mock(ClusterService.class);
@@ -121,8 +128,8 @@ class ApplicationServiceTest {
 
     @Test
     void createRefusesNamespacesOutsideTheTenantsAllocation() {
-        org.mockito.Mockito.doThrow(new CloudPlatformException(
-                com.coding.common.exception.EnumResponseType.ERROR, "无权访问命名空间"))
+        Mockito.doThrow(new CloudPlatformException(
+                EnumResponseType.ERROR, "无权访问命名空间"))
                 .when(namespaceGuard).assertAccessible("c1", "demo");
         assertThatThrownBy(() -> service.create(req(), "admin", "t1")).hasMessageContaining("无权");
         verify(apps, never()).insert(any());
@@ -139,7 +146,7 @@ class ApplicationServiceTest {
     void getReturnsTheSameBusinessErrorForHiddenMissingAndDeletedApplications() {
         when(apps.selectById("app_1")).thenReturn(row());
         var deleted = row();
-        deleted.setDeletedAt(new java.util.Date());
+        deleted.setDeletedAt(new Date());
         when(apps.selectAccessibleById("deleted", "t1")).thenReturn(deleted);
         when(apps.selectAccessibleById("mismatch", "someone-else")).thenReturn(row());
 
@@ -176,7 +183,7 @@ class ApplicationServiceTest {
         when(apps.selectById("app_1")).thenReturn(row());
         when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(appExecutions.selectActiveByApp("app_1"))
-                .thenReturn(new com.coding.data.models.system.PlatformAppExecution());
+                .thenReturn(new PlatformAppExecution());
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
         req.setAppId("app_1");
         assertThatThrownBy(() -> service.delete(req, "admin", null)).hasMessageContaining("发布");
@@ -200,7 +207,7 @@ class ApplicationServiceTest {
         service.delete(req, "admin", "t1");
 
         verify(client).prune(any());
-        var order = org.mockito.Mockito.inOrder(appDependencies, apps);
+        var order = Mockito.inOrder(appDependencies, apps);
         order.verify(appDependencies).clearMirrorSecrets(any());
         order.verify(apps).softDelete(eq("app_1"), any());
         order.verify(appDependencies).detachForAppDelete("app_1");
@@ -217,7 +224,7 @@ class ApplicationServiceTest {
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
         req.setAppId("app_1");
 
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             inv.<Runnable>getArgument(3).run();
             return null;
         }).when(listeners).syncReleasing(any(), any(), any(), any());
@@ -225,8 +232,8 @@ class ApplicationServiceTest {
         service.delete(req, "admin", null);
 
         verify(ports).releaseApp("app_1");
-        verify(listeners).syncReleasing(org.mockito.ArgumentMatchers.eq(row().getClusterId()),
-                org.mockito.ArgumentMatchers.eq(row().getNamespace()), any(), any());
+        verify(listeners).syncReleasing(ArgumentMatchers.eq(row().getClusterId()),
+                ArgumentMatchers.eq(row().getNamespace()), any(), any());
     }
 
     @Test
@@ -235,7 +242,7 @@ class ApplicationServiceTest {
         when(apps.selectById("app_1")).thenReturn(row());
         when(apps.selectAccessibleById("app_1", "t1")).thenReturn(row());
         when(resources.selectByApp("app_1")).thenReturn(List.of());
-        org.mockito.Mockito.doThrow(new RuntimeException("集群不可达"))
+        Mockito.doThrow(new RuntimeException("集群不可达"))
                 .when(listeners).syncReleasing(any(), any(), any(), any());
         ApplicationDeleteRequest req = new ApplicationDeleteRequest();
         req.setAppId("app_1");
@@ -332,8 +339,8 @@ class ApplicationServiceTest {
         return e;
     }
 
-    private static com.coding.data.models.auth.PlatformTenantNamespace alloc(String tenant, String cluster, String ns) {
-        var row = new com.coding.data.models.auth.PlatformTenantNamespace();
+    private static PlatformTenantNamespace alloc(String tenant, String cluster, String ns) {
+        var row = new PlatformTenantNamespace();
         row.setTenantId(tenant); row.setClusterId(cluster); row.setNamespace(ns);
         row.setLifecycle("ACTIVE");
         return row;

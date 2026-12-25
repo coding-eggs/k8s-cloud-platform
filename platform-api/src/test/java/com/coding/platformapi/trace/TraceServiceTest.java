@@ -7,6 +7,8 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.services.ClusterService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -58,7 +60,7 @@ class TraceServiceTest {
         ArgumentCaptor<List<TraceScope>> scopes = ArgumentCaptor.forClass(List.class);
         verify(tempo).search(any(), scopes.capture());
         assertThat(scopes.getValue()).isEmpty();
-        verify(clusters, org.mockito.Mockito.never()).requireName(any());
+        verify(clusters, Mockito.never()).requireName(any());
     }
 
     @Test
@@ -89,7 +91,7 @@ class TraceServiceTest {
         svc.search(req, "t1");
 
         verify(allocations).listActiveByTenant("t1");
-        verify(allocations, org.mockito.Mockito.never()).listActiveByTenant("t2");
+        verify(allocations, Mockito.never()).listActiveByTenant("t2");
     }
 
     @Test
@@ -148,7 +150,7 @@ class TraceServiceTest {
         var out = svc.get("cccccccccccccccccccccccccccccccc", null);
 
         assertThat(out.getSpans()).hasSize(2);
-        verify(allocations, org.mockito.Mockito.never()).listActiveByTenant(any());
+        verify(allocations, Mockito.never()).listActiveByTenant(any());
     }
 
     @Test
@@ -195,7 +197,7 @@ class TraceServiceTest {
     void serviceOptionsAreScopedForTenantsToo() {
         allocation("t1", "c1", "movie-ns");
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
-        when(tempo.serviceNames(eq("coding-cluster"), org.mockito.ArgumentMatchers.isNull(), eq(1000L), eq(2000L), anyList()))
+        when(tempo.serviceNames(eq("coding-cluster"), ArgumentMatchers.isNull(), eq(1000L), eq(2000L), anyList()))
                 .thenReturn(List.of("movie"));
 
         assertThat(svc.serviceNames("coding-cluster", null, 1000L, 2000L, null, "t1"))

@@ -1,12 +1,23 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
+import com.coding.common.models.k8s.dto.NodeTaintDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.apps.*;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview;
+import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import java.util.List;
 import java.util.Map;
@@ -21,21 +32,21 @@ class GpuOperatorPreflightTest {
     private final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     private final CoreV1NodeOperations nodes = mock(CoreV1NodeOperations.class);
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     @SuppressWarnings("rawtypes")
     void fabric8Operations() {
         for (var mixed : List.of(client.apps().deployments(), client.apps().daemonSets(), client.pods())) {
-            doReturn(mock(io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation.class)).when(mixed).inAnyNamespace();
+            doReturn(mock(AnyNamespaceOperation.class)).when(mixed).inAnyNamespace();
         }
-        var secrets = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var secrets = mock(NonNamespaceOperation.class);
         var mixedSecrets = client.secrets();
         doReturn(secrets).when(mixedSecrets).inNamespace(NS);
         doReturn(secrets).when(secrets).withLabels(Map.of("owner", "helm", "name", RELEASE));
-        var namespace = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        var namespace = mock(Resource.class);
         var namespaces = client.namespaces();
         doReturn(namespace).when(namespaces).withName(NS);
         var reviews = client.authorization().v1().selfSubjectAccessReview();
-        when(reviews.create(any())).thenReturn(new io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder()
+        when(reviews.create(any())).thenReturn(new SelfSubjectAccessReviewBuilder()
                 .withNewStatus().withAllowed(true).endStatus().build());
     }
 
@@ -63,8 +74,8 @@ class GpuOperatorPreflightTest {
     }
 
     private void workloads(List<Deployment> deployments, List<DaemonSet> daemonSets, List<Secret> revisions) {
-        when(client.genericKubernetesResources(org.mockito.ArgumentMatchers.any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)).list())
-                .thenReturn(new io.fabric8.kubernetes.api.model.GenericKubernetesResourceList());
+        when(client.genericKubernetesResources(ArgumentMatchers.any(CustomResourceDefinitionContext.class)).list())
+                .thenReturn(new GenericKubernetesResourceList());
         when(client.apps().deployments().inAnyNamespace().list()).thenReturn(new DeploymentListBuilder().withItems(deployments).build());
         when(client.apps().daemonSets().inAnyNamespace().list()).thenReturn(new DaemonSetListBuilder().withItems(daemonSets).build());
         when(client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list())
@@ -157,9 +168,9 @@ class GpuOperatorPreflightTest {
         workloads(List.of(), List.of(), List.of());
         var reviews = client.authorization().v1().selfSubjectAccessReview();
         when(reviews.create(any())).thenAnswer(call -> {
-            var submitted = (io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReview) call.getArgument(0);
+            var submitted = (SelfSubjectAccessReview) call.getArgument(0);
             var attr = submitted.getSpec().getResourceAttributes();
-            return new io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder()
+            return new SelfSubjectAccessReviewBuilder()
                     .withNewStatus().withAllowed(!"clusterroles".equals(attr.getResource()))
                     .endStatus().build();
         });
@@ -227,18 +238,18 @@ class GpuOperatorPreflightTest {
     @Test void reportedDeviceSurvivesNodeOutageButAvailabilityDoesNot() {
         var node = new NodeDTO();
         node.setName("wsl");
-        var gpu = new com.coding.common.models.k8s.dto.NodeGpuDTO();
+        var gpu = new NodeGpuDTO();
         gpu.setDiscovery("REPORTED");
-        var resource = new com.coding.common.models.k8s.dto.NodeGpuDTO.Resource();
+        var resource = new NodeGpuDTO.Resource();
         resource.setCapacity(1L);
         resource.setAllocatable(1L);
         gpu.getResources().put("rtx", resource);
         node.setGpu(gpu);
         node.setStatus("Unknown");
-        var taint = new com.coding.common.models.k8s.dto.NodeTaintDTO();
+        var taint = new NodeTaintDTO();
         taint.setKey("node.kubernetes.io/unreachable");
         node.setTaints(List.of(taint));
-        var probe = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        var probe = new GpuOperatorPreflightDTO();
         GpuNodeEvidence.collectNodes(probe, List.of(node), List.of(), List.of());
         assertThat(probe.getDiscoveredGpuNodes()).isOne();
         assertThat(probe.getReportedGpuNodes()).isOne();

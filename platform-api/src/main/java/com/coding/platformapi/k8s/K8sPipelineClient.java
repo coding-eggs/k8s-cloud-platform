@@ -6,6 +6,7 @@ import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.pipeline.PipelineCanvasRequest;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineCacheStatusDTO;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
 import com.coding.common.models.pipeline.TektonSchedulingDTO;
@@ -69,7 +70,7 @@ public class K8sPipelineClient {
      * （{@code CredentialService.endpointOnlyRef}，不解密）—— 这条路径的产物会给用户看。
      */
     public String render(String canvasJson,
-                         List<com.coding.common.models.pipeline.PipelineConnectionRef> connections) {
+                         List<PipelineConnectionRef> connections) {
         return gateway.exchange(HttpMethod.POST, "/pipelineruns/render", null,
                 new PipelineCanvasRequest(canvasJson, connections), gateway.responseType(String.class));
     }
@@ -82,7 +83,7 @@ public class K8sPipelineClient {
      */
     public PipelineRunDTO createRun(String clusterId, String tenantId, String namespace,
                                    String runName, String canvasJson,
-                                   java.util.List<com.coding.common.models.pipeline.PipelineConnectionRef> connections,
+                                   List<PipelineConnectionRef> connections,
                                    String workspacePvc, boolean reuseWorkspace) {
         return createRun(clusterId, tenantId, namespace, runName, canvasJson, connections,
                 workspacePvc, reuseWorkspace, null);
@@ -98,9 +99,9 @@ public class K8sPipelineClient {
      */
     public PipelineRunDTO createRun(String clusterId, String tenantId, String namespace,
                                    String runName, String canvasJson,
-                                   java.util.List<com.coding.common.models.pipeline.PipelineConnectionRef> connections,
+                                   List<PipelineConnectionRef> connections,
                                    String workspacePvc, boolean reuseWorkspace,
-                                   java.util.Map<String, String> sourcePins) {
+                                   Map<String, String> sourcePins) {
         PipelineRunDTO dto = new PipelineRunDTO();
         dto.setClusterId(clusterId);
         dto.setTenantId(tenantId);

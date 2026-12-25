@@ -14,8 +14,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -61,7 +63,7 @@ public class StorageClassService {
         }
         return provisioners(clusterId).stream().filter(sc -> StringUtils.hasText(sc.getName()))
                 .map(sc -> new Option(sc.getName(), Boolean.TRUE.equals(sc.getIsDefault()), sc.getUnavailableReason(), sc.getWarning()))
-                .sorted(java.util.Comparator.comparing(Option::name)).toList();
+                .sorted(Comparator.comparing(Option::name)).toList();
     }
 
     public List<StorageClassDTO> list(StorageClassDTO query) {
@@ -91,7 +93,7 @@ public class StorageClassService {
                 .filter(sc -> storageClassName.equals(sc.getName()))
                 .peek(sc -> check(sc, "扩容"))
                 .map(StorageClassProvisionerDTO::getExpansion)
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
     }

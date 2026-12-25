@@ -14,6 +14,7 @@ import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -28,10 +29,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Pod exec 终端 WebSocket。中继通过 Authorization 请求头传递用户 JWT。
@@ -66,7 +73,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                              String tenantId, String clusterId, String namespace) {
     }
 
-    private final Map<String, ExecState> states = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, ExecState> states = new ConcurrentHashMap<>();
 
     /**租户边界：exec 的目标命名空间在公司表三元组校验之内（见类注释）。 */
     @Override
@@ -77,7 +84,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         var row = new PlatformAuditLog();
-        row.setOccurredAt(new java.util.Date());
+        row.setOccurredAt(new Date());
         row.setResult("FAILED");
         row.setAction(AuditAction.TERMINAL_CONNECT);
         row.setActorUsername("unknown");
@@ -132,7 +139,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 AuditTrail.target(checkedTenant,clusterId,namespace);
                 client = clientFactory.getTenantClient(clusterId, checkedTenant);
             } else {
-                throw new CloudPlatformException(com.coding.common.exception.EnumResponseType.NON_AUTH_ENTRY_POINT);
+                throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
             }
 
             var pod = client.pods().inNamespace(namespace).withName(name)
@@ -148,7 +155,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             String shellCmd = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
 
             String file = q.get("download");
-            var fileBytes = new java.util.concurrent.atomic.AtomicLong();
+            var fileBytes = new AtomicLong();
             ExecWatch watch;
             if (file != null) {
                 if (!file.startsWith("/") || file.indexOf('\0') >= 0) {
@@ -164,9 +171,9 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                     public void write(byte[] data, int offset, int length) {
                         while (length > 0) {
                             int size = Math.min(length, 3072);
-                            byte[] part = java.util.Arrays.copyOfRange(data, offset, offset + size);
+                            byte[] part = Arrays.copyOfRange(data, offset, offset + size);
                             sendJson(session, Map.of("type", "file", "data",
-                                    java.util.Base64.getEncoder().encodeToString(part)), closed);
+                                    Base64.getEncoder().encodeToString(part)), closed);
                             fileBytes.addAndGet(size);
                             offset += size;
                             length -= size;
@@ -263,7 +270,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         states.keySet().forEach(this::cleanup);
     }
 
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1000)
+    @Scheduled(fixedDelay = 1000)
     public void closeExpiredSessions() {
         for (ExecState state : states.values()) {
             if (state.tenantId() == null) {
@@ -300,7 +307,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
 
         @Override
         public void write(byte[] b, int off, int len) {
-            sendOutput(session, java.util.Arrays.copyOfRange(b, off, off + len), closed);
+            sendOutput(session, Arrays.copyOfRange(b, off, off + len), closed);
         }
 
         @Override
@@ -416,8 +423,8 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 continue;
             }
             try {
-                params.put(java.net.URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
-                        java.net.URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));
+                params.put(URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
+                        URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));
             } catch (IllegalArgumentException ignored) {
             }
         }

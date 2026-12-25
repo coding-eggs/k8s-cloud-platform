@@ -8,7 +8,9 @@ import com.coding.common.models.k8s.dto.GpuValidationJobDTO.Result;
 import com.coding.common.models.k8s.gpu.GpuValidationGroups.Group;
 import com.coding.data.mapper.k8s.GpuValidationMapper;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8score.operations.core.DraInventory;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -126,7 +128,7 @@ class GpuValidationWorkerTest {
 
     @Test void recoveryKeepsTheOriginalIdentityWhenAuthorizationTemporarilyFails() {
         when(inventory.current("c",client)).thenReturn(List.of(group("g","node-a")));
-        when(jobs.observe(eq(client),any())).thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("forbidden",403,null))
+        when(jobs.observe(eq(client),any())).thenThrow(new KubernetesClientException("forbidden",403,null))
                 .thenReturn(result("ABSENT",null));
         when(jobs.ensure(eq(client),any())).thenReturn(result("PENDING","uid"));
         worker.tick();
@@ -143,7 +145,7 @@ class GpuValidationWorkerTest {
     @Test void admissionDenialWithConfirmedAbsentJobReleasesSlotAndAllowsExplicitRetry() {
         when(inventory.current("c",client)).thenReturn(List.of(group("g","node-a")));
         when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
-        when(jobs.ensure(eq(client),any())).thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("quota",403,null));
+        when(jobs.ensure(eq(client),any())).thenThrow(new KubernetesClientException("quota",403,null));
         worker.tick();
         assertThat(worker.list("c",null).getFirst().getMessage()).contains("403");
         assertThat(mapper.work("c")).isEmpty();
@@ -199,7 +201,7 @@ class GpuValidationWorkerTest {
         when(inventory.current("c",client)).thenReturn(List.of(group("a","node-a"),group("b","node-a")));
         when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
         when(jobs.ensure(eq(client),any()))
-                .thenThrow(new com.coding.k8score.operations.core.DraInventory.ClassConflict("a"))
+                .thenThrow(new DraInventory.ClassConflict("a"))
                 .thenReturn(result("PENDING","uid-b"));
         worker.tick();
         replica().tick();
@@ -213,7 +215,7 @@ class GpuValidationWorkerTest {
         when(inventory.current("c",client)).thenReturn(List.of(group("a","node-a"),group("b","node-a")));
         when(jobs.observe(eq(client),any())).thenReturn(result("ABSENT",null));
         when(jobs.ensure(eq(client),any())).thenReturn(result("FAILED","uid-a"),result("RUNNING","uid-b"));
-        when(jobs.cleanup(eq(client),any())).thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("denied",403,null));
+        when(jobs.cleanup(eq(client),any())).thenThrow(new KubernetesClientException("denied",403,null));
         when(jobs.released(eq(client),any())).thenReturn(false,true);
         worker.tick();
         worker.tick();

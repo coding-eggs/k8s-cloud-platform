@@ -8,7 +8,9 @@ import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.models.ComponentFlagDTO;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.time.Instant;
 import java.util.List;
@@ -57,7 +59,7 @@ class PipelineRetentionAndCapabilityTest {
 
         retention.purge(Instant.parse("2026-10-15T00:00:00Z"));
 
-        var o = org.mockito.Mockito.inOrder(logMapper, runMapper);
+        var o = Mockito.inOrder(logMapper, runMapper);
         o.verify(logMapper).deleteByRunIds(any());
         o.verify(runMapper).deleteByIds(any());
     }
@@ -138,7 +140,7 @@ class PipelineRetentionAndCapabilityTest {
     void aMissingOrFailedProbeBlocksBeforeCheckingStorage() {
         assertThat(capability.available("c1").reason()).contains("重新探测");
         when(componentService.flags("c1")).thenThrow(new IllegalStateException("unreachable"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
+        Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
                 .hasMessageContaining("Tekton").hasMessageContaining("重新探测");
         verify(storageClasses, never()).provisioners(anyString());
     }
@@ -150,7 +152,7 @@ class PipelineRetentionAndCapabilityTest {
         broken.setIsDefault(true);
         broken.setUnavailableReason("Longhorn 未安装");
         when(storageClasses.provisioners("c1")).thenReturn(List.of(sc("local.path"), broken));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
+        Assertions.assertThatThrownBy(() -> capability.requireRun("c1"))
                 .hasMessageContaining("Longhorn 未安装");
         assertThat(capability.tektonUnavailableReason("c1")).isNull();
     }

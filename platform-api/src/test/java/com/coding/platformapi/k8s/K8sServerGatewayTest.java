@@ -1,6 +1,7 @@
 package com.coding.platformapi.k8s;
 
 import com.coding.common.audit.AuditTrail;
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.audit.AuditHeaders;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.sun.net.httpserver.HttpServer;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
@@ -75,7 +77,7 @@ class K8sServerGatewayTest {
             exchange.close();
         });
         try (var ignored = AuditTrail.open(null, null)) {
-            gateway.streamGet("/download", null, java.io.OutputStream.nullOutputStream());
+            gateway.streamGet("/download", null, OutputStream.nullOutputStream());
             var row = new PlatformAuditLog();
             AuditTrail.apply(row);
             assertThat(row.getExecutionIdentity()).isEqualTo("SA:tn-demo");
@@ -130,10 +132,10 @@ class K8sServerGatewayTest {
         respondOn("/empty500", 500, "");
 
         assertThatThrownBy(() -> call("/kube"))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .isNotInstanceOf(K8sServerUnauthorizedException.class);
         assertThatThrownBy(() -> call("/empty500"))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .isNotInstanceOf(K8sServerUnauthorizedException.class);
     }
 

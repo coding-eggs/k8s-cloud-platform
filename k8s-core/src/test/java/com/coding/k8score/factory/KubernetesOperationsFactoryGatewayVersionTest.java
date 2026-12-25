@@ -5,6 +5,7 @@ import com.coding.common.models.k8s.ResourceType;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +35,7 @@ class KubernetesOperationsFactoryGatewayVersionTest {
         when(clientFactory.getAdminClient(anyString())).thenReturn(mock(KubernetesClient.class));
         when(clientFactory.getTenantClient(anyString(), anyString())).thenReturn(mock(KubernetesClient.class));
         factory = new KubernetesOperationsFactory(clientFactory, mapper, null,
-                java.time.Duration.ofHours(24));
+                Duration.ofHours(24));
     }
 
     /** 造出该集群的 capability 快照（group → versions[]） */

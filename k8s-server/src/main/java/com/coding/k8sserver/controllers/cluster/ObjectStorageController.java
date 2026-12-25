@@ -24,6 +24,7 @@ import com.coding.k8sserver.services.SeaweedS3Service;
 import io.minio.GetObjectResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -149,8 +151,8 @@ public class ObjectStorageController implements AccessBoundaryAware {
                                      @RequestParam String key,
                                      @RequestParam long size,
                                      @RequestParam(required = false) String contentType,
-                                     jakarta.servlet.http.HttpServletRequest request)
-            throws java.io.IOException {
+                                     HttpServletRequest request)
+            throws IOException {
         accessResolver.assertClusterAccess(clusterId);
         service.putObject(clusterId, endpoint, bucket, key, contentType, size, request.getInputStream());
         return new ResponseData<>();

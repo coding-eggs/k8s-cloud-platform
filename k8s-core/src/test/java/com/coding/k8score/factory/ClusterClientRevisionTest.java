@@ -1,13 +1,17 @@
 package com.coding.k8score.factory;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.k8s.K8sCluster;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,16 +30,16 @@ class ClusterClientRevisionTest {
         var factory = spy(new KubernetesClientFactory());
         ReflectionTestUtils.setField(factory, "k8sClusterMapper", store);
         doAnswer(invocation -> mock(KubernetesClient.class)).when(factory).createAdminClient(any());
-        var tenants = mock(com.coding.data.mapper.auth.PlatformTenantMapper.class);
-        var tenant = new com.coding.data.models.auth.PlatformTenant();
+        var tenants = mock(PlatformTenantMapper.class);
+        var tenant = new PlatformTenant();
         tenant.setId("t");
         tenant.setServiceAccount("tenant");
         tenant.setStatus((byte) 1);
         when(tenants.selectByPrimaryKey(any())).thenReturn(tenant);
         ReflectionTestUtils.setField(factory, "tenantMapper", tenants);
         doAnswer(invocation -> {
-            java.util.Map<String, java.time.Instant> expiry = invocation.getArgument(3);
-            expiry.put("t", java.time.Instant.MAX);
+            Map<String, Instant> expiry = invocation.getArgument(3);
+            expiry.put("t", Instant.MAX);
             return mock(KubernetesClient.class);
         }).when(factory).createTenantClient(any(), any(), any(), any());
         return factory;

@@ -2,13 +2,16 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.PipelineDTO;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformPipelineMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformPipeline;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -54,9 +57,9 @@ class PipelineServiceTest {
             {"nodes":[{"id":"build","type":"image",
               "config":{"registryConnectionId":"reg-1","imageName":"proj/app"}}],"edges":[]}""";
 
-    private static com.coding.common.models.pipeline.PipelineConnectionRef endpointOnly(String id,
+    private static PipelineConnectionRef endpointOnly(String id,
                                                                                          String endpoint) {
-        return new com.coding.common.models.pipeline.PipelineConnectionRef(id, endpoint, null, null);
+        return new PipelineConnectionRef(id, endpoint, null, null);
     }
 
     @Test
@@ -90,7 +93,7 @@ class PipelineServiceTest {
         // 顺序反了的话，越权请求也会先落到集群上（k8s-server 会拒，但那是第二道闸）
         svc.clearCache("c1", "t1", "ns1");
 
-        var o = org.mockito.Mockito.inOrder(access, k8s);
+        var o = Mockito.inOrder(access, k8s);
         o.verify(access).assertAccessible("c1", "ns1");
         o.verify(k8s).clearCache("c1", "t1", "ns1");
     }
@@ -245,8 +248,8 @@ class PipelineServiceTest {
         return p;
     }
 
-    private static com.coding.data.models.auth.PlatformTenantNamespace alloc(String clusterId, String namespace) {
-        var row = new com.coding.data.models.auth.PlatformTenantNamespace();
+    private static PlatformTenantNamespace alloc(String clusterId, String namespace) {
+        var row = new PlatformTenantNamespace();
         row.setTenantId("t1");
         row.setClusterId(clusterId);
         row.setNamespace(namespace);
@@ -305,7 +308,7 @@ class PipelineServiceTest {
 
         assertThat(svc.preview(CANVAS_WITH_IMAGE_NODE)).isEqualTo("kind: PipelineSpec\n");
 
-        ArgumentCaptor<List<com.coding.common.models.pipeline.PipelineConnectionRef>> cap =
+        ArgumentCaptor<List<PipelineConnectionRef>> cap =
                 ArgumentCaptor.forClass(List.class);
         verify(k8s).render(eq(CANVAS_WITH_IMAGE_NODE), cap.capture());
         assertThat(cap.getValue()).singleElement()

@@ -194,7 +194,7 @@ public interface MiddlewareAdapter {
     }
 
     /** 供单测断言：selector 字符串 → map（Service 的 spec.selector）。 */
-    static java.util.Map<String, String> parseSelector(String selector) {
+    static Map<String, String> parseSelector(String selector) {
         return MetricsResources.parseSelector(selector);
     }
 

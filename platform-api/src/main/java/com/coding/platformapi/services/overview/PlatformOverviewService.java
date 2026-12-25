@@ -37,6 +37,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -83,7 +85,7 @@ public class PlatformOverviewService {
 
         int connected = 0;
         List<String> connectedIds = new ArrayList<>();
-        Map<String, String> versions = new java.util.HashMap<>();
+        Map<String, String> versions = new HashMap<>();
         List<String> unavailable = new ArrayList<>();
         List<String> unavailableIds = new ArrayList<>();
         List<NamespaceSnapshotDTO> slices = new ArrayList<>();
@@ -177,7 +179,7 @@ public class PlatformOverviewService {
      */
     private static List<NamespaceCounts> countsOf(K8sCluster c, List<NamespaceSnapshotDTO> slices,
                                                   List<MiddlewareService.LiveStatus> mwStatuses) {
-        Map<String, long[]> mwByNs = new java.util.LinkedHashMap<>();   // [normal, abnormal, processing]
+        Map<String, long[]> mwByNs = new LinkedHashMap<>();   // [normal, abnormal, processing]
         for (MiddlewareService.LiveStatus m : orEmpty(mwStatuses)) {
             String k = OverviewBuckets.middlewareKey(m.status());
             if (k == null || m.namespace() == null) {

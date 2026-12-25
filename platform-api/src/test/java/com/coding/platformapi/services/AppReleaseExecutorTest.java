@@ -8,6 +8,7 @@ import com.coding.common.models.app.AppObjectStatusDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
+import com.coding.common.models.app.AppStatusRequestDTO;
 import com.coding.common.models.app.AppStatusResultDTO;
 import com.coding.data.mapper.system.PlatformAppExecutionLogMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
@@ -15,6 +16,7 @@ import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformApplicationResourceMapper;
 import com.coding.data.models.system.PlatformAppExecution;
+import com.coding.data.models.system.PlatformAppExecutionLog;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformApplicationResource;
@@ -26,7 +28,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -97,7 +101,7 @@ class AppReleaseExecutorTest {
         executor = new AppReleaseExecutor(mock(AppExecutionAuthorization.class), apps, releases, executions, resources, client,
                 mock(AppDependencyService.class), credentials, leases,
                 precheckProvider, rendererProvider, new AppExecutionJournal(logMapper),
-                mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
+                mock(PlatformTransactionManager.class), 30, Mockito.mock(AppExecutionAudit.class));
 
         app = new PlatformApplication();
         app.setId("app_1");
@@ -283,8 +287,8 @@ class AppReleaseExecutorTest {
         PlatformAppExecution e = at("HEALTH");
         executor.advance(e);
 
-        org.mockito.ArgumentCaptor<com.coding.data.models.system.PlatformAppExecutionLog> row =
-                org.mockito.ArgumentCaptor.forClass(com.coding.data.models.system.PlatformAppExecutionLog.class);
+        ArgumentCaptor<PlatformAppExecutionLog> row =
+                ArgumentCaptor.forClass(PlatformAppExecutionLog.class);
         verify(logMapper).insert(row.capture());
         assertThat(row.getValue().getStage()).isEqualTo("HEALTH");
         assertThat(row.getValue().getMessage()).contains("0/1 已就绪").contains("Deployment/demo-web 未就绪")
@@ -294,7 +298,7 @@ class AppReleaseExecutorTest {
         // 下一拍状态没变：不再追加
         when(logMapper.selectLastByExecution(7L)).thenReturn(row.getValue());
         executor.advance(at("HEALTH"));
-        verify(logMapper, org.mockito.Mockito.times(1)).insert(any());
+        verify(logMapper, Mockito.times(1)).insert(any());
     }
 
     @Test
@@ -720,7 +724,7 @@ class AppReleaseExecutorTest {
         ObjectProvider<AppReleaseRenderer> noneR = mock(ObjectProvider.class);
         AppReleaseExecutor bare = new AppReleaseExecutor(mock(AppExecutionAuthorization.class), apps, releases, executions, resources, client,
                 mock(AppDependencyService.class), credentials, leases, none, noneR,
-                new AppExecutionJournal(logMapper), mock(PlatformTransactionManager.class), 30, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAudit.class));
+                new AppExecutionJournal(logMapper), mock(PlatformTransactionManager.class), 30, Mockito.mock(AppExecutionAudit.class));
 
         bare.advance(at("PRECHECK"));
 
@@ -860,7 +864,7 @@ class AppReleaseExecutorTest {
     void resumeRacingWithSupersedeSurfacesBusinessErrorAndLeavesNoToken() {
         stored("FAILED", "APPLY");
         when(executions.reopen(eq(7L), eq("PENDING"), any(), any(), any()))
-                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_app_exec_active"));
+                .thenThrow(new DuplicateKeyException("uk_app_exec_active"));
         requestWithToken("Bearer fresh");
 
         assertThatThrownBy(() -> executor.resume(7L, "alice"))
@@ -930,8 +934,8 @@ class AppReleaseExecutorTest {
         PlatformAppExecution e = at("HEALTH");
         executor.advance(e);
         assertThat(e.getStage()).isEqualTo("ROUTE");
-        ArgumentCaptor<com.coding.common.models.app.AppStatusRequestDTO> sr =
-                ArgumentCaptor.forClass(com.coding.common.models.app.AppStatusRequestDTO.class);
+        ArgumentCaptor<AppStatusRequestDTO> sr =
+                ArgumentCaptor.forClass(AppStatusRequestDTO.class);
         verify(client).status(sr.capture());
         assertThat(sr.getValue().getObjects()).extracting(AppObjectRefDTO::getKind).containsExactly("Deployment");
     }
@@ -947,8 +951,8 @@ class AppReleaseExecutorTest {
         assertThat(req.getValue().getOnlyKinds()).isEqualTo(AppReleaseExecutor.ROUTE_KINDS);
         assertThat(req.getValue().getManifest()).isEqualTo("kind: Deployment");
         assertThat(e.getStage()).isEqualTo("PRUNE");
-        ArgumentCaptor<com.coding.data.models.system.PlatformAppExecutionLog> row =
-                ArgumentCaptor.forClass(com.coding.data.models.system.PlatformAppExecutionLog.class);
+        ArgumentCaptor<PlatformAppExecutionLog> row =
+                ArgumentCaptor.forClass(PlatformAppExecutionLog.class);
         verify(logMapper).insert(row.capture());
         assertThat(row.getValue().getStage()).isEqualTo("ROUTE");
         assertThat(row.getValue().getMessage()).contains("1 个路由");
@@ -972,7 +976,7 @@ class AppReleaseExecutorTest {
         executor.advance(again);
 
         ArgumentCaptor<AppApplyRequestDTO> req = ArgumentCaptor.forClass(AppApplyRequestDTO.class);
-        verify(client, org.mockito.Mockito.times(2)).apply(req.capture());
+        verify(client, Mockito.times(2)).apply(req.capture());
         assertThat(req.getAllValues()).allSatisfy(r ->
                 assertThat(r.getOnlyKinds()).isEqualTo(AppReleaseExecutor.ROUTE_KINDS));
         assertThat(first.getStage()).isEqualTo("PRUNE");

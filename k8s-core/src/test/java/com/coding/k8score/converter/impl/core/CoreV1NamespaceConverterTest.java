@@ -6,6 +6,7 @@ import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -139,7 +140,7 @@ class CoreV1NamespaceConverterTest {
     void convert_writes_pool_annotations_as_json_array_when_present() {
         NamespaceDTO dto = new NamespaceDTO();
         dto.setName("ns8");
-        dto.setIpv4Pools(java.util.List.of("default-ipv4-pool", "biz-pool"));
+        dto.setIpv4Pools(List.of("default-ipv4-pool", "biz-pool"));
         Namespace out = c.convert(dto);
         assertThat(out.getMetadata().getAnnotations())
                 .containsEntry(CoreV1NamespaceConverter.ANNOTATION_IPV4_POOLS, "[\"default-ipv4-pool\",\"biz-pool\"]")
@@ -172,7 +173,7 @@ class CoreV1NamespaceConverterTest {
         // 非空 → 覆写
         NamespaceDTO dto = new NamespaceDTO();
         dto.setName("ns11");
-        dto.setIpv4Pools(java.util.List.of("new-pool"));
+        dto.setIpv4Pools(List.of("new-pool"));
         Namespace out = c.convertForUpdate(dto, live);
         assertThat(out.getMetadata().getAnnotations())
                 .containsEntry(CoreV1NamespaceConverter.ANNOTATION_IPV4_POOLS, "[\"new-pool\"]");
@@ -183,7 +184,7 @@ class CoreV1NamespaceConverterTest {
         liveAnn2.put("keep", "me");
         NamespaceDTO dto2 = new NamespaceDTO();
         dto2.setName("ns11");
-        dto2.setIpv6Pools(java.util.List.of()); // 显式空 = 主动清空
+        dto2.setIpv6Pools(List.of()); // 显式空 = 主动清空
         Namespace out2 = c.convertForUpdate(dto2, live("ns11", new LinkedHashMap<>(), liveAnn2, "Active"));
         assertThat(out2.getMetadata().getAnnotations())
                 .doesNotContainKey(CoreV1NamespaceConverter.ANNOTATION_IPV6_POOLS)

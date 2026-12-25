@@ -1,5 +1,7 @@
 package com.coding.platformapi.images;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.image.ImageReference;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.services.ClusterService;
@@ -79,8 +81,8 @@ public class ImageRegistryService {
     public void requirePlatform(String clusterId) {
         String reason = platformIssue(clusterId);
         if (reason != null) {
-            throw new com.coding.common.exception.CloudPlatformException(
-                    com.coding.common.exception.EnumResponseType.OPERATION_NOT_SUPPORTED, "无法使用平台仓库：" + reason);
+            throw new CloudPlatformException(
+                    EnumResponseType.OPERATION_NOT_SUPPORTED, "无法使用平台仓库：" + reason);
         }
     }
 

@@ -4,6 +4,7 @@ import com.coding.platformapi.services.overview.PlatformHealthProbe.ServiceHealt
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 平台总览（{@code POST /overview/platform}）：按资源类型汇总全部<b>可用</b>集群，不按集群拆。
@@ -28,7 +29,7 @@ public record PlatformOverviewView(
 
     /** 已连接 / 不可用以聚合快照是否取得为准（不是 k8s_cluster.status 字段）。 */
     public record Clusters(int connected, int unavailable, List<String> unavailableNames, List<String> unavailableIds,
-                           java.util.Map<String, String> serverVersions) {
+                           Map<String, String> serverVersions) {
     }
 
     /** total = Deployment + StatefulSet + DaemonSet。 */

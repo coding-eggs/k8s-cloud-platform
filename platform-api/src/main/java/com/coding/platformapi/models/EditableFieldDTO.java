@@ -1,6 +1,7 @@
 package com.coding.platformapi.models;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
 import lombok.Data;
 
 /**
@@ -24,7 +25,7 @@ public class EditableFieldDTO {
     private String type;
     /** type=select 的候选值；其余类型不出现 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    private java.util.List<String> options;
+    private List<String> options;
     /** recipe 里的默认值 */
     private Object defaultValue;
     /**

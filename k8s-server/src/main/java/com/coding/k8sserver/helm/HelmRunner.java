@@ -18,8 +18,10 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
  * 执行 helm（S3.6）。唯一一个"平台自己往集群写"的原语。
@@ -242,7 +244,7 @@ public class HelmRunner {
                 wait != null ? "--wait=hookOnly" : deployed ? "--rollback-on-failure" : "--wait",
                 "--timeout", wait != null ? "5m" : "10m"));
         args.addAll(SERVER_APPLY);
-        String marker = wait == null ? null : "platform-check-" + java.util.UUID.randomUUID();
+        String marker = wait == null ? null : "platform-check-" + UUID.randomUUID();
         if (marker != null) {
             args.addAll(List.of("--description", marker));
         }
@@ -351,7 +353,7 @@ public class HelmRunner {
         JsonNode items;
         try {
             String json = result.output().lines().dropWhile(line -> !line.stripLeading().startsWith("["))
-                    .collect(java.util.stream.Collectors.joining("\n"));
+                    .collect(Collectors.joining("\n"));
             items = JSON.readTree(json);
             if (!items.isArray()) {
                 throw new IllegalArgumentException();

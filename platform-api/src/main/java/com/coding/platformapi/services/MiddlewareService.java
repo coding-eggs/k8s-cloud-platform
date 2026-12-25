@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppDependencySecretRequestDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.EsIndexDetailDTO;
 import com.coding.common.models.middleware.EsIndexSummaryDTO;
@@ -20,10 +21,14 @@ import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
+import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareOperationMapper;
@@ -32,8 +37,13 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
 import com.coding.data.models.system.PlatformMiddlewareOperator;
+import com.coding.platformapi.images.ImageRegistry;
+import com.coding.platformapi.images.ImageRegistryService;
+import com.coding.platformapi.images.ImageSource;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.metrics.MetricsService;
+import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
 import com.coding.platformapi.models.MiddlewareInstanceDetail;
@@ -42,7 +52,9 @@ import com.coding.platformapi.models.MiddlewareMetricsRequest;
 import com.coding.platformapi.models.MiddlewarePasswordChangeRequest;
 import com.coding.platformapi.models.MiddlewareScaleRequest;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.security.SecureRandom;
@@ -54,11 +66,15 @@ import java.util.ArrayList;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 中间件商店的业务层：目录 + 实例台账 + 操作记录。
@@ -69,7 +85,7 @@ import java.util.UUID;
  * 台账的 {@code spec_json} 与审计都不含密码。
  */
 @Service
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 public class MiddlewareService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -84,12 +100,12 @@ public class MiddlewareService {
     private final StorageClassService storageClasses;
     private final PlatformTenantNamespaceMapper allocations;
     private final RedisJsonCache cache;
-    private final com.coding.platformapi.metrics.MetricsService metrics;
+    private final MetricsService metrics;
     private final ObjectStorageService objectStorage;
     private final ClusterComponentService components;
     private final ComponentFeatureGuard featureGuard;
     /** 镜像来源：把平台 Harbor 的地址填进下发给 k8s-server 的请求（CR 里改写由那边做） */
-    private final com.coding.platformapi.images.ImageRegistryService imageRegistry;
+    private final ImageRegistryService imageRegistry;
 
     /** 引用守卫：被应用引用的实例不能删 */
     private final ApplicationReferenceGuard referenceGuard;
@@ -109,11 +125,11 @@ public class MiddlewareService {
                              StorageClassService storageClasses,
                              PlatformTenantNamespaceMapper allocations,
                              RedisJsonCache cache,
-                             com.coding.platformapi.metrics.MetricsService metrics,
+                             MetricsService metrics,
                              ObjectStorageService objectStorage,
                              ClusterComponentService components,
                              ApplicationReferenceGuard referenceGuard,
-                             com.coding.platformapi.images.ImageRegistryService imageRegistry,
+                             ImageRegistryService imageRegistry,
                              MiddlewareExposeService expose,
                              ClusterService clusters, MiddlewareOwnership ownership, ComponentFeatureGuard featureGuard) {
         this.featureGuard = featureGuard;
@@ -148,7 +164,7 @@ public class MiddlewareService {
         // 用 Redis 缓存一个短 TTL（安装完成后最多旧 30s，比每次进页面查 6 遍值）
         List<MiddlewareOperatorStatusDTO> stats = cache.get(
                 "middleware:operator-status:" + clusterId, Duration.ofSeconds(30),
-                new tools.jackson.core.type.TypeReference<List<MiddlewareOperatorStatusDTO>>() {
+                new TypeReference<List<MiddlewareOperatorStatusDTO>>() {
                 },
                 () -> client.operatorStatus(statusRequest(clusterId)));
         List<PlatformMiddlewareInstance> all = visibleInstances(clusterId, null, tenantId);
@@ -251,7 +267,7 @@ public class MiddlewareService {
         MiddlewareOperatorInstallRequestDTO req = new MiddlewareOperatorInstallRequestDTO();
         req.setClusterId(clusterId);
         req.setCode(code);
-        com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
+        ImageRegistry registry = imageRegistry.resolve(clusterId);
         if (registry.enabled()) {
             req.setImageRegistryHost(registry.host());
             req.setImageRegistryProject(registry.project());
@@ -282,10 +298,10 @@ public class MiddlewareService {
                 .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
                 .toList();
         rows.stream()
-                .collect(java.util.stream.Collectors.groupingBy(
+                .collect(Collectors.groupingBy(
                         r -> r.getClusterId() + "|" + r.getCode() + "|" + r.getNamespace(),
-                        java.util.LinkedHashMap::new,
-                        java.util.stream.Collectors.toList()))
+                        LinkedHashMap::new,
+                        Collectors.toList()))
                 .values()
                 .forEach(this::refreshGroup);
         fillAppNames(rows);
@@ -298,7 +314,7 @@ public class MiddlewareService {
         if (rows.isEmpty()) {
             return;
         }
-        java.util.Map<String, String> names = new java.util.HashMap<>();
+        Map<String, String> names = new HashMap<>();
         for (ClusterService.ClusterOption c : clusters.options()) {
             names.put(c.clusterId(), c.clusterName());
         }
@@ -318,15 +334,15 @@ public class MiddlewareService {
      */
     public List<LiveStatus> liveStatuses(String clusterId) {
         return cache.get("overview:mw:" + clusterId, Duration.ofSeconds(45),
-                new tools.jackson.core.type.TypeReference<List<LiveStatus>>() {
+                new TypeReference<List<LiveStatus>>() {
                 },
                 () -> {
                     List<LiveStatus> out = new ArrayList<>();
                     instances.selectByCluster(clusterId, null).stream()
-                            .collect(java.util.stream.Collectors.groupingBy(
+                            .collect(Collectors.groupingBy(
                                     r -> r.getCode() + "|" + r.getNamespace(),
-                                    java.util.LinkedHashMap::new,
-                                    java.util.stream.Collectors.toList()))
+                                    LinkedHashMap::new,
+                                    Collectors.toList()))
                             .values()
                             .forEach(group -> {
                                 // 读不到实时状态 → UNKNOWN（台账值是「提交时」快照，不能当成现在正常）
@@ -351,7 +367,7 @@ public class MiddlewareService {
             req.setNamespace(first.getNamespace());
             req.setNames(group.stream().map(PlatformMiddlewareInstance::getName).toList());
             // 名字→id：k8s-server 侧用实例标签找 Pod（Redis 哨兵的数据/哨兵 Pod 标签不同）
-            req.setInstanceIds(group.stream().collect(java.util.stream.Collectors.toMap(
+            req.setInstanceIds(group.stream().collect(Collectors.toMap(
                     PlatformMiddlewareInstance::getName, PlatformMiddlewareInstance::getId, (a, b) -> a)));
             req.setTenantId(first.getTenantId());
             var result = client.status(first.getCode(), req);
@@ -359,8 +375,8 @@ public class MiddlewareService {
             if (result == null || result.isEmpty()) {
                 return true;
             }
-            var byName = result.stream().collect(java.util.stream.Collectors.toMap(
-                    com.coding.common.models.middleware.MiddlewareStatusResultDTO::getName, r -> r,
+            var byName = result.stream().collect(Collectors.toMap(
+                    MiddlewareStatusResultDTO::getName, r -> r,
                     (a, b) -> a));
             for (PlatformMiddlewareInstance row : group) {
                 var s = byName.get(row.getName());
@@ -656,7 +672,7 @@ public class MiddlewareService {
     private MiddlewareConnectionDTO.ConnInfo connInfoOf(PlatformMiddlewareInstance instance) {
         String ns = instance.getNamespace();
         String name = instance.getName();
-        String credential = com.coding.common.models.app.AppDependencySecretRequestDTO.credentialName(
+        String credential = AppDependencySecretRequestDTO.credentialName(
                 instance.getCode(), name, "milvus".equals(instance.getCode())
                         && Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled")));
         return switch (instance.getCode()) {
@@ -780,8 +796,8 @@ public class MiddlewareService {
         PlatformMiddlewareInstance instance = requireInstance(instanceId, tenantId);
         // 台账的 status 只在创建时写过 CREATING，之后没人回写（列表是每次现读的）。
         // 详情页也必须现读一次，否则实例已经跑起来了还显示「创建中」。
-        refreshGroup(java.util.List.of(instance));
-        fillAppNames(java.util.List.of(instance));
+        refreshGroup(List.of(instance));
+        fillAppNames(List.of(instance));
         MiddlewareInstanceDetail out = new MiddlewareInstanceDetail();
         out.setInstance(instance);
         out.setSpec(parseSpec(instance.getSpecJson()));
@@ -877,25 +893,25 @@ public class MiddlewareService {
      * <p>Pod 集合与状态判定同口径 —— 由 k8s-server 按适配器 selector 读出来，再拼成 pod 名正则交给 Prometheus。
      * 不按工作负载名猜：一个实例可能有多个工作负载（ES+Kibana、Redis 哨兵两个 CR、Kafka 的 StrimziPodSet）。
      */
-    public com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse metrics(MiddlewareMetricsRequest req) {
+    public MiddlewareMetricsResponse metrics(MiddlewareMetricsRequest req) {
         PlatformMiddlewareInstance instance = requireInstance(req.getInstanceId(), req.getTenantId());
         long end = req.getEnd() == null ? System.currentTimeMillis() / 1000 : req.getEnd();
         long start = req.getStart() == null || req.getStart() >= end ? end - 1800 : req.getStart();
         List<String> pods = podNamesOf(instance);
         if (pods.isEmpty()) {
-            return com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.empty();
+            return MiddlewareMetricsResponse.empty();
         }
         String regex = "^(?:" + pods.stream().map(MiddlewareService::escapeRegex)
-                .collect(java.util.stream.Collectors.joining("|")) + ")$";
+                .collect(Collectors.joining("|")) + ")$";
         var base = metrics.middlewareInstance(instance.getClusterId(), instance.getNamespace(), regex, start, end);
         // 业务指标默认不采：只有创建时打开了开关（spec_json.metricsEnabled）才去查
         if (!Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("metricsEnabled"))) {
             return base.withBusiness(List.of());
         }
         // 业务指标：清单在 MiddlewareCatalog 里按 code 声明；没有声明就只回四张资源图
-        List<com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.BusinessMetric> business =
+        List<MiddlewareMetricsResponse.BusinessMetric> business =
                 catalog.require(instance.getCode()).metrics().stream()
-                        .map(def -> new com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse.BusinessMetric(
+                        .map(def -> new MiddlewareMetricsResponse.BusinessMetric(
                                 def.key(), def.label(),
                                 metrics.businessMetric(instance.getClusterId(), instance.getNamespace(), regex,
                                         def.query(), def.unit(), start, end),
@@ -1086,7 +1102,7 @@ public class MiddlewareService {
         PlatformMiddlewareInstance instance = requireInstance(req.getInstanceId(), tenantId);
         if (!isBlank(instance.getAppId())) {
             // 来源应用已删除（或 app_id 残留）时没人能在应用里管它了，不拦：否则它永远删不掉
-            String name = referenceGuard.appNames(java.util.List.of(instance.getAppId())).get(instance.getAppId());
+            String name = referenceGuard.appNames(List.of(instance.getAppId())).get(instance.getAppId());
             if (name != null) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "该实例由应用 " + name + " 创建，请在应用的依赖里移除并选择删除实例");
@@ -1110,12 +1126,12 @@ public class MiddlewareService {
     }
 
     private void fillAppNames(List<PlatformMiddlewareInstance> rows) {
-        java.util.Set<String> ids = new java.util.HashSet<>();
+        Set<String> ids = new HashSet<>();
         rows.stream().map(PlatformMiddlewareInstance::getAppId).filter(i -> !isBlank(i)).forEach(ids::add);
         if (ids.isEmpty()) {
             return;
         }
-        java.util.Map<String, String> names = referenceGuard.appNames(ids);
+        Map<String, String> names = referenceGuard.appNames(ids);
         rows.forEach(r -> r.setAppName(isBlank(r.getAppId()) ? null : names.get(r.getAppId())));
     }
 
@@ -1169,8 +1185,8 @@ public class MiddlewareService {
     }
 
     /** 进程重启留下的 PENDING/RUNNING 操作会永久占锁：启动时回收。 */
-    @org.springframework.context.event.EventListener(
-            org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    @EventListener(
+            ApplicationReadyEvent.class)
     public void reapOnStartup() {
         cleanupStale(30);
     }
@@ -1180,7 +1196,7 @@ public class MiddlewareService {
      * 那条 PENDING 的 {@code running_lock} 会让该实例永远"已有进行中的操作"、连删除都做不了。
      * 真集群验证踩过：只能靠重启 platform-api 才能解锁。
      */
-    @org.springframework.scheduling.annotation.Scheduled(
+    @Scheduled(
             fixedDelayString = "${platform.middleware.operation.cleanup-interval:5m}")
     public void reapStaleOperations() {
         cleanupStale(30);
@@ -1217,7 +1233,7 @@ public class MiddlewareService {
         if (instance == null || instance.getDeletedAt() != null) {
             return "DELETED";
         }
-        refreshGroup(java.util.List.of(instance));
+        refreshGroup(List.of(instance));
         return instance.getStatus();
     }
 
@@ -1301,11 +1317,11 @@ public class MiddlewareService {
 
     /** 扩缩容同款：重写 Pod 模板时镜像不能丢回上游 */
     private void applyImageRegistry(MiddlewareScaleRequestDTO dto, String clusterId, String imageSource) {
-        if (com.coding.platformapi.images.ImageSource.of(imageSource)
-                != com.coding.platformapi.images.ImageSource.PLATFORM) {
+        if (ImageSource.of(imageSource)
+                != ImageSource.PLATFORM) {
             return;
         }
-        com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
+        ImageRegistry registry = imageRegistry.resolve(clusterId);
         if (registry.enabled()) {
             dto.setImageRegistryHost(registry.host());
             dto.setImageRegistryProject(registry.project());
@@ -1314,11 +1330,11 @@ public class MiddlewareService {
 
     /** 镜像来源：PLATFORM 且仓库可用时才把地址带上；harbor 组件那套例外与组件侧一致 */
     private void applyImageRegistry(MiddlewareCreateRequestDTO dto, String clusterId, String imageSource) {
-        if (com.coding.platformapi.images.ImageSource.of(imageSource)
-                != com.coding.platformapi.images.ImageSource.PLATFORM) {
+        if (ImageSource.of(imageSource)
+                != ImageSource.PLATFORM) {
             return;
         }
-        com.coding.platformapi.images.ImageRegistry registry = imageRegistry.resolve(clusterId);
+        ImageRegistry registry = imageRegistry.resolve(clusterId);
         if (!registry.enabled()) {
             return;
         }
@@ -1341,7 +1357,7 @@ public class MiddlewareService {
         spec.put("storageSize", req.getStorageSize());
         spec.put("storageClass", req.getStorageClass());
         spec.put("version", req.getVersion());
-        spec.put("imageSource", com.coding.platformapi.images.ImageSource.of(req.getImageSource()).name());
+        spec.put("imageSource", ImageSource.of(req.getImageSource()).name());
         // 连接方式要按它决定 http/https（只有 ES/Kibana 用得到）
         spec.put("tls", !Boolean.FALSE.equals(req.getTls()));
         // 业务指标开关（默认关）：详情页据此决定是否展示业务指标、接口是否去查

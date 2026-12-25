@@ -9,6 +9,7 @@ import com.coding.platformapi.credential.CredentialProbeClient;
 import com.coding.platformapi.models.CredentialView;
 import com.coding.platformapi.registry.DockerHubDialect;
 import com.coding.platformapi.registry.HarborDialect;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.RegistryDialectRegistry;
 import com.coding.platformapi.registry.RegistryHttpClient;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,7 @@ class CredentialListTest {
             new RegistryDialectRegistry(List.of(new HarborDialect(mock(RegistryHttpClient.class)),
                     new DockerHubDialect(mock(RegistryHttpClient.class)))),
             tenantMapper, projectMapper,
-            mock(com.coding.platformapi.registry.HarborInstallLocator.class));
+            mock(HarborInstallLocator.class));
 
     private static PlatformCredential cred(String id, String type, String endpoint,
                                            String tenantId, String source) {

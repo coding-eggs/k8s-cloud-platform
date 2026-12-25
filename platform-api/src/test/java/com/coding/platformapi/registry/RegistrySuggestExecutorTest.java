@@ -7,6 +7,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
+import java.util.concurrent.Callable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,7 +25,7 @@ class RegistrySuggestExecutorTest {
         var ex = new RegistrySuggestExecutor();
         var request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer request");
-        java.util.concurrent.Callable<List<String>> probe = () -> List.of(
+        Callable<List<String>> probe = () -> List.of(
                 String.valueOf(K8sServerGateway.delegatedAuthorization()),
                 String.valueOf(RequestContextHolder.getRequestAttributes()));
         try {

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
@@ -679,26 +680,26 @@ public class CredentialService {
      * （预览页原样显示 YAML），所以「预览路径不给凭据」这条边界收窄成「**不给凭据内容**」——
      * 这里返回的 ref 两个凭据字段都是 null，渲染只用得到 endpoint。
      */
-    public com.coding.common.models.pipeline.PipelineConnectionRef endpointOnlyRef(String id,
+    public PipelineConnectionRef endpointOnlyRef(String id,
                                                                                   String expectedType) {
         return endpointOnlyRef(id, expectedType, null);
     }
 
-    public com.coding.common.models.pipeline.PipelineConnectionRef endpointOnlyRef(String id,
+    public PipelineConnectionRef endpointOnlyRef(String id,
                                                                                   String expectedType,
                                                                                   String hatTenantId) {
         assertUsableByPipelines(id, expectedType, hatTenantId);
         PlatformCredential c = mapper.selectById(id);
-        return new com.coding.common.models.pipeline.PipelineConnectionRef(
+        return new PipelineConnectionRef(
                 c.getId(), c.getEndpoint(), null, null, projectOf(c.getId()));
     }
 
-    public com.coding.common.models.pipeline.PipelineConnectionRef resolveForPipeline(String id,
+    public PipelineConnectionRef resolveForPipeline(String id,
                                                                                        String expectedType) {
         return resolveForPipeline(id, expectedType, null);
     }
 
-    public com.coding.common.models.pipeline.PipelineConnectionRef resolveForPipeline(String id,
+    public PipelineConnectionRef resolveForPipeline(String id,
                                                                                        String expectedType,
                                                                                        String hatTenantId) {
         assertUsableByPipelines(id, expectedType, hatTenantId);
@@ -708,7 +709,7 @@ public class CredentialService {
             harborInstalls.requireEndpoint(c.getEndpoint());
         }
         CredentialSecret secret = resolveSecret(id);
-        return new com.coding.common.models.pipeline.PipelineConnectionRef(
+        return new PipelineConnectionRef(
                 c.getId(), c.getEndpoint(), secret.getUsername(), secret.getSecret(),
                 projectOf(c.getId()));
     }

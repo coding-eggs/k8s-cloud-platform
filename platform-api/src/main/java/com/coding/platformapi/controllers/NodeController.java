@@ -18,6 +18,7 @@ import com.coding.platformapi.metrics.dto.NodeCurrentRequest;
 import com.coding.platformapi.metrics.dto.NodeMetricsRequest;
 import com.coding.platformapi.models.NodeDrainRequest;
 import com.coding.platformapi.models.NodeLabelTaintRequest;
+import com.coding.platformapi.services.GpuCatalog;
 import com.coding.platformapi.services.NodeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -59,7 +60,7 @@ public class NodeController {
 
     @PostMapping("/gpu-inventory")
     @Operation(summary = "节点 GPU 盘点和整卡规格目录")
-    public ResponseData<com.coding.platformapi.services.GpuCatalog> gpuInventory(
+    public ResponseData<GpuCatalog> gpuInventory(
             @RequestParam String clusterId, @RequestParam(defaultValue = "false") boolean includeClasses) {
         return new ResponseData<>(nodeService.gpuInventory(clusterId, includeClasses));
     }

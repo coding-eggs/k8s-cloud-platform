@@ -9,10 +9,16 @@ import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
+import com.coding.platformapi.credential.CredentialSecret;
+import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.models.ComponentFlagDTO;
+import com.coding.platformapi.models.RegistryProjectView;
 import com.coding.platformapi.registry.HarborAdminClient;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.HarborProjectLock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -34,8 +40,8 @@ class HarborRegistryServiceTest {
     private final PlatformRegistryProjectMapper projects = mock(PlatformRegistryProjectMapper.class);
     private final PlatformCredentialMapper credentials = mock(PlatformCredentialMapper.class);
     private final CredentialService credentialService = mock(CredentialService.class);
-    private final com.coding.platformapi.k8s.K8sComponentClient components =
-            mock(com.coding.platformapi.k8s.K8sComponentClient.class);
+    private final K8sComponentClient components =
+            mock(K8sComponentClient.class);
     private final K8sProvisioningService provisioning = mock(K8sProvisioningService.class);
     private final HarborAdminClient harbor = mock(HarborAdminClient.class);
     /** robot 轮换后的拉取凭据重下发：这些用例只关心 Harbor 侧，重下发本身在它自己的测试里钉 */
@@ -52,10 +58,10 @@ class HarborRegistryServiceTest {
                 invocation.getArgument(2, Supplier.class).get());
         svc = new HarborRegistryService(tenants, projects, credentials, credentialService,
                 components, provisioning,
-                new com.coding.platformapi.registry.HarborInstallLocator(operations, provisioning, states),
+                new HarborInstallLocator(operations, provisioning, states),
                 harbor, pullSecrets, locks);
         when(states.localRegistryFlag("c1")).thenReturn(
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of()));
+                new ComponentFlagDTO(true, null, List.of()));
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(tenant("tenant-1", "acme"));
         when(operations.selectLatestSuccess("c1", "harbor")).thenReturn(successOperation());
         K8sCluster cluster = new K8sCluster();
@@ -69,22 +75,22 @@ class HarborRegistryServiceTest {
         when(projects.selectByClusterAndTenant("c1", null)).thenReturn(platformRow());
         when(credentials.selectById("cred-platform")).thenReturn(usableCredential("cred-platform"));
         when(credentialService.resolveSecret("cred-platform"))
-                .thenReturn(new com.coding.platformapi.credential.CredentialSecret(
+                .thenReturn(new CredentialSecret(
                         "robot$platform+ci", "pw"));
         // 默认 robot 可正常列仓库（需要「重建」的用例再覆盖）
         when(credentialService.resolveSecret(anyString()))
-                .thenReturn(new com.coding.platformapi.credential.CredentialSecret("robot$any+ci", "pw"));
+                .thenReturn(new CredentialSecret("robot$any+ci", "pw"));
         when(harbor.probeRobot(anyString(), anyString(), anyString(), anyString())).thenReturn(null);
     }
 
     @Test
     void staleInstallHistoryDoesNotAuthorizeProjectOrRobotWrites() {
         when(states.localRegistryFlag("c1")).thenReturn(
-                new com.coding.platformapi.models.ComponentFlagDTO(false, "Harbor 未安装", List.of("Harbor")));
+                new ComponentFlagDTO(false, "Harbor 未安装", List.of("Harbor")));
         assertThatThrownBy(() -> svc.ensureAll("c1")).hasMessageContaining("Harbor 未安装");
         assertThatThrownBy(() -> svc.rebuild("c1", "tenant-1")).hasMessageContaining("Harbor 未安装");
         verify(components, never()).harborAdminPassword(anyString(), anyString(), anyString());
-        org.mockito.Mockito.verifyNoInteractions(harbor);
+        Mockito.verifyNoInteractions(harbor);
     }
 
     @Test
@@ -133,7 +139,7 @@ class HarborRegistryServiceTest {
         second.setClusterId("c2");
         second.setProjectName("t-acme");
         when(projects.selectByTenant("tenant-1")).thenReturn(List.of(first, second));
-        org.mockito.Mockito.doThrow(new IllegalStateException("lock unavailable"))
+        Mockito.doThrow(new IllegalStateException("lock unavailable"))
                 .when(locks).withLock(eq("c1"), eq("t-acme"), any());
 
         svc.onTenantStatusChanged("tenant-1");
@@ -224,7 +230,7 @@ class HarborRegistryServiceTest {
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(tenant("tenant-1", "acme"));
         when(credentials.selectById("cred-1")).thenReturn(usableCredential("cred-1"));
         when(credentialService.resolveSecret("cred-1"))
-                .thenReturn(new com.coding.platformapi.credential.CredentialSecret(
+                .thenReturn(new CredentialSecret(
                         "robot$t-acme+ci", "old"));
         when(harbor.probeRobot(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("HTTP 403");
@@ -358,7 +364,7 @@ class HarborRegistryServiceTest {
     @Test
     void sourceWarningsOnlyFollowTheInstalledHarbor() {
         when(states.localRegistryFlag("c1")).thenReturn(
-                new com.coding.platformapi.models.ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪"));
+                new ComponentFlagDTO(true, null, List.of(), "Harbor 部分就绪"));
         assertThat(svc.imageSourceIssue("harbor.example.com")).isNull();
         assertThat(svc.imageSourceGate("https://HARBOR.example.com:443/team").warning()).isEqualTo("Harbor 部分就绪");
         assertThat(svc.imageSourceGate("external.example.com").warning()).isNull();
@@ -386,7 +392,7 @@ class HarborRegistryServiceTest {
         when(tenants.selectByPrimaryKey("tenant-1")).thenReturn(t1);
 
         assertThat(svc.list("c1", "tenant-1"))
-                .extracting(com.coding.platformapi.models.RegistryProjectView::getId)
+                .extracting(RegistryProjectView::getId)
                 .containsExactly("mine");
         assertThat(svc.list("c1", null)).hasSize(2);
     }

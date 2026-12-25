@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.AbnormalPodDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
+import com.coding.common.models.k8s.dto.ClusterEnvironment;
 import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
 import com.coding.common.models.k8s.dto.ClusterTotalDTO;
@@ -16,18 +17,26 @@ import com.coding.common.models.k8s.dto.StorageStatDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.models.ClusterKeyRequest;
+import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.models.ClusterCreateRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
+import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,7 +81,7 @@ class ClusterServiceTest {
     private final ClusterService svc = new ClusterService(clusterMapper, adminClient,
             JsonMapper.builder().build(), inMemoryCache(cacheStore),
             capabilityService, statService,
-            new org.springframework.transaction.support.TransactionTemplate(mock(org.springframework.transaction.PlatformTransactionManager.class)));
+            new TransactionTemplate(mock(PlatformTransactionManager.class)));
 
     @Test
     void savesOnlyVerifiedFactsAndKeepsManualValuesAndMoreRecentResults() {
@@ -84,16 +93,16 @@ class ClusterServiceTest {
                  "containerRuntime":{"value":"containerd","sampledAt":30}}
                 """);
         when(clusterMapper.lockProbedVersions("c")).thenReturn(cluster);
-        when(adminClient.environment("c")).thenReturn(new com.coding.common.models.k8s.dto.ClusterEnvironment("v1.37.4","docker"));
-        var calico = new com.coding.platformapi.models.ComponentStatusDTO();
+        when(adminClient.environment("c")).thenReturn(new ClusterEnvironment("v1.37.4","docker"));
+        var calico = new ComponentStatusDTO();
         calico.setCode("calico");
         calico.setState(ClusterComponentService.UNHEALTHY);
         calico.setVersion("v3.30.3");
-        var istio = new com.coding.platformapi.models.ComponentStatusDTO();
+        var istio = new ComponentStatusDTO();
         istio.setCode("istio");
         istio.setState(ClusterComponentService.UNKNOWN);
-        when(clusterMapper.saveProbedVersions(org.mockito.ArgumentMatchers.eq("c"),
-                org.mockito.ArgumentMatchers.eq(4L), anyString())).thenAnswer(inv -> {
+        when(clusterMapper.saveProbedVersions(ArgumentMatchers.eq("c"),
+                ArgumentMatchers.eq(4L), anyString())).thenAnswer(inv -> {
             cluster.setProbedVersionsJson(inv.getArgument(2));
             return 1;
         });
@@ -288,7 +297,7 @@ class ClusterServiceTest {
         stubCluster(null);
         seedClusterSnapshot("c1", snapshot("c1", List.of("team-a"), 1_000L));
         when(statService.rows(null, "c1", List.of("team-a")))
-                .thenReturn(java.util.Arrays.asList(null, snap("team-a")));
+                .thenReturn(Arrays.asList(null, snap("team-a")));
 
         assertThat(svc.resourceBreakdown("c1"))
                 .extracting(e -> e.getSnapshot().getStat().getNamespace())
@@ -315,9 +324,9 @@ class ClusterServiceTest {
     @Test
     void createRejectsAConcurrentManagementInsert() {
         // 竞态：countByRole 查的时候还没有，插入时被生成列的唯一键挡住
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
+        ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
         when(clusterMapper.countByRole("MANAGEMENT")).thenReturn(0);
-        when(clusterMapper.insert(any())).thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+        when(clusterMapper.insert(any())).thenThrow(new DuplicateKeyException("dup"));
         ClusterCreateRequest req = new ClusterCreateRequest();
         req.setClusterName("second-mgmt");
         req.setKubeconfig("dummy");
@@ -330,7 +339,7 @@ class ClusterServiceTest {
     @Test
     void createPersistsTheNormalizedRole() {
         // AES_KEY 是 @Value 注入的，手工构造的 svc 里是 null —— 这里补上，否则加密 kubeconfig 时 NPE
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
+        ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
         when(clusterMapper.countByRole("MANAGEMENT")).thenReturn(1);
         when(clusterMapper.selectByPrimaryKey(anyString())).thenReturn(new K8sCluster());
         ClusterCreateRequest req = new ClusterCreateRequest();
@@ -478,7 +487,7 @@ class ClusterServiceTest {
         c.setEnabled(1);
         c.setClusterRole(role);
         when(clusterMapper.selectByPrimaryKey(id)).thenReturn(c);
-        var request = new com.coding.platformapi.models.ClusterToggleRequest();
+        var request = new ClusterToggleRequest();
         request.setClusterId(id);
         request.setEnabled(0);
         assertThatThrownBy(() -> svc.toggleEnabled(request)).hasMessageContaining(message);
@@ -500,7 +509,7 @@ class ClusterServiceTest {
         update.setClusterRole("MANAGEMENT");
         assertThatThrownBy(() -> svc.update(update)).hasMessageContaining("先启用");
         cluster.setClusterRole("MANAGEMENT");
-        var enable = new com.coding.platformapi.models.ClusterToggleRequest();
+        var enable = new ClusterToggleRequest();
         enable.setClusterId("c1");
         enable.setEnabled(1);
         svc.toggleEnabled(enable);
@@ -513,7 +522,7 @@ class ClusterServiceTest {
         cluster.setEnabled(1);
         cluster.setClusterRole("BUSINESS");
         when(clusterMapper.selectByPrimaryKey("other")).thenReturn(cluster);
-        var toggle = new com.coding.platformapi.models.ClusterToggleRequest();
+        var toggle = new ClusterToggleRequest();
         toggle.setClusterId("other");
         toggle.setEnabled(0);
         svc.toggleEnabled(toggle);

@@ -8,6 +8,7 @@ import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -187,7 +188,7 @@ class ComponentDiagnosticsTest {
             assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",List.of(gpu, invalid))))
                     .hasMessageContaining("允许探测");
         }
-        assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",java.util.Collections.nCopies(65,gpu))))
+        assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",Collections.nCopies(65,gpu))))
                 .hasMessageContaining("允许探测");
         verifyNoInteractions(factory);
         try (var api = new KubernetesApiFixture()) {

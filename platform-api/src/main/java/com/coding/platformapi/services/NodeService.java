@@ -12,14 +12,17 @@ import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.PodDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sNodeClient;
+import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.models.NodeDrainRequest;
 import com.coding.platformapi.models.NodeLabelTaintRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.io.OutputStream;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -145,7 +148,7 @@ public class NodeService {
         try {
             return nodeClient.podStats(clusterId).stream()
                     .collect(Collectors.toMap(NodePodStatDTO::getNodeName, Function.identity(), (a, b) -> a));
-        } catch (com.coding.platformapi.k8s.K8sServerUnauthorizedException unauthorized) {
+        } catch (K8sServerUnauthorizedException unauthorized) {
             throw unauthorized;
         } catch (CloudPlatformException unavailable) {
             return null;
@@ -166,8 +169,8 @@ public class NodeService {
             Map<String, Long> requests = stat == null ? Map.of() : stat.getDeviceRequests();
             gpu.accountRequests(requests);
             if (stat != null && stat.getDeviceContainers() != null) {
-                var bound = new java.util.HashSet<String>();
-                gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, java.util.Set.of())));
+                var bound = new HashSet<String>();
+                gpu.getResources().keySet().forEach(key -> bound.addAll(stat.getDeviceContainers().getOrDefault(key, Set.of())));
                 gpu.setBoundContainers(bound);
             }
             if (stat != null && stat.getGpuOperands() != null) {

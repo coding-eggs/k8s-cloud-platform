@@ -8,8 +8,10 @@ import com.coding.data.models.auth.PlatformPermission;
 import com.coding.data.models.auth.PlatformRole;
 import com.coding.data.models.auth.PlatformRolePermission;
 import com.coding.platformapi.models.RoleCreateRequest;
+import com.coding.platformapi.models.RoleUpdateRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -28,7 +30,7 @@ class RoleServiceTest {
     PlatformRoleMapper roleMapper = mock(PlatformRoleMapper.class);
     PlatformPermissionMapper permMapper = mock(PlatformPermissionMapper.class);
     PlatformRolePermissionMapper rpMapper = mock(PlatformRolePermissionMapper.class);
-    RoleService svc = new RoleService(roleMapper, permMapper, rpMapper, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
+    RoleService svc = new RoleService(roleMapper, permMapper, rpMapper, Mockito.mock(AuthorizationInvalidation.class));
 
     private PlatformRole role(String code, String scope, byte built) {
         var r = new PlatformRole();
@@ -199,8 +201,8 @@ class RoleServiceTest {
 
     // ---- /role/update：只改名称 / 描述；code、scope 永不改（code 被按码引用，scope 改了已勾权限就违反不变量） ----
 
-    private com.coding.platformapi.models.RoleUpdateRequest upd(String id, String name, String desc) {
-        var r = new com.coding.platformapi.models.RoleUpdateRequest();
+    private RoleUpdateRequest upd(String id, String name, String desc) {
+        var r = new RoleUpdateRequest();
         r.setId(id);
         r.setName(name);
         r.setDescription(desc);

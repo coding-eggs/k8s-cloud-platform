@@ -9,6 +9,8 @@ import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatEntry;
 import com.coding.common.models.k8s.dto.ResourcePairDTO;
 import com.coding.common.models.k8s.dto.ResourceQuotaDTO;
+import com.coding.common.security.NamespaceOwnership;
+import com.coding.common.security.NamespaceProtection;
 import com.coding.common.utils.K8sNaming;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -30,6 +32,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -305,7 +308,7 @@ public class NamespaceService {
 
     /** 平台级写操作前置：集群存在 + 命名空间存在 + 非受保护系统 ns（默认全纳管，黑名单挡写） */
     boolean protectedNamespace(String namespace) {
-        return com.coding.common.security.NamespaceProtection.protectedSpace(namespace, protection.getProtectedNamespaces());
+        return NamespaceProtection.protectedSpace(namespace, protection.getProtectedNamespaces());
     }
 
     void assertTenantNamespaceName(String namespace) {
@@ -473,9 +476,9 @@ public class NamespaceService {
         if (labels == null) {
             return null;
         }
-        Map<String, String> out = new java.util.LinkedHashMap<>();
+        Map<String, String> out = new LinkedHashMap<>();
         labels.forEach((k, v) -> {
-            if (k != null && !k.startsWith(RESERVED_INGRESS_LABEL_PREFIX) && !com.coding.common.security.NamespaceOwnership.LABEL.equals(k)) {
+            if (k != null && !k.startsWith(RESERVED_INGRESS_LABEL_PREFIX) && !NamespaceOwnership.LABEL.equals(k)) {
                 out.put(k, v);
             }
         });

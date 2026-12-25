@@ -2,11 +2,14 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.ListenerSetDTO;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sClient;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,8 +24,8 @@ class ListenerSetServiceTest {
     private final K8sClient k8s = mock(K8sClient.class);
     private final IngressPortService ports = mock(IngressPortService.class);
     private final PlatformApplicationMapper apps = mock(PlatformApplicationMapper.class);
-    private final com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper middleware =
-            mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class);
+    private final PlatformMiddlewareInstanceMapper middleware =
+            mock(PlatformMiddlewareInstanceMapper.class);
     private final ListenerSetService svc = new ListenerSetService(k8s, ports, apps, middleware);
 
     private static ListenerSetDTO set(String name, String ns, int... listenerPorts) {
@@ -30,7 +33,7 @@ class ListenerSetServiceTest {
         d.setName(name);
         d.setNamespace(ns);
         d.setClusterId("c1");
-        d.setListeners(java.util.Arrays.stream(listenerPorts).mapToObj(p -> {
+        d.setListeners(Arrays.stream(listenerPorts).mapToObj(p -> {
             ListenerSetDTO.Listener l = new ListenerSetDTO.Listener();
             l.setName("p" + p);
             l.setPort(p);
@@ -127,7 +130,7 @@ class ListenerSetServiceTest {
         PlatformIngressPort r = port(20001, "mwi_1", "rw");
         r.setOwnerKind(PlatformIngressPort.OWNER_MIDDLEWARE);
         when(ports.activeInNamespace("c1", "shop")).thenReturn(List.of(r));
-        com.coding.data.models.system.PlatformMiddlewareInstance inst = new com.coding.data.models.system.PlatformMiddlewareInstance();
+        PlatformMiddlewareInstance inst = new PlatformMiddlewareInstance();
         inst.setId("mwi_1");
         inst.setName("orders");
         when(middleware.selectByPrimaryKey("mwi_1")).thenReturn(inst);

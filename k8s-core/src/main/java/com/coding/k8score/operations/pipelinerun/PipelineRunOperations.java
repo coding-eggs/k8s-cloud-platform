@@ -7,6 +7,7 @@ import com.coding.k8score.converter.impl.pipeline.PipelineRunConverter;
 import com.coding.k8score.operations.NamespacedOperations;
 import com.coding.k8score.pipeline.PipelineCanvasOperations;
 import com.coding.k8score.pipeline.PipelineRenderer;
+import io.fabric8.knative.pkg.apis.Condition;
 import io.fabric8.kubernetes.api.model.EmptyDirVolumeSource;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -45,13 +46,17 @@ import io.fabric8.tekton.v1.WorkspaceBinding;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -481,7 +486,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         }
         // ⚠️ 带上本次运行的连接：镜像节点要靠连接的 endpoint 拼目标地址，
         //    解析不出连接它就**拒渲染**（宁可不出来，也不产出必然失败的脚本）。
-        Map<String, PipelineConnectionRef> byId = new java.util.LinkedHashMap<>();
+        Map<String, PipelineConnectionRef> byId = new LinkedHashMap<>();
         if (dto.getConnections() != null) {
             for (PipelineConnectionRef c : dto.getConnections()) {
                 byId.put(c.id(), c);
@@ -518,16 +523,16 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         if (conns == null || conns.isEmpty()) {
             return;                       // 没引用连接就不建，Pod 里也就没有 creds 这个 workspace
         }
-        Map<String, String> data = new java.util.HashMap<>();
+        Map<String, String> data = new HashMap<>();
         data.put("config.json", dockerConfigJson(conns));
         String netrc = netrc(conns);
         if (!netrc.isEmpty()) {
             data.put("git-credentials", netrc);
         }
 
-        Map<String, String> encoded = new java.util.LinkedHashMap<>();
-        data.forEach((k, v) -> encoded.put(k, java.util.Base64.getEncoder()
-                .encodeToString(v.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        Map<String, String> encoded = new LinkedHashMap<>();
+        data.forEach((k, v) -> encoded.put(k, Base64.getEncoder()
+                .encodeToString(v.getBytes(StandardCharsets.UTF_8))));
 
         Secret secret = new SecretBuilder()
                 .withNewMetadata()
@@ -543,13 +548,13 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
 
     /** docker 的 config.json：`{"auths":{"<host>":{"auth":"base64(user:pass)"}}}` */
     private static String dockerConfigJson(List<PipelineConnectionRef> conns) {
-        Map<String, Object> auths = new java.util.LinkedHashMap<>();
+        Map<String, Object> auths = new LinkedHashMap<>();
         for (PipelineConnectionRef c : conns) {
             if (c.username() == null || c.secret() == null || c.endpoint() == null) {
                 continue;                 // 匿名连接没有可写的东西
             }
-            auths.put(hostOf(c.endpoint()), Map.of("auth", java.util.Base64.getEncoder().encodeToString(
-                    (c.username() + ":" + c.secret()).getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+            auths.put(hostOf(c.endpoint()), Map.of("auth", Base64.getEncoder().encodeToString(
+                    (c.username() + ":" + c.secret()).getBytes(StandardCharsets.UTF_8))));
         }
         return Serialization.asJson(Map.of("auths", auths));
     }
@@ -702,7 +707,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         client.persistentVolumeClaims().inNamespace(namespace).withName(claimName)
                 .edit(p -> {
                     assertWorkspaceUsable(p, true, claimName);
-                    if (!java.util.Objects.equals(pvc.getMetadata().getUid(), p.getMetadata().getUid())) {
+                    if (!Objects.equals(pvc.getMetadata().getUid(), p.getMetadata().getUid())) {
                         throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                                 "工作区已被替换，请重新运行整条流水线");
                     }
@@ -940,7 +945,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         }
         return st.getConditions().stream()
                 .filter(c -> "Succeeded".equals(c.getType()))
-                .map(io.fabric8.knative.pkg.apis.Condition::getReason)
+                .map(Condition::getReason)
                 .findFirst().orElse(null);
     }
 
@@ -985,7 +990,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         }
         return st.getConditions().stream()
                 .filter(c -> "Succeeded".equals(c.getType()))
-                .map(io.fabric8.knative.pkg.apis.Condition::getMessage)
+                .map(Condition::getMessage)
                 .filter(m -> m != null && !m.isBlank())
                 .findFirst().orElse(null);
     }

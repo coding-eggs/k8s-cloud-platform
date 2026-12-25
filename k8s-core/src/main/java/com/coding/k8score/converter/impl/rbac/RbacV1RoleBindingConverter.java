@@ -9,6 +9,7 @@ import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleRef;
 import io.fabric8.kubernetes.api.model.rbac.RoleRefBuilder;
 import io.fabric8.kubernetes.api.model.rbac.Subject;
+import io.fabric8.kubernetes.api.model.rbac.SubjectBuilder;
 
 import java.util.Collections;
 import java.util.List;
@@ -41,7 +42,7 @@ public class RbacV1RoleBindingConverter implements CommonConverter<RoleBinding, 
 
         if (dto.getSubjects() != null && !dto.getSubjects().isEmpty()) {
             List<Subject> subjects = dto.getSubjects().stream().map(s ->
-                    new io.fabric8.kubernetes.api.model.rbac.SubjectBuilder()
+                    new SubjectBuilder()
                             .withApiGroup(s.getApiGroup())
                             .withKind(s.getKind())
                             .withName(s.getName())

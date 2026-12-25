@@ -1,10 +1,12 @@
 package com.coding.common.models.k8s.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** One node observation. Missing samples and unverified physical card counts stay null. */
 @Data
@@ -57,9 +59,9 @@ public class NodeGpuDTO {
         private String evidence;
     }
 
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    private java.util.Set<String> boundContainers = java.util.Set.of();
+    @JsonIgnore
+    private Set<String> boundContainers = Set.of();
 
     public record DeviceMemory(String uuid, Long totalMiB, Long usedMiB, Long freeMiB, String sampledAt,
-                               java.util.Set<String> workloads) {}
+                               Set<String> workloads) {}
 }

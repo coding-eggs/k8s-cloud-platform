@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 由 {@link PlatformRouteProperties} 生成 SCG 路由。转发路径用 {@link PlatformRouteResolver} 算，
@@ -48,7 +49,7 @@ public class PlatformRouteLocatorConfig {
                         ServerHttpRequest forwarded = req.mutate().path(forward)
                                 .headers(h -> {
                                     h.set(AuditHeaders.ORIGINAL_PATH, external);
-                                    h.set(AuditHeaders.REQUEST, java.util.UUID.randomUUID().toString());
+                                    h.set(AuditHeaders.REQUEST, UUID.randomUUID().toString());
                                     h.remove(AuditHeaders.EXECUTION);
                                     h.remove(AuditHeaders.IDENTITY);
                                     h.remove(AuditHeaders.TARGET);

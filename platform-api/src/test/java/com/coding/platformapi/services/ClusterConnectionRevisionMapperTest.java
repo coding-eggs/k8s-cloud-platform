@@ -11,6 +11,7 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Date;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,7 +54,7 @@ class ClusterConnectionRevisionMapperTest {
             assertThat(mapper.lockProbedVersions("c")).isNull();
             assertThat(mapper.saveProbedVersions("c", 3, "{}")).isZero();
             patch.setEnabled(null);
-            patch.setDeletedAt(new java.sql.Date(System.currentTimeMillis()));
+            patch.setDeletedAt(new Date(System.currentTimeMillis()));
             mapper.updateByPrimaryKeySelective(patch);
             assertThat(mapper.selectConnectionState("c")).isNull();
         }

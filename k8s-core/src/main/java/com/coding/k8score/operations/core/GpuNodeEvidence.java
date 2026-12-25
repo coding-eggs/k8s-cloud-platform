@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static com.coding.k8score.operations.core.GpuRuntimeInventory.*;
 
@@ -88,7 +89,7 @@ final class GpuNodeEvidence {
 
     private record Plugin(String version, String imageId) {}
 
-    private static final java.util.regex.Pattern PLUGIN_TAG = java.util.regex.Pattern.compile(
+    private static final Pattern PLUGIN_TAG = Pattern.compile(
             "(?:^|/)dra-driver-nvidia-gpu:(v?[0-9][^@/]*)(?:@.*)?$");
 
     private static Map<String, Plugin> runningPlugins(List<Pod> pods, List<DaemonSet> sets) {

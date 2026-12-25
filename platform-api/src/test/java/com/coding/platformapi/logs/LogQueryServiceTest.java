@@ -6,6 +6,7 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.services.ClusterService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,7 +43,7 @@ class LogQueryServiceTest {
 
     @Test
     void theQueryCarriesEveryFilterAndParsesFlatDocuments() {
-        when(es.search(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(JSON.readTree("""
+        when(es.search(anyString(), ArgumentMatchers.any())).thenReturn(JSON.readTree("""
                 {"hits":{"hits":[{"_source":{
                   "@timestamp":"2026-10-19T05:00:00Z",
                   "SeverityText":"ERROR","SeverityNumber":17,"Body":"boom",
@@ -98,7 +99,7 @@ class LogQueryServiceTest {
     void traceSampledFlagFollowsTheLowBitOfTraceFlags() {
         // 采样率 < 100% 时，日志里的 traceId 大多没有被导出到 Tempo（点过去 404）。
         // TraceFlags 的 bit0 = W3C sampled；bit1 是 random-trace-id，不能当采样标记用。
-        when(es.search(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(JSON.readTree("""
+        when(es.search(anyString(), ArgumentMatchers.any())).thenReturn(JSON.readTree("""
                 {"hits":{"hits":[
                   {"_source":{"TraceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","TraceFlags":3}},
                   {"_source":{"TraceId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","TraceFlags":2}},
@@ -126,7 +127,7 @@ class LogQueryServiceTest {
         row.setNamespaceUid("uid-movie");
         when(allocations.listActiveByTenant("t1")).thenReturn(List.of(row));
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
-        when(es.search(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(emptyHits());
+        when(es.search(anyString(), ArgumentMatchers.any())).thenReturn(emptyHits());
 
         LogQueryRequest req = new LogQueryRequest();
         req.setTenantId("someone-else"); // 会被 forced 覆盖

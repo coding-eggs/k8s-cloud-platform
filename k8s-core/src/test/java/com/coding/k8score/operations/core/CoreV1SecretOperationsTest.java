@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.models.k8s.dto.SecretDTO;
 import com.coding.k8score.converter.impl.core.CoreV1SecretConverter;
 import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ManagedFieldsEntry;
@@ -11,6 +12,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -92,7 +94,7 @@ class CoreV1SecretOperationsTest {
         assertThat(dto.getAnnotations()).doesNotContainKeys("custom", APPLIED);
         assertThat(ops.yaml("demo", "web-tls")).doesNotContain(PRIVATE, "plaintext-value", APPLIED, "managedFields");
         assertThat(ops.reveal("demo", "web-tls").getData()).containsEntry("tls.key", "private-key");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> operations(source).reveal("demo", "web-tls"))
+        Assertions.assertThatThrownBy(() -> operations(source).reveal("demo", "web-tls"))
                 .hasMessageContaining("不允许");
     }
 
@@ -100,7 +102,7 @@ class CoreV1SecretOperationsTest {
         var source = secret("other");
         source.getMetadata().setResourceVersion("5");
         source.setData(Map.of("bin", "/w==", "remove", PRIVATE));
-        var input = new com.coding.common.models.k8s.dto.SecretDTO();
+        var input = new SecretDTO();
         input.setResourceVersion("5");
         input.setType(source.getType());
         input.setRemovedKeys(List.of("remove"));
@@ -109,11 +111,11 @@ class CoreV1SecretOperationsTest {
         assertThat(updated.getData()).containsOnlyKeys("bin").containsEntry("bin", "/w==");
         assertThat(updated.getStringData()).containsOnlyKeys("changed");
         input.setResourceVersion("4");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
+        Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
                 .hasMessageContaining("刷新");
         input.setResourceVersion("5");
         input.setData(Map.of("changed", "******"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
+        Assertions.assertThatThrownBy(() -> CoreV1SecretOperations.merge(source, input))
                 .hasMessageContaining("掩码");
     }
 }

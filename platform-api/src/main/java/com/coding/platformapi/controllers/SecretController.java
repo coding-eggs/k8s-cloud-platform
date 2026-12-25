@@ -10,6 +10,7 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.platformapi.services.SecretService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -55,7 +56,7 @@ public class SecretController {
     @Auditable(action = AuditAction.SECRET_REVEAL)
     public ResponseData<SecretDTO> reveal(@PathVariable String name, @RequestParam String tenantId,
                                           @RequestParam String clusterId, @RequestParam String namespace,
-                                          jakarta.servlet.http.HttpServletResponse response) {
+                                          HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         return new ResponseData<>(secretService.reveal(name, tenantId, clusterId, namespace));
     }

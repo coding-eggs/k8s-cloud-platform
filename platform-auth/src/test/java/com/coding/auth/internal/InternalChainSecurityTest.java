@@ -5,10 +5,14 @@ import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.Oauth2JwkMapper;
+import org.assertj.core.api.Assertions;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.web.FilterChainProxy;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
@@ -107,12 +111,12 @@ class InternalChainSecurityTest {
 
     @Test
     void publicAuthenticationRoutesDoNotRunInternalAuthorization() {
-        var proxy = ctx.getBean("springSecurityFilterChain", org.springframework.security.web.FilterChainProxy.class);
+        var proxy = ctx.getBean("springSecurityFilterChain", FilterChainProxy.class);
         for (String path : List.of("/login.html", "/user/login", "/.well-known/openid-configuration",
                 "/oauth2/authorize", "/oauth2/token", "/oauth2/jwks")) {
-            var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/auth" + path);
+            var request = new MockHttpServletRequest("GET", "/auth" + path);
             request.setContextPath("/auth");
-            org.assertj.core.api.Assertions.assertThat(proxy.getFilterChains()).noneMatch(chain -> chain.matches(request));
+            Assertions.assertThat(proxy.getFilterChains()).noneMatch(chain -> chain.matches(request));
         }
     }
 
@@ -141,7 +145,7 @@ class InternalChainSecurityTest {
     @Test
     void legacyJwkPathIsGone() throws Exception {
         mvc.perform(post("/jwk/generate").header("Authorization", "Bearer " + InternalSliceConfig.token()))
-                .andExpect(jsonPath("$.code").value(org.hamcrest.Matchers.not(200)));
+                .andExpect(jsonPath("$.code").value(Matchers.not(200)));
         verify(jwkMapper, never()).insertSelective(any());
     }
 }

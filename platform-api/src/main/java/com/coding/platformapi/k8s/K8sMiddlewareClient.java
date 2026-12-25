@@ -5,6 +5,7 @@ import com.coding.common.models.middleware.EsIndexSummaryDTO;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
+import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
 import com.coding.common.models.middleware.MiddlewareIndexRequestDTO;
 import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorInstallRequestDTO;
@@ -56,13 +57,13 @@ public class K8sMiddlewareClient {
     }
 
     /** 下发一个端点的对外暴露对象（网关路由 / NodePort Service / 全删） */
-    public void exposeApply(com.coding.common.models.middleware.MiddlewareExposeRequestDTO body) {
+    public void exposeApply(MiddlewareExposeRequestDTO body) {
         gateway.exchange(HttpMethod.POST, "/middleware/expose/apply", null, body,
                 gateway.responseType(Boolean.class));
     }
 
     /** 删掉某实例的全部对外暴露对象 */
-    public void exposeDeleteAll(com.coding.common.models.middleware.MiddlewareExposeRequestDTO body) {
+    public void exposeDeleteAll(MiddlewareExposeRequestDTO body) {
         gateway.exchange(HttpMethod.POST, "/middleware/expose/delete-all", null, body,
                 gateway.responseType(Boolean.class));
     }

@@ -4,10 +4,14 @@ import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import io.fabric8.kubernetes.api.model.authorization.v1.SelfSubjectAccessReviewBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static com.coding.k8score.operations.core.GpuRuntimeInventory.NS;
 import static com.coding.k8score.operations.core.GpuRuntimeInventory.read;
@@ -39,7 +43,7 @@ public class GpuOperatorPreflight {
         }
         var policy = read(result, "list clusterpolicies.nvidia.com", () -> {
             try {
-                var context = new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
+                var context = new CustomResourceDefinitionContext.Builder()
                         .withGroup("nvidia.com").withVersion("v1").withPlural("clusterpolicies")
                         .withKind("ClusterPolicy").withScope("Cluster").build();
                 return !client.genericKubernetesResources(context).list().getItems().isEmpty();
@@ -52,9 +56,9 @@ public class GpuOperatorPreflight {
         });
         result.setAllocationConflict(Boolean.TRUE.equals(policy) || result.isAllocationConflict());
         var api = read(result,"resource.k8s.io/v1",() -> client.getApiResources("resource.k8s.io/v1"));
-        var version = java.util.regex.Pattern.compile("^v?1[.](\\d+)").matcher(java.util.Objects.toString(result.getKubernetesVersion(),""));
+        var version = Pattern.compile("^v?1[.](\\d+)").matcher(Objects.toString(result.getKubernetesVersion(),""));
         result.setDraAvailable(version.find() && Integer.parseInt(version.group(1))>=36 && api!=null
-                && api.getResources().stream().map(r -> r.getName()).collect(java.util.stream.Collectors.toSet())
+                && api.getResources().stream().map(r -> r.getName()).collect(Collectors.toSet())
                 .containsAll(List.of("deviceclasses","resourceslices","resourceclaims")));
         checkPermissions(result);
         GpuInstallationChecks.inspect(client, result);

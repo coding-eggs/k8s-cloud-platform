@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,9 +93,9 @@ class AppSettingsTest {
 
     @Test
     void snapshotRoundTripsAppAndOmitsItWhenEmpty() {
-        AppSnapshot empty = new AppSnapshot(new java.util.TreeMap<>(Map.of("a", svc())), List.of());
+        AppSnapshot empty = new AppSnapshot(new TreeMap<>(Map.of("a", svc())), List.of());
         assertThat(empty.toJson()).doesNotContain("\"app\"");
-        AppSnapshot withApp = new AppSnapshot(new java.util.TreeMap<>(Map.of("a", svc())), List.of(),
+        AppSnapshot withApp = new AppSnapshot(new TreeMap<>(Map.of("a", svc())), List.of(),
                 new LinkedHashMap<>(Map.of("tracing", true)));
         assertThat(AppSnapshot.parse(withApp.toJson()).app()).isEqualTo(Map.of("tracing", true));
         assertThat(AppSnapshot.parse(empty.toJson()).app()).isEmpty();

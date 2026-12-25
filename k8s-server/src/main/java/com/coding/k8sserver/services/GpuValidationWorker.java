@@ -9,6 +9,7 @@ import com.coding.common.models.k8s.gpu.GpuValidationGroups.Group;
 import com.coding.data.mapper.k8s.GpuValidationMapper;
 import com.coding.data.models.k8s.GpuValidationRun;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8score.operations.core.DraInventory;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.time.Instant;
@@ -257,7 +258,7 @@ public class GpuValidationWorker {
             }
             try {
                 result = jobs.ensure(client, req);
-            } catch (com.coding.k8score.operations.core.DraInventory.ClassConflict conflict) {
+            } catch (DraInventory.ClassConflict conflict) {
                 // ensureClass runs before any Job write. This conflict cannot recover by polling the Job.
                 finish(row, null, "BLOCKED", conflict.getMessage());
                 return;

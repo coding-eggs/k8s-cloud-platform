@@ -10,6 +10,7 @@ import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
@@ -24,6 +25,8 @@ import com.coding.common.models.k8s.dto.PlatformAlertingRequestDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.HarborExternalSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
+import com.coding.common.models.k8s.dto.ImageListItemDTO;
+import com.coding.common.models.k8s.dto.ImageRegistryQueryDTO;
 import com.coding.common.models.k8s.dto.SeaweedAdminSecretRequestDTO;
 import com.coding.common.models.objectstorage.SeaweedS3ConfigRequestDTO;
 import com.coding.common.models.k8s.dto.TempoObjstoreRequestDTO;
@@ -153,9 +156,9 @@ public class K8sComponentClient {
                 null, gateway.responseType(CalicoHostEndpointStatusDTO.class));
     }
 
-    public com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
+    public GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
-                null, gateway.responseType(com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.class));
+                null, gateway.responseType(GpuOperatorPreflightDTO.class));
     }
 
     public GpuWorkloadOptions workloadGpuOptions(WorkloadDTO body) {
@@ -250,17 +253,17 @@ public class K8sComponentClient {
     }
 
     /** 内置 chart 的镜像清单（k8s-server 遍历它自己的 chart 目录）。 */
-    public List<com.coding.common.models.k8s.dto.ImageListItemDTO> listImages(
+    public List<ImageListItemDTO> listImages(
             String clusterId, String imageRegistryHost, String imageRegistryProject) {
-        com.coding.common.models.k8s.dto.ImageRegistryQueryDTO body =
-                new com.coding.common.models.k8s.dto.ImageRegistryQueryDTO();
+        ImageRegistryQueryDTO body =
+                new ImageRegistryQueryDTO();
         body.setClusterId(clusterId);
         body.setImageRegistryHost(imageRegistryHost);
         body.setImageRegistryProject(imageRegistryProject);
         // 网关的 responseType 只接受 Class：用数组接再转 List
-        com.coding.common.models.k8s.dto.ImageListItemDTO[] items = gateway.exchange(
+        ImageListItemDTO[] items = gateway.exchange(
                 HttpMethod.POST, "/components/images", null, body,
-                gateway.responseType(com.coding.common.models.k8s.dto.ImageListItemDTO[].class));
+                gateway.responseType(ImageListItemDTO[].class));
         return items == null ? List.of() : List.of(items);
     }
 

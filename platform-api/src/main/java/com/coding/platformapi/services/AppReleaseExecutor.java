@@ -5,6 +5,7 @@ import com.coding.common.audit.AuditAction;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppApplyRequestDTO;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppObjectStatusDTO;
 import com.coding.common.models.app.AppProblemDTO;
@@ -45,6 +46,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -323,7 +325,7 @@ public class AppReleaseExecutor {
                 throw reject("执行端未返回保留服务清单");
             }
             var preserved = rendered.getObjects().stream().map(AppObjectRefDTO::getRetainedNode)
-                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
             if (!preserved.equals(request.getRetainedNodes())) {
                 throw reject("执行端未返回完整的保留服务清单，请核对 k8s-server 版本");
             }
@@ -385,7 +387,7 @@ public class AppReleaseExecutor {
         }
         AppApplyRequestDTO request = new AppApplyRequestDTO();
         request.setClusterId(app.getClusterId());
-        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        request.setContext(AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
         request.setRetainedNodes(AppSnapshot.parse(release.getSnapshotJson()).retainedNodes());
         request.setSkipKinds(ROUTE_KINDS);   // 路由等工作负载就绪后在 ROUTE 阶段下发：流量不会先打到没就绪的后端
@@ -434,7 +436,7 @@ public class AppReleaseExecutor {
         PlatformApplication app = requireApp(execution);
         AppApplyRequestDTO request = new AppApplyRequestDTO();
         request.setClusterId(app.getClusterId());
-        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        request.setContext(AppExecutionContext.from(app));
         request.setManifest(release.getManifest());
         request.setRetainedNodes(AppSnapshot.parse(release.getSnapshotJson()).retainedNodes());
         request.setOnlyKinds(ROUTE_KINDS);
@@ -542,7 +544,7 @@ public class AppReleaseExecutor {
         if (!stale.isEmpty()) {
             AppPruneRequestDTO request = new AppPruneRequestDTO();
             request.setClusterId(app.getClusterId());
-            request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+            request.setContext(AppExecutionContext.from(app));
             request.setObjects(stale);
             request.setDeletePvc(false);
             client.prune(request);
@@ -566,7 +568,7 @@ public class AppReleaseExecutor {
         if (!all.isEmpty()) {
             AppPruneRequestDTO request = new AppPruneRequestDTO();
             request.setClusterId(app.getClusterId());
-            request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+            request.setContext(AppExecutionContext.from(app));
             request.setObjects(new ArrayList<>(all.values()));
             request.setDeletePvc(false);
             client.prune(request);
@@ -764,7 +766,7 @@ public class AppReleaseExecutor {
     private AppStatusResultDTO statusOf(PlatformApplication app, List<AppObjectRefDTO> objects) {
         AppStatusRequestDTO request = new AppStatusRequestDTO();
         request.setClusterId(app.getClusterId());
-        request.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        request.setContext(AppExecutionContext.from(app));
         request.setObjects(objects);
         return client.status(request);
     }

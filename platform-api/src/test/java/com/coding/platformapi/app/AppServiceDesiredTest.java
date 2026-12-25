@@ -1,5 +1,8 @@
 package com.coding.platformapi.app;
 
+import com.coding.common.exception.CloudPlatformException;
+import org.assertj.core.api.AbstractThrowableAssert;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -152,9 +155,9 @@ class AppServiceDesiredTest {
         return d;
     }
 
-    private static org.assertj.core.api.AbstractThrowableAssert<?, ? extends Throwable> rejects(Map<String, Object> raw) {
-        return org.assertj.core.api.Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(raw))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class);
+    private static AbstractThrowableAssert<?, ? extends Throwable> rejects(Map<String, Object> raw) {
+        return Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(raw))
+                .isInstanceOf(CloudPlatformException.class);
     }
 
     @Test
@@ -381,14 +384,14 @@ class AppServiceDesiredTest {
     void gatewayExposeNeedsPortAndNoNodePort() {
         assertThat(AppServiceDesired.normalize(svc("expose", "gateway-tcp")).get("expose")).isEqualTo("gateway-tcp");
         assertThat(AppServiceDesired.normalize(svc("expose", "Gateway-HTTP")).get("expose")).isEqualTo("gateway-http");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+        Assertions.assertThatThrownBy(() ->
                         AppServiceDesired.normalize(svc("expose", "gateway-http", "nodePort", 30001)))
                 .hasMessageContaining("NodePort");
         Map<String, Object> worker = svc("expose", "gateway-http");
         worker.remove("port");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(worker))
+        Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(worker))
                 .hasMessageContaining("端口");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(svc("expose", "lb")))
+        Assertions.assertThatThrownBy(() -> AppServiceDesired.normalize(svc("expose", "lb")))
                 .hasMessageContaining("网关 HTTP");
     }
 

@@ -3,6 +3,7 @@ package com.coding.common.components.jwt;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +15,7 @@ class ComponentAuthorizationTest {
         JwtDecoder decoder = mock();
         PermissionClosureService live = mock();
         var check = new ComponentAuthorization(decoder, live, "data");
-        when(decoder.decode("expired")).thenThrow(new org.springframework.security.oauth2.jwt.JwtException("decoder details"));
+        when(decoder.decode("expired")).thenThrow(new JwtException("decoder details"));
         assertThatThrownBy(() -> check.checkBearer("Bearer expired", false))
                 .isInstanceOf(ComponentAuthorization.Denied.class)
                 .hasMessageContaining("已过期").hasMessageNotContaining("decoder details");

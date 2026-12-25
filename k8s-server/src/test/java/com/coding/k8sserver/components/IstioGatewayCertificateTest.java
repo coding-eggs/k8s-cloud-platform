@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import javax.security.auth.x500.X500Principal;
 import java.math.BigInteger;
@@ -132,7 +133,7 @@ class IstioGatewayCertificateTest {
                 .addToAnnotations("keep", "this").endMetadata().build();
         when(target.get()).thenReturn(current);
         IstioGatewayCertificate.configure(client, DEFAULTS, crt, pkcs8);
-        verify(namespace, org.mockito.Mockito.times(2)).resource(captured.capture());
+        verify(namespace, Mockito.times(2)).resource(captured.capture());
         var updated = captured.getValue();
         assertThat(updated.getMetadata().getResourceVersion()).isEqualTo("42");
         assertThat(updated.getMetadata().getAnnotations()).containsEntry("keep", "this");

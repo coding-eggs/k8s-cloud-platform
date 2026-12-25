@@ -1,9 +1,12 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +32,7 @@ class ElasticsearchUserAdapterTest {
 
         assertThat(body)
                 .containsEntry("password", "pw-123456")
-                .containsEntry("roles", java.util.List.of("viewer"));
+                .containsEntry("roles", List.of("viewer"));
     }
 
     @Test
@@ -49,9 +52,9 @@ class ElasticsearchUserAdapterTest {
 
     @Test
     void unknownRoleIsRejectedInsteadOfFallingBack() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> ElasticsearchUserAdapter.esRoles("admin"))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("不支持的角色");
     }
 
@@ -108,7 +111,7 @@ class ElasticsearchUserAdapterTest {
         // 开了 TLS 却找不到 ca.crt：宁可报错，也不要静默退回 http 去撞 TLS 端口
         assertThatThrownBy(() -> ElasticsearchUserAdapter.caPem(
                 null, secret(Map.of("tls.crt", "Q1JU", "tls.key", "S0VZ"))))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("ca.crt");
 
         assertThatThrownBy(() -> ElasticsearchUserAdapter.caPem(secret(Map.of("tls.crt", "Q1JU")), null))

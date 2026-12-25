@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.models.PipelineFileChangeDTO;
@@ -448,7 +449,7 @@ public class SourcePreviewService {
         if (!StringUtils.hasText(connectionId)) {
             return null; // 匿名拉取（公开仓库）
         }
-        com.coding.common.models.pipeline.PipelineConnectionRef ref =
+        PipelineConnectionRef ref =
                 credentials.resolveForPipeline(connectionId, "GIT", callerTenantId);
         if (!StringUtils.hasText(ref.username()) || !StringUtils.hasText(ref.secret())) {
             return null; // 匿名连接（没存密钥）

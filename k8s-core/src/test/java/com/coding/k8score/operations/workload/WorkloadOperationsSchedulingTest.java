@@ -1,5 +1,7 @@
 package com.coding.k8score.operations.workload;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import io.fabric8.kubernetes.api.model.apps.*;
@@ -112,8 +114,8 @@ class WorkloadOperationsSchedulingTest {
         when(converter.revert(live)).thenReturn(body);
         var guarded = ops.withSchedulingGuards(spec -> {
             assertThat(spec).isSameAs(live.getSpec().getTemplate().getSpec());
-            throw new com.coding.common.exception.CloudPlatformException(
-                    com.coding.common.exception.EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "请先重新保存工作负载");
+            throw new CloudPlatformException(
+                    EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "请先重新保存工作负载");
         });
         assertThat(guarded.get("team", "web").getScaleUpBlockedReason()).contains("重新保存");
         assertThat(live.getSpec().getTemplate().getSpec().getAffinity()).isNull();

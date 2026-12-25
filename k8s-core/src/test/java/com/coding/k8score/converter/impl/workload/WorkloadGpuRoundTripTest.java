@@ -1,6 +1,8 @@
 package com.coding.k8score.converter.impl.workload;
 
+import com.coding.k8score.operations.core.GpuScheduling;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
+import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import org.junit.jupiter.api.Test;
@@ -26,8 +28,8 @@ class WorkloadGpuRoundTripTest {
         dto.getPodTemplate().getSpec().getContainers().getFirst().setImage("updated");
         var spec = converter.convertDeployment(dto).getSpec().getTemplate().getSpec();
         assertThat(spec.getInitContainers().getFirst().getRestartPolicy()).isEqualTo("Always");
-        var pod = new io.fabric8.kubernetes.api.model.PodBuilder().withSpec(spec).build();
-        assertThat(com.coding.k8score.operations.core.GpuScheduling.requests(pod)).containsEntry(gpu, 3L);
+        var pod = new PodBuilder().withSpec(spec).build();
+        assertThat(GpuScheduling.requests(pod)).containsEntry(gpu, 3L);
     }
 
     @Test

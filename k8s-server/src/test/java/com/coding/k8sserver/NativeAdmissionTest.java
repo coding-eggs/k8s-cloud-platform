@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -147,7 +148,7 @@ class NativeAdmissionTest {
 
     @Test void renamedBindingTargetFromAdmissionCannotBypassDependencyReview() {
         api.get(P + "/demo", item(ValidatingAdmissionPolicy, "2", false));
-        var mutated = new java.util.HashMap<>(item(ValidatingAdmissionPolicyBinding, "1", false));
+        var mutated = new HashMap<>(item(ValidatingAdmissionPolicyBinding, "1", false));
         mutated.put("spec", Map.of("policyName", "other", "validationActions", List.of("Warn")));
         api.write("DRY POST", B, 201, mutated);
         assertThatThrownBy(() -> ops.preview(request(ValidatingAdmissionPolicyBinding, Action.CREATE, null, null)))

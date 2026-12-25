@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -118,7 +119,7 @@ public class CredentialProbeClient {
                               String notFoundMessage, String authorizationHeader) {
         try {
             boolean anonymous = !StringUtils.hasText(username) && !StringUtils.hasText(secret);
-            RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(java.net.URI.create(url));
+            RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(URI.create(url));
             if (StringUtils.hasText(authorizationHeader)) {
                 spec.header(HttpHeaders.AUTHORIZATION, authorizationHeader);
             } else if (!anonymous) {

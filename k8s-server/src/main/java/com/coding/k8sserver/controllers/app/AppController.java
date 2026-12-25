@@ -6,11 +6,13 @@ import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppEventsRequestDTO;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
+import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppStatusRequestDTO;
 import com.coding.common.models.app.AppStatusResultDTO;
+import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.system.ResponseData;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
@@ -21,10 +23,12 @@ import com.coding.k8sserver.app.AppIngressService;
 import com.coding.k8sserver.app.AppInitService;
 import com.coding.k8sserver.app.AppRenderService;
 import com.coding.k8sserver.app.AppStatusService;
+import com.coding.k8sserver.app.AppTargetGuard;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -40,7 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/application")
 public class AppController implements AccessBoundaryAware {
 
-    private final com.coding.k8sserver.app.AppTargetGuard targets;
+    private final AppTargetGuard targets;
     private final AppRenderService render;
     private final AppApplyService apply;
     private final AppStatusService status;
@@ -49,7 +53,7 @@ public class AppController implements AccessBoundaryAware {
     private final AppDependencySecretService dependencySecrets;
     private final AppEventsService events;
 
-    public AppController(com.coding.k8sserver.app.AppTargetGuard targets, AppRenderService render, AppApplyService apply, AppStatusService status,
+    public AppController(AppTargetGuard targets, AppRenderService render, AppApplyService apply, AppStatusService status,
                          AppInitService init, AppIngressService ingress,
                          AppDependencySecretService dependencySecrets, AppEventsService events) {
         this.targets = targets;
@@ -80,7 +84,7 @@ public class AppController implements AccessBoundaryAware {
 
     @PostMapping("/apply")
     @Operation(summary = "把合并后的清单 SSA 到集群（fieldManager=platform-app）")
-    public ResponseData<java.util.List<com.coding.common.models.app.AppObjectRefDTO>> apply(@RequestBody AppApplyRequestDTO request) {
+    public ResponseData<List<AppObjectRefDTO>> apply(@RequestBody AppApplyRequestDTO request) {
         return new ResponseData<>(apply.apply(request));
     }
 
@@ -119,7 +123,7 @@ public class AppController implements AccessBoundaryAware {
     @Operation(summary = "应用自己的 Kubernetes 事件（排障第一现场）",
             description = "按平台标签 platform.coding/app 找对象，工作负载建出来的 ReplicaSet/Pod 按名字前缀并入；"
                     + "按 lastTimestamp 倒序，最多 limit 条（默认 200）")
-    public ResponseData<java.util.List<AppEventDTO>> events(@RequestBody AppEventsRequestDTO request) {
+    public ResponseData<List<AppEventDTO>> events(@RequestBody AppEventsRequestDTO request) {
         targets.require(request.getContext(), request.getClusterId(), request.getNamespace(), request.getAppId());
         return new ResponseData<>(events.events(request));
     }
@@ -141,7 +145,7 @@ public class AppController implements AccessBoundaryAware {
 
     @GetMapping("/service-ports")
     @Operation(summary = "查询 Service 声明的端口（应用端口池只分配网关 Service 上已声明的端口）")
-    public ResponseData<java.util.List<Integer>> servicePorts(@RequestParam String clusterId,
+    public ResponseData<List<Integer>> servicePorts(@RequestParam String clusterId,
                                                               @RequestParam String namespace,
                                                               @RequestParam String name) {
         return new ResponseData<>(ingress.servicePorts(clusterId, namespace, name));
@@ -149,7 +153,7 @@ public class AppController implements AccessBoundaryAware {
 
     @GetMapping("/node-ports")
     @Operation(summary = "查询集群里所有 Service 已占用的 nodePort（平台给 NodePort 暴露挑端口时避让）")
-    public ResponseData<java.util.List<com.coding.common.models.app.NodePortUseDTO>> usedNodePorts(
+    public ResponseData<List<NodePortUseDTO>> usedNodePorts(
             @RequestParam String clusterId) {
         return new ResponseData<>(ingress.usedNodePorts(clusterId));
     }

@@ -1,6 +1,7 @@
 package com.coding.common.components.cache;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisStringCommands;
 import org.springframework.data.redis.core.RedisCallback;
@@ -107,7 +108,7 @@ class RedisJsonCacheTest {
     @Test
     void write_failure_does_not_break_the_call() {
         when(valueOps.get("platform:cache:k1")).thenReturn(null);
-        org.mockito.Mockito.doThrow(new RuntimeException("readonly replica"))
+        Mockito.doThrow(new RuntimeException("readonly replica"))
                 .when(valueOps).set(anyString(), anyString(), any(Duration.class));
 
         assertThat(cache.get("k1", Duration.ofSeconds(30), STRING_LIST, () -> List.of("a")))

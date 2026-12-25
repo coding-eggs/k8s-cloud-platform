@@ -12,6 +12,8 @@ import com.coding.data.models.system.PlatformPipelineRunLog;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -20,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 归档的**落库那一半**：把快照写进平台库。
@@ -49,7 +52,7 @@ import java.util.Map;
 public class PipelineArchiveService {
 
     private final PlatformPipelineRunMapper runMapper;
-    private static final tools.jackson.databind.ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
     private final PlatformPipelineRunLogMapper logMapper;
 
     public PipelineArchiveService(PlatformPipelineRunMapper runMapper,
@@ -130,7 +133,7 @@ public class PipelineArchiveService {
         row.setCompletionTime(snapshot.completionTime());
         row.setStepsJson(stepsJson(steps));
         row.setArtifactsJson(JSON.writeValueAsString(steps.stream()
-                .map(PipelineRunSnapshotDTO.StepLog::artifact).filter(java.util.Objects::nonNull).toList()));
+                .map(PipelineRunSnapshotDTO.StepLog::artifact).filter(Objects::nonNull).toList()));
         mergeCommits(row, steps);
         // YAML 是**归档这一刻**才拿得到的东西（对象马上就被删了），所以它跟着这次回写一起进去
         row.setRunYaml(snapshot.runYaml());

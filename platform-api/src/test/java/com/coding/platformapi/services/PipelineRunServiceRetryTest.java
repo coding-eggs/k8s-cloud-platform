@@ -1,9 +1,11 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.common.models.pipeline.PipelineRetryPlanDTO;
 import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
@@ -11,6 +13,7 @@ import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.models.PipelineRunContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -34,8 +37,8 @@ class PipelineRunServiceRetryTest {
     private final K8sPipelineClient k8s = mock(K8sPipelineClient.class);
     private final CredentialService credentials = mock(CredentialService.class);
     private final NamespaceAccessGuard access = mock(NamespaceAccessGuard.class);
-    private final com.coding.common.security.AuthContext auth =
-            mock(com.coding.common.security.AuthContext.class);
+    private final AuthContext auth =
+            mock(AuthContext.class);
     private final PipelineCapabilityService capability = mock(PipelineCapabilityService.class);
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
@@ -83,7 +86,7 @@ class PipelineRunServiceRetryTest {
         assertThatThrownBy(() -> svc.retry(row.getRunName(), "b", "alice", ctx))
                 .hasMessageContaining("Tekton 未就绪");
         verify(runMapper, never()).insert(any());
-        org.mockito.Mockito.verifyNoInteractions(k8s);
+        Mockito.verifyNoInteractions(k8s);
     }
 
     @Test
@@ -227,7 +230,7 @@ class PipelineRunServiceRetryTest {
         when(k8s.createRun(anyString(), any(), anyString(), anyString(), anyString(), any(),
                 anyString(), anyBoolean()))
                 .thenThrow(new CloudPlatformException(
-                        com.coding.common.exception.EnumResponseType.ERROR, "boom"));
+                        EnumResponseType.ERROR, "boom"));
 
         assertThatThrownBy(() -> svc.retry("my-app-20261020123456-aaaa", "b", "alice", ctx));
         verify(runMapper).deleteById(any());

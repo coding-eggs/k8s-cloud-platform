@@ -6,11 +6,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.page.PageResult;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineRunLogDTO;
 import com.coding.common.models.pipeline.PipelineRetryPlanDTO;
 import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
 import com.coding.common.models.pipeline.PipelineRetryWorkspacesDTO;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.common.utils.ULIDGenerator;
 import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInfo;
@@ -23,6 +25,7 @@ import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineRunContext;
 import com.coding.platformapi.models.PipelineSourceRefDTO;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,6 +34,7 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -92,7 +96,7 @@ public class PipelineRunService {
      * 只用来取「**调用者是谁**」—— 连接授权按它判（见 {@link #resolveConnections}）。
      * K8s 侧的身份仍然用 {@code ctx.tenantId()}，两者不能混。
      */
-    private final com.coding.common.security.AuthContext auth;
+    private final AuthContext auth;
 
     public PipelineRunService(PlatformPipelineRunMapper runMapper,
                               PlatformPipelineRunLogMapper logMapper,
@@ -100,9 +104,9 @@ public class PipelineRunService {
                               CredentialService credentials,
                               NamespaceAccessGuard access,
                               SourcePreviewService sourcePreview,
-                              com.coding.common.security.AuthContext auth,
+                              AuthContext auth,
                               PipelineRunRecordWriter records,
-                              @org.springframework.context.annotation.Lazy PipelineAutoDeployService deployment,
+                              @Lazy PipelineAutoDeployService deployment,
                               PipelineCapabilityService capability) {
         this.deployment = deployment;
         this.capability = capability;
@@ -169,7 +173,7 @@ public class PipelineRunService {
 
         // ① 解析连接：**逐条校授权 + 解密**（绕过前端直接打接口也一样）。
         //    只解析**本次真要跑**的子画布 —— 被屏蔽节点的连接不要求授权（它这次不跑）。
-        List<com.coding.common.models.pipeline.PipelineConnectionRef> connections =
+        List<PipelineConnectionRef> connections =
                 resolveConnections(toRun, auth.hatTenantId());
 
         // ② 先生成名字：**幂等键从源头就有**
@@ -243,7 +247,7 @@ public class PipelineRunService {
     }
 
     /** 节点 id 列表 → JSON 数组（库里的两列都是这个形状）。 */
-    static String jsonArray(java.util.Collection<String> ids) {
+    static String jsonArray(Collection<String> ids) {
         StringBuilder sb = new StringBuilder("[");
         boolean first = true;
         for (String id : ids) {
@@ -314,7 +318,7 @@ public class PipelineRunService {
         Set<String> toRun = finallyTarget ? Set.of(nodeId) : plan.runNodeIds();
         String trimmed = PipelineCanvasMask.trim(parent.getCanvasJson(), toRun,
                 finallyTarget ? nodeId : null);
-        List<com.coding.common.models.pipeline.PipelineConnectionRef> connections =
+        List<PipelineConnectionRef> connections =
                 resolveConnections(trimmed, auth.hatTenantId());
 
         // 沿用集合只包含本次不重跑且未被屏蔽的成功节点。
@@ -406,7 +410,7 @@ public class PipelineRunService {
 
     /** 运行名的「流水线名部分」：`<name>-yyyyMMddHHmmss-xxxx` → `<name>`。 */
     static String baseNameOfRun(String runName) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
+        Matcher m = Pattern
                 .compile("^(.*)-\\d{14}-[a-z0-9]{4}$").matcher(runName == null ? "" : runName);
         return m.matches() ? m.group(1) : "pipeline";
     }
@@ -813,9 +817,9 @@ public class PipelineRunService {
      *     （2026-10-29 实报：平台自己那条 `platform-system` 流水线跑不起来）。
      *     租户自己跑时两者本来就相等，改判据不影响租户边界。
      */
-    private List<com.coding.common.models.pipeline.PipelineConnectionRef> resolveConnections(
+    private List<PipelineConnectionRef> resolveConnections(
             String canvasJson, String callerTenantId) {
-        List<com.coding.common.models.pipeline.PipelineConnectionRef> out = new ArrayList<>();
+        List<PipelineConnectionRef> out = new ArrayList<>();
         for (PipelineCanvasRefs.Ref ref : PipelineCanvasRefs.scan(canvasJson)) {
             out.add(credentials.resolveForPipeline(ref.id(), ref.expectedType(), callerTenantId));
         }

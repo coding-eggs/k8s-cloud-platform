@@ -1,6 +1,7 @@
 package com.coding.platformapi.registry;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -48,8 +49,8 @@ public interface RegistryDialect {
      * @param repository 去掉 host 之后的仓库路径（Harbor 是 {@code project/repo}）
      * @return 新 tag；没有更新或无法比较时为空
      */
-    default java.util.Optional<String> newerTag(CredentialRef cred, String repository, String liveTag) {
-        return java.util.Optional.empty();
+    default Optional<String> newerTag(CredentialRef cred, String repository, String liveTag) {
+        return Optional.empty();
     }
 
     /**

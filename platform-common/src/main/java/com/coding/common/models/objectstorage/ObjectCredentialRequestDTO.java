@@ -1,5 +1,6 @@
 package com.coding.common.models.objectstorage;
 
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -21,5 +22,5 @@ public class ObjectCredentialRequestDTO {
     /** 存 AK/SK 的 Secret 名（platform-storage 命名空间） */
     private String secretName;
     /** bucket-scoped actions：Read:桶 / Write:桶 / List:桶 / Tagging:桶 */
-    private java.util.List<String> actions;
+    private List<String> actions;
 }

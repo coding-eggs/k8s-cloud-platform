@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.DraView.*;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 
 import java.util.*;
 import java.util.stream.Stream;
@@ -119,8 +120,8 @@ final class DraPodClaims {
         return new Claim(name, devices.isEmpty() ? "UNKNOWN" : "ALLOCATED", uses, devices);
     }
 
-    private static final io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext CLAIMS =
-            new io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.Builder()
+    private static final CustomResourceDefinitionContext CLAIMS =
+            new CustomResourceDefinitionContext.Builder()
                     .withGroup("resource.k8s.io").withVersion("v1").withKind("ResourceClaim")
                     .withPlural("resourceclaims").withScope("Namespaced").build();
 

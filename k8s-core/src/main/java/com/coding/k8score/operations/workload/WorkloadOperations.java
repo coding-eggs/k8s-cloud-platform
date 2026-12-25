@@ -21,12 +21,15 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import java.util.HashMap;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -172,7 +175,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 validateScheduling.accept(podSpecOf(resolved.object()));
             } catch (CloudPlatformException denied) {
                 result.setScaleUpBlockedReason(denied.getMessage());
-            } catch (io.fabric8.kubernetes.client.KubernetesClientException unavailable) {
+            } catch (KubernetesClientException unavailable) {
                 // 详情仍可读。真正扩容时必须重新校验，无法核实时由写入口拒绝。
                 result.setScaleUpBlockedReason("暂时无法核对节点角色，请刷新或检查集群连接");
             }
@@ -432,7 +435,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     static List<WorkloadRevisionDTO> deploymentRevisions(List<ReplicaSet> rsList, String deploymentName, String currentRevision) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
-        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
+        Map<Long, PodTemplateSpec> templates = new HashMap<>();
         for (ReplicaSet rs : rsList) {
             if (!ownedBy(rs, WorkloadConverter.KIND_DEPLOYMENT, deploymentName)) {
                 continue;
@@ -457,7 +460,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     static List<WorkloadRevisionDTO> workloadRevisions(List<ControllerRevision> revisions, String workloadName,
                                                        PodTemplateSpec liveTemplate) {
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
-        Map<Long, PodTemplateSpec> templates = new java.util.HashMap<>();
+        Map<Long, PodTemplateSpec> templates = new HashMap<>();
         for (ControllerRevision cr : revisions) {
             String kind = ownerKindOf(cr, workloadName);
             if (kind == null || cr.getRevision() == null) {
@@ -651,8 +654,8 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     }
 
     private static Map<String, Object> containerFields(PodTemplateSpec template,
-                                                        java.util.function.Function<Container, ?> read) {
-        Map<String, Object> result = new java.util.HashMap<>();
+                                                        Function<Container, ?> read) {
+        Map<String, Object> result = new HashMap<>();
         var spec = template.getSpec();
         if (spec.getInitContainers() != null) {
             spec.getInitContainers().forEach(c -> result.put("init/" + c.getName(), read.apply(c)));

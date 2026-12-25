@@ -18,6 +18,7 @@ import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -31,6 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -89,7 +91,7 @@ public class PipelineAutoDeployService {
     private final CredentialService credentials;
     private final PermissionClosureService permissions;
     private final AuthContext auth;
-    @org.springframework.beans.factory.annotation.Value("${jwt.data-key:data}")
+    @Value("${jwt.data-key:data}")
     private String dataKey = "data";
     private final JwtDecoder decoder;
     private final StringRedisTemplate redis;
@@ -109,8 +111,8 @@ public class PipelineAutoDeployService {
                 || !Objects.equals(run.getNamespace(), app.getNamespace())) {
             throw error("自动部署仅支持同一租户、集群和命名空间的应用");
         }
-        if (!org.springframework.util.StringUtils.hasText(app.getAllocationId())
-                || !org.springframework.util.StringUtils.hasText(app.getNamespaceUid())) {
+        if (!StringUtils.hasText(app.getAllocationId())
+                || !StringUtils.hasText(app.getNamespaceUid())) {
             throw error("缺少原空间分配信息，无法安排自动部署");
         }
         int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
@@ -294,7 +296,7 @@ public class PipelineAutoDeployService {
                 Long id = releases.createAutomatic(target.appId(), run.getTriggeredBy(), run.getTenantId(), artifacts, automatic);
                 // 自动发布不经过 HTTP 发布入口。事务成功后补写一条真实提交记录，供后台执行按 ID 关联。
                 var row = new PlatformAuditLog();
-                row.setOccurredAt(new java.util.Date());
+                row.setOccurredAt(new Date());
                 row.setAction(AuditAction.APPLICATION_AUTO_SUBMIT);
                 row.setResult("SUCCESS");
                 row.setTargetName(app.getId());

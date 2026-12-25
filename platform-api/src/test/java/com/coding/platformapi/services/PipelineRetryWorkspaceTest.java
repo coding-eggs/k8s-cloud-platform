@@ -4,11 +4,14 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.pipeline.PipelineRetryWorkspaceDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.platformapi.k8s.K8sPipelineClient;
 import com.coding.platformapi.k8s.K8sClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
 import java.util.List;
 
@@ -26,8 +29,8 @@ class PipelineRetryWorkspaceTest {
     private final K8sPipelineClient k8s = mock(K8sPipelineClient.class);
     private final CredentialService credentials = mock(CredentialService.class);
     private final NamespaceAccessGuard access = mock(NamespaceAccessGuard.class);
-    private final com.coding.common.security.AuthContext auth =
-            mock(com.coding.common.security.AuthContext.class);
+    private final AuthContext auth =
+            mock(AuthContext.class);
     private final PipelineRunService svc =
             new PipelineRunService(runMapper, logMapper, k8s, credentials, access,
                     mock(SourcePreviewService.class), auth, new PipelineRunRecordWriter(runMapper, logMapper),
@@ -56,7 +59,7 @@ class PipelineRetryWorkspaceTest {
         pvc.setName("ws-1");
         pvc.setPhase("Bound");
         pvc.setDeletionTimestamp("2026-12-21T15:41:41Z");
-        when(resources.list(org.mockito.ArgumentMatchers.any(PersistentVolumeClaimDTO.class)))
+        when(resources.list(ArgumentMatchers.any(PersistentVolumeClaimDTO.class)))
                 .thenReturn(List.of(pvc));
         assertThat(client.listRetryWorkspaces("c1", "t1", "ns1")).singleElement()
                 .satisfies(item -> assertThat(item.deleting()).isTrue());
@@ -76,7 +79,7 @@ class PipelineRetryWorkspaceTest {
         assertThat(out.totalBytes()).isZero();
         assertThat(out.items()).isEmpty();
         svc.clearRetryWorkspaces("c1", "ns1", "t1");
-        verify(k8s, org.mockito.Mockito.never())
+        verify(k8s, Mockito.never())
                 .deleteRetryWorkspace("c1", "t1", "ns1", "ws-deleting");
     }
 
@@ -117,7 +120,7 @@ class PipelineRetryWorkspaceTest {
         svc.clearRetryWorkspaces("c1", "ns1", "t1");
 
         verify(k8s).deleteRetryWorkspace("c1", "t1", "ns1", "ws-failed");
-        verify(k8s, org.mockito.Mockito.never())
+        verify(k8s, Mockito.never())
                 .deleteRetryWorkspace("c1", "t1", "ns1", "ws-running");
     }
 

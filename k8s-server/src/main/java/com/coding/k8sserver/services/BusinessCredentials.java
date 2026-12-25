@@ -14,9 +14,11 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,7 +37,7 @@ public class BusinessCredentials {
     private final PlatformAppDependencyMapper dependencies;
     private final ManagedResourceGuard managed;
     private final PlatformTenantNamespaceMapper allocations;
-    private final tools.jackson.databind.json.JsonMapper json;
+    private final JsonMapper json;
 
     public enum Use { PULL, FILE, ENV }
 
@@ -56,7 +58,7 @@ public class BusinessCredentials {
         if (keys == null || keys.isEmpty()) {
             throw deny("依赖凭据 " + sourceName + " 没有可复制的连接键");
         }
-        var data = new java.util.LinkedHashMap<String, String>();
+        var data = new LinkedHashMap<String, String>();
         for (var key : keys) {
             if (source.getData() == null || !source.getData().containsKey(key)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "依赖凭据 " + sourceName + " 缺少连接键 " + key);

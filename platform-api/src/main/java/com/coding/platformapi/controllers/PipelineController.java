@@ -15,6 +15,7 @@ import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineRunContext;
+import com.coding.platformapi.models.PipelineSourceRefDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.services.CredentialService;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 流水线定义（租户域）。本层只做 HTTP 绑定与 {@link ResponseData} 包装；
@@ -199,7 +201,7 @@ public class PipelineController {
      *                   这次运行按这些 sha 构建，取不到就失败，不会悄悄换成仓库 tip。
      */
     public record RunRequest(String id, String tenantId, List<String> maskedNodeIds,
-                             java.util.Map<String, String> pinnedShas, PipelineRunParameters parameters) {
+                             Map<String, String> pinnedShas, PipelineRunParameters parameters) {
 
         /** 老客户端（不带 pin）的兼容形态。 */
         public RunRequest(String id, String tenantId, List<String> maskedNodeIds) {
@@ -251,7 +253,7 @@ public class PipelineController {
             description = "复用触发那条连接授权与裁剪规则；仓库不可达/分支不存在时该节点带 error，不影响运行。"
                     + "`withDiff` 会浅取提交对象算变更清单（慢，只该由用户主动触发）")
     @Auditable(action = AuditAction.PIPELINE_PREVIEW_SOURCE, target = "#request.id")
-    public ResponseData<List<com.coding.platformapi.models.PipelineSourceRefDTO>> previewRun(
+    public ResponseData<List<PipelineSourceRefDTO>> previewRun(
             @RequestBody PreviewRequest request) {
         PipelineDTO pipeline = pipelineService.get(request.id());   // 顺带校验归属
         return new ResponseData<>(runService.preview(pipeline.getId(), pipeline.getCanvasJson(),
@@ -272,7 +274,7 @@ public class PipelineController {
             description = "按运行行里记录的 sha/baseSha 现算（清单不落库）；"
                     + "凭据已删/仓库不可达时回 warning，不影响运行详情其它信息")
     @Auditable(action = AuditAction.PIPELINE_PREVIEW_SOURCE, target = "#request.runName")
-    public ResponseData<com.coding.platformapi.models.PipelineSourceRefDTO> runDiff(
+    public ResponseData<PipelineSourceRefDTO> runDiff(
             @RequestBody RunDiffRequest request) {
         return new ResponseData<>(runService.diff(request.runName(), request.nodeId()));
     }

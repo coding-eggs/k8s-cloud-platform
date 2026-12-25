@@ -2,6 +2,8 @@ package com.coding.k8sserver.controllers.namespace;
 
 import com.coding.common.models.pipeline.PipelineCanvasRequest;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -10,7 +12,7 @@ class PipelineRunControllerTest {
     @Test
     void declaresThePipelineRunResourceTypeAndUrlPrefix() {
         assertThat(PipelineRunController.class.getAnnotation(
-                org.springframework.web.bind.annotation.RequestMapping.class).value())
+                RequestMapping.class).value())
                 .containsExactly("/pipelineruns");
     }
 
@@ -28,14 +30,14 @@ class PipelineRunControllerTest {
     @Test
     void nodeTypesIsExposedAtThePathPlatformApiCalls() throws Exception {
         var m = PipelineRunController.class.getMethod("nodeTypes");
-        assertThat(m.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value())
+        assertThat(m.getAnnotation(PostMapping.class).value())
                 .containsExactly("/node-types");
     }
 
     @Test
     void renderIsExposedAtThePathPlatformApiCalls() throws Exception {
         var m = PipelineRunController.class.getMethod("render", PipelineCanvasRequest.class);
-        assertThat(m.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value())
+        assertThat(m.getAnnotation(PostMapping.class).value())
                 .containsExactly("/render");
     }
 }

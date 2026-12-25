@@ -1,8 +1,11 @@
 package com.coding.platformapi.components;
 
 import com.coding.common.models.k8s.dto.LonghornPlan;
+import com.coding.common.security.NamespaceOwnership;
+import com.coding.platformapi.metrics.AllocationMetrics;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,8 +83,8 @@ public class ComponentRecipeCatalog {
                 "probeNamespaceSelector", Map.of(),
                 "remoteWrite", List.of(Map.of("url", remoteWriteUrl)))));
         contract.put("kube-state-metrics", Map.of("metricLabelsAllowlist",
-                List.of("namespaces=[" + com.coding.common.security.NamespaceOwnership.LABEL + "]")));
-        contract.put("additionalPrometheusRulesMap", com.coding.platformapi.metrics.AllocationMetrics.rules());
+                List.of("namespaces=[" + NamespaceOwnership.LABEL + "]")));
+        contract.put("additionalPrometheusRulesMap", AllocationMetrics.rules());
         contract.put("alertmanager", Map.of("alertmanagerSpec", Map.of(
                 "alertmanagerConfigMatcherStrategy", Map.of("type", "OnNamespaceExceptForAlertmanagerNamespace"),
                 "alertmanagerConfigSelector", Map.of(),
@@ -823,7 +826,7 @@ public class ComponentRecipeCatalog {
 
     /** 管理集群的 Prometheus recipe 末尾追加 Thanos 底座 */
     private static List<ReleaseSpec> withThanos(List<ReleaseSpec> prometheus) {
-        List<ReleaseSpec> out = new java.util.ArrayList<>(prometheus);
+        List<ReleaseSpec> out = new ArrayList<>(prometheus);
         out.addAll(THANOS_RELEASES);
         return List.copyOf(out);
     }

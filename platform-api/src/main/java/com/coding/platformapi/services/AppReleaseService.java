@@ -1,7 +1,9 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppObjectStatusDTO;
 import com.coding.common.models.app.AppProblemDTO;
@@ -39,6 +41,7 @@ import com.coding.platformapi.models.AppSettingsView;
 import com.coding.platformapi.models.AppReleasePreviewView;
 import com.coding.platformapi.models.AppReleaseView;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -92,7 +95,7 @@ public class AppReleaseService {
     private final IngressPortService ingressPorts;
     private final AppCopyBindings copyBindings;
     private final ReleaseArtifactLookup artifactLookup;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private PipelineRunService runs;
 
     public AppReleaseService(PlatformApplicationMapper apps, PlatformAppServiceMapper services,
@@ -352,7 +355,7 @@ public class AppReleaseService {
                 try {
                     releases.insert(release);
                     executions.insert(execution);
-                    com.coding.common.audit.AuditTrail.execution(execution.getId());
+                    AuditTrail.execution(execution.getId());
                 } catch (DuplicateKeyException e) {
                     throw error("该应用已有进行中的发布，或发布号冲突，请刷新后重试");
                 }
@@ -1173,7 +1176,7 @@ public class AppReleaseService {
         try {
             AppStatusRequestDTO req = new AppStatusRequestDTO();
             req.setClusterId(app.getClusterId());
-            req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+            req.setContext(AppExecutionContext.from(app));
             req.setObjects(objects);
             AppStatusResultDTO result = client.status(req);
             if (result != null && result.getObjects() != null) {

@@ -3,6 +3,8 @@ package com.coding.platformapi.controllers;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.AuditTargetResolver;
 import com.coding.common.audit.Auditable;
+import com.coding.common.components.jwt.AuthorizationView;
+import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -19,6 +21,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -27,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -58,16 +62,16 @@ class CertificateControllerTest {
     private final TenantCertificateController tenant = new TenantCertificateController(service);
 
     private void login(List<String> roles, String tenantId, String... permissions) {
-        var data = new java.util.HashMap<String,Object>();
+        var data = new HashMap<String,Object>();
         data.put("username","alice");
         data.put("platformRoles",roles);
         if (!tenantId.isBlank()) {
             data.put("tenantInfo", Map.of("tenantId",tenantId));
         }
         var jwt = Jwt.withTokenValue("test").header("alg","none").subject("alice").claim("data",data).build();
-        var resolver = org.mockito.Mockito.mock(com.coding.common.components.jwt.JwtPermissionResolver.class);
-        org.mockito.Mockito.when(resolver.view("alice",tenantId.isBlank() ? null : tenantId))
-                .thenReturn(new com.coding.common.components.jwt.AuthorizationView(roles,List.of(permissions)));
+        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        Mockito.when(resolver.view("alice",tenantId.isBlank() ? null : tenantId))
+                .thenReturn(new AuthorizationView(roles,List.of(permissions)));
         var converter = new PlatformJwtAuthenticationConverter("data", resolver);
         SecurityContextHolder.getContext().setAuthentication(converter.convert(jwt));
     }
@@ -109,7 +113,7 @@ class CertificateControllerTest {
         verify(allocations).selectByTenantClusterNs("t", "c", "demo");
         login(List.of(), "t", "tenant:certificate:manage");
         assertThatThrownBy(() -> tenant.issue(ISSUE)).hasMessageContaining("无权访问该命名空间");
-        verify(allocations, org.mockito.Mockito.times(2)).selectByTenantClusterNs("t", "c", "demo");
+        verify(allocations, Mockito.times(2)).selectByTenantClusterNs("t", "c", "demo");
         verifyNoInteractions(gateway);
     }
 

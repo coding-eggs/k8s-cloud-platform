@@ -13,6 +13,7 @@ import com.coding.common.models.k8s.dto.admin.AdminProbeResult;
 import com.coding.common.models.k8s.dto.admin.AdminProvisionRequest;
 import com.coding.common.models.k8s.dto.admin.AdminRegistryPullEnsureRequest;
 import com.coding.common.models.k8s.dto.admin.AdminSaEnsureRequest;
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
@@ -186,18 +187,18 @@ public class K8sLifecycleClient {
     }
 
     public void checkCaMembership(String tenantId) {
-        gateway.exchange(HttpMethod.POST, "/namespace/check-ca-membership", java.util.Map.of("tenantId", tenantId),
+        gateway.exchange(HttpMethod.POST, "/namespace/check-ca-membership", Map.of("tenantId", tenantId),
                 null, gateway.responseType(Void.class));
     }
 
     public void ensureAllocationLabel(String id) {
-        gateway.exchange(HttpMethod.POST, "/namespace/allocation-label", java.util.Map.of("allocationId",id),
+        gateway.exchange(HttpMethod.POST, "/namespace/allocation-label", Map.of("allocationId",id),
                 null, gateway.responseType(Void.class));
     }
 
     public void retryRecovery(String allocationId, String lifecycle) {
         gateway.exchange(HttpMethod.POST, "/namespace/recovery-retry", null,
-                java.util.Map.of("allocationId",allocationId,"lifecycle",lifecycle), gateway.responseType(Void.class));
+                Map.of("allocationId",allocationId,"lifecycle",lifecycle), gateway.responseType(Void.class));
     }
 
     public String namespaceUid(String clusterId, String namespace) {
@@ -207,12 +208,12 @@ public class K8sLifecycleClient {
         return gateway.exchange(HttpMethod.POST, "/namespace/uid", null, req, gateway.responseType(String.class));
     }
 
-    public com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
+    public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         var req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
         req.setNamespace(namespace);
         return gateway.exchange(HttpMethod.POST, "/namespace/recovery-preview", null, req,
-                gateway.responseType(com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview.class));
+                gateway.responseType(NamespaceRecoveryPreview.class));
     }
 
     /**租户 K8s 侧批量清理（k8s-server 内部 best-effort + 清租户 client 缓存） */

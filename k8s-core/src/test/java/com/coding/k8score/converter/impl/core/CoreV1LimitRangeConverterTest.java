@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.ResourcePairDTO;
 import io.fabric8.kubernetes.api.model.LimitRange;
 import io.fabric8.kubernetes.api.model.LimitRangeBuilder;
 import io.fabric8.kubernetes.api.model.LimitRangeItem;
+import io.fabric8.kubernetes.api.model.LimitRangeItemBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,7 @@ class CoreV1LimitRangeConverterTest {
     }
 
     private LimitRangeItem containerItem(String maxCpu, String minCpu) {
-        return new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder()
+        return new LimitRangeItemBuilder()
                 .withType("Container")
                 .withMax(Map.of("cpu", Quantity.parse(maxCpu)))
                 .withMin(Map.of("cpu", Quantity.parse(minCpu)))
@@ -36,7 +37,7 @@ class CoreV1LimitRangeConverterTest {
 
     @Test
     void revert_maps_items_and_base_units() {
-        LimitRangeItem item = new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder()
+        LimitRangeItem item = new LimitRangeItemBuilder()
                 .withType("Container")
                 .withMax(Map.of("cpu", Quantity.parse("2"), "memory", Quantity.parse("1Gi")))
                 .build();
@@ -51,7 +52,7 @@ class CoreV1LimitRangeConverterTest {
     @Test
     void revert_treats_empty_maps_as_null_not_empty_pairs() {
         // fabric8 坑：LimitRangeItem.getMax()/getDefault() 返回空可变 map 而非 null
-        LimitRangeItem item = new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder()
+        LimitRangeItem item = new LimitRangeItemBuilder()
                 .withType("Container").withMax(Map.of()).build();
         LimitRangeItemDTO it = c.revert(live(item)).getLimits().get(0);
         assertThat(it.getMax()).isNull();
@@ -85,9 +86,9 @@ class CoreV1LimitRangeConverterTest {
     void convert_for_update_aligns_by_type_not_index() {
         LimitRange live = live(
                 containerItem("4", "1"),                                                   // Container（旧值；DTO 也给 → 按 type 匹配覆写）
-                new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder()
+                new LimitRangeItemBuilder()
                         .withType("PersistentVolumeClaim").withMax(Map.of("cpu", Quantity.parse("8"))).build(),
-                new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder()
+                new LimitRangeItemBuilder()
                         .withType("ContainerFixed").withMin(Map.of("cpu", Quantity.parse("100m"))).build()); // 未建模
 
         LimitRangeDTO d = new LimitRangeDTO();
@@ -119,7 +120,7 @@ class CoreV1LimitRangeConverterTest {
     void convert_for_update_drops_modeled_type_not_mentioned_in_dto() {
         // 场景：用户关掉 Container、保留 PVC → DTO 只含 PVC → Container 必须删（统一删除语义，非「保留未提及」）
         LimitRange live = live(containerItem("4", "1"),
-                new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder().withType("PersistentVolumeClaim")
+                new LimitRangeItemBuilder().withType("PersistentVolumeClaim")
                         .withMax(Map.of("cpu", Quantity.parse("8"))).build());
         LimitRangeDTO d = new LimitRangeDTO();
         d.setName("default");
@@ -154,7 +155,7 @@ class CoreV1LimitRangeConverterTest {
     @Test
     void convert_for_update_drops_modeled_type_absent_from_dto() {
         LimitRange live = live(containerItem("4", "1"),
-                new io.fabric8.kubernetes.api.model.LimitRangeItemBuilder().withType("PersistentVolumeClaim")
+                new LimitRangeItemBuilder().withType("PersistentVolumeClaim")
                         .withMax(Map.of("cpu", Quantity.parse("8"))).build());
         LimitRangeDTO d = new LimitRangeDTO();
         d.setName("default");

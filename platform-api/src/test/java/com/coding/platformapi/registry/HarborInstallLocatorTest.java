@@ -4,6 +4,7 @@ import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.models.ComponentFlagDTO;
+import com.coding.platformapi.services.ClusterComponentService;
 import com.coding.platformapi.services.K8sProvisioningService;
 import org.junit.jupiter.api.Test;
 
@@ -19,8 +20,8 @@ class HarborInstallLocatorTest {
 
     PlatformComponentOperationMapper operations = mock(PlatformComponentOperationMapper.class);
     K8sProvisioningService provisioning = mock(K8sProvisioningService.class);
-    private final com.coding.platformapi.services.ClusterComponentService components =
-            mock(com.coding.platformapi.services.ClusterComponentService.class);
+    private final ClusterComponentService components =
+            mock(ClusterComponentService.class);
     HarborInstallLocator locator = new HarborInstallLocator(operations, provisioning, components);
 
     private static K8sCluster cluster(String id, String name) {
@@ -42,7 +43,7 @@ class HarborInstallLocatorTest {
         when(operations.selectLatestSuccess("c1", "harbor"))
                 .thenReturn(op("{\"__platform\":{\"harbor\":{\"host\":\"harbor.test\",\"https\":true}}}"));
         when(components.localRegistryFlag("c1")).thenReturn(
-                new com.coding.platformapi.models.ComponentFlagDTO(false, "Harbor 未就绪", List.of("Harbor")));
+                new ComponentFlagDTO(false, "Harbor 未就绪", List.of("Harbor")));
         assertThat(locator.endpointIssue("https://Harbor.test:443/demo", false)).isEqualTo("Harbor 未就绪");
         assertThat(locator.endpointIssue("external.test", false)).isNull();
         assertThat(locator.endpointIssue("lost.test", true)).contains("安装记录");

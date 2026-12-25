@@ -1,7 +1,9 @@
 package com.coding.platformapi.app;
 
 import java.util.Set;
+import java.util.TreeSet;
 import com.coding.data.models.system.PlatformAppDependency;
+import java.util.LinkedHashSet;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -38,7 +40,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
 
     public Set<String> retainedNodes() {
         // 保留服务对应的灰度节点也要加入集合，节点名由原服务键派生。
-        var nodes = new java.util.LinkedHashSet<>(retained);
+        var nodes = new LinkedHashSet<>(retained);
         for (String key : retained) {
             if (AppCanary.of(services.get(key)) != null) {
                 nodes.add(AppCanary.nodeKey(key));
@@ -99,7 +101,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         if (a != null && a.isObject()) {
             app = JSON.convertValue(a, Map.class);
         }
-        var retained = new java.util.LinkedHashSet<String>();
+        var retained = new LinkedHashSet<String>();
         if (root.path("retained").isArray()) {
             for (var key : root.path("retained")) {
                 if (services.containsKey(key.asString())) {
@@ -114,7 +116,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("services", new TreeMap<>(services));
         if (!retained.isEmpty()) {
-            root.put("retained", new java.util.TreeSet<>(retained));
+            root.put("retained", new TreeSet<>(retained));
         }
         List<Map<String, Object>> deps = new ArrayList<>();
         for (PlatformAppDependency dep : dependencies) {

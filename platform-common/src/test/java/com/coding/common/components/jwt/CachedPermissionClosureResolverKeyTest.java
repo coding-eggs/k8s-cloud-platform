@@ -1,7 +1,9 @@
 package com.coding.common.components.jwt;
 
 import com.coding.common.components.cache.RedisJsonCache;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.json.JsonMapper;
@@ -40,8 +42,8 @@ class CachedPermissionClosureResolverKeyTest {
         resolver.resolve("alice", null);
         verify(valueOps).get("platform:cache:perm:view:5:alice:tenant:t1");
         verify(valueOps).get("platform:cache:perm:view:5:alice:platform");
-        verify(valueOps).setIfAbsent(org.mockito.ArgumentMatchers.eq("platform:cache:perm:view:5:alice:platform"),
-                org.mockito.ArgumentMatchers.startsWith("loading:"), org.mockito.ArgumentMatchers.eq(Duration.ofSeconds(30)));
+        verify(valueOps).setIfAbsent(ArgumentMatchers.eq("platform:cache:perm:view:5:alice:platform"),
+                ArgumentMatchers.startsWith("loading:"), ArgumentMatchers.eq(Duration.ofSeconds(30)));
     }
 
     @Test
@@ -54,7 +56,7 @@ class CachedPermissionClosureResolverKeyTest {
     @Test
     void failedLoadCannotGrantOrCachePermissions() {
         when(closureService.directView(anyString(), any())).thenThrow(new IllegalStateException("db down"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
+        Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
                 .isInstanceOf(IllegalStateException.class);
         verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
     }

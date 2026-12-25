@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -58,7 +60,7 @@ class ClusterComponentCatalogTest {
 
     @Test
     void allInstalledComponentsFitOneAdminProbeWithoutExpandingTenantAccess() {
-        var coverage = new java.util.LinkedHashSet<String>();
+        var coverage = new LinkedHashSet<String>();
         int count = 0;
         for (var def : catalog.all()) {
             var row = new ComponentStatusDTO();
@@ -135,7 +137,7 @@ class ClusterComponentCatalogTest {
             Assumptions.abort("未安装 Helm，跳过实际 Chart 渲染");
             return;
         }
-        var manifest = new String(helm.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        var manifest = new String(helm.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(helm.waitFor()).as("渲染 Tekton Operator Chart").isZero();
         var names = new ArrayList<String>();
         for (var doc : new Yaml().loadAll(manifest)) {

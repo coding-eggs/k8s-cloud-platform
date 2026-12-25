@@ -12,9 +12,12 @@ import com.coding.k8score.operations.ServerSideApply;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +33,7 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-@lombok.RequiredArgsConstructor
+@RequiredArgsConstructor
 public class AppDependencySecretService {
 
     static final String MANAGED_BY_LABEL = "platform.coding/managed-by";
@@ -42,11 +45,11 @@ public class AppDependencySecretService {
     private final PlatformAppDependencyMapper dependencies;
     private final PlatformMiddlewareInstanceMapper instances;
     private final PlatformTenantMapper tenants;
-    private final tools.jackson.databind.json.JsonMapper json;
+    private final JsonMapper json;
     private final BusinessCredentials credentials;
 
     private Map<String, Set<String>> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
-        Map<String, Set<String>> approved = new java.util.LinkedHashMap<>();
+        Map<String, Set<String>> approved = new LinkedHashMap<>();
         if (copies.isEmpty()) {
             return approved;
         }

@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
+import com.coding.k8score.operations.core.DraInventory;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.operations.core.GpuScheduling;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -54,7 +55,7 @@ public class GpuReadSnapshots {
             throw new IllegalStateException("节点快照不完整，请刷新");
         }
         var nodes = list.getItems().stream().map(new CoreV1NodeConverter()::revert).toList();
-        com.coding.k8score.operations.core.DraInventory.populate(client,nodes);
+        DraInventory.populate(client,nodes);
         return new Snapshot(at,nodes,GpuQuotaRules.from(nodes));
     }
     private static boolean hasText(String s) { return s != null && !s.isBlank(); }

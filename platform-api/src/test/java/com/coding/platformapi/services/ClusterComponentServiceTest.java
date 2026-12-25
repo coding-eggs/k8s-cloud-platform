@@ -1,12 +1,15 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.ComponentHealth;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.common.components.cache.RedisJsonCache;
+import com.coding.common.constants.ProbeNamespaces;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.platformapi.components.ClusterComponentCatalog;
 import com.coding.platformapi.components.ComponentDef;
 import com.coding.platformapi.components.ComponentProbe;
@@ -15,12 +18,16 @@ import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.registry.HarborInstallLocator;
+import org.assertj.core.api.Assertions;
 import com.coding.platformapi.models.ComponentFlagDTO;
+import com.coding.platformapi.models.ComponentReleaseDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EditableFieldDTO;
 import com.coding.platformapi.models.TempoStorageConfig;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.json.JsonMapper;
@@ -65,7 +72,7 @@ class ClusterComponentServiceTest {
                 .thenAnswer(inv -> replicaResults(inv.getArgument(1), p -> 1, 1));
         var service = managementWith(client);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.localRegistryFlag("c1"))
+        Assertions.assertThatThrownBy(() -> service.localRegistryFlag("c1"))
                 .isInstanceOf(K8sServerUnauthorizedException.class);
         assertThat(service.localRegistryFlag("c1").available()).isTrue();
         assertThat(service.localRegistryFlag("c1").available()).isTrue();
@@ -81,7 +88,7 @@ class ClusterComponentServiceTest {
                 client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         service.refresh("c1");
-        verify(cache).setMany(org.mockito.ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
+        verify(cache).setMany(ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
                 entries -> entries.containsKey("cluster:components:v4:c1") && !entries.get("cluster:components:v4:c1").isEmpty()),
                 any(Duration.class));
         verify(client).probe(eq("c1"), any());
@@ -92,10 +99,10 @@ class ClusterComponentServiceTest {
     void gpuControllerPartialReadinessKeepsActualCountsAndExternalOwnership() {
         var client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
-        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        var p = new GpuOperatorPreflightDTO();
         p.setOperatorOwnership("EXTERNAL");
         p.setReleaseOwnership("EXTERNAL");
-        p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+        p.getControllers().add(new GpuOperatorPreflightDTO.Controller(
                 "external-gpu", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", false, 1, 2, "EXTERNAL"));
         when(client.gpuPreflight("c1")).thenReturn(p);
         var service = svcWith(client, DEFAULT_GROUPS);
@@ -110,7 +117,7 @@ class ClusterComponentServiceTest {
     void gpuAdminStatusShowsExternalControllerInCustomNamespaceOnCpuOnlyCluster() {
         var client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
-        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        var p = new GpuOperatorPreflightDTO();
         p.setOperatorOwnership("EXTERNAL");
         p.setReleaseOwnership("ABSENT");
         p.setNfdOwnership("ABSENT");
@@ -118,7 +125,7 @@ class ClusterComponentServiceTest {
         p.setDraAvailable(true);
         p.setDiscoveredGpuNodes(0);
         p.setReportedGpuNodes(0);
-        p.getControllers().add(new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+        p.getControllers().add(new GpuOperatorPreflightDTO.Controller(
                 "external-gpu", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", true, 1, 1, "EXTERNAL"));
         when(client.gpuPreflight("c1")).thenReturn(p);
         var svc = svcWith(client, DEFAULT_GROUPS);
@@ -281,12 +288,12 @@ class ClusterComponentServiceTest {
         assertThat(flags.get("ci").warning()).isNull();
         assertThat(find(service.status("c1"), "calico").getFeatureWarning()).isEqualTo(network.warning());
         ArgumentCaptor<List<WorkloadProbeTargetDTO>> targets = ArgumentCaptor.forClass(List.class);
-        verify(client, org.mockito.Mockito.atLeastOnce()).probe(eq("c1"), targets.capture());
+        verify(client, Mockito.atLeastOnce()).probe(eq("c1"), targets.capture());
         assertThat(targets.getValue()).filteredOn(p -> !"crd".equals(p.getKind()))
-                .allSatisfy(p -> assertThat(com.coding.common.constants.ProbeNamespaces.DEFAULT).contains(p.getNamespace()));
+                .allSatisfy(p -> assertThat(ProbeNamespaces.DEFAULT).contains(p.getNamespace()));
         assertThat(targets.getValue()).filteredOn(p -> "seaweedfs-master".equals(p.getName()))
                 .singleElement().satisfies(p -> assertThat(p.getImageRepo()).isNull());
-        verify(client, org.mockito.Mockito.never()).diagnoseComponents(anyString(), any());
+        verify(client, Mockito.never()).diagnoseComponents(anyString(), any());
     }
 
     @Test
@@ -394,9 +401,9 @@ class ClusterComponentServiceTest {
     void gpuControllerChecksUseItsOwnNamespaceAndExplainMissingController() {
         var client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
-        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+        var p = new GpuOperatorPreflightDTO();
         p.setReleaseOwnership("PLATFORM");
-        var c = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.Controller(
+        var c = new GpuOperatorPreflightDTO.Controller(
                 "gpu-operator", "controller", "nvcr.io/nvidia/gpu-operator:v26.7.3", "v26.7.3", false, null, 1, "PLATFORM");
         p.getControllers().add(c);
         when(client.gpuPreflight("c1")).thenReturn(p);
@@ -417,7 +424,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         var rows = svcWith(client, DEFAULT_GROUPS).adminStatus("c1");
         assertThat(find(rows, "calico").getCalicoHostEndpoint()).isNull();
-        verify(client, org.mockito.Mockito.never()).calicoHostEndpoint(anyString());
+        verify(client, Mockito.never()).calicoHostEndpoint(anyString());
     }
 
     @Test
@@ -495,7 +502,7 @@ class ClusterComponentServiceTest {
         Map<String, String> store = new HashMap<>();
         ClusterComponentService svc = new ClusterComponentService(
                 new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client, cacheOver(store),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         svc.status("c1");
         store.clear(); // 45s 到期
@@ -512,7 +519,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(List.of());
         ClusterComponentService svc = new ClusterComponentService(
                 crdOnlyCatalog(), capability(DEFAULT_GROUPS), client, cache(),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         svc.status("c1");
 
@@ -749,7 +756,7 @@ class ClusterComponentServiceTest {
                 List.of(probe("opentelemetry-operator-system", true, 1, 1, "0.161.0"))));
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService(),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         PlatformComponentOperation op = new PlatformComponentOperation();
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":false}}}");
@@ -801,7 +808,7 @@ class ClusterComponentServiceTest {
 
         var fields = find(svc.status("c1"), "prometheus-operator").getEditableFields();
 
-        assertThat(fields).extracting(com.coding.platformapi.models.EditableFieldDTO::getKey)
+        assertThat(fields).extracting(EditableFieldDTO::getKey)
                 .containsExactly(
                         "prometheus.prometheusSpec.retention",
                         "prometheus.prometheusSpec.replicas",
@@ -813,14 +820,14 @@ class ClusterComponentServiceTest {
                         "alertmanager.alertmanagerSpec.nodeSelector",
                         "grafana.enabled");
         assertThat(fields).filteredOn(f -> f.getType().equals("node"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .extracting(EditableFieldDTO::getGroup)
                 .containsExactly("Prometheus", "Alertmanager");
         assertThat(fields).filteredOn(f -> f.getKey().endsWith(".storageClassName"))
                 .hasSize(2).allSatisfy(f -> assertThat(f.getType()).isEqualTo("storageClass"));
         assertThat(fields).filteredOn(f -> f.getKey().endsWith(".requests.storage"))
                 .hasSize(2).allSatisfy(f -> assertThat(f.getType()).isEqualTo("size"));
         assertThat(fields).filteredOn(f -> f.getKey().endsWith(".requests.storage"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getDefaultValue)
+                .extracting(EditableFieldDTO::getDefaultValue)
                 .containsExactly("50Gi", "10Gi");
     }
 
@@ -851,11 +858,11 @@ class ClusterComponentServiceTest {
 
         assertThat(istio.getAvailableVersions()).containsExactly("1.31.3");
         assertThat(istio.getReleases())
-                .extracting(com.coding.platformapi.models.ComponentReleaseDTO::getReleaseName)
+                .extracting(ComponentReleaseDTO::getReleaseName)
                 .containsExactly("platform-gateway-api", "istio-base", "istiod",
                         "istio-cni", "ztunnel", "external-gateway");
         assertThat(istio.getReleases())
-                .filteredOn(com.coding.platformapi.models.ComponentReleaseDTO::isPrimary)
+                .filteredOn(ComponentReleaseDTO::isPrimary)
                 .singleElement()
                 .satisfies(r -> {
                     assertThat(r.getReleaseName()).isEqualTo("istiod");
@@ -889,7 +896,7 @@ class ClusterComponentServiceTest {
         when(business.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), business,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var istio = find(svc.status("c1"), "istio");
 
@@ -912,12 +919,12 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         var service = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var result = find(service.status("c1"), "istio");
 
         assertThat(result.getIstioHttpsCurrent()).isEqualTo(
-                new com.coding.common.models.app.AppGatewayHttps.Settings("app.example.org", "app-tls"));
+                new AppGatewayHttps.Settings("app.example.org", "app-tls"));
         assertThat(result.toString()).doesNotContain("must-not-return");
     }
 
@@ -943,7 +950,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("MANAGEMENT"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var harbor = find(svc.status("c1"), "harbor");
 
@@ -976,7 +983,7 @@ class ClusterComponentServiceTest {
         when(business.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), business,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "istio").getInstalledChartVersion()).isNull();
     }
@@ -999,10 +1006,10 @@ class ClusterComponentServiceTest {
         assertThat(ports.getType()).isEqualTo("ports");
         // 分组：istiod 的控制面字段与入口字段分开渲染
         assertThat(fields).filteredOn(f -> f.getKey().equals("service.type"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .extracting(EditableFieldDTO::getGroup)
                 .containsExactly("对外入口（external-gateway）");
         assertThat(fields).filteredOn(f -> f.getKey().equals("replicaCount"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .extracting(EditableFieldDTO::getGroup)
                 .containsExactly("控制面（istiod）");
     }
 
@@ -1024,13 +1031,13 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         var svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
         var fields = find(svc.status("c1"), "prometheus-operator").getEditableFields();
         assertThat(fields).filteredOn(f -> f.getType().equals("node")).hasSize(5);
         assertThat(fields).filteredOn(f -> f.getKey().equals("prometheus.prometheusSpec.nodeSelector"))
                 .singleElement().satisfies(f -> assertThat(f.getCurrentValue()).isEqualTo("master"));
         assertThat(fields).filteredOn(f -> "Thanos Receive".equals(f.getGroup()))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getCurrentValue)
+                .extracting(EditableFieldDTO::getCurrentValue)
                 .containsExactly("local-client", "15Gi", "node1");
     }
 
@@ -1059,20 +1066,20 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("BUSINESS");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         var fields = find(svc.status("c1"), "istio").getEditableFields();
 
         // istiod 的字段
         assertThat(fields).filteredOn(f -> f.getKey().equals("replicaCount"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getCurrentValue)
+                .extracting(EditableFieldDTO::getCurrentValue)
                 .containsExactly(2);
         assertThat(fields).filteredOn(f -> f.getKey().equals("resources"))
                 .extracting(f -> String.valueOf(f.getCurrentValue()))
                 .anySatisfy(v -> assertThat(v).contains("200m").contains("2Gi"));
         // external-gateway 的字段
         assertThat(fields).filteredOn(f -> f.getKey().equals("service.type"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getCurrentValue)
+                .extracting(EditableFieldDTO::getCurrentValue)
                 .containsExactly("NodePort");
         assertThat(fields).filteredOn(f -> f.getKey().equals("service.ports"))
                 .extracting(f -> String.valueOf(f.getCurrentValue()))
@@ -1088,7 +1095,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         var prom = find(svc.status("c1"), "prometheus-operator");
 
@@ -1101,11 +1108,11 @@ class ClusterComponentServiceTest {
 
         assertThat(prom.getEditableFields())
                 .filteredOn(f -> f.getKey().equals("prometheus.prometheusSpec.retention"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .extracting(EditableFieldDTO::getGroup)
                 .containsExactly("指标保留");
         assertThat(prom.getEditableFields())
                 .filteredOn(f -> f.getKey().equals("grafana.enabled"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getGroup)
+                .extracting(EditableFieldDTO::getGroup)
                 .containsExactly("基础配置");
     }
 
@@ -1120,7 +1127,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "prometheus-operator").getAvailableVersions())
                 .containsExactly("92.10.1");
@@ -1158,7 +1165,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO prom = find(svc.status("c1"), "prometheus-operator");
 
@@ -1167,7 +1174,7 @@ class ClusterComponentServiceTest {
         // 可编辑字段也要带当前生效值：改完 retention 再打开编辑，不能还显示 recipe 默认的 15d
         assertThat(prom.getEditableFields())
                 .filteredOn(f -> f.getKey().endsWith("prometheusSpec.retention"))
-                .extracting(com.coding.platformapi.models.EditableFieldDTO::getCurrentValue)
+                .extracting(EditableFieldDTO::getCurrentValue)
                 .containsExactly("30d");
         // Thanos 安装参数同样要能回填（Secret / MinIO / 跳过 HTTPS 校验都允许装完后改）
         assertThat(prom.getThanosInstallCurrent().getSecretName()).isEqualTo("minio-creds");
@@ -1208,7 +1215,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO otel = find(svc.status("c1"), "otel-operator");
 
@@ -1257,7 +1264,7 @@ class ClusterComponentServiceTest {
         when(management.requireProfile("c1")).thenReturn("MANAGEMENT");
         ClusterComponentService svc = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), management,
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
 
         ComponentStatusDTO seaweed = find(svc.status("c1"), "seaweedfs");
         EditableFieldDTO s3 = seaweed.getEditableFields().stream()
@@ -1288,7 +1295,7 @@ class ClusterComponentServiceTest {
         when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
         ClusterComponentService svc = new ClusterComponentService(
                 new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client, cache(),
-                failing, new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                failing, new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         assertThat(find(svc.status("c1"), "metrics-server").getAvailableVersions()).isEmpty();
     }
@@ -1358,7 +1365,7 @@ class ClusterComponentServiceTest {
 
     private static ClusterComponentService svcWith(K8sComponentClient client, Map<String, List<String>> groups) {
         return new ClusterComponentService(new ClusterComponentCatalog(), capability(groups), client, cache(),
-                profileService(), new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     /**
@@ -1384,7 +1391,7 @@ class ClusterComponentServiceTest {
         K8sComponentClient client = mock(K8sComponentClient.class);
         when(client.probe(anyString(), any())).thenReturn(results);
         return new ClusterComponentService(catalog, capability(groups), client, cache(), profileService(),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+                new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     /** 画像：测试固定 BUSINESS（metrics-server 的 recipe 两个画像相同，但版本列表要走画像取） */
@@ -1397,7 +1404,7 @@ class ClusterComponentServiceTest {
 
         ClusterComponentService biz = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(),
+                new ComponentRecipeCatalog(),
                 mock(PlatformComponentOperationMapper.class), ClusterComponentServiceTest::unconfiguredRegistry);
         assertThat(biz.status("c1")).extracting(ComponentStatusDTO::getCode)
                 .doesNotContain("harbor")
@@ -1405,7 +1412,7 @@ class ClusterComponentServiceTest {
 
         ClusterComponentService mgmt = new ClusterComponentService(new ClusterComponentCatalog(),
                 capability(DEFAULT_GROUPS), client, cache(), profileService("MANAGEMENT"),
-                new com.coding.platformapi.components.ComponentRecipeCatalog(),
+                new ComponentRecipeCatalog(),
                 mock(PlatformComponentOperationMapper.class), ClusterComponentServiceTest::unconfiguredRegistry);
         assertThat(mgmt.status("c1")).extracting(ComponentStatusDTO::getCode)
                 .contains("harbor");

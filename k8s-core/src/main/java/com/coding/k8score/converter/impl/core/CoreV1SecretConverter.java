@@ -10,6 +10,7 @@ import io.fabric8.kubernetes.api.model.SecretBuilder;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -48,7 +49,7 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
             safe.put(CERTIFICATE_NAME, name);
         }
         if (annotations != null) {
-            for (String key : java.util.List.of("meta.helm.sh/release-name", "meta.helm.sh/release-namespace")) {
+            for (String key : List.of("meta.helm.sh/release-name", "meta.helm.sh/release-namespace")) {
                 if (annotations.get(key) != null) {
                     safe.put(key, annotations.get(key));
                 }

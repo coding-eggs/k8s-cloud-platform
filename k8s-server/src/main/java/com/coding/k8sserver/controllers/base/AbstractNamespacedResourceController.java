@@ -1,8 +1,11 @@
 package com.coding.k8sserver.controllers.base;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.BaseResources;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.system.ResponseData;
+import com.coding.common.security.NamespaceOwnership;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.NamespacedOperations;
 import com.coding.k8sserver.components.AccessBoundary;
@@ -12,6 +15,7 @@ import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -183,8 +187,8 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         AccessContext ctx = resolveWrite(tenantId, clusterId, body);
         // 挡住"路径是用户资源、body.name 是受管资源"的绕过：两者必须一致
         if (body.getName() != null && !body.getName().isBlank() && !body.getName().equals(name)) {
-            throw new com.coding.common.exception.CloudPlatformException(
-                    com.coding.common.exception.EnumResponseType.ERROR, "路径中的名称与请求体不一致");
+            throw new CloudPlatformException(
+                    EnumResponseType.ERROR, "路径中的名称与请求体不一致");
         }
         assertNotManaged(ctx, clusterId, body.getNamespace(), name);
         beforeUpdate(body, clusterId);
@@ -221,12 +225,12 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     /**按 {@link #accessBoundary()} 选择解析入口：TENANT → 分配表边界；PLATFORM → 仅集群可达性 */
     private AccessContext resolveWrite(String tenantId, String clusterId, T body) {
         var supplied = body.getTenantId();
-        if ((org.springframework.util.StringUtils.hasText(supplied) && org.springframework.util.StringUtils.hasText(tenantId)
-                && !supplied.equals(tenantId)) || (org.springframework.util.StringUtils.hasText(body.getClusterId())
+        if ((StringUtils.hasText(supplied) && StringUtils.hasText(tenantId)
+                && !supplied.equals(tenantId)) || (StringUtils.hasText(body.getClusterId())
                 && !clusterId.equals(body.getClusterId()))) {
-            throw com.coding.common.security.NamespaceOwnership.mismatch();
+            throw NamespaceOwnership.mismatch();
         }
-        var ctx = resolve(org.springframework.util.StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
+        var ctx = resolve(StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
         body.setTenantId(ctx.tenantId());
         body.setClusterId(clusterId);
         return ctx;

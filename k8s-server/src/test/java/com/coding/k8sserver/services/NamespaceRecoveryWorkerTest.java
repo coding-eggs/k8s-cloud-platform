@@ -7,14 +7,22 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NamespaceableResource;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class NamespaceRecoveryWorkerTest {
-    final io.fabric8.kubernetes.client.dsl.Resource<Namespace> namespace = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+    final Resource<Namespace> namespace = mock(Resource.class);
     final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     final KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
     final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
@@ -28,7 +36,7 @@ class NamespaceRecoveryWorkerTest {
         var namespaceOperations = client.namespaces();
         doReturn(namespace).when(namespaceOperations).withName("demo");
         when(clients.getAdminClient("c")).thenReturn(client);
-        when(allocations.selectByClusterAndNs("c","demo")).thenReturn(java.util.List.of(row));
+        when(allocations.selectByClusterAndNs("c","demo")).thenReturn(List.of(row));
         var tenant = new PlatformTenant();
         tenant.setServiceAccount("tenant-a");
         when(tenants.selectByPrimaryKey("t")).thenReturn(tenant);
@@ -51,9 +59,9 @@ class NamespaceRecoveryWorkerTest {
         var row = allocation("ACTIVE");
         when(namespace.get()).thenReturn(live("original"));
         var roles = client.rbac().roleBindings();
-        var bindings = mock(io.fabric8.kubernetes.client.dsl.NonNamespaceOperation.class);
+        var bindings = mock(NonNamespaceOperation.class);
         doReturn(bindings).when(roles).inNamespace("demo");
-        doReturn(mock(io.fabric8.kubernetes.client.dsl.Resource.class)).when(bindings).withName(anyString());
+        doReturn(mock(Resource.class)).when(bindings).withName(anyString());
         worker.advance(row);
         verify(allocations).transition("a","EXPIRED",null);
         verify(client, never()).pods();
@@ -68,7 +76,7 @@ class NamespaceRecoveryWorkerTest {
         verify(client, never()).resourceQuotas();
     }
     @Test void recoveryOnlyWakesSetsBlockedByItsOwnQuota() {
-        var rs = new io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder()
+        var rs = new ReplicaSetBuilder()
                 .withNewMetadata().withName("demo").endMetadata()
                 .withNewSpec().withReplicas(1).endSpec()
                 .withNewStatus().withReplicas(0)
@@ -87,13 +95,13 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void zeroingRequiresAnAdmissionDenialFromTheRecoveryQuota() {
-        var pod = mock(io.fabric8.kubernetes.client.dsl.NamespaceableResource.class);
-        doReturn(pod).when(client).resource(any(io.fabric8.kubernetes.api.model.Pod.class));
+        var pod = mock(NamespaceableResource.class);
+        doReturn(pod).when(client).resource(any(Pod.class));
         doReturn(pod).when(pod).dryRun();
         assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("仍允许");
-        when(pod.create()).thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("unrelated rejection", 403, null));
+        when(pod.create()).thenThrow(new KubernetesClientException("unrelated rejection", 403, null));
         assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("无法验证");
-        doThrow(new io.fabric8.kubernetes.client.KubernetesClientException(
+        doThrow(new KubernetesClientException(
                 "exceeded quota: platform-recovery, requested: count/pods=1",403,null)).when(pod).create();
         worker.verifyPodAdmission(client, "demo");
         verify(client, never()).pods();
@@ -131,7 +139,7 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void bindingMustHaveExactlyOneExpectedServiceAccountAndRole() {
-        var binding = new io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder()
+        var binding = new RoleBindingBuilder()
                 .withNewMetadata().withName("tn-demo").endMetadata()
                 .withNewRoleRef().withName("admin").withKind("ClusterRole").withApiGroup("rbac.authorization.k8s.io").endRoleRef()
                 .addNewSubject().withKind("ServiceAccount").withName("tn-demo").withNamespace("platform-system").endSubject()

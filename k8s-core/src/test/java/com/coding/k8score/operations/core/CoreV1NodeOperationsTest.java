@@ -4,6 +4,8 @@ import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
+import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
@@ -13,7 +15,9 @@ import io.fabric8.kubernetes.api.model.ResourceRequirementsBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -42,16 +46,16 @@ class CoreV1NodeOperationsTest {
 
     @Test
     void nfdRequiresCompletePciEvidenceToReportCpuOnly() {
-        var report = new io.fabric8.kubernetes.api.model.GenericKubernetesResource();
-        var devices = new java.util.ArrayList<java.util.Map<String, ?>>();
-        report.setAdditionalProperty("spec", java.util.Map.of("features", java.util.Map.of("instances",
-                java.util.Map.of("pci.device", java.util.Map.of("elements", devices)))));
+        var report = new GenericKubernetesResource();
+        var devices = new ArrayList<Map<String, ?>>();
+        report.setAdditionalProperty("spec", Map.of("features", Map.of("instances",
+                Map.of("pci.device", Map.of("elements", devices)))));
         assertThat(NfdGpuDiscovery.pciGpu(report)).isNull();
-        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "10de", "class", "0200")));
+        devices.add(Map.of("attributes", Map.of("vendor", "10de", "class", "0200")));
         assertThat(NfdGpuDiscovery.pciGpu(report)).isFalse();
-        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "8086")));
+        devices.add(Map.of("attributes", Map.of("vendor", "8086")));
         assertThat(NfdGpuDiscovery.pciGpu(report)).isNull();
-        devices.add(java.util.Map.of("attributes", java.util.Map.of("vendor", "10de", "class", "0302")));
+        devices.add(Map.of("attributes", Map.of("vendor", "10de", "class", "0302")));
         assertThat(NfdGpuDiscovery.pciGpu(report)).isTrue();
     }
 
@@ -82,7 +86,7 @@ class CoreV1NodeOperationsTest {
                         .withResources(new ResourceRequirementsBuilder()
                                 .addToLimits("cpu", new Quantity("1")).addToLimits("memory", new Quantity("512Mi")).build())
                         .build()).build())
-                .withNewStatus().withPhase("Pending").withContainerStatuses(new io.fabric8.kubernetes.api.model.ContainerStatusBuilder()
+                .withNewStatus().withPhase("Pending").withContainerStatuses(new ContainerStatusBuilder()
                         .withName("c").withNewState().withNewWaiting().withReason("ImagePullBackOff").endWaiting().endState().build())
                 .endStatus().build();
 

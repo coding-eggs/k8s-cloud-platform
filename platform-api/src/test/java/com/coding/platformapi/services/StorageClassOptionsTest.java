@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,7 +52,7 @@ class StorageClassOptionsTest {
         assertThat(options.getFirst().warning()).isNull();
         assertThat(options.getLast().warning()).contains("1/2", "3/4").doesNotContain("快照");
         assertThat(options.getLast().unavailableReason()).isNull();
-        storage.requireProvisioning("c", java.util.Set.of("", "shared"), "安装");
+        storage.requireProvisioning("c", Set.of("", "shared"), "安装");
         nfs.setUnavailableReason("未注册");
         assertThat(storage.provisioners("c").getFirst().getWarning()).isNull();
     }
@@ -89,10 +90,10 @@ class StorageClassOptionsTest {
         var local = sc("static", "kubernetes.io/no-provisioner", false);
         var dynamic = sc("cloud", "external.csi", false);
         when(projected.storageClassProvisioners("c")).thenReturn(List.of(local, dynamic));
-        assertThatThrownBy(() -> storage.requireProvisioning("c", java.util.Set.of(""), "安装")).hasMessageContaining("没有默认");
-        assertThatThrownBy(() -> storage.requireProvisioning("c", java.util.Set.of("static"), "安装")).hasMessageContaining("不支持动态供给");
+        assertThatThrownBy(() -> storage.requireProvisioning("c", Set.of(""), "安装")).hasMessageContaining("没有默认");
+        assertThatThrownBy(() -> storage.requireProvisioning("c", Set.of("static"), "安装")).hasMessageContaining("不支持动态供给");
         dynamic.setIsDefault(true);
-        storage.requireProvisioning("c", java.util.Set.of("", "cloud"), "安装");
+        storage.requireProvisioning("c", Set.of("", "cloud"), "安装");
         verifyNoInteractions(components);
     }
 

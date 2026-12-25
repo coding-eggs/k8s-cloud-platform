@@ -2,6 +2,7 @@ package com.coding.platformapi.components;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,7 +12,7 @@ class HboneWindowsTest {
     private static final long MIB = HboneWindows.MIB;
 
     private static Map<String, Object> ztunnel(Object streams, Object stream, Object connection) {
-        java.util.Map<String, Object> env = new java.util.LinkedHashMap<>();
+        Map<String, Object> env = new LinkedHashMap<>();
         if (streams != null) {
             env.put("POOL_MAX_STREAMS_PER_CONNECTION", streams);
         }
@@ -25,7 +26,7 @@ class HboneWindowsTest {
     }
 
     private static Map<String, Object> istiod(Object stream, Object connection) {
-        java.util.Map<String, Object> env = new java.util.LinkedHashMap<>();
+        Map<String, Object> env = new LinkedHashMap<>();
         env.put("PILOT_ENABLE_AMBIENT", "true");
         if (stream != null) {
             env.put("PILOT_HBONE_INITIAL_STREAM_WINDOW_SIZE", stream);

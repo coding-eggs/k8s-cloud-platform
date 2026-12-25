@@ -9,7 +9,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -30,9 +32,9 @@ class ChartFetcherTest {
     }
 
     private static String sha256(String s) throws Exception {
-        byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+        byte[] d = MessageDigest.getInstance("SHA-256")
                 .digest(s.getBytes(StandardCharsets.UTF_8));
-        return "sha256:" + java.util.HexFormat.of().formatHex(d);
+        return "sha256:" + HexFormat.of().formatHex(d);
     }
 
     @Test

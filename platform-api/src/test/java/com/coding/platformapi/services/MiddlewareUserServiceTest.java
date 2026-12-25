@@ -4,12 +4,14 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.middleware.MiddlewareUserCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserCredentialDTO;
 import com.coding.common.models.middleware.MiddlewareUserDeleteRequestDTO;
+import com.coding.common.models.middleware.MiddlewareUserListRequestDTO;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,7 +34,7 @@ class MiddlewareUserServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new MiddlewareUserService(instances, client, JsonMapper.builder().build(), org.mockito.Mockito.mock(com.coding.platformapi.services.MiddlewareOwnership.class));
+        service = new MiddlewareUserService(instances, client, JsonMapper.builder().build(), Mockito.mock(MiddlewareOwnership.class));
     }
 
     @Test
@@ -108,7 +110,7 @@ class MiddlewareUserServiceTest {
     void nacosUserManagementIsDeferredForNow() {
         when(instances.selectByPrimaryKey("mwi_1")).thenReturn(instance("nacos", "t1", null));
 
-        var q = new com.coding.common.models.middleware.MiddlewareUserListRequestDTO();
+        var q = new MiddlewareUserListRequestDTO();
         q.setInstanceId("mwi_1");
         assertThatThrownBy(() -> service.list(q, "t1"))
                 .hasMessageContaining("暂不支持用户管理");

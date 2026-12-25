@@ -1,7 +1,9 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -84,11 +86,11 @@ class MysqlMiddlewareAdapterTest {
     @Test
     void scalingASingleNodeToMoreReplicasIsRejected() {
         var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("SINGLE");
         scale.setReplicas(2);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> adapter.applyScale(live, MysqlMiddlewareAdapter.CRD, scale))
                 .hasMessageContaining("单节点形态不支持调整节点数");
     }
@@ -96,7 +98,7 @@ class MysqlMiddlewareAdapterTest {
     @Test
     void scalingAClusterKeepsHaproxyInSync() {
         var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(5);
 
@@ -197,7 +199,7 @@ class MysqlMiddlewareAdapterTest {
     @SuppressWarnings("unchecked")
     void ensureMetricsAddsExporterSidecarIdempotently() {
         var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-mysql-abc12345");
 
         assertThat(adapter.ensureMetrics(live, MysqlMiddlewareAdapter.CRD, scaleReq)).isTrue();

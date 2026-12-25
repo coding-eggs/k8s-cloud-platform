@@ -1,5 +1,8 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.audit.AuditHeaders;
+import com.coding.common.audit.AuditTrail;
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.QueryParameterBearerTokenResolver;
 import jakarta.annotation.PreDestroy;
 import com.coding.common.components.permission.PodTerminalRoute;
@@ -22,6 +25,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -80,8 +84,8 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         String upstreamUrl = buildUpstreamUrl(k8sServerUrl, session.getUri(), target.route());
         WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
         headers.add(HttpHeaders.AUTHORIZATION, "Bearer " + token);
-        headers.set(com.coding.common.audit.AuditHeaders.REQUEST, com.coding.common.audit.AuditTrail.validId(
-                session.getHandshakeHeaders().getFirst(com.coding.common.audit.AuditHeaders.REQUEST)));
+        headers.set(AuditHeaders.REQUEST, AuditTrail.validId(
+                session.getHandshakeHeaders().getFirst(AuditHeaders.REQUEST)));
         wsClient.execute(new RelayUpstreamHandler(session), headers, URI.create(upstreamUrl))
                 .whenComplete((upstream, err) -> {
                     if (err != null || upstream == null) {
@@ -189,7 +193,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
     /** 每轮重新读取终端权限。复查未通过或抛出运行时异常时，关闭浏览器和上游两端连接。 */
     @Scheduled(fixedDelay = 15000)
     public void recheckTerminals() {
-        var round = new java.util.HashMap<PodExecHandshakeInterceptor.Identity, com.coding.common.components.jwt.AuthorizationView>();
+        var round = new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
         browsers.forEach((id, session) -> {
             try {
                 if (session.isOpen() && authorization.allowed((Target) session.getAttributes().get("terminalTarget"), round)) {

@@ -1,5 +1,6 @@
 package com.coding.platformapi.registry;
 
+import java.util.Locale;
 
 /** Harbor 侧的名字规则（项目 / 机器人 / 平台凭据名）。纯函数，便于单测。 */
 public final class HarborNaming {
@@ -23,7 +24,7 @@ public final class HarborNaming {
      * 这里折叠连续分隔符并去掉首尾分隔符（评审 I2）。
      */
     public static String projectName(String serviceAccount) {
-        String safe = serviceAccount == null ? "" : serviceAccount.toLowerCase(java.util.Locale.ROOT)
+        String safe = serviceAccount == null ? "" : serviceAccount.toLowerCase(Locale.ROOT)
                 .replaceAll("[^a-z0-9._-]+", "-")
                 .replaceAll("[-._]{2,}", "-")
                 .replaceAll("^[-._]+|[-._]+$", "");

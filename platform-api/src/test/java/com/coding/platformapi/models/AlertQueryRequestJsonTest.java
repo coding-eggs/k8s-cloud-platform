@@ -1,6 +1,7 @@
 package com.coding.platformapi.models;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.text.SimpleDateFormat;
@@ -46,6 +47,6 @@ class AlertQueryRequestJsonTest {
         assertThatThrownBy(() -> appMapper().readValue(
                 "{\"clusterId\":\"c1\",\"cursorStartsAt\":\"2026-10-17 03:00:00\"}",
                 AlertQueryRequest.class))
-                .isInstanceOf(tools.jackson.core.JacksonException.class);
+                .isInstanceOf(JacksonException.class);
     }
 }

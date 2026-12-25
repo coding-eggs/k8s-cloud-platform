@@ -2,7 +2,9 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
+import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
 import com.coding.data.models.system.PlatformCredential;
+import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.credential.CredentialCipher;
 import com.coding.platformapi.models.RegistryBrowseRequest;
@@ -10,16 +12,20 @@ import com.coding.platformapi.models.RegistryConnectionView;
 import com.coding.platformapi.models.RegistrySuggestResponse;
 import com.coding.platformapi.registry.BrowseResult;
 import com.coding.platformapi.registry.CredentialRef;
+import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.ProbeSpec;
 import com.coding.platformapi.registry.RegistryDialect;
 import com.coding.platformapi.registry.RegistryDialectRegistry;
 import com.coding.platformapi.registry.RegistrySuggestExecutor;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import tools.jackson.core.type.TypeReference;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -46,10 +52,10 @@ class RegistryServiceTest {
      */
     static class PassthroughCache extends RedisJsonCache {
         /** 同上：loader 在虚拟线程里跑，这个列表也要线程安全。 */
-        final List<String> keys = java.util.Collections.synchronizedList(new ArrayList<>());
+        final List<String> keys = Collections.synchronizedList(new ArrayList<>());
         PassthroughCache() { super(null, null); }
         @Override public <T> T get(String key, Duration ttl,
-                                   tools.jackson.core.type.TypeReference<T> type,
+                                   TypeReference<T> type,
                                    Supplier<T> loader) {
             keys.add(key);
             return loader.get();
@@ -59,8 +65,8 @@ class RegistryServiceTest {
     PassthroughCache cache = new PassthroughCache();
 
     PlatformCredentialMapper mapper = mock(PlatformCredentialMapper.class);
-    com.coding.data.mapper.system.PlatformRegistryProjectMapper projectMapper =
-            mock(com.coding.data.mapper.system.PlatformRegistryProjectMapper.class);
+    PlatformRegistryProjectMapper projectMapper =
+            mock(PlatformRegistryProjectMapper.class);
     CredentialCipher cipher = new CredentialCipher(KEY);
 
     /**
@@ -73,7 +79,7 @@ class RegistryServiceTest {
      * `resultsAreMergedAndSortedByConnectionName`（都是两条连接），而且日志里**一条 warn 都没有**
      * （任务确实跑了，丢的是记录）。2026-10-15 全量跑时抓到。
      */
-    final List<String> calls = java.util.Collections.synchronizedList(new ArrayList<>());
+    final List<String> calls = Collections.synchronizedList(new ArrayList<>());
 
     RegistryDialect spyDialect = new RegistryDialect() {
         @Override public String type() { return "HARBOR"; }
@@ -95,7 +101,7 @@ class RegistryServiceTest {
     private RegistryService service(RegistryDialectRegistry d, boolean builtin) {
         return new RegistryService(mapper, projectMapper, cipher, d, cache,
                 new RegistrySuggestExecutor(), builtin,
-                org.mockito.Mockito.mock(com.coding.platformapi.registry.HarborInstallLocator.class));
+                Mockito.mock(HarborInstallLocator.class));
     }
 
     RegistryService svc = service(new RegistryDialectRegistry(List.of(spyDialect)), false);
@@ -482,8 +488,8 @@ class RegistryServiceTest {
         // （见 CredentialRef#project）—— 不带的话会去调 GET /projects 被 403
         when(mapper.selectAll()).thenReturn(
                 List.of(row("c1", "Harbor t-acme@c1", "HARBOR", "http://harbor.example.com", 1)));
-        com.coding.data.models.system.PlatformRegistryProject p =
-                new com.coding.data.models.system.PlatformRegistryProject();
+        PlatformRegistryProject p =
+                new PlatformRegistryProject();
         p.setCredentialId("c1");
         p.setProjectName("t-acme");
         when(projectMapper.selectAll()).thenReturn(List.of(p));

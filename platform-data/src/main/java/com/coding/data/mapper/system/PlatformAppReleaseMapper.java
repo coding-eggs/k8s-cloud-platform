@@ -4,6 +4,7 @@ import com.coding.data.models.system.PlatformAppRelease;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Date;
 import java.util.List;
 
 /** 应用发布（表 platform_app_release）。 */
@@ -26,8 +27,8 @@ public interface PlatformAppReleaseMapper {
     Integer selectMaxNo(@Param("appId") String appId);
 
     /** 图上仅需要发布号和时间，不读取 manifest 或快照。 */
-    List<PlatformAppRelease> monitorMarkers(@Param("appId") String appId, @Param("start") java.util.Date start,
-                                           @Param("end") java.util.Date end);
+    List<PlatformAppRelease> monitorMarkers(@Param("appId") String appId, @Param("start") Date start,
+                                           @Param("end") Date end);
 
     /**
      * 按应用 ID 和晋级键查找关联的执行 ID。

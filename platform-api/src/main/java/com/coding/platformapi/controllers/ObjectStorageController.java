@@ -6,6 +6,7 @@ import com.coding.common.models.objectstorage.ObjectStatDTO;
 import com.coding.common.models.system.ResponseData;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
+import com.coding.common.models.objectstorage.ObjectBucketStatDTO;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
@@ -13,13 +14,18 @@ import com.coding.platformapi.models.ObjectStorageCredentialRef;
 import com.coding.platformapi.models.ObjectStorageCredentialView;
 import com.coding.platformapi.models.ObjectStorageObjectQuery;
 import com.coding.platformapi.models.ObjectStorageObjectRef;
+import com.coding.platformapi.models.ObjectStorageObjectUpload;
 import com.coding.platformapi.models.ObjectStorageQuotaSet;
 import com.coding.platformapi.models.ObjectStorageQuotaView;
+import com.coding.platformapi.models.ObjectStorageStatsQuery;
 import com.coding.platformapi.models.ObjectStorageQuery;
 import com.coding.common.security.AuthContext;
+import com.coding.platformapi.models.ObjectStorageBucketAnonymous;
+import com.coding.platformapi.models.ObjectStorageBucketQuota;
 import com.coding.platformapi.services.ObjectStorageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -32,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -64,8 +71,8 @@ public class ObjectStorageController {
 
     @PostMapping("/buckets/stats")
     @Operation(summary = "桶的当前用量（对象数/字节数；超列举上限时是下限）")
-    public ResponseData<List<com.coding.common.models.objectstorage.ObjectBucketStatDTO>> bucketStats(
-            @RequestBody com.coding.platformapi.models.ObjectStorageStatsQuery request) {
+    public ResponseData<List<ObjectBucketStatDTO>> bucketStats(
+            @RequestBody ObjectStorageStatsQuery request) {
         return new ResponseData<>(service.bucketStats(request.getClusterId(),
                 auth.effectiveTenantId(request.getTenantId()), request.getBuckets()));
     }
@@ -81,7 +88,7 @@ public class ObjectStorageController {
     @Auditable(action = AuditAction.OBJECT_BUCKET_ANONYMOUS_SET, target = "#request.bucketId")
     @Operation(summary = "开/关桶的匿名读（仅管理员；只给读，不给列目录）")
     public ResponseData<Void> setAnonymousRead(
-            @RequestBody com.coding.platformapi.models.ObjectStorageBucketAnonymous request) {
+            @RequestBody ObjectStorageBucketAnonymous request) {
         service.setAnonymousRead(request, auth.effectiveTenantId(request.getTenantId()), operator());
         return new ResponseData<>();
     }
@@ -90,7 +97,7 @@ public class ObjectStorageController {
     @Auditable(action = AuditAction.OBJECT_BUCKET_QUOTA_SET, target = "#request.bucketId")
     @Operation(summary = "修改桶的容量上限（null = 不限；仅管理员）")
     public ResponseData<Void> setBucketQuota(
-            @RequestBody com.coding.platformapi.models.ObjectStorageBucketQuota request) {
+            @RequestBody ObjectStorageBucketQuota request) {
         service.setBucketQuota(request, auth.effectiveTenantId(request.getTenantId()), operator());
         return new ResponseData<>();
     }
@@ -176,8 +183,8 @@ public class ObjectStorageController {
                                      @RequestParam Long size,
                                      @RequestParam(required = false) String contentType,
                                      @RequestParam(required = false) String tenantId,
-                                     jakarta.servlet.http.HttpServletRequest request) throws java.io.IOException {
-        service.uploadObject(new com.coding.platformapi.models.ObjectStorageObjectUpload(
+                                     HttpServletRequest request) throws IOException {
+        service.uploadObject(new ObjectStorageObjectUpload(
                         bucketId, key, size, contentType),
                 auth.effectiveTenantId(tenantId), request.getContentLengthLong(), request.getInputStream());
         return new ResponseData<>();

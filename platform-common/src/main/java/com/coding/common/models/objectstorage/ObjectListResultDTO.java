@@ -1,5 +1,6 @@
 package com.coding.common.models.objectstorage;
 
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -14,7 +15,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ObjectListResultDTO {
-    private java.util.List<ObjectListItemDTO> items;
-    private java.util.List<String> folders;
+    private List<ObjectListItemDTO> items;
+    private List<String> folders;
     private String nextToken;
 }

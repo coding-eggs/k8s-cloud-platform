@@ -1,5 +1,6 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import java.util.List;
 import java.util.Map;
 
@@ -32,7 +33,7 @@ public record ReleaseSpec(String releaseName, String namespace, String chartCode
 
     /** 渲染结果直接用 server-side apply 落盘（不建 Helm release）；取值与 DTO 共用一份，避免两端漂移 */
     public static final String APPLY_SERVER_SIDE =
-            com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO.APPLY_SERVER_SIDE;
+            ReleaseInstallSpecDTO.APPLY_SERVER_SIDE;
 
     public ReleaseSpec(String releaseName, String namespace, String chartCode, String chartVersion,
                        Map<String, Object> contractValues, Map<String, Object> editableValues) {

@@ -1,11 +1,14 @@
 package com.coding.platformapi.models;
 
 import com.coding.common.models.k8s.dto.ComponentHealth;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 一条组件的完整状态（平台侧投影）。
@@ -19,8 +22,8 @@ public class ComponentStatusDTO {
     /** 用于资源关联的 API 组，不参与安装健康度判断。 */
     private List<String> extensionGroups;
     private String code;
-    private com.coding.common.models.k8s.dto.LonghornPlan longhorn;
-    private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight;
+    private LonghornPlan longhorn;
+    private GpuOperatorPreflightDTO gpuPreflight;
     private String gpuBlockReason;
     private String name;
     /** 四态之一，见类注释 */
@@ -43,9 +46,9 @@ public class ComponentStatusDTO {
     /** 它支撑的平台功能 code（依赖关系只在目录里写一遍，这里是派生出来的） */
     private List<String> features;
     /** 功能专属的运行条件，与组件状态一起缓存。 */
-    private java.util.Map<String, String> featureBlocks;
+    private Map<String, String> featureBlocks;
     /** 仅影响某项功能的降级，例如 ztunnel 只影响 Ambient。 */
-    private java.util.Map<String, String> featureWarnings;
+    private Map<String, String> featureWarnings;
     /** 影响该组件所提供功能的降级提示，随主探测缓存。不得包含节点名、命名空间等租户不可见信息。 */
     private String featureWarning;
     /** 管理员表单专用，按实际镜像仓库所在集群计算。 */
@@ -80,7 +83,7 @@ public class ComponentStatusDTO {
      * 用户可在安装表单里改；clusterId 永远由后端拼。
      */
     private String defaultAlertWebhookUrl;
-    private java.util.List<String> alertGatewayUrls;
+    private List<String> alertGatewayUrls;
     /**
      * **当前生效**的告警回调地址（上次成功操作的 {@code __platform} 快照）。
      * 编辑表单用它预填 —— 用户要能看到现在用的是哪个地址；无记录 → null。

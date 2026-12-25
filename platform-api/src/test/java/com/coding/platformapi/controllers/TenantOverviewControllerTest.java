@@ -13,6 +13,7 @@ import com.coding.platformapi.models.TenantOverviewRequest;
 import com.coding.common.security.AuthContext;
 import com.coding.platformapi.security.TenantContextResolver;
 import com.coding.platformapi.services.TenantOverviewService;
+import com.coding.platformapi.services.overview.ScopeSummaryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,8 +42,8 @@ class TenantOverviewControllerTest {
 
     private final TenantOverviewService overviewService = mock(TenantOverviewService.class);
     private final MetricsService metricsService = mock(MetricsService.class);
-    private final com.coding.platformapi.services.overview.ScopeSummaryService scopeSummaryService =
-            mock(com.coding.platformapi.services.overview.ScopeSummaryService.class);
+    private final ScopeSummaryService scopeSummaryService =
+            mock(ScopeSummaryService.class);
     private final AuthContext auth = mock(AuthContext.class);
     /** 真实 resolver：单测直接构造（无状态、无依赖）。 */
     private final TenantContextResolver ctx = new TenantContextResolver();

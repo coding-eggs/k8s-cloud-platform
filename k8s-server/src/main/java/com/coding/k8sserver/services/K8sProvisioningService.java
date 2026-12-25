@@ -10,6 +10,7 @@ import com.coding.common.models.k8s.dto.PolicyRuleDTO;
 import com.coding.common.models.k8s.dto.RulesPayload;
 import com.coding.common.models.k8s.dto.ServiceAccountDTO;
 import com.coding.common.models.k8s.dto.admin.AdminCleanupRequest;
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.utils.K8sNaming;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
@@ -43,6 +44,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * K8s 侧开通/清理（全部走 admin client，幂等）。
@@ -174,7 +176,7 @@ public class K8sProvisioningService {
         return ns == null ? null : ns.getMetadata().getUid();
     }
 
-    public com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
+    public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         var client = clientFactory.getAdminClient(clusterId);
         var live = client.namespaces().withName(namespace).get();
         if (live == null || live.getMetadata().getDeletionTimestamp() != null) {
@@ -222,7 +224,7 @@ public class K8sProvisioningService {
         }
         var pods = client.pods().inNamespace(namespace).list().getItems();
         // 停止业务后没有 Pod，仍需展示保留的控制器和零副本工作负载。
-        var workloads = new java.util.TreeSet<String>();
+        var workloads = new TreeSet<String>();
         var apps = client.apps();
         var batch = client.batch().v1();
         apps.deployments().inNamespace(namespace).list().getItems().forEach(
@@ -240,7 +242,7 @@ public class K8sProvisioningService {
         if (!uid.equals(namespaceUid(clusterId, namespace))) {
             throw new IllegalStateException("命名空间在预览期间已变更，请刷新后重试");
         }
-        return new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview(
+        return new NamespaceRecoveryPreview(
                 uid, pods.size(), volumes, List.copyOf(workloads), endpoints, ownership, Map.of());
     }
 

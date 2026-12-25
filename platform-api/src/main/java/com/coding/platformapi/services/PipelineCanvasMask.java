@@ -9,6 +9,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -169,8 +170,8 @@ final class PipelineCanvasMask {
             }
         }
         // ⚠️ 不能用 Set.copyOf：它不保序，会让「断点在前、下游在后」这个可读顺序随机化
-        return new Plan(java.util.Collections.unmodifiableSet(new LinkedHashSet<>(retryable)),
-                java.util.Collections.unmodifiableSet(new LinkedHashSet<>(scope)),
+        return new Plan(Collections.unmodifiableSet(new LinkedHashSet<>(retryable)),
+                Collections.unmodifiableSet(new LinkedHashSet<>(scope)),
                 Map.copyOf(blocked));
     }
 

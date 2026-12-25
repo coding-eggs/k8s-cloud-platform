@@ -1,7 +1,9 @@
 package com.coding.k8score.pipeline.nodes;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.k8score.pipeline.*;
+import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import org.junit.jupiter.api.Test;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -24,7 +27,7 @@ class BuiltinNodesTest {
                                                  String id, String endpoint) {
         return new NodeContext("n1", "n1", "ws",
                 new PipelineCanvas.CanvasNode("n1", type, null, config),
-                Map.of(id, new com.coding.common.models.pipeline.PipelineConnectionRef(
+                Map.of(id, new PipelineConnectionRef(
                         id, endpoint, "u", "p")));
     }
 
@@ -33,7 +36,7 @@ class BuiltinNodesTest {
                                                    String id, String endpoint, LocalDateTime at) {
         return new NodeContext("n1", "n1", "ws",
                 new PipelineCanvas.CanvasNode("n1", type, null, config),
-                Map.of(id, new com.coding.common.models.pipeline.PipelineConnectionRef(
+                Map.of(id, new PipelineConnectionRef(
                         id, endpoint, "u", "p")), at);
     }
 
@@ -42,7 +45,7 @@ class BuiltinNodesTest {
                                               String id, String endpoint, String project) {
         return new NodeContext("n1", "n1", "ws",
                 new PipelineCanvas.CanvasNode("n1", type, null, config),
-                Map.of(id, new com.coding.common.models.pipeline.PipelineConnectionRef(
+                Map.of(id, new PipelineConnectionRef(
                         id, endpoint, "u", "p", project)));
     }
 
@@ -306,7 +309,7 @@ class BuiltinNodesTest {
         // ⭐ 宁可这个节点不可用，也不要产出一个必然失败的脚本
         assertThatThrownBy(() -> new ImagePushNode().render(ctx("image",
                 Map.of("registryConnectionId", "reg-x", "imageName", "app"))))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("未授权");
     }
 
@@ -765,8 +768,8 @@ class BuiltinNodesTest {
 
     private static Map<String, String> envOf(RenderedStep rendered) {
         return rendered.steps().get(0).getEnv().stream()
-                .collect(java.util.stream.Collectors.toMap(
-                        io.fabric8.kubernetes.api.model.EnvVar::getName,
+                .collect(Collectors.toMap(
+                        EnvVar::getName,
                         e -> e.getValue() == null ? "" : e.getValue()));
     }
 

@@ -4,6 +4,7 @@ import com.coding.common.models.k8s.dto.GatewayDTO;
 import com.coding.common.models.k8s.dto.WaypointRefDTO;
 import com.coding.platformapi.k8s.K8sClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
@@ -168,7 +169,7 @@ class GatewayServiceTest {
     void waypoint_refs_queries_the_boundary_triple() {
         when(k8s.list(any(GatewayDTO.class))).thenReturn(List.of(waypoint("wp", "all")));
 
-        var captor = org.mockito.ArgumentCaptor.forClass(GatewayDTO.class);
+        var captor = ArgumentCaptor.forClass(GatewayDTO.class);
         assertThat(svc.waypointRefs("t1", "c1", "team-a")).hasSize(1);
         verify(k8s).list(captor.capture());
         assertThat(captor.getValue().getTenantId()).isEqualTo("t1");

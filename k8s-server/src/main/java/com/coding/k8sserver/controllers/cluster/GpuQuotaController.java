@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.*;
@@ -22,7 +23,7 @@ public class GpuQuotaController implements AccessBoundaryAware {
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseData<String> invalidPolicy(RuntimeException failure) {
-        return new ResponseData<>(com.coding.common.exception.EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode(),
+        return new ResponseData<>(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode(),
                 failure.getMessage(),null);
     }
 

@@ -2,10 +2,14 @@ package com.coding.platformapi.components;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,7 +22,7 @@ class ComponentRecipeCatalogTest {
         // tigera-operator 已从目录移除（随 calico 的 release 一起安装），所以每个组件都必须有 recipe。
         // 例外是**画像专属**组件：Harbor 只在管理集群装（业务集群的镜像来源回退到管理集群那一个），
         // 它在业务集群的组件列表里也不会出现（ClusterComponentService 按 supportsProfile 过滤）
-        java.util.Set<String> managementOnly = java.util.Set.of("harbor");
+        Set<String> managementOnly = Set.of("harbor");
         for (ComponentDef def : new ClusterComponentCatalog().all()) {
             assertThat(catalog.supports(def.code())).as(def.code()).isTrue();
             if (managementOnly.contains(def.code())) {
@@ -293,8 +297,8 @@ class ComponentRecipeCatalogTest {
                 return raw.substring(1, raw.length() - 1);
             }
             return raw;
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -651,13 +655,13 @@ class ComponentRecipeCatalogTest {
     /** 把路径形式的 editableValues 展开成嵌套 values（与安装侧同一约定） */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> nested(Map<String, Object> flat) {
-        Map<String, Object> root = new java.util.LinkedHashMap<>();
+        Map<String, Object> root = new LinkedHashMap<>();
         flat.forEach((path, value) -> {
             String[] parts = path.split("\\.");
             Map<String, Object> cursor = root;
             for (int i = 0; i < parts.length - 1; i++) {
                 cursor = (Map<String, Object>) cursor.computeIfAbsent(parts[i],
-                        k -> new java.util.LinkedHashMap<String, Object>());
+                        k -> new LinkedHashMap<String, Object>());
             }
             cursor.put(parts[parts.length - 1], value);
         });

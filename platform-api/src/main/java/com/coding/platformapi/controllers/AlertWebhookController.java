@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -152,7 +153,7 @@ public class AlertWebhookController {
             }
             try {
                 alerts.add(jsonMapper.treeToValue(item, AlertWebhookRequest.Alert.class));
-            } catch (tools.jackson.core.JacksonException malformed) {
+            } catch (JacksonException malformed) {
                 log.warn("跳过无法解析的单条告警");
             }
         }

@@ -7,11 +7,13 @@ import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.platformapi.app.AppEnvResolver.AppEnvRow;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -308,7 +310,7 @@ public final class AppServiceDesired {
         if (after == null || !Boolean.TRUE.equals(after.get("autoscalingEnabled"))) {
             return;
         }
-        if (before != null && HPA_KEYS.stream().allMatch(k -> java.util.Objects.equals(before.get(k), after.get(k)))) {
+        if (before != null && HPA_KEYS.stream().allMatch(k -> Objects.equals(before.get(k), after.get(k)))) {
             return;
         }
         Integer min = integer(after.get("minReplicas"), "最小副本");
@@ -461,7 +463,7 @@ public final class AppServiceDesired {
                 }
             }
             assertFileContent(path, content);
-            total += content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            total += content.getBytes(StandardCharsets.UTF_8).length;
             paths.add(path);
             Map<String, Object> f = new LinkedHashMap<>();
             f.put("path", path);

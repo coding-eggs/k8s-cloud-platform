@@ -1,5 +1,7 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
 import com.coding.common.security.AuthContext;
 import com.coding.platformapi.services.AppMonitoringService;
@@ -22,7 +24,7 @@ public class AppMonitoringController {
     @PostMapping("/application/monitor")
     public ResponseData<AppMonitoringService.View> monitor(@RequestBody Request request) {
         if (auth.hatTenantId() == null && !auth.isPlatformSide()) {
-            throw new com.coding.common.exception.CloudPlatformException(com.coding.common.exception.EnumResponseType.ERROR, "缺少可用的租户或平台身份");
+            throw new CloudPlatformException(EnumResponseType.ERROR, "缺少可用的租户或平台身份");
         }
         return new ResponseData<>(service.monitor(request.appId(), auth.effectiveTenantId(request.tenantId()), request.hours()));
     }

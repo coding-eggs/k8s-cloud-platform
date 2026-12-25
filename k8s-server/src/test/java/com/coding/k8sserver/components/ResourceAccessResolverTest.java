@@ -3,13 +3,20 @@ package com.coding.k8sserver.components;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
+import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import com.coding.k8sserver.controllers.cluster.NamespaceMembershipCheckController;
 import com.coding.k8sserver.services.CertificateAllocationGuard;
+import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -32,8 +39,8 @@ class ResourceAccessResolverTest {
 
     private final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
     private final K8sClusterMapper clusters = mock(K8sClusterMapper.class);
-    private final com.coding.data.mapper.auth.PlatformTenantNamespaceMapper allocations = mock();
-    private final com.coding.k8score.factory.KubernetesClientFactory clients = mock(org.mockito.Mockito.RETURNS_DEEP_STUBS);
+    private final PlatformTenantNamespaceMapper allocations = mock();
+    private final KubernetesClientFactory clients = mock(Mockito.RETURNS_DEEP_STUBS);
     private final ResourceAccessResolver resolver =
             new ResourceAccessResolver(tenants, clusters, JsonMapper.builder().build(), allocations, clients);
 
@@ -120,7 +127,7 @@ class ResourceAccessResolverTest {
             controller.checkCaMembership("t2");
             verify(checks).checkMembership("t2");
             context.setAuthentication(tenantToken("t1"));
-            org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(checks).checkMembership("t1");
+            Mockito.doThrow(new IllegalStateException("CA")).when(checks).checkMembership("t1");
             assertThatThrownBy(() -> controller.checkCaMembership("t1")).hasMessage("CA");
         } finally {
             SecurityContextHolder.clearContext();
@@ -147,13 +154,13 @@ class ResourceAccessResolverTest {
     }
 
     @Test void platformVerifiesDatabaseOwnershipAndLiveUid() {
-        var a = new com.coding.data.models.auth.PlatformTenantNamespace();
+        var a = new PlatformTenantNamespace();
         a.setTenantId("t1");
         a.setId("a");
         a.setNamespaceUid("uid");
         when(allocations.selectByClusterAndNs("c1","demo")).thenReturn(List.of(a));
-        var live = new io.fabric8.kubernetes.api.model.NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build();
-        io.fabric8.kubernetes.client.dsl.Resource<io.fabric8.kubernetes.api.model.Namespace> ns = mock();
+        var live = new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build();
+        Resource<Namespace> ns = mock();
         when(clients.getAdminClient("c1").namespaces().withName("demo")).thenReturn(ns);
         when(ns.get()).thenReturn(live);
         var auth = platformToken(null);

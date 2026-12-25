@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
+import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformIngressPortMapper;
+import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.services.IngressPortService.PortRange;
@@ -37,14 +39,14 @@ class IngressPortServiceTest {
     private PlatformIngressPortMapper mapper;
     private K8sAppClient components;
     private IngressPortService svc;
-    private com.coding.data.mapper.system.PlatformComponentOperationMapper operations;
+    private PlatformComponentOperationMapper operations;
     private final List<PlatformIngressPort> rows = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         mapper = mock(PlatformIngressPortMapper.class);
         components = mock(K8sAppClient.class);
-        operations = mock(com.coding.data.mapper.system.PlatformComponentOperationMapper.class);
+        operations = mock(PlatformComponentOperationMapper.class);
         svc = new IngressPortService(mapper, components, operations, Clock.fixed(NOW, ZoneId.of("UTC")));
         rows.clear();
         when(mapper.selectByCluster(C)).thenReturn(rows);
@@ -122,7 +124,7 @@ class IngressPortServiceTest {
     void middlewareClaimsAreRecordedWithTheirOwnerKindAndAppClaimsDefaultToApp() {
         svc.lock(C, "shop", PlatformIngressPort.OWNER_MIDDLEWARE, "mwi_1", "rw", "TCP", POOL);
         svc.lock(C, "shop", "app1", "web", "HTTP", POOL);
-        org.mockito.ArgumentCaptor<PlatformIngressPort> cap = org.mockito.ArgumentCaptor.forClass(PlatformIngressPort.class);
+        ArgumentCaptor<PlatformIngressPort> cap = ArgumentCaptor.forClass(PlatformIngressPort.class);
         verify(mapper, times(2)).insert(cap.capture());
         assertThat(cap.getAllValues().get(0).getOwnerKind()).isEqualTo("MIDDLEWARE");
         assertThat(cap.getAllValues().get(0).getAppId()).isEqualTo("mwi_1");
@@ -267,8 +269,8 @@ class IngressPortServiceTest {
 
     @Test
     void currentPoolComesFromTheLastSuccessfulIstioOperation() {
-        com.coding.data.models.system.PlatformComponentOperation last =
-                new com.coding.data.models.system.PlatformComponentOperation();
+        PlatformComponentOperation last =
+                new PlatformComponentOperation();
         last.setValuesSnapshot("{\"external-gateway\":{\"platform\":{\"ingressPortPool\":{\"from\":20000,\"to\":20099}}}}");
         when(operations.selectLatestSuccess(C, "istio")).thenReturn(last);
         assertThat(svc.currentPool(C)).isEqualTo(new PortRange(20000, 20099));

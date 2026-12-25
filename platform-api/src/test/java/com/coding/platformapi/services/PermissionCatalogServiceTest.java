@@ -4,6 +4,7 @@ import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
 import com.coding.platformapi.models.PermissionGroup;
 import com.coding.platformapi.models.PermissionRuleView;
+import org.assertj.core.groups.Tuple;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,9 +56,9 @@ class PermissionCatalogServiceTest {
 
         assertThat(workload.rules()).extracting(PermissionRuleView::resource, PermissionRuleView::action)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("/workloads/{name}", "DELETE"),
-                        org.assertj.core.groups.Tuple.tuple("/workloads/{name}", "GET"),
-                        org.assertj.core.groups.Tuple.tuple("/workloads/{name}/yaml", "GET"));
+                        Tuple.tuple("/workloads/{name}", "DELETE"),
+                        Tuple.tuple("/workloads/{name}", "GET"),
+                        Tuple.tuple("/workloads/{name}/yaml", "GET"));
         assertThat(workload.rules()).extracting(PermissionRuleView::id)
                 .containsExactly("r4", "r1", "r2");
     }

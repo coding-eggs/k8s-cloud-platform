@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -10,10 +11,15 @@ import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
+import com.coding.platformapi.configs.GlobalExceptionHandler;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.AllocationCreateRequest;
+import org.assertj.core.api.Assertions;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.List;
 
@@ -45,7 +51,7 @@ class NamespaceAllocationServiceOneTenantTest {
     private final NamespaceAllocationService svc = new NamespaceAllocationService(
             tenantMapper, allocationMapper, clusterMapper, templateMapper,
             provisioning, adminClient, namespaceService, authContext, pullSecrets,
-            mock(org.springframework.transaction.PlatformTransactionManager.class));
+            mock(PlatformTransactionManager.class));
 
     private PlatformTenant tenant(String id, String name) {
         PlatformTenant t = new PlatformTenant();
@@ -87,7 +93,7 @@ class NamespaceAllocationServiceOneTenantTest {
                 .thenThrow(new IllegalStateException("命名空间已存在"));
         assertThatThrownBy(() -> svc.createForRequest(req("t1","demo"),"req")).hasMessageContaining("已存在");
         verify(allocationMapper,never()).insert(any());
-        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
+        Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 
     @Test void unconfirmedGpuQuotaCannotGrantTenantAccessToNewNamespace() {
@@ -98,7 +104,7 @@ class NamespaceAllocationServiceOneTenantTest {
         assertThatThrownBy(() -> svc.createWithGpuQuota(req("t1","demo"),"req","uid",
                 uid -> { throw new IllegalStateException("等待准入核验"); })).hasMessageContaining("等待准入核验");
         verify(allocationMapper,never()).insert(any());
-        org.mockito.Mockito.verifyNoInteractions(provisioning,pullSecrets);
+        Mockito.verifyNoInteractions(provisioning,pullSecrets);
     }
 
     @Test
@@ -124,11 +130,11 @@ class NamespaceAllocationServiceOneTenantTest {
         when(tenantMapper.selectByPrimaryKey("t1")).thenReturn(tenant("t1", "dev"));
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
         when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
-        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaStorage("c1","demo");
+        Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaStorage("c1","demo");
         assertThatThrownBy(() -> svc.create(req("t1","demo"))).hasMessage("CA");
         verify(clusterMapper).lockLifecycle("c1");
         verify(allocationMapper,never()).insert(any());
-        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
+        Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 
     @Test void protectedNamespaceDoesNotTrustAMutableDisplayName() {
@@ -138,12 +144,12 @@ class NamespaceAllocationServiceOneTenantTest {
         when(clusterMapper.selectByPrimaryKey("c1")).thenReturn(cluster());
         when(namespaceService.protectedNamespace("default")).thenReturn(true);
         var request = req("t1","default");
-        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
+        Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
         tenant.setServiceAccount("default");
         tenant.setName("renamed");
-        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isEmpty();
+        Assertions.assertThat(svc.preview(request).conflicts()).isEmpty();
         request.setExpiresAt(System.currentTimeMillis() + 60000);
-        org.assertj.core.api.Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
+        Assertions.assertThat(svc.preview(request).conflicts()).isNotEmpty();
     }
 
     @Test void adoptionRequiresCurrentUidAndExplicitConfirmation() {
@@ -152,14 +158,14 @@ class NamespaceAllocationServiceOneTenantTest {
         when(templateMapper.listAll()).thenReturn(List.of(builtIn()));
         when(adminClient.namespaceUid("c1","demo")).thenReturn("current");
         when(adminClient.recoveryPreview("c1","demo")).thenReturn(
-                new com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview("current",1,List.of(),List.of()));
+                new NamespaceRecoveryPreview("current",1,List.of(),List.of()));
         var request = req("t1","demo");
         assertThatThrownBy(() -> svc.create(request))
                 .isInstanceOfSatisfying(CloudPlatformException.class, ex -> {
-                    var response = new com.coding.platformapi.configs.GlobalExceptionHandler().handleCloudPlatformException(ex);
-                    org.assertj.core.api.Assertions.assertThat(response.getCode())
+                    var response = new GlobalExceptionHandler().handleCloudPlatformException(ex);
+                    Assertions.assertThat(response.getCode())
                             .isEqualTo(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
-                    org.assertj.core.api.Assertions.assertThat(response.getMsg()).contains("重新预览", "确认分配");
+                    Assertions.assertThat(response.getMsg()).contains("重新预览", "确认分配");
                 });
         request.setExpectedUid("current");
         assertThatThrownBy(() -> svc.create(request)).isInstanceOf(CloudPlatformException.class)
@@ -173,7 +179,7 @@ class NamespaceAllocationServiceOneTenantTest {
         assertThatThrownBy(() -> svc.create(request)).isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("原租户应用");
         verify(allocationMapper,never()).insert(any());
-        org.mockito.Mockito.verifyNoInteractions(provisioning, pullSecrets);
+        Mockito.verifyNoInteractions(provisioning, pullSecrets);
     }
 
     @Test void manualRetryGrantsOnlyAfterRecheckingTheOriginalAllocation() {
@@ -193,17 +199,17 @@ class NamespaceAllocationServiceOneTenantTest {
         when(allocationMapper.selectByPrimaryKey("alloc")).thenReturn(row);
         when(allocationMapper.selectByClusterAndNs("c1","demo")).thenReturn(List.of(row));
         when(adminClient.namespaceUid("c1","demo")).thenReturn("uid");
-        when(allocationMapper.claimRetry(org.mockito.ArgumentMatchers.eq("alloc"),org.mockito.ArgumentMatchers.anyLong()))
+        when(allocationMapper.claimRetry(ArgumentMatchers.eq("alloc"),ArgumentMatchers.anyLong()))
                 .thenAnswer(call -> {
                     row.setLifecycle("ALLOCATING");
                     row.setLifecycleAttemptAt(call.getArgument(1));
                     return 1;
                 });
         when(allocationMapper.lock("alloc")).thenReturn(row);
-        when(allocationMapper.finishAllocation(org.mockito.ArgumentMatchers.eq("alloc"),org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.eq("ACTIVE"),org.mockito.ArgumentMatchers.isNull())).thenReturn(1);
-        org.assertj.core.api.Assertions.assertThat(svc.retry("alloc").getLifecycle()).isEqualTo("ACTIVE");
-        var order = org.mockito.Mockito.inOrder(allocationMapper,provisioning);
+        when(allocationMapper.finishAllocation(ArgumentMatchers.eq("alloc"),ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq("ACTIVE"),ArgumentMatchers.isNull())).thenReturn(1);
+        Assertions.assertThat(svc.retry("alloc").getLifecycle()).isEqualTo("ACTIVE");
+        var order = Mockito.inOrder(allocationMapper,provisioning);
         order.verify(allocationMapper).lock("alloc");
         order.verify(provisioning).ensureRoleBinding("c1","t1","demo","dev","ns-admin");
         order.verify(allocationMapper).finishAllocation("alloc",row.getLifecycleAttemptAt(),"ACTIVE",null);
@@ -218,9 +224,9 @@ class NamespaceAllocationServiceOneTenantTest {
         when(adminClient.ensureRequestedNamespace("c1","demo","request",null)).thenReturn("uid");
         when(adminClient.namespaceUid("c1","demo")).thenReturn("replacement");
         assertThatThrownBy(() -> svc.createForRequest(req("t1","demo"),"request")).hasMessageContaining("重建");
-        verify(allocationMapper).finishAllocation(org.mockito.ArgumentMatchers.eq("request"), org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.eq("ALLOCATION_FAILED"),any());
+        verify(allocationMapper).finishAllocation(ArgumentMatchers.eq("request"), ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq("ALLOCATION_FAILED"),any());
         verify(allocationMapper,never()).deleteByPrimaryKey(any());
-        org.mockito.Mockito.verifyNoInteractions(provisioning);
+        Mockito.verifyNoInteractions(provisioning);
     }
 }

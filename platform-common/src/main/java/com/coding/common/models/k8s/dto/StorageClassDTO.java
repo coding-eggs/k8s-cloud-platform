@@ -1,6 +1,7 @@
 package com.coding.common.models.k8s.dto;
 
 import com.coding.common.models.k8s.BaseResources;
+import java.util.Map;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -32,7 +33,7 @@ public class StorageClassDTO extends BaseResources {
      * 供应参数（仅查询返回），如 NFS 的 {@code server} / {@code share}。
      * <p>与 provisioner、reclaimPolicy 一样创建后不可变 —— 组件编辑据此判断「改了会不会被 API server 拒」。
      */
-    private java.util.Map<String, String> parameters;
+    private Map<String, String> parameters;
 
     /** 是否允许扩容（仅查询返回） */
     private Boolean allowVolumeExpansion;

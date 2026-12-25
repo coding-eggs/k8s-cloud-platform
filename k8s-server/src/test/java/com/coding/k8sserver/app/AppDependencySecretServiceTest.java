@@ -2,7 +2,14 @@ package com.coding.k8sserver.app;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
+import com.coding.common.models.app.AppExecutionContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.data.mapper.system.PlatformAppDependencyMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
+import com.coding.data.models.system.PlatformAppDependency;
+import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.services.BusinessCredentials;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.api.model.SecretList;
@@ -12,8 +19,12 @@ import io.fabric8.kubernetes.client.dsl.FilterWatchListDeletable;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 import java.util.Map;
@@ -53,15 +64,15 @@ class AppDependencySecretServiceTest {
         listed = mock(FilterWatchListDeletable.class);
         targetResource = mock(Resource.class);
         targetExisting = mock(Resource.class);
-        var dependencies = mock(com.coding.data.mapper.system.PlatformAppDependencyMapper.class);
-        var instances = mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class);
-        var tenants = mock(com.coding.data.mapper.auth.PlatformTenantMapper.class);
-        var dep = new com.coding.data.models.system.PlatformAppDependency();
+        var dependencies = mock(PlatformAppDependencyMapper.class);
+        var instances = mock(PlatformMiddlewareInstanceMapper.class);
+        var tenants = mock(PlatformTenantMapper.class);
+        var dep = new PlatformAppDependency();
         dep.setDepKey("cache");
         dep.setType("MIDDLEWARE");
         dep.setInstanceId("instance");
         when(dependencies.selectByApp("app1")).thenReturn(List.of(dep));
-        var instance = new com.coding.data.models.system.PlatformMiddlewareInstance();
+        var instance = new PlatformMiddlewareInstance();
         instance.setNamespace("middleware");
         instance.setName("cache");
         instance.setCode("redis");
@@ -70,7 +81,7 @@ class AppDependencySecretServiceTest {
         when(instances.selectByPrimaryKey("instance")).thenReturn(instance);
         when(tenants.hasNamespaceAccess("tenant", "c1", "middleware")).thenReturn(true);
         service = new AppDependencySecretService(clients, dependencies, instances, tenants,
-                tools.jackson.databind.json.JsonMapper.builder().build(), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+                JsonMapper.builder().build(), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
         when(clients.getTenantClient("c1", "tenant")).thenReturn(client);
         when(clients.getAdminClient("c1")).thenReturn(client);
         when(client.secrets()).thenReturn(secrets);
@@ -95,7 +106,7 @@ class AppDependencySecretServiceTest {
         r.setClusterId("c1");
         r.setNamespace("demo");
         r.setAppId("app1");
-        r.setContext(new com.coding.common.models.app.AppExecutionContext("app1", "tenant", "c1", "demo", "id", "uid"));
+        r.setContext(new AppExecutionContext("app1", "tenant", "c1", "demo", "id", "uid"));
         r.setCopies(copy == null ? List.of() : List.of(copy));
         return r;
     }
@@ -118,9 +129,9 @@ class AppDependencySecretServiceTest {
 
         service.sync(req(copy()));
 
-        var target = org.mockito.ArgumentCaptor.forClass(Secret.class);
+        var target = ArgumentCaptor.forClass(Secret.class);
         verify(targetNs).resource(target.capture());
-        org.assertj.core.api.Assertions.assertThat(target.getValue().getData()).containsOnlyKeys("password");
+        Assertions.assertThat(target.getValue().getData()).containsOnlyKeys("password");
         verify(targetResource).serverSideApply();
         verify(staleResource).delete();
     }

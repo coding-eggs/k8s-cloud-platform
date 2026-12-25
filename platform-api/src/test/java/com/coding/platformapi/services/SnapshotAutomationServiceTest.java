@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.security.AuthContext;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.platformapi.k8s.K8sClient;
+import java.util.List;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
@@ -36,7 +37,7 @@ class SnapshotAutomationServiceTest {
     @Test void unscopedPlatformTokenCannotBorrowTheTargetsTenantRole() {
         when(auth.current()).thenReturn(TokenUserInfo.builder().username("user").build());
         when(auth.isPlatformSide()).thenReturn(true);
-        when(rights.permissions("user","tenant")).thenReturn(java.util.List.of("tenant:volumesnapshot:plan"));
+        when(rights.permissions("user","tenant")).thenReturn(List.of("tenant:volumesnapshot:plan"));
         assertThatThrownBy(() -> service.pause(request)).hasMessageContaining("快照权限");
         verify(rights).permissions("user",null);
         verifyNoInteractions(allocations,rows);
@@ -45,7 +46,7 @@ class SnapshotAutomationServiceTest {
     @Test void resumingOnlySchedulesFutureOccurrences() {
         when(auth.current()).thenReturn(TokenUserInfo.builder().username("user").build());
         when(auth.hatTenantId()).thenReturn("tenant");
-        when(rights.permissions("user","tenant")).thenReturn(java.util.List.of("tenant:volumesnapshot:plan"));
+        when(rights.permissions("user","tenant")).thenReturn(List.of("tenant:volumesnapshot:plan"));
         var allocation=new PlatformTenantNamespace(); allocation.setId("a"); allocation.setClusterId("cluster");
         when(allocations.selectByTenantClusterNs("tenant","cluster","ns")).thenReturn(allocation);
         var plan=new SnapshotPlan(); plan.setId("plan"); plan.setPaused(true); plan.setZoneId("UTC"); plan.setLocalTime("12:00");

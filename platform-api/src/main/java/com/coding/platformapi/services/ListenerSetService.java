@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.ListenerSetDTO;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.k8s.K8sClient;
@@ -28,7 +29,7 @@ public class ListenerSetService {
     private final K8sClient k8s;
     private final IngressPortService ports;
     private final PlatformApplicationMapper apps;
-    private final com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper middleware;
+    private final PlatformMiddlewareInstanceMapper middleware;
 
     public List<ListenerSetDTO> list(ListenerSetDTO query) {
         return enrich(k8s.list(query), query.getClusterId());

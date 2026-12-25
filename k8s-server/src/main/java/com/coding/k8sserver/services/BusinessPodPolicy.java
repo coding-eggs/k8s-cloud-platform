@@ -5,6 +5,7 @@ import com.coding.common.models.app.AppExecutionContext;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 
@@ -108,7 +109,7 @@ public final class BusinessPodPolicy {
                 throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
             }
             if ("Service".equals(obj.getKind())) {
-                var svc = K8S.convertValue(obj, io.fabric8.kubernetes.api.model.Service.class);
+                var svc = K8S.convertValue(obj, Service.class);
                 var spec = svc.getSpec();
                 if (spec != null) {
                     BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs());

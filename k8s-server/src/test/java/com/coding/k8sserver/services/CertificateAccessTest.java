@@ -1,7 +1,10 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.components.jwt.AuthorizationView;
+import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Query;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -75,8 +78,8 @@ class CertificateAccessTest {
         }
         var jwt = Jwt.withTokenValue("test").subject("subject").header("alg", "none").claim("data", data).build();
         when(roles.selectRoleCodesByUser("uid")).thenReturn(List.of(platformRoles));
-        var resolver = mock(com.coding.common.components.jwt.JwtPermissionResolver.class);
-        when(resolver.view("alice",tenant)).thenReturn(new com.coding.common.components.jwt.AuthorizationView(
+        var resolver = mock(JwtPermissionResolver.class);
+        when(resolver.view("alice",tenant)).thenReturn(new AuthorizationView(
                 List.of(platformRoles), List.of()));
         SecurityContextHolder.getContext().setAuthentication(
                 new PlatformJwtAuthenticationConverter("data", resolver).convert(jwt));
@@ -121,11 +124,11 @@ class CertificateAccessTest {
     }
 
     @Test void mountsRequireSecretReadAndUseTheSignedTenantsServiceAccount() {
-        var request = new com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery("cluster","app","t1");
+        var request = new ManagedTlsCertificate.MountQuery("cluster","app","t1");
         tenant(READ);
         assertThatThrownBy(() -> access.mounts(request)).isInstanceOf(CloudPlatformException.class);
         tenant("tenant:secret:list");
-        assertThatThrownBy(() -> access.mounts(new com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery(
+        assertThatThrownBy(() -> access.mounts(new ManagedTlsCertificate.MountQuery(
                 "cluster","app","t2"))).isInstanceOf(CloudPlatformException.class);
         var scoped = mock(KubernetesClient.class);
         when(clients.getTenantClient("cluster","t1")).thenReturn(scoped);
@@ -133,7 +136,7 @@ class CertificateAccessTest {
     }
 
     @Test void readingCertificateMetadataAloneDoesNotGrantWorkloadInventory() {
-        var query = new com.coding.common.models.k8s.dto.ManagedTlsCertificate.UsageQuery("cluster","app","cert");
+        var query = new ManagedTlsCertificate.UsageQuery("cluster","app","cert");
         tenant(READ);
         assertThatThrownBy(() -> access.resolve(query, true, false)).isInstanceOf(CloudPlatformException.class);
         tenant(READ,"tenant:workload:list","tenant:pod:list");

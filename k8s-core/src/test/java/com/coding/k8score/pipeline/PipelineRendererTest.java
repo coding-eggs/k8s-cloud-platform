@@ -4,11 +4,14 @@ import com.coding.common.exception.CloudPlatformException;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.tekton.v1.PipelineSpec;
 import io.fabric8.tekton.v1.PipelineTask;
+import io.fabric8.tekton.v1.Step;
 import io.fabric8.tekton.v1.WhenExpression;
 import io.fabric8.tekton.v1.WorkspaceDeclaration;
 import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -39,7 +42,7 @@ class PipelineRendererTest {
 
     /** 把"这次渲染给我的时刻"记下来 —— 用来钉住「整张画布只取一次时刻」。 */
     static class ClockNode implements PipelineNode {
-        final List<java.time.LocalDateTime> seen = new java.util.ArrayList<>();
+        final List<LocalDateTime> seen = new ArrayList<>();
         @Override public String type() { return "clock"; }
         @Override public NodeSchema formSchema() { return new NodeSchema(List.of(NodeField.text("x", "x", false))); }
         @Override public RenderedStep render(NodeContext ctx) {
@@ -71,8 +74,8 @@ class PipelineRendererTest {
         assertThat(clock.seen).hasSize(2).doesNotContainNull();
         assertThat(clock.seen.get(0)).isEqualTo(clock.seen.get(1));
     }
-    private static io.fabric8.tekton.v1.Step newStep(String name) {
-        io.fabric8.tekton.v1.Step s = new io.fabric8.tekton.v1.Step();
+    private static Step newStep(String name) {
+        Step s = new Step();
         s.setName(name);
         s.setImage("alpine:3");
         return s;

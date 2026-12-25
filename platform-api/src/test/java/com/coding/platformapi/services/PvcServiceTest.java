@@ -12,6 +12,7 @@ import com.coding.platformapi.k8s.VolumeSnapshotClassClient;
 import com.coding.platformapi.models.PvcResizeRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -364,7 +365,7 @@ class PvcServiceTest {
         snapshot(true, 0L);
         svc.create(restore(null, GI));
 
-        verify(k8s, org.mockito.Mockito.times(2)).create(any());
+        verify(k8s, Mockito.times(2)).create(any());
     }
 
     @Test

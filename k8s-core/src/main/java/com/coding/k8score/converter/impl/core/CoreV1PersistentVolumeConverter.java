@@ -5,9 +5,11 @@ import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.PersistentVolume;
+import io.fabric8.kubernetes.api.model.PersistentVolumeSpec;
 import io.fabric8.kubernetes.api.model.Quantity;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -18,12 +20,12 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
     @Override
     public PersistentVolume convert(PersistentVolumeDTO dto) {
         // 平台侧不暴露 PV 写操作；此方法仅为满足接口，按 DTO 字段最小重建。
-        var spec = new io.fabric8.kubernetes.api.model.PersistentVolumeSpec();
+        var spec = new PersistentVolumeSpec();
         spec.setAccessModes(dto.getAccessModes());
         spec.setStorageClassName(dto.getStorageClassName());
         spec.setPersistentVolumeReclaimPolicy(dto.getReclaimPolicy());
         if (dto.getCapacity() != null) {
-            Map<String, Quantity> capacity = new java.util.LinkedHashMap<>();
+            Map<String, Quantity> capacity = new LinkedHashMap<>();
             capacity.put("storage", QuantityUtil.fromBase(dto.getCapacity()));
             spec.setCapacity(capacity);
         }

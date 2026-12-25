@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
@@ -7,17 +8,27 @@ import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
+import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.data.models.system.PlatformMiddlewareExpose;
+import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
+import com.coding.platformapi.components.HboneWindows;
+import com.coding.platformapi.components.ReleaseSpec;
+import com.coding.platformapi.images.ImageRegistry;
+import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.CalicoInstallRequest;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -26,10 +37,15 @@ import com.coding.platformapi.models.HarborInstallRequest;
 import com.coding.platformapi.models.IstioHttpsInstallRequest;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.platformapi.models.OtelInstallRequest;
+import com.coding.platformapi.models.SeaweedInstallRequest;
 import com.coding.platformapi.models.SecretRef;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.TempoStorageConfig;
+import com.coding.platformapi.models.ThanosInstallRequest;
+import com.coding.platformapi.registry.HarborInstallLocator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,14 +54,26 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -69,10 +97,10 @@ class ComponentInstallServiceTest {
     private final HarborRegistryService harborRegistry = mock(HarborRegistryService.class);
     private final ObjectStorageService objectStorage = mock(ObjectStorageService.class);
     private final TenantService tenantService = mock(TenantService.class);
-    private final com.coding.platformapi.images.ImageRegistryService imageRegistry =
-            mock(com.coding.platformapi.images.ImageRegistryService.class);
-    private final com.coding.platformapi.k8s.K8sClient k8s =
-            mock(com.coding.platformapi.k8s.K8sClient.class);
+    private final ImageRegistryService imageRegistry =
+            mock(ImageRegistryService.class);
+    private final K8sClient k8s =
+            mock(K8sClient.class);
     private final IngressPortService ingressPorts = mock(IngressPortService.class);
     private final K8sAppClient appClient = mock();
     private final PlatformAppServiceMapper appServices = mock();
@@ -80,7 +108,7 @@ class ComponentInstallServiceTest {
     private final NodePortAllocator nodePorts = new NodePortAllocator(appClient, appServices, middleware);
     private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
     private final StorageClassService storageClasses = mock(StorageClassService.class);
-    private final com.coding.common.components.jwt.ComponentAuthorization authorization = mock();
+    private final ComponentAuthorization authorization = mock();
 
     @BeforeEach
     void insertReturnsAnId() {
@@ -92,10 +120,10 @@ class ComponentInstallServiceTest {
         // 默认：Harbor 的租户项目同步成功（单个用例要失败时再覆盖）
         // 默认：镜像仓库未配置 → 不改写（既有用例的期望值保持不变；要测改写时单独 stub）
         when(imageRegistry.resolve(anyString()))
-                .thenReturn(com.coding.platformapi.images.ImageRegistry.OFFICIAL);
+                .thenReturn(ImageRegistry.OFFICIAL);
         when(harborRegistry.ensureAll(anyString(), anyString(),
-                org.mockito.ArgumentMatchers.anyBoolean(),
-                org.mockito.ArgumentMatchers.anyBoolean()))
+                ArgumentMatchers.anyBoolean(),
+                ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HarborRegistryService.SyncResult("c1", "harbor.example.com",
                         List.of(), 0));
     }
@@ -108,23 +136,23 @@ class ComponentInstallServiceTest {
         var service = new ComponentInstallService(mapper, client, catalog, clusterService, components,
                 harborRegistry, objectStorage, tenantService, imageRegistry, k8s, ingressPorts, nodePorts, ingressListeners,
                 authorization, storageClasses);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "alertGatewayUrls",
+        ReflectionTestUtils.setField(service, "alertGatewayUrls",
                 "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,http://prev:8090/api/alert/webhook");
         return service;
     }
 
     @Test
     void componentImagesReportTheSelectedRegistryGateWithoutRecheckingPerComponent() {
-        var warning = new com.coding.platformapi.registry.HarborInstallLocator.Gate(null, "Harbor 部分就绪");
-        var source = new com.coding.platformapi.images.ImageRegistryService.PlatformSource("管理集群 Harbor", warning);
+        var warning = new HarborInstallLocator.Gate(null, "Harbor 部分就绪");
+        var source = new ImageRegistryService.PlatformSource("管理集群 Harbor", warning);
         when(imageRegistry.platformSource("biz")).thenReturn(source);
         assertThat(service().platformImageSource("biz")).isEqualTo(source);
         verify(imageRegistry).platformSource("biz");
         verify(imageRegistry, never()).platformIssue("biz");
     }
 
-    private com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO gpuPreflight() {
-        var p = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO();
+    private GpuOperatorPreflightDTO gpuPreflight() {
+        var p = new GpuOperatorPreflightDTO();
         p.setOperatorOwnership("ABSENT");
         p.setDraAvailable(true);
         p.setReleaseOwnership("ABSENT");
@@ -220,16 +248,16 @@ class ComponentInstallServiceTest {
     void gpuInstallOnMixedConsumerAndA100NodesReusesExternalNfdAndKeepsPerNodeDriverDetection() {
         var p = gpuPreflight();
         p.setNfdOwnership("EXTERNAL");
-        var geforce = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        var geforce = new GpuOperatorPreflightDTO.NodeEvidence();
         geforce.setName("rtx");
         geforce.setOs("linux");
         geforce.setRuntime("containerd://2.1.0");
         geforce.setProduct("NVIDIA-GeForce-RTX-4090");
         geforce.setDiscovery("DISCOVERED");
-        var hostDriver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        var hostDriver = new NodeGpuDTO.Owner();
         hostDriver.setObserved("EXTERNAL");
         geforce.setDriver(hostDriver);
-        var a100 = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        var a100 = new GpuOperatorPreflightDTO.NodeEvidence();
         a100.setName("a100");
         a100.setOs("linux");
         a100.setRuntime("containerd://2.1.0");
@@ -255,17 +283,17 @@ class ComponentInstallServiceTest {
     @Test
     void nodeWithDisabledDriverDoesNotConstrainOtherNodesDriverOsImage() {
         var p = gpuPreflight();
-        var skipped = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        var skipped = new GpuOperatorPreflightDTO.NodeEvidence();
         skipped.setName("geforce");
         skipped.setOs("linux");
         skipped.setRuntime("containerd://2.1");
         skipped.setDiscovery("DISCOVERED");
         skipped.setOsImage("Ubuntu 24.04");
-        var driver = new com.coding.common.models.k8s.dto.NodeGpuDTO.Owner();
+        var driver = new NodeGpuDTO.Owner();
         driver.setExpected("NOT_DEPLOYED");
         skipped.setDriver(driver);
         skipped.setSkipDriver(true);
-        var target = new com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence();
+        var target = new GpuOperatorPreflightDTO.NodeEvidence();
         target.setName("a100");
         target.setOs("linux");
         target.setRuntime("containerd://2.1");
@@ -275,9 +303,9 @@ class ComponentInstallServiceTest {
 
         var values = Map.<String, Object>of("driver", Map.of("enabled", true,"nvidiaDriverCRD", Map.of("enabled",true)),
                 "nfd", Map.of("enabled", true), "gpuCluster", Map.of("deployCR",true), "clusterPolicy", Map.of("deployCR",false));
-        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).isNull();
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).isNull();
         skipped.setSkipDriver(false);
-        assertThat(com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
+        assertThat(GpuOperatorPolicy.valuesBlock(p, values)).contains("OS");
     }
 
     @ParameterizedTest
@@ -321,7 +349,7 @@ class ComponentInstallServiceTest {
         assertThat(values.get("operator")).isEqualTo(Map.of("upgradeCRD", true));
         var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
-        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var json = JsonMapper.builder().build();
         assertThat(json.readTree(saved.getValue().getValuesSnapshot()).path("platform-gpu-operator"))
                 .isEqualTo(json.valueToTree(values));
     }
@@ -390,7 +418,7 @@ class ComponentInstallServiceTest {
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                ArgumentMatchers.<Map<String, String>>any()))
                 .thenReturn(true);
 
         service().apply(new ComponentApplyRequest("c1", "istio", "INSTALL", null, Map.of()), "admin");
@@ -414,7 +442,7 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<List<GatewayListenerDTO>> listeners = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), listeners.capture(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any());
+                ArgumentMatchers.<Map<String, String>>any());
         // 15021 仅 Service（不监听）；80 → HTTP；443 → TLS Passthrough
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getPort)
                 .containsExactly(80, 443);
@@ -451,7 +479,7 @@ class ComponentInstallServiceTest {
         when(client.ensureExternalGateway(any(), any(), any(), any(), any(), any(), eq(AppGatewayHttps.DEFAULTS)))
                 .thenReturn(true);
         service().apply(req, "admin");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 completed -> "SUCCESS".equals(completed.getStatus())));
         verify(client).applyIstioHttps("c1", AppGatewayHttps.DEFAULTS, CRT_PEM, KEY_PEM);
     }
@@ -466,9 +494,9 @@ class ComponentInstallServiceTest {
 
         service().apply(req, "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
-        var order = org.mockito.Mockito.inOrder(client, ingressListeners);
+        var order = Mockito.inOrder(client, ingressListeners);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
         order.verify(client).applyComponent(eq("c1"), eq("istio"), eq("EDIT"), specs.capture());
@@ -478,7 +506,7 @@ class ComponentInstallServiceTest {
         order.verify(ingressListeners).sync("c1", "orders");
         order.verify(ingressListeners).sync("c1", "accounts");
 
-        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var json = JsonMapper.builder().build();
         var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
         String snapshot = saved.getValue().getValuesSnapshot();
@@ -502,9 +530,9 @@ class ComponentInstallServiceTest {
 
         service().apply(req, "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
-        verify(mapper).insert(org.mockito.ArgumentMatchers.argThat(op ->
+        verify(mapper).insert(ArgumentMatchers.argThat(op ->
                 op.getValuesSnapshot().contains("previous-tls") && op.getValuesSnapshot().contains("previous.example.com")));
         verify(client, never()).applyIstioHttps(any(), any(), any(), any());
         verify(ingressPorts, never()).httpsNamespaces(any());
@@ -519,7 +547,7 @@ class ComponentInstallServiceTest {
 
         service().apply(req, "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
         verify(client).applyIstioHttps("c1", settings, null, null);
         verify(ingressPorts, never()).httpsNamespaces(any());
@@ -535,7 +563,7 @@ class ComponentInstallServiceTest {
                 new IstioHttpsInstallRequest(null, "other-ns/tls", null, null))) {
             var req = istioRequest(input);
             assertThatThrownBy(() -> service().apply(req, "admin"))
-                    .isInstanceOf(com.coding.common.exception.CloudPlatformException.class)
+                    .isInstanceOf(CloudPlatformException.class)
                     .hasMessageNotContaining("BEGIN");
         }
         verify(mapper, never()).insert(any());
@@ -547,7 +575,7 @@ class ComponentInstallServiceTest {
         var req = istioRequest(new IstioHttpsInstallRequest(null, null, CRT_PEM, KEY_PEM));
         doThrow(new IllegalStateException(KEY_PEM)).when(client).applyIstioHttps(any(), any(), any(), any());
         service().apply(req, "admin");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("证书")
                         && !op.getMessage().contains("MIIE") && op.getLogTail() == null));
         verify(client, never()).ensureExternalGateway(any(), any(), any(), any(), any(), any(), any());
@@ -558,7 +586,7 @@ class ComponentInstallServiceTest {
         previousIstioHttps();
         var req = istioRequest(null);
         service().apply(req, "admin");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("external-gateway")));
         verify(ingressPorts, never()).httpsNamespaces(any());
     }
@@ -572,7 +600,7 @@ class ComponentInstallServiceTest {
         doThrow(new IllegalArgumentException(KEY_PEM)).when(ingressListeners).sync("c1", "first");
         service().apply(req, "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("ListenerSet")
                         && !op.getMessage().contains("MIIE")));
         verify(ingressListeners).sync("c1", "second");
@@ -580,7 +608,7 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioPemIsAcceptedFromJsonButNeverSerializedBack() {
-        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var json = JsonMapper.builder().build();
         var request = json.readValue("""
                 {"componentCode":"istio","istioHttps":{"hostname":"ackcp.cloud","secretName":"ackcp-cloud-tls",
                 "tlsCert":"example-cert","tlsKey":"example-private-key"}}
@@ -598,8 +626,8 @@ class ComponentInstallServiceTest {
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
 
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "EDIT", null,
-                Map.of(com.coding.platformapi.components.HboneWindows.ZTUNNEL_STREAMS_KEY, "100",
-                        com.coding.platformapi.components.HboneWindows.ZTUNNEL_CONNECTION_KEY,
+                Map.of(HboneWindows.ZTUNNEL_STREAMS_KEY, "100",
+                        HboneWindows.ZTUNNEL_CONNECTION_KEY,
                         String.valueOf(16 * 1024 * 1024))), "admin"))
                 .hasMessageContaining("必须小于整条连接的缓冲上限");
         verify(mapper, never()).insert(any());
@@ -613,12 +641,12 @@ class ComponentInstallServiceTest {
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                ArgumentMatchers.<Map<String, String>>any()))
                 .thenReturn(true);
 
         service().apply(new ComponentApplyRequest("c1", "istio", "EDIT", null,
-                Map.of(com.coding.platformapi.components.HboneWindows.ISTIOD_CONNECTION_KEY, 512L * 1024 * 1024,
-                        com.coding.platformapi.components.HboneWindows.ZTUNNEL_STREAMS_KEY, 8)), "admin");
+                Map.of(HboneWindows.ISTIOD_CONNECTION_KEY, 512L * 1024 * 1024,
+                        HboneWindows.ZTUNNEL_STREAMS_KEY, 8)), "admin");
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
@@ -661,7 +689,7 @@ class ComponentInstallServiceTest {
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(last);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                ArgumentMatchers.<Map<String, String>>any()))
                 .thenReturn(true);
 
         service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of()), "admin");
@@ -670,7 +698,7 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<List<GatewayListenerDTO>> listeners = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), listeners.capture(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any());
+                ArgumentMatchers.<Map<String, String>>any());
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getPort)
                 .containsExactly(80, 443);
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getProtocol)
@@ -688,7 +716,7 @@ class ComponentInstallServiceTest {
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                ArgumentMatchers.<Map<String, String>>any()))
                 .thenReturn(true);
         Map<String, Object> editable = Map.of("service.ports", List.of(
                 Map.of("name", "status-port", "port", 15021, "targetPort", 15021,
@@ -704,7 +732,7 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<List<GatewayListenerDTO>> listeners = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), listeners.capture(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any());
+                ArgumentMatchers.<Map<String, String>>any());
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getPort)
                 .containsExactly(80);
     }
@@ -715,7 +743,7 @@ class ComponentInstallServiceTest {
         // 缩小端口池时，新范围之外还有应用在用的端口 → 拒绝并逐条列出（否则那些应用会静默断流）
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
-        com.coding.data.models.system.PlatformIngressPort used = new com.coding.data.models.system.PlatformIngressPort();
+        PlatformIngressPort used = new PlatformIngressPort();
         used.setAppId("shop");
         used.setServiceKey("api");
         used.setPort(20500);
@@ -723,7 +751,7 @@ class ComponentInstallServiceTest {
         when(ingressPorts.activeOutside("c1", range))
                 .thenReturn(List.of(used));
 
-        var pool = new java.util.HashMap<String, Integer>();
+        var pool = new HashMap<String, Integer>();
         pool.put("from", disable ? null : 20000);
         pool.put("to", disable ? null : 20099);
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null,
@@ -804,7 +832,7 @@ class ComponentInstallServiceTest {
 
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any()))
+                ArgumentMatchers.<Map<String, String>>any()))
                 .thenReturn(true);
         assertThat(service.apply(req, "admin")).isEqualTo(1L);
         verify(client, timeout(5000)).applyComponent(eq("c1"), eq("istio"), eq("INSTALL"), any());
@@ -844,7 +872,7 @@ class ComponentInstallServiceTest {
         when(mapper.selectLatestSuccess("c1", "istio")).thenReturn(new PlatformComponentOperation());
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any())).thenReturn(true);
+                ArgumentMatchers.<Map<String, String>>any())).thenReturn(true);
 
         service().apply(new ComponentApplyRequest("c1", "istio", "UPGRADE", null, Map.of()), "admin");
 
@@ -861,8 +889,8 @@ class ComponentInstallServiceTest {
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         when(client.ensureExternalGateway(anyString(), anyString(), anyString(), anyString(), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>any())).thenReturn(true);
-        java.util.Map<String, Object> cleared = new java.util.HashMap<>();
+                ArgumentMatchers.<Map<String, String>>any())).thenReturn(true);
+        Map<String, Object> cleared = new HashMap<>();
         cleared.put("from", null);
         cleared.put("to", null);
 
@@ -872,7 +900,7 @@ class ComponentInstallServiceTest {
         verify(appClient, never()).usedNodePorts(anyString());
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), any(),
-                org.mockito.ArgumentMatchers.<Map<String, String>>isNull());
+                ArgumentMatchers.<Map<String, String>>isNull());
     }
 
     @Test
@@ -904,7 +932,7 @@ class ComponentInstallServiceTest {
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
         // ⭐ 装完必须刷新探测，否则页面还显示"未安装"
         verify(components).refresh("c1");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
     }
 
@@ -919,27 +947,27 @@ class ComponentInstallServiceTest {
         service().apply(new ComponentApplyRequest(
                 "c1", "metrics-server", "UPGRADE", null, Map.of()), "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus()) && result.getMessage().equals(op.getMessage())));
     }
 
     @Test
     void revocationAfterQueueingCancelsBeforeApplyingAnything() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        org.mockito.Mockito.doThrow(new com.coding.common.components.jwt.ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
-                .when(authorization).checkBearer(any(), org.mockito.ArgumentMatchers.eq(false));
+        Mockito.doThrow(new ComponentAuthorization.Denied("当前账号已无权管理集群组件"))
+                .when(authorization).checkBearer(any(), ArgumentMatchers.eq(false));
         service().apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "CANCELED".equals(op.getStatus()) && op.getMessage().contains("已无权")
                         && op.getLogTail().contains("platform-metrics-server：未执行")));
-        verify(client, org.mockito.Mockito.never()).applyComponent(anyString(), anyString(), anyString(), any());
+        verify(client, Mockito.never()).applyComponent(anyString(), anyString(), anyString(), any());
     }
 
     @Test
     void partialRevocationShowsWhatRanAndWhatWasSkipped() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         var result = successResult();
-        var skipped = new com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO();
+        var skipped = new ComponentInstallResultDTO.ReleaseStatusDTO();
         skipped.setReleaseName("next");
         skipped.setStatus("SKIPPED");
         skipped.setMessage("当前账号已无权管理集群组件");
@@ -948,7 +976,7 @@ class ComponentInstallServiceTest {
         result.setReleases(List.of(result.getReleases().getFirst(), skipped));
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(result);
         service().apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "CANCELED".equals(op.getStatus()) && op.getMessage().contains("next 未执行")
                         && op.getLogTail().contains("platform-metrics-server：成功\nnext：未执行 — 当前账号已无权")));
     }
@@ -962,7 +990,7 @@ class ComponentInstallServiceTest {
         service().apply(new ComponentApplyRequest(
                 "c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("预检")
                         && op.getLogTail().contains("platform-metrics-server：失败")));
     }
@@ -1010,10 +1038,10 @@ class ComponentInstallServiceTest {
         service().apply(new ComponentApplyRequest("c1", "metrics-server", "UPGRADE", null, null), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
-        verify(client, timeout(5000)).applyComponent(org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("metrics-server"),
-                org.mockito.ArgumentMatchers.eq("UPGRADE"), captor.capture());
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
+        verify(client, timeout(5000)).applyComponent(ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("metrics-server"),
+                ArgumentMatchers.eq("UPGRADE"), captor.capture());
         assertThat(captor.getValue().get(0).getValues()).containsEntry("replicas", 3);
     }
 
@@ -1028,7 +1056,7 @@ class ComponentInstallServiceTest {
 
         service().apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().length() == 1000));
     }
 
@@ -1036,7 +1064,7 @@ class ComponentInstallServiceTest {
     void aConcurrentInsertIsRejectedWithAFriendlyMessage() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "metrics-server")).thenReturn(0);
-        org.mockito.Mockito.doThrow(new DuplicateKeyException("dup")).when(mapper).insert(any());
+        Mockito.doThrow(new DuplicateKeyException("dup")).when(mapper).insert(any());
 
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest(
                 "c1", "metrics-server", "INSTALL", null, Map.of()), "admin"))
@@ -1048,26 +1076,26 @@ class ComponentInstallServiceTest {
         // 真实故障：worker 在虚拟线程里跑，没有请求上下文 → k8s-server 401 → 操作 FAILED
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "metrics-server")).thenReturn(0);
-        java.util.concurrent.atomic.AtomicReference<String> seen = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicReference<String> seen = new AtomicReference<>();
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenAnswer(inv -> {
-            seen.set(com.coding.platformapi.k8s.K8sServerGateway.delegatedAuthorization());
+            seen.set(K8sServerGateway.delegatedAuthorization());
             return successResult();
         });
 
-        org.springframework.mock.web.MockHttpServletRequest request =
-                new org.springframework.mock.web.MockHttpServletRequest();
-        request.addHeader(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer from-user");
-        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
-                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        MockHttpServletRequest request =
+                new MockHttpServletRequest();
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer from-user");
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(request));
         try {
             service().apply(new ComponentApplyRequest(
                     "c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
 
-            verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+            verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                     op -> "SUCCESS".equals(op.getStatus())));
             assertThat(seen.get()).isEqualTo("Bearer from-user");
         } finally {
-            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            RequestContextHolder.resetRequestAttributes();
         }
     }
 
@@ -1079,11 +1107,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
                                         "externalLabels", Map.of("cluster_name", "${cluster.name}"),
@@ -1094,10 +1122,10 @@ class ComponentInstallServiceTest {
                 null, Map.of("prometheus.prometheusSpec.retention", "30d")), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq("prometheus-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"), ArgumentMatchers.eq("prometheus-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         @SuppressWarnings("unchecked")
         Map<String, Object> spec = (Map<String, Object>) ((Map<String, Object>)
                 captor.getValue().get(0).getValues().get("prometheus")).get("prometheusSpec");
@@ -1117,14 +1145,14 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "calico")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-calico-crds", "tigera-operator", "projectcalico-crds", "v3.33.0",
                                 Map.of(), Map.of())
-                                .withApplyMode(com.coding.platformapi.components.ReleaseSpec.APPLY_SERVER_SIDE)),
+                                .withApplyMode(ReleaseSpec.APPLY_SERVER_SIDE)),
                         List.of()));
 
         service(catalog).apply(new ComponentApplyRequest("c1", "calico", "INSTALL", null, Map.of()), "admin");
@@ -1132,10 +1160,10 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq("calico"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"), ArgumentMatchers.eq("calico"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         assertThat(captor.getValue().get(0).getApplyMode())
-                .isEqualTo(com.coding.platformapi.components.ReleaseSpec.APPLY_SERVER_SIDE);
+                .isEqualTo(ReleaseSpec.APPLY_SERVER_SIDE);
     }
 
     @Test
@@ -1145,11 +1173,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(),
                                 Map.of("compactor.retention.resolutionRaw", "30d",
                                         "compactor.retention.resolution5m", "90d",
@@ -1176,11 +1204,11 @@ class ComponentInstallServiceTest {
         last.setValuesSnapshot("{\"platform-thanos\":{\"compactor\":{\"retention\":"
                 + "{\"resolutionRaw\":\"1d\",\"resolution5m\":\"1d\",\"resolution1h\":\"1d\"}}}}");
         when(mapper.selectLatestSuccess("c1", "prometheus-operator")).thenReturn(last);
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(),
                                 Map.of("compactor.retention.resolutionRaw", "30d",
                                         "compactor.retention.resolution5m", "90d",
@@ -1199,11 +1227,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
                                 Map.of())), List.of()));
@@ -1222,12 +1250,12 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         var catalog = mock(ComponentRecipeCatalog.class);
-        var release = new com.coding.platformapi.components.ReleaseSpec(
+        var release = new ReleaseSpec(
                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of());
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(release), List.of(), true));
+                new ComponentRecipe("BUSINESS", List.of(release), List.of(), true));
         var svc = service(catalog);
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
+        ReflectionTestUtils.setField(svc, "alertWebhookToken", "Bearer sd");
         return svc;
     }
 
@@ -1238,7 +1266,7 @@ class ComponentInstallServiceTest {
                 "c1", "prometheus-operator", "INSTALL", null, Map.of(), webhook), "admin");
 
         verify(client, timeout(5000)).applyPlatformAlerting("c1", "monitor", webhook + "?clusterId=c1", "sd");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
     }
 
@@ -1250,7 +1278,7 @@ class ComponentInstallServiceTest {
         alertingService().apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
                 "http://gateway:8090/api/alert/webhook"), "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("告警联动")));
     }
 
@@ -1270,11 +1298,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
                                 Map.of())), List.of(), false, true));
@@ -1285,7 +1313,7 @@ class ComponentInstallServiceTest {
                 null, "http://thanos:9999/receive"), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         Object remoteWrite = captor.getValue().get(0).getValues().get("remoteWrite");
         assertThat(remoteWrite.toString()).contains("http://thanos:9999/receive").doesNotContain("default:19291");
@@ -1294,11 +1322,11 @@ class ComponentInstallServiceTest {
     @Test
     void aMissingThanosUrlIsRejectedBeforeInstalling() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of(), Map.of())), List.of(), false, true));
 
@@ -1324,27 +1352,27 @@ class ComponentInstallServiceTest {
                 + "\"alertWebhookUrl\":\"http://prev:8090/api/alert/webhook\","
                 + "\"thanosReceiveUrl\":\"http://prev-thanos:19291/receive\"}}");
         when(mapper.selectLatestSuccess("c1", "prometheus-operator")).thenReturn(last);
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
                                 Map.of())), List.of(), true, true));
 
         ComponentInstallService svc = service(catalog);
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "sd");
+        ReflectionTestUtils.setField(svc, "alertWebhookToken", "sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "UPGRADE", null, Map.of()), "admin");
 
         verify(client, timeout(5000)).applyPlatformAlerting(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("monitor"),
-                org.mockito.ArgumentMatchers.eq("http://prev:8090/api/alert/webhook?clusterId=c1"),
-                org.mockito.ArgumentMatchers.eq("sd"));
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("monitor"),
+                ArgumentMatchers.eq("http://prev:8090/api/alert/webhook?clusterId=c1"),
+                ArgumentMatchers.eq("sd"));
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         assertThat(captor.getValue().get(0).getValues().toString()).contains("http://prev-thanos:19291/receive");
     }
@@ -1358,11 +1386,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
                                         "externalLabels", Map.of("cluster_name", "${cluster.name}")))),
@@ -1378,10 +1406,10 @@ class ComponentInstallServiceTest {
                 null, null), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq("prometheus-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"), ArgumentMatchers.eq("prometheus-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         @SuppressWarnings("unchecked")
         Map<String, Object> spec = (Map<String, Object>) ((Map<String, Object>)
                 captor.getValue().get(0).getValues().get("prometheus")).get("prometheusSpec");
@@ -1401,18 +1429,18 @@ class ComponentInstallServiceTest {
     void aCredentialSecretOutsideTheThanosNamespaceIsRejected() {
         // 凭证只允许在 Thanos 自己的命名空间（monitor）里找
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("MANAGEMENT", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("MANAGEMENT", List.of(
+                        new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
                         List.of(), false, false, true));
 
         ComponentInstallService svc = service(catalog);
 
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest("c1", "prometheus-operator",
-                "INSTALL", null, null, null, null, new com.coding.platformapi.models.ThanosInstallRequest(
+                "INSTALL", null, null, null, null, new ThanosInstallRequest(
                         "default", "minio-creds", "minio.default.svc:9000", "thanos", false)), "admin"))
                 .hasMessageContaining("monitor");
         verify(mapper, never()).insert(any());
@@ -1425,13 +1453,13 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("MANAGEMENT", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("MANAGEMENT", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of()),
-                        new com.coding.platformapi.components.ReleaseSpec(
+                        new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
                         List.of()));
 
@@ -1449,16 +1477,16 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("MANAGEMENT", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("MANAGEMENT", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
                                         "remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))))),
                                 Map.of()),
-                        new com.coding.platformapi.components.ReleaseSpec(
+                        new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
                         List.of(), false, true, true, false,
                         "http://platform-thanos-receive.monitor.svc:10908/api/v1/receive"));
@@ -1466,14 +1494,14 @@ class ComponentInstallServiceTest {
         ComponentInstallService svc = service(catalog);
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, null, null, null,
-                new com.coding.platformapi.models.ThanosInstallRequest(
+                new ThanosInstallRequest(
                         "monitor", "minio-creds", "minio.default.svc:9000", "thanos", false)), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq("prometheus-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"), ArgumentMatchers.eq("prometheus-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         assertThat(captor.getValue().get(0).getValues().toString())
                 .contains("platform-thanos-receive.monitor.svc:10908")
                 .doesNotContain("9999");
@@ -1486,11 +1514,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "tekton")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("tekton", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-tekton-operator", "tekton-operator", "tekton-operator", "0.81.2",
                                 Map.of(
                                         "operator", Map.of("autoInstallComponents", false),
@@ -1505,10 +1533,10 @@ class ComponentInstallServiceTest {
         service(catalog).apply(req, "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq("tekton"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"), ArgumentMatchers.eq("tekton"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> extra = (List<Map<String, Object>>)
                 captor.getValue().get(0).getValues().get("extraObjects");
@@ -1520,11 +1548,11 @@ class ComponentInstallServiceTest {
     @Test
     void anUnknownTektonProfileIsRejectedBeforeInstalling() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("tekton", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-tekton-operator", "tekton-operator", "tekton-operator", "0.81.2",
                                 Map.of(), Map.of())),
                         List.of(), false, false, false, false, null, true));
@@ -1543,25 +1571,25 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "prometheus-operator")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("MANAGEMENT", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("MANAGEMENT", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())),
                         List.of(), true, false, true));
 
         ComponentInstallService svc = service(catalog);
-        org.springframework.test.util.ReflectionTestUtils.setField(svc, "alertWebhookToken", "sd");
+        ReflectionTestUtils.setField(svc, "alertWebhookToken", "sd");
 
         svc.apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL", null, Map.of(),
                 "http://gateway:8090/api/alert/webhook", null,
-                new com.coding.platformapi.models.ThanosInstallRequest(
+                new ThanosInstallRequest(
                         "monitor", "minio-creds", "minio.default.svc:9000", "thanos", true)), "admin");
 
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
-        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(client);
+        InOrder inOrder = Mockito.inOrder(client);
         inOrder.verify(client).applyThanosObjstore("c1", "monitor", "minio-creds",
                 "minio.default.svc:9000", "thanos", true, "monitor", "platform-thanos-objstore");
         inOrder.verify(client).applyComponent(anyString(), anyString(), anyString(), any());
@@ -1570,11 +1598,11 @@ class ComponentInstallServiceTest {
     @Test
     void aMissingThanosParameterIsRejectedBeforeInstalling() {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("MANAGEMENT", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("MANAGEMENT", List.of(
+                        new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())),
                         List.of(), true, false, true));
 
@@ -1597,7 +1625,7 @@ class ComponentInstallServiceTest {
 
         assertThatThrownBy(() -> service().apply(new ComponentApplyRequest(
                 "c1", "calico", "INSTALL", null, Map.of(), null, null, null,
-                new com.coding.platformapi.models.CalicoInstallRequest("172.16.0.0/16", "GRE")), "admin"))
+                new CalicoInstallRequest("172.16.0.0/16", "GRE")), "admin"))
                 .hasMessageContaining("封装方式");
         verify(mapper, never()).insert(any());
     }
@@ -1608,11 +1636,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "calico")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
                                 Map.of("installation", Map.of("calicoNetwork", Map.of(
                                         "ipPools", List.of(Map.of(
@@ -1623,10 +1651,10 @@ class ComponentInstallServiceTest {
         ComponentInstallService svc = service(catalog);
 
         svc.apply(new ComponentApplyRequest("c1", "calico", "INSTALL", null, Map.of(), null, null, null,
-                new com.coding.platformapi.models.CalicoInstallRequest("172.16.0.0/16", "IPIP")), "admin");
+                new CalicoInstallRequest("172.16.0.0/16", "IPIP")), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         assertThat(captor.getValue().get(0).getValues().toString())
                 .contains("172.16.0.0/16").contains("IPIP")
@@ -1709,22 +1737,22 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "calico")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
                                 Map.of(), Map.of())), List.of(), false, false, false, true));
 
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "calico", "INSTALL", null, Map.of(),
                 null, null, null,
-                new com.coding.platformapi.models.CalicoInstallRequest("172.16.0.0/16", "IPIP"));
+                new CalicoInstallRequest("172.16.0.0/16", "IPIP"));
         req.setImageSource("PLATFORM");
         service(catalog).apply(req, "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         assertThat(captor.getValue()).allSatisfy(s -> assertThat(s.getImageRegistryHost()).isNull());
     }
@@ -1734,11 +1762,11 @@ class ComponentInstallServiceTest {
         // chart 无条件渲染 storageClassName；空串在 K8s 里是「不用动态供给」，装完是一组永远 Pending 的 PVC，
         // 而 helm 会显示成功 —— 必须在下发前拒
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.49.0",
                                 Map.of(), Map.of())), List.of(),
                         false, false, false, false, null, false, null, true));
@@ -1756,12 +1784,12 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         var catalog = mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(), List.of(),
+                new ComponentRecipe("BUSINESS", List.of(), List.of(),
                         false, false, false, false, null, false, null, true));
-        org.mockito.Mockito.doThrow(new IllegalStateException("NFS CSI 未安装"))
-                .when(storageClasses).requireProvisioning("c1", java.util.Set.of("custom"), "配置 SeaweedFS 存储");
+        Mockito.doThrow(new IllegalStateException("NFS CSI 未安装"))
+                .when(storageClasses).requireProvisioning("c1", Set.of("custom"), "配置 SeaweedFS 存储");
         var request = new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
-                null, null, null, new com.coding.platformapi.models.SeaweedInstallRequest(
+                null, null, null, new SeaweedInstallRequest(
                         "custom", "2Gi", "50Gi", "20Gi", 1, 2, 1, false, null));
         assertThatThrownBy(() -> service(catalog).apply(request, "admin")).hasMessageContaining("NFS CSI 未安装");
         verify(mapper, never()).insert(any());
@@ -1773,11 +1801,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "seaweedfs")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.49.0",
                                 Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
                         false, false, false, false, null, false, null, true));
@@ -1785,11 +1813,11 @@ class ComponentInstallServiceTest {
         ComponentInstallService svc = service(catalog);
 
         svc.apply(new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
-                null, null, null, new com.coding.platformapi.models.SeaweedInstallRequest(
+                null, null, null, new SeaweedInstallRequest(
                         "nfs-client", "2Gi", "50Gi", "20Gi", 1, 2, 1, false, null)), "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         String values = captor.getValue().get(0).getValues().toString();
         // 三块 PVC 都是 dynamic provisioning + 同一个 StorageClass；volume 的数据盘是 list
@@ -1821,13 +1849,13 @@ class ComponentInstallServiceTest {
                 "limits", Map.of("cpu", "2", "memory", "3Gi"));
         ComponentApplyRequest req = new ComponentApplyRequest(
                 "c1", "seaweedfs", "INSTALL", null, Map.of("s3.resources", s3Resources));
-        req.setSeaweed(new com.coding.platformapi.models.SeaweedInstallRequest(
+        req.setSeaweed(new SeaweedInstallRequest(
                 "nfs-client", "2Gi", "50Gi", "20Gi", 1, 1, 1, false, null));
 
         service().apply(req, "admin");
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         String values = captor.getValue().get(0).getValues().toString();
         assertThat(values)
@@ -1842,18 +1870,18 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "seaweedfs")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.48.0",
                                 Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
                         false, false, false, false, null, false, null, true));
 
         service(catalog).apply(new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(),
                 null, null, null, null, null, null,
-                new com.coding.platformapi.models.SeaweedInstallRequest(
+                new SeaweedInstallRequest(
                         "nfs-client", "1Gi", "10Gi", "1Gi", 1, 1, 1, false, null)), "admin");
 
         ArgumentCaptor<PlatformComponentOperation> op = ArgumentCaptor.forClass(PlatformComponentOperation.class);
@@ -1861,7 +1889,7 @@ class ComponentInstallServiceTest {
         // 表单留空 = 集群内地址（release 的 ns + fullnameOverride 决定）；平台的拨号地址不参与
         assertThat(op.getValue().getValuesSnapshot())
                 .contains("\"s3Endpoint\":\""
-                        + com.coding.platformapi.components.ComponentRecipeCatalog
+                        + ComponentRecipeCatalog
                                 .seaweedS3InClusterEndpoint() + "\"");
     }
 
@@ -1872,11 +1900,11 @@ class ComponentInstallServiceTest {
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "seaweedfs")).thenReturn(0);
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.48.0",
                                 Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
                         false, false, false, false, null, false, null, true));
@@ -1884,14 +1912,14 @@ class ComponentInstallServiceTest {
         ComponentInstallService svc = service(catalog);
 
         svc.apply(new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
-                null, null, null, new com.coding.platformapi.models.SeaweedInstallRequest(
+                null, null, null, new SeaweedInstallRequest(
                         "nfs-client", "1Gi", "30Gi", "10Gi", 1, 1, 1, true, null)), "admin");
 
         // 凭证 Secret 必须在 helm 之前就位
         verify(client, timeout(5000)).applySeaweedAdminSecret("c1", "platform-storage",
                 "platform-seaweedfs-admin");
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<java.util.List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(anyString(), anyString(), anyString(), captor.capture());
         assertThat(captor.getValue().get(0).getValues().toString())
                 .contains("admin={enabled=true")
@@ -1903,11 +1931,11 @@ class ComponentInstallServiceTest {
     @Test
     void aMissingCalicoCidrIsRejectedBeforeInstalling() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        com.coding.platformapi.components.ComponentRecipeCatalog catalog =
-                mock(com.coding.platformapi.components.ComponentRecipeCatalog.class);
+        ComponentRecipeCatalog catalog =
+                mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new com.coding.platformapi.components.ComponentRecipe("BUSINESS", List.of(
-                        new com.coding.platformapi.components.ReleaseSpec(
+                new ComponentRecipe("BUSINESS", List.of(
+                        new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
                                 Map.of(), Map.of())), List.of(), false, false, false, true));
 
@@ -1958,7 +1986,7 @@ class ComponentInstallServiceTest {
 
         service().latestByCluster("c1");
 
-        verify(mapper).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper).updateById(ArgumentMatchers.argThat(
                 op -> "UNKNOWN".equals(op.getStatus()) && op.getId().equals(7L)
                         && op.getMessage().contains("35 分钟") && op.getFinishedAt() != null));
     }
@@ -2019,9 +2047,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("otel-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("otel-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         List<ReleaseInstallSpecDTO> dto = captor.getValue();
         assertThat(dto).hasSize(2);
         // 第一遍只装 CRD+operator，不能带 CR；带上就会在 Helm Build 阶段找不到 CRD
@@ -2135,9 +2163,9 @@ class ComponentInstallServiceTest {
 
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("otel-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("otel-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         Map<String, Object> tempo = (Map<String, Object>) captor.getValue().get(1).getValues().get("tempo");
         Map<String, Object> storageNode = (Map<String, Object>) tempo.get("storage");
         Map<String, Object> trace = (Map<String, Object>) storageNode.get("trace");
@@ -2170,9 +2198,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("otel-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("otel-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         @SuppressWarnings("unchecked")
         Map<String, Object> tempo = (Map<String, Object>) captor.getValue().get(1).getValues().get("tempo");
         assertThat(tempo.toString()).contains("bucket=tempo");
@@ -2274,11 +2302,11 @@ class ComponentInstallServiceTest {
         // 判据是集群里实际的存储类（不是快照），细分支见 CsiNfsStorageClassCheckTest
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "csi-driver-nfs")).thenReturn(0);
-        com.coding.common.models.k8s.dto.StorageClassDTO live = new com.coding.common.models.k8s.dto.StorageClassDTO();
+        StorageClassDTO live = new StorageClassDTO();
         live.setName("nfs-csi");
         live.setReclaimPolicy("Retain");
         live.setParameters(Map.of("server", "192.168.31.80", "share", "/data"));
-        when(k8s.list(any(com.coding.common.models.k8s.dto.StorageClassDTO.class))).thenReturn(List.of(live));
+        when(k8s.list(any(StorageClassDTO.class))).thenReturn(List.of(live));
 
         PlatformComponentOperation prev = new PlatformComponentOperation();
         prev.setStatus("SUCCESS");
@@ -2313,8 +2341,8 @@ class ComponentInstallServiceTest {
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "csi-driver-nfs", "EDIT", null, Map.of());
         service().apply(req, "admin");
 
-        org.mockito.ArgumentCaptor<PlatformComponentOperation> op =
-                org.mockito.ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> op =
+                ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(op.capture());
         assertThat(op.getValue().getValuesSnapshot()).contains("\"create\":true");
     }
@@ -2340,9 +2368,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("otel-operator"),
-                org.mockito.ArgumentMatchers.eq("INSTALL"), captor.capture());
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("otel-operator"),
+                ArgumentMatchers.eq("INSTALL"), captor.capture());
         List<ReleaseInstallSpecDTO> dto = captor.getValue();
         assertThat(dto).hasSize(3);
         @SuppressWarnings("unchecked")
@@ -2372,9 +2400,9 @@ class ComponentInstallServiceTest {
         service().apply(req, "admin");
 
         // 等 worker 跑完再验顺序（apply 是异步的）
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
-        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(client);
+        InOrder inOrder = Mockito.inOrder(client);
         inOrder.verify(client).applyTempoObjstore("c1", "monitor", "minio-creds",
                 "monitor", "platform-tempo-objstore");
         inOrder.verify(client).applyOtelEsSecret("c1", "monitor", "es-es-elastic-user",
@@ -2407,9 +2435,9 @@ class ComponentInstallServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("otel-operator"),
-                org.mockito.ArgumentMatchers.eq("UPGRADE"), captor.capture());
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("otel-operator"),
+                ArgumentMatchers.eq("UPGRADE"), captor.capture());
         assertThat(captor.getValue().get(0).getValues()).doesNotContainKey("extraObjects");
         assertThat(captor.getValue().get(1).getValues()).containsKey("extraObjects");
     }
@@ -2447,7 +2475,7 @@ class ComponentInstallServiceTest {
         service().apply(req, "admin");
 
         verify(client, timeout(5000)).applyOtelServiceMonitor("c1", "monitor");
-        verify(mapper, timeout(5000)).updateById(org.mockito.ArgumentMatchers.argThat(
+        verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
                 op -> "SUCCESS".equals(op.getStatus())));
     }
 
@@ -2478,8 +2506,8 @@ class ComponentInstallServiceTest {
         return specs.getValue();
     }
 
-    private static final com.coding.platformapi.images.ImageRegistry HARBOR_REGISTRY =
-            new com.coding.platformapi.images.ImageRegistry("harbor.ackcp.cloud", "platform");
+    private static final ImageRegistry HARBOR_REGISTRY =
+            new ImageRegistry("harbor.ackcp.cloud", "platform");
 
     @Test
     void componentSpecsCarryThePlatformRegistryWhenSelected() {
@@ -2562,7 +2590,7 @@ class ComponentInstallServiceTest {
                 .isEqualTo("PLATFORM".equals(expected) ? HARBOR_REGISTRY.host() : null);
         var saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
-        var snapshot = tools.jackson.databind.json.JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
+        var snapshot = JsonMapper.builder().build().readTree(saved.getValue().getValuesSnapshot());
         assertThat(snapshot.path("__platform").path("imageSource").asString()).isEqualTo(expected);
     }
 
@@ -2694,16 +2722,16 @@ class ComponentInstallServiceTest {
         verify(client, timeout(3000)).applyTlsSecret("c1", "istio-system", "harbor-tls", CRT_PEM, KEY_PEM);
         // 443 listener 以 merge 方式并进 external-gateway
         verify(client, timeout(3000)).ensureExternalGateway(
-                org.mockito.ArgumentMatchers.eq("c1"),
-                org.mockito.ArgumentMatchers.eq("istio-system"),
-                org.mockito.ArgumentMatchers.eq("external-gateway"),
-                org.mockito.ArgumentMatchers.eq("external-gateway"),
-                org.mockito.ArgumentMatchers.argThat(list -> list.size() == 1
+                ArgumentMatchers.eq("c1"),
+                ArgumentMatchers.eq("istio-system"),
+                ArgumentMatchers.eq("external-gateway"),
+                ArgumentMatchers.eq("external-gateway"),
+                ArgumentMatchers.argThat(list -> list.size() == 1
                         && "harbor-https".equals(list.get(0).getName())
                         && Integer.valueOf(443).equals(list.get(0).getPort())
                         && "harbor.example.com".equals(list.get(0).getHostname())
                         && "harbor-tls".equals(list.get(0).getTlsSecret())),
-                org.mockito.ArgumentMatchers.eq(true));
+                ArgumentMatchers.eq(true));
     }
 
     /**
@@ -2751,8 +2779,8 @@ class ComponentInstallServiceTest {
         install.setTlsKey(KEY_PEM);
         capturedHarborValues(install);
 
-        org.mockito.ArgumentCaptor<PlatformComponentOperation> op =
-                org.mockito.ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        ArgumentCaptor<PlatformComponentOperation> op =
+                ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper, timeout(3000)).insert(op.capture());
         String snapshot = op.getValue().getValuesSnapshot();
         assertThat(snapshot).contains("\"https\":true");
@@ -2896,7 +2924,7 @@ class ComponentInstallServiceTest {
 
         service().apply(harborRequest(new HarborInstallRequest("10.0.0.5")), "admin");
 
-        verify(mapper, timeout(3000)).updateById(org.mockito.ArgumentMatchers.argThat(o ->
+        verify(mapper, timeout(3000)).updateById(ArgumentMatchers.argThat(o ->
                 "SUCCESS".equals(o.getStatus())
                         && o.getMessage() != null
                         && o.getMessage().contains("镜像项目/凭据同步失败")
@@ -3011,7 +3039,7 @@ class ComponentInstallServiceTest {
 
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> specs = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(3000)).applyComponent(anyString(), anyString(), anyString(), specs.capture());
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var json = new ObjectMapper();
         var values = json.valueToTree(specs.getValue().getFirst().getValues());
         assertThat(values.at("/database/type").asText()).isEqualTo("external");
         assertThat(values.at("/core/replicas").asInt(-1)).isZero();
@@ -3028,12 +3056,12 @@ class ComponentInstallServiceTest {
         for (String app : List.of("core", "registry", "jobservice")) {
             assertThat(values.at("/" + app + "/replicas").asInt(-1)).isZero();
         }
-        verify(mapper, org.mockito.Mockito.times(2)).insert(operation.capture());
+        verify(mapper, Mockito.times(2)).insert(operation.capture());
         last.setValuesSnapshot(operation.getValue().getValuesSnapshot());
         var snapshot = json.readTree(last.getValuesSnapshot());
         assertThat(snapshot.at("/__platform/harbor/migrationPaused").asBoolean()).isTrue();
         assertThat(snapshot.at("/platform-harbor/core/replicas").asInt()).isEqualTo(2);
-        verify(harborRegistry, never()).refreshGcSchedule(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(harborRegistry, never()).refreshGcSchedule(anyString(), anyString(), ArgumentMatchers.anyBoolean());
 
         req.getHarbor().setMigrationPaused(false);
         service().apply(req, "admin");
@@ -3061,7 +3089,7 @@ class ComponentInstallServiceTest {
         var req = harborRequest(new HarborInstallRequest("10.0.0.5"));
         req.setAction("UPGRADE");
         service().apply(req, "admin");
-        verify(mapper, timeout(3000)).updateById(org.mockito.ArgumentMatchers.argThat(o ->
+        verify(mapper, timeout(3000)).updateById(ArgumentMatchers.argThat(o ->
                 "SUCCESS".equals(o.getStatus()) && o.getMessage().contains("GC 定时任务刷新失败")
                         && o.getMessage().contains("tenant sync") && !o.getMessage().contains("secret response")));
     }
@@ -3101,17 +3129,17 @@ class ComponentInstallServiceTest {
         return o;
     }
 
-    private static com.coding.common.models.k8s.dto.ComponentInstallResultDTO successResult() {
-        var r = new com.coding.common.models.k8s.dto.ComponentInstallResultDTO();
+    private static ComponentInstallResultDTO successResult() {
+        var r = new ComponentInstallResultDTO();
         r.setSuccess(true);
-        var s = new com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO();
+        var s = new ComponentInstallResultDTO.ReleaseStatusDTO();
         s.setReleaseName("platform-metrics-server");
         s.setStatus("SUCCESS");
         r.setReleases(List.of(s));
         return r;
     }
 
-    private static com.coding.common.models.k8s.dto.ComponentInstallResultDTO failureResult() {
+    private static ComponentInstallResultDTO failureResult() {
         var r = successResult();
         r.setSuccess(false);
         r.setMessage("预检失败：values path not found");
@@ -3270,7 +3298,7 @@ class ComponentInstallServiceTest {
         otel.setTempoStorage(storage);
         req.setOtel(otel);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service().apply(req, "admin"))
+        Assertions.assertThatThrownBy(() -> service().apply(req, "admin"))
                 .hasMessageContaining("凭证 Secret");
     }
 

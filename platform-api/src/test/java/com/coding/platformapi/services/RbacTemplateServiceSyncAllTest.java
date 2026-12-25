@@ -11,6 +11,7 @@ import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -63,7 +64,7 @@ class RbacTemplateServiceSyncAllTest {
 
         svc.syncAll();
 
-        verify(provisioning, times(0)).syncTemplateToAllEnabledClusters(org.mockito.ArgumentMatchers.any());
+        verify(provisioning, times(0)).syncTemplateToAllEnabledClusters(ArgumentMatchers.any());
     }
 
     @Test

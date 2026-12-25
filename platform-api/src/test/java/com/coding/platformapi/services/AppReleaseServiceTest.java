@@ -6,6 +6,7 @@ import com.coding.common.models.app.AppObjectStatusDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppStatusResultDTO;
+import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
@@ -16,23 +17,34 @@ import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import com.coding.data.mapper.system.PlatformApplicationReferenceMapper;
+import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.models.system.PlatformAppDependency;
 import com.coding.data.models.system.PlatformAppCopy;
 import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppRelease;
 import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
+import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.data.models.system.PlatformPipelineRun;
+import com.coding.platformapi.app.AppCanary;
+import com.coding.platformapi.app.AppPending;
+import com.coding.platformapi.app.AppPromotionPlan;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.AppReleasePreviewView;
+import com.coding.platformapi.models.AppReleaseRequest;
 import com.coding.platformapi.models.AppReleaseRequest.BuildArtifact;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -43,6 +55,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -90,9 +103,9 @@ class AppReleaseServiceTest {
         credentials = new ApplicationDeployCredentials();
         client = mock(K8sAppClient.class);
         AppDependencyService dependencies = new AppDependencyService(apps, services, depRows, releases, executions,
-                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class),
-                mock(com.coding.data.mapper.system.PlatformApplicationReferenceMapper.class), middleware, client, mock(AppCopyBindings.class),
-                Runnable::run, org.mockito.Mockito.mock(com.coding.platformapi.services.AppExecutionAuthorization.class));
+                mock(PlatformMiddlewareInstanceMapper.class),
+                mock(PlatformApplicationReferenceMapper.class), middleware, client, mock(AppCopyBindings.class),
+                Runnable::run, Mockito.mock(AppExecutionAuthorization.class));
         imageUpdates = mock(AppImageUpdates.class);
         componentFlags = mock(ClusterComponentService.class);
         when(componentFlags.flags(any())).thenReturn(Map.of());
@@ -102,7 +115,7 @@ class AppReleaseServiceTest {
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
-                mock(com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper.class), mock(AppVolumeGuard.class));
+                mock(PlatformMiddlewareInstanceMapper.class), mock(AppVolumeGuard.class));
         service = new AppReleaseService(apps, services, depRows, releases, executions, dependencies,
                 pipeline, executor, credentials, new AppExecutionLease("test-instance"), client, imageUpdates,
                 mock(PlatformTransactionManager.class),
@@ -142,7 +155,7 @@ class AppReleaseServiceTest {
         m.put("imageTag", tag);
         m.put("port", 8080);
         m.put("replicas", 1);
-        List<Map<String, Object>> env = new java.util.ArrayList<>();
+        List<Map<String, Object>> env = new ArrayList<>();
         for (int i = 0; i + 1 < envRows.length; i += 2) {
             env.add(Map.of("name", envRows[i], "kind", "LITERAL", "value", envRows[i + 1]));
         }
@@ -200,8 +213,8 @@ class AppReleaseServiceTest {
     @Test
     void archivedDigestIsPinnedToTheServiceAndBoundToTheTenant() {
         var runs = mock(PipelineRunService.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "runs", runs);
-        var run = new com.coding.data.models.system.PlatformPipelineRun();
+        ReflectionTestUtils.setField(service, "runs", runs);
+        var run = new PlatformPipelineRun();
         run.setRunName("build-1");
         run.setPipelineId("pipeline");
         run.setStatus("SUCCEEDED");
@@ -211,7 +224,7 @@ class AppReleaseServiceTest {
         String digest = "sha256:" + "a".repeat(64);
         run.setArtifactsJson(JSON.writeValueAsString(List.of(Map.of("nodeName","push","image","harbor.local/demo/x:main","digest",digest))));
         when(runs.get("build-1")).thenReturn(run);
-        var artifact = new com.coding.platformapi.models.AppReleaseRequest.BuildArtifact("build-1","push","api");
+        var artifact = new AppReleaseRequest.BuildArtifact("build-1","push","api");
         var target = row("api",svc("1"),false);
         when(services.selectByApp("app1")).thenReturn(List.of(target));
         when(services.selectByKey("app1","api")).thenReturn(target);
@@ -243,8 +256,8 @@ class AppReleaseServiceTest {
         assertThat(release.getNote()).isEqualTo("[1111111] " + message + "\n\n补充说明\n请验证批量发布");
         var snapshot = AppSnapshot.parse(release.getSnapshotJson()).services().get("api");
         assertThat(snapshot).containsEntry("imageTag", "main@" + digest);
-        assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
-        assertThat(snapshot.get("buildSource")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+        assertThat(AppPromotionPlan.digest(snapshot)).isEqualTo(digest);
+        assertThat(snapshot.get("buildSource")).asInstanceOf(InstanceOfAssertFactories.MAP)
                 .containsEntry("runName", "build-1").containsEntry("nodeName", "push").containsEntry("commits", List.of(sha));
     }
 
@@ -278,13 +291,13 @@ class AppReleaseServiceTest {
                 .hasMessageContaining("512");
         service.create("app1", List.of("api"), Map.of(), "正常配置变更", "bob", "t1");
         assertThat(createdRelease().getNote()).isEqualTo("正常配置变更");
-        org.mockito.Mockito.verifyNoInteractions(artifactLookup);
+        Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
     void automaticDeploymentChecksTheLiveServiceAndOnlyChangesItsImage() {
         var runs = mock(PipelineRunService.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "runs", runs);
+        ReflectionTestUtils.setField(service, "runs", runs);
         var run = new PlatformPipelineRun();
         run.setRunName("build");
         run.setPipelineId("pipeline");
@@ -306,7 +319,7 @@ class AppReleaseServiceTest {
         live(1, Map.of("api", svc("1"), "other", svc("live")));
         assertThatThrownBy(() -> service.checkAutomaticTargets(app, Map.of("api", "wrong"))).hasMessageContaining("仓库");
         assertThat(service.checkAutomaticTargets(app, Map.of("api", "harbor.local/demo/x"))).isEqualTo(1);
-        var linked = new java.util.ArrayList<Long>();
+        var linked = new ArrayList<Long>();
         var automatic = new AppReleaseService.AutomaticRelease(1, null, linked::add);
         Runnable submit = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", List.of(artifact), automatic));
@@ -326,7 +339,7 @@ class AppReleaseServiceTest {
         var snapshot = AppSnapshot.parse(createdSnapshot()).services();
         assertThat(snapshot.get("other")).isEqualTo(svc("live"));
         assertThat(snapshot.get("api")).containsEntry("imageTag", "main@" + digest);
-        assertThat(com.coding.platformapi.app.AppPending.changedFields(svc("1"), snapshot.get("api")))
+        assertThat(AppPending.changedFields(svc("1"), snapshot.get("api")))
                 .containsExactlyInAnyOrder("imageTag", "buildSource");
     }
 
@@ -335,7 +348,7 @@ class AppReleaseServiceTest {
 
     private Batch fiveServices() {
         var runs = mock(PipelineRunService.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "runs", runs);
+        ReflectionTestUtils.setField(service, "runs", runs);
         var run = new PlatformPipelineRun();
         run.setRunName("batch");
         run.setPipelineId("pipeline");
@@ -410,7 +423,7 @@ class AppReleaseServiceTest {
                 batch.targets(), new AppReleaseService.AutomaticRelease(3, "上线后检查探针", id -> {})));
         var release = createdRelease();
         assertThat(release.getNote()).isEqualTo("[aaaaaaa] 更新后端\n\n[bbbbbbb] 更新前端\n\n流水线自动部署 batch\n\n补充说明\n上线后检查探针");
-        org.mockito.Mockito.verifyNoInteractions(artifactLookup);
+        Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
@@ -542,10 +555,10 @@ class AppReleaseServiceTest {
         assertThat(request.getValue().getSpec().getNodes()).extracting(n -> n.getKey()).containsExactly("web");
         assertThat(request.getValue().isPreview()).isTrue();
         service.create("app1", List.of("web"), Map.of(), null, "bob", "t1");
-        var next = com.coding.platformapi.app.AppSnapshot.parse(createdSnapshot());
+        var next = AppSnapshot.parse(createdSnapshot());
         assertThat(next.services()).containsKeys("web", "server");
         assertThat(next.publishing()).containsOnlyKeys("web");
-        assertThat(pipeline.problems(app, new com.coding.platformapi.app.AppSnapshot(next.services(), List.of())))
+        assertThat(pipeline.problems(app, new AppSnapshot(next.services(), List.of())))
                 .anyMatch(m -> m.contains("hostPath"));
     }
 
@@ -783,13 +796,13 @@ class AppReleaseServiceTest {
         old.setReleaseNo(1);
         when(executions.selectActiveByApp("app1")).thenReturn(old);
         when(releases.selectMaxNo("app1")).thenReturn(1);
-        when(executions.supersedeInterrupted(org.mockito.ArgumentMatchers.eq(5L),
-                org.mockito.ArgumentMatchers.eq("被新发布取代"), any())).thenReturn(1);
+        when(executions.supersedeInterrupted(ArgumentMatchers.eq(5L),
+                ArgumentMatchers.eq("被新发布取代"), any())).thenReturn(1);
 
         service.create("app1", List.of("api"), Map.of(), null, "bob", "t1");
 
-        verify(executions).supersedeInterrupted(org.mockito.ArgumentMatchers.eq(5L),
-                org.mockito.ArgumentMatchers.eq("被新发布取代"), any());
+        verify(executions).supersedeInterrupted(ArgumentMatchers.eq(5L),
+                ArgumentMatchers.eq("被新发布取代"), any());
         verify(executions).insert(any());
     }
 
@@ -903,7 +916,7 @@ class AppReleaseServiceTest {
         var d = svc("1");
         d.put("expose", "gateway-https");
         d.put("gatewayPathPrefix", "/published");
-        var held = new com.coding.data.models.system.PlatformIngressPort();
+        var held = new PlatformIngressPort();
         held.setServiceKey("api");
         held.setPort(20003);
         held.setProtocol(IngressPortService.HTTPS_RESERVED);
@@ -920,8 +933,8 @@ class AppReleaseServiceTest {
         var ingress = service.overview("app1", "t1").services().get(0).ingress();
         assertThat(ingress.hostname()).isNull();
         assertThat(ingress.pathPrefix()).isEqualTo("/published");
-        var status = new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO();
-        var listener = new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO.Listener();
+        var status = new IngressListenerSetStatusDTO();
+        var listener = new IngressListenerSetStatusDTO.Listener();
         listener.setName("p20003-https");
         listener.setProtocol("HTTPS");
         listener.setPort(20003);
@@ -945,17 +958,17 @@ class AppReleaseServiceTest {
         Map<String, Object> d = svc("1");
         d.put("expose", "gateway-tcp");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false), row("web", svc("1"), false)));
-        com.coding.data.models.system.PlatformIngressPort held = new com.coding.data.models.system.PlatformIngressPort();
+        PlatformIngressPort held = new PlatformIngressPort();
         held.setAppId("app1");
         held.setServiceKey("api");
         held.setPort(20003);
         held.setProtocol("TCP");
         when(ingressPorts.activeOfApp("app1")).thenReturn(List.of(held));
-        com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO st =
-                new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO();
+        IngressListenerSetStatusDTO st =
+                new IngressListenerSetStatusDTO();
         st.setExists(true);
-        com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO.Listener l =
-                new com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO.Listener();
+        IngressListenerSetStatusDTO.Listener l =
+                new IngressListenerSetStatusDTO.Listener();
         l.setName("p20003");
         l.setPort(20003);
         l.setProgrammed(true);
@@ -980,16 +993,16 @@ class AppReleaseServiceTest {
         r.setObjectsJson("[{\"kind\":\"Service\",\"namespace\":\"ns\",\"name\":\"shop-api\"},"
                 + "{\"kind\":\"Deployment\",\"namespace\":\"ns\",\"name\":\"shop-api\"}]");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false), row("worker", svc("1"), false)));
-        com.coding.common.models.app.AppObjectStatusDTO svcStatus = new com.coding.common.models.app.AppObjectStatusDTO();
+        AppObjectStatusDTO svcStatus = new AppObjectStatusDTO();
         svcStatus.setKind("Service");
         svcStatus.setName("shop-api");
         svcStatus.setState("READY");
         svcStatus.setNodePort(31234);
-        com.coding.common.models.app.AppObjectStatusDTO dep = new com.coding.common.models.app.AppObjectStatusDTO();
+        AppObjectStatusDTO dep = new AppObjectStatusDTO();
         dep.setKind("Deployment");
         dep.setName("shop-api");
         dep.setState("READY");
-        com.coding.common.models.app.AppStatusResultDTO result = new com.coding.common.models.app.AppStatusResultDTO();
+        AppStatusResultDTO result = new AppStatusResultDTO();
         result.setObjects(List.of(svcStatus, dep));
         when(client.status(any())).thenReturn(result);
 
@@ -1006,7 +1019,7 @@ class AppReleaseServiceTest {
         Map<String, Object> d = svc("1");
         d.put("expose", "gateway-http");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", d, false)));
-        com.coding.data.models.system.PlatformIngressPort held = new com.coding.data.models.system.PlatformIngressPort();
+        PlatformIngressPort held = new PlatformIngressPort();
         held.setServiceKey("api");
         held.setPort(20001);
         held.setProtocol("HTTP");
@@ -1080,11 +1093,11 @@ class AppReleaseServiceTest {
     @Test
     void credentialsAreForgottenWhenTransactionBodyFails() {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(55L);
             return 1;
         }).when(executions).insert(any());
-        org.mockito.Mockito.doThrow(new IllegalStateException("db down")).when(apps).updateById(any());
+        Mockito.doThrow(new IllegalStateException("db down")).when(apps).updateById(any());
 
         assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
                 .isInstanceOf(IllegalStateException.class);
@@ -1109,7 +1122,7 @@ class AppReleaseServiceTest {
     void createWritesReleaseAndExecutionRemembersCredentialAndSetsDeploying() {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
         when(releases.selectMaxNo("app1")).thenReturn(4);
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(88L);
             return 1;
         }).when(executions).insert(any());
@@ -1209,7 +1222,7 @@ class AppReleaseServiceTest {
         r.setAppId("app1");
         r.setReleaseNo(no);
         r.setStatus(status);
-        r.setSnapshotJson(new com.coding.platformapi.app.AppSnapshot(new java.util.TreeMap<>(svcs), deps).toJson());
+        r.setSnapshotJson(new AppSnapshot(new TreeMap<>(svcs), deps).toJson());
         when(releases.selectByNo("app1", no)).thenReturn(r);
         return r;
     }
@@ -1254,7 +1267,7 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("2"), false)));
         when(services.updateWithVersion(any())).thenReturn(1);
         when(releases.selectMaxNo("app1")).thenReturn(3);
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(77L);
             return 1;
         }).when(executions).insert(any());
@@ -1283,7 +1296,7 @@ class AppReleaseServiceTest {
         desired.put("expose", "nodeport");
         desired.put("nodePort", 32397);
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", desired, false)));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+        Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
                 .when(nodePorts).checkRelease(eq(app), any());
 
         assertThat(service.preview("app1", List.of("api"), Map.of(), "t1").problems()).contains("端口已预留");
@@ -1301,7 +1314,7 @@ class AppReleaseServiceTest {
         historical.put("nodePort", 32397);
         history(1, "DEPLOYED", Map.of("api", historical), List.of());
         live(2, Map.of("api", svc("2")));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
+        Mockito.doThrow(new CloudPlatformException(10054, "端口已预留"))
                 .when(nodePorts).checkRelease(eq(app), any());
 
         assertThatThrownBy(() -> service.rollback("app1", 1, null, "bob", "t1"))
@@ -1321,7 +1334,7 @@ class AppReleaseServiceTest {
         Map<String, Object> b = new LinkedHashMap<>(a);
         Map<String, Object> c = new LinkedHashMap<>(svc("1"));
         c.put("expose", "nodeport");   // 自动分配不算冲突
-        AppSnapshot snap = new AppSnapshot(new java.util.TreeMap<>(Map.of("api", a, "web", b, "x", c)), List.of());
+        AppSnapshot snap = new AppSnapshot(new TreeMap<>(Map.of("api", a, "web", b, "x", c)), List.of());
 
         assertThat(pipeline.problems(app, snap))
                 .containsExactly("web：NodePort 端口 30080 已被服务 api 使用");
@@ -1336,7 +1349,7 @@ class AppReleaseServiceTest {
         live(3, Map.of("api", svc("2")));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("2"), false)));
         when(releases.selectMaxNo("app1")).thenReturn(3);
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(78L);
             return 1;
         }).when(executions).insert(any());
@@ -1399,7 +1412,7 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("2"), false)));
         when(services.updateWithVersion(any())).thenReturn(1);
         when(releases.selectMaxNo("app1")).thenReturn(3);
-        org.mockito.Mockito.doAnswer(inv -> {
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(78L);
             return 1;
         }).when(executions).insert(any());
@@ -1443,7 +1456,7 @@ class AppReleaseServiceTest {
         assertThat(ins.getValue().getPendingDelete()).isFalse();
         assertThat(ins.getValue().getDesiredJson()).contains("\"imageTag\":\"1\"");
         ArgumentCaptor<PlatformAppService> upd = ArgumentCaptor.forClass(PlatformAppService.class);
-        verify(services, org.mockito.Mockito.times(2)).updateWithVersion(upd.capture());
+        verify(services, Mockito.times(2)).updateWithVersion(upd.capture());
         PlatformAppService old = upd.getAllValues().stream()
                 .filter(x -> "old".equals(x.getServiceKey())).findFirst().orElseThrow();
         assertThat(old.getPendingDelete()).isFalse();   // 复活：不再是待删除
@@ -1563,16 +1576,16 @@ class AppReleaseServiceTest {
         old.setStatus("INTERRUPTED");
         old.setReleaseNo(4);
         when(executions.selectActiveByApp("app1")).thenReturn(old);
-        when(executions.supersedeInterrupted(org.mockito.ArgumentMatchers.eq(5L), any(), any())).thenReturn(1);
-        org.mockito.Mockito.doAnswer(inv -> {
+        when(executions.supersedeInterrupted(ArgumentMatchers.eq(5L), any(), any())).thenReturn(1);
+        Mockito.doAnswer(inv -> {
             ((PlatformAppExecution) inv.getArgument(0)).setId(66L);
             return 1;
         }).when(executions).insert(any());
-        org.mockito.Mockito.doThrow(new IllegalStateException("db down")).when(apps).updateById(any());
+        Mockito.doThrow(new IllegalStateException("db down")).when(apps).updateById(any());
 
         assertThatThrownBy(() -> service.rollback("app1", 1, null, "bob", "t1"))
                 .isInstanceOf(IllegalStateException.class);
-        verify(executions).supersedeInterrupted(org.mockito.ArgumentMatchers.eq(5L), any(), any());
+        verify(executions).supersedeInterrupted(ArgumentMatchers.eq(5L), any(), any());
         assertThat(credentials.getExecution(66L)).isNull();
     }
 
@@ -1724,7 +1737,7 @@ class AppReleaseServiceTest {
         verify(client).render(capture.capture());
         assertThat(capture.getValue().getSpec().getNodes().getFirst().getParams()).containsEntry("image", image);
         service.create("app1", List.of("api"), images, null, "bob", "t1");
-        assertThat(com.coding.platformapi.app.AppPromotionPlan.digest(
+        assertThat(AppPromotionPlan.digest(
                 AppSnapshot.parse(createdSnapshot()).services().get("api"))).isEqualTo(digest);
     }
 
@@ -1733,7 +1746,7 @@ class AppReleaseServiceTest {
         live(1, Map.of("api", svc("1")));
         when(services.selectByApp("app1")).thenReturn(List.of(
                 row("api", svc("1"), false), row("job", svc("5"), false)));
-        when(imageUpdates.newTags(any(), org.mockito.ArgumentMatchers.eq("t1")))
+        when(imageUpdates.newTags(any(), ArgumentMatchers.eq("t1")))
                 .thenReturn(Map.of("api", "2"));
 
         var overview = service.overview("app1", "t1");
@@ -1799,7 +1812,7 @@ class AppReleaseServiceTest {
     void buildRequestOmitsRawOtelMeshKeys() {
         Map<String, Object> d = svc("1");
         d.put("otel", Map.of("language", "java", "logs", false));
-        AppSnapshot snap = new AppSnapshot(new java.util.TreeMap<>(Map.of("s0", d)), List.of(),
+        AppSnapshot snap = new AppSnapshot(new TreeMap<>(Map.of("s0", d)), List.of(),
                 new LinkedHashMap<>(Map.of("tracing", true, "mesh", Map.of("mode", "l4"))));
         Map<String, Object> params = pipeline.buildRequest(app, 1, snap).getSpec().getNodes().get(0).getParams();
 
@@ -1817,7 +1830,7 @@ class AppReleaseServiceTest {
         Map<String, Object> nginx = svc("1");
         Map<String, Object> worker = svc("1");
         worker.remove("port");
-        AppSnapshot snap = new AppSnapshot(new java.util.TreeMap<>(Map.of("a", java, "b", nginx, "c", worker)),
+        AppSnapshot snap = new AppSnapshot(new TreeMap<>(Map.of("a", java, "b", nginx, "c", worker)),
                 List.of(), new LinkedHashMap<>(Map.of("tracing", true, "sampling", 30,
                         "mesh", Map.of("mode", "l7", "waypoint", "wp"))));
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
@@ -1837,7 +1850,7 @@ class AppReleaseServiceTest {
         PlatformAppRelease r = new PlatformAppRelease();
         r.setReleaseNo(no);
         r.setStatus("DEPLOYED");
-        r.setSnapshotJson(new AppSnapshot(new java.util.TreeMap<>(liveServices), List.of(),
+        r.setSnapshotJson(new AppSnapshot(new TreeMap<>(liveServices), List.of(),
                 new LinkedHashMap<>(appSettings)).toJson());
         r.setObjectsJson("[]");
         when(releases.selectByNo("app1", no)).thenReturn(r);
@@ -1847,7 +1860,7 @@ class AppReleaseServiceTest {
         PlatformAppRelease old = new PlatformAppRelease();
         old.setReleaseNo(1);
         old.setStatus("DEPLOYED");
-        old.setSnapshotJson(new AppSnapshot(new java.util.TreeMap<>(Map.of("api", svc("1"))), List.of()).toJson());
+        old.setSnapshotJson(new AppSnapshot(new TreeMap<>(Map.of("api", svc("1"))), List.of()).toJson());
         when(releases.selectByNo("app1", 1)).thenReturn(old);
         return old;
     }
@@ -1916,8 +1929,8 @@ class AppReleaseServiceTest {
         app.setSettingsJson("{\"tracing\":true}");   // = 线上：同步为旧快照（空）
         app.setSettingsVersion(2);
         service.rollback("app1", 1, null, "bob", "t1");
-        verify(apps).updateSettings(org.mockito.ArgumentMatchers.eq("app1"), org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.eq(2), any());
+        verify(apps).updateSettings(ArgumentMatchers.eq("app1"), ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq(2), any());
     }
 
     @Test
@@ -2004,8 +2017,8 @@ class AppReleaseServiceTest {
     }
 
     private static Map<String, Object> canaryOf(Map<String, Object> stable, String tag) {
-        return com.coding.platformapi.app.AppCanary.with(stable, new com.coding.platformapi.app.AppCanary.Spec(
-                gw(tag), 1, 10, new com.coding.platformapi.app.AppCanary.Header("x-canary", "true")));
+        return AppCanary.with(stable, new AppCanary.Spec(
+                gw(tag), 1, 10, new AppCanary.Header("x-canary", "true")));
     }
 
     @Test
@@ -2057,7 +2070,7 @@ class AppReleaseServiceTest {
         service.rollback("app1", 1, null, "bob", "t1");
 
         AppSnapshot next = AppSnapshot.parse(inserted().getSnapshotJson());
-        assertThat(next.services().get("api")).doesNotContainKey(com.coding.platformapi.app.AppCanary.KEY)
+        assertThat(next.services().get("api")).doesNotContainKey(AppCanary.KEY)
                 .containsEntry("imageTag", "1");
         ArgumentCaptor<PlatformAppService> w = ArgumentCaptor.forClass(PlatformAppService.class);
         verify(services).updateWithVersion(w.capture());
@@ -2075,23 +2088,23 @@ class AppReleaseServiceTest {
 
     @Test
     void overviewCarriesCanaryWeightImageAndState() {
-        Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(gw("1"),
-                new com.coding.platformapi.app.AppCanary.Spec(gw("2"), 2, 30,
-                        new com.coding.platformapi.app.AppCanary.Header("x-canary", "true")));
+        Map<String, Object> api = AppCanary.with(gw("1"),
+                new AppCanary.Spec(gw("2"), 2, 30,
+                        new AppCanary.Header("x-canary", "true")));
         live(1, Map.of("api", api, "web", svc("1")));
         PlatformAppRelease r = releases.selectByNo("app1", 1);
         r.setObjectsJson("[{\"kind\":\"Deployment\",\"namespace\":\"ns\",\"name\":\"shop-api\"},"
                 + "{\"kind\":\"Deployment\",\"namespace\":\"ns\",\"name\":\"shop-api-canary\"}]");
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", gw("1"), false), row("web", svc("1"), false)));
-        com.coding.common.models.app.AppObjectStatusDTO stable = new com.coding.common.models.app.AppObjectStatusDTO();
+        AppObjectStatusDTO stable = new AppObjectStatusDTO();
         stable.setKind("Deployment");
         stable.setName("shop-api");
         stable.setState("READY");
-        com.coding.common.models.app.AppObjectStatusDTO canary = new com.coding.common.models.app.AppObjectStatusDTO();
+        AppObjectStatusDTO canary = new AppObjectStatusDTO();
         canary.setKind("Deployment");
         canary.setName("shop-api-canary");
         canary.setState("READY");
-        com.coding.common.models.app.AppStatusResultDTO result = new com.coding.common.models.app.AppStatusResultDTO();
+        AppStatusResultDTO result = new AppStatusResultDTO();
         result.setObjects(List.of(stable, canary));
         when(client.status(any())).thenReturn(result);
 
@@ -2110,8 +2123,8 @@ class AppReleaseServiceTest {
     // ---------- 内部灰度：网格锁（2026-11-09） ----------
 
     private Map<String, Map<String, Object>> canaryLive() {
-        Map<String, Object> api = com.coding.platformapi.app.AppCanary.with(gw("1"),
-                new com.coding.platformapi.app.AppCanary.Spec(gw("2"), 1, 10, null));
+        Map<String, Object> api = AppCanary.with(gw("1"),
+                new AppCanary.Spec(gw("2"), 1, 10, null));
         return Map.of("api", api, "web", svc("1"));
     }
 

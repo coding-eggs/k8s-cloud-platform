@@ -5,6 +5,8 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.common.models.pipeline.PipelineRunLogDTO;
+import com.coding.common.models.pipeline.PipelineStepRefDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformPipelineRunLogMapper;
 import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
@@ -16,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.mockito.Mockito;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -44,8 +47,8 @@ class PipelineRunServiceTest {
 
     private final PlatformPipelineRunLogMapper logMapper = mock(PlatformPipelineRunLogMapper.class);
 
-    private final com.coding.common.security.AuthContext auth =
-            mock(com.coding.common.security.AuthContext.class);
+    private final AuthContext auth =
+            mock(AuthContext.class);
 
     private final SourcePreviewService sourcePreview = mock(SourcePreviewService.class);
     private final PipelineAutoDeployService deployment = mock(PipelineAutoDeployService.class);
@@ -83,11 +86,11 @@ class PipelineRunServiceTest {
 
     @Test
     void unavailableCiRejectsTheRunBeforeSideEffects() {
-        org.mockito.Mockito.doThrow(new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "Tekton 未安装"))
+        Mockito.doThrow(new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "Tekton 未安装"))
                 .when(capability).requireRun("c1");
         assertThatThrownBy(() -> svc.run(pipeline(canvas("conn-1")), "alice", ctx))
                 .hasMessageContaining("Tekton 未安装");
-        org.mockito.Mockito.verifyNoInteractions(credentials, sourcePreview, deployment, runMapper, k8s);
+        Mockito.verifyNoInteractions(credentials, sourcePreview, deployment, runMapper, k8s);
     }
 
     @Test
@@ -436,7 +439,7 @@ class PipelineRunServiceTest {
     }
 
     private void doThrowUnauthorized() {
-        org.mockito.Mockito.doThrow(new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
+        Mockito.doThrow(new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
                         "该连接未授权在流水线里使用：conn-1"))
                 .when(credentials).resolveForPipeline(any(), any(), any());
     }
@@ -464,7 +467,7 @@ class PipelineRunServiceTest {
     void aRunningRunsLogsAreFetchedLiveThroughTheExistingPodChannel() {
         when(runMapper.selectByRunName("r1")).thenReturn(running("r1"));
         when(k8s.steps("c1", "t1", "ns1", "r1")).thenReturn(
-                List.of(new com.coding.common.models.pipeline.PipelineStepRefDTO(
+                List.of(new PipelineStepRefDTO(
                         "clone", "RUNNING", "clone-pod", List.of("step-run"), null)));
         when(k8s.podLog("c1", "t1", "ns1", "clone-pod", "step-run", 1024, null))
                 .thenReturn(new K8sPipelineClient.CappedLog("live!\n", false, 6));
@@ -499,7 +502,7 @@ class PipelineRunServiceTest {
     private void aRunningNodeWithOneContainer() {
         when(runMapper.selectByRunName("r1")).thenReturn(running("r1"));
         when(k8s.steps("c1", "t1", "ns1", "r1")).thenReturn(List.of(
-                new com.coding.common.models.pipeline.PipelineStepRefDTO(
+                new PipelineStepRefDTO(
                         "build", "RUNNING", "build-pod", List.of("step-build"), null)));
     }
 
@@ -666,9 +669,9 @@ class PipelineRunServiceTest {
         // 还在跑的那条路（现抓）也要一样 —— 两条路的段头不能长得不一样
         when(runMapper.selectByRunName("r1")).thenReturn(runningWithCanvas("r1"));
         when(k8s.steps("c1", "t1", "ns1", "r1")).thenReturn(List.of(
-                new com.coding.common.models.pipeline.PipelineStepRefDTO(
+                new PipelineStepRefDTO(
                         "git-l8x31", "RUNNING", "git-pod", List.of("step-run"), null),
-                new com.coding.common.models.pipeline.PipelineStepRefDTO(
+                new PipelineStepRefDTO(
                         "image-m2k9", "RUNNING", "image-pod", List.of("step-build"), null)));
         when(k8s.podLog(anyString(), any(), anyString(), anyString(), anyString(), anyInt(), any()))
                 .thenReturn(new K8sPipelineClient.CappedLog("x\n", false, 2));
@@ -747,7 +750,7 @@ class PipelineRunServiceTest {
         svc.delete("r1");
 
         verify(runMapper).hasWorkspaceReference("c1", "ns1", "ws");
-        org.mockito.Mockito.verifyNoInteractions(k8s);
+        Mockito.verifyNoInteractions(k8s);
     }
 
     @Test
@@ -756,7 +759,7 @@ class PipelineRunServiceTest {
         row.setWorkspacePvc("ws");
         when(runMapper.selectByRunName("r1")).thenReturn(row);
         when(runMapper.deleteById(row.getId())).thenReturn(1);
-        org.mockito.Mockito.doThrow(new IllegalStateException("cluster unavailable"))
+        Mockito.doThrow(new IllegalStateException("cluster unavailable"))
                 .when(k8s).deleteRetryWorkspace("c1", null, "ns1", "ws");
 
         svc.delete("r1");
@@ -793,7 +796,7 @@ class PipelineRunServiceTest {
     void deletingChecksTheNamespaceBoundaryFromTheStoredRow() {
         // ⭐ run 名是调用方给的，边界必须取**库里那行**（与 logs / get 同一条）
         when(runMapper.selectByRunName("r1")).thenReturn(archived("r1"));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(
+        Mockito.doThrow(new CloudPlatformException(
                         EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "无权访问该命名空间：ns1"))
                 .when(access).assertAccessible(any(), any());
 
@@ -810,7 +813,7 @@ class PipelineRunServiceTest {
         // ⭐ 已归档的日志路径**不经过集群** —— k8s-server 侧的分配表兜不住它，
         //    只有这里拦得住。日志按 spec §10.1.2 是可能含敏感内容的东西。
         when(runMapper.selectByRunName("r1")).thenReturn(archived("r1"));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(
+        Mockito.doThrow(new CloudPlatformException(
                         EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "无权访问该命名空间：ns1"))
                 .when(access).assertAccessible(any(), any());
 
@@ -836,11 +839,11 @@ class PipelineRunServiceTest {
     void theStepsOfARunningRunAreFetchedLive() {
         when(runMapper.selectByRunName("r1")).thenReturn(running("r1"));
         when(k8s.steps("c1", "t1", "ns1", "r1")).thenReturn(List.of(
-                new com.coding.common.models.pipeline.PipelineStepRefDTO(
+                new PipelineStepRefDTO(
                         "clone", "SUCCEEDED", "clone-pod", List.of("step-run"), null)));
 
         assertThat(svc.steps("r1", ctx))
-                .extracting(com.coding.common.models.pipeline.PipelineStepRefDTO::nodeName)
+                .extracting(PipelineStepRefDTO::nodeName)
                 .containsExactly("clone");
     }
 
@@ -865,7 +868,7 @@ class PipelineRunServiceTest {
     @Test
     void theStepsOfAnotherTenantsRunAreRefused() {
         when(runMapper.selectByRunName("r1")).thenReturn(running("r1"));
-        org.mockito.Mockito.doThrow(new CloudPlatformException(
+        Mockito.doThrow(new CloudPlatformException(
                         EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "无权访问该命名空间：ns1"))
                 .when(access).assertAccessible(any(), any());
 

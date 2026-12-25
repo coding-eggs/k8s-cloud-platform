@@ -6,11 +6,13 @@ import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppEventsRequestDTO;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
+import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppStatusRequestDTO;
 import com.coding.common.models.app.AppStatusResultDTO;
+import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetRequestDTO;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import org.springframework.http.HttpMethod;
@@ -18,6 +20,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 应用编排的集群侧调用（渲染 / 落盘 / 清理 / 状态）。 */
 @Component
@@ -34,9 +37,9 @@ public class K8sAppClient {
                 gateway.responseType(AppRenderResultDTO.class));
     }
 
-    public List<com.coding.common.models.app.AppObjectRefDTO> apply(AppApplyRequestDTO body) {
+    public List<AppObjectRefDTO> apply(AppApplyRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/application/apply", Map.of(), body,
-                gateway.listResponseType(com.coding.common.models.app.AppObjectRefDTO.class));
+                gateway.listResponseType(AppObjectRefDTO.class));
     }
 
     public Integer prune(AppPruneRequestDTO body) {
@@ -77,11 +80,11 @@ public class K8sAppClient {
     }
 
     /** 集群里所有 Service 已占用的 nodePort。 */
-    public List<com.coding.common.models.app.NodePortUseDTO> usedNodePorts(String clusterId) {
-        List<com.coding.common.models.app.NodePortUseDTO> out = gateway.exchange(HttpMethod.GET,
+    public List<NodePortUseDTO> usedNodePorts(String clusterId) {
+        List<NodePortUseDTO> out = gateway.exchange(HttpMethod.GET,
                 "/application/node-ports", Map.of("clusterId", clusterId), null,
-                gateway.listResponseType(com.coding.common.models.app.NodePortUseDTO.class));
-        return java.util.Objects.requireNonNull(out, "未返回 NodePort 占用情况");
+                gateway.listResponseType(NodePortUseDTO.class));
+        return Objects.requireNonNull(out, "未返回 NodePort 占用情况");
     }
 
     /** 下发/删除命名空间的应用端口池 ListenerSet；ListenerSet CRD 缺失返回 false。 */

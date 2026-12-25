@@ -9,6 +9,7 @@ import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.HarborExternalSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.OtelEsSecretRequestDTO;
@@ -25,8 +26,11 @@ import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
 import com.coding.common.models.k8s.dto.TlsSecretRequestDTO;
 import com.coding.common.models.k8s.dto.ThanosObjstoreRequestDTO;
 import com.coding.common.models.system.ResponseData;
+import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.ServerSideApply;
+import com.coding.k8score.operations.core.CoreV1NodeOperations;
+import com.coding.k8score.operations.core.GpuOperatorPreflight;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.CalicoHostEndpoints;
@@ -64,17 +68,24 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * 集群域 - 组件安装/升级（S3.6，**PLATFORM 边界**）。
@@ -97,8 +108,8 @@ public class ComponentInstallController implements AccessBoundaryAware {
     /** values 以 JSON 写入 .yaml 文件 —— JSON 是合法的 YAML 子集，helm 能正确解析。 */
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    private static final tools.jackson.dataformat.yaml.YAMLMapper YAML =
-            tools.jackson.dataformat.yaml.YAMLMapper.builder().build();
+    private static final YAMLMapper YAML =
+            YAMLMapper.builder().build();
 
     /** 渲染结果直接落盘（超大 chart，不建 Helm release）；取值与 platform-api 共用一份 */
     private static final String APPLY_SERVER_SIDE = ReleaseInstallSpecDTO.APPLY_SERVER_SIDE;
@@ -158,7 +169,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
 
         List<ComponentInstallResultDTO.ReleaseStatusDTO> statuses = new ArrayList<>();
-        var readinessNotes = new java.util.LinkedHashSet<String>();
+        var readinessNotes = new LinkedHashSet<String>();
         boolean allOk = true;
         String firstError = null;
 
@@ -292,7 +303,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 // Longhorn 自有节点、磁盘及 CSI 验收，保持严格等待。
                 var wait = longhorn ? null : ComponentReadiness.prepare(clientFactory.getAdminClient(request.getClusterId()),
                         spec.getNamespace(), rendered.output());
-                java.util.function.Supplier<HelmResult> install = () -> wait == null
+                Supplier<HelmResult> install = () -> wait == null
                         ? helm.apply(kubeconfig, chartDir, preparedValues, spec.getReleaseName(), spec.getNamespace(), labels(request))
                         : helm.applyComponent(kubeconfig, chartDir, preparedValues, spec.getReleaseName(),
                                 spec.getNamespace(), labels(request), wait);
@@ -824,8 +835,8 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 || request.getListeners() == null || request.getListeners().isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "external-gateway 参数不完整");
         }
-        java.util.Set<String> names = new java.util.HashSet<>();
-        java.util.Set<String> portHosts = new java.util.HashSet<>();
+        Set<String> names = new HashSet<>();
+        Set<String> portHosts = new HashSet<>();
         for (GatewayListenerDTO l : request.getListeners()) {
             if (isBlank(l.getName()) || !names.add(l.getName())
                     || l.getPort() == null || l.getPort() < 1 || l.getPort() > 65535) {
@@ -840,7 +851,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                                 + " host=" + (host.isEmpty() ? "(空)" : host));
             }
             String protocol = l.getProtocol() == null ? ""
-                    : l.getProtocol().toUpperCase(java.util.Locale.ROOT);
+                    : l.getProtocol().toUpperCase(Locale.ROOT);
             if (!ExternalGatewayObjects.PROTOCOLS.contains(protocol)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "不支持的监听协议：" + l.getProtocol());
@@ -1030,7 +1041,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 continue;
             }
             try {
-                tools.jackson.databind.JsonNode root = YAML.readTree(doc);
+                JsonNode root = YAML.readTree(doc);
                 if (root == null || !"CustomResourceDefinition".equals(root.path("kind").asString(""))) {
                     continue;
                 }
@@ -1059,10 +1070,10 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
             }
             var client = clientFactory.getAdminClient(request.getClusterId());
-            var nodes = new com.coding.k8score.operations.core.CoreV1NodeOperations(client,
-                    new com.coding.k8score.converter.impl.core.CoreV1NodeConverter());
-            var live = new com.coding.k8score.operations.core.GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
-            String blocked = com.coding.common.models.k8s.dto.GpuOperatorPolicy.valuesBlock(live, spec.getValues());
+            var nodes = new CoreV1NodeOperations(client,
+                    new CoreV1NodeConverter());
+            var live = new GpuOperatorPreflight(client, nodes).inspect(request.getClusterId());
+            String blocked = GpuOperatorPolicy.valuesBlock(live, spec.getValues());
             if (blocked != null) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, blocked);
             }

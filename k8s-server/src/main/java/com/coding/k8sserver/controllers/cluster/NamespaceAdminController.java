@@ -1,17 +1,21 @@
 package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.k8s.dto.admin.AdminNamespaceKeyRequest;
+import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.services.CertificateAllocationGuard;
 import com.coding.k8sserver.services.K8sProvisioningService;
+import com.coding.k8sserver.services.NamespaceAllocationLabels;
+import com.coding.k8sserver.services.NamespaceRecoveryWorker;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -35,13 +39,13 @@ public class NamespaceAdminController implements AccessBoundaryAware {
     private final K8sProvisioningService provisioning;
 
     private final CertificateAllocationGuard caGuard;
-    private final com.coding.k8sserver.services.NamespaceRecoveryWorker recovery;
+    private final NamespaceRecoveryWorker recovery;
 
-    private final com.coding.k8sserver.services.NamespaceAllocationLabels allocationLabels;
+    private final NamespaceAllocationLabels allocationLabels;
 
     @Operation(summary = "补齐命名空间的分配标识")
     @PostMapping("/allocation-label")
-    public ResponseData<Void> label(@org.springframework.web.bind.annotation.RequestParam String allocationId) {
+    public ResponseData<Void> label(@RequestParam String allocationId) {
         allocationLabels.ensure(allocationId);
         return new ResponseData<>();
     }
@@ -70,7 +74,7 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
     @Operation(summary = "预览回收命名空间涉及的资源")
     @PostMapping("/recovery-preview")
-    public ResponseData<com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview> preview(@RequestBody AdminNamespaceKeyRequest req) {
+    public ResponseData<NamespaceRecoveryPreview> preview(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.recoveryPreview(req.getClusterId(), req.getNamespace()));
     }
 

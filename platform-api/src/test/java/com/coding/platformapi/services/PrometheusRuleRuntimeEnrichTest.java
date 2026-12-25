@@ -8,6 +8,8 @@ import com.coding.platformapi.metrics.PromRulesClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,7 +50,7 @@ class PrometheusRuleRuntimeEnrichTest {
         dto.setName(name);
         dto.setClusterId("c1");
         // 建得很早 → 过了宽限期，missing 判定会真的生效
-        dto.setCreationTime(java.time.Instant.now().minus(java.time.Duration.ofHours(1)).toString());
+        dto.setCreationTime(Instant.now().minus(Duration.ofHours(1)).toString());
         PrometheusRuleDTO.Group g = new PrometheusRuleDTO.Group();
         g.setName("app");
         PrometheusRuleDTO.Rule r = new PrometheusRuleDTO.Rule();

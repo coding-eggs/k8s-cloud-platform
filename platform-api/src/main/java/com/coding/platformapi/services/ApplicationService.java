@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppEventsRequestDTO;
+import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -21,12 +22,14 @@ import com.coding.platformapi.models.ApplicationCreateRequest;
 import com.coding.platformapi.models.ApplicationDeleteRequest;
 import com.coding.platformapi.models.ApplicationOptionsView;
 import com.coding.platformapi.models.ApplicationView;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +39,7 @@ import java.util.UUID;
  * 应用台账：建、查、删与新建表单的可选项。服务、依赖、发布分别在
  * {@link AppServiceConfigService}、{@link AppDependencyService}、{@link AppReleaseService}。集群写入一律经 k8s-server。
  */
-@lombok.extern.slf4j.Slf4j
+@Slf4j
 @Service
 public class ApplicationService {
 
@@ -134,7 +137,7 @@ public class ApplicationService {
         PlatformApplication app = require(appId, tenantId);
         AppEventsRequestDTO req = new AppEventsRequestDTO();
         req.setClusterId(app.getClusterId());
-        req.setContext(com.coding.common.models.app.AppExecutionContext.from(app));
+        req.setContext(AppExecutionContext.from(app));
         req.setNamespace(app.getNamespace());
         req.setAppId(app.getId());
         req.setLimit(limit);
@@ -188,7 +191,7 @@ public class ApplicationService {
 
     /** clusterId → 集群名（一次查全表；集群数量很小） */
     private Map<String, String> clusterNames(boolean enabledOnly) {
-        Map<String, String> out = new java.util.HashMap<>();
+        Map<String, String> out = new HashMap<>();
         for (ClusterService.ClusterOption c : clusters.options()) {
             if (!enabledOnly || Integer.valueOf(1).equals(c.enabled())) {
                 out.put(c.clusterId(), c.clusterName());
@@ -220,7 +223,7 @@ public class ApplicationService {
         if (!stale.isEmpty()) {
             AppPruneRequestDTO prune = new AppPruneRequestDTO();
             prune.setClusterId(row.getClusterId());
-            prune.setContext(com.coding.common.models.app.AppExecutionContext.from(row));
+            prune.setContext(AppExecutionContext.from(row));
             prune.setObjects(stale);
             // 删除应用时保留持久卷声明，清理请求只删除其余待清理对象。
             prune.setDeletePvc(false);
@@ -267,7 +270,7 @@ public class ApplicationService {
             unique.putIfAbsent(a.getClusterId() + "/" + a.getNamespace(), t);
         }
         out.setTargets(unique.values().stream()
-                .sorted(java.util.Comparator.comparing(ApplicationOptionsView.Target::getClusterName)
+                .sorted(Comparator.comparing(ApplicationOptionsView.Target::getClusterName)
                         .thenComparing(ApplicationOptionsView.Target::getNamespace))
                 .toList());
         return out;

@@ -1,13 +1,22 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformRoleMapper;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
 import com.coding.data.mapper.auth.PlatformUserRoleMapper;
+import com.coding.data.mapper.auth.PlatformUserTenantMapper;
+import com.coding.data.mapper.auth.PlatformUserTenantRoleMapper;
 import com.coding.data.models.auth.PlatformRole;
 import com.coding.data.models.auth.PlatformUser;
+import com.coding.data.models.system.TokenUserInfo;
+import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.UserCreateRequest;
+import com.coding.platformapi.models.UserUpdateRequest;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -24,16 +33,16 @@ class UserServiceTest {
     PlatformUserMapper userMapper = mock(PlatformUserMapper.class);
     PlatformUserRoleMapper urMapper = mock(PlatformUserRoleMapper.class);
     PlatformRoleMapper roleMapper = mock(PlatformRoleMapper.class);
-    com.coding.data.mapper.auth.PlatformTenantMapper tenantMapper =
-            mock(com.coding.data.mapper.auth.PlatformTenantMapper.class);
+    PlatformTenantMapper tenantMapper =
+            mock(PlatformTenantMapper.class);
     PasswordEncoder encoder = mock(PasswordEncoder.class);
-    com.coding.data.mapper.auth.PlatformUserTenantMapper utMapper =
-            mock(com.coding.data.mapper.auth.PlatformUserTenantMapper.class);
-    com.coding.data.mapper.auth.PlatformUserTenantRoleMapper utrMapper =
-            mock(com.coding.data.mapper.auth.PlatformUserTenantRoleMapper.class);
-    com.coding.common.security.AuthContext auth = mock(com.coding.common.security.AuthContext.class);
-    private final com.coding.platformapi.k8s.K8sLifecycleClient adminClient = mock(com.coding.platformapi.k8s.K8sLifecycleClient.class);
-    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient, org.mockito.Mockito.mock(com.coding.platformapi.services.AuthorizationInvalidation.class));
+    PlatformUserTenantMapper utMapper =
+            mock(PlatformUserTenantMapper.class);
+    PlatformUserTenantRoleMapper utrMapper =
+            mock(PlatformUserTenantRoleMapper.class);
+    AuthContext auth = mock(AuthContext.class);
+    private final K8sLifecycleClient adminClient = mock(K8sLifecycleClient.class);
+    UserService svc = new UserService(userMapper, urMapper, roleMapper, tenantMapper, encoder, utMapper, utrMapper, auth, adminClient, Mockito.mock(AuthorizationInvalidation.class));
 
     private PlatformUser user(String id, String username, int status) {
         var u = new PlatformUser();
@@ -44,13 +53,13 @@ class UserServiceTest {
     }
 
     private void actingAs(String username) {
-        var t = new com.coding.data.models.system.TokenUserInfo();
+        var t = new TokenUserInfo();
         t.setUsername(username);
         when(auth.current()).thenReturn(t);
     }
 
-    private com.coding.platformapi.models.UserUpdateRequest upd(String id, String displayName, String email, Integer status) {
-        var r = new com.coding.platformapi.models.UserUpdateRequest();
+    private UserUpdateRequest upd(String id, String displayName, String email, Integer status) {
+        var r = new UserUpdateRequest();
         r.setId(id);
         r.setDisplayName(displayName);
         r.setEmail(email);
@@ -85,9 +94,9 @@ class UserServiceTest {
     @Test void cannot_disable_last_enabled_admin() {
         actingAs("root");
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(user("u1", "bob", 1));
-        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(java.util.List.of("u1", "u2"));
-        when(userMapper.selectByIds(java.util.List.of("u1", "u2")))
-            .thenReturn(java.util.List.of(user("u1", "bob", 1), user("u2", "old", 0)));   // u2 已禁用
+        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(List.of("u1", "u2"));
+        when(userMapper.selectByIds(List.of("u1", "u2")))
+            .thenReturn(List.of(user("u1", "bob", 1), user("u2", "old", 0)));   // u2 已禁用
         assertThatThrownBy(() -> svc.update(upd("u1", "Bob", null, 0)))
             .isInstanceOf(CloudPlatformException.class).hasMessageContaining("管理员");
     }
@@ -95,9 +104,9 @@ class UserServiceTest {
     @Test void disabling_admin_ok_when_another_enabled_admin_remains() {
         actingAs("root");
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(user("u1", "bob", 1));
-        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(java.util.List.of("u1", "u2"));
-        when(userMapper.selectByIds(java.util.List.of("u1", "u2")))
-            .thenReturn(java.util.List.of(user("u1", "bob", 1), user("u2", "root", 1)));
+        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(List.of("u1", "u2"));
+        when(userMapper.selectByIds(List.of("u1", "u2")))
+            .thenReturn(List.of(user("u1", "bob", 1), user("u2", "root", 1)));
         svc.update(upd("u1", "Bob", null, 0));
         verify(userMapper).updateProfile("u1", "Bob", null, (byte) 0);
     }
@@ -107,7 +116,7 @@ class UserServiceTest {
     @Test void delete_soft_deletes_and_drops_every_grant() {
         actingAs("root");
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(user("u1", "bob", 1));
-        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(java.util.List.of());
+        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(List.of());
         svc.delete("u1");
         verify(userMapper).softDelete("u1");
         verify(urMapper).deleteByUser("u1");
@@ -126,8 +135,8 @@ class UserServiceTest {
     @Test void cannot_delete_last_enabled_admin() {
         actingAs("root");
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(user("u1", "bob", 1));
-        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(java.util.List.of("u1"));
-        when(userMapper.selectByIds(java.util.List.of("u1"))).thenReturn(java.util.List.of(user("u1", "bob", 1)));
+        when(urMapper.selectUserIdsByRoleCode("admin")).thenReturn(List.of("u1"));
+        when(userMapper.selectByIds(List.of("u1"))).thenReturn(List.of(user("u1", "bob", 1)));
         assertThatThrownBy(() -> svc.delete("u1")).isInstanceOf(CloudPlatformException.class).hasMessageContaining("管理员");
         verify(userMapper, never()).softDelete(any());
     }
@@ -203,15 +212,15 @@ class UserServiceTest {
 
     @Test void platform_roles_of_returns_linked_roles() {
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(new PlatformUser());
-        when(urMapper.selectRoleIdsByUser("u1")).thenReturn(java.util.List.of("r1", "r2"));
-        when(roleMapper.selectByIds(java.util.List.of("r1", "r2"))).thenReturn(java.util.List.of(platformRole("r1"), platformRole("r2")));
+        when(urMapper.selectRoleIdsByUser("u1")).thenReturn(List.of("r1", "r2"));
+        when(roleMapper.selectByIds(List.of("r1", "r2"))).thenReturn(List.of(platformRole("r1"), platformRole("r2")));
         var roles = svc.platformRolesOf("u1");
         assertThat(roles).extracting(PlatformRole::getId).containsExactly("r1", "r2");
     }
 
     @Test void platform_roles_of_empty_links_skips_role_query() {
         when(userMapper.selectByPrimaryKey("u1")).thenReturn(new PlatformUser());
-        when(urMapper.selectRoleIdsByUser("u1")).thenReturn(java.util.List.of());
+        when(urMapper.selectRoleIdsByUser("u1")).thenReturn(List.of());
         assertThat(svc.platformRolesOf("u1")).isEmpty();
         verify(roleMapper, never()).selectByIds(any());
     }
@@ -243,10 +252,10 @@ class UserServiceTest {
         var role = platformRole("r");
         role.setCode("admin");
         when(roleMapper.selectByPrimaryKey("r")).thenReturn(role);
-        when(utMapper.selectTenantIdsByUser("u")).thenReturn(java.util.List.of("t"));
+        when(utMapper.selectTenantIdsByUser("u")).thenReturn(List.of("t"));
         when(utMapper.hasAllocations("t")).thenReturn(true);
         when(urMapper.deleteByUserAndRole("u","r")).thenReturn(1);
-        org.mockito.Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
+        Mockito.doThrow(new IllegalStateException("CA")).when(adminClient).checkCaMembership("t");
         assertThatThrownBy(() -> svc.revokePlatformRole("u","r")).hasMessage("CA");
         verify(utMapper).lockTenant("t");
     }

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.image.ImageRewriter;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
@@ -56,7 +57,7 @@ public final class ChartImageOverlay {
         }
         // Longhorn 模板在 repository 前强制补 registry。只改全局 registry，覆盖 CSI 和运行时镜像。
         if ("longhorn".equals(chartName(chartDir))) {
-            String registry = com.coding.common.models.image.ImageReference.prefix(host, project) + "/docker.io";
+            String registry = ImageReference.prefix(host, project) + "/docker.io";
             return Map.of("global", Map.of("imageRegistry", registry));
         }
         if (ChartImagePins.skipRewrite(chartDir)) {

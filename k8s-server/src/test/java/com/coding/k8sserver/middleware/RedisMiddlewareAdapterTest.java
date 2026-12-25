@@ -1,7 +1,9 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -183,7 +185,7 @@ class RedisMiddlewareAdapterTest {
     @Test
     void scalingClusterKeepsFollowersInSync() {
         var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setReplicas(5);
 
         adapter.applyScale(live, RedisMiddlewareAdapter.CLUSTER, scale);
@@ -195,7 +197,7 @@ class RedisMiddlewareAdapterTest {
     @Test
     void scaleClampsClusterToThreeShards() {
         var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setReplicas(1);
 
         adapter.applyScale(live, RedisMiddlewareAdapter.CLUSTER, scaleReq);
@@ -206,7 +208,7 @@ class RedisMiddlewareAdapterTest {
     @Test
     void unknownModeIsRejected() {
         var r = req("REPLICA", 1);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.buildCreate(r))
+        Assertions.assertThatThrownBy(() -> adapter.buildCreate(r))
                 .hasMessageContaining("不支持的形态");
     }
 
@@ -258,7 +260,7 @@ class RedisMiddlewareAdapterTest {
     @Test
     void ensureMetricsAddsExporterIdempotently() {
         var live = adapter.buildCreate(req("STANDALONE", 1)).get(0).resource();
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-redis-abc12345");
 
         assertThat(adapter.ensureMetrics(live, RedisMiddlewareAdapter.REDIS, scaleReq)).isTrue();
@@ -270,7 +272,7 @@ class RedisMiddlewareAdapterTest {
     @Test
     void ensureMetricsSkipsSentinelCr() {
         var live = adapter.buildCreate(req("SENTINEL", 3)).get(1).resource();   // RedisSentinel
-        var scaleReq = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scaleReq = new MiddlewareScaleRequestDTO();
         scaleReq.setName("mw-redis-abc12345");
 
         assertThat(adapter.ensureMetrics(live, RedisMiddlewareAdapter.SENTINEL, scaleReq)).isFalse();

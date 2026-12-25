@@ -1,5 +1,7 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.models.image.ImageMirroring;
+import com.coding.k8sserver.middleware.MiddlewareOperatorCatalog;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -252,7 +254,7 @@ class ChartImageRenderGuardTest {
     @CsvSource({"false, None", "true, Webhook"})
     void milvusConversionMatchesWebhookService(boolean enabled, String strategy) throws Exception {
         assumeTrue(helmAvailable(), "本机没有 helm，跳过渲染检查");
-        var entry = new com.coding.k8sserver.middleware.MiddlewareOperatorCatalog().require("milvus");
+        var entry = new MiddlewareOperatorCatalog().require("milvus");
         var chart = CHARTS.resolve("middleware/milvus").resolve(entry.chartVersion()).resolve("chart");
         var output = render(chart, Map.of("enableWebhook", enabled, "installCRDs", true), "--is-upgrade");
         Map<String, JsonNode> crds = new LinkedHashMap<>();
@@ -382,7 +384,7 @@ class ChartImageRenderGuardTest {
                         return path.split("/").length == 4
                                 // harbor 永远官方；calico 是 CNI（自举），整份不改写
                                 && !path.contains("/harbor/")
-                                && !com.coding.common.models.image.ImageMirroring.officialOnlyChart(path.split("/")[1]);
+                                && !ImageMirroring.officialOnlyChart(path.split("/")[1]);
                     })
                     .sorted()
                     .toList();

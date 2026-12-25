@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import org.springframework.http.MediaType;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.*;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
@@ -16,6 +17,8 @@ import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.controllers.namespace.WorkloadController;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import io.fabric8.kubernetes.api.model.apps.*;
 import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import java.math.BigDecimal;
@@ -23,6 +26,7 @@ import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -55,7 +59,7 @@ class WorkloadGpuServiceTest {
                         "capacity",Map.of("memory",Map.of("value","24Gi"))))));
         var slices = new GenericKubernetesResourceList();
         slices.setItems(List.of(slice));
-        when(client.genericKubernetesResources(any(io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext.class)).list()).thenReturn(slices);
+        when(client.genericKubernetesResources(any(CustomResourceDefinitionContext.class)).list()).thenReturn(slices);
         var approved = new GpuNamespaceQuota.Row(SKU,KEY,"DRA",2L,2L,0L);
         var unapproved = new GpuNamespaceQuota.Row("A100","deviceclass.resource.kubernetes.io/a100","DRA",null,null,null);
         when(quotas.read(eq(query),any())).thenReturn(new GpuNamespaceQuota.View("uid",5L,state,null,
@@ -115,7 +119,7 @@ class WorkloadGpuServiceTest {
 
     @Test void submitAndPreviewVerifyFinalTemplateWhenCalledDirectly() {
         observe("EFFECTIVE");
-        var pods = mock(io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation.class);
+        var pods = mock(AnyNamespaceOperation.class);
         var podOperations = client.pods();
         doReturn(pods).when(podOperations).inAnyNamespace();
         when(pods.list()).thenReturn(new PodListBuilder().withNewMetadata().withResourceVersion("12").endMetadata().build());
@@ -158,7 +162,7 @@ class WorkloadGpuServiceTest {
         doThrow(invalid).when(gpu).validate(any(),eq("cluster"));
         doThrow(invalid).when(gpu).preview(any());
         var mvc = MockMvcBuilders.standaloneSetup(
-                new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS)))
+                new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         for (var path : List.of("/workloads","/workloads/gpu-preview")) {
             mvc.perform(post(path)
@@ -180,12 +184,12 @@ class WorkloadGpuServiceTest {
         when(factory.getWorkloadOperation("cluster", "tenant", false)).thenReturn(ops);
         when(ops.withPodGuard(any())).thenReturn(ops);
         when(ops.withSchedulingGuards(any(), any())).thenReturn(ops);
-        var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling, org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+        var controller = new WorkloadController(factory, access, mock(WorkloadGpuService.class), scheduling, Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
         var body = workload(SKU, KEY, BigDecimal.ONE);
         body.setClusterId("other-cluster");
         assertThatThrownBy(() -> controller.create("tenant", "cluster", body))
-                .isInstanceOf(com.coding.common.exception.CloudPlatformException.class);
-        org.mockito.Mockito.verifyNoInteractions(factory, ops);
+                .isInstanceOf(CloudPlatformException.class);
+        Mockito.verifyNoInteractions(factory, ops);
         body.setClusterId("cluster");
         when(ops.create(body)).thenReturn(body);
         controller.create("tenant", "cluster", body);
@@ -200,7 +204,7 @@ class WorkloadGpuServiceTest {
     @Test void namespaceAccessIsResolvedBeforeClusterReads() {
         var access = mock(ResourceAccessResolver.class);
         var gpu = mock(WorkloadGpuService.class);
-        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), org.mockito.Mockito.mock(com.coding.k8sserver.services.BusinessCredentials.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+        var controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu, mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
         doThrow(new IllegalArgumentException("denied")).when(access).resolveNamespacedAccess("tenant","cluster","space");
         var body = workload(SKU,KEY,BigDecimal.ONE);
         assertThatThrownBy(() -> controller.gpuPreview(body)).hasMessage("denied");
@@ -263,14 +267,14 @@ class WorkloadGpuServiceTest {
         observe("EFFECTIVE");
         var old = deployment("v1", 2);
         var template = old.getSpec().getTemplate();
-        template.getMetadata().setAnnotations(new java.util.HashMap<>());
+        template.getMetadata().setAnnotations(new HashMap<>());
         template.getSpec().setDnsPolicy("ClusterFirst");
         template.getSpec().setRestartPolicy("Always");
         var converter = new WorkloadConverter();
         var next = converter.convertDeployment(converter.revert(old));
         next.getSpec().setStrategy(rolling("25%", "25%"));
         service.validateUpdate("cluster", old, next);
-        next.getSpec().getTemplate().getMetadata().setAnnotations(java.util.Map.of("example.com/rev", "2"));
+        next.getSpec().getTemplate().getMetadata().setAnnotations(Map.of("example.com/rev", "2"));
         assertThatThrownBy(() -> service.validateUpdate("cluster", old, next)).hasMessageContaining("剩余配额不足");
     }
 

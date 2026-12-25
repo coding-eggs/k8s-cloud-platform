@@ -10,6 +10,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -332,7 +333,7 @@ public class WorkloadValidator {
     }
 
     private Map<String, ProbeDTO> probeEntries(ContainerDTO c) {
-        Map<String, ProbeDTO> m = new java.util.LinkedHashMap<>();
+        Map<String, ProbeDTO> m = new LinkedHashMap<>();
         m.put("livenessProbe", c.getLivenessProbe());
         m.put("readinessProbe", c.getReadinessProbe());
         m.put("startupProbe", c.getStartupProbe());
@@ -347,9 +348,9 @@ public class WorkloadValidator {
         String s = intOrString.trim();
         try {
             if (s.endsWith("%")) {
-                return new java.math.BigDecimal(s.substring(0, s.length() - 1)).signum() == 0;
+                return new BigDecimal(s.substring(0, s.length() - 1)).signum() == 0;
             }
-            return new java.math.BigDecimal(s).signum() == 0;
+            return new BigDecimal(s).signum() == 0;
         } catch (NumberFormatException e) {
             throw err("无法解析 maxSurge/maxUnavailable: " + intOrString);
         }

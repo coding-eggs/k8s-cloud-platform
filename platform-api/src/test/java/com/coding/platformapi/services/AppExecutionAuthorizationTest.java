@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.components.jwt.AuthorizationView;
 import org.springframework.security.core.context.SecurityContextHolder;
+import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.security.AuthContext;
@@ -12,14 +13,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class AppExecutionAuthorizationTest {
     @Test void rechecksPermissionAndOriginalAllocationAtEveryStage() {
         var jwt = mock(JwtDecoder.class);
-        var auth = new AuthContext(tools.jackson.databind.json.JsonMapper.builder().build(), "data");
+        var auth = new AuthContext(JsonMapper.builder().build(), "data");
         var permissions = mock(PermissionClosureService.class);
         var allocations = mock(PlatformTenantNamespaceMapper.class);
         var checks = new AppExecutionAuthorization(jwt, auth, permissions, allocations);
@@ -34,8 +37,8 @@ class AppExecutionAuthorizationTest {
         allocation.setNamespaceUid("uid");
         when(allocations.selectByTenantClusterNs("t", "c", "ns")).thenReturn(allocation);
         when(jwt.decode("token")).thenReturn(Jwt.withTokenValue("token").header("alg","test").subject("u")
-                .claim("data", java.util.Map.of("username", "u", "tenantInfo", java.util.Map.of("tenantId", "t")))
-                .expiresAt(java.time.Instant.now().plusSeconds(60)).build());
+                .claim("data", Map.of("username", "u", "tenantInfo", Map.of("tenantId", "t")))
+                .expiresAt(Instant.now().plusSeconds(60)).build());
         when(permissions.view("u","t")).thenReturn(new AuthorizationView(List.of(), List.of("tenant:application:write"), true));
         var previous = SecurityContextHolder.getContext();
         assertThatThrownBy(() -> {

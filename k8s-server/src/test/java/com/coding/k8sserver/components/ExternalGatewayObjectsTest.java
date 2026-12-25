@@ -3,6 +3,7 @@ package com.coding.k8sserver.components;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -131,7 +132,7 @@ class ExternalGatewayObjectsTest {
                 .containsEntry("platform.coding/ingress-https-secret", "demo-tls");
         assertThat(ExternalGatewayObjects.applicationHttps(gateway)).isEqualTo(custom);
         gateway.getMetadata().getAnnotations().remove("platform.coding/ingress-https-secret");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ExternalGatewayObjects.applicationHttps(gateway))
+        Assertions.assertThatThrownBy(() -> ExternalGatewayObjects.applicationHttps(gateway))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

@@ -3,6 +3,7 @@ package com.coding.k8sserver.services;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO.Result;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
+import com.coding.k8score.operations.core.DraInventory;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
@@ -56,7 +57,7 @@ public class GpuValidationJobs {
         if (!"linux".equals(node.getOs()) || node.getArch() == null || !DIGEST.containsKey(node.getArch())) {
             return status(existing, "BLOCKED", "当前节点操作系统或架构缺少已核验的 CUDA 镜像");
         }
-        com.coding.k8score.operations.core.DraInventory.populate(client,List.of(node));
+        DraInventory.populate(client,List.of(node));
         var gpu = node.getGpu();
         if (gpu == null || !"WHOLE".equals(gpu.getMode()) || !gpu.getResources().containsKey(req.getResourceKey())
                 || !canonical(req.getExpectedProduct()).equals(canonical(gpu.getResources().get(req.getResourceKey()).getProduct()))
@@ -64,7 +65,7 @@ public class GpuValidationJobs {
             return status(existing, "BLOCKED", "测试节点的 GPU 数量、型号或调度条件已变化。");
         }
         try {
-            com.coding.k8score.operations.core.DraInventory.ensureClass(client,req.getResourceKey(),gpu.getResources().get(req.getResourceKey()));
+            DraInventory.ensureClass(client,req.getResourceKey(),gpu.getResources().get(req.getResourceKey()));
             String conflict = ensureInfrastructure(client);
             if (conflict != null) {
                 return status(existing, "BLOCKED", conflict);

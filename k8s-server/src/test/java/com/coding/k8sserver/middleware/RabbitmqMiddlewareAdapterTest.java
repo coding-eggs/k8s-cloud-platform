@@ -1,6 +1,7 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
+import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
 
@@ -71,7 +72,7 @@ class RabbitmqMiddlewareAdapterTest {
     @Test
     void scalingSingleToMoreReplicasIsRejected() {
         var live = adapter.buildCreate(req("SINGLE", 1)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("SINGLE");
         scale.setReplicas(3);
 
@@ -82,7 +83,7 @@ class RabbitmqMiddlewareAdapterTest {
     @Test
     void scalingClusterUpdatesReplicas() {
         var live = adapter.buildCreate(req("CLUSTER", 3)).get(0).resource();
-        var scale = new com.coding.common.models.middleware.MiddlewareScaleRequestDTO();
+        var scale = new MiddlewareScaleRequestDTO();
         scale.setMode("CLUSTER");
         scale.setReplicas(5);
 

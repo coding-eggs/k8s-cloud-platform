@@ -7,6 +7,7 @@ import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.AppDependencySecretRequestDTO;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
@@ -18,9 +19,12 @@ import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.*;
@@ -30,7 +34,7 @@ class BusinessPodPolicyTest {
     private final KubernetesClient client = mock();
     private final NonNamespaceOperation<Secret, SecretList, Resource<Secret>> namespace = mock();
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void setup() {
         MixedOperation<Secret, SecretList, Resource<Secret>> secrets = mock();
         when(client.secrets()).thenReturn(secrets);
@@ -42,7 +46,7 @@ class BusinessPodPolicyTest {
     private final PlatformAppDependencyMapper dependencies = mock();
     private final PlatformTenantNamespaceMapper allocations = mock();
     private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, mock(CertificateAccess.class), instances, dependencies,
-            new ManagedResourceGuard("platform-system"), allocations, tools.jackson.databind.json.JsonMapper.builder().build());
+            new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build());
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
     private Secret secret(String name, String type) {
@@ -230,13 +234,13 @@ class BusinessPodPolicyTest {
         dep.setDepKey("db");
         when(instances.selectByCluster("cluster", null)).thenReturn(List.of(row));
         when(dependencies.selectByApp("app")).thenReturn(List.of(dep));
-        for (var entry : java.util.Map.of("mysql","root", "elasticsearch","elastic", "rabbitmq","password",
+        for (var entry : Map.of("mysql","root", "elasticsearch","elastic", "rabbitmq","password",
                 "redis","password", "postgresql","username", "milvus","password").entrySet()) {
             row.setCode(entry.getKey());
             row.setSpecJson("{\"authEnabled\":true}");
-            var name = com.coding.common.models.app.AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), true);
+            var name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), true);
             var live = secret(name, "Opaque");
-            live.setData(java.util.Map.of(entry.getValue(), "dGVzdA==", "operator","eA=="));
+            live.setData(Map.of(entry.getValue(), "dGVzdA==", "operator","eA=="));
             var scope = policy.scope("cluster", app);
             var spec = Serialization.unmarshal("containers: [{name: api, env: [{name: DB, valueFrom: {secretKeyRef: {name: "
                     + name + ", key: " + entry.getValue() + "}}}]}]", PodSpec.class);
@@ -268,7 +272,7 @@ class BusinessPodPolicyTest {
         var scope = policy.namespaceScope("cluster", "t");
         assertThat(scope.purpose(secret("mw-config", "Opaque"))).isEqualTo("GENERAL");
         var live = secret("mw-es-es-elastic-user", "Opaque");
-        live.setData(java.util.Map.of("elastic", "eA=="));
+        live.setData(Map.of("elastic", "eA=="));
         scope.require(client, "ns", "mw-es-es-elastic-user", BusinessCredentials.Use.ENV, "env", "elastic");
         assertThat(policy.namespaceScope("cluster", "other").purpose(live)).isEqualTo("BLOCKED");
     }

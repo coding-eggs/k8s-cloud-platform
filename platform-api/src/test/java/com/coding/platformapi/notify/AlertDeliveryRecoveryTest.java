@@ -3,6 +3,7 @@ package com.coding.platformapi.notify;
 import com.coding.data.mapper.alert.AlertDeliveryMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 
 import java.util.Date;
 
@@ -25,7 +26,7 @@ class AlertDeliveryRecoveryTest {
         new AlertDeliveryRecovery(mapper).run(null);
 
         ArgumentCaptor<Date> before = ArgumentCaptor.forClass(Date.class);
-        verify(mapper).failStalePending(before.capture(), org.mockito.ArgumentMatchers.eq("应用重启，投递中断"));
+        verify(mapper).failStalePending(before.capture(), ArgumentMatchers.eq("应用重启，投递中断"));
         // 宽限期：cutoff 在"现在 - 5 分钟"附近，不能是"现在"（那会打断在途投递）
         long ageMs = System.currentTimeMillis() - before.getValue().getTime();
         assertThat(ageMs).isGreaterThanOrEqualTo(AlertDeliveryRecovery.STALE_AFTER.toMillis());

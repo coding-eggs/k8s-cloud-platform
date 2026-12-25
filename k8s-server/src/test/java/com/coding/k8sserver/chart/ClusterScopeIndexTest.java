@@ -2,8 +2,10 @@ package com.coding.k8sserver.chart;
 
 import com.coding.k8sserver.chart.ClusterScopeIndex.CrdScope;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,9 +16,9 @@ class ClusterScopeIndexTest {
     void productionConstructorIsAutowired() {
         // 两个构造器时 Spring 需要一个 @Autowired 才挑得出来（2026-10-21 启动失败实锤：
         // "No default constructor found"）；这条测试防止有人再加构造器时又漏标。
-        boolean hasAutowired = java.util.Arrays.stream(ClusterScopeIndex.class.getConstructors())
+        boolean hasAutowired = Arrays.stream(ClusterScopeIndex.class.getConstructors())
                 .anyMatch(c -> c.isAnnotationPresent(
-                        org.springframework.beans.factory.annotation.Autowired.class));
+                        Autowired.class));
 
         assertThat(hasAutowired).isTrue();
     }

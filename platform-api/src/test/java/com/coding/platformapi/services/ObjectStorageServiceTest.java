@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditAspect;
 import com.coding.common.audit.AuditRecorder;
 import com.coding.common.audit.AuditTargetResolver;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.objectstorage.ObjectListResultDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformObjectBucketMapper;
 import com.coding.data.mapper.system.PlatformObjectCredentialMapper;
@@ -11,21 +12,30 @@ import com.coding.data.mapper.system.PlatformObjectQuotaMapper;
 import com.coding.data.models.system.PlatformObjectBucket;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.data.models.system.PlatformObjectQuota;
+import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.configs.ObjectStorageProperties;
 import com.coding.platformapi.controllers.ObjectStorageController;
 import com.coding.platformapi.k8s.K8sObjectStorageClient;
+import com.coding.platformapi.models.ObjectStorageBucketAnonymous;
+import com.coding.platformapi.models.ObjectStorageBucketQuota;
+import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
+import com.coding.platformapi.models.ObjectStorageObjectQuery;
 import com.coding.platformapi.models.ObjectStorageObjectRef;
+import com.coding.platformapi.models.ObjectStorageObjectUpload;
 import com.coding.platformapi.models.ObjectStorageQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.io.InputStream;
+import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,7 +143,7 @@ class ObjectStorageServiceTest {
         service.createBucket(new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, null), "admin");
 
         verify(s3).createBucket("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 ObjectStorageService.bucketName("t_acme", "logs"));
     }
 
@@ -145,7 +155,7 @@ class ObjectStorageServiceTest {
         assertThatThrownBy(() -> service.createBucket(
                 new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, null), "admin"))
                 .hasMessageContaining("未安装 SeaweedFS");
-        org.mockito.Mockito.verifyNoInteractions(s3);
+        Mockito.verifyNoInteractions(s3);
     }
 
     @Test
@@ -173,7 +183,7 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(other);
 
         assertThatThrownBy(() -> service.listObjects(
-                new com.coding.platformapi.models.ObjectStorageObjectQuery(
+                new ObjectStorageObjectQuery(
                         "c1", "t_acme", "obk1", null, null, 50, null),
                 "t_acme"))
                 .hasMessageContaining("无权");
@@ -186,11 +196,11 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(row);
         when(components.seaweedUnavailableReason("c1")).thenReturn("SeaweedFS 未安装");
         assertThatThrownBy(() -> service.setAnonymousRead(
-                new com.coding.platformapi.models.ObjectStorageBucketAnonymous("obk1", null, true), null, "admin"))
+                new ObjectStorageBucketAnonymous("obk1", null, true), null, "admin"))
                 .hasMessageContaining("SeaweedFS 未安装");
         verify(s3, never()).setAnonymousRead("c1", "t-aaaa-logs", true);
         row.setAnonymousRead(true);
-        service.setAnonymousRead(new com.coding.platformapi.models.ObjectStorageBucketAnonymous(
+        service.setAnonymousRead(new ObjectStorageBucketAnonymous(
                 "obk1", null, false), null, "admin");
         verify(s3).setAnonymousRead("c1", "t-aaaa-logs", false);
     }
@@ -199,7 +209,7 @@ class ObjectStorageServiceTest {
     void adminCanPublishABucketForAnonymousRead() {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
-        service.setAnonymousRead(new com.coding.platformapi.models.ObjectStorageBucketAnonymous(
+        service.setAnonymousRead(new ObjectStorageBucketAnonymous(
                 "obk1", null, true), null, "admin");
 
         verify(s3).setAnonymousRead("c1", "t-aaaa-logs", true);
@@ -213,7 +223,7 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(row);
         when(credentials.selectActiveByBucket("obk1")).thenReturn(List.of());
 
-        service.deleteBucket(new com.coding.platformapi.models.ObjectStorageBucketRef(
+        service.deleteBucket(new ObjectStorageBucketRef(
                 null, null, "obk1"), "admin");
 
         // 桶删了还留着匿名读的话，同名桶重建后会莫名其妙是公开的
@@ -224,11 +234,11 @@ class ObjectStorageServiceTest {
     void adminCanChangeAnExistingBucketsQuota() {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
-        service.setBucketQuota(new com.coding.platformapi.models.ObjectStorageBucketQuota(
+        service.setBucketQuota(new ObjectStorageBucketQuota(
                 "obk1", null, 2147483648L), null, "admin");
 
         verify(s3).setBucketQuota("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 "t-aaaa-logs", 2147483648L);
         verify(buckets).updateQuota(eq("obk1"), eq(2147483648L), any());
     }
@@ -237,11 +247,11 @@ class ObjectStorageServiceTest {
     void clearingTheQuotaSendsZeroToSeaweedfsAndNullToTheLedger() {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
-        service.setBucketQuota(new com.coding.platformapi.models.ObjectStorageBucketQuota(
+        service.setBucketQuota(new ObjectStorageBucketQuota(
                 "obk1", null, null), null, "admin");
 
         verify(s3).setBucketQuota("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 "t-aaaa-logs", 0L);
         verify(buckets).updateQuota(eq("obk1"), isNull(), any());
     }
@@ -254,7 +264,7 @@ class ObjectStorageServiceTest {
                 "c1", "t_acme", "logs", null, 1073741824L), "admin");
 
         String remote = ObjectStorageService.bucketName("t_acme", "logs");
-        String ep = com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint();
+        String ep = ComponentRecipeCatalog.seaweedS3InClusterEndpoint();
         verify(s3).setBucketQuota("c1", ep, remote, 1073741824L);
         ArgumentCaptor<PlatformObjectBucket> captor = ArgumentCaptor.forClass(PlatformObjectBucket.class);
         verify(buckets).insert(captor.capture());
@@ -271,7 +281,7 @@ class ObjectStorageServiceTest {
                 new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, 1024L), "admin"))
                 .hasMessageContaining("已回滚");
         verify(s3).deleteBucket("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 ObjectStorageService.bucketName("t_acme", "logs"));
         verify(buckets, never()).insert(any());
     }
@@ -281,9 +291,9 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
         assertThatThrownBy(() -> service.uploadObject(
-                new com.coding.platformapi.models.ObjectStorageObjectUpload(
+                new ObjectStorageObjectUpload(
                         "obk1", "big.bin", 200L * 1024 * 1024, null),
-                "t_acme", 0L, java.io.InputStream.nullInputStream()))
+                "t_acme", 0L, InputStream.nullInputStream()))
                 .hasMessageContaining("100MB");
         verify(s3, never()).uploadObject(anyString(), anyString(), anyString(), anyString(),
                 any(), anyLong(), any());
@@ -295,21 +305,21 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
         assertThatThrownBy(() -> service.uploadObject(
-                new com.coding.platformapi.models.ObjectStorageObjectUpload("obk1", "x.bin", 10L, null),
-                "t_acme", 200L * 1024 * 1024, java.io.InputStream.nullInputStream()))
+                new ObjectStorageObjectUpload("obk1", "x.bin", 10L, null),
+                "t_acme", 200L * 1024 * 1024, InputStream.nullInputStream()))
                 .hasMessageContaining("100MB");
     }
 
     @Test
     void uploadNormalisesTheKeyAndPassesTheDeclaredSize() {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
-        java.io.InputStream in = java.io.InputStream.nullInputStream();
+        InputStream in = InputStream.nullInputStream();
 
-        service.uploadObject(new com.coding.platformapi.models.ObjectStorageObjectUpload(
+        service.uploadObject(new ObjectStorageObjectUpload(
                 "obk1", "/logs/a.txt", 10L, "text/plain"), "t_acme", 10L, in);
 
         verify(s3).uploadObject("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 "t-aaaa-logs", "logs/a.txt", "text/plain", 10L, in);
     }
 
@@ -317,11 +327,11 @@ class ObjectStorageServiceTest {
     void tenantsCanDeleteObjectsInTheirOwnBucket() {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
 
-        service.deleteObject(new com.coding.platformapi.models.ObjectStorageObjectRef(
+        service.deleteObject(new ObjectStorageObjectRef(
                 null, "t_acme", "obk1", "logs/a.txt"), "t_acme");
 
         verify(s3).deleteObject("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 "t-aaaa-logs", "logs/a.txt");
     }
 
@@ -348,7 +358,7 @@ class ObjectStorageServiceTest {
                     .hasMessageContaining("无权");
 
             var records = ArgumentCaptor.forClass(PlatformAuditLog.class);
-            verify(recorder, org.mockito.Mockito.times(3)).record(records.capture());
+            verify(recorder, Mockito.times(3)).record(records.capture());
             assertThat(records.getAllValues()).satisfiesExactly(
                     entry -> assertObjectAudit(entry, "object:upload", key),
                     entry -> assertObjectAudit(entry, "object:delete", key),
@@ -375,7 +385,7 @@ class ObjectStorageServiceTest {
         when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_beta", "t-bbbb-logs"));
 
         assertThatThrownBy(() -> service.deleteObject(
-                new com.coding.platformapi.models.ObjectStorageObjectRef(null, "t_acme", "obk1", "a.txt"),
+                new ObjectStorageObjectRef(null, "t_acme", "obk1", "a.txt"),
                 "t_acme"))
                 .hasMessageContaining("无权");
         verify(s3, never()).deleteObject(anyString(), anyString(), anyString(), anyString());
@@ -391,7 +401,7 @@ class ObjectStorageServiceTest {
         service.bucketStats("c1", "t_acme", List.of("t-aaaa-logs", "t-bbbb-evil"));
 
         verify(s3).bucketStats("c1",
-                com.coding.platformapi.components.ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 List.of("t-aaaa-logs"));
     }
 
@@ -400,13 +410,13 @@ class ObjectStorageServiceTest {
         PlatformObjectBucket mine = row("obk1", "t_acme", "t-aaaa-logs");
         when(buckets.selectById("obk1")).thenReturn(mine);
         when(s3.listObjects(anyString(), anyString(), anyString(), any(), any(), any(), any()))
-                .thenReturn(new com.coding.common.models.objectstorage.ObjectListResultDTO(
-                        java.util.Collections.emptyList(), List.of("logs/"), null));
+                .thenReturn(new ObjectListResultDTO(
+                        Collections.emptyList(), List.of("logs/"), null));
 
-        service.listObjects(new com.coding.platformapi.models.ObjectStorageObjectQuery(
+        service.listObjects(new ObjectStorageObjectQuery(
                 "c1", "t_acme", "obk1", "", null, 200, "/"), "t_acme");
 
-        verify(s3).listObjects("c1", com.coding.platformapi.components.ComponentRecipeCatalog
+        verify(s3).listObjects("c1", ComponentRecipeCatalog
                         .seaweedS3InClusterEndpoint(),
                 "t-aaaa-logs", "", null, 200, "/");
     }

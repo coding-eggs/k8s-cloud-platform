@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.springframework.stereotype.Component;
 
@@ -242,7 +243,7 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
                 ? new LinkedHashMap<>() : new LinkedHashMap<>(current.getData());
         data.put(key, Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)));
         client.secrets().inNamespace(ref.namespace())
-                .resource(new io.fabric8.kubernetes.api.model.SecretBuilder(current).withData(data).build())
+                .resource(new SecretBuilder(current).withData(data).build())
                 .createOrReplace();
     }
 

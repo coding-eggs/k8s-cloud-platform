@@ -34,7 +34,7 @@ public class MiddlewareConnectionDTO {
     private ConnInfo info;
 
     /** 注入用的连接信息：地址 + 凭据**位置**（永远是 Secret 名 + 键，不含口令）。 */
-    @lombok.Data
+    @Data
     public static class ConnInfo {
 
         /** mysql / postgresql / redis / kafka / rabbitmq / elasticsearch / nacos / milvus */

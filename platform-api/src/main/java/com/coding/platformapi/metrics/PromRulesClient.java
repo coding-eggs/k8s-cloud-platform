@@ -251,7 +251,7 @@ public class PromRulesClient {
         if (!"success".equals(resp.status)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
         }
-        Map<String, String> out = new java.util.HashMap<>();
+        Map<String, String> out = new HashMap<>();
         if (resp.data == null || resp.data.groups == null) {
             return out;
         }

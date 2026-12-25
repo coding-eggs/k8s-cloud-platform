@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 /**
  * core/v1 Node DTO 转换器（集群级）。
@@ -89,7 +90,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             }
             Map<String, Quantity> cap = st.getCapacity() != null ? st.getCapacity() : Map.of();
             Map<String, Quantity> alloc = st.getAllocatable() != null ? st.getAllocatable() : Map.of();
-            var extended = new java.util.TreeSet<>(cap.keySet());
+            var extended = new TreeSet<>(cap.keySet());
             extended.addAll(alloc.keySet());
             extended.removeIf(key -> !key.contains("/"));
             if (!extended.isEmpty()) {

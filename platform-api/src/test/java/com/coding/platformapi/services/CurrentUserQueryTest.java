@@ -5,12 +5,14 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
+import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.data.models.system.UserTenantInfo;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import java.util.List;
 
@@ -30,7 +32,7 @@ class CurrentUserQueryTest {
     PlatformUserMapper userMapper = mock(PlatformUserMapper.class);
     PlatformTenantMapper tenantMapper = mock(PlatformTenantMapper.class);
     JwtPermissionResolver permissionResolver = mock(JwtPermissionResolver.class);
-    com.coding.data.mapper.auth.PlatformUserRoleMapper platformRoles = mock();
+    PlatformUserRoleMapper platformRoles = mock();
     CurrentUserQuery svc = new CurrentUserQuery(auth, userMapper, tenantMapper, permissionResolver, platformRoles);
 
     /** 权限码自 2026-10-09 起不随 token 下发 → /user/me 必须现算，且租户上下文取自 token 帽。 */
@@ -117,6 +119,6 @@ class CurrentUserQueryTest {
         when(tenantMapper.listAll()).thenReturn(List.of(enabled, disabled));
 
         assertThat(svc.myTenants()).extracting(PlatformTenant::getId).containsExactly("t1");
-        verify(tenantMapper, never()).listTenantsByUser(org.mockito.ArgumentMatchers.anyString());
+        verify(tenantMapper, never()).listTenantsByUser(ArgumentMatchers.anyString());
     }
 }

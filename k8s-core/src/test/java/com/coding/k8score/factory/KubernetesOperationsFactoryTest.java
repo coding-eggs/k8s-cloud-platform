@@ -3,6 +3,7 @@ package com.coding.k8score.factory;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,7 +24,7 @@ class KubernetesOperationsFactoryTest {
         when(clientFactory.getAdminClient(anyString())).thenReturn(mock(KubernetesClient.class));
         when(clientFactory.getTenantClient(anyString(), anyString())).thenReturn(mock(KubernetesClient.class));
         factory = new KubernetesOperationsFactory(clientFactory, mock(K8sClusterMapper.class), null,
-                java.time.Duration.ofHours(24));
+                Duration.ofHours(24));
     }
 
     @ParameterizedTest

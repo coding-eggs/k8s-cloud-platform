@@ -2,7 +2,13 @@ package com.coding.common.models.app;
 
 import lombok.Data;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * platform-api → k8s-server：把跨命名空间依赖的凭据 Secret 对齐到应用所在的命名空间。
@@ -29,14 +35,14 @@ public class AppDependencySecretRequestDTO {
     /** 有未查明的依赖时只更新已确认的副本，不能按不完整清单清理。 */
     private boolean skipPrune;
 
-    public static java.util.Set<String> credentialKeys(String code, boolean milvusAuth) {
+    public static Set<String> credentialKeys(String code, boolean milvusAuth) {
         return switch (code) {
-            case "redis" -> java.util.Set.of("password");
-            case "mysql" -> java.util.Set.of("root");
-            case "elasticsearch" -> java.util.Set.of("elastic");
-            case "postgresql", "rabbitmq" -> java.util.Set.of("username", "password");
-            case "milvus" -> milvusAuth ? java.util.Set.of("username", "password") : java.util.Set.of("accesskey", "secretkey");
-            default -> java.util.Set.of();
+            case "redis" -> Set.of("password");
+            case "mysql" -> Set.of("root");
+            case "elasticsearch" -> Set.of("elastic");
+            case "postgresql", "rabbitmq" -> Set.of("username", "password");
+            case "milvus" -> milvusAuth ? Set.of("username", "password") : Set.of("accesskey", "secretkey");
+            default -> Set.of();
         };
     }
 
@@ -54,7 +60,7 @@ public class AppDependencySecretRequestDTO {
 
     public static String mirrorSecretName(String appId, String depKey, String sourceName) {
         String app = appId == null || appId.isBlank()
-                ? "app" : appId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9.-]", "-");
+                ? "app" : appId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9.-]", "-");
         String name = "mwdep-" + app + "-" + depKey + "-" + sourceName;
         if (name.length() <= 253) {
             return name;
@@ -64,9 +70,9 @@ public class AppDependencySecretRequestDTO {
 
     private static String shortHash(String name) {
         try {
-            var sha = java.security.MessageDigest.getInstance("SHA-256");
-            return java.util.HexFormat.of().formatHex(sha.digest(name.getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 6);
-        } catch (java.security.NoSuchAlgorithmException e) {
+            var sha = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(sha.digest(name.getBytes(StandardCharsets.UTF_8)), 0, 6);
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }

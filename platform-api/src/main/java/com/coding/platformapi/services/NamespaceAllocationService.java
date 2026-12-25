@@ -16,10 +16,17 @@ import com.coding.data.models.k8s.PlatformRbacTemplate;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.AllocationCreateRequest;
 import com.coding.platformapi.models.AllocationQueryRequest;
+import java.util.ArrayList;
+import java.util.Objects;
+import java.util.Set;
 import com.coding.common.security.AuthContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -45,7 +52,7 @@ public class NamespaceAllocationService {
 
     /** 分配完就把拉取凭据铺好 —— 租户拿到这个 ns 的第一刻起就该能拉自己的镜像（spec §6.6） */
     private final RegistryPullSecretService pullSecrets;
-    private final org.springframework.transaction.PlatformTransactionManager transactions;
+    private final PlatformTransactionManager transactions;
 
     /** 「这个命名空间已经归谁了」—— 冲突文案要指名道姓，否则管理员只能去库里翻 */
     private String describeHolder(PlatformTenantNamespace row) {
@@ -55,9 +62,9 @@ public class NamespaceAllocationService {
         return "租户「" + name + "」—— 一个命名空间只能归属一个租户，请先完成原空间回收";
     }
 
-    public record Adoption(String uid, int pods, java.util.List<String> workloads,
-                           java.util.List<String> volumes, java.util.List<String> endpoints,
-                           java.util.List<String> conflicts) {}
+    public record Adoption(String uid, int pods, List<String> workloads,
+                           List<String> volumes, List<String> endpoints,
+                           List<String> conflicts) {}
 
     public Adoption preview(AllocationCreateRequest req) {
         if (authContext.hatTenantId() != null) {
@@ -73,7 +80,7 @@ public class NamespaceAllocationService {
         var scope = new PlatformTenantNamespace();
         scope.setClusterId(req.getClusterId());
         scope.setNamespace(req.getNamespace());
-        var conflicts = new java.util.ArrayList<>(allocationMapper.adoptionConflicts(scope));
+        var conflicts = new ArrayList<>(allocationMapper.adoptionConflicts(scope));
         if (invalidSystemAssignment(req, tenant)) {
             conflicts.add("系统空间仅允许由平台默认租户（tn-default）长期代管");
         }
@@ -120,12 +127,12 @@ public class NamespaceAllocationService {
         return allocate(req, null, false, null, null);
     }
 
-    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createForRequest(AllocationCreateRequest req, String allocationId) {
         return allocate(req, allocationId, true, null, null);
     }
 
-    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createWithGpuQuota(AllocationCreateRequest req, String allocationId, String namespaceUid,
                                                       Consumer<String> configureQuota) {
         return allocate(req,allocationId,true,namespaceUid,configureQuota);
@@ -173,7 +180,7 @@ public class NamespaceAllocationService {
             if (!impact.conflicts().isEmpty()) {
                 throw allocationValidation("无法分配，" + String.join("、", impact.conflicts()));
             }
-            if (!java.util.Objects.equals(req.getExpectedUid(), impact.uid())) {
+            if (!Objects.equals(req.getExpectedUid(), impact.uid())) {
                 throw allocationValidation("请重新预览命名空间，核对资源归属后再确认分配");
             }
             if (impact.uid() != null && !req.getNamespace().equals(req.getConfirmation())) {
@@ -182,7 +189,7 @@ public class NamespaceAllocationService {
             row.setNamespaceUid(impact.uid());
         }
         if (requested) {
-            if (resuming && !java.util.Set.of("ALLOCATION_FAILED","ALLOCATING","ACTIVE").contains(row.getLifecycle())) {
+            if (resuming && !Set.of("ALLOCATION_FAILED","ALLOCATING","ACTIVE").contains(row.getLifecycle())) {
                 throw new IllegalStateException("分配已进入回收流程");
             }
             namespaceService.assertTenantNamespaceName(req.getNamespace());
@@ -203,7 +210,7 @@ public class NamespaceAllocationService {
         if (!resuming) {
             row.setLifecycleAttemptAt(attemptAt);
             row.setLifecycle("ALLOCATING");
-            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 clusterMapper.lockLifecycle(req.getClusterId());
                 adminClient.checkCaStorage(req.getClusterId(), req.getNamespace());
                 if (tenantMapper.lockEnabled(tenant.getId()) == null) {
@@ -232,11 +239,11 @@ public class NamespaceAllocationService {
             provisioning.syncClusterRole(req.getClusterId(),
                     K8sNaming.templateClusterRole(template.getName()), provisioning.parseRules(template.getRules()));
             adminClient.ensureTenantSa(req.getClusterId(), tenant.getServiceAccount());
-            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 // 授权前重新锁定分配记录。执行时间戳标识本轮分配，UID 标识本轮使用的命名空间。
                 var current = allocationMapper.lock(row.getId());
                 if (current == null || !"ALLOCATING".equals(current.getLifecycle())
-                        || !java.util.Objects.equals(current.getLifecycleAttemptAt(), attemptAt)
+                        || !Objects.equals(current.getLifecycleAttemptAt(), attemptAt)
                         || !row.getNamespaceUid().equals(current.getNamespaceUid())) {
                     throw new IllegalStateException("本次分配已被其他任务接替，请刷新");
                 }
@@ -255,7 +262,7 @@ public class NamespaceAllocationService {
             row.setLifecycle("ACTIVE");
             row.setLifecycleError(null);
         } catch (Exception e) {
-            String reason = java.util.Objects.toString(e.getMessage(),"分配失败");
+            String reason = Objects.toString(e.getMessage(),"分配失败");
             allocationMapper.finishAllocation(row.getId(), attemptAt, "ALLOCATION_FAILED", reason.substring(0,Math.min(990,reason.length())));
             throw e;
         }

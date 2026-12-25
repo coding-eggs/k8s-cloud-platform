@@ -7,6 +7,9 @@ import io.fabric8.kubernetes.api.model.batch.v1.*;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -66,9 +69,9 @@ class GpuValidationJobsTest {
         verifyNoInteractions(client);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.NullSource
-    @org.junit.jupiter.params.provider.ValueSource(strings = "harbor.example/project/docker.io/nvidia/cuda")
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "harbor.example/project/docker.io/nvidia/cuda")
     void successRequiresJointJobPodNodeImageAndComputationEvidence(String mirror) {
         var r = request();
         r.setCudaRepository(mirror);
@@ -96,7 +99,7 @@ class GpuValidationJobsTest {
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("PASSED");
         cs.setImageID(image);
         var real = p.getSpec().getContainers().getFirst().getCommand();
-        p.getSpec().getContainers().getFirst().setCommand(java.util.List.of("echo","fake"));
+        p.getSpec().getContainers().getFirst().setCommand(List.of("echo","fake"));
         assertThat(jobs.evaluate(r,job,p,null).getStatus()).isEqualTo("BLOCKED");
         p.getSpec().getContainers().getFirst().setCommand(real);
         p.getMetadata().getOwnerReferences().getFirst().setUid("other");

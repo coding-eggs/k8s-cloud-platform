@@ -9,6 +9,7 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,7 +112,7 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         }
         Map<String, Object> mysql = (Map<String, Object>) spec.get("mysql");
         List<Object> sidecars = mysql.get("sidecars") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         boolean present = sidecars.stream().anyMatch(c -> c instanceof Map<?, ?> m
                 && "mysqld-exporter".equals(m.get("name")));
         if (present) {

@@ -14,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 import static com.coding.k8sserver.services.CertificateRules.invalid;
 
@@ -129,7 +130,7 @@ public class CertificatePolicy {
         CertificateRules.authorize(read(s), request);
         // 使用不会落库的专用名称确认准入绑定已生效。RBAC 拒绝或其他规则的拒绝都不能代替该结果。
         var probe = CertificateManagement.certificate(s, request);
-        probe.getMetadata().setName(PROBE + java.util.UUID.randomUUID());
+        probe.getMetadata().setName(PROBE + UUID.randomUUID());
         try {
             s.client().genericKubernetesResources(CertificateManagement.CERT).inNamespace(s.ns())
                     .resource(probe).dryRun().create();

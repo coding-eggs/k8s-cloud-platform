@@ -1,6 +1,8 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.models.constants.SystemConstant;
+import com.coding.common.security.NamespaceOwnership;
+import com.coding.common.security.NamespaceProtection;
 import com.coding.common.utils.K8sNaming;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
@@ -13,6 +15,7 @@ import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import lombok.Getter;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceQuotaBuilder;
@@ -20,18 +23,22 @@ import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@org.springframework.boot.context.properties.ConfigurationProperties(prefix = "platform.namespace")
+@ConfigurationProperties(prefix = "platform.namespace")
 @RequiredArgsConstructor
 public class NamespaceRecoveryWorker {
     private static final String MARKER = "platform.coding.com/recovery-allocation";
@@ -41,9 +48,9 @@ public class NamespaceRecoveryWorker {
     private final PlatformRbacTemplateMapper templates;
     private final KubernetesClientFactory clients;
     private final TransactionTemplate tx;
-    @lombok.Setter
-    @lombok.Getter
-    private java.util.List<String> protectedNamespaces = java.util.List.of();
+    @Setter
+    @Getter
+    private List<String> protectedNamespaces = List.of();
 
     @Scheduled(fixedDelayString = "${platform.namespace.recovery-interval-ms:30000}")
     public void reconcile() {
@@ -116,7 +123,7 @@ public class NamespaceRecoveryWorker {
             return;
         }
         String ns = row.getNamespace();
-        if (com.coding.common.security.NamespaceProtection.protectedSpace(ns, protectedNamespaces)) {
+        if (NamespaceProtection.protectedSpace(ns, protectedNamespaces)) {
             throw new IllegalStateException("受保护空间，已停止回收操作");
         }
         if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) {
@@ -145,7 +152,7 @@ public class NamespaceRecoveryWorker {
             throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
         }
         checkExclusive(row);
-        var label = live.getMetadata().getLabels().get(com.coding.common.security.NamespaceOwnership.LABEL);
+        var label = live.getMetadata().getLabels().get(NamespaceOwnership.LABEL);
         var request = live.getMetadata().getAnnotations().get("platform.coding/namespace-request");
         if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request))) {
             throw new IllegalStateException("空间上的分配 ID 或原申请标识不符");
@@ -316,7 +323,7 @@ public class NamespaceRecoveryWorker {
         if (pods.stream().anyMatch(p -> p.getSpec().getVolumes() != null && p.getSpec().getVolumes().stream().anyMatch(v -> v.getEphemeral() != null))) {
             throw new IllegalStateException("有 Pod 使用临时 PVC，需先迁移数据");
         }
-        var podUids = pods.stream().map(p -> p.getMetadata().getUid()).collect(java.util.stream.Collectors.toSet());
+        var podUids = pods.stream().map(p -> p.getMetadata().getUid()).collect(Collectors.toSet());
         if (client.persistentVolumeClaims().inNamespace(ns).list().getItems().stream().anyMatch(pvc -> pvc.getMetadata()
                 .getOwnerReferences().stream().anyMatch(owner -> "Pod".equals(owner.getKind()) && podUids.contains(owner.getUid())))) {
             throw new IllegalStateException("存在由 Pod 持有的 PVC，需先迁移数据");

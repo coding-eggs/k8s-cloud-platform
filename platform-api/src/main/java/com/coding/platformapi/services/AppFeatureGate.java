@@ -16,6 +16,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -65,7 +67,7 @@ public class AppFeatureGate {
     }
 
     private static String storageClass(Map<String, Object> data) {
-        return java.util.Objects.toString(data.get("storageClass"), "").trim();
+        return Objects.toString(data.get("storageClass"), "").trim();
     }
 
     private static boolean newVolume(Map<String, Object> before, Map<String, Object> after) {
@@ -95,7 +97,7 @@ public class AppFeatureGate {
         for (String code : AppSettings.newlyEnabled(before, after)) {
             guard.require(app.getClusterId(), code, "开启" + AppServiceFeatures.LABELS.getOrDefault(code, code));
         }
-        if (!java.util.Objects.equals(AppSettings.waypoint(before), AppSettings.waypoint(after))) {
+        if (!Objects.equals(AppSettings.waypoint(before), AppSettings.waypoint(after))) {
             assertWaypoint(app.getTenantId(), app.getClusterId(), app.getNamespace(), AppSettings.waypoint(after));
         }
     }
@@ -130,7 +132,7 @@ public class AppFeatureGate {
             }
             // 组件不可用时，只有本次选中且新启用的能力会产生阻断项，其他依赖只提示警告。
             boolean picked = appPicked || selected.contains(key);
-            var newly = picked ? AppServiceFeatures.newlyEnabled(live.effective(key), desired) : java.util.Set.of();
+            var newly = picked ? AppServiceFeatures.newlyEnabled(live.effective(key), desired) : Set.of();
             for (String code : required) {
                 ComponentFlagDTO flag = flags.get(code);
                 String reason = ComponentFeatureGuard.unavailableReason(flag);

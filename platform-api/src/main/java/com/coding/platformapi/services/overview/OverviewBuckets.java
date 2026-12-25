@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -114,7 +115,7 @@ public final class OverviewBuckets {
 
     /** 多个范围（集群）的结果相加；null（该范围取不到）跳过；<b>全部</b>取不到 → null（不是 0）。空列表 → 0。 */
     public static CountBreakdown sum(List<CountBreakdown> parts) {
-        if (!parts.isEmpty() && parts.stream().allMatch(java.util.Objects::isNull)) {
+        if (!parts.isEmpty() && parts.stream().allMatch(Objects::isNull)) {
             return null;
         }
         Map<String, Long> by = new LinkedHashMap<>();

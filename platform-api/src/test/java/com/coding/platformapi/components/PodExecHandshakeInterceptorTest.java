@@ -5,22 +5,25 @@ import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.common.components.permission.PodTerminalRoute;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
 import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.components.PodExecHandshakeInterceptor.Target;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class PodExecHandshakeInterceptorTest {
     private final PermissionClosureService permissions = mock(PermissionClosureService.class);
-    private final com.coding.data.mapper.auth.PlatformTenantNamespaceMapper allocations = mock();
+    private final PlatformTenantNamespaceMapper allocations = mock();
     private final K8sClusterMapper clusters = mock();
     private final PodExecHandshakeInterceptor auth = new PodExecHandshakeInterceptor(mock(AuthContext.class),
             permissions, allocations, clusters);
@@ -37,11 +40,11 @@ class PodExecHandshakeInterceptorTest {
         when(permissions.view("user", "t")).thenReturn(new AuthorizationView(List.of(), List.of("tenant:pod:read")));
         assertThat(auth.allowed(t)).isFalse();
         when(permissions.view("user", "t")).thenReturn(new AuthorizationView(List.of(), List.of(t.route().permission())));
-        var ns = new com.coding.data.models.auth.PlatformTenantNamespace();
+        var ns = new PlatformTenantNamespace();
         ns.setId("allocation");
         ns.setNamespaceUid("ns-uid");
         when(allocations.selectByTenantClusterNs("t", "cluster", "ns")).thenReturn(ns);
-        var round = new java.util.HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
+        var round = new HashMap<PodExecHandshakeInterceptor.Identity, AuthorizationView>();
         assertThat(auth.allowed(t, round)).isTrue();
         ns.setNamespaceUid("recreated");
         assertThat(auth.allowed(t, round)).isFalse();

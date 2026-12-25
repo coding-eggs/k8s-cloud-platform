@@ -1,8 +1,12 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,15 +27,15 @@ class AppWorkloadValuesTest {
         return (Map<String, Object>) values.get("workload");
     }
 
-    static com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row approved(String key) {
+    static GpuNamespaceQuota.Row approved(String key) {
         String spec = key.equals("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb") ? "geforce-rtx-4090-24gb" : "a100-80gb";
-        return new com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row(spec, key,
+        return new GpuNamespaceQuota.Row(spec, key,
                 "DRA", 4L, 0L, 4L);
     }
 
     @Test
     void gpuIsResolvedAtRenderWithoutAddingAffinityAndRemovedCleanlyOnClear() {
-        var params = new java.util.LinkedHashMap<String,Object>();
+        var params = new LinkedHashMap<String,Object>();
         params.put("image", "nginx");
         params.put("memoryRequest", "4Gi");
         params.put("cpuLimit", "750m");
@@ -95,7 +99,7 @@ class AppWorkloadValuesTest {
                 "image", "nginx",
                 "env", List.of(Map.of("name", "DB_PASSWORD", "secret", true))));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> AppWorkloadValues.build("app_1", "demo", 1, n))
                 .hasMessageContaining("没填 Secret 名");
     }
@@ -113,7 +117,7 @@ class AppWorkloadValuesTest {
 
     @Test
     void rejectsMissingImage() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        Assertions.assertThatThrownBy(
                         () -> AppWorkloadValues.build("app_1", "demo", 1, node(Map.of())))
                 .hasMessageContaining("请填写镜像");
     }
@@ -146,8 +150,8 @@ class AppWorkloadValuesTest {
                 .containsEntry("type", "none").containsEntry("nodePort", 0);
     }
 
-    private static com.coding.common.models.app.AppInjectDTO inline(String name, String value) {
-        com.coding.common.models.app.AppInjectDTO d = com.coding.common.models.app.AppInjectDTO.value(name, value);
+    private static AppInjectDTO inline(String name, String value) {
+        AppInjectDTO d = AppInjectDTO.value(name, value);
         d.setInline(true);
         return d;
     }
@@ -155,10 +159,10 @@ class AppWorkloadValuesTest {
     @Test
     @SuppressWarnings("unchecked")
     void inlineInjectGoesToInlineEnvNotConfigMapEnv() {
-        List<com.coding.common.models.app.AppInjectDTO> inject = List.of(
-                com.coding.common.models.app.AppInjectDTO.secret("_REF_0", "demo-db", "password"),
+        List<AppInjectDTO> inject = List.of(
+                AppInjectDTO.secret("_REF_0", "demo-db", "password"),
                 inline("DB_URL", "jdbc://u:$(_REF_0)@h"),
-                com.coding.common.models.app.AppInjectDTO.value("PLAIN", "x"));
+                AppInjectDTO.value("PLAIN", "x"));
         Map<String, Object> w = workload(AppWorkloadValues.build("app_1", "demo", 1,
                 node(Map.of("image", "nginx")), inject));
 
@@ -186,7 +190,7 @@ class AppWorkloadValuesTest {
         String withInline = (String) workload(AppWorkloadValues.build("a", "d", 1, n,
                 List.of(inline("U", "v")))).get("configHash");
         String withRef = (String) workload(AppWorkloadValues.build("a", "d", 1, n,
-                List.of(com.coding.common.models.app.AppInjectDTO.secret("P", "s", "k")))).get("configHash");
+                List.of(AppInjectDTO.secret("P", "s", "k")))).get("configHash");
         assertThat(List.of(base, withInline, withRef)).doesNotHaveDuplicates();
     }
 
@@ -247,7 +251,7 @@ class AppWorkloadValuesTest {
     @Test
     @SuppressWarnings("unchecked")
     void injectionParamsPassThrough() {
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        Map<String, Object> params = new LinkedHashMap<>();
         params.put("image", "nginx");
         params.put("port", 80);
         params.put("podAnnotations", Map.of("a", "1"));
@@ -271,7 +275,7 @@ class AppWorkloadValuesTest {
     @Test
     void configHashIgnoresInjection() {
         Map<String, Object> base = Map.of("image", "nginx", "env", List.of(Map.of("name", "A", "value", "1")));
-        Map<String, Object> injected = new java.util.LinkedHashMap<>(base);
+        Map<String, Object> injected = new LinkedHashMap<>(base);
         injected.put("podAnnotations", Map.of("a", "1"));
         injected.put("extraEnv", List.of(Map.of("name", "X", "value", "y")));
         assertThat(workload(AppWorkloadValues.build("app_1", "demo", 1, node(injected))).get("configHash"))
@@ -296,7 +300,7 @@ class AppWorkloadValuesTest {
         for (var bad : List.of("/private/../public", "/api?x=1", "relative", 123)) {
             var route = Map.of("kind", "http", "parentName", "platform-ingress", "sectionName", "p20003-https",
                     "pathPrefix", bad);
-            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            Assertions.assertThatThrownBy(() ->
                     values(Map.of("image", "nginx", "port", 8080, "route", route)))
                     .isInstanceOf(IllegalArgumentException.class);
         }
@@ -332,10 +336,10 @@ class AppWorkloadValuesTest {
     @Test
     @SuppressWarnings("unchecked")
     void routeCarriesCanaryBackend() {
-        Map<String, Object> header = new java.util.LinkedHashMap<>();
+        Map<String, Object> header = new LinkedHashMap<>();
         header.put("name", "x-canary");
         header.put("value", "true");
-        Map<String, Object> canary = new java.util.LinkedHashMap<>();
+        Map<String, Object> canary = new LinkedHashMap<>();
         canary.put("service", "shop-api-canary");
         canary.put("weight", 130);
         canary.put("header", header);
@@ -405,7 +409,7 @@ class AppWorkloadValuesTest {
     @Test
     @SuppressWarnings("unchecked")
     void schedulingParamsPassThrough() {
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        Map<String, Object> params = new LinkedHashMap<>();
         params.put("image", "nginx");
         params.put("nodeSelector", Map.of("disktype", "ssd"));
         params.put("tolerations", List.of(Map.of("key", "dedicated", "operator", "Equal", "value", "app",

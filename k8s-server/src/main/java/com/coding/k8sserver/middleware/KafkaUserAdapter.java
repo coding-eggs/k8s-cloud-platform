@@ -10,7 +10,9 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -187,8 +189,8 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
                         || !ref.instanceName().equals(secret.getMetadata().getLabels().get(CLUSTER_LABEL))) {
                     throw new CloudPlatformException(EnumResponseType.ERROR, "同名 Secret 不属于当前 Kafka 实例");
                 }
-                return new String(java.util.Base64.getDecoder()
-                        .decode(secret.getData().get("password")), java.nio.charset.StandardCharsets.UTF_8);
+                return new String(Base64.getDecoder()
+                        .decode(secret.getData().get("password")), StandardCharsets.UTF_8);
             }
             sleep();
         }

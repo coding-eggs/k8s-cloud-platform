@@ -5,6 +5,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
+import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.system.TokenUserInfo;
@@ -24,7 +25,7 @@ public class CurrentUserQuery {
     private final PlatformTenantMapper tenantMapper;
     private final JwtPermissionResolver permissionResolver;
 
-    private final com.coding.data.mapper.auth.PlatformUserRoleMapper platformRoles;
+    private final PlatformUserRoleMapper platformRoles;
 
     public TokenUserInfo me() {
         TokenUserInfo t = currentOrThrow();

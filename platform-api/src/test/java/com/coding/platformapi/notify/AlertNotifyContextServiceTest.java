@@ -11,6 +11,7 @@ import com.coding.platformapi.metrics.PromRulesClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -45,7 +46,7 @@ class AlertNotifyContextServiceTest {
         e.setClusterId("c1");
         e.setNamespace(ns);
         e.setAlertname(alertname);
-        e.setStartsAt(new java.util.Date(1000));
+        e.setStartsAt(new Date(1000));
         return e;
     }
 
@@ -60,7 +61,7 @@ class AlertNotifyContextServiceTest {
         PlatformTenantNamespace a = new PlatformTenantNamespace();
         a.setNamespace(ns);
         a.setTenantId(tenantId);
-        a.setCreateTime(new java.util.Date(1000));
+        a.setCreateTime(new Date(1000));
         when(allocs.listActiveByCluster("c1")).thenReturn(List.of(a));
     }
 
@@ -84,8 +85,8 @@ class AlertNotifyContextServiceTest {
     void an_old_replayed_alert_is_not_assigned_to_the_new_tenant() {
         allocation("monitor", "new");
         var previous = event(1, "monitor", "HighCPU");
-        previous.setStartsAt(new java.util.Date(999));
-        previous.setReceivedAt(new java.util.Date(3000));
+        previous.setStartsAt(new Date(999));
+        previous.setReceivedAt(new Date(3000));
         var current = event(2, "monitor", "HighCPU");
         var ctx = svc.ownership("c1", List.of(previous, current));
 

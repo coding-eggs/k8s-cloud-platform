@@ -139,7 +139,7 @@ public class ClusterAggregationOperations {
     }
 
     static String runtimeTypes(List<Node> nodes) {
-        var types = new java.util.TreeSet<String>();
+        var types = new TreeSet<String>();
         for (Node node : orEmpty(nodes)) {
             var info = node.getStatus() == null ? null : node.getStatus().getNodeInfo();
             String runtime = info == null ? null : info.getContainerRuntimeVersion();

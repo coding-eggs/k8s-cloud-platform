@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -196,7 +197,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         String plural = switch (kind) {
             case "Prometheus" -> "prometheuses";
             case "ClusterPolicy" -> "clusterpolicies";
-            default -> kind.toLowerCase(java.util.Locale.ROOT) + "s";
+            default -> kind.toLowerCase(Locale.ROOT) + "s";
         };
         var type = new CustomResourceDefinitionContext.Builder().withGroup(version[0]).withVersion(version[1])
                 .withKind(kind).withPlural(plural).withScope(gpu ? "Cluster" : "Namespaced").build();

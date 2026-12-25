@@ -1,8 +1,11 @@
 package com.coding.common.components.jwt;
 
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 import java.time.Instant;
@@ -39,8 +42,8 @@ class PlatformJwtAuthenticationConverterTest {
 
     @Test
     void effectiveRolesComeOnlyFromCurrentView() {
-        var resolver = org.mockito.Mockito.mock(JwtPermissionResolver.class);
-        org.mockito.Mockito.when(resolver.view("alice", null)).thenReturn(
+        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        Mockito.when(resolver.view("alice", null)).thenReturn(
                 new AuthorizationView(List.of("auditor"), List.of("platform:tenant:read")),
                 new AuthorizationView(List.of(), List.of()));
         var convert = new PlatformJwtAuthenticationConverter("data", resolver);
@@ -88,16 +91,16 @@ class PlatformJwtAuthenticationConverterTest {
     /** claim 存在时**不得**再解析（回滚开关打开期间行为必须与改动前逐字一致）。 */
     @Test
     void lookupFailureOrInvalidMembershipRejectsOldJwt() {
-        var resolver = org.mockito.Mockito.mock(JwtPermissionResolver.class);
-        org.mockito.Mockito.when(resolver.view("alice","t1")).thenReturn(null).thenThrow(new IllegalStateException());
+        var resolver = Mockito.mock(JwtPermissionResolver.class);
+        Mockito.when(resolver.view("alice","t1")).thenReturn(null).thenThrow(new IllegalStateException());
         var converter = new PlatformJwtAuthenticationConverter("data", resolver);
         var old = jwt(Map.of("username","alice","tenantInfo",Map.of("tenantId","t1"),"platformRoles",List.of("admin")));
         for (int i=0; i<2; i++) {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> converter.convert(old))
-                    .isInstanceOf(org.springframework.security.oauth2.server.resource.InvalidBearerTokenException.class);
+            Assertions.assertThatThrownBy(() -> converter.convert(old))
+                    .isInstanceOf(InvalidBearerTokenException.class);
         }
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> converter.convert(jwt(Map.of("tenantInfo", Map.of()))))
-                .isInstanceOf(org.springframework.security.oauth2.server.resource.InvalidBearerTokenException.class);
+        Assertions.assertThatThrownBy(() -> converter.convert(jwt(Map.of("tenantInfo", Map.of()))))
+                .isInstanceOf(InvalidBearerTokenException.class);
     }
 
     @Test

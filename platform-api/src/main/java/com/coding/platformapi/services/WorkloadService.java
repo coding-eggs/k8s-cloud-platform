@@ -37,7 +37,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -76,8 +78,8 @@ public class WorkloadService {
     private static final String OTEL_LOG_FILE_ANNOTATION = OtelInjection.LOG_FILE_ANNOTATION;
 
     public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
-        if (!java.util.Set.of("deployment", "statefulset", "daemonset", "job", "cronjob")
-                .contains(query.kind().toLowerCase(java.util.Locale.ROOT))) {
+        if (!Set.of("deployment", "statefulset", "daemonset", "job", "cronjob")
+                .contains(query.kind().toLowerCase(Locale.ROOT))) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, "不支持的工作负载类型");
         }
         return workloadClient.diagnostics(query);

@@ -36,6 +36,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
@@ -412,7 +413,7 @@ public class ObjectStorageService {
      */
     public List<String> reconcile(String clusterId) {
         requireCluster(clusterId);
-        List<String> missing = new java.util.ArrayList<>();
+        List<String> missing = new ArrayList<>();
         for (var remote : s3.listBuckets(clusterId, endpoint(clusterId))) {
             if (buckets.selectActiveByBucket(clusterId, remote.getName()) == null) {
                 missing.add(remote.getName());

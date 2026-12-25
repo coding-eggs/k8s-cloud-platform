@@ -1,8 +1,10 @@
 package com.coding.common.components.jwt;
 
 import com.coding.common.components.cache.RedisJsonCache;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,7 +36,7 @@ class CachedPermissionClosureResolverTest {
     ValueOperations<String, String> valueOps = mock(ValueOperations.class);
 
     RedisJsonCache cache = new RedisJsonCache(redis, JsonMapper.builder().build());
-    CachedPermissionClosureResolver resolver = new CachedPermissionClosureResolver(closureService, cache, java.time.Duration.ofSeconds(30));
+    CachedPermissionClosureResolver resolver = new CachedPermissionClosureResolver(closureService, cache, Duration.ofSeconds(30));
 
     CachedPermissionClosureResolverTest() {
         when(redis.opsForValue()).thenReturn(valueOps);
@@ -51,7 +53,7 @@ class CachedPermissionClosureResolverTest {
         assertThat(resolver.resolve("alice", "t1")).containsExactly("tenant:workload:list");
 
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
-        verify(valueOps, org.mockito.Mockito.times(2)).get(keys.capture());
+        verify(valueOps, Mockito.times(2)).get(keys.capture());
         assertThat(keys.getAllValues()).doesNotHaveDuplicates();
         assertThat(keys.getAllValues().get(1)).contains("alice");
         verify(closureService).directView("alice", null);
@@ -72,7 +74,7 @@ class CachedPermissionClosureResolverTest {
     void db_failure_is_fail_closed() {
         when(closureService.directView(anyString(), any())).thenThrow(new IllegalStateException("db down"));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
+        Assertions.assertThatThrownBy(() -> resolver.resolve("alice", "t1"))
                 .isInstanceOf(IllegalStateException.class);
     }
 

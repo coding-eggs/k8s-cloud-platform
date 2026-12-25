@@ -9,6 +9,7 @@ import com.nimbusds.jose.*;
 import com.nimbusds.jose.jwk.*;
 import com.nimbusds.jose.proc.*;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.Data;
 import org.springframework.beans.factory.annotation.Value;
@@ -85,7 +86,7 @@ public class ResourceServerConfig {
 					//   故对这条路径**不解析 Bearer**，交给 AlertWebhookController 自校验。
 					ors.bearerTokenResolver(new QueryParameterBearerTokenResolver() {
 						@Override
-						public String resolve(jakarta.servlet.http.HttpServletRequest request) {
+						public String resolve(HttpServletRequest request) {
 							return "/alert/webhook".equals(request.getServletPath()) ? null : super.resolve(request);
 						}
 					});

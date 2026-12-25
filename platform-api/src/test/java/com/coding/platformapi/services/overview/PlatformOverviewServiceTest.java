@@ -12,13 +12,16 @@ import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
+import com.coding.data.models.system.StatusCount;
 import com.coding.platformapi.configs.NamespaceProtectionProperties;
 import com.coding.platformapi.models.overview.PlatformOverviewView;
 import com.coding.platformapi.services.ClusterService;
 import com.coding.platformapi.services.MiddlewareService;
 import com.coding.platformapi.services.NamespaceStatService;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -186,7 +189,7 @@ class PlatformOverviewServiceTest {
         when(clusters.snapshot("A")).thenReturn(snap(List.of("demo")));
         when(clusters.snapshot("B")).thenReturn(null);
         when(stats.rows(eq(null), eq("A"), any())).thenReturn(List.of(slice("demo", 1, null)));
-        com.coding.data.models.system.StatusCount ready = new com.coding.data.models.system.StatusCount();
+        StatusCount ready = new StatusCount();
         ready.setStatus("READY");
         ready.setCount(2);
         when(apps.countByStatus(eq("A"), any())).thenReturn(List.of(ready));
@@ -224,8 +227,8 @@ class PlatformOverviewServiceTest {
 
         assertThat(rows).extracting(PlatformOverviewView.NamespaceCounts::clusterId,
                         PlatformOverviewView.NamespaceCounts::namespace)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("A", "demo"),
-                        org.assertj.core.groups.Tuple.tuple("B", "demo"));
+                .containsExactly(Tuple.tuple("A", "demo"),
+                        Tuple.tuple("B", "demo"));
         PlatformOverviewView.NamespaceCounts a = rows.get(0);
         assertThat(a.running()).isEqualTo(3);
         assertThat(a.pending()).isEqualTo(1);
@@ -291,6 +294,6 @@ class PlatformOverviewServiceTest {
         PlatformOverviewView v = service.overview();
 
         assertThat(v.clusters().unavailableNames()).containsExactly("B");
-        org.mockito.Mockito.verify(clusters, org.mockito.Mockito.never()).snapshot("B");
+        Mockito.verify(clusters, Mockito.never()).snapshot("B");
     }
 }

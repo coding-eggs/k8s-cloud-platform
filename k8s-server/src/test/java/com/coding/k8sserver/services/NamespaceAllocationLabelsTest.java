@@ -8,6 +8,7 @@ import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -28,7 +29,7 @@ class NamespaceAllocationLabelsTest {
         row.setNamespace("demo");
         row.setNamespaceUid("uid");
         when(allocations.selectByPrimaryKey("current")).thenReturn(row);
-        when(allocations.selectByClusterAndNs("c", "demo")).thenReturn(java.util.List.of(row));
+        when(allocations.selectByClusterAndNs("c", "demo")).thenReturn(List.of(row));
         when(clients.getAdminClient("c")).thenReturn(client);
         Resource<Namespace> named = mock();
         when(client.namespaces().withName("demo")).thenReturn(named);

@@ -6,6 +6,7 @@ import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Action;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Preview;
 import com.coding.common.models.k8s.dto.AdmissionWebhookDTO.Request;
 import com.coding.k8score.operations.core.AdmissionWebhookOperations.Hook;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -84,7 +85,7 @@ final class WebhookMaintenance {
 
     private static String yaml(Live live) {
         var copy = Serialization.jsonMapper().valueToTree(live.resource());
-        var selected = (com.fasterxml.jackson.databind.node.ObjectNode) copy.path("webhooks").get(live.index());
+        var selected = (ObjectNode) copy.path("webhooks").get(live.index());
         var config = selected.withObject("/clientConfig");
         config.remove("caBundle");
         if (config.has("url")) {
@@ -94,7 +95,7 @@ final class WebhookMaintenance {
             config.withObject("/service").remove("path");
         }
         for (var condition : selected.path("matchConditions")) {
-            ((com.fasterxml.jackson.databind.node.ObjectNode) condition).put("expression", "******");
+            ((ObjectNode) condition).put("expression", "******");
         }
         var view = new LinkedHashMap<String, Object>();
         view.put("apiVersion", live.resource().getApiVersion());

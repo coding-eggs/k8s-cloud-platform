@@ -10,6 +10,7 @@ import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.pipelinerun.PipelineRunOperations;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -133,7 +134,7 @@ class PipelineRunOrphanSweeperTest {
         // startedAt 取对象上的 startTime（不是 now）—— 否则超时时钟会被重置
         verify(watch).watch("c1", "ns1", "r1", Instant.parse("2026-10-20T11:55:00Z"));
         verify(archive, never()).markLost(anyString());
-        verify(finisher, never()).finish(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(finisher, never()).finish(anyString(), anyString(), anyString(), ArgumentMatchers.anyBoolean());
     }
 
     @Test

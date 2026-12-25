@@ -4,13 +4,14 @@ import lombok.Data;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** platform-api → k8s-server：渲染一个应用的图。 */
 @Data
 public class AppRenderRequestDTO {
 
     private AppExecutionContext context;
-    private java.util.Set<String> retainedNodes;
+    private Set<String> retainedNodes;
     private String previousManifest;
     private boolean preview;
     private String clusterId;

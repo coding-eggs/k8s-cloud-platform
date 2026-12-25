@@ -2,10 +2,13 @@ package com.coding.platformapi.controllers;
 
 import com.coding.data.models.k8s.PlatformAlertEvent;
 import com.coding.platformapi.configs.AlertWebhookTokenCheck;
+import com.coding.platformapi.models.AlertWebhookRequest;
 import com.coding.platformapi.services.AlertDispatchService;
 import com.coding.platformapi.services.AlertIngestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -47,10 +50,10 @@ class AlertWebhookControllerTest {
     }
 
     /** ingest 返回的"落库后的行"：控制器只用它的条数当 accepted。 */
-    private static java.util.List<PlatformAlertEvent> oneStoredEvent() {
+    private static List<PlatformAlertEvent> oneStoredEvent() {
         PlatformAlertEvent e = new PlatformAlertEvent();
         e.setId(1L);
-        return java.util.List.of(e);
+        return List.of(e);
     }
 
     /** 裸数组（手工 curl / 旧版自检）：控制器有意兼容，但**真实推送永远是信封**。 */
@@ -111,7 +114,7 @@ class AlertWebhookControllerTest {
     /** 空数组 → 200 + accepted: 0（Alertmanager 有时会推空批次）。 */
     @Test
     void an_empty_array_is_accepted_with_zero() throws Exception {
-        when(ingest.ingest(anyString(), any())).thenReturn(java.util.List.of());
+        when(ingest.ingest(anyString(), any())).thenReturn(List.of());
 
         mvc.perform(post(URL).queryParam("clusterId", "c1")
                         .header("Authorization", "Bearer " + TOKEN)
@@ -182,7 +185,7 @@ class AlertWebhookControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accepted").value(1));
-        verify(ingest).ingest(eq("c1"), org.mockito.ArgumentMatchers.argThat(batch ->
+        verify(ingest).ingest(eq("c1"), ArgumentMatchers.argThat(batch ->
                 batch.size() == 1 && "resolved".equals(batch.getFirst().getStatus())));
     }
 
@@ -220,8 +223,8 @@ class AlertWebhookControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accepted").value(1));
 
-        org.mockito.ArgumentCaptor<List<com.coding.platformapi.models.AlertWebhookRequest.Alert>> cap =
-                org.mockito.ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<AlertWebhookRequest.Alert>> cap =
+                ArgumentCaptor.forClass(List.class);
         verify(ingest).ingest(eq("c1"), cap.capture());
         assertThat(cap.getValue()).hasSize(1);
         // 状态是**字符串**，不是对象
@@ -232,7 +235,7 @@ class AlertWebhookControllerTest {
     /** 信封里 {@code alerts} 为空也要 200 + accepted:0（批次可能为空）。 */
     @Test
     void an_empty_envelope_is_accepted_with_zero() throws Exception {
-        when(ingest.ingest(anyString(), any())).thenReturn(java.util.List.of());
+        when(ingest.ingest(anyString(), any())).thenReturn(List.of());
 
         mvc.perform(post(URL).queryParam("clusterId", "c1")
                         .header("Authorization", "Bearer " + TOKEN)

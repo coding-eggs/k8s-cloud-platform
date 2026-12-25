@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.registry.HarborInstallLocator;
@@ -47,7 +48,7 @@ class ClusterComponentEndpointsTest {
         s.setCode("metrics-server");
         s.setState("NOT_INSTALLED");
         when(svc.adminStatus("c1")).thenReturn(List.of(s, new ComponentStatusDTO()));
-        when(installs.platformImageSource("c1")).thenReturn(new com.coding.platformapi.images.ImageRegistryService.PlatformSource(
+        when(installs.platformImageSource("c1")).thenReturn(new ImageRegistryService.PlatformSource(
                 "管理集群 Harbor", new HarborInstallLocator.Gate(null, "Harbor 部分就绪")));
 
         mvc().perform(post("/cluster/components").contentType("application/json")

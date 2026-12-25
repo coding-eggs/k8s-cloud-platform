@@ -2,6 +2,7 @@ package com.coding.common.security;
 
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.data.models.system.TokenUserInfo;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
@@ -51,7 +52,7 @@ public class AuthContext {
             String prefix = PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX;
             info.setPlatformRoles(info.getTenantInfo() == null ? auth.getAuthorities().stream()
                     .map(a -> a.getAuthority()).filter(a -> a != null && a.startsWith(prefix))
-                    .map(a -> a.substring(prefix.length())).toList() : java.util.List.of());
+                    .map(a -> a.substring(prefix.length())).toList() : List.of());
             info.setPermissions(null);
             return info;
         } catch (Exception e) {

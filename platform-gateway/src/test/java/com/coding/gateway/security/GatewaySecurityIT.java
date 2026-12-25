@@ -1,5 +1,6 @@
 package com.coding.gateway.security;
 
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
@@ -104,7 +105,7 @@ class GatewaySecurityIT {
 
     @Test
     void missingCodeIs403AndUpstreamUntouched() throws Exception {
-        when(permissionResolver.view(anyString(), any())).thenReturn(new com.coding.common.components.jwt.AuthorizationView(List.of(), List.of()));
+        when(permissionResolver.view(anyString(), any())).thenReturn(new AuthorizationView(List.of(), List.of()));
 
         client.post().uri("/api/oauth-clients/list").header("Authorization", "Bearer " + TestJwt.token())
                 .exchange()
@@ -117,7 +118,7 @@ class GatewaySecurityIT {
 
     @Test
     void holderPassesAndUpstreamSeesSameAuthorization() throws Exception {
-        when(permissionResolver.view(anyString(), any())).thenReturn(new com.coding.common.components.jwt.AuthorizationView(List.of(), List.of("platform:oauth-client:view")));
+        when(permissionResolver.view(anyString(), any())).thenReturn(new AuthorizationView(List.of(), List.of("platform:oauth-client:view")));
         String jwt = TestJwt.token();
 
         client.post().uri("/api/oauth-clients/list").header("Authorization", "Bearer " + jwt)
@@ -149,7 +150,7 @@ class GatewaySecurityIT {
     /** 不在 /api 下的路径没有上游：要登录，登录了也 403 */
     @Test
     void pathOutsideApiPrefixIsRejected() {
-        when(permissionResolver.view(anyString(), any())).thenReturn(new com.coding.common.components.jwt.AuthorizationView(List.of(), List.of("platform:oauth-client:view")));
+        when(permissionResolver.view(anyString(), any())).thenReturn(new AuthorizationView(List.of(), List.of("platform:oauth-client:view")));
         client.get().uri("/pods/a/logs").exchange().expectStatus().isUnauthorized();
         client.get().uri("/pods/a/logs").header("Authorization", "Bearer " + TestJwt.token())
                 .exchange().expectStatus().isForbidden();

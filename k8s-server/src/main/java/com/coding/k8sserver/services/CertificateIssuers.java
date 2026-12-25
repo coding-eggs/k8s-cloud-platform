@@ -24,9 +24,11 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static com.coding.k8sserver.services.CertificateRules.invalid;
 
@@ -333,9 +335,9 @@ public class CertificateIssuers {
         }
     }
 
-    public java.util.Set<String> signingKeys(KubernetesClient client, String ns) {
+    public Set<String> signingKeys(KubernetesClient client, String ns) {
         CertificateRules.namespace(ns);
-        var names = new java.util.HashSet<String>();
+        var names = new HashSet<String>();
         collectSigningKeys(client, ns, ISSUER, names);
         if (clusterResourceNamespace.equals(ns)) {
             collectSigningKeys(client, null, CLUSTER, names);
@@ -345,11 +347,11 @@ public class CertificateIssuers {
     }
 
     private boolean referencesCa(KubernetesClient client, String ns, ResourceDefinitionContext type) {
-        return collectSigningKeys(client, ns, type, new java.util.HashSet<>());
+        return collectSigningKeys(client, ns, type, new HashSet<>());
     }
 
     private boolean collectSigningKeys(KubernetesClient client, String ns, ResourceDefinitionContext type,
-                                       java.util.Set<String> names) {
+                                       Set<String> names) {
         try {
             var resources = client.genericKubernetesResources(type);
             var result = ns == null ? resources.list() : resources.inNamespace(ns).list();

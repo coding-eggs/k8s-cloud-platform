@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 卷快照业务层：门控 + 创建校验（spec §5.3）。分层约定见 docs/development/backend-layering.md ——
@@ -66,7 +67,7 @@ public class VolumeSnapshotService {
             String driverIssue = entries.stream()
                     .filter(sc -> classes.stream().anyMatch(c -> Objects.equals(c.getDriver(), sc.provisioner())))
                     .map(VolumeSnapshotCapability.StorageClassEntry::unavailableReason)
-                    .filter(Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining("；"));
+                    .filter(Objects::nonNull).distinct().collect(Collectors.joining("；"));
             return new VolumeSnapshotCapability(false, driverIssue.isBlank() ? "没有与快照类匹配的存储类，请检查驱动" : driverIssue,
                     classes, entries);
         }

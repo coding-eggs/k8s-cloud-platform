@@ -7,11 +7,14 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StreamUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -19,6 +22,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.type.TypeFactory;
 
@@ -190,7 +194,7 @@ public class K8sServerGateway {
         AuditTrail.identity(headers.getFirst(AuditHeaders.IDENTITY));
     }
 
-    private <T> T readResponse(String path, org.springframework.http.client.ClientHttpResponse response,
+    private <T> T readResponse(String path, ClientHttpResponse response,
                                JavaType respType) throws IOException {
         captureExecution(response.getHeaders());
         int status = response.getStatusCode().value();
@@ -231,7 +235,7 @@ public class K8sServerGateway {
     }
 
     /** 已知长度的输入流：告诉 HTTP 客户端 Content-Length（InputStreamResource 默认会把流读一遍来数长度） */
-    private static final class SizedInputStreamResource extends org.springframework.core.io.InputStreamResource {
+    private static final class SizedInputStreamResource extends InputStreamResource {
         private final long length;
 
         private SizedInputStreamResource(InputStream in, long length) {
@@ -262,7 +266,7 @@ public class K8sServerGateway {
                         boolean json = contentType != null && contentType.isCompatibleWith(MediaType.APPLICATION_JSON);
                         // | json)|流式接口收到 HTTP 200 也要检查内容类型。JSON 按错误响应解析，不能写进下载流。
                         if (status != 200 || json) {
-                            String body = org.springframework.util.StreamUtils.copyToString(response.getBody(), StandardCharsets.UTF_8);
+                            String body = StreamUtils.copyToString(response.getBody(), StandardCharsets.UTF_8);
                             ErrorInfo err = parseError(body, status);
                             throw new CloudPlatformException(err.code(), err.msg());
                         }
@@ -290,7 +294,7 @@ public class K8sServerGateway {
     private ErrorInfo parseError(String body, int status) {
         if (body != null && !body.isBlank()) {
             try {
-                tools.jackson.databind.JsonNode node = jsonMapper.readTree(body);
+                JsonNode node = jsonMapper.readTree(body);
                 int code = node.path("code").asInt(EnumResponseType.ERROR.getCode());
                 String msg = node.path("msg").asString("");
                 if (!msg.isBlank()) {

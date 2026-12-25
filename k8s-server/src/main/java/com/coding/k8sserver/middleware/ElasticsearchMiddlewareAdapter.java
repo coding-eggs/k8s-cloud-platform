@@ -12,6 +12,7 @@ import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,7 +69,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
     private boolean ensureIk(Map<String, Object> podSpec, Map<String, Object> esContainer,
                              String version, String initImage) {
         List<Object> inits = podSpec.get("initContainers") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         boolean installed = inits.stream().anyMatch(o ->
                 o instanceof Map<?, ?> m && "install-ik".equals(m.get("name")));
         if (installed) {
@@ -84,17 +85,17 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
                         + "curl -fsSL --retry 3 -o ik.zip " + ikDownloadPrefix() + version + ".zip; "
                         + "mkdir -p analysis-ik; unzip -q -o ik.zip -d analysis-ik; rm -f ik.zip"));
         init.put("resources", INIT_CONTAINER_RESOURCES);
-        init.put("volumeMounts", new java.util.ArrayList<>(List.of(pluginsMount)));
+        init.put("volumeMounts", new ArrayList<>(List.of(pluginsMount)));
         inits.add(init);
         podSpec.put("initContainers", inits);
 
         List<Object> volumes = podSpec.get("volumes") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         volumes.add(Map.of("name", PLUGINS_VOLUME, "emptyDir", Map.of()));
         podSpec.put("volumes", volumes);
 
         List<Object> mounts = esContainer.get("volumeMounts") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         mounts.add(pluginsMount);
         esContainer.put("volumeMounts", mounts);
         return true;
@@ -170,12 +171,12 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         // 地址/TLS 必须走命令行参数：实测该镜像不认 ES_URI/ES_SKIP_TLS_VERIFY 这两个 env
         //（日志里仍是 http://localhost:9200，且证书校验因 CN 不含 localhost 而失败）。
         // 用户名/密码走 env 是有效的。
-        java.util.List<String> args = new java.util.ArrayList<>();
+        List<String> args = new ArrayList<>();
         args.add("--es.uri=" + (tls ? "https://localhost:9200" : "http://localhost:9200"));
         if (tls) {
             args.add("--es.ssl-skip-verify");   // ECK 自签证书的 CN 不含 localhost
         }
-        List<Object> env = new java.util.ArrayList<>();
+        List<Object> env = new ArrayList<>();
         env.add(Map.of("name", "ES_USERNAME", "value", "elastic"));
         env.add(Map.of("name", "ES_PASSWORD", "valueFrom", Map.of("secretKeyRef",
                 Map.of("name", name + "-es-elastic-user", "key", "elastic"))));
@@ -190,7 +191,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         // ECK 在 Pod 级设了 runAsNonRoot：镜像里的用户是 nobody（非数字），kubelet 无法验证会拒绝启动
         exporter.put("securityContext", Map.of("runAsUser", 65534, "allowPrivilegeEscalation", false));
         List<Object> containers = podSpec.get("containers") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         containers.add(exporter);
         podSpec.put("containers", containers);
     }
@@ -228,7 +229,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         kibanaContainer.put("name", "kibana");
         kibanaContainer.put("resources", KIBANA_RESOURCES);
         kibana.put("podTemplate", Map.of("spec", Map.of("containers",
-                new java.util.ArrayList<>(List.of(kibanaContainer)))));
+                new ArrayList<>(List.of(kibanaContainer)))));
         return kibana;
     }
 
@@ -310,7 +311,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         container.put("name", "elasticsearch");
         container.put("resources", resourcesOf(req));
         Map<String, Object> podSpec = new LinkedHashMap<>();
-        podSpec.put("containers", new java.util.ArrayList<>(List.of(container)));
+        podSpec.put("containers", new ArrayList<>(List.of(container)));
         if (Boolean.TRUE.equals(req.getIk())) {
             ensureIk(podSpec, container, version, Images.resolve(ES_IMAGE_PREFIX + version, req));
         }
@@ -330,7 +331,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         nodeSet.put("count", count);
         nodeSet.put("config", Map.of("node.store.allow_mmap", false));
         nodeSet.put("podTemplate", podTemplate);
-        nodeSet.put("volumeClaimTemplates", new java.util.ArrayList<>(List.of(claim)));
+        nodeSet.put("volumeClaimTemplates", new ArrayList<>(List.of(claim)));
 
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("version", version);
@@ -339,12 +340,12 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         if (!esImage.equals(ES_IMAGE_PREFIX + version)) {
             spec.put("image", esImage);
         }
-        spec.put("nodeSets", new java.util.ArrayList<>(List.of(nodeSet)));
+        spec.put("nodeSets", new ArrayList<>(List.of(nodeSet)));
         if (!tlsEnabled(req)) {
             // 关掉自签证书 = HTTP 明文（ECS HTTP 层的 TLS 由 selfSignedCertificate 控制）
             spec.put("http", httpWithoutTls());
         }
-        List<CrSpec> out = new java.util.ArrayList<>();
+        List<CrSpec> out = new ArrayList<>();
         out.add(new CrSpec(CRD, resource(req, GROUP + "/" + VERSION, "Elasticsearch", spec)));
 
         if (Boolean.TRUE.equals(req.getKibana())) {
@@ -378,7 +379,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         Map<String, Object> podSpec = podTemplate.get("spec") instanceof Map<?, ?> ps
                 ? (Map<String, Object>) ps : new LinkedHashMap<>();
         List<Object> containers = podSpec.get("containers") instanceof List<?> list
-                ? new java.util.ArrayList<>((List<Object>) list) : new java.util.ArrayList<>();
+                ? new ArrayList<>((List<Object>) list) : new ArrayList<>();
         boolean present = containers.stream().anyMatch(c -> c instanceof Map<?, ?> m
                 && "elasticsearch-exporter".equals(m.get("name")));
         if (present) {

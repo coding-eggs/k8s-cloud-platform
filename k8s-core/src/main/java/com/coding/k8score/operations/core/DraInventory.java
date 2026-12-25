@@ -2,17 +2,20 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.DraView;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import java.time.Instant;
 import java.util.*;
 
 /** Node-local, exclusive devices from complete ResourceSlice pool generations. */
 public final class DraInventory {
-    public static final String PREFIX = com.coding.common.models.k8s.dto.GpuNamespaceQuota.RESOURCE_PREFIX;
+    public static final String PREFIX = GpuNamespaceQuota.RESOURCE_PREFIX;
     static final String NVIDIA = "gpu.nvidia.com";
     private static final String MANAGER = "platform-gpu";
     private DraInventory() {}
@@ -188,7 +191,7 @@ public final class DraInventory {
         var gpu = node.getGpu();
         if (gpu == null) {
             gpu = new NodeGpuDTO();
-            gpu.setObservedAt(java.time.Instant.now().toString());
+            gpu.setObservedAt(Instant.now().toString());
             node.setGpu(gpu);
         }
         if (gpu.getResources().isEmpty()) {
@@ -286,7 +289,7 @@ public final class DraInventory {
 
     static GenericKubernetesResource desiredClass(String id, NodeGpuDTO.Resource resource) {
         var selectors = List.of(Map.of("cel", Map.of("expression", expression(resource))));
-        return new io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder()
+        return new GenericKubernetesResourceBuilder()
                 .withApiVersion("resource.k8s.io/v1").withKind("DeviceClass")
                 .withNewMetadata().withName(id).addToLabels("app.kubernetes.io/managed-by",MANAGER).endMetadata()
                 .addToAdditionalProperties("spec", Map.of("selectors", selectors)).build();

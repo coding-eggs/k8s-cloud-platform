@@ -1,5 +1,6 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.security.NamespaceOwnership;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -252,7 +253,7 @@ public final class OtelObjects {
                                 "k8s.deployment.name", "k8s.statefulset.name",
                                 "k8s.daemonset.name", "k8s.job.name", "k8s.node.name"),
                                 "labels", List.of(Map.of("from", "namespace", "tag_name", "platform.allocation.id",
-                                        "key", com.coding.common.security.NamespaceOwnership.LABEL))),
+                                        "key", NamespaceOwnership.LABEL))),
                         // 同一条规则要求连接来源和 Pod UID 同时匹配，不能回退到业务自报的 IP。
                         "pod_association", List.of(Map.of("sources", List.of(
                                 Map.of("from", "connection"),

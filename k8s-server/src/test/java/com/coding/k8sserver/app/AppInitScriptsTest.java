@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -136,7 +137,7 @@ class AppInitScriptsTest {
 
     @Test
     void redisErrorPatternCatchesEveryServerErrorPrefixButNotOrdinaryValues() {
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile(AppInitScripts.REDIS_ERROR_PATTERN);
+        Pattern p = Pattern.compile(AppInitScripts.REDIS_ERROR_PATTERN);
         for (String line : new String[]{
                 "(error) ERR unknown command 'FOO'", "ERR syntax error", "NOAUTH Authentication required.",
                 "WRONGPASS invalid username-password pair", "(error) WRONGTYPE Operation against a key",

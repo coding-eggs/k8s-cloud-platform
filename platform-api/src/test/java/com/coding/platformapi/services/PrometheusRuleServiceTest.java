@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.platformapi.k8s.K8sClient;
@@ -8,7 +9,9 @@ import com.coding.platformapi.metrics.PromRulesClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -250,7 +253,7 @@ class PrometheusRuleServiceTest {
     void a_cleared_severity_removes_the_label() {
         PrometheusRuleDTO dto = sample("my-app");
         PrometheusRuleDTO.Rule rule = dto.getGroups().get(0).getRules().get(0);
-        rule.setLabels(new java.util.LinkedHashMap<>(Map.of("severity", "warning", "team", "os")));
+        rule.setLabels(new LinkedHashMap<>(Map.of("severity", "warning", "team", "os")));
         rule.setSeverity(null);
         when(k8s.create(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -299,7 +302,7 @@ class PrometheusRuleServiceTest {
     void a_cleared_summary_removes_only_the_summary_annotation() {
         PrometheusRuleDTO dto = sample("my-app");
         PrometheusRuleDTO.Rule rule = dto.getGroups().get(0).getRules().get(0);
-        rule.setAnnotations(new java.util.LinkedHashMap<>(Map.of("summary", "旧的", "team", "os")));
+        rule.setAnnotations(new LinkedHashMap<>(Map.of("summary", "旧的", "team", "os")));
         rule.setSummary(null);
         when(k8s.create(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -331,7 +334,7 @@ class PrometheusRuleServiceTest {
         PrometheusRuleDTO dto = sample("my-app");
         PrometheusRuleDTO.Rule rule = dto.getGroups().get(0).getRules().get(0);
         rule.setSummary("实例挂了");
-        rule.setAnnotations(new java.util.LinkedHashMap<>(Map.of("description", "旧的")));
+        rule.setAnnotations(new LinkedHashMap<>(Map.of("description", "旧的")));
         rule.setDescription(null);
         when(k8s.create(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -361,7 +364,7 @@ class PrometheusRuleServiceTest {
     void a_cleared_runbook_url_removes_the_annotation() {
         PrometheusRuleDTO dto = sample("my-app");
         PrometheusRuleDTO.Rule rule = dto.getGroups().get(0).getRules().get(0);
-        rule.setAnnotations(new java.util.LinkedHashMap<>(Map.of("runbook_url", "https://old")));
+        rule.setAnnotations(new LinkedHashMap<>(Map.of("runbook_url", "https://old")));
         rule.setRunbookUrl(null);
         when(k8s.create(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -382,8 +385,8 @@ class PrometheusRuleServiceTest {
         PrometheusRuleDTO.Rule rec = new PrometheusRuleDTO.Rule();
         rec.setRecord("job:x:rate5m");
         rec.setExpr("vector(1)");
-        rec.setLabels(new java.util.LinkedHashMap<>());   // 有容器但**不该**被加 platform_notify
-        rec.setAnnotations(new java.util.LinkedHashMap<>());
+        rec.setLabels(new LinkedHashMap<>());   // 有容器但**不该**被加 platform_notify
+        rec.setAnnotations(new LinkedHashMap<>());
         dto.getGroups().get(0).setRules(List.of(dto.getGroups().get(0).getRules().get(0), rec));
         when(k8s.create(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -442,14 +445,14 @@ class PrometheusRuleServiceTest {
         dto.setClusterId("c1");
         dto.setTenantId("t1");
         dto.setNotifyChannel("nope");
-        org.mockito.Mockito.doThrow(new CloudPlatformException(
-                        com.coding.common.exception.EnumResponseType.NOTIFY_CHANNEL_INVALID, "通知方式不存在: nope"))
+        Mockito.doThrow(new CloudPlatformException(
+                        EnumResponseType.NOTIFY_CHANNEL_INVALID, "通知方式不存在: nope"))
                 .when(binder).validate(any(), any(), any());
 
         assertThatThrownBy(() -> svc.create(dto)).isInstanceOf(CloudPlatformException.class);
 
-        verify(k8s, org.mockito.Mockito.never()).create(any());
-        verify(binder, org.mockito.Mockito.never()).bind(any(), any(), any(), any(), any(), any());
+        verify(k8s, Mockito.never()).create(any());
+        verify(binder, Mockito.never()).bind(any(), any(), any(), any(), any(), any());
     }
 
     private PrometheusRuleDTO captured() {

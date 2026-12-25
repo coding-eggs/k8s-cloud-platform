@@ -12,6 +12,7 @@ import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.springframework.util.StringUtils;
 
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -263,7 +264,7 @@ public final class CalicoPolicyOperations {
     private static boolean literalAddress(String s) {
         if (s.contains(":") && s.matches("[a-fA-F0-9:.]+")) {
             try {
-                return java.net.URI.create("http://[" + s + "]").getHost() != null;
+                return URI.create("http://[" + s + "]").getHost() != null;
             } catch (IllegalArgumentException e) {
                 return false;
             }
