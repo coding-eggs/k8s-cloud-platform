@@ -11,7 +11,20 @@
 ```
 
 **同一个请求在浏览器、nginx、网关、api 里路径相同**（auth 那两条除外：网关换成 auth 的实际路径）。
-不在 `/api/` 下的请求没有上游（网关自己的 `/actuator/health` 除外，公开、不转发）。
+业务路由只匹配 `/api/`。网关自己提供健康检查和可选的文档入口。
+
+## 开发环境查看接口文档
+
+启动网关后打开 [Knife4j](http://localhost:8090/doc.html)，从左上角切换服务。聚合入口由 `GATEWAY_DOCS_ENABLED` 控制，当前配置默认开启，允许匿名读取。请仅在受控开发环境使用，其他环境应显式设置 `GATEWAY_DOCS_ENABLED=false` 并重启网关。此开关不改变各服务原有的独立文档入口。
+
+| 分组 | 可供 Apifox 导入的 OpenAPI JSON | 请求路径 |
+|---|---|---|
+| 平台业务服务 | [platform-api](http://localhost:8090/v3/api-docs/platform-api) | `/api/**`，包括平台提供的 K8s 功能 |
+| 认证授权服务 | [platform-auth](http://localhost:8090/v3/api-docs/platform-auth) | 管理接口使用 `/api/oauth-clients/**` 和 `/api/jwks/**`，其余使用 `/auth/**` |
+
+网关复用路由中的 `API_URL`、`API_CONTEXT_PATH` 和 `AUTH_URL`，按需读取各服务的 `/v3/api-docs`。上游必须运行。直接访问 8090 可查看两组文档，调试 `/auth/**` 需要同源 Web 代理将其转给认证服务。若通过 Web 代理访问聚合页，需将 `/doc.html`、`/webjars/**` 和 `/v3/api-docs/**` 原样转给网关。业务接口沿用原有认证和授权。
+
+`k8s-server` 保留[独立的内部文档](http://localhost:8080/doc.html)，网关不连接它。
 
 ## 1. 它做什么
 

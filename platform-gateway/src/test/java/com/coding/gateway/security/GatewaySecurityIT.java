@@ -29,7 +29,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 端到端：真安全链 + 本地 RSA 签 token + 桩上游。 */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "platform.gateway.docs-enabled=false")
 @Import(TestJwt.LocalKeys.class)
 class GatewaySecurityIT {
 
@@ -77,6 +78,14 @@ class GatewaySecurityIT {
         when(permissionMapper.selectAllActive()).thenReturn(List.of(row));
         reloader.reload();
         client = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
+    }
+
+    @Test
+    void aggregateDocsAreClosedWhenDisabled() {
+        for (String path : List.of("/doc.html", "/v3/api-docs/swagger-config",
+                "/v3/api-docs/platform-api", "/v3/api-docs/platform-auth")) {
+            client.get().uri(path).exchange().expectStatus().isUnauthorized();
+        }
     }
 
     @Test

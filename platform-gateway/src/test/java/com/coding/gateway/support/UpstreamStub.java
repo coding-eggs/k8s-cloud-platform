@@ -17,12 +17,16 @@ public final class UpstreamStub implements AutoCloseable {
     private final DisposableServer server;
 
     public UpstreamStub() {
+        this("{\"code\":200,\"msg\":\"ok\",\"data\":null}");
+    }
+
+    public UpstreamStub(String response) {
         server = HttpServer.create().port(0)
                 .handle((req, res) -> {
                     received.add(new Received(req.method().name(), req.uri(), req.requestHeaders().get("Authorization"),
                             req.requestHeaders().get("X-Platform-Original-Path")));
                     return res.header("Content-Type", "application/json")
-                            .sendString(Mono.just("{\"code\":200,\"msg\":\"ok\",\"data\":null}"));
+                            .sendString(Mono.just(response));
                 })
                 .bindNow();
     }

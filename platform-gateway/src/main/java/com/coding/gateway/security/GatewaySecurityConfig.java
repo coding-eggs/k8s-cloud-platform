@@ -15,6 +15,7 @@ import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantRoleMapper;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.gateway.audit.GatewayDeniedAuditor;
+import com.coding.gateway.docs.GatewayDocsController;
 import com.coding.gateway.route.PlatformRouteProperties;
 import com.coding.gateway.route.PlatformRouteResolver;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +34,7 @@ import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
+import org.springframework.security.web.server.util.matcher.OrServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.util.AntPathMatcher;
 import reactor.core.publisher.Mono;
@@ -98,6 +100,7 @@ public class GatewaySecurityConfig {
 
     @Bean
     public SecurityWebFilterChain gatewaySecurityChain(ServerHttpSecurity http,
+                                                       @Value("${platform.gateway.docs-enabled:false}") boolean docsEnabled,
                                                        PlatformRouteProperties props,
                                                        PlatformRouteResolver routes,
                                                        GatewayAuthorizationManager authorizationManager,
@@ -105,7 +108,10 @@ public class GatewaySecurityConfig {
                                                        JwtPermissionResolver permissionResolver,
                                                        GatewayDeniedAuditor auditor,
                                                        @Value("${jwt.data-key:data}") String dataKey) {
-        ServerWebExchangeMatcher publicPaths = publicPaths(routes, props.publicPaths());
+        ServerWebExchangeMatcher apiPublic = publicPaths(routes, props.publicPaths());
+        ServerWebExchangeMatcher publicPaths = docsEnabled
+                ? new OrServerWebExchangeMatcher(apiPublic, GatewayDocsController.publicResources())
+                : apiPublic;
         ServerAuthenticationEntryPoint unauthorized = (exchange, e) ->
                 AuthJsonResponses.write(exchange, HttpStatus.UNAUTHORIZED, EnumResponseType.USER_UN_LOGIN);
         // 403 = 已认证但无权：先审计（永不出错）再写响应体

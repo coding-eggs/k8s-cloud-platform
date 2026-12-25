@@ -33,6 +33,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- 只引入 Knife4j 静态页面，网关保持 WebFlux。 -->
+        <dependency>
+            <groupId>com.github.xingfudeshi</groupId>
+            <artifactId>knife4j-openapi3-ui</artifactId>
+            <version>${knife4j.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-gateway-server-webflux</artifactId>

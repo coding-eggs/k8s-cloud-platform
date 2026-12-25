@@ -82,6 +82,8 @@ management:
 
 platform:
   gateway:
+    # 聚合页和两个 OpenAPI 文档均为公开 GET，仅在开发环境按需开启。
+    docs-enabled: ${GATEWAY_DOCS_ENABLED:true}
     # 权限点管理页改行后，网关最迟这么久生效（api 自己那份是即时热换）
     permission-reload-interval: 60s
     # 不需登录、不判权限、也不解析 Bearer（只对 api 路由生效）。
