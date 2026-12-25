@@ -1,5 +1,6 @@
 package com.coding.platformapi.metrics;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
@@ -42,7 +43,11 @@ public class ExpansionUsageService {
      * @param sampledAt 当前用量采样时间
      * @param history 历史用量统计
      */
-    public record Comparison(NamespaceStatDTO current, Long sampledAt, ExpansionUsage.History history) {}
+    @Schema(description = "资源扩容申请与当前及历史用量的对照")
+    public record Comparison(
+            @Schema(description = "当前用量") NamespaceStatDTO current,
+            @Schema(description = "当前用量采样时间") Long sampledAt,
+            @Schema(description = "历史用量统计") ExpansionUsage.History history) {}
 
     /**
      * 按租户访问范围对照扩容申请和实际用量。

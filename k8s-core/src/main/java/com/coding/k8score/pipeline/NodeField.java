@@ -1,5 +1,6 @@
 package com.coding.k8score.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -20,10 +21,18 @@ import java.util.List;
  *             ⚠️ 单位**不交给用户填** —— 让用户填自由文本，最后必然同时出现 `2G` / `2GB` / `2048` 三种写法，
  *             而它们进了容器就是三种不同的意思（甚至非法值）。数字归数字、单位归字段。
  */
-public record NodeField(String key, String label, FieldType type,
-                        boolean required, String placeholder, String help,
-                        String defaultValue, List<Option> options, boolean advanced,
-                        String unit) {
+@Schema(description = "流水线节点表单的字段定义与校验要求")
+public record NodeField(
+        @Schema(description = "配置字段键") String key,
+        @Schema(description = "表单显示名称") String label,
+        @Schema(description = "类型（TEXT / TEXTAREA / SELECT / IMAGE / BOOLEAN / NUMBER）") FieldType type,
+        @Schema(description = "是否必填") boolean required,
+        @Schema(description = "输入占位提示") String placeholder,
+        @Schema(description = "字段帮助说明") String help,
+        @Schema(description = "字段默认值") String defaultValue,
+        @Schema(description = "可选项列表") List<Option> options,
+        @Schema(description = "true = 收在属性面板的「高级」里") boolean advanced,
+        @Schema(description = "只对 FieldType#NUMBER 有意义：固定跟在输入框后面的单位（如 Mi）") String unit) {
 
     /** 节点配置表单可使用的输入类型。 */
     public enum FieldType { TEXT, TEXTAREA, SELECT, IMAGE, BOOLEAN, NUMBER }
@@ -34,7 +43,10 @@ public record NodeField(String key, String label, FieldType type,
      * @param value 写入配置的值
      * @param label 选项显示名称
      */
-    public record Option(String value, String label) { }
+    @Schema(name = "PipelineNodeFieldOption", description = "节点表单下拉选项的提交值和显示名称")
+    public record Option(
+            @Schema(description = "写入配置的值") String value,
+            @Schema(description = "选项显示名称") String label) { }
 
     /** 八参的便利构造：{@code advanced=false}、{@code unit=null}（绝大多数字段）。 */
     public NodeField(String key, String label, FieldType type, boolean required,

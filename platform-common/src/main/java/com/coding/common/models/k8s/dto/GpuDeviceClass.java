@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Map;
 
@@ -13,7 +14,10 @@ public final class GpuDeviceClass {
      * @param clusterId 集群标识
      * @param specId GPU 规格标识
      */
-    public record Query(String clusterId, String specId) {}
+    @Schema(name = "GpuDeviceClassQuery", description = "按集群和 GPU 规格查询设备类的条件")
+    public record Query(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "GPU 规格标识") String specId) {}
     /**
      * 集群设备类清单。
      *
@@ -21,7 +25,11 @@ public final class GpuDeviceClass {
      * @param classes 设备类清单
      * @param classesKnown 是否已获取设备类信息
      */
-    public record Inventory(List<NodeDTO> nodes, Map<String, Summary> classes, boolean classesKnown) {
+    @Schema(description = "集群节点与 GPU 设备类清单")
+    public record Inventory(
+            @Schema(description = "节点清单") List<NodeDTO> nodes,
+            @Schema(description = "设备类清单") Map<String, Summary> classes,
+            @Schema(description = "是否已获取设备类信息") boolean classesKnown) {
         public Inventory(List<NodeDTO> nodes, Map<String, Summary> classes) { this(nodes, classes, true); }
     }
     /**
@@ -33,7 +41,13 @@ public final class GpuDeviceClass {
      * @param product GPU 型号
      * @param nominalGb 标称显存容量（GB）
      */
-    public record Summary(String state, boolean quotasKnown, List<Quota> quotas, String product, Long nominalGb) {
+    @Schema(description = "GPU 设备类的状态、型号与配额摘要")
+    public record Summary(
+            @Schema(description = "设备类状态") String state,
+            @Schema(description = "是否已获取配额信息") boolean quotasKnown,
+            @Schema(description = "关联配额") List<Quota> quotas,
+            @Schema(description = "GPU 型号") String product,
+            @Schema(description = "标称显存容量（GB）") Long nominalGb) {
         public Summary(String state, boolean quotasKnown, List<Quota> quotas) { this(state, quotasKnown, quotas, null, null); }
     }
     /**
@@ -45,7 +59,13 @@ public final class GpuDeviceClass {
      * @param node 所在节点
      * @param reason 依赖原因
      */
-    public record Dependency(String kind, String namespace, String name, String node, String reason) {}
+    @Schema(name = "GpuDeviceClassDependency", description = "清理 GPU 设备类前需要核查的依赖资源")
+    public record Dependency(
+            @Schema(description = "依赖资源类型") String kind,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "依赖资源名称") String name,
+            @Schema(description = "所在节点") String node,
+            @Schema(description = "依赖原因") String reason) {}
     /**
      * 设备类清理检查结果。
      *
@@ -54,7 +74,12 @@ public final class GpuDeviceClass {
      * @param dependencies 依赖检查结果
      * @param errors 检查错误列表
      */
-    public record Check(String uid, String resourceVersion, List<Dependency> dependencies, List<String> errors) {
+    @Schema(description = "GPU 设备类删除前的依赖检查结果")
+    public record Check(
+            @Schema(description = "设备类 UID") String uid,
+            @Schema(description = "资源版本号") String resourceVersion,
+            @Schema(description = "依赖检查结果") List<Dependency> dependencies,
+            @Schema(description = "检查错误列表") List<String> errors) {
         public boolean allowed() { return errors.isEmpty() && dependencies.isEmpty(); }
     }
     /**
@@ -65,7 +90,12 @@ public final class GpuDeviceClass {
      * @param uid 待删除设备类的 UID
      * @param resourceVersion 资源版本号
      */
-    public record Delete(String clusterId, String specId, String uid, String resourceVersion) {}
+    @Schema(description = "按 GPU 规格与资源身份删除设备类的请求")
+    public record Delete(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "GPU 规格标识") String specId,
+            @Schema(description = "待删除设备类的 UID") String uid,
+            @Schema(description = "资源版本号") String resourceVersion) {}
     /**
      * 设备类关联的配额信息。
      *
@@ -75,7 +105,13 @@ public final class GpuDeviceClass {
      * @param hard 配额上限
      * @param used 已用配额
      */
-    public record Quota(String namespace, String name, boolean managed, Long hard, Long used) {}
+    @Schema(name = "GpuDeviceClassQuota", description = "GPU 设备类关联的配额上限与已用量")
+    public record Quota(
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "配额名称") String name,
+            @Schema(description = "是否由平台管理") boolean managed,
+            @Schema(description = "配额上限") Long hard,
+            @Schema(description = "已用配额") Long used) {}
     /**
      * 单个设备类及其关联信息。
      *
@@ -85,5 +121,11 @@ public final class GpuDeviceClass {
      * @param actualYaml 实际配置的 YAML
      * @param expectedYaml 期望配置的 YAML
      */
-    public record Detail(String specId, String state, String expression, String actualYaml, String expectedYaml) {}
+    @Schema(name = "GpuDeviceClassDetail", description = "GPU 设备类的选择条件、实际配置与期望配置")
+    public record Detail(
+            @Schema(description = "GPU 规格标识") String specId,
+            @Schema(description = "设备类状态") String state,
+            @Schema(description = "设备选择表达式") String expression,
+            @Schema(description = "实际配置的 YAML") String actualYaml,
+            @Schema(description = "期望配置的 YAML") String expectedYaml) {}
 }

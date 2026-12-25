@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
@@ -189,7 +190,12 @@ public class PipelineCapabilityService {
      * @param cache  构建缓存的状态；{@code null} = 没问/没探到（前端显示「—」，不当作"不可用"）
      * @param warning 能力检查警告
      */
-    public record Capability(boolean available, String reason, PipelineCacheStatusDTO cache, String warning) {
+    @Schema(description = "流水线功能可用性与构建缓存状态")
+    public record Capability(
+            @Schema(description = "流水线能力是否可用") boolean available,
+            @Schema(description = "不可用时必须给原因") String reason,
+            @Schema(description = "构建缓存的状态；null = 没问/没探到（前端显示「—」，不当作\"不可用\"）") PipelineCacheStatusDTO cache,
+            @Schema(description = "能力检查警告") String warning) {
         public Capability(boolean available, String reason, PipelineCacheStatusDTO cache) {
             this(available, reason, cache, null);
         }

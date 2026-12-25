@@ -1,24 +1,31 @@
 package com.coding.common.models.app;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
  * 注入到组件环境变量里的一条。{@code value} 与 {@code secretName} 互斥：
  * 凭据永远走 Secret 引用，密码/令牌不会以明文出现在渲染清单里。
  */
+@Schema(description = "注入应用组件的环境变量配置")
 @Data
 public class AppInjectDTO {
 
+    @Schema(description = "注入的环境变量名")
     private String name;
 
     /** 普通值；引用 Secret 时为 null */
+    @Schema(description = "普通值；引用 Secret 时为 null")
     private String value;
 
+    @Schema(description = "Secret 名称")
     private String secretName;
 
+    @Schema(description = "Secret 中的数据键")
     private String secretKey;
 
     /** true：{@code value} 含 {@code $(_REF_n)}，渲染时必须直接写进容器 env（不进 ConfigMap）。 */
+    @Schema(description = "true：value 含 $(_REF_n)，渲染时必须直接写进容器 env（不进 ConfigMap）")
     private boolean inline;
 
     /**

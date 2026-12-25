@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.util.List;
@@ -12,14 +13,19 @@ import java.util.List;
  * （只列命中的类型名，具体 message 看节点详情页）。<b>Ready 的节点也可能带 pressure</b>
  * —— 它是调度提示，不是 NotReady。
  */
+@Schema(description = "单个节点的健康状态摘要")
 @Data
 public class NodeHealthDTO {
 
+    @Schema(description = "节点名称")
     private String name;
     /** Ready 条件为 True；缺失 / False / Unknown 均为 false */
+    @Schema(description = "Ready 条件为 True；缺失 / False / Unknown 均为 false")
     private boolean ready;
     /** 命中的 pressure 类型（MemoryPressure / DiskPressure / PIDPressure），可空 */
+    @Schema(description = "命中的 pressure 类型（MemoryPressure / DiskPressure / PIDPressure），可空")
     private List<String> pressures;
     /** status.nodeInfo.kubeletVersion */
+    @Schema(description = "节点版本信息")
     private String version;
 }

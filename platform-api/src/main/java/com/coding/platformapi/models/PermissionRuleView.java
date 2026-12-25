@@ -1,5 +1,7 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 权限点目录中的一条规则行（行级投影）。
  *
@@ -11,5 +13,10 @@ package com.coding.platformapi.models;
  * @param action 允许的操作
  * @param description 规则说明
  */
-public record PermissionRuleView(String id, String resource, String action, String description) {
+@Schema(description = "权限目录中的单条资源操作规则")
+public record PermissionRuleView(
+        @Schema(description = "权限规则标识") String id,
+        @Schema(description = "受控资源") String resource,
+        @Schema(description = "允许的操作") String action,
+        @Schema(description = "规则说明") String description) {
 }

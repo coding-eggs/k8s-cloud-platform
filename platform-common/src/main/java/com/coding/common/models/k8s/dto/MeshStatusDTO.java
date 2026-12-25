@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.util.List;
@@ -18,19 +19,24 @@ import java.util.List;
  * 而 discovery 不会。故 ambient 做成 on-demand + 短 TTL 缓存。
  * <p>{@code hasGatewayApi=false} 时前端整组 create 禁用 + 横幅提示（存量对象照常展示）。
  */
+@Schema(description = "服务网格能力探测结果")
 @Data
 public class MeshStatusDTO {
 
     /** 集群装了 Istio（capability 含 {@code istio.io} 或 {@code networking.istio.io}）。信息性，不作门禁 */
+    @Schema(description = "集群装了 Istio（capability 含 istio.io 或 networking.istio.io）")
     private boolean hasIstio;
 
     /** Istio 处于 ambient 模式（探测到 ztunnel DaemonSet）。信息性，探测失败即 false */
+    @Schema(description = "Istio 处于 ambient 模式（探测到 ztunnel DaemonSet）")
     private boolean istioAmbient;
 
     /** 集群装了 Gateway API（capability 含 {@code gateway.networking.k8s.io}）。<b>本模块的硬门禁</b> */
+    @Schema(description = "集群装了 Gateway API（capability 含 gateway.networking.k8s.io）")
     private boolean hasGatewayApi;
 
     /** 该 group 的 served versions 快照（如 [v1, v1beta1, v1alpha2]），供 UI 展示与版本说明 */
+    @Schema(description = "该 group 的 served versions 快照（如 [v1, v1beta1, v1alpha2]），供 UI 展示与版本说明")
     private List<String> gatewayApiVersions;
 
 }

@@ -1,5 +1,6 @@
 package com.coding.data.mapper.auth;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.data.models.auth.NamespaceRequest;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import org.apache.ibatis.annotations.Param;
@@ -22,8 +23,19 @@ public interface NamespaceRequestMapper {
      * @param lifecycleAttemptAt 最近一次处理尝试时间
      * @param requested 是否存在对应的命名空间申请记录
      */
-    record RecoveryRow(String id, String tenantId, String tenantName, String clusterId, String clusterName,
-                       String namespace, Long expiresAt, String lifecycle, String lifecycleError, Long lifecycleAttemptAt, boolean requested) {}
+    @Schema(description = "命名空间回收队列中的分配记录与处理状态")
+    record RecoveryRow(
+            @Schema(description = "分配记录标识") String id,
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "租户名称") String tenantName,
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "集群名称") String clusterName,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "到期时间") Long expiresAt,
+            @Schema(description = "生命周期阶段") String lifecycle,
+            @Schema(description = "生命周期处理错误") String lifecycleError,
+            @Schema(description = "最近一次处理尝试时间") Long lifecycleAttemptAt,
+            @Schema(description = "是否存在对应的命名空间申请记录") boolean requested) {}
 
     /**
      * 查询命名空间回收队列及关联的集群、租户信息。
@@ -38,7 +50,10 @@ public interface NamespaceRequestMapper {
      * @param clusterId 集群标识
      * @param clusterName 集群名称
      */
-    record ClusterChoice(String clusterId, String clusterName) {}
+    @Schema(description = "命名空间申请可选的集群标识与名称")
+    record ClusterChoice(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "集群名称") String clusterName) {}
 
     /**
      * 按名称和 ID 列出已启用且未删除的集群。

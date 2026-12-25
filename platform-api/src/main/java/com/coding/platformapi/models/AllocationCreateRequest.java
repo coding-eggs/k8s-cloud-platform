@@ -19,7 +19,10 @@ public class AllocationCreateRequest {
 
     @Schema(description = "RBAC 模板id，缺省使用内置模板")
     private String roleTemplateId;
+    @Schema(description = "到期时间")
     private Long expiresAt;
+    @Schema(description = "待核对的命名空间 UID")
     private String expectedUid;
+    @Schema(description = "分配确认信息")
     private String confirmation;
 }

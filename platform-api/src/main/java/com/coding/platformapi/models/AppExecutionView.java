@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Date;
 
 /**
@@ -16,8 +17,17 @@ import java.util.Date;
  * @param finishedAt 结束时间
  * @param releaseType 发布类型
  */
-public record AppExecutionView(Long id, String appId, Integer releaseNo, String status, String stage,
-                               String message, String startedBy, Date startedAt, Date finishedAt,
+@Schema(description = "应用发布的执行阶段、状态与时间信息")
+public record AppExecutionView(
+        @Schema(description = "执行记录标识") Long id,
+        @Schema(description = "应用标识") String appId,
+        @Schema(description = "关联发布版本号") Integer releaseNo,
+        @Schema(description = "执行状态") String status,
+        @Schema(description = "执行阶段") String stage,
+        @Schema(description = "执行结果说明") String message,
+        @Schema(description = "发起人") String startedBy,
+        @Schema(description = "开始时间") Date startedAt,
+        @Schema(description = "结束时间") Date finishedAt,
                                /** 所属发布的类型：NORMAL / ROLLBACK / OFFLINE */
-                               String releaseType) {
+                               @Schema(description = "发布类型") String releaseType) {
 }

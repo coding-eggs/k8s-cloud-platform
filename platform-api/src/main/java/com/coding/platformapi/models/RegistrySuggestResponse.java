@@ -15,7 +15,8 @@ import java.util.List;
  * @param items 镜像补全候选项
  */
 @Schema(description = "镜像候选值")
-public record RegistrySuggestResponse(List<Item> items) {
+public record RegistrySuggestResponse(
+        @Schema(description = "镜像补全候选项") List<Item> items) {
 
     /**
      * @param value          要填进输入框的**完整字符串**，前端整段替换、不做任何拼接
@@ -24,7 +25,11 @@ public record RegistrySuggestResponse(List<Item> items) {
      *                       也不该只用它当 {@code v-for} 的 key（两条连接返回同一个 value 是可能的）
      * @param digest 镜像摘要
      */
-    public record Item(String value, String connectionName, String digest) {
+    @Schema(name = "RegistrySuggestItem", description = "镜像补全候选值及其来源连接与摘要")
+    public record Item(
+            @Schema(description = "要填进输入框的完整字符串，前端整段替换、不做任何拼接") String value,
+            @Schema(description = "来源连接名，只用于展示") String connectionName,
+            @Schema(description = "镜像摘要") String digest) {
         /** 从镜像引用中分离仓库地址和版本信息。 */
         public static Item fromReference(String reference, String connectionName) {
             int at = reference.indexOf('@');

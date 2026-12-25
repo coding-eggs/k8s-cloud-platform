@@ -20,6 +20,7 @@ import java.util.List;
  * <p>继承 {@link BaseResources} 是为了白拿 clusterId / namespace / name 三个身份字段 ——
  * 流水线是**命名空间级**资源，与 Deployment/Service 同一个归属。
  */
+@Schema(description = "平台流水线定义与构建概览")
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class PipelineDTO extends BaseResources {
@@ -27,6 +28,7 @@ public class PipelineDTO extends BaseResources {
     @Schema(description = "ULIDGenerator 生成；create 时忽略")
     private String id;
 
+    @Schema(description = "描述信息")
     private String description;
 
     /** 画布：节点 + 连线。**流水线的唯一真相源**（含环检测在内的校验在保存时就做） */
@@ -64,7 +66,11 @@ public class PipelineDTO extends BaseResources {
      * @param revision 构建使用的源码版本
      * @param kind 版本引用类型
      */
-    public record BuildRef(String nodeId, String revision, String kind) {}
+    @Schema(description = "流水线构建所用源码节点与版本引用摘要")
+    public record BuildRef(
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "构建使用的源码版本") String revision,
+            @Schema(description = "版本引用类型") String kind) {}
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)

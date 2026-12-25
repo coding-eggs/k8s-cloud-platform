@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.alert.AlertDeliveryMapper;
 import com.coding.data.mapper.alert.NotificationChannelMapper;
@@ -335,7 +336,12 @@ public class AlertService {
      * @param ids 相关记录标识
      * @param error 自检错误信息
      */
-    public record SelfTestResult(int status, int rowCount, List<Long> ids, String error) {}
+    @Schema(description = "告警链路自检的状态与相关记录")
+    public record SelfTestResult(
+            @Schema(description = "自检状态") int status,
+            @Schema(description = "记录数量") int rowCount,
+            @Schema(description = "相关记录标识") List<Long> ids,
+            @Schema(description = "自检错误信息") String error) {}
 
     /**
      * 造两条自检告警：**resolved 在前、firing 在后**，startsAt 相差 1 秒 ——

@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.system.ResponseData;
@@ -42,7 +43,11 @@ public class AlertController {
      * @param action 处理动作
      * @param note 处理备注
      */
-    public record HandlingRequest(long id, String action, String note) {}
+    @Schema(description = "告警处理操作与备注")
+    public record HandlingRequest(
+            @Schema(description = "告警标识") long id,
+            @Schema(description = "处理动作") String action,
+            @Schema(description = "处理备注") String note) {}
 
     /**
      * 查询告警处置记录。

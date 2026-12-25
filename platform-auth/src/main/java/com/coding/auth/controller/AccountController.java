@@ -1,5 +1,6 @@
 package com.coding.auth.controller;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.auth.service.AccountChangeResult;
@@ -98,7 +99,10 @@ public class AccountController {
      * @param oldPassword 当前密码
      * @param newPassword 待设置的新密码
      */
-    public record PasswordRequest(String oldPassword, String newPassword) {
+    @Schema(description = "校验当前密码并设置新密码的请求")
+    public record PasswordRequest(
+            @Schema(description = "当前密码") String oldPassword,
+            @Schema(description = "待设置的新密码") String newPassword) {
     }
 
     /**
@@ -107,6 +111,9 @@ public class AccountController {
      * @param displayName 用户显示名称
      * @param email 用户邮箱
      */
-    public record ProfileRequest(String displayName, String email) {
+    @Schema(description = "用户昵称与邮箱更新请求")
+    public record ProfileRequest(
+            @Schema(description = "用户显示名称") String displayName,
+            @Schema(description = "用户邮箱") String email) {
     }
 }

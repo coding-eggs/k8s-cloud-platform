@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Map;
 
 /**
@@ -11,7 +12,12 @@ import java.util.Map;
  * @param internal 经 waypoint 的集群内调用；应用线上设置非 L7 网格时为 null
  * @param external 网关进来的；服务没有网关暴露时为 null
  */
-public record AppCanaryMetricsView(String window, String protocol, Group internal, Group external) {
+@Schema(description = "应用灰度发布的流量监控指标")
+public record AppCanaryMetricsView(
+        @Schema(description = "指标统计窗口") String window,
+        @Schema(description = "流量协议") String protocol,
+        @Schema(description = "经 waypoint 的集群内调用；应用线上设置非 L7 网格时为 null") Group internal,
+        @Schema(description = "网关进来的；服务没有网关暴露时为 null") Group external) {
 
     /**
      * 同一指标下稳定版本和灰度版本的对照。
@@ -19,6 +25,9 @@ public record AppCanaryMetricsView(String window, String protocol, Group interna
      * @param stable 稳定版本指标
      * @param canary 灰度版本指标
      */
-    public record Group(Map<String, Double> stable, Map<String, Double> canary) {
+    @Schema(name = "AppCanaryMetricsGroup", description = "同一指标下稳定版本和灰度版本的对比")
+    public record Group(
+            @Schema(description = "稳定版本指标") Map<String, Double> stable,
+            @Schema(description = "灰度版本指标") Map<String, Double> canary) {
     }
 }

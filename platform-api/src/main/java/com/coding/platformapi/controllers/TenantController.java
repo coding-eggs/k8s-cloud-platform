@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.system.ResponseData;
@@ -146,7 +147,9 @@ public class TenantController {
      *
      * @param id 待重试的分配记录标识
      */
-    public record RetryAllocation(String id) {}
+    @Schema(description = "重试命名空间分配的请求")
+    public record RetryAllocation(
+            @Schema(description = "待重试的分配记录标识") String id) {}
 
     /**
      * 重试命名空间分配。

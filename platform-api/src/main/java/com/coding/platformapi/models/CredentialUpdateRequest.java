@@ -12,17 +12,23 @@ import lombok.Data;
  * <p><b>例外：{@code authType} 变更时必须重填</b> —— 密文是绑 authType 解释的 JSON，
  * 跨类型沿用会让旧 JSON 的语义对不上。
  */
+@Schema(description = "连接凭据更新请求")
 @Data
 public class CredentialUpdateRequest {
 
+    @Schema(description = "凭据标识")
     private String id;
 
+    @Schema(description = "凭据名称")
     private String name;
 
+    @Schema(description = "凭据类型")
     private String type;
 
+    @Schema(description = "服务地址")
     private String endpoint;
 
+    @Schema(description = "认证方式")
     private String authType;
 
     @Schema(description = "留空 = 保持不变")
@@ -31,8 +37,10 @@ public class CredentialUpdateRequest {
     @Schema(description = "留空 = 保持不变")
     private String secret;
 
+    @Schema(description = "描述信息")
     private String description;
 
+    @Schema(description = "是否启用")
     private Boolean enabled;
 
     /**

@@ -1,5 +1,6 @@
 package com.coding.platformapi.models.overview;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.platformapi.services.overview.PlatformHealthProbe.ServiceHealth;
 
 import java.math.BigDecimal;
@@ -26,21 +27,22 @@ import java.util.Map;
  * @param quota 资源配额统计
  * @param byNamespace 分命名空间统计明细
  */
+@Schema(description = "平台服务、集群、应用与资源使用概览")
 public record PlatformOverviewView(
-        ServiceHealth services,
-        Clusters clusters,
-        AlertBreakdown alertsFiring,
-        CountBreakdown applications,
-        CountBreakdown middleware,
-        Workloads workloads,
-        Pods pods,
-        Tenants tenants,
-        Capacity capacity,
-        Nodes nodes,
-        List<NodeIssue> nodeIssues,
-        Namespaces namespaces,
-        Quota quota,
-        List<NamespaceCounts> byNamespace) {
+        @Schema(description = "平台服务健康情况") ServiceHealth services,
+        @Schema(description = "集群连接情况") Clusters clusters,
+        @Schema(description = "触发中的告警统计") AlertBreakdown alertsFiring,
+        @Schema(description = "应用统计") CountBreakdown applications,
+        @Schema(description = "中间件统计") CountBreakdown middleware,
+        @Schema(description = "工作负载统计") Workloads workloads,
+        @Schema(description = "Pod 统计") Pods pods,
+        @Schema(description = "租户统计") Tenants tenants,
+        @Schema(description = "资源容量统计") Capacity capacity,
+        @Schema(description = "节点就绪统计") Nodes nodes,
+        @Schema(description = "各集群的异常节点分布") List<NodeIssue> nodeIssues,
+        @Schema(description = "命名空间统计") Namespaces namespaces,
+        @Schema(description = "资源配额统计") Quota quota,
+        @Schema(description = "分命名空间统计明细") List<NamespaceCounts> byNamespace) {
 
     /**
      * 已连接 / 不可用以聚合快照是否取得为准（不是 k8s_cluster.status 字段）。
@@ -51,8 +53,13 @@ public record PlatformOverviewView(
      * @param unavailableIds 不可用集群标识
      * @param serverVersions 集群服务端版本信息
      */
-    public record Clusters(int connected, int unavailable, List<String> unavailableNames, List<String> unavailableIds,
-                           Map<String, String> serverVersions) {
+    @Schema(description = "集群连接情况、不可用集群与服务端版本")
+    public record Clusters(
+            @Schema(description = "已连接集群数") int connected,
+            @Schema(description = "不可用集群数") int unavailable,
+            @Schema(description = "不可用集群名称") List<String> unavailableNames,
+            @Schema(description = "不可用集群标识") List<String> unavailableIds,
+            @Schema(description = "集群服务端版本信息") Map<String, String> serverVersions) {
     }
 
     /**
@@ -61,7 +68,10 @@ public record PlatformOverviewView(
      * @param total 工作负载总数
      * @param unhealthy 异常工作负载数
      */
-    public record Workloads(long total, long unhealthy) {
+    @Schema(description = "工作负载总数与异常数量")
+    public record Workloads(
+            @Schema(description = "工作负载总数") long total,
+            @Schema(description = "异常工作负载数") long unhealthy) {
     }
 
     /**
@@ -73,7 +83,13 @@ public record PlatformOverviewView(
      * @param succeeded 已成功结束的数量
      * @param abnormal 异常数量
      */
-    public record Pods(long total, long running, long pending, long succeeded, long abnormal) {
+    @Schema(description = "Pod 总数与运行阶段分布")
+    public record Pods(
+            @Schema(description = "Pod 总数") long total,
+            @Schema(description = "运行中的数量") long running,
+            @Schema(description = "等待中的数量") long pending,
+            @Schema(description = "已成功结束的数量") long succeeded,
+            @Schema(description = "异常数量") long abnormal) {
     }
 
     /**
@@ -85,7 +101,13 @@ public record PlatformOverviewView(
      * @param members 成员数
      * @param allocatedNamespaces 已分配的命名空间数
      */
-    public record Tenants(long total, long enabled, long disabled, long members, long allocatedNamespaces) {
+    @Schema(description = "租户启停状态、成员和命名空间分配统计")
+    public record Tenants(
+            @Schema(description = "租户总数") long total,
+            @Schema(description = "启用的租户数") long enabled,
+            @Schema(description = "停用的租户数") long disabled,
+            @Schema(description = "成员数") long members,
+            @Schema(description = "已分配的命名空间数") long allocatedNamespaces) {
     }
 
     /**
@@ -98,8 +120,14 @@ public record PlatformOverviewView(
      * @param cpuLimit CPU 限制总量
      * @param memLimit 内存限制总量
      */
-    public record Capacity(BigDecimal cpuRequest, BigDecimal cpuAllocatable, BigDecimal memRequest, BigDecimal memAllocatable,
-                           BigDecimal cpuLimit, BigDecimal memLimit) {
+    @Schema(description = "CPU 和内存的请求量、限制量与可分配量")
+    public record Capacity(
+            @Schema(description = "CPU 请求总量") BigDecimal cpuRequest,
+            @Schema(description = "可分配 CPU 总量") BigDecimal cpuAllocatable,
+            @Schema(description = "内存请求总量") BigDecimal memRequest,
+            @Schema(description = "可分配内存总量") BigDecimal memAllocatable,
+            @Schema(description = "CPU 限制总量") BigDecimal cpuLimit,
+            @Schema(description = "内存限制总量") BigDecimal memLimit) {
     }
 
     /**
@@ -108,7 +136,10 @@ public record PlatformOverviewView(
      * @param ready 就绪节点数
      * @param notReady 未就绪节点数
      */
-    public record Nodes(long ready, long notReady) {
+    @Schema(description = "按就绪状态汇总的节点数量")
+    public record Nodes(
+            @Schema(description = "就绪节点数") long ready,
+            @Schema(description = "未就绪节点数") long notReady) {
     }
 
     /**
@@ -118,7 +149,11 @@ public record PlatformOverviewView(
      * @param clusterName 集群名称
      * @param notReady 集群中未就绪的节点数
      */
-    public record NodeIssue(String clusterId, String clusterName, long notReady) {}
+    @Schema(description = "单个集群的未就绪节点数量")
+    public record NodeIssue(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "集群名称") String clusterName,
+            @Schema(description = "集群中未就绪的节点数") long notReady) {}
 
     /**
      * 按分配状态和系统用途汇总的命名空间数量。
@@ -127,7 +162,11 @@ public record PlatformOverviewView(
      * @param unallocated 未分配的命名空间数
      * @param system 系统命名空间数
      */
-    public record Namespaces(long allocated, long unallocated, long system) {
+    @Schema(description = "按分配状态及系统用途汇总的命名空间数量")
+    public record Namespaces(
+            @Schema(description = "已分配的命名空间数") long allocated,
+            @Schema(description = "未分配的命名空间数") long unallocated,
+            @Schema(description = "系统命名空间数") long system) {
     }
 
     /**
@@ -146,9 +185,20 @@ public record PlatformOverviewView(
      * @param middlewareAbnormal 异常中间件数
      * @param middlewareProcessing 处理中间件数
      */
-    public record NamespaceCounts(String clusterId, String clusterName, String namespace,
-                                  long running, long pending, long succeeded, long abnormal, long workloads, long unhealthyWorkloads,
-                                  long middlewareNormal, long middlewareAbnormal, long middlewareProcessing) {
+    @Schema(description = "单个命名空间的 Pod、工作负载与中间件数量分布")
+    public record NamespaceCounts(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "集群名称") String clusterName,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "运行中的 Pod 数") long running,
+            @Schema(description = "等待中的 Pod 数") long pending,
+            @Schema(description = "成功结束的 Pod 数") long succeeded,
+            @Schema(description = "异常 Pod 数") long abnormal,
+            @Schema(description = "工作负载总数") long workloads,
+            @Schema(description = "异常工作负载数") long unhealthyWorkloads,
+            @Schema(description = "正常中间件数") long middlewareNormal,
+            @Schema(description = "异常中间件数") long middlewareAbnormal,
+            @Schema(description = "处理中间件数") long middlewareProcessing) {
     }
 
     /**
@@ -159,6 +209,11 @@ public record PlatformOverviewView(
      * @param memUsed 已使用的内存配额
      * @param memHard 内存配额上限
      */
-    public record Quota(BigDecimal cpuUsed, BigDecimal cpuHard, BigDecimal memUsed, BigDecimal memHard) {
+    @Schema(name = "PlatformOverviewQuota", description = "已配置 CPU 或内存配额的命名空间用量与上限汇总")
+    public record Quota(
+            @Schema(description = "已使用的 CPU 配额") BigDecimal cpuUsed,
+            @Schema(description = "CPU 配额上限") BigDecimal cpuHard,
+            @Schema(description = "已使用的内存配额") BigDecimal memUsed,
+            @Schema(description = "内存配额上限") BigDecimal memHard) {
     }
 }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.function.Consumer;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -74,9 +75,14 @@ public class NamespaceAllocationService {
      * @param endpoints 端点清单
      * @param conflicts 接管冲突项
      */
-    public record Adoption(String uid, int pods, List<String> workloads,
-                           List<String> volumes, List<String> endpoints,
-                           List<String> conflicts) {}
+    @Schema(description = "接管已有命名空间时的身份、资源与冲突检查结果")
+    public record Adoption(
+            @Schema(description = "被接管命名空间的 UID") String uid,
+            @Schema(description = "Pod 数量") int pods,
+            @Schema(description = "工作负载清单") List<String> workloads,
+            @Schema(description = "存储卷清单") List<String> volumes,
+            @Schema(description = "端点清单") List<String> endpoints,
+            @Schema(description = "接管冲突项") List<String> conflicts) {}
 
     /** 预览命名空间分配信息。 */
     public Adoption preview(AllocationCreateRequest req) {

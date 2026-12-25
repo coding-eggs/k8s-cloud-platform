@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.SnapshotSchedule;
@@ -54,9 +55,23 @@ public class SnapshotAutomationService {
      * @param accessMode 卷访问模式
      * @param size 卷容量
      */
-    public record Request(String tenantId, String clusterId, String namespace, String pvcName, String className,
-                          String localTime, String zoneId, Integer retainCount, String channel, String id,
-                          Boolean paused, String snapshotName, String storageClassName, String accessMode, String size) {}
+    @Schema(name = "SnapshotAutomationRequest", description = "指定租户及命名空间的卷快照自动化操作请求")
+    public record Request(
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "持久卷声明名称") String pvcName,
+            @Schema(description = "卷快照类名称") String className,
+            @Schema(description = "计划执行的当地时间") String localTime,
+            @Schema(description = "计划使用的时区") String zoneId,
+            @Schema(description = "快照保留数量") Integer retainCount,
+            @Schema(description = "通知渠道") String channel,
+            @Schema(description = "操作对象标识") String id,
+            @Schema(description = "是否暂停计划") Boolean paused,
+            @Schema(description = "快照名称") String snapshotName,
+            @Schema(description = "存储类名称") String storageClassName,
+            @Schema(description = "卷访问模式") String accessMode,
+            @Schema(description = "卷容量") String size) {}
     /**
      * 快照计划及源卷信息。
      *
@@ -70,8 +85,17 @@ public class SnapshotAutomationService {
      * @param paused 是否已暂停
      * @param nextAt 下次执行时间
      */
-    public record PlanView(String id,String pvcName,String className,String localTime,String zoneId,
-                           int retainCount,String channel,boolean paused,long nextAt) {
+    @Schema(description = "卷快照计划、源卷与执行时间安排")
+    public record PlanView(
+            @Schema(description = "计划标识") String id,
+            @Schema(description = "持久卷声明名称") String pvcName,
+            @Schema(description = "卷快照类名称") String className,
+            @Schema(description = "计划执行的当地时间") String localTime,
+            @Schema(description = "计划使用的时区") String zoneId,
+            @Schema(description = "快照保留数量") int retainCount,
+            @Schema(description = "通知渠道") String channel,
+            @Schema(description = "是否已暂停") boolean paused,
+            @Schema(description = "下次执行时间") long nextAt) {
         static PlanView from(SnapshotPlan p) {
             return new PlanView(p.getId(),p.getPvcName(),p.getClassName(),p.getLocalTime(),p.getZoneId(),
                     p.getRetainCount(),p.getChannel(),p.isPaused(),p.getNextAt());
@@ -92,8 +116,19 @@ public class SnapshotAutomationService {
      * @param noticeState 通知状态
      * @param noticeError 通知错误信息
      */
-    public record RunView(String id,String kind,String planId,String snapshotName,String state,long dueAt,
-                          Long finishedAt,String message,boolean cleanupPending,String noticeState,String noticeError) {
+    @Schema(description = "卷快照任务的运行、清理与通知状态")
+    public record RunView(
+            @Schema(description = "执行记录标识") String id,
+            @Schema(description = "执行类型") String kind,
+            @Schema(description = "关联计划标识") String planId,
+            @Schema(description = "快照名称") String snapshotName,
+            @Schema(description = "执行状态") String state,
+            @Schema(description = "计划执行时间") long dueAt,
+            @Schema(description = "完成时间") Long finishedAt,
+            @Schema(description = "执行结果说明") String message,
+            @Schema(description = "是否仍需清理") boolean cleanupPending,
+            @Schema(description = "通知状态") String noticeState,
+            @Schema(description = "通知错误信息") String noticeError) {
         static RunView from(SnapshotRun r) {
             return new RunView(r.getId(),r.getKind(),r.getPlanId(),r.getSnapshotName(),r.getState(),r.getDueAt(),
                     r.getFinishedAt(),r.getMessage(),r.isCleanupPending(),r.getNoticeState(),r.getNoticeError());
@@ -106,7 +141,11 @@ public class SnapshotAutomationService {
      * @param runs 执行记录列表
      * @param channels 可用通知渠道
      */
-    public record Overview(List<PlanView> plans, List<RunView> runs, List<NotificationChannelOption> channels) {}
+    @Schema(description = "当前范围内的快照计划、执行记录和通知渠道")
+    public record Overview(
+            @Schema(description = "快照计划列表") List<PlanView> plans,
+            @Schema(description = "执行记录列表") List<RunView> runs,
+            @Schema(description = "可用通知渠道") List<NotificationChannelOption> channels) {}
 
     /** 查询快照计划和执行记录。 */
     public Overview overview(Request q) {

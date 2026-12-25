@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Comparator;
 import java.util.Locale;
@@ -16,7 +17,13 @@ public final class ResourceSearch {
      * @param keyword 检索关键词
      * @param kind 资源类型
      */
-    public record Query(String clusterId, String tenantId, String namespace, String keyword, String kind) {
+    @Schema(name = "ResourceSearchQuery", description = "集群资源检索范围、关键词与资源类型")
+    public record Query(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "检索关键词") String keyword,
+            @Schema(description = "资源类型") String kind) {
         public String term() {
             if (clusterId == null || clusterId.isBlank() || keyword == null || keyword.isBlank() || keyword.length() > 128) {
                 throw new IllegalArgumentException("请选择集群并输入资源名称");
@@ -32,7 +39,12 @@ public final class ResourceSearch {
      * @param namespace 命名空间名称
      * @param id 资源标识
      */
-    public record Hit(String name, String kind, String namespace, String id) {}
+    @Schema(description = "资源检索命中的单个对象")
+    public record Hit(
+            @Schema(description = "命中的资源名称") String name,
+            @Schema(description = "资源类型") String kind,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "资源标识") String id) {}
     /**
      * 汇总资源检索命中项。
      *
@@ -40,7 +52,11 @@ public final class ResourceSearch {
      * @param truncated 结果是否被截断
      * @param partial 是否仅返回了部分结果
      */
-    public record Results(List<Hit> hits, boolean truncated, boolean partial) {}
+    @Schema(description = "资源检索的命中列表与结果完整性标记")
+    public record Results(
+            @Schema(description = "命中列表") List<Hit> hits,
+            @Schema(description = "结果是否被截断") boolean truncated,
+            @Schema(description = "是否仅返回了部分结果") boolean partial) {}
     /** 提供资源检索命中项的排序规则。 */
     public static Comparator<Hit> order(String term) {
         return Comparator.<Hit>comparingInt(hit -> {

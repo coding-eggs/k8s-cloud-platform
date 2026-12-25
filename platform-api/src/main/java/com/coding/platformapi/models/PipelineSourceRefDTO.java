@@ -40,25 +40,25 @@ import java.util.List;
  */
 @Schema(description = "流水线 git 节点的源码信息（预览与运行详情共用）")
 public record PipelineSourceRefDTO(
-        String nodeId,
-        String repo,
-        String revision,
-        String kind,
-        String sha,
-        String shortSha,
-        String subject,
-        String author,
-        String committedAt,
-        String baseSha,
-        String baseKind,
-        String baseRunName,
-        List<PipelineFileChangeDTO> files,
-        int fileCount,
-        int additions,
-        int deletions,
-        boolean truncated,
-        String warning,
-        String error) {
+        @Schema(description = "画布节点 id（= Tekton task 名）") String nodeId,
+        @Schema(description = "用户填的仓库地址") String repo,
+        @Schema(description = "用户填的分支/标签；空 = 默认分支") String revision,
+        @Schema(description = "branch / tag / default / pinned（钉住的 sha）") String kind,
+        @Schema(description = "完整 commit sha（解析成功才有）") String sha,
+        @Schema(description = "前 7 位，界面展示用") String shortSha,
+        @Schema(description = "提交标题（浅取到 commit 对象才有）") String subject,
+        @Schema(description = "提交作者") String author,
+        @Schema(description = "提交时间（UTC ISO-8601）") String committedAt,
+        @Schema(description = "对比基线取同节点、同仓库、同分支或标签的最近成功提交，未命中时可回退到父提交") String baseSha,
+        @Schema(description = "比较基准的来源类型") String baseKind,
+        @Schema(description = "基线来自哪次运行（last-success 时有）") String baseRunName,
+        @Schema(description = "变更文件清单（只有 withDiff 的请求才有；受 truncated 限制）") List<PipelineFileChangeDTO> files,
+        @Schema(description = "变更文件总数（可能大于 files.size()）") int fileCount,
+        @Schema(description = "全部变更的新增行数") int additions,
+        @Schema(description = "全部变更的删除行数") int deletions,
+        @Schema(description = "文件太多，files 只给了前 N 个") boolean truncated,
+        @Schema(description = "sha 拿到了、但附加信息（提交标题/变更清单）不可用时的原因") String warning,
+        @Schema(description = "这条节点根本没解析出来的原因（仓库不可达 / 分支不存在 / 没填地址）") String error) {
 
     /** 解析失败的形状：只有身份与原因，没有 sha。 */
     public static PipelineSourceRefDTO failed(String nodeId, String repo, String revision, String error) {

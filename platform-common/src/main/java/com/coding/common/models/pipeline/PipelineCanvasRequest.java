@@ -13,10 +13,11 @@ import java.util.List;
  * @param canvasJson 待渲染的画布 JSON
  * @param connections **只有创建运行那条路径才带**（预览一律不带，见 {@link PipelineConnectionRef}）
  */
+@Schema(description = "流水线画布与渲染所需的连接信息")
 public record PipelineCanvasRequest(
         @Schema(description = "画布 JSON：{nodes:[{id,type,config}], edges:[{from,to}]}")
         String canvasJson,
-        List<PipelineConnectionRef> connections) {
+        @Schema(description = "创建运行时使用的连接信息，预览时不传") List<PipelineConnectionRef> connections) {
 
     /** 预览与保存校验用：**不带任何凭据**。 */
     public PipelineCanvasRequest(String canvasJson) {

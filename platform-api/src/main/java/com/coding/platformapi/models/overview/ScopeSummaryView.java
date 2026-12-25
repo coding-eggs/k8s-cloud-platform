@@ -1,5 +1,6 @@
 package com.coding.platformapi.models.overview;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.platformapi.models.overview.PlatformOverviewView.Namespaces;
 import com.coding.platformapi.models.overview.PlatformOverviewView.Nodes;
 import com.coding.platformapi.models.overview.PlatformOverviewView.Pods;
@@ -26,16 +27,17 @@ import com.coding.platformapi.models.overview.PlatformOverviewView.Workloads;
  * @param namespaceCount 命名空间数量
  * @param memberCount 成员数量
  */
+@Schema(description = "指定范围内的应用、告警与资源统计摘要")
 public record ScopeSummaryView(
-        CountBreakdown applications,
-        CountBreakdown middleware,
-        CountBreakdown pipelines,
-        AlertBreakdown alerts,
-        Pods pods,
-        Workloads workloads,
-        Quota quota,
-        Nodes nodes,
-        Namespaces namespaces,
-        Long namespaceCount,
-        Long memberCount) {
+        @Schema(description = "应用统计") CountBreakdown applications,
+        @Schema(description = "中间件统计") CountBreakdown middleware,
+        @Schema(description = "流水线统计") CountBreakdown pipelines,
+        @Schema(description = "告警统计") AlertBreakdown alerts,
+        @Schema(description = "Pod 统计") Pods pods,
+        @Schema(description = "工作负载统计") Workloads workloads,
+        @Schema(description = "资源配额统计") Quota quota,
+        @Schema(description = "节点统计") Nodes nodes,
+        @Schema(description = "命名空间统计") Namespaces namespaces,
+        @Schema(description = "命名空间数量") Long namespaceCount,
+        @Schema(description = "成员数量") Long memberCount) {
 }

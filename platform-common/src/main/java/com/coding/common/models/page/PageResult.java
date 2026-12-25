@@ -14,6 +14,7 @@ import java.util.List;
  * @param items 当前页数据
  * @param total 记录总数
  */
+@Schema(description = "分页查询的当前页数据与记录总数")
 public record PageResult<T>(
         @Schema(description = "当前页数据") List<T> items,
         @Schema(description = "总条数") long total

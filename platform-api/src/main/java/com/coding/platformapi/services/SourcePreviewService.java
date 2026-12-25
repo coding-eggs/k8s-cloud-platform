@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
@@ -139,7 +140,10 @@ public class SourcePreviewService {
      * @param branches 远端分支
      * @param tags 远端标签
      */
-    public record RemoteRefs(List<String> branches, List<String> tags) {
+    @Schema(description = "远程源码仓库可用的分支与标签")
+    public record RemoteRefs(
+            @Schema(description = "远端分支") List<String> branches,
+            @Schema(description = "远端标签") List<String> tags) {
     }
 
     /** 只接受已鉴权流水线的画布。仓库和凭据都由节点决定，调用端只选择节点。 */

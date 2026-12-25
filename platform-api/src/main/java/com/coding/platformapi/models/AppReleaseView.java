@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.app.AppObjectRefDTO;
 
 import java.util.Date;
@@ -22,8 +23,18 @@ import java.util.Map;
  * @param snapshot 发布时的应用快照
  * @param objects 发布关联的资源对象
  */
-public record AppReleaseView(Integer releaseNo, String type, Integer sourceReleaseNo, String sourceAppId,
-                             List<String> promotionServices, String note, String status,
-                             String createdBy, Date createdAt, boolean live,
-                             Map<String, Object> snapshot, List<AppObjectRefDTO> objects) {
+@Schema(description = "应用发布记录及关联的快照与资源对象")
+public record AppReleaseView(
+        @Schema(description = "发布版本号") Integer releaseNo,
+        @Schema(description = "发布类型") String type,
+        @Schema(description = "来源发布版本号") Integer sourceReleaseNo,
+        @Schema(description = "来源应用标识") String sourceAppId,
+        @Schema(description = "晋级涉及的服务") List<String> promotionServices,
+        @Schema(description = "发布备注") String note,
+        @Schema(description = "发布状态") String status,
+        @Schema(description = "发布创建人") String createdBy,
+        @Schema(description = "创建时间") Date createdAt,
+        @Schema(description = "是否为线上版本") boolean live,
+        @Schema(description = "发布时的应用快照") Map<String, Object> snapshot,
+        @Schema(description = "发布关联的资源对象") List<AppObjectRefDTO> objects) {
 }

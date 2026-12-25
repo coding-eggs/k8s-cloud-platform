@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.pipeline.MavenBuildParameters;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.eclipse.jgit.lib.Repository;
@@ -25,13 +26,15 @@ import static com.coding.platformapi.services.PipelineCanvasMask.text;
  * @param imageTagSources 镜像标签来源
  * @param autoDeploy 自动部署配置
  */
+@Schema(description = "单次流水线运行的节点参数覆盖与自动部署配置")
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
-public record PipelineRunParameters(Map<String, String> revisionOverrides,
-                                    Map<String, String> mavenProfiles,
-                                    Map<String, Boolean> skipTests,
-                                    Map<String, String> imageTags,
-                                    Map<String, String> imageTagSources,
-                                    PipelineAutoDeployService.Target autoDeploy) {
+public record PipelineRunParameters(
+        @Schema(description = "各节点的源码版本覆盖值") Map<String, String> revisionOverrides,
+        @Schema(description = "Maven 构建配置选择") Map<String, String> mavenProfiles,
+        @Schema(description = "跳过测试的设置") Map<String, Boolean> skipTests,
+        @Schema(description = "镜像标签覆盖值") Map<String, String> imageTags,
+        @Schema(description = "镜像标签来源") Map<String, String> imageTagSources,
+        @Schema(description = "自动部署配置") PipelineAutoDeployService.Target autoDeploy) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Pattern TAG = Pattern.compile("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}");
     private static final Set<String> DYNAMIC_TAG_SOURCES = Set.of("time", "git-sha", "run-id");

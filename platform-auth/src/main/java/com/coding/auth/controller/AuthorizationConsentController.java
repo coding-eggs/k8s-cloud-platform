@@ -1,5 +1,6 @@
 package com.coding.auth.controller;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.auth.client.OAuth2Scope;
 import com.coding.auth.client.PlatformScopes;
 import io.swagger.v3.oas.annotations.Operation;
@@ -115,7 +116,10 @@ public class AuthorizationConsentController {
      * @param unChoseScopeList 未选的授权范围
      * @param choseScopeList 已选的授权范围
      */
-    public record ScopeList(List<OAuth2Scope> unChoseScopeList, List<OAuth2Scope> choseScopeList) {}
+    @Schema(description = "授权确认页面已选和未选的权限范围")
+    public record ScopeList(
+            @Schema(description = "未选的授权范围") List<OAuth2Scope> unChoseScopeList,
+            @Schema(description = "已选的授权范围") List<OAuth2Scope> choseScopeList) {}
 
 
     private static String encode(String value) {

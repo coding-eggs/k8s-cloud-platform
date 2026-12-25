@@ -1,5 +1,7 @@
 package com.coding.data.models.k8s;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 告警的**来源规则**：由哪个 PrometheusRule 的哪个规则组定义的。
  *
@@ -9,5 +11,8 @@ package com.coding.data.models.k8s;
  * @param cr PrometheusRule 资源名称
  * @param group 规则组名称
  */
-public record AlertSource(String cr, String group) {
+@Schema(description = "触发告警的 PrometheusRule 资源与规则组")
+public record AlertSource(
+        @Schema(description = "PrometheusRule 资源名称") String cr,
+        @Schema(description = "规则组名称") String group) {
 }

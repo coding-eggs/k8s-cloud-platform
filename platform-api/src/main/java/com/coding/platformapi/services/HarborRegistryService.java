@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.utils.ULIDGenerator;
@@ -66,8 +67,13 @@ public class HarborRegistryService {
      * @param status 同步状态
      * @param message 同步结果说明
      */
-    public record SyncItem(String tenantId, String tenantName, String project, String status,
-                           String message) {
+    @Schema(description = "单个租户 Harbor 项目的同步结果")
+    public record SyncItem(
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "租户名称") String tenantName,
+            @Schema(description = "仓库项目") String project,
+            @Schema(description = "同步状态") String status,
+            @Schema(description = "同步结果说明") String message) {
     }
 
     /**
@@ -78,7 +84,12 @@ public class HarborRegistryService {
      * @param items 逐项同步结果
      * @param failed 失败项数
      */
-    public record SyncResult(String clusterId, String host, List<SyncItem> items, int failed) {
+    @Schema(description = "集群 Harbor 项目的同步明细与失败数量")
+    public record SyncResult(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "仓库主机地址") String host,
+            @Schema(description = "逐项同步结果") List<SyncItem> items,
+            @Schema(description = "失败项数") int failed) {
     }
 
     /** 该集群上次成功安装 Harbor 的访问地址（**不带 scheme**，镜像路径要用它）；没装/无记录 → null */

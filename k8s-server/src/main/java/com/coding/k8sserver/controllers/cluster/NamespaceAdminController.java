@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.k8s.dto.admin.AdminNamespaceKeyRequest;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.models.system.ResponseData;
@@ -62,7 +63,10 @@ public class NamespaceAdminController implements AccessBoundaryAware {
      * @param allocationId 命名空间分配记录标识
      * @param lifecycle 重试涉及的生命周期信息
      */
-    public record Retry(String allocationId, String lifecycle) {}
+    @Schema(description = "按分配记录和生命周期阶段重试命名空间操作的请求")
+    public record Retry(
+            @Schema(description = "命名空间分配记录标识") String allocationId,
+            @Schema(description = "重试涉及的生命周期信息") String lifecycle) {}
 
     /**
      * 重试命名空间回收或恢复操作。
@@ -122,7 +126,12 @@ public class NamespaceAdminController implements AccessBoundaryAware {
      * @param requestId 请求标识
      * @param expectedUid 用于核对命名空间身份的 UID
      */
-    public record RequestNamespace(String clusterId, String namespace, String requestId, String expectedUid) {}
+    @Schema(description = "按集群和命名空间定位申请并核对资源身份的请求")
+    public record RequestNamespace(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "请求标识") String requestId,
+            @Schema(description = "用于核对命名空间身份的 UID") String expectedUid) {}
 
     /**
      * 按申请创建命名空间并返回 UID。

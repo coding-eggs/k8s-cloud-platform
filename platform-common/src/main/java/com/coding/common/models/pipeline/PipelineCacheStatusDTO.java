@@ -1,5 +1,7 @@
 package com.coding.common.models.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * **构建缓存**的状态：每个命名空间一块长期卷，跑完不删（见 {@code PipelineRunOperations.CACHE_PVC}）。
  *
@@ -16,9 +18,15 @@ package com.coding.common.models.pipeline;
  * @param prerequisiteOk  前提满足吗。**不满足时 ready 一定为 false，但卷可能好好地在那儿** ——
  *                        那种"卷没问题却用不了"的形态最容易让人以为平台坏了，所以两件事分开报
  */
-public record PipelineCacheStatusDTO(boolean ready, boolean exists, String claimName,
-                                     String capacity, String reason,
-                                     String prerequisite, boolean prerequisiteOk) {
+@Schema(description = "命名空间内的流水线构建缓存状态")
+public record PipelineCacheStatusDTO(
+        @Schema(description = "现在挂得上吗") boolean ready,
+        @Schema(description = "那块卷在不在") boolean exists,
+        @Schema(description = "卷名") String claimName,
+        @Schema(description = "容量（没绑上时回的是配置值）") String capacity,
+        @Schema(description = "ready=false 时的一句人话；ready 时为 null") String reason,
+        @Schema(description = "集群前提那句话说清现在的值（例如 Tekton coschedule = pipelineruns）") String prerequisite,
+        @Schema(description = "前提满足吗") boolean prerequisiteOk) {
 
     /**
      * 只答**卷**那一半时的形态（k8s-server 侧就只答这个 —— 集群前提由 platform-api 组装，

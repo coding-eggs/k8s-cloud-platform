@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Map;
 
 /**
@@ -13,6 +14,12 @@ import java.util.Map;
  * @param version 乐观锁版本号
  * @param ingressPort 入口端口
  */
-public record AppServiceView(String key, String kind, Map<String, Object> desired,
-                             boolean pendingDelete, Integer version, Integer ingressPort) {
+@Schema(description = "应用服务的期望配置与编辑版本")
+public record AppServiceView(
+        @Schema(description = "服务键") String key,
+        @Schema(description = "根据端口推导的服务类型") String kind,
+        @Schema(description = "服务期望配置") Map<String, Object> desired,
+        @Schema(description = "是否待删除") boolean pendingDelete,
+        @Schema(description = "乐观锁版本号") Integer version,
+        @Schema(description = "入口端口") Integer ingressPort) {
 }

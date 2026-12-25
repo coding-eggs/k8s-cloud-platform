@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
@@ -13,13 +14,18 @@ import lombok.Data;
  * AlertmanagerConfig 的 {@code httpConfig.authorization.type=Bearer} 会自己拼前缀，
  * 两边都带就成了 {@code Authorization: Bearer Bearer xxx}，平台侧校验不过。
  */
+@Schema(description = "平台告警联动配置下发请求")
 @Data
 public class PlatformAlertingRequestDTO {
+    @Schema(description = "集群标识")
     private String clusterId;
     /** 与 Alertmanager 同命名空间（prometheus-operator 的 recipe 是 monitor） */
+    @Schema(description = "与 Alertmanager 同命名空间（prometheus-operator 的 recipe 是 monitor）")
     private String namespace;
     /** 完整 webhook 地址，已带 {@code ?clusterId=...} */
+    @Schema(description = "完整 webhook 地址，已带 ?clusterId=...")
     private String webhookUrl;
     /** 共享密钥（不含 Bearer 前缀） */
+    @Schema(description = "共享密钥（不含 Bearer 前缀）")
     private String token;
 }

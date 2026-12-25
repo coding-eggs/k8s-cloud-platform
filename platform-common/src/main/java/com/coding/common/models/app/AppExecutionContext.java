@@ -1,5 +1,6 @@
 package com.coding.common.models.app;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.data.models.system.PlatformApplication;
 
 /**
@@ -12,8 +13,14 @@ import com.coding.data.models.system.PlatformApplication;
  * @param allocationId 命名空间分配记录标识
  * @param namespaceUid 命名空间 UID
  */
-public record AppExecutionContext(String appId, String tenantId, String clusterId, String namespace,
-                                  String allocationId, String namespaceUid) {
+@Schema(description = "应用执行时使用的租户、集群与命名空间分配身份")
+public record AppExecutionContext(
+        @Schema(description = "应用标识") String appId,
+        @Schema(description = "租户标识") String tenantId,
+        @Schema(description = "集群标识") String clusterId,
+        @Schema(description = "命名空间名称") String namespace,
+        @Schema(description = "命名空间分配记录标识") String allocationId,
+        @Schema(description = "命名空间 UID") String namespaceUid) {
     /** 从已有身份信息构建应用执行上下文。 */
     public static AppExecutionContext from(PlatformApplication app) {
         return new AppExecutionContext(app.getId(), app.getTenantId(), app.getClusterId(),

@@ -1,5 +1,6 @@
 package com.coding.platformapi.metrics;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.platformapi.metrics.model.PromResult;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.*;
@@ -27,7 +28,11 @@ public final class ExpansionUsage {
      * @param gap 资源请求量减去实际用量的平均值，保留正负号
      * @param samples 该工作负载参与计算的有效采样次数
      */
-    public record Gap(String workload, double gap, long samples) {}
+    @Schema(description = "工作负载的资源请求量与实际用量的平均差值及采样次数")
+    public record Gap(
+            @Schema(description = "工作负载标识") String workload,
+            @Schema(description = "资源请求量减去实际用量的平均值，保留正负号") double gap,
+            @Schema(description = "该工作负载参与计算的有效采样次数") long samples) {}
     /**
      * 单项资源的用量统计。
      *
@@ -40,8 +45,16 @@ public final class ExpansionUsage {
      * @param missingUsage 缺少用量数据的数量
      * @param workloads 工作负载缺口明细
      */
-    public record Resource(Double mean, Double peak, int samples, Long first, Long last,
-                           int missingRequest, int missingUsage, List<Gap> workloads) {}
+    @Schema(name = "ExpansionUsageResource", description = "单项资源的用量统计与采样缺失情况")
+    public record Resource(
+            @Schema(description = "平均用量") Double mean,
+            @Schema(description = "峰值用量") Double peak,
+            @Schema(description = "样本数") int samples,
+            @Schema(description = "首次采样时间") Long first,
+            @Schema(description = "末次采样时间") Long last,
+            @Schema(description = "缺少资源请求的数量") int missingRequest,
+            @Schema(description = "缺少用量数据的数量") int missingUsage,
+            @Schema(description = "工作负载缺口明细") List<Gap> workloads) {}
     /**
      * 用量历史及采样信息。
      *
@@ -52,7 +65,14 @@ public final class ExpansionUsage {
      * @param cpu CPU 用量统计
      * @param memory 内存用量统计
      */
-    public record History(long start, long end, int step, int expected, Resource cpu, Resource memory) {}
+    @Schema(description = "CPU 和内存的历史用量及采样范围")
+    public record History(
+            @Schema(description = "统计起始时间") long start,
+            @Schema(description = "统计结束时间") long end,
+            @Schema(description = "采样步长") int step,
+            @Schema(description = "预期采样点数") int expected,
+            @Schema(description = "CPU 用量统计") Resource cpu,
+            @Schema(description = "内存用量统计") Resource memory) {}
 
     /** 构造扩容用量查询。 */
     static String query(String cluster, String namespace) {

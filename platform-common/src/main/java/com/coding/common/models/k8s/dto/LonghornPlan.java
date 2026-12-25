@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 
@@ -15,7 +16,12 @@ import java.util.Map;
  * @param replicas 副本数
  * @param reservedPercentage 预留空间百分比
  */
-public record LonghornPlan(List<String> nodes, String diskPath, int replicas, int reservedPercentage) {
+@Schema(description = "Longhorn 安装的目标节点、磁盘路径与副本设置")
+public record LonghornPlan(
+        @Schema(description = "计划使用的节点") List<String> nodes,
+        @Schema(description = "磁盘目录") String diskPath,
+        @Schema(description = "副本数") int replicas,
+        @Schema(description = "预留空间百分比") int reservedPercentage) {
     public static final String RELEASE = "platform-longhorn";
     public static final String NS = "longhorn-system";
     public static final String VERSION = "1.12.2";
@@ -29,7 +35,11 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
      * @param plan 安装计划
      * @param imageSource 镜像来源
      */
-    public record Query(String clusterId, LonghornPlan plan, String imageSource) {}
+    @Schema(name = "LonghornPlanQuery", description = "Longhorn 安装预检的目标与镜像来源")
+    public record Query(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "安装计划") LonghornPlan plan,
+            @Schema(description = "镜像来源") String imageSource) {}
     /**
      * 节点探测所需的信息。
      *
@@ -38,7 +48,12 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
      * @param host 镜像仓库主机地址
      * @param project 仓库项目
      */
-    public record Probe(String clusterId, LonghornPlan plan, String host, String project) {}
+    @Schema(description = "Longhorn 节点探测使用的安装计划与镜像仓库信息")
+    public record Probe(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "待探测的安装计划") LonghornPlan plan,
+            @Schema(description = "镜像仓库主机地址") String host,
+            @Schema(description = "仓库项目") String project) {}
     /**
      * 预检中的单项结果。
      *
@@ -46,13 +61,19 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
      * @param passed 是否通过探测
      * @param message 探测结果说明
      */
-    public record Result(String node, boolean passed, String message) {}
+    @Schema(description = "单个节点的 Longhorn 安装预检结果")
+    public record Result(
+            @Schema(description = "探测节点") String node,
+            @Schema(description = "是否通过探测") boolean passed,
+            @Schema(description = "探测结果说明") String message) {}
     /**
      * 汇总存储安装前的检查结果。
      *
      * @param results 各节点探测结果
      */
-    public record Report(List<Result> results) {}
+    @Schema(description = "Longhorn 安装前的节点检查汇总")
+    public record Report(
+            @Schema(description = "各节点探测结果") List<Result> results) {}
 
     /** 校验存储安装计划中的节点和磁盘配置。 */
     public void validate() {

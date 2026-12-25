@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppObjectRefDTO;
@@ -47,14 +48,20 @@ public class AppMonitoringService {
      * @param ts 采样时间戳
      * @param value 指标值
      */
-    public record Point(long ts, double value) {}
+    @Schema(description = "监控时间序列中的单个采样点")
+    public record Point(
+            @Schema(description = "采样时间戳") long ts,
+            @Schema(description = "指标值") double value) {}
     /**
      * 在监控时间线上标记发布版本。
      *
      * @param releaseNo 发布版本号
      * @param ts 发布时间戳
      */
-    public record Marker(int releaseNo, long ts) {}
+    @Schema(description = "监控时间线上的应用发布标记")
+    public record Marker(
+            @Schema(description = "发布版本号") int releaseNo,
+            @Schema(description = "发布时间戳") long ts) {}
     /**
      * 工作负载与指标的标签组合。
      *
@@ -71,7 +78,13 @@ public class AppMonitoringService {
      * @param http 是否使用 HTTP
      * @param ingress 是否配置入口
      */
-    public record Workload(String key, String name, boolean canary, boolean http, boolean ingress) {}
+    @Schema(name = "AppMonitoringWorkload", description = "监控查询中的服务工作负载及灰度与入口信息")
+    public record Workload(
+            @Schema(description = "服务键") String key,
+            @Schema(description = "工作负载名称") String name,
+            @Schema(description = "是否为灰度版本") boolean canary,
+            @Schema(description = "是否使用 HTTP") boolean http,
+            @Schema(description = "是否配置入口") boolean ingress) {}
     /**
      * 监控指标的展示名称、单位和判定信息。
      *
@@ -81,7 +94,13 @@ public class AppMonitoringService {
      * @param kind 指标类别
      * @param goodWhenNonZero 非零值是否表示正常
      */
-    public record Definition(String key, String label, String unit, String kind, boolean goodWhenNonZero) {}
+    @Schema(description = "应用监控指标的名称、单位与判定方式")
+    public record Definition(
+            @Schema(description = "指标键") String key,
+            @Schema(description = "指标显示名称") String label,
+            @Schema(description = "指标单位") String unit,
+            @Schema(description = "指标类别") String kind,
+            @Schema(description = "非零值是否表示正常") boolean goodWhenNonZero) {}
     /**
      * 关联依赖实例的状态和指标。
      *
@@ -90,7 +109,12 @@ public class AppMonitoringService {
      * @param instanceId 关联实例标识
      * @param metrics 依赖监控指标
      */
-    public record Dependency(String key, String status, String instanceId, List<Definition> metrics) {}
+    @Schema(name = "AppMonitoringDependency", description = "应用依赖实例的状态和监控指标")
+    public record Dependency(
+            @Schema(description = "依赖键") String key,
+            @Schema(description = "依赖状态") String status,
+            @Schema(description = "关联实例标识") String instanceId,
+            @Schema(description = "依赖监控指标") List<Definition> metrics) {}
     /**
      * 指定时间区间内的工作负载监控数据和发布信息。
      *
@@ -104,9 +128,17 @@ public class AppMonitoringService {
      * @param data 指标时间序列
      * @param issues 查询异常信息
      */
-    public record View(long start, long end, int step, List<Workload> workloads, List<Marker> releases,
-                       List<AppObjectRefDTO> objects,
-                       List<Dependency> dependencies, Map<String, Map<String, List<Point>>> data, List<String> issues) {}
+    @Schema(name = "AppMonitoringView", description = "指定时间范围内的应用监控数据与发布标记")
+    public record View(
+            @Schema(description = "查询起始时间") long start,
+            @Schema(description = "查询结束时间") long end,
+            @Schema(description = "采样步长") int step,
+            @Schema(description = "工作负载列表") List<Workload> workloads,
+            @Schema(description = "发布标记") List<Marker> releases,
+            @Schema(description = "关联资源对象") List<AppObjectRefDTO> objects,
+            @Schema(description = "依赖监控信息") List<Dependency> dependencies,
+            @Schema(description = "指标时间序列") Map<String, Map<String, List<Point>>> data,
+            @Schema(description = "查询异常信息") List<String> issues) {}
     private final PlatformApplicationMapper apps;
     private final PlatformAppReleaseMapper releases;
     private final PlatformAppDependencyMapper dependencies;

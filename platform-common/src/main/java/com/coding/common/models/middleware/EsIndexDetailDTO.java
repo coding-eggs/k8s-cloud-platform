@@ -1,5 +1,6 @@
 package com.coding.common.models.middleware;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
@@ -12,14 +13,19 @@ import lombok.Data;
  * <p>别名里的 {@code filter} 一并返回 —— 那是「这个别名看得见哪些文档」的定义，
  * 查索引结构的人十次有九次是在找它。
  */
+@Schema(description = "Elasticsearch 索引的映射、设置与别名")
 @Data
 public class EsIndexDetailDTO {
 
+    @Schema(description = "索引名称")
     private String name;
 
+    @Schema(description = "字段映射")
     private String mapping;
 
+    @Schema(description = "索引设置")
     private String settings;
 
+    @Schema(description = "索引别名")
     private String aliases;
 }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services.overview;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.platformapi.configs.OverviewProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -37,7 +38,11 @@ public class PlatformHealthProbe {
      * @param total 探测服务总数
      * @param down 不可用服务列表
      */
-    public record ServiceHealth(int up, int total, List<String> down) {
+    @Schema(description = "平台服务可用数量与异常服务列表")
+    public record ServiceHealth(
+            @Schema(description = "可用服务数") int up,
+            @Schema(description = "探测服务总数") int total,
+            @Schema(description = "不可用服务列表") List<String> down) {
     }
 
     private final Map<String, String> targets;

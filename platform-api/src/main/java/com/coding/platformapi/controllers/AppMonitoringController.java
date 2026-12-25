@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
@@ -24,7 +25,11 @@ public class AppMonitoringController {
      * @param tenantId 租户标识
      * @param hours 查询时间跨度（小时）
      */
-    public record Request(String appId, String tenantId, int hours) {}
+    @Schema(name = "AppMonitoringRequest", description = "指定租户、应用和时间范围的监控查询请求")
+    public record Request(
+            @Schema(description = "应用标识") String appId,
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "查询时间跨度（小时）") int hours) {}
     private final AuthContext auth;
     private final AppMonitoringService service;
 

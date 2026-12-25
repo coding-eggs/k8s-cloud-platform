@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.k8sserver.services.BusinessPodPolicy;
 import com.coding.common.exception.CloudPlatformException;
@@ -234,9 +235,13 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     }
 
     /** 改镜像请求体（局部 DTO，不入库） */
+    @Schema(description = "工作负载容器镜像更新请求")
     public static class ImageRequest {
+        @Schema(description = "命名空间名称")
         private String namespace;
+        @Schema(description = "容器名称")
         private String containerName;
+        @Schema(description = "镜像引用")
         private String image;
 
         public String getNamespace() { return namespace; }
@@ -248,8 +253,11 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     }
 
     /** 回滚请求体（局部 DTO，不入库） */
+    @Schema(description = "工作负载版本回滚请求")
     public static class RollbackRequest {
+        @Schema(description = "命名空间名称")
         private String namespace;
+        @Schema(description = "回滚目标修订号")
         private Long revision;
 
         public String getNamespace() { return namespace; }

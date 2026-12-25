@@ -1,5 +1,7 @@
 package com.coding.common.models.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 关联流水线节点生成的镜像地址和摘要。
  *
@@ -7,7 +9,11 @@ package com.coding.common.models.pipeline;
  * @param image 镜像引用
  * @param digest 镜像摘要
  */
-public record PipelineImageArtifact(String nodeName, String image, String digest) {
+@Schema(description = "流水线构建节点生成的镜像引用与摘要")
+public record PipelineImageArtifact(
+        @Schema(description = "构建节点名称") String nodeName,
+        @Schema(description = "镜像引用") String image,
+        @Schema(description = "镜像摘要") String digest) {
     /** 将节点输出整理为镜像制品信息。 */
     public static PipelineImageArtifact from(String nodeName, String image, String digest) {
         if (image == null || digest == null) {

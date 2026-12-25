@@ -1,5 +1,6 @@
 package com.coding.platformapi.app;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
 import com.coding.data.models.system.PlatformAppDependency;
@@ -28,8 +29,14 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
      * @param draftPending 草稿是否有待发布变更
      * @param sourceReferences 源环境引用
      */
-    public record ServiceChange(String key, String fromImage, String toImage, List<String> missingEnv,
-                                boolean draftPending, Map<String,List<String>> sourceReferences) {}
+    @Schema(description = "应用晋级时单个服务的镜像变化与环境依赖")
+    public record ServiceChange(
+            @Schema(description = "服务键") String key,
+            @Schema(description = "变更前的镜像") String fromImage,
+            @Schema(description = "变更后的镜像") String toImage,
+            @Schema(description = "缺少的环境变量") List<String> missingEnv,
+            @Schema(description = "草稿是否有待发布变更") boolean draftPending,
+            @Schema(description = "源环境引用") Map<String,List<String>> sourceReferences) {}
 
     /** 计算用于比对计划内容的摘要。 */
     public static String digest(Map<String,Object> desired) {

@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +15,10 @@ public final class GpuNamespaceQuota {
      * @param clusterId 集群标识
      * @param namespace 命名空间名称
      */
-    public record Query(String clusterId, String namespace) {}
+    @Schema(name = "GpuNamespaceQuotaQuery", description = "按集群和命名空间查询 GPU 配额的条件")
+    public record Query(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace) {}
     /**
      * 待提交的 GPU 配额变更。
      *
@@ -25,8 +29,14 @@ public final class GpuNamespaceQuota {
      * @param limits 各项配额上限
      * @param revoke 待撤销的配额项
      */
-    public record Change(String clusterId, String namespace, String namespaceUid, Long revision,
-                         Map<String,BigDecimal> limits, List<String> revoke) {}
+    @Schema(name = "GpuNamespaceQuotaChange", description = "命名空间 GPU 配额调整与撤销请求")
+    public record Change(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "命名空间 UID") String namespaceUid,
+            @Schema(description = "配额修订版本") Long revision,
+            @Schema(description = "各项配额上限") Map<String,BigDecimal> limits,
+            @Schema(description = "待撤销的配额项") List<String> revoke) {}
     /**
      * 单项 GPU 资源对应的配额信息。
      *
@@ -40,8 +50,17 @@ public final class GpuNamespaceQuota {
      * @param product GPU 型号
      * @param nominalGb 标称显存容量（GB）
      */
-    public record Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining,
-                      Long allocatable, String product, Long nominalGb) {
+    @Schema(name = "GpuNamespaceQuotaRow", description = "单个 GPU 规格的配额上限、用量与余量")
+    public record Row(
+            @Schema(description = "GPU 规格标识") String specId,
+            @Schema(description = "配额资源键") String resourceKey,
+            @Schema(description = "配额模式") String mode,
+            @Schema(description = "配额上限") Long hard,
+            @Schema(description = "已用配额") Long used,
+            @Schema(description = "剩余配额") Long remaining,
+            @Schema(description = "可分配量") Long allocatable,
+            @Schema(description = "GPU 型号") String product,
+            @Schema(description = "标称显存容量（GB）") Long nominalGb) {
         public Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining, Long allocatable) {
             this(specId, resourceKey, mode, hard, used, remaining, allocatable, null, null);
         }
@@ -58,5 +77,11 @@ public final class GpuNamespaceQuota {
      * @param message 状态说明
      * @param rows 各规格配额明细
      */
-    public record View(String namespaceUid, long revision, String state, String message, List<Row> rows) {}
+    @Schema(name = "GpuNamespaceQuotaView", description = "命名空间 GPU 配额的版本、状态与规格明细")
+    public record View(
+            @Schema(description = "命名空间 UID") String namespaceUid,
+            @Schema(description = "配额修订版本") long revision,
+            @Schema(description = "配额状态") String state,
+            @Schema(description = "状态说明") String message,
+            @Schema(description = "各规格配额明细") List<Row> rows) {}
 }

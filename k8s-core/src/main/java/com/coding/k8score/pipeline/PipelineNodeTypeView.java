@@ -1,5 +1,6 @@
 package com.coding.k8score.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -18,7 +19,14 @@ import java.util.List;
  * @param accent 节点强调色
  * @param summaryFields 摘要展示的字段
  */
-public record PipelineNodeTypeView(String type, String label, String description,
-                                   List<NodeField> fields, List<BuildPreset> presets,
-                                   String icon, String accent, List<String> summaryFields) {
+@Schema(description = "流水线内置节点类型的表单、预设与展示信息")
+public record PipelineNodeTypeView(
+        @Schema(description = "节点类型标识") String type,
+        @Schema(description = "节点显示名称") String label,
+        @Schema(description = "节点用途说明") String description,
+        @Schema(description = "表单字段定义") List<NodeField> fields,
+        @Schema(description = "可选构建预设") List<BuildPreset> presets,
+        @Schema(description = "节点图标") String icon,
+        @Schema(description = "节点强调色") String accent,
+        @Schema(description = "摘要展示的字段") List<String> summaryFields) {
 }

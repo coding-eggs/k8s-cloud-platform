@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.k8s.gpu.GpuCapacity;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
@@ -15,7 +16,11 @@ import java.util.*;
  * @param specs GPU 规格列表
  * @param classesKnown 是否已知设备类信息
  */
-public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesKnown) {
+@Schema(description = "集群节点提供的 GPU 规格与设备类信息")
+public record GpuCatalog(
+        @Schema(description = "节点清单") List<NodeDTO> nodes,
+        @Schema(description = "GPU 规格列表") List<Spec> specs,
+        @Schema(description = "是否已知设备类信息") boolean classesKnown) {
     /**
      * 节点提供的资源键和实测显存。
      *
@@ -23,7 +28,11 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
      * @param resourceKey 资源键
      * @param measuredMiB 实测显存（MiB）
      */
-    public record Supply(String node, String resourceKey, Long measuredMiB) {}
+    @Schema(description = "单个节点提供的 GPU 资源与实测显存")
+    public record Supply(
+            @Schema(description = "供给所在节点") String node,
+            @Schema(description = "资源键") String resourceKey,
+            @Schema(description = "实测显存（MiB）") Long measuredMiB) {}
     /**
      * 设备与节点、命名空间、Pod 及容器的关联。
      *
@@ -32,7 +41,12 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
      * @param pod 绑定的 Pod
      * @param container 使用设备的容器
      */
-    public record Binding(String node, String namespace, String pod, String container) {}
+    @Schema(name = "GpuCatalogBinding", description = "GPU 设备与节点、Pod 及容器的绑定关系")
+    public record Binding(
+            @Schema(description = "绑定节点") String node,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "绑定的 Pod") String pod,
+            @Schema(description = "使用设备的容器") String container) {}
     /**
      * 汇总同规格的供给、余量和绑定情况。
      *
@@ -46,8 +60,17 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
      * @param deviceClass 设备类摘要
      * @param bindings 设备绑定明细
      */
-    public record Spec(String id, String product, Long nominalGb, List<Supply> supply, Long allocatable,
-                       Long remaining, String quotaMode, GpuDeviceClass.Summary deviceClass, List<Binding> bindings) {}
+    @Schema(description = "同一 GPU 规格的供给、可用余量与绑定明细")
+    public record Spec(
+            @Schema(description = "规格标识") String id,
+            @Schema(description = "GPU 型号") String product,
+            @Schema(description = "标称显存容量（GB）") Long nominalGb,
+            @Schema(description = "规格供给明细") List<Supply> supply,
+            @Schema(description = "可分配量") Long allocatable,
+            @Schema(description = "剩余量") Long remaining,
+            @Schema(description = "配额模式") String quotaMode,
+            @Schema(description = "设备类摘要") GpuDeviceClass.Summary deviceClass,
+            @Schema(description = "设备绑定明细") List<Binding> bindings) {}
 
     /** 将集群观测到的 GPU 设备整理为可供选择的资源目录。 */
     public static GpuCatalog from(List<NodeDTO> nodes) {

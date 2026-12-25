@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -13,5 +14,10 @@ import java.util.List;
  * @param totalRules 规则总数
  * @param matched 匹配到的权限分组
  */
-public record PermissionMatchResponse(String method, String path, int totalRules, List<PermissionGroup> matched) {
+@Schema(description = "根据请求方法和路径匹配到的权限分组")
+public record PermissionMatchResponse(
+        @Schema(description = "待匹配的 HTTP 方法") String method,
+        @Schema(description = "待匹配的请求路径") String path,
+        @Schema(description = "规则总数") int totalRules,
+        @Schema(description = "匹配到的权限分组") List<PermissionGroup> matched) {
 }

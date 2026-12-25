@@ -1,5 +1,6 @@
 package com.coding.platformapi.models.overview;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Map;
 
 /**
@@ -8,5 +9,8 @@ import java.util.Map;
  * @param total 对象总数
  * @param byStatus 各状态的对象数
  */
-public record CountBreakdown(long total, Map<String, Long> byStatus) {
+@Schema(description = "对象总数与各状态的数量分布")
+public record CountBreakdown(
+        @Schema(description = "对象总数") long total,
+        @Schema(description = "各状态的对象数") Map<String, Long> byStatus) {
 }

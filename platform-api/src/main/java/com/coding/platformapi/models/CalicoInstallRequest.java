@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -10,17 +11,22 @@ import lombok.NoArgsConstructor;
  * <p>⚠️ 与集群现有网络不一致会**直接断网**：CIDR 必须是该集群的 Pod CIDR，
  * 封装方式必须与集群网络方案一致。
  */
+@Schema(description = "Calico 安装或升级时的网络配置")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
 public class CalicoInstallRequest {
     /** Pod CIDR（如 192.168.0.0/16） */
+    @Schema(description = "Pod CIDR（如 192.168.0.0/16）")
     private String podCidr;
     /** 封装方式：IPIP / VXLAN / IPIPCrossSubnet / VXLANCrossSubnet / None */
+    @Schema(description = "封装方式：IPIP / VXLAN / IPIPCrossSubnet / VXLANCrossSubnet / None")
     private String encapsulation;
     /** 本次明确选择的 HostEndpoint 自动创建开关。未传时新安装采用组件默认值，升级保留实况。 */
+    @Schema(description = "本次明确选择的 HostEndpoint 自动创建开关")
     private Boolean hostEndpointAutoCreate;
     /** 编辑或升级时从集群读取的 KubeControllersConfiguration/default 版本。 */
+    @Schema(description = "编辑或升级时从集群读取的 KubeControllersConfiguration/default 版本")
     private String hostEndpointResourceVersion;
 
     public CalicoInstallRequest(String podCidr, String encapsulation) {

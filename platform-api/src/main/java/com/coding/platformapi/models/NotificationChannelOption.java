@@ -1,5 +1,7 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 规则编辑页的通知方式候选（**窄投影**）。
  *
@@ -11,5 +13,10 @@ package com.coding.platformapi.models;
  * @param isDefault 是否为默认渠道
  * @param tenantId 租户标识
  */
-public record NotificationChannelOption(String code, String name, Boolean isDefault, String tenantId) {
+@Schema(description = "告警规则可选的通知渠道")
+public record NotificationChannelOption(
+        @Schema(description = "通知渠道编码") String code,
+        @Schema(description = "渠道名称") String name,
+        @Schema(description = "是否为默认渠道") Boolean isDefault,
+        @Schema(description = "租户标识") String tenantId) {
 }

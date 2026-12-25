@@ -1,5 +1,7 @@
 package com.coding.common.models.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 这个集群的 Tekton **调度配置**（{@code feature-flags} 的 {@code coschedule}）。
  *
@@ -10,5 +12,8 @@ package com.coding.common.models.pipeline;
  * @param coschedule                 实际值（键缺失时是 Tekton 的默认 {@code workspaces}）
  * @param multiPvcWorkspacesAllowed  这个值允不允许一个 TaskRun 挂两块 PVC 类 workspace
  */
-public record TektonSchedulingDTO(String coschedule, boolean multiPvcWorkspacesAllowed) {
+@Schema(description = "集群 Tekton 的协同调度配置")
+public record TektonSchedulingDTO(
+        @Schema(description = "实际值（键缺失时是 Tekton 的默认 workspaces）") String coschedule,
+        @Schema(description = "这个值允不允许一个 TaskRun 挂两块 PVC 类 workspace") boolean multiPvcWorkspacesAllowed) {
 }

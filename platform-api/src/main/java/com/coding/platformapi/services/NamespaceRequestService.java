@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -59,7 +60,10 @@ public class NamespaceRequestService {
      * @param clusterId 集群标识
      * @param allocationId 命名空间分配记录标识
      */
-    public record GpuScope(String clusterId, String allocationId) {}
+    @Schema(description = "查询 GPU 申请选项的集群与命名空间分配范围")
+    public record GpuScope(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间分配记录标识") String allocationId) {}
 
     /** 查询命名空间申请可选的 GPU 规格。 */
     public GpuRequestOptions gpuOptions(GpuScope scope) {
@@ -107,7 +111,12 @@ public class NamespaceRequestService {
      * @param reason 审核理由
      * @param retry 是否重试
      */
-    public record Review(String id, boolean approve, String reason, boolean retry) {}
+    @Schema(description = "命名空间申请的审核结论与原因")
+    public record Review(
+            @Schema(description = "申请记录标识") String id,
+            @Schema(description = "是否批准") boolean approve,
+            @Schema(description = "审核理由") String reason,
+            @Schema(description = "是否重试") boolean retry) {}
 
     /** 查询可供申请的集群。 */
     public List<NamespaceRequestMapper.ClusterChoice> clusterChoices() {
@@ -125,8 +134,13 @@ public class NamespaceRequestService {
      * @param lifecycle 生命周期阶段
      * @param expiresAt 到期时间
      */
-    public record Recovery(String allocationId, String uid, String confirmation,
-                           String lifecycle, Long expiresAt) {}
+    @Schema(description = "命名空间回收目标及操作确认信息")
+    public record Recovery(
+            @Schema(description = "命名空间分配记录标识") String allocationId,
+            @Schema(description = "待回收命名空间的 UID") String uid,
+            @Schema(description = "回收确认信息") String confirmation,
+            @Schema(description = "生命周期阶段") String lifecycle,
+            @Schema(description = "到期时间") Long expiresAt) {}
 
     /**
      * 校验申请人和目标范围，重新提交时还要核对原申请的归属与状态。

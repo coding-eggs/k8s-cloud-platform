@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppProblemDTO;
@@ -43,8 +44,14 @@ public class AppPromotionService {
      * @param namespace 命名空间名称
      * @param liveReleaseNo 当前线上版本号
      */
-    public record Target(String appId, String name, String displayName, String clusterId, String namespace,
-                         Integer liveReleaseNo) {}
+    @Schema(name = "AppPromotionTarget", description = "晋级目标应用及其所在集群与线上版本")
+    public record Target(
+            @Schema(description = "应用标识") String appId,
+            @Schema(description = "目标名称") String name,
+            @Schema(description = "目标显示名称") String displayName,
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "当前线上版本号") Integer liveReleaseNo) {}
     /**
      * 关联镜像、摘要和来源运行的制品。
      *
@@ -53,14 +60,22 @@ public class AppPromotionService {
      * @param digest 镜像摘要
      * @param runName 流水线运行名称
      */
-    public record Artifact(String key, String image, String digest, String runName) {}
+    @Schema(description = "应用晋级关联的镜像制品与来源运行")
+    public record Artifact(
+            @Schema(description = "服务键") String key,
+            @Schema(description = "构建镜像") String image,
+            @Schema(description = "镜像摘要") String digest,
+            @Schema(description = "流水线运行名称") String runName) {}
     /**
      * 晋级时可选择的目标与服务。
      *
      * @param targets 可选晋级目标
      * @param services 可选服务
      */
-    public record Options(List<Target> targets, List<Artifact> services) {}
+    @Schema(description = "应用晋级可选的目标应用与服务")
+    public record Options(
+            @Schema(description = "可选晋级目标") List<Target> targets,
+            @Schema(description = "可选服务") List<Artifact> services) {}
     /**
      * 包含目标在用版本与预览令牌的晋级预览。
      *
@@ -72,9 +87,15 @@ public class AppPromotionService {
      * @param problems 阻断晋级的问题
      * @param warnings 晋级警告
      */
-    public record Preview(int targetLiveReleaseNo, String previewToken, List<AppPromotionPlan.ServiceChange> services,
-                          List<String> dependencyKeys, List<String> pendingKeys, List<String> problems,
-                          List<String> warnings) {}
+    @Schema(name = "AppPromotionPreview", description = "应用晋级前的服务变更、依赖与校验结果")
+    public record Preview(
+            @Schema(description = "目标应用线上版本号") int targetLiveReleaseNo,
+            @Schema(description = "预览校验令牌") String previewToken,
+            @Schema(description = "服务变更明细") List<AppPromotionPlan.ServiceChange> services,
+            @Schema(description = "依赖键") List<String> dependencyKeys,
+            @Schema(description = "待发布项的键") List<String> pendingKeys,
+            @Schema(description = "阻断晋级的问题") List<String> problems,
+            @Schema(description = "晋级警告") List<String> warnings) {}
 
     /**
      * 同租户可选目标和历史发布镜像。

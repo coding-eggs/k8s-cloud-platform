@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -8,49 +9,63 @@ import lombok.ToString;
 import java.util.Map;
 
 /** {@code POST /cluster/components/apply} 的请求体。 */
+@Schema(description = "集群组件的安装或升级请求")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
 public class ComponentApplyRequest {
+    @Schema(description = "集群标识")
     private String clusterId;
+    @Schema(description = "组件编码")
     private String componentCode;
     /** INSTALL / UPGRADE；Longhorn 支持 UNINSTALL，GPU 组件还支持记录外部能力的 REUSE。 */
+    @Schema(description = "INSTALL / UPGRADE；Longhorn 支持 UNINSTALL，GPU 组件还支持记录外部能力的 REUSE")
     private String action;
     /** 目标 recipe 版本（空 = 用 recipe 的当前版本） */
+    @Schema(description = "目标 recipe 版本（空 = 用 recipe 的当前版本）")
     private String targetVersion;
     /** 用户可编辑的 values（只允许 recipe 声明的字段） */
+    @Schema(description = "用户可编辑的 values（只允许 recipe 声明的字段）")
     private Map<String, Object> editableValues;
     /**
      * 平台告警回调地址（仅 platformAlerting 的组件用，如 Prometheus）。
      * 用户在建/升级时填写；clusterId 由后端拼接。空 = 用平台配置的默认值。
      */
+    @Schema(description = "平台告警回调地址（仅 platformAlerting 的组件用，如 Prometheus）")
     private String alertWebhookUrl;
 
     /**
      * Thanos Receive 地址（仅 thanosRemoteWrite 的组件用，如 Prometheus）。
      * 用户在建/升级时填写；空 = 用平台配置 {@code thanos.receive.url}。
      */
+    @Schema(description = "Thanos Receive 地址（仅 thanosRemoteWrite 的组件用，如 Prometheus）")
     private String thanosReceiveUrl;
 
     /** Thanos 安装参数（仅 thanosInstall 的组件用，管理集群的 Prometheus） */
+    @Schema(description = "Thanos 安装参数（仅 thanosInstall 的组件用，管理集群的 Prometheus）")
     private ThanosInstallRequest thanosInstall;
 
     /** Calico 网络参数（仅 calicoNetwork 的组件用：Pod CIDR / 封装方式） */
+    @Schema(description = "Calico 网络参数（仅 calicoNetwork 的组件用：Pod CIDR / 封装方式）")
     private CalicoInstallRequest calicoInstall;
 
     /**
      * Tekton 的 profile（仅 tektonProfile 的组件用：lite / basic / all）。
      * 空 = 沿用上次成功操作里的值，再空 = 默认 all。
      */
+    @Schema(description = "Tekton 的 profile（仅 tektonProfile 的组件用：lite / basic / all）")
     private String tektonProfile;
 
     /** OTel 采集栈参数（仅 otel-operator 组件用） */
+    @Schema(description = "OTel 采集栈参数（仅 otel-operator 组件用）")
     private OtelInstallRequest otel;
 
     /** 对象存储参数（仅 seaweedfs 组件用：StorageClass / 容量 / 副本数） */
+    @Schema(description = "对象存储参数（仅 seaweedfs 组件用：StorageClass / 容量 / 副本数）")
     private SeaweedInstallRequest seaweed;
 
     /** Harbor 安装参数（仅 harborRegistry 的组件：访问域名） */
+    @Schema(description = "Harbor 安装参数（仅 harborRegistry 的组件：访问域名）")
     private HarborInstallRequest harbor;
 
     /** 兼容旧调用（不含告警地址与 Thanos 地址） */
@@ -111,9 +126,11 @@ public class ComponentApplyRequest {
      *
      * <p>只对「平台渲染出来的镜像」生效；harbor 组件本身永远走官方（先有鸡还是先有蛋）。
      */
+    @Schema(description = "镜像来源：PLATFORM（默认，平台 Harbor）/ OFFICIAL（上游官方）")
     private String imageSource;
 
     /** Istio 应用端口池的 HTTPS 配置，仅在主动设置或更换证书时提交。 */
+    @Schema(description = "Istio 应用端口池的 HTTPS 配置，仅在主动设置或更换证书时提交")
     @ToString.Exclude
     private IstioHttpsInstallRequest istioHttps;
 

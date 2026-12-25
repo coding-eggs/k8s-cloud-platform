@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -12,5 +13,9 @@ import java.util.List;
  * @param domain 权限域
  * @param rules 组内权限规则
  */
-public record PermissionGroup(String code, String domain, List<PermissionRuleView> rules) {
+@Schema(description = "按权限域和权限编码归组的规则")
+public record PermissionGroup(
+        @Schema(description = "权限组编码") String code,
+        @Schema(description = "权限域") String domain,
+        @Schema(description = "组内权限规则") List<PermissionRuleView> rules) {
 }

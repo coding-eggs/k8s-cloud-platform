@@ -5,27 +5,28 @@ import lombok.Getter;
 import lombok.Setter;
 
 /** 封装接口响应码、消息及业务数据。 */
+@Schema(description = "统一接口响应，包含响应码、提示信息和业务数据")
 @Getter
 public class ResponseData<T> {
 
     /**
      * 响应代码
      */
-    @Schema(name = "状态码",example = "200")
+    @Schema(description = "响应代码", name = "状态码",example = "200")
     private Integer code;
 
     /**
      * 响应消息
      */
     @Setter
-    @Schema(name = "响应提示",example = "成功")
+    @Schema(description = "响应提示信息", name = "响应提示",example = "成功")
     private String msg;
 
     /**
      * 响应结果
      */
     @Setter
-    @Schema(name = "响应数据")
+    @Schema(description = "业务响应数据", name = "响应数据")
     private T data;
 
     public ResponseData(){

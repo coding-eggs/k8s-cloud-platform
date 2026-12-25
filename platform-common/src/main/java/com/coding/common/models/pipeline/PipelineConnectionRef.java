@@ -1,5 +1,7 @@
 package com.coding.common.models.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 一条**被授权、且已解密**的平台连接，随画布一起交给渲染方。
  *
@@ -21,7 +23,12 @@ package com.coding.common.models.pipeline;
  * @param secret 已解密的认证凭据
  * @param project 仓库项目
  */
-public record PipelineConnectionRef(String id, String endpoint, String username, String secret,
+@Schema(description = "流水线渲染时使用的已授权连接与认证信息")
+public record PipelineConnectionRef(
+        @Schema(description = "连接标识") String id,
+        @Schema(description = "服务地址") String endpoint,
+        @Schema(description = "认证用户名") String username,
+        @Schema(description = "已解密的认证凭据") String secret,
                                     /**
                                      * 这条连接**固定的镜像项目**（Harbor 自动建的凭据才有，如 {@code platform}
                                      * / {@code t-<sa>}）；null = 没有这个概念（git 连接、手建凭据、
@@ -32,7 +39,7 @@ public record PipelineConnectionRef(String id, String endpoint, String username,
                                      * （2026-10-29 实报：漏了项目段 → {@code harbor.x/k8s-server}，
                                      * Harbor 把它当成一个叫 {@code k8s-server} 的项目，直接拒）。
                                      */
-                                    String project) {
+                                    @Schema(description = "仓库项目") String project) {
 
     /** 老形状（无项目）：测试与手建连接的兼容构造。 */
     public PipelineConnectionRef(String id, String endpoint, String username, String secret) {

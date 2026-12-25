@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.AuditRecorder;
 import com.coding.common.audit.AuditTrail;
@@ -59,7 +60,10 @@ public class PipelineAutoDeployService {
      * @param nodeId 节点标识
      * @param serviceKey 自动部署的目标服务键
      */
-    public record Binding(String nodeId, String serviceKey) {}
+    @Schema(name = "PipelineAutoDeployBinding", description = "流水线构建节点与自动部署服务的绑定关系")
+    public record Binding(
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "自动部署的目标服务键") String serviceKey) {}
 
     /**
      * 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。
@@ -71,7 +75,13 @@ public class PipelineAutoDeployService {
      * @param note 部署备注
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey, String note) {
+    @Schema(name = "PipelineAutoDeployTarget", description = "流水线自动发布的目标应用与服务配置")
+    public record Target(
+            @Schema(description = "应用标识") String appId,
+            @Schema(description = "部署目标列表") List<Binding> targets,
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "兼容旧版的单服务键") String serviceKey,
+            @Schema(description = "部署备注") String note) {
         public Target(String nodeId, String appId, String serviceKey) {
             this(appId, null, nodeId, serviceKey, null);
         }

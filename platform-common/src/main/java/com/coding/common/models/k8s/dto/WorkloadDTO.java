@@ -12,24 +12,30 @@ import java.util.Map;
  * 工作负载统一 DTO（Deployment / StatefulSet / DaemonSet 共用基础表单字段）。
  * kind ∈ deployment | statefulset | daemonset（继承自 BaseResources，create/update 按它分发）。
  */
+@Schema(description = "工作负载的通用配置与运行状态")
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class WorkloadDTO extends BaseResources {
+    @Schema(description = "工作负载 UID")
     private String uid;
 
     /** 期望副本数（DaemonSet 无此概念，为 null） */
+    @Schema(description = "期望副本数（DaemonSet 无此概念，为 null）")
     private Integer replicas;
 
     /** 详情只读诊断，实际扩容始终重新校验集群中的模板。 */
-    @Schema(accessMode = Schema.AccessMode.READ_ONLY)
+    @Schema(description = "详情只读诊断，实际扩容始终重新校验集群中的模板", accessMode = Schema.AccessMode.READ_ONLY)
     private String scaleUpBlockedReason;
     /** 更新时仅修改 spec.replicas。 */
+    @Schema(description = "更新时仅修改 spec.replicas")
     private Boolean replicasOnly;
 
     /** 就绪副本数（仅查询返回） */
+    @Schema(description = "就绪副本数（仅查询返回）")
     private Integer readyReplicas;
 
     /** Deployment 状态中实际处于终止过程的副本数量。 */
+    @Schema(description = "Deployment 状态中实际处于终止过程的副本数量")
     private Integer terminatingReplicas;
 
     /** 状态原因（未完全就绪时的说明，来自 workload.status.conditions；正常时为空） */
@@ -37,15 +43,19 @@ public class WorkloadDTO extends BaseResources {
     private String statusReason;
 
     /** 容器镜像列表（基础表单取全部容器 image） */
+    @Schema(description = "容器镜像列表（基础表单取全部容器 image）")
     private List<String> images;
 
     /** ：绑定到本工作负载的 Service 及其端口。写路径忽略 */
+    @Schema(description = "绑定到本工作负载的 Service 及其端口，写入时忽略")
     private List<ExposedService> exposedServices;
 
     /** 容器端口（创建时可选，仅查询不返回） */
+    @Schema(description = "容器端口（创建时可选，仅查询不返回）")
     private List<PortDTO> ports;
 
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
+    @Schema(description = "创建时间（仅查询返回，ISO-8601 字符串）")
     private String creationTime;
 
     /** 描述 → metadata.annotations["description"] */
@@ -93,20 +103,27 @@ public class WorkloadDTO extends BaseResources {
     private PodTemplateDTO podTemplate;
 
     /** 对外暴露的 Service：名称 + 类型 + 端口（port:nodePort）。仅 list/get 返回 */
+    @Schema(description = "对外暴露工作负载的 Service 信息")
     @Data
     public static class ExposedService {
         /** Service 名称 */
+        @Schema(description = "Service 名称")
         private String name;
         /** NodePort / LoadBalancer / ClusterIP / ExternalName */
+        @Schema(description = "类型（NodePort / LoadBalancer / ClusterIP / ExternalName）")
         private String type;
 
+        @Schema(description = "服务暴露的端口列表")
         private List<ExposedPort> ports;
     }
 
     /** 暴露端口：Service 端口 + 节点端口 */
+    @Schema(description = "工作负载关联的服务端口与节点端口")
     @Data
     public static class ExposedPort {
+        @Schema(description = "服务端口")
         private Integer port;
+        @Schema(description = "节点端口")
         private Integer nodePort;
     }
 

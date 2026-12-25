@@ -19,5 +19,6 @@ public class VolumeSnapshotClassOptionsDTO {
     @Schema(description = "snapshot.storage.k8s.io/v1 实际提供的卷快照资源复数名，旧版响应未提供时为 null")
     private List<String> servedResources;
 
+    @Schema(description = "可选的卷快照类")
     private List<VolumeSnapshotClassOptionDTO> classes = new ArrayList<>();
 }

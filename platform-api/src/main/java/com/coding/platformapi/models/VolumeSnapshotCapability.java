@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.k8s.dto.VolumeSnapshotClassOptionDTO;
 
 import java.util.List;
@@ -14,12 +15,14 @@ import java.util.List;
  * @param warning 卷快照能力检查警告
  * @param snapshotApiAvailable 即使不能新建快照，也可能仍可查看和清理已有快照
  */
-public record VolumeSnapshotCapability(boolean available,
-                                       String reason,
-                                       List<VolumeSnapshotClassOptionDTO> classes,
-                                       List<StorageClassEntry> storageClasses,
-                                       String warning,
-                                       boolean snapshotApiAvailable) {
+@Schema(description = "卷快照功能可用性与可选存储类")
+public record VolumeSnapshotCapability(
+        @Schema(description = "至少有一对存储类和快照类的驱动可用") boolean available,
+        @Schema(description = "不可用的原因：NO_CRD / NO_CLASS 或驱动提示；可用时为 null") String reason,
+        @Schema(description = "快照类窄投影") List<VolumeSnapshotClassOptionDTO> classes,
+        @Schema(description = "每个存储类按 provisioner == driver 匹配到的快照类") List<StorageClassEntry> storageClasses,
+        @Schema(description = "卷快照能力检查警告") String warning,
+        @Schema(description = "即使不能新建快照，也可能仍可查看和清理已有快照") boolean snapshotApiAvailable) {
 
     public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
                                     List<StorageClassEntry> storageClasses, String warning) {
@@ -44,7 +47,12 @@ public record VolumeSnapshotCapability(boolean available,
      * @param unavailableReason 不可用原因
      * @param warning 存储类检查警告
      */
-    public record StorageClassEntry(String name, String provisioner, List<String> snapshotClasses,
-                                    String unavailableReason, String warning) {
+    @Schema(description = "存储类与适用于其持久卷声明的快照类")
+    public record StorageClassEntry(
+            @Schema(description = "存储类名称") String name,
+            @Schema(description = "存储供应器") String provisioner,
+            @Schema(description = "对应的卷快照类") List<String> snapshotClasses,
+            @Schema(description = "不可用原因") String unavailableReason,
+            @Schema(description = "存储类检查警告") String warning) {
     }
 }

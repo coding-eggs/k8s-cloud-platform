@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
@@ -18,13 +19,16 @@ import lombok.Data;
  * 所以候选必须以「名字 + 类型」成对下发，让选择器能按类型过滤并把不匹配的候选说明白，
  * 而不是给出一个必然不生效的选项。
  */
+@Schema(description = "可供选择的服务网格 Waypoint 引用")
 @Data
 public class WaypointRefDTO {
 
     /** Gateway 名（= {@code istio.io/use-waypoint} 的取值） */
+    @Schema(description = "Gateway 名（= istio.io/use-waypoint 的取值）")
     private String name;
 
     /** 处理哪类流量：{@code service}（默认，label 缺省时）/ {@code workload} / {@code all} / {@code none} */
+    @Schema(description = "处理哪类流量：service（默认，label 缺省时）/ workload / all / none")
     private String waypointFor;
 
 }

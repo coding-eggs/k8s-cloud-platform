@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
@@ -70,7 +71,11 @@ public class RegistryPullSecretService {
      * @param failed 失败数量
      * @param failures 失败明细
      */
-    public record ResyncResult(int applied, int failed, List<String> failures) {
+    @Schema(description = "镜像拉取凭据批量重新下发的结果")
+    public record ResyncResult(
+            @Schema(description = "已应用的数量") int applied,
+            @Schema(description = "失败数量") int failed,
+            @Schema(description = "失败明细") List<String> failures) {
     }
 
     /**

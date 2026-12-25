@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Map;
 
@@ -18,11 +19,17 @@ import java.util.Map;
  * @param lastExecution 最近一次执行记录
  * @param settings 应用级设置
  */
-public record AppOverviewView(String appId, String status, Integer liveReleaseNo,
-                              List<ServiceRow> services,
-                              List<DependencyRow> dependencies, List<String> pendingKeys,
-                              AppExecutionView activeExecution, AppExecutionView lastExecution,
-                              AppSettingsView settings) {
+@Schema(description = "应用服务、依赖、发布进度与设置概览")
+public record AppOverviewView(
+        @Schema(description = "应用标识") String appId,
+        @Schema(description = "应用状态") String status,
+        @Schema(description = "线上发布版本号") Integer liveReleaseNo,
+        @Schema(description = "服务概览") List<ServiceRow> services,
+        @Schema(description = "依赖概览") List<DependencyRow> dependencies,
+        @Schema(description = "有待发布变更的键") List<String> pendingKeys,
+        @Schema(description = "当前执行记录") AppExecutionView activeExecution,
+        @Schema(description = "最近一次执行记录") AppExecutionView lastExecution,
+        @Schema(description = "应用级设置") AppSettingsView settings) {
 
     /**
      * state：READY / PENDING / FAILED / MISSING / UNKNOWN 为线上现读状态；
@@ -53,10 +60,23 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      * @param canary 灰度版本信息
      * @param podIssues Pod 异常信息
      */
-    public record ServiceRow(String key, String kind, String image, String liveImage, Integer replicas,
-                             String state, String pending, Map<String, Object> desired, Integer version,
-                             String newTag, String newTagRef, Ingress ingress, Integer nodePort, Canary canary,
-                             List<String> podIssues) {
+    @Schema(description = "应用服务的期望配置、线上状态与待发布变更")
+    public record ServiceRow(
+            @Schema(description = "服务键") String key,
+            @Schema(description = "服务类型") String kind,
+            @Schema(description = "期望镜像") String image,
+            @Schema(description = "线上镜像") String liveImage,
+            @Schema(description = "副本数") Integer replicas,
+            @Schema(description = "线上实时状态") String state,
+            @Schema(description = "待发布变更类型") String pending,
+            @Schema(description = "编辑表单使用的期望配置") Map<String, Object> desired,
+            @Schema(description = "乐观锁版本号") Integer version,
+            @Schema(description = "比线上标签推送更晚的镜像标签") String newTag,
+            @Schema(description = "采用新标签时提交的镜像引用") String newTagRef,
+            @Schema(description = "入口路由信息") Ingress ingress,
+            @Schema(description = "节点端口") Integer nodePort,
+            @Schema(description = "灰度版本信息") Canary canary,
+            @Schema(description = "Pod 异常信息") List<String> podIssues) {
     }
 
     /**
@@ -71,8 +91,15 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      * @param state 灰度运行状态
      * @param external 网关流量是否参与灰度
      */
-    public record Canary(int weight, String headerName, String headerValue, String image, int replicas,
-                         String state, boolean external) {
+    @Schema(description = "服务灰度版本的流量规则与运行状态")
+    public record Canary(
+            @Schema(description = "灰度流量权重") int weight,
+            @Schema(description = "直达灰度的请求头名") String headerName,
+            @Schema(description = "请求头匹配值") String headerValue,
+            @Schema(description = "灰度镜像") String image,
+            @Schema(description = "灰度副本数") int replicas,
+            @Schema(description = "灰度运行状态") String state,
+            @Schema(description = "网关流量是否参与灰度") boolean external) {
     }
 
     /**
@@ -88,8 +115,16 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      * @param hostname 匹配的主机名
      * @param pathPrefix 请求路径前缀
      */
-    public record Ingress(Integer port, String protocol, Boolean programmed, Boolean conflicted,
-                          String reason, String message, String hostname, String pathPrefix) {
+    @Schema(description = "服务入口的网关路由与监听器状态")
+    public record Ingress(
+            @Schema(description = "入口端口") Integer port,
+            @Schema(description = "入口协议") String protocol,
+            @Schema(description = "路由是否已下发") Boolean programmed,
+            @Schema(description = "是否存在冲突") Boolean conflicted,
+            @Schema(description = "路由状态原因") String reason,
+            @Schema(description = "路由状态说明") String message,
+            @Schema(description = "匹配的主机名") String hostname,
+            @Schema(description = "请求路径前缀") String pathPrefix) {
     }
 
     /**
@@ -108,7 +143,16 @@ public record AppOverviewView(String appId, String status, Integer liveReleaseNo
      * @param external 外部依赖的连接地址和 Secret 名称及键，不含口令
      * @param code 中间件实例类型，外部依赖或实例不可读时为空
      */
-    public record DependencyRow(String key, String type, String ownership, String instanceId, String status,
-                                String initStatus, String initLog, Map<String, Object> external, String code) {
+    @Schema(description = "应用依赖的实例状态与初始化结果")
+    public record DependencyRow(
+            @Schema(description = "依赖键") String key,
+            @Schema(description = "依赖类型") String type,
+            @Schema(description = "依赖归属方式") String ownership,
+            @Schema(description = "关联实例标识") String instanceId,
+            @Schema(description = "依赖状态") String status,
+            @Schema(description = "最近一次初始化状态") String initStatus,
+            @Schema(description = "初始化日志") String initLog,
+            @Schema(description = "外部依赖的连接地址和 Secret 名称及键，不含口令") Map<String, Object> external,
+            @Schema(description = "中间件实例类型，外部依赖或实例不可读时为空") String code) {
     }
 }

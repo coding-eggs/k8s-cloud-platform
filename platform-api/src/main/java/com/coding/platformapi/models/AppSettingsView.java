@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Map;
 
 /**
@@ -9,5 +10,9 @@ import java.util.Map;
  * @param live 线上设置
  * @param version 设置版本号
  */
-public record AppSettingsView(Map<String, Object> settings, Map<String, Object> live, Integer version) {
+@Schema(description = "应用的期望设置与线上设置")
+public record AppSettingsView(
+        @Schema(description = "应用期望设置") Map<String, Object> settings,
+        @Schema(description = "线上设置") Map<String, Object> live,
+        @Schema(description = "设置版本号") Integer version) {
 }

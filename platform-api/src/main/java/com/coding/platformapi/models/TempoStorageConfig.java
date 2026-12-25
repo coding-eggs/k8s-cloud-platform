@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -14,6 +15,7 @@ import java.util.Map;
  *
  * <p>⚠️ Tempo 用**独立桶**，不与 Thanos 共用；不设前缀，block 直接写在桶根。
  */
+@Schema(description = "Tempo 使用的对象存储配置")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -37,14 +39,18 @@ public class TempoStorageConfig {
      * {@code t-<租户短码>-<名字>} 解析出真实桶、必要时现建；{@link #credentialSecret} 由平台写。
      * EXTERNAL 下三个字段都是原样使用。
      */
+    @Schema(description = "存储来源（PLATFORM / EXTERNAL，空 = PLATFORM）")
     private String source;
 
     /** PLATFORM 专用：桶归属租户 id（空 = 复用同名桶的归属，否则落到 default 租户） */
+    @Schema(description = "PLATFORM 专用：桶归属租户 id（空 = 复用同名桶的归属，否则落到 default 租户）")
     private String tenantId;
 
     /** MinIO 地址（host:port） */
+    @Schema(description = "MinIO 地址（host:port）")
     private String endpoint;
     /** 桶名，默认 tempo（与 Thanos 的 thanos 桶分开） */
+    @Schema(description = "桶名，默认 tempo（与 Thanos 的 thanos 桶分开）")
     private String bucket;
     /**
      * PLATFORM 专用：表单里填的**逻辑桶名**（如 {@code tempo}），与 {@link #bucket} 解析出的
@@ -54,15 +60,19 @@ public class TempoStorageConfig {
      * 拼出 {@code t-xxx-t-xxx-tempo} 的新桶，Tempo 指向新桶 = 历史 trace 全"消失"。
      * 快照里记一份，EXTERNAL 模式为 null。
      */
+    @Schema(description = "PLATFORM 专用：表单里填的逻辑桶名（如 tempo），与 bucket 解析出的 真实全名（t-<租户短码>-<名字>）分开存")
     private String bucketName;
     /** 含 access key / secret key 的 Secret */
+    @Schema(description = "含 access key / secret key 的 Secret")
     private SecretRef credentialSecret;
     /** 自签证书 / HTTPS 时跳过证书校验 */
+    @Schema(description = "自签证书 / HTTPS 时跳过证书校验")
     private boolean insecureSkipVerify;
     /**
      * 明文 HTTP（表单的「传输方式」选择）。
      * null = 按 endpoint 的 scheme 推断（兼容不带该字段的旧调用/快照）；表单总会显式下发。
      */
+    @Schema(description = "明文 HTTP（表单的「传输方式」选择）")
     private Boolean plaintext;
 
     /**

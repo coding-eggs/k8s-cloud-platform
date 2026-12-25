@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -12,7 +13,12 @@ import java.util.List;
  * @param missing   缺的组件**展示名**列表（前端可据此高亮）
  * @param warning   仍可使用时的降级提示，不能当成禁用原因
  */
-public record ComponentFlagDTO(boolean available, String reason, List<String> missing, String warning) {
+@Schema(description = "租户可见的功能可用性与组件依赖信息")
+public record ComponentFlagDTO(
+        @Schema(description = "必要的服务仍有就绪副本，且该功能的其他前置条件满足") boolean available,
+        @Schema(description = "人读的一句话（缺什么 / 探测不到），展示用") String reason,
+        @Schema(description = "缺的组件展示名列表（前端可据此高亮）") List<String> missing,
+        @Schema(description = "仍可使用时的降级提示，不能当成禁用原因") String warning) {
     public ComponentFlagDTO(boolean available, String reason, List<String> missing) {
         this(available, reason, missing, null);
     }

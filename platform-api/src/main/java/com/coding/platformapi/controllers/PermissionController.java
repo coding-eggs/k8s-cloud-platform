@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
@@ -47,7 +48,10 @@ public class PermissionController {
      * @param permission 新建的权限记录
      * @param refresh 网关刷新通知结果
      */
-    public record Created(@JsonUnwrapped PlatformPermission permission, Refresh refresh) {}
+    @Schema(description = "新建的权限及网关刷新通知结果")
+    public record Created(
+            @Schema(description = "新建的权限记录") @JsonUnwrapped PlatformPermission permission,
+            @Schema(description = "网关刷新通知结果") Refresh refresh) {}
 
     // PermissionRowWriter has committed before the service returns. A broadcast is not an acknowledgement.
     private Refresh notifyGateways(boolean changed) {

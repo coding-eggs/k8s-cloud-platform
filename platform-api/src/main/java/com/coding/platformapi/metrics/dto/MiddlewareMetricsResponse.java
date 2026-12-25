@@ -1,5 +1,6 @@
 package com.coding.platformapi.metrics.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -14,12 +15,13 @@ import java.util.List;
  * @param disk 磁盘指标
  * @param business 业务指标
  */
+@Schema(description = "中间件实例的资源监控数据与业务指标")
 public record MiddlewareMetricsResponse(
-        MetricSeriesResponse cpu,
-        MetricSeriesResponse memory,
-        MetricSeriesResponse network,
-        MetricSeriesResponse disk,
-        List<BusinessMetric> business) {
+        @Schema(description = "CPU 指标") MetricSeriesResponse cpu,
+        @Schema(description = "内存指标") MetricSeriesResponse memory,
+        @Schema(description = "网络指标") MetricSeriesResponse network,
+        @Schema(description = "磁盘指标") MetricSeriesResponse disk,
+        @Schema(description = "业务指标") List<BusinessMetric> business) {
 
     public MiddlewareMetricsResponse {
         business = business == null ? List.of() : business;
@@ -36,8 +38,15 @@ public record MiddlewareMetricsResponse(
      * @param goodLabel       仅 STATE：正常时显示的文字
      * @param badLabel        仅 STATE：异常时显示的文字
      */
-    public record BusinessMetric(String key, String label, MetricSeriesResponse data, String kind,
-                                 boolean goodWhenNonZero, String goodLabel, String badLabel) {
+    @Schema(description = "中间件的单项业务指标及展示信息")
+    public record BusinessMetric(
+            @Schema(description = "业务指标标识") String key,
+            @Schema(description = "展示名（就绪消息 / 复制延迟 …）") String label,
+            @Schema(description = "序列（unit 已按声明填好）") MetricSeriesResponse data,
+            @Schema(description = "展示形态：CHART 时序图 / STAT 当前值 / STATE 状态标签") String kind,
+            @Schema(description = "仅 STATE：value>0 表示正常") boolean goodWhenNonZero,
+            @Schema(description = "仅 STATE：正常时显示的文字") String goodLabel,
+            @Schema(description = "仅 STATE：异常时显示的文字") String badLabel) {
     }
 
     /** 没有任何 Pod（还没起来 / 已删）时的空结果：前端各图都显示「无数据」。 */

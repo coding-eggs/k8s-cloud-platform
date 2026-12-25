@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -402,8 +403,11 @@ public class NodeController implements AccessBoundaryAware {
     }
 
     /** 标签 + Taint 更新请求体（局部 DTO，不入库）。 */
+    @Schema(description = "节点标签与污点更新请求")
     public static class NodeLabelTaintRequest {
+        @Schema(description = "标签键值对")
         private Map<String, String> labels;
+        @Schema(description = "节点污点列表")
         private List<NodeTaintDTO> taints;
 
         public Map<String, String> getLabels() { return labels; }
@@ -413,10 +417,15 @@ public class NodeController implements AccessBoundaryAware {
     }
 
     /** Drain 请求体。 */
+    @Schema(description = "节点驱逐请求")
     public static class NodeDrainRequest {
+        @Schema(description = "集群标识")
         private String clusterId;
+        @Schema(description = "待驱逐的节点名称")
         private String name;
+        @Schema(description = "是否强制驱逐")
         private Boolean force;
+        @Schema(description = "是否允许删除使用 emptyDir 的 Pod")
         private Boolean deleteEmptyDir;
 
         public String getClusterId() { return clusterId; }

@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -12,16 +13,23 @@ import java.math.BigDecimal;
  * 工作负载会卡在 ContainerCreating），故它进概览首屏的异常摘要。
  * <p>容量单位 = 字节（{@link BigDecimal} 基础单位）。
  */
+@Schema(description = "集群持久卷与持久卷声明统计")
 @Data
 public class StorageStatDTO {
 
+    @Schema(description = "持久卷数量")
     private int pvCount;
+    @Schema(description = "已绑定的持久卷声明数")
     private int pvcBound;
+    @Schema(description = "等待绑定的持久卷声明数")
     private int pvcPending;
+    @Schema(description = "已丢失的持久卷声明数")
     private int pvcLost;
 
     /** Σ PV spec.capacity.storage（字节） */
+    @Schema(description = "Σ PV spec.capacity.storage（字节）")
     private BigDecimal pvCapacityBytes;
     /** Σ 已 Bound PV 的容量（字节） */
+    @Schema(description = "Σ 已 Bound PV 的容量（字节）")
     private BigDecimal pvBoundBytes;
 }

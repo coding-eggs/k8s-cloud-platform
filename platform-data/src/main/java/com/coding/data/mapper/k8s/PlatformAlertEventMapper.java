@@ -1,5 +1,6 @@
 package com.coding.data.mapper.k8s;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Collection;
 import com.coding.data.models.k8s.PlatformAlertEvent;
 import com.coding.data.models.k8s.PlatformAlertEventQuery;
@@ -89,7 +90,12 @@ public interface PlatformAlertEventMapper {
      * @param note 处理备注
      * @param createdAt 创建时间
      */
-    record HandlingEntry(String actor, String kind, String note, Date createdAt) {}
+    @Schema(description = "单次告警处理的操作人、动作与备注")
+    record HandlingEntry(
+            @Schema(description = "处理人") String actor,
+            @Schema(description = "处理操作类型") String kind,
+            @Schema(description = "处理备注") String note,
+            @Schema(description = "创建时间") Date createdAt) {}
 
     /**
      * 查询告警事件的处理记录。

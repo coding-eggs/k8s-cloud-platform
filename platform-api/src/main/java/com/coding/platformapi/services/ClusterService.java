@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.CrdDTO;
@@ -177,8 +178,12 @@ public class ClusterService {
      * @param enabled 是否启用
      * @param ipStack 集群 IP 协议栈
      */
-    public record ClusterOption(String clusterId, String clusterName, Integer enabled,
-                                K8sCluster.IPStack ipStack) {
+    @Schema(description = "集群选择项的基本信息与 IP 协议栈")
+    public record ClusterOption(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "集群名称") String clusterName,
+            @Schema(description = "是否启用") Integer enabled,
+            @Schema(description = "集群 IP 协议栈") K8sCluster.IPStack ipStack) {
     }
 
     /** 集群详情。 */

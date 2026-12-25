@@ -16,5 +16,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param endpoint 仓库服务地址
  */
 @Schema(description = "可浏览的镜像仓库连接（窄投影）")
-public record RegistryConnectionView(String id, String name, String type, String endpoint) {
+public record RegistryConnectionView(
+        @Schema(description = "仓库连接标识") String id,
+        @Schema(description = "连接名称") String name,
+        @Schema(description = "仓库类型") String type,
+        @Schema(description = "仓库服务地址") String endpoint) {
 }

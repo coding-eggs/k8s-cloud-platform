@@ -9,6 +9,7 @@ import lombok.EqualsAndHashCode;
  * 中间件实例操作记录分页查询入参（{@code /middleware/instance/operations}）。继承 {@link PageBasic}：
  * page/size 都给了才分页，都不给 = 返回全量。
  */
+@Schema(description = "中间件操作记录分页查询条件")
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class MiddlewareOperationListRequest extends PageBasic {

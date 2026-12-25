@@ -14,13 +14,17 @@ import lombok.Data;
 @Schema(description = "快照类窄投影（name / driver / deletionPolicy / isDefault）")
 public class VolumeSnapshotClassOptionDTO {
 
+    @Schema(description = "卷快照类名称")
     private String name;
 
     /** 与存储类的 provisioner 相同才能给该存储类的 PVC 打快照 */
+    @Schema(description = "与存储类的 provisioner 相同才能给该存储类的 PVC 打快照")
     private String driver;
 
     /** Delete / Retain：删快照时存储后端的数据去留 */
+    @Schema(description = "Delete / Retain：删快照时存储后端的数据去留")
     private String deletionPolicy;
 
+    @Schema(description = "是否为默认项")
     private Boolean isDefault;
 }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -13,8 +14,12 @@ import java.util.List;
  * @param unauthenticated 是否缺少身份认证
  * @param endpoints 可对外暴露的端点
  */
-public record MiddlewareExposeView(String unsupportedReason, String gatewayUnavailableReason, boolean unauthenticated,
-                                   List<Endpoint> endpoints) {
+@Schema(description = "中间件实例的对外访问方式与可用端点")
+public record MiddlewareExposeView(
+        @Schema(description = "不支持对外暴露的原因") String unsupportedReason,
+        @Schema(description = "网关不可用的原因") String gatewayUnavailableReason,
+        @Schema(description = "是否缺少身份认证") boolean unauthenticated,
+        @Schema(description = "可对外暴露的端点") List<Endpoint> endpoints) {
 
     /**
      * mode：NONE / GATEWAY / NODEPORT；port：网关端口或 nodePort（NONE 为 null）；target：集群内 Service:端口。
@@ -30,7 +35,16 @@ public record MiddlewareExposeView(String unsupportedReason, String gatewayUnava
      * @param conflicted 是否存在配置冲突
      * @param reason 端点状态原因
      */
-    public record Endpoint(String key, String label, String target, String protocol, String mode, Integer port,
-                           Boolean programmed, Boolean conflicted, String reason) {
+    @Schema(description = "中间件端点的暴露方式、端口与配置状态")
+    public record Endpoint(
+            @Schema(description = "端点键") String key,
+            @Schema(description = "端点显示名称") String label,
+            @Schema(description = "转发目标") String target,
+            @Schema(description = "访问协议") String protocol,
+            @Schema(description = "暴露模式") String mode,
+            @Schema(description = "暴露端口") Integer port,
+            @Schema(description = "是否已下发配置") Boolean programmed,
+            @Schema(description = "是否存在配置冲突") Boolean conflicted,
+            @Schema(description = "端点状态原因") String reason) {
     }
 }

@@ -1,5 +1,6 @@
 package com.coding.common.models.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.List;
@@ -30,8 +31,14 @@ import java.util.List;
  * @param artifact 构建的镜像产物
  * @param gitCommit 源码提交信息
  */
-public record PipelineStepRefDTO(String nodeName, String status, String podName,
-                                 List<String> containers, String message, PipelineImageArtifact artifact,
+@Schema(description = "流水线节点对应的 Pod、容器、执行状态与构建产物")
+public record PipelineStepRefDTO(
+        @Schema(description = "画布上的节点 id（= Tekton 的 PipelineTask 名 = 那个 TaskRun 名）") String nodeName,
+        @Schema(description = "节点执行状态") String status,
+        @Schema(description = "跑这个节点的 Pod；还没起来时为 null（那就没有日志可抓）") String podName,
+        @Schema(description = "Pod 里属于这个节点的容器名（每个 step 一个容器）；跳过的节点是空列表") List<String> containers,
+        @Schema(description = "Tekton 返回的节点执行状态说明") String message,
+        @Schema(description = "构建的镜像产物") PipelineImageArtifact artifact,
                                  @JsonIgnore PipelineGitCommit gitCommit) {
     public PipelineStepRefDTO(String nodeName, String status, String podName, List<String> containers,
                               String message, PipelineImageArtifact artifact) {

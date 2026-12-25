@@ -1,5 +1,6 @@
 package com.coding.common.models.app;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -22,7 +23,10 @@ public final class AppGatewayHttps {
      * @param hostname 应用网关的 HTTPS 主机名
      * @param secretName Secret 名称
      */
-    public record Settings(String hostname, String secretName) {
+    @Schema(description = "应用网关的 HTTPS 主机名设置")
+    public record Settings(
+            @Schema(description = "应用网关的 HTTPS 主机名") String hostname,
+            @Schema(description = "Secret 名称") String secretName) {
         public Settings {
             hostname = hostname == null ? "" : hostname.trim().toLowerCase(Locale.ROOT);
             secretName = secretName == null ? "" : secretName.trim();

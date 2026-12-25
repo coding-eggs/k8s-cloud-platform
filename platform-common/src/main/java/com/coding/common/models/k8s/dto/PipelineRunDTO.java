@@ -19,6 +19,7 @@ import lombok.EqualsAndHashCode;
  * （{@code PipelineRunOperations.create} 里调渲染器），内联进 {@code spec.pipelineSpec}。
  * 集群里仍然不留 {@code Pipeline} 对象。
  */
+@Schema(description = "集群中的流水线运行信息")
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class PipelineRunDTO extends BaseResources {
@@ -86,12 +87,16 @@ public class PipelineRunDTO extends BaseResources {
     private String pipelineId;
 
     /** RUNNING / SUCCEEDED / FAILED / CANCELLED / TIMEOUT（只读，converter 填） */
+    @Schema(description = "RUNNING / SUCCEEDED / FAILED / CANCELLED / TIMEOUT（只读，converter 填）")
     private String status;
 
+    @Schema(description = "原因说明")
     private String reason;
 
+    @Schema(description = "开始时间")
     private String startTime;
 
+    @Schema(description = "流水线运行完成时间")
     private String completionTime;
 
     /** 返回该资源在平台 API 中的路径。 */

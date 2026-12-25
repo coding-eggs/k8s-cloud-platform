@@ -1,5 +1,6 @@
 package com.coding.auth.controller;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.auth.client.ClientAdminRequest;
 import com.coding.auth.client.ClientAdminView;
 import com.coding.auth.client.ClientCreated;
@@ -38,7 +39,9 @@ public class InternalClientController {
      *
      * @param id 客户端注册记录的内部主键
      */
-    public record IdRequest(String id) {
+    @Schema(description = "按内部注册主键定位 OAuth 客户端的请求")
+    public record IdRequest(
+            @Schema(description = "客户端注册记录的内部主键") String id) {
     }
 
     /**
@@ -47,7 +50,10 @@ public class InternalClientController {
      * @param id 客户端注册记录的内部主键
      * @param enabled 是否启用客户端
      */
-    public record EnableRequest(String id, boolean enabled) {
+    @Schema(description = "OAuth 客户端启用或停用请求")
+    public record EnableRequest(
+            @Schema(description = "客户端注册记录的内部主键") String id,
+            @Schema(description = "是否启用客户端") boolean enabled) {
     }
 
     /**
@@ -56,7 +62,10 @@ public class InternalClientController {
      * @param id 客户端注册记录的内部主键
      * @param which 需要重置的密钥类别
      */
-    public record ResetSecretRequest(String id, String which) {
+    @Schema(description = "按密钥类别重置客户端密钥的请求")
+    public record ResetSecretRequest(
+            @Schema(description = "客户端注册记录的内部主键") String id,
+            @Schema(description = "需要重置的密钥类别") String which) {
     }
 
     /**

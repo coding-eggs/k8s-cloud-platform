@@ -1,5 +1,6 @@
 package com.coding.common.models.k8s.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -9,7 +10,11 @@ import java.util.List;
  * @param issues 组件问题列表
  * @param workloads 工作负载健康信息
  */
-public record ComponentHealth(String code, List<Issue> issues, List<Workload> workloads) {
+@Schema(description = "组件的工作负载健康状态与诊断问题")
+public record ComponentHealth(
+        @Schema(description = "组件编码") String code,
+        @Schema(description = "组件问题列表") List<Issue> issues,
+        @Schema(description = "工作负载健康信息") List<Workload> workloads) {
     public ComponentHealth(String code, List<Issue> issues) {
         this(code, issues, null);
     }
@@ -20,7 +25,10 @@ public record ComponentHealth(String code, List<Issue> issues, List<Workload> wo
      * @param clusterId 集群标识
      * @param targets 待诊断的目标列表
      */
-    public record Query(String clusterId, List<Target> targets) {}
+    @Schema(name = "ComponentHealthQuery", description = "组件健康检查的目标列表")
+    public record Query(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "待诊断的目标列表") List<Target> targets) {}
     /**
      * 两个副本数均为空时按名称（或结尾 * 前缀）实时读取。传入副本数则校验已有快照。
      *
@@ -31,7 +39,14 @@ public record ComponentHealth(String code, List<Issue> issues, List<Workload> wo
      * @param ready 已就绪副本数
      * @param desired 期望副本数
      */
-    public record Target(String code, String namespace, String kind, String name, Integer ready, Integer desired) {}
+    @Schema(name = "ComponentHealthTarget", description = "组件健康检查中的目标工作负载与副本数量")
+    public record Target(
+            @Schema(description = "组件编码") String code,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "工作负载类型") String kind,
+            @Schema(description = "工作负载名称") String name,
+            @Schema(description = "已就绪副本数") Integer ready,
+            @Schema(description = "期望副本数") Integer desired) {}
     /**
      * 组件关联的工作负载及其观测状态。
      *
@@ -42,12 +57,22 @@ public record ComponentHealth(String code, List<Issue> issues, List<Workload> wo
      * @param desired 期望副本数
      * @param issues 诊断问题列表
      */
-    public record Workload(String name, String namespace, String kind, Integer ready, Integer desired, List<Issue> issues) {}
+    @Schema(name = "ComponentHealthWorkload", description = "组件关联工作负载的副本状态与诊断问题")
+    public record Workload(
+            @Schema(description = "工作负载名称") String name,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "工作负载类型") String kind,
+            @Schema(description = "已就绪副本数") Integer ready,
+            @Schema(description = "期望副本数") Integer desired,
+            @Schema(description = "诊断问题列表") List<Issue> issues) {}
     /**
      * 组件诊断中发现的问题。
      *
      * @param category 问题类别
      * @param message 问题说明
      */
-    public record Issue(String category, String message) {}
+    @Schema(name = "ComponentHealthIssue", description = "组件健康检查中发现的单个问题")
+    public record Issue(
+            @Schema(description = "问题类别") String category,
+            @Schema(description = "问题说明") String message) {}
 }

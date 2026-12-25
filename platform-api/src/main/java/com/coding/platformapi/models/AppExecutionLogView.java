@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Date;
 
 /**
@@ -11,5 +12,11 @@ import java.util.Date;
  * @param message 日志内容
  * @param createdAt 创建时间
  */
-public record AppExecutionLogView(Long id, String stage, String level, String message, Date createdAt) {
+@Schema(description = "应用发布执行过程中的单条日志")
+public record AppExecutionLogView(
+        @Schema(description = "日志记录标识") Long id,
+        @Schema(description = "执行阶段") String stage,
+        @Schema(description = "日志级别") String level,
+        @Schema(description = "日志内容") String message,
+        @Schema(description = "创建时间") Date createdAt) {
 }

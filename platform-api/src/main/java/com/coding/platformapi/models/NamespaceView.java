@@ -28,8 +28,11 @@ public class NamespaceView {
 
     @Schema(description = "已分配租户名；null = 未分配")
     private String allocatedTenantName;
+    @Schema(description = "命名空间分配记录标识")
     private String allocationId;
+    @Schema(description = "命名空间分配的生命周期阶段")
     private String allocationLifecycle;
+    @Schema(description = "分配到期时间")
     private Long allocationExpiresAt;
 
     @Schema(description = "描述（metadata.annotations[\"description\"]）")

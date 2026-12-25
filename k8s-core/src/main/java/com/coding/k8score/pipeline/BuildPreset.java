@@ -1,5 +1,6 @@
 package com.coding.k8score.pipeline;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,7 +16,12 @@ import java.util.Optional;
  * @param image 构建镜像
  * @param command 构建命令
  */
-public record BuildPreset(String key, String label, String image, String command) {
+@Schema(description = "流水线构建预设的镜像与默认命令")
+public record BuildPreset(
+        @Schema(description = "构建预设标识") String key,
+        @Schema(description = "预设显示名称") String label,
+        @Schema(description = "构建镜像") String image,
+        @Schema(description = "构建命令") String command) {
 
     private static final List<BuildPreset> ALL = List.of(
             new BuildPreset("java-build", "Java · 构建", PipelineBaseImages.MAVEN, "mvn -B -DskipTests package"),

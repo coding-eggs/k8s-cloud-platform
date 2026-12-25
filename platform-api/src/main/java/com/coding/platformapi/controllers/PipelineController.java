@@ -1,5 +1,6 @@
 package com.coding.platformapi.controllers;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.common.models.page.PageResult;
@@ -245,8 +246,13 @@ public class PipelineController {
      *                   这次运行按这些 sha 构建，取不到就失败，不会悄悄换成仓库 tip。
      * @param parameters 本次运行参数
      */
-    public record RunRequest(String id, String tenantId, List<String> maskedNodeIds,
-                             Map<String, String> pinnedShas, PipelineRunParameters parameters) {
+    @Schema(description = "流水线运行触发请求")
+    public record RunRequest(
+            @Schema(description = "流水线标识") String id,
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "屏蔽的节点标识列表") List<String> maskedNodeIds,
+            @Schema(description = "预览时看到的 commit（画布节点 id → 完整 sha）") Map<String, String> pinnedShas,
+            @Schema(description = "本次运行参数") PipelineRunParameters parameters) {
 
         /** 老客户端（不带 pin）的兼容形态。 */
         public RunRequest(String id, String tenantId, List<String> maskedNodeIds) {
@@ -283,7 +289,11 @@ public class PipelineController {
      * @param nodeId 节点标识
      * @param tenantId 租户标识
      */
-    public record RefsRequest(String id, String nodeId, String tenantId) { }
+    @Schema(description = "流水线源码节点的远程引用查询条件")
+    public record RefsRequest(
+            @Schema(description = "流水线标识") String id,
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "租户标识") String tenantId) { }
 
     /**
      * 查询已保存 Git 节点的远程分支和标签。
@@ -312,8 +322,13 @@ public class PipelineController {
      *                 打开对话框时是 false —— 只 ls-remote，不下载对象
      * @param parameters 本次运行参数
      */
-    public record PreviewRequest(String id, String tenantId, List<String> maskedNodeIds,
-                                 Boolean withDiff, PipelineRunParameters parameters) {
+    @Schema(description = "流水线运行前的源码版本及变更预览请求")
+    public record PreviewRequest(
+            @Schema(description = "流水线标识") String id,
+            @Schema(description = "租户标识") String tenantId,
+            @Schema(description = "屏蔽的节点标识列表") List<String> maskedNodeIds,
+            @Schema(description = "用户点了「查看变更」：浅取提交对象并算文件级变更（慢，会下载整棵快照）") Boolean withDiff,
+            @Schema(description = "本次运行参数") PipelineRunParameters parameters) {
     }
 
     /**
@@ -344,7 +359,11 @@ public class PipelineController {
      * @param nodeId 节点标识
      * @param tenantId 租户标识
      */
-    public record RunDiffRequest(String runName, String nodeId, String tenantId) {
+    @Schema(description = "查询历史运行中指定节点的源码变更清单")
+    public record RunDiffRequest(
+            @Schema(description = "流水线运行名称") String runName,
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "租户标识") String tenantId) {
     }
 
     /**
@@ -382,8 +401,15 @@ public class PipelineController {
      * @param baseSha 对比基准提交哈希
      * @param tenantId 租户标识
      */
-    public record FilePatchRequest(String runName, String pipelineId, String nodeId, String path,
-                                   String sha, String baseSha, String tenantId) {
+    @Schema(description = "查询两个提交之间指定文件的差异")
+    public record FilePatchRequest(
+            @Schema(description = "流水线运行名称") String runName,
+            @Schema(description = "流水线标识") String pipelineId,
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "仓库内文件路径") String path,
+            @Schema(description = "目标提交哈希") String sha,
+            @Schema(description = "对比基准提交哈希") String baseSha,
+            @Schema(description = "租户标识") String tenantId) {
     }
 
     /**
@@ -413,7 +439,11 @@ public class PipelineController {
      * @param nodeId 节点标识
      * @param tenantId 租户标识
      */
-    public record RetryRequest(String runName, String nodeId, String tenantId) {
+    @Schema(description = "从指定节点继续执行流水线的重试请求")
+    public record RetryRequest(
+            @Schema(description = "流水线运行名称") String runName,
+            @Schema(description = "节点标识") String nodeId,
+            @Schema(description = "租户标识") String tenantId) {
     }
 
     /**
@@ -422,7 +452,10 @@ public class PipelineController {
      * @param runName 流水线运行名称
      * @param tenantId 租户标识
      */
-    public record RetryPlanRequest(String runName, String tenantId) {
+    @Schema(description = "查询流水线运行的重试计划")
+    public record RetryPlanRequest(
+            @Schema(description = "流水线运行名称") String runName,
+            @Schema(description = "租户标识") String tenantId) {
     }
 
     /**
@@ -462,7 +495,11 @@ public class PipelineController {
      * @param namespace 命名空间名称
      * @param tenantId 租户标识
      */
-    public record RetryWorkspacesRequest(String clusterId, String namespace, String tenantId) {
+    @Schema(description = "定位待重试工作区的集群、命名空间与租户")
+    public record RetryWorkspacesRequest(
+            @Schema(description = "集群标识") String clusterId,
+            @Schema(description = "命名空间名称") String namespace,
+            @Schema(description = "租户标识") String tenantId) {
     }
 
     /**
@@ -607,7 +644,12 @@ public class PipelineController {
      *                  「管理员代操作需显式指定 tenantId」拒掉（租户用户不用给，token 说了算）
      * @param sinceTime 增量游标（上一批返回的 {@code cursor}）；为空 = 从头全量
      */
-    public record RunLogsRequest(String runName, String nodeName, String tenantId, String sinceTime) {
+    @Schema(description = "流水线运行日志查询条件，可限定到单个节点")
+    public record RunLogsRequest(
+            @Schema(description = "流水线运行名称") String runName,
+            @Schema(description = "日志所属节点名称") String nodeName,
+            @Schema(description = "生效租户") String tenantId,
+            @Schema(description = "增量游标（上一批返回的 cursor）；为空 = 从头全量") String sinceTime) {
     }
 
     /**

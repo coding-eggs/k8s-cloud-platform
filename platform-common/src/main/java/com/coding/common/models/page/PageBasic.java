@@ -10,6 +10,7 @@ import lombok.Data;
  * （带 page/size）用，也能被「按 id 找一条」这类要全量的调用方（不带 page/size）用 —— 前端不必为
  * 两种情况写两套解析。
  */
+@Schema(description = "分页查询的公共请求参数")
 @Data
 public class PageBasic {
 

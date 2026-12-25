@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
@@ -744,8 +745,14 @@ public class CredentialService {
      * @param componentIssue 组件异常信息
      * @param componentWarning 组件警告信息
      */
-    public record ConnectionView(String id, String name, String endpoint, String project,
-                                 String componentIssue, String componentWarning) {
+    @Schema(description = "连接的地址、仓库项目及组件状态信息")
+    public record ConnectionView(
+            @Schema(description = "连接标识") String id,
+            @Schema(description = "连接名称") String name,
+            @Schema(description = "服务地址") String endpoint,
+            @Schema(description = "仓库项目") String project,
+            @Schema(description = "组件异常信息") String componentIssue,
+            @Schema(description = "组件警告信息") String componentWarning) {
         public ConnectionView(String id, String name, String endpoint, String project) {
             this(id, name, endpoint, project, null, null);
         }

@@ -16,11 +16,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 @Schema(description = "单个文件的补丁正文")
 public record PipelineFilePatchDTO(
-        String path,
-        String text,
-        boolean truncated,
-        boolean binary,
-        String error) {
+        @Schema(description = "文件路径") String path,
+        @Schema(description = "unified diff 正文（@@ ... @@ 开头）；二进制文件为 null") String text,
+        @Schema(description = "行数超出上限，只给了前 N 行") boolean truncated,
+        @Schema(description = "二进制文件：没有可读的补丁") boolean binary,
+        @Schema(description = "取不到补丁的原因（仓库不可达 / 连接不可用 / 自建源不许按 sha 取）") String error) {
 
     public static PipelineFilePatchDTO failed(String path, String error) {
         return new PipelineFilePatchDTO(path, null, false, false, error);
